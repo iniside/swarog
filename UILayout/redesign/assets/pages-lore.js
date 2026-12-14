@@ -2,8 +2,8 @@
   const { icon, esc, panel, table, kpi, frag, badge, status, userCell, timeline, props, rowMenuBtn, repoLink } = UI;
   const D = DATA;
   const P = window.PAGES;
-  const L = c => ({ module: "lore", point: "page", prim: c });
-  const loreCrumb = ["Lore", "lore-repos.html"];
+  const L = c => ({ module: "lorehub", point: "page", prim: c });
+  const loreCrumb = ["LoreHub", "lore-repos.html"];
   const totalTB = D.billing.storeTB;
   const branchesFor = r => {
     if (r.name === "ashfall-game") return D.branches;
@@ -12,19 +12,19 @@
   };
 
   UI.defineMenu("repo", name => [
-    { c: { module: "lore", point: "entity.repository.row_action", prim: "MenuAction" }, label: "lore", items: [
+    { c: { module: "lorehub", point: "entity.repository.row_action", prim: "MenuAction" }, label: "lorehub", items: [
       { label: "Open", icon: "external", run: `location.href='lore-repo.html?r=${name}'` },
       { label: "Protected branches", icon: "shield", run: `location.href='lore-repo.html?r=${name}'` },
       { label: "View locks", icon: "lock", run: `location.href='lore-locks.html?repo=${name}'` },
       { label: "Copy clone URL", icon: "copy", run: `UI.toast('Copied lore://lore.emberline.gg/${name}')` },
     ] },
-    { c: { module: "lore", point: "entity.repository.row_action", prim: "MenuAction" }, label: "danger", items: [
+    { c: { module: "lorehub", point: "entity.repository.row_action", prim: "MenuAction" }, label: "danger", items: [
       { label: "Obliterate files…", icon: "trash", danger: true, run: `PAGES.obliterate('${name}')` },
     ] },
   ]);
   UI.defineMenu("lock", id => {
     const l = D.locks.find(x => x.id === id);
-    return [{ c: { module: "lore", point: "entity.lock.row_action", prim: "MenuAction" }, label: "lore", items: [
+    return [{ c: { module: "lorehub", point: "entity.lock.row_action", prim: "MenuAction" }, label: "lorehub", items: [
       { label: "Force unlock…", icon: "unlock", danger: true, run: `PAGES.forceUnlock('${id}')` },
       { label: "Open repository", icon: "repo", run: `location.href='lore-repo.html?r=${l.repo}'` },
       { label: `Locks by ${l.owner}`, icon: "user", run: `location.href='lore-locks.html?owner=${l.owner}'` },
@@ -34,7 +34,7 @@
   });
 
   P.obliterate = name => UI.confirm({
-    c: { module: "lore", point: "entity.repository.row_action", prim: "ConfirmAction" }, title: `Obliterate files in ${name}`, icon: "trash",
+    c: { module: "lorehub", point: "entity.repository.row_action", prim: "ConfirmAction" }, title: `Obliterate files in ${name}`, icon: "trash",
     body: `<div style="margin-bottom:8px">Permanently purges file content from every revision. Clones that already fetched it keep their copy.</div><div class="form" style="grid-template-columns:110px 1fr">${UI.field({ label: "Path glob", typeName: "glob", value: "Content/Leaked/**", mono: true })}</div>`,
     impact: [["Matching files", "14 in 230 revisions"], ["Content to purge", "2.3 GB"], ["Requires action", '<span class="tag">obliterate</span>']],
     reason: "Why is this content being purged?", typeToConfirm: name, confirm: "Obliterate", done: "Obliterate job queued",
@@ -43,7 +43,7 @@
     const ls = many ? D.locks.filter(l => l.stale) : [D.locks.find(l => l.id === id)];
     const l = ls[0];
     UI.confirm({
-      c: { module: "lore", point: "entity.lock.row_action", prim: "ConfirmAction" }, icon: "unlock",
+      c: { module: "lorehub", point: "entity.lock.row_action", prim: "ConfirmAction" }, icon: "unlock",
       title: many ? `Force unlock ${ls.length} stale locks?` : "Force unlock this file?",
       body: many ? "Both locks are held by sam.o, whose account is suspended." : `<div class="code" style="white-space:normal;overflow-wrap:anywhere">${esc(l.repo)}: ${esc(l.file)}</div>`,
       impact: many ? ls.map(x => [x.repo, `<span class="mono">${esc(x.file.split("/").pop())}</span> · ${x.age}`]) : [["Owner", userCell(l.owner, false)], ["Branch", `<span class="tag">${l.branch}</span>`], ["Held for", l.age + (l.stale ? ' <span class="badge warn">stale</span>' : "")], ["Owner is notified", "yes (notifications)"]],
@@ -54,14 +54,14 @@
 
   // ---------- repositories ----------
   P.loreRepos = {
-    meta: { nav: "lore.repos", crumbs: [loreCrumb, ["Repositories"]] },
+    meta: { nav: "lorehub.repos", crumbs: [loreCrumb, ["Repositories"]] },
     render: () => {
       const tiles = [
         { label: "Repositories", value: "6", delta: "1 created this month" },
         { label: "Store used", value: totalTB.toFixed(2), unit: "TB", delta: `instance store · ${D.billing.volumeTB} TB volume`, bar: Math.round(totalTB / D.billing.volumeTB * 100) },
         { label: "Open locks", value: "26", delta: '<span class="bad-up">2 stale (&gt; 14 d)</span>', href: "lore-locks.html" },
         { label: "Pushes (24 h)", value: "41", delta: "8.6 GB uploaded", spark: [22, 30, 18, 41, 36, 12, 9, 41] },
-      ].map(t => kpi({ ...t, c: { module: "lore", point: "page", prim: "KpiTile" } })).join("");
+      ].map(t => kpi({ ...t, c: { module: "lorehub", point: "page", prim: "KpiTile" } })).join("");
       const rows = D.repos.map(r => ({ href: `lore-repo.html?r=${r.name}`, cells: [
         `<div style="line-height:1.25"><a href="lore-repo.html?r=${r.name}" style="font-weight:500">${r.name}</a><div class="muted" style="font-size:11.5px">${esc(r.desc)}</div></div>`,
         r.public ? badge("Public", "info") : badge("Private", "", true),
@@ -82,10 +82,10 @@
 
   // ---------- repository detail ----------
   const repoTabs = [
-    { module: "lore", id: "branches", label: "Branches", prim: "DataTable + Form", count: r => r.branches },
-    { module: "lore", id: "locks", label: "Locks", prim: "DataTable", count: r => r.locks },
-    { module: "lore", id: "access", label: "Access", prim: "DataTable" },
-    { module: "lore", id: "events", label: "Events", prim: "Timeline" },
+    { module: "lorehub", id: "branches", label: "Branches", prim: "DataTable + Form", count: r => r.branches },
+    { module: "lorehub", id: "locks", label: "Locks", prim: "DataTable", count: r => r.locks },
+    { module: "lorehub", id: "access", label: "Access", prim: "DataTable" },
+    { module: "lorehub", id: "events", label: "Events", prim: "Timeline" },
   ];
   // header facts: id (32 hex), registered at, registered by (user handle Name#1234)
   const repoMeta = r => {
@@ -95,7 +95,7 @@
     return { id: hex(h) + hex(h * 7 + 1) + hex(h * 13 + 2) + hex(h * 17 + 3), at: ["2026-02-03", "2026-02-03", "2026-03-11", "2026-01-20", "2026-04-02", "2026-09-18"][i] + " 10:12", by: `${r.pushBy}#${1000 + (h % 9000)}` };
   };
   P.loreRepo = {
-    meta: { nav: "lore.repos", crumbs: [] },
+    meta: { nav: "lorehub.repos", crumbs: [] },
     render: () => {
       const q = new URLSearchParams(location.search);
       const r = D.repos.find(x => x.name === q.get("r")) || D.repos[0];
@@ -115,9 +115,9 @@
           b.prot ? badge("protected", "accent") : `<span class="muted">—</span>`,
           b.locks || `<span class="muted">0</span>`,
         ] }));
-        const bt = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "DataTable" }, title: "Branches", meta: `${list.length} of ${r.branches}`, flush: true,
+        const bt = panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "DataTable" }, title: "Branches", meta: `${list.length} of ${r.branches}`, flush: true,
           body: table({ cols: [{ label: "Branch" }, { label: "Head" }, { label: "Updated" }, { label: "vs default" }, { label: "Protected" }, { label: "Locks", num: true }], rows, filters: [{ k: "Protected", v: "any" }], searchPlaceholder: "Branch name", total: `${list.length} of ${r.branches} branches`, page: list.length < r.branches ? "1 / " + Math.ceil(r.branches / list.length) : "1 / 1", rowMenu: () => `<button class="btn sm icon ghost">${icon("more")}</button>` }) });
-        const pf = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "Form" }, title: `Protection · <span class="mono">${sel.name}</span>`, meta: sel.prot ? "protected" : "not protected",
+        const pf = panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Form" }, title: `Protection · <span class="mono">${sel.name}</span>`, meta: sel.prot ? "protected" : "not protected",
           body: UI.form({ submit: "Save", note: "Calls BranchProtect / BranchUnprotect on loreserver.", fields: [
             { label: "Branch", typeName: "ref branch", value: sel.name, mono: true, disabled: true },
             { label: "Protected", type: "bool", typeName: "bool", value: sel.prot, help: "Protection is a per-branch PROTECT flag; loreserver has no per-ref patterns. Today only service accounts bypass it; the <span class='tag'>push-protected</span> action (Lead, Admin) becomes the bypass after LEP." },
@@ -131,16 +131,16 @@
         const visMeta = vq === "public" ? "public" : vq === "private" ? "private" : "";
         const visNote = { "not-configured": `${icon("info")} Anonymous browsing is not configured: <span class="mono">LORE_PUBLIC_CLIENT_ID</span> is unset on the lore module, so every repository stays private.`, missing: `${icon("alert")} Anonymous client missing: the configured client no longer exists in accounts. Deleting the anonymous client makes every public repository private. Recreate the client, set <span class="mono">LORE_PUBLIC_CLIENT_ID</span> and make repositories public again.` };
         const visPanel = visNote[vq]
-          ? panel({ c: { module: "lore", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", banner: `<div class="banner ${vq === "missing" ? "warn" : "info"}">${visNote[vq]}</div>`, body: "" , flush: true })
-          : panel({ c: { module: "lore", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", meta: visMeta, state: vq === "managed" ? "readonly" : "ok",
+          ? panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", banner: `<div class="banner ${vq === "missing" ? "warn" : "info"}">${visNote[vq]}</div>`, body: "" , flush: true })
+          : panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Form" }, title: "Visibility", meta: visMeta, state: vq === "managed" ? "readonly" : "ok",
               readonlyText: `Managed on the authz page: the anonymous client holds role <span class="mono">maintainer</span> on this repository. Change it there.`,
               body: () => `<div class="row" style="align-items:center;gap:12px;padding:12px 16px"><span class="badge ${vq === "public" ? "info" : "plain"}">${vq === "public" ? "Public" : "Private"}</span><button class="btn sm" onclick="UI.toast('${vq === "public" ? "Make private" : "Make public"}…','info')">${vq === "public" ? "Make private" : "Make public"}</button></div><div class="dim small" style="padding:0 16px 12px">Anyone can browse this repository in the portal without signing in. Cloning still needs access.</div>` });
         // Access tab: holders of this repository by name. No global role, no overrides matrix (global roles live on the Access control page).
         const rows = D.users.filter(u => u.loreRole && (D.overrides[u.handle]?.[r.name] || u.loreRole) !== "none").map(u => [userCell(u.handle), badge(D.overrides[u.handle]?.[r.name] || u.loreRole, "", true)]);
-        body = visPanel + panel({ c: { module: "lore", point: "entity.repository.tab", prim: "DataTable" }, title: "Who can access this repository", meta: `${rows.length} ${rows.length === 1 ? "holder" : "holders"}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add User…','info')">${icon("plus")} Add User…</button>`,
+        body = visPanel + panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "DataTable" }, title: "Who can access this repository", meta: `${rows.length} ${rows.length === 1 ? "holder" : "holders"}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add User…','info')">${icon("plus")} Add User…</button>`,
           body: table({ pager: false, cols: [{ label: "User" }, { label: "Role" }], rows, rowMenu: () => `<button class="btn sm ghost" onclick="UI.toast('Change role…','info')">Change role…</button><button class="btn sm danger-ghost" onclick="UI.toast('Remove','info')">Remove</button>` }) });
       } else if (active === "events") {
-        body = panel({ c: { module: "lore", point: "entity.repository.tab", prim: "Timeline" }, title: "Events", flush: true, body: timeline(loreTimelineItems(D.loreEvents.filter(e => e.repo === r.name))) });
+        body = panel({ c: { module: "lorehub", point: "entity.repository.tab", prim: "Timeline" }, title: "Events", flush: true, body: timeline(loreTimelineItems(D.loreEvents.filter(e => e.repo === r.name))) });
       }
       return header + body;
     },
@@ -148,9 +148,9 @@
 
   // ---------- permissions ----------
   P.lorePermissions = {
-    meta: { nav: "lore.permissions", crumbs: [loreCrumb, ["Permissions"]] },
+    meta: { nav: "lorehub.permissions", crumbs: [loreCrumb, ["Permissions"]] },
     render: () => {
-      const roleMatrix = panel({ c: { module: "lore", point: "page", prim: "PermissionMatrix" }, title: "Role definitions", meta: "roles × actions", flush: true,
+      const roleMatrix = panel({ c: { module: "lorehub", point: "page", prim: "PermissionMatrix" }, title: "Role definitions", meta: "roles × actions", flush: true,
         tools: `<button class="btn sm">${icon("plus")} Custom role</button>`,
         body: `<div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>Role</th>${D.actions.map(a => `<th class="rot" title="${esc(a.desc)}"><span class="mono">${a.key}</span></th>`).join("")}<th class="num">Users</th></tr></thead><tbody>${D.roles.map(r => `<tr><td><div style="font-weight:500">${r.name} ${r.builtin ? `<span class="muted" title="built-in">${icon("lock")}</span>` : ""}</div><div class="muted" style="font-size:11.5px">${esc(r.desc)}</div></td>${D.actions.map(a => `<td class="cell"><span class="check-cell ${r.actions.includes(a.key) ? "on" : ""} ${r.builtin ? "locked" : ""}">${r.actions.includes(a.key) ? icon("check") : ""}</span></td>`).join("")}<td class="num">${r.users}</td></tr>`).join("")}</tbody></table></div>`,
         foot: `${icon("info")} Built-in roles are fixed. <span class="mono">presign … obliterate</span> use the Lore action vocabulary; <span class="mono">read</span>/<span class="mono">write</span> stand for repository access, and how they map to Lore grants is still open.` });
@@ -171,13 +171,13 @@
       `<span title="${l.since}">${l.stale ? badge(l.age, "warn") : esc(l.age)}</span>`,
       l.desc ? `<span class="dim">${esc(l.desc)}</span>` : `<span class="muted">—</span>`,
     ] }));
-    return panel({ c: { module: "lore", point: o.point || "page", prim: "DataTable" }, title: o.title, flush: true, emptyTitle: "No open locks", emptyIcon: "unlock", state: list.length ? "ok" : "empty", emptyDetail: "Nobody holds a lock here.",
+    return panel({ c: { module: "lorehub", point: o.point || "page", prim: "DataTable" }, title: o.title, flush: true, emptyTitle: "No open locks", emptyIcon: "unlock", state: list.length ? "ok" : "empty", emptyDetail: "Nobody holds a lock here.",
       body: table({ selectable: true, cols, rows, filters: o.hideRepo ? [{ k: "Owner", v: "any" }] : [{ k: "Repository", v: "all" }, { k: "Owner", v: "any" }, { k: "Branch", v: "any" }, `<span class="filter-chip" style="${sel ? "background:var(--warn-soft);color:var(--warn);border-color:transparent" : ""}" onclick="PAGES.staleOnly=!PAGES.staleOnly;REG.render()">${icon("clock")} Older than 14 d${sel ? " ✓" : ""}</span>`],
         searchPlaceholder: "Path contains…", bulk: sel ? `${stale.length} selected <button class="btn sm danger" onclick="PAGES.forceUnlock(null,true)">${icon("unlock")} Force unlock ${stale.length}</button><button class="btn sm ghost">Notify owners</button>` : "",
         rowMenu: (r, i) => rowMenuBtn("lock", list[i].id), total: `${list.length} of ${o.of ?? 26} locks${sel ? " · filtered: older than 14 d" : ""}`, page: !sel && list.length < (o.of ?? 26) ? `1 / ${Math.ceil((o.of ?? 26) / list.length)}` : "1 / 1", footNote: "Locks live in loreserver memory and are lost on restart" }) });
   }
   P.loreLocks = {
-    meta: { nav: "lore.locks", crumbs: [loreCrumb, ["Locks"]] },
+    meta: { nav: "lorehub.locks", crumbs: [loreCrumb, ["Locks"]] },
     render: () => {
       const q = new URLSearchParams(location.search);
       if (P.staleOnly === undefined) P.staleOnly = q.get("stale") === "1";
@@ -194,9 +194,9 @@
 
   // ---------- server instance ----------
   P.loreServer = {
-    meta: { nav: "lore.server", crumbs: [loreCrumb, ["Server instance"]] },
+    meta: { nav: "lorehub.server", crumbs: [loreCrumb, ["Server instance"]] },
     render: () => {
-      const proc = panel({ c: { module: "lore", point: "page", prim: "ProcessStatus" }, title: "loreserver · lore-01",
+      const proc = panel({ c: { module: "lorehub", point: "page", prim: "ProcessStatus" }, title: "loreserver · lore-01",
         tools: `<button class="btn sm" onclick="PAGES.restartLore()">${icon("refresh")} Restart</button><button class="btn sm">${icon("download")} Logs</button>`,
         body: `<div class="row" style="gap:16px;align-items:flex-start;flex-wrap:wrap"><div style="min-width:180px"><div class="muted" style="font-size:12px">State</div><div class="row" style="font-size:18px;font-weight:600;margin:4px 0"><span class="dot ok" style="width:10px;height:10px"></span>Running</div><div class="seg" style="margin-top:6px"><button class="on">running</button><button>restarting</button><button>crashed</button></div><div class="muted" style="font-size:11px;margin-top:4px">supervisor states (weles)</div></div><div class="grow">${props([
           ["Version", `<span class="mono">loreserver 0.1.0 (cb5b536)</span> ${badge("stock binary", "", true)}`],
@@ -207,16 +207,16 @@
           ["Last health check", `${badge("ok", "ok")} <span class="mono">GET /health_check</span> · 2 s ago · 11 ms`],
           ["Auth mode", `UrcAuthApi adapter → swarog lore-svc <span class="muted">(online CheckUserPermission)</span>`],
         ])}</div></div>` });
-      const store = panel({ c: { module: "lore", point: "page", prim: "PropertyList" }, title: "Store",
+      const store = panel({ c: { module: "lorehub", point: "page", prim: "PropertyList" }, title: "Store",
         body: `${props([["Path", `<span class="mono">D:\\lore\\store</span>`], ["Used", `${totalTB.toFixed(2)} TB of ${D.billing.volumeTB} TB volume`], ["Measured", "size of the store directory (hourly)"], ["Lock store", `${badge("in-memory", "warn")} LocalLockStore`]])}<div class="kpi" style="padding:10px 0 0;min-height:0"><div class="bar"><i style="width:66%"></i></div><div class="kpi-delta" style="margin-top:4px">66% of volume</div></div>`,
         foot: `${icon("alert")} 26 locks are held in RAM and will be lost on restart.` });
-      const checks = panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Health checks", meta: "HTTP :41339 · every 10 s", flush: true,
+      const checks = panel({ c: { module: "lorehub", point: "page", prim: "DataTable" }, title: "Health checks", meta: "HTTP :41339 · every 10 s", flush: true,
         foot: `${icon("info")} weles probes <span class="mono">/readyz</span> by default; lore-01 needs a <span class="mono">health_path</span> setting (open gap).`,
         body: table({ pager: false, cols: [{ label: "Time" }, { label: "Probe" }, { label: "Result" }, { label: "Latency", num: true }], rows: [["14:12:30", "GET /health_check", "ok", "11 ms"], ["14:12:20", "GET /health_check", "ok", "9 ms"], ["14:12:10", "GET /health_check", "ok", "14 ms"], ["2026-10-21 12:01:44", "GET /health_check", "fail", "timeout"]].map(r => [`<span class="mono">${r[0]}</span>`, r[1], status(r[2]), r[3]]) }) });
-      const streams = panel({ c: { module: "lore", point: "page", prim: "ServiceStatus" }, title: "Notification streams", meta: "NotificationService.Subscribe, one per repository", flush: true,
+      const streams = panel({ c: { module: "lorehub", point: "page", prim: "ServiceStatus" }, title: "Notification streams", meta: "NotificationService.Subscribe, one per repository", flush: true,
         body: UI.services(D.repos.map((r, i) => ({ name: r.name, state: i === 3 ? "degraded" : "running", p99: i === 3 ? "lag 4 s" : "lag 0", note: i === 3 ? "reconnected 2× in 1 h; the stream is at-most-once, so events during the gap are lost" : "" })), { bars: false }),
         foot: `${icon("info")} Events are copied onto durable <span class="mono">lore.*</span> topics. Repository create/obliterate are not streamed by stock loreserver.` });
-      const hist = panel({ c: { module: "lore", point: "page", prim: "Timeline" }, title: "Process history", flush: true, body: timeline([
+      const hist = panel({ c: { module: "lorehub", point: "page", prim: "Timeline" }, title: "Process history", flush: true, body: timeline([
         { day: "Oct 21", t: "12:02", html: "Started <span class='mono'>0.1.0</span>", meta: "after restart by marta.k", icon: "play", tone: "ok" },
         { day: "Oct 21", t: "12:01", html: "Restart requested", meta: "marta.k · reason: config reload ([server.auth])", icon: "refresh", tone: "warn" },
         { day: "Oct 19", t: "03:14", html: "Crashed: out of file descriptors", meta: "supervisor restarted in 4 s · 11 locks lost", icon: "alert", tone: "err" },
@@ -226,7 +226,7 @@
         `<div class="grid g-21" style="margin-bottom:12px">${proc}${store}</div><div class="grid g-2" style="margin-bottom:12px">${streams}${checks}</div>${hist}`;
     },
   };
-  P.restartLore = () => UI.confirm({ c: { module: "lore", point: "page", prim: "ConfirmAction" }, title: "Restart loreserver?", icon: "refresh", tone: "danger",
+  P.restartLore = () => UI.confirm({ c: { module: "lorehub", point: "page", prim: "ConfirmAction" }, title: "Restart loreserver?", icon: "refresh", tone: "danger",
     body: "Clients see connection errors for ~5 s and retry automatically.",
     impact: [["Locks lost (in-memory store)", "<span style='color:var(--err)'>26 locks in 4 repositories</span>"], ["Active transfers", "3 pushes in flight will be aborted"], ["Lock owners notified", "8 users"]],
     reason: "Why restart?", typeToConfirm: "lore-01", confirm: "Restart", done: "Restart requested" });
@@ -236,16 +236,16 @@
     return list.map(e => ({ t: e.t, day: e.day, icon: e.icon, tone: e.tone, html: `${userCell(e.who)} ${esc(e.text)} <span class="muted">in</span> ${repoLink(e.repo)} <span class="tag">${esc(e.branch)}</span>`, meta: e.detail ? esc(e.detail) : "" }));
   }
   P.loreEvents = {
-    meta: { nav: "lore.events", crumbs: [loreCrumb, ["Events"]] },
+    meta: { nav: "lorehub.events", crumbs: [loreCrumb, ["Events"]] },
     render: () => {
       const types = ["push", "branch", "lock", "unlock", "protect"];
       const filt = P.evType;
       const list = D.loreEvents.filter(e => !filt || e.type === filt);
-      const tl = panel({ c: { module: "lore", point: "page", prim: "Timeline" }, flush: true, title: "Timeline", meta: "durable lore.* topics",
+      const tl = panel({ c: { module: "lorehub", point: "page", prim: "Timeline" }, flush: true, title: "Timeline", meta: "durable lore.* topics",
         tools: `<span class="badge ok">live</span>`,
         body: `<div class="tbl-toolbar"><div class="seg"><button class="${!filt ? "on" : ""}" onclick="PAGES.evType='';REG.render()">All</button>${types.map(t => `<button class="${filt === t ? "on" : ""}" onclick="PAGES.evType='${t}';REG.render()">${t}</button>`).join("")}</div><span class="filter-chip">Repository: <b>all</b><span class="x">${icon("x")}</span></span><span class="filter-chip">User: <b>any</b><span class="x">${icon("x")}</span></span></div>${list.length ? timeline(loreTimelineItems(list)) : UI.stateBlock("empty", { title: "No events match", detail: "Clear a filter to see more.", actions: "" })}`,
         foot: `<button class="btn sm">Load older</button><span>Showing ${list.length} events since yesterday 10:00</span>` });
-      const counts = panel({ c: { module: "lore", point: "page", prim: "PropertyList" }, title: "Last 24 h", body: props([["Pushes", "41 · 8.6 GB"], ["Branches created / deleted", "3 / 1"], ["Locks taken / released", "29 / 22"], ["Force unlocks", '<span style="color:var(--err)">1</span>'], ["Protection changes", "1"]]) });
+      const counts = panel({ c: { module: "lorehub", point: "page", prim: "PropertyList" }, title: "Last 24 h", body: props([["Pushes", "41 · 8.6 GB"], ["Branches created / deleted", "3 / 1"], ["Locks taken / released", "29 / 22"], ["Force unlocks", '<span style="color:var(--err)">1</span>'], ["Protection changes", "1"]]) });
       const sub = panel({ c: { module: "core.events", point: "page", prim: "ServiceStatus" }, title: "Consumers of lore.*", flush: true,
         body: UI.services(D.subs.filter(s => s.topic.startsWith("lore.")).map(s => ({ name: s.id, state: s.state, p99: `lag ${s.lag}` })), { bars: false }),
         foot: `<a href="events.html">Event plane ${icon("right")}</a>` });
@@ -255,7 +255,7 @@
 
   // ---------- billing ----------
   P.loreBilling = {
-    meta: { nav: "lore.billing", crumbs: [loreCrumb, ["Billing & usage"]] },
+    meta: { nav: "lorehub.billing", crumbs: [loreCrumb, ["Billing & usage"]] },
     render: () => {
       const b = D.billing;
       const tiles = [
@@ -263,14 +263,14 @@
         { label: "Store (current)", value: totalTB.toFixed(2), unit: "TB", bar: 66, delta: `of ${b.volumeTB} TB volume` },
         { label: "Growth (30 d)", value: "+1.19", unit: "TB", delta: "Sep → Oct" },
         { label: "Last snapshot", value: "14:00", delta: "scheduler · lore.billing_snapshot · hourly" },
-      ].map(t => kpi({ ...t, c: { module: "lore", point: "page", prim: "KpiTile" } })).join("");
-      const ch = panel({ c: { module: "lore", point: "page", prim: "TimeSeriesChart" }, title: "Seats and store over time", meta: "monthly peak",
+      ].map(t => kpi({ ...t, c: { module: "lorehub", point: "page", prim: "KpiTile" } })).join("");
+      const ch = panel({ c: { module: "lorehub", point: "page", prim: "TimeSeriesChart" }, title: "Seats and store over time", meta: "monthly peak",
         tools: `<div class="legend"><span><i style="background:var(--chart-1)"></i>Seats</span><span><i style="background:var(--chart-2)"></i>Store (TB)</span></div><div class="seg"><button class="on">6 mo</button><button>12 mo</button></div>`,
         body: UI.chart({ labels: b.months, right: true, aria: "Seats and terabytes per month", series: [{ values: b.seats, max: 10, color: "var(--chart-1)", unit: "seats" }, { values: b.tb, max: 15, color: "var(--chart-2)", unit: "TB" }] }) });
       const rows = b.months.map((m, i) => [m + " 2026", b.seats[i], b.tb[i].toFixed(2) + " TB", i ? `<span style="color:${b.tb[i] - b.tb[i - 1] > 1.4 ? "var(--warn)" : "var(--text-2)"}">+${(b.tb[i] - b.tb[i - 1]).toFixed(2)}</span>` : "—", i === 5 ? badge("open", "info") : badge("closed", "", true)]).reverse();
-      const tbl = panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Monthly usage", flush: true, tools: `<button class="btn sm">${icon("download")} CSV</button>`,
+      const tbl = panel({ c: { module: "lorehub", point: "page", prim: "DataTable" }, title: "Monthly usage", flush: true, tools: `<button class="btn sm">${icon("download")} CSV</button>`,
         body: table({ pager: false, cols: [{ label: "Month" }, { label: "Peak seats", num: true }, { label: "Store", num: true }, { label: "Δ TB", num: true }, { label: "Period" }], rows }) });
-      const seats = panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Seat holders", meta: "8", flush: true,
+      const seats = panel({ c: { module: "lorehub", point: "page", prim: "DataTable" }, title: "Seat holders", meta: "8", flush: true,
         body: table({ pager: false, cols: [{ label: "User" }, { label: "Role" }, { label: "Since" }, { label: "Last Lore activity" }], rows: D.users.filter(u => u.loreRole).map(u => [userCell(u.handle), badge(u.loreRole, "", true), u.seatSince, u.status === "suspended" ? `<span class="row">${badge("suspended · still counted", "warn")}</span>` : u.lastSeen]) }),
         foot: `${icon("info")} Whether a suspended user still counts as a seat needs an owner decision.` });
       return P.head("Billing & usage", "Per-deployment usage reported by the lore module: seats = users with Lore access, TB = size of this instance's store.", `<button class="btn">${icon("download")} Usage report</button>`) +

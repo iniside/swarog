@@ -143,9 +143,9 @@ the game modules is defined or tested today.
   their actions, write grants as resources come and go, and query what a principal may
   do. Every op is wire-only (internal edge); roles are edited through the module's
   service, not the wire.
-- **lore** — the Swarog side of a Lore version-control server: a registry of the
+- **lorehub** — the Swarog side of a Lore version-control server: a registry of the
   repositories Lore registered, whose per-repository permissions are authz grants on
-  a `lore` resource kind. Runs as `lore-svc`; no client-facing op yet.
+  a `lorehub` resource kind. Runs as `lorehub-svc`; no client-facing op yet.
 - **config** — database-backed settings with a monotonic revision, live reload
   through the invalidation plane, and a durable `config.changed` event.
 - **admin** — the GameOps portal at `/admin`: session authentication with CSRF
@@ -280,7 +280,7 @@ can seed one admin with a prompted password. It never overwrites an existing `.e
 The module set is chosen at build time by the Cargo features of `cmd/server`. The base modules (the
 `# base:` line of `cmd/server/Cargo.toml`) are always built; `--profile` picks one of `profile-full`
 (every module and the dev demo SPA, the default), `profile-game` (every game module, audit and mail, no
-Lore) or `profile-lore` (lore, review, tracker, audit and notifications); `--modules` adds single modules plus the modules they
+Lore) or `profile-lorehub` (lorehub, review, tracker, audit and notifications); `--modules` adds single modules plus the modules they
 require. With neither flag a re-run uses the selection `.env` records as `SWAROG_FEATURES`, a first install
 on a terminal shows a menu, and otherwise the build is `profile-full`. An existing `.env` without
 `SWAROG_FEATURES` counts as `profile-full`, and a selection with another module set than the recorded one is

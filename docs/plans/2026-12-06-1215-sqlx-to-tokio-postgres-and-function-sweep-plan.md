@@ -4,6 +4,8 @@ Status: approved 2026-12-06 (amended 2026-12-07: keep `bus.emit_tx` in Rust, add
 
 Erratum (2026-12-11, before the remaining steps run): the player → user rename landed first, so every table column is `user_id`, every function takes a user id, and the purge sweep is `user-purge`; see [the rename plan](2026-12-11-0930-player-to-user-rename-plan.md).
 
+Erratum (2026-12-14, before the remaining steps run): the lore → lorehub rename landed first, so the lore parts of Steps 4, 5, 18 and 24(b) and the Footprint read `modules/lore`, module `lore`, the `lore` crate and schema `lore` where it is now `modules/lorehub`, `lorehub`, `lorehub` and `lorehub`; see [the rename plan](2026-12-14-0918-lore-to-lorehub-rename-plan.md).
+
 ## Context
 
 Owner, 2026-12-06: "dobra claude nie ma co wiecej sie krecic w kolko realnie zostalo nam tylko przepisanie

@@ -1,6 +1,6 @@
 # Processctl
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -116,7 +116,7 @@ _None._
 ### Known limits (lore-my-repositories step 11)
 
 - [ ] **A missing peer address in the fleet goes unnoticed**
-  Every Edge address default in `cmd/gateway-svc/src/addrs.rs` (e.g. lore's `127.0.0.1:9019`, :247-252, and the
+  Every Edge address default in `cmd/gateway-svc/src/addrs.rs` (e.g. lorehub's `127.0.0.1:9019`, :247-252, and the
   stub default in `cmd/gateway-svc/src/lib.rs:187-190`) equals the port the proof fleet gives that service
   (`tools/processctl/src/fleet.rs:994-1010`), so a `*_EDGE_ADDR` the fleet forgets to set still dials the right process and
   no check goes red. Found by the proof-auditor of 8c6c8536 (2026-12-10). Owner 2026-12-10: record it, fix later
@@ -126,7 +126,7 @@ _None._
 
 - [ ] **The fleet test builds its own Lore resource server**
   `lore_resource_server_env_in_both_topologies` (tools/processctl/src/fleet_tests.rs:420) validates a hand-built
-  `ResourceServer` (`actions: ["read"]`, its own resource id template) instead of lore's `catalog::resource_server`
-  (modules/lore/src/catalog.rs:77-98, `pub(crate)`), so a lore rule that ties the audience or template to the other fields
-  is caught only when lore fails at boot. The `PROOF_LORE_*` constants also serve the Development flavor; the prefix
+  `ResourceServer` (`actions: ["read"]`, its own resource id template) instead of lorehub's `catalog::resource_server`
+  (modules/lorehub/src/catalog.rs:77-98, `pub(crate)`), so a lorehub rule that ties the audience or template to the other fields
+  is caught only when lorehub fails at boot. The `PROOF_LORE_*` constants also serve the Development flavor; the prefix
   says otherwise. Source: core-reviewer and proof-auditor of eb04edd2 (2026-11-29).

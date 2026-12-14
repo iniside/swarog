@@ -122,12 +122,12 @@ window.DATA = (() => {
     { name: "scheduler-svc", module: "scheduler", state: "running", version: "0.42.1", uptime: "6 d 4 h", p99: "6 ms", restarts: 0 },
     { name: "audit-svc", module: "audit", state: "running", version: "0.42.1", uptime: "6 d 4 h", p99: "10 ms", restarts: 0 },
     { name: "apikeys-svc", module: "apikeys", state: "running", version: "0.42.1", uptime: "6 d 4 h", p99: "5 ms", restarts: 0 },
-    { name: "lore-svc", module: "lore", state: "running", version: "0.1.0", uptime: "1 d 2 h", p99: "33 ms", restarts: 0 },
+    { name: "lorehub-svc", module: "lorehub", state: "running", version: "0.1.0", uptime: "1 d 2 h", p99: "33 ms", restarts: 0 },
   ];
 
   const apiRoles = [
     { name: "game-server", scopes: ["match.report", "rating.write", "inventory.grant", "wallet.grant", "storage.write"], keys: 3 },
-    { name: "ci-build", scopes: ["lore.presign", "lore.read", "config.read"], keys: 2 },
+    { name: "ci-build", scopes: ["lorehub.presign", "lorehub.read", "config.read"], keys: 2 },
     { name: "analytics-export", scopes: ["audit.read", "wallet.ledger.read", "accounts.read"], keys: 1 },
     { name: "support-bot", scopes: ["accounts.read", "mail.send", "notifications.send"], keys: 1 },
   ];
@@ -152,8 +152,8 @@ window.DATA = (() => {
   ];
 
   const subs = [
-    { id: "audit.lore-branch-pushed.v1", topic: "lore.branch.pushed", module: "audit", cursor: "1/18442/0", lag: "0", state: "active" },
-    { id: "notifications.lore-resource-locked.v1", topic: "lore.resource.locked", module: "notifications", cursor: "1/9204/0", lag: "6", state: "active" },
+    { id: "audit.lorehub-branch-pushed.v1", topic: "lorehub.branch.pushed", module: "audit", cursor: "1/18442/0", lag: "0", state: "active" },
+    { id: "notifications.lorehub-resource-locked.v1", topic: "lorehub.resource.locked", module: "notifications", cursor: "1/9204/0", lag: "6", state: "active" },
     { id: "wallet.user-promoted.v1", topic: "user.promoted", module: "wallet", cursor: "1/40118/0", lag: "273", state: "active" },
     { id: "notifications.wallet-changed.v1", topic: "wallet.changed", module: "notifications", cursor: "1/88160/0", lag: "6", state: "active" },
     { id: "inventory.character-created.v1", topic: "character.created", module: "inventory", cursor: "1/12904/0", lag: "118", state: "paused", poison: { id: "a3f9c2d1", err: "bus: JSON codec error: missing field `class` at line 1 column 126", at: "Oct 22 09:41" } },
@@ -191,14 +191,14 @@ window.DATA = (() => {
   const schedules = [
     { id: "daily.leaderboard_reset", every: "every 24 h", next: "tomorrow 07:00", lastAt: "07:00" },
     { id: "season4.rewards", every: "every 24 h", next: "—", lastAt: "12:00" },
-    { id: "lore.billing_snapshot", every: "every 1 h", next: "15:00", lastAt: "14:00" },
+    { id: "lorehub.billing_snapshot", every: "every 1 h", next: "15:00", lastAt: "14:00" },
     { id: "storage.gc", every: "every 24 h", next: "tomorrow 03:30", lastAt: "03:30" },
     { id: "accounts.purge_deleted", every: "every 24 h", next: "tomorrow 04:00", lastAt: "04:00" },
     { id: "weekend.xp_boost", every: "every 168 h", next: "Fri 18:00", lastAt: "Fri 18:00" },
   ];
   const fires = [
-    { at: "14:00:00", id: "lore.billing_snapshot" },
-    { at: "13:00:00", id: "lore.billing_snapshot" },
+    { at: "14:00:00", id: "lorehub.billing_snapshot" },
+    { at: "13:00:00", id: "lorehub.billing_snapshot" },
     { at: "12:00:00", id: "season4.rewards" },
     { at: "07:00:00", id: "daily.leaderboard_reset" },
     { at: "04:00:00", id: "accounts.purge_deleted" },
@@ -239,7 +239,7 @@ window.DATA = (() => {
     { key: "storage.save_quota_mb", type: "int", value: "64", rev: 3, by: "marta.k", at: "Sep 11" },
     { key: "xp.weekend_multiplier", type: "float", value: "1.5", rev: 9, by: "scheduler", at: "Oct 17" },
     { key: "motd.text", type: "string", value: "Season 4: Frostreach is live!", rev: 22, by: "aiko.tanaka", at: "12:01" },
-    { key: "lore.max_lock_age_days", type: "int", value: "14", rev: 2, by: "marta.k", at: "Oct 20" },
+    { key: "lorehub.max_lock_age_days", type: "int", value: "14", rev: 2, by: "marta.k", at: "Oct 20" },
   ];
 
   const billing = {
@@ -340,7 +340,7 @@ window.DATA = (() => {
         { resource: "8a07b6f3-polish-players", user: "tomasz.w", role: "admin" },
         { resource: "8a07b6f3-polish-players", client: "svc-moderation", role: "member" },
       ] },
-    { kind: "repo", owner: "lore", creator: "maintainer", revision: 1, actions: ["read", "write", "lock", "admin"],
+    { kind: "repo", owner: "lorehub", creator: "maintainer", revision: 1, actions: ["read", "write", "lock", "admin"],
       roles: [
         { name: "maintainer", actions: ["read", "write", "lock", "admin"], full: true, holders: 2 },
         { name: "writer", actions: ["read", "write", "lock"], holders: 4 },

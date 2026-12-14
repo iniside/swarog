@@ -68,7 +68,7 @@ window.UI = (() => {
     portal: "#475569", admin: "#475569", accounts: "#2563eb", characters: "#0e7490", inventory: "#b45309", wallet: "#c026d3",
     friends: "#db2777", groups: "#7c3aed", party: "#9333ea", notifications: "#0891b2", mail: "#ea580c",
     storage: "#0d9488", match: "#4d7c0f", rating: "#65a30d", leaderboard: "#15803d", config: "#a16207",
-    scheduler: "#be185d", audit: "#334155", apikeys: "#4338ca", lore: "#dc2626", "core.events": "#0369a1",
+    scheduler: "#be185d", audit: "#334155", apikeys: "#4338ca", lorehub: "#dc2626", "core.events": "#0369a1",
   };
 
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

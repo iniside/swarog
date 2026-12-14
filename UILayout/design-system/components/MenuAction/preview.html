@@ -18,7 +18,7 @@
   S.defineMenu("demo", function () { return [
     { c: { module: "accounts", point: "entity.user.row_action", prim: "MenuAction" }, label: "accounts", items: [{ label: "Open detail", icon: "external" }, { label: "Suspend account…", icon: "ban" }, { label: "Delete account…", icon: "trash", danger: true }] },
     { c: { module: "wallet", point: "entity.user.row_action", prim: "MenuAction" }, label: "wallet", note: '<span style="color:var(--err)">unavailable</span>', items: [{ label: "Grant currency…", icon: "gift", disabled: "wallet module unavailable" }] },
-    { c: { module: "lore", point: "entity.user.row_action", prim: "MenuAction" }, label: "lore", items: [{ label: "Change Lore role…", icon: "shield" }, { label: "Release all locks…", icon: "unlock", danger: true }] }]; });
+    { c: { module: "lorehub", point: "entity.user.row_action", prim: "MenuAction" }, label: "lorehub", items: [{ label: "Change LoreHub role…", icon: "shield" }, { label: "Release all locks…", icon: "unlock", danger: true }] }]; });
   var root = document.getElementById("root");
   root.innerHTML = '<div><button class="btn" id="open">' + S.icon("more") + ' Row actions for aiko.tanaka</button></div>';
   var b = document.getElementById("open");

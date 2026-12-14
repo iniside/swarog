@@ -9,7 +9,7 @@ crate draws (`portal/src/templates/*.html` and the Rust that fills them). Each r
 the portal line; "none" means the portal draws nothing for it. Lines are in the page's mockup file and in the
 page's template unless a row names another file. On 2026-12-12 every missing or differing row that was not yet
 in `docs/todo/` was spot-checked at both anchors; rows found false were dropped or corrected (see
-[Corrections](#corrections)). The open work is in `docs/todo/lore.md`, `docs/todo/review.md`,
+[Corrections](#corrections)). The open work is in `docs/todo/lorehub.md`, `docs/todo/review.md`,
 `docs/todo/notifications.md` and `docs/todo/accounts.md`, under "Portal mockup fidelity" subsections. A status
 marked "(recorded)" was already a TODO item before this inventory.
 
@@ -572,9 +572,9 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
 | Home nav item | B | A `/` Home route (see Home) | `portal/src/browse_pages.rs:36` |
-| Repository sub-items | C | Stored pins (module: owner's call); B fallback: first N rows of `lore.list` (hypothesis: meaning) | `UILayout/portal/index.html:32-34` |
+| Repository sub-items | C | Stored pins (module: owner's call); B fallback: first N rows of `lorehub.list` (hypothesis: meaning) | `UILayout/portal/index.html:32-34` |
 | Review requested / Mine counts | B | Two `review.list` calls with `reviewer_id` / `author_id` | `api/review/api/src/lib.rs:259-268` |
-| My locks count | B | Walk the `lore.myLocks` pages (C for a count op) | `portal/src/gateway.rs:381` |
+| My locks count | B | Walk the `lorehub.myLocks` pages (C for a count op) | `portal/src/gateway.rs:381` |
 | Display name + login | C: accounts (owner, 2026-12-12) | A user-set display name and a show-as choice ("Profile fields beyond the handle", `docs/todo/accounts.md`); today's `display_name` is the handle's base | `api/accounts/api/src/lib.rs:510`; `portal/src/session.rs:50` |
 | Search | D | No search RPC in Lore; MR text query and people lookup would be C | `thin_client.proto:12-23` |
 | Bell menu | B | Newest `notifications.list` rows in a dropdown | `portal/src/browse_pages.rs:44-57` |
@@ -590,11 +590,11 @@ settings hold only rows recorded before this inventory and were not classified; 
 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
-| `/` opens Home; crumb, h1, repository count | B | New route and view over `lore.list` | `portal/src/browse_pages.rs:36` |
+| `/` opens Home; crumb, h1, repository count | B | New route and view over `lorehub.list` | `portal/src/browse_pages.rs:36` |
 | Review requested panel | B | `review.list` by `reviewer_id`; Other reviewers needs one `review.get` per row, or C (reviewers on list items) | `api/review/api/src/lib.rs:226,259` |
 | Your open merge requests panel | B | `review.list` by `author_id`; the Merge column needs a merge-box diff per row (cost: hypothesis) | `portal/src/merge_box.rs` |
-| Recent activity | C: lore | A user op reading `lore.events` for readable repositories (hypothesis) | `modules/lore/src/event_log.rs` |
-| Your locks panel | B | `lore.myLocks`; `stale` is in the DTO | `api/lore/api/src/lib.rs:175,380` |
+| Recent activity | C: lore | A user op reading `lorehub.events` for readable repositories (hypothesis) | `modules/lorehub/src/event_log.rs` |
+| Your locks panel | B | `lorehub.myLocks`; `stale` is in the DTO | `api/lorehub/api/src/lib.rs:175,380` |
 | Pinned repositories | C | Stored pins plus ops | none exists |
 
 ### Repository files
@@ -607,7 +607,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | "Connect a device" link | A | Link the existing text (hypothesis: target URL) | `portal/src/templates/repo-files.html:57` |
 | About: Size on main | B | Sum the root's `TreeNode.size` | `model.proto:139` |
 | About: Revisions | D | No count RPC; the tip `Revision.number` only approximates | `portal/src/pages.rs:325` |
-| About: Lead | C: lore | `lore.members` needs admin or owner; a reader-callable read | `api/lore/api/src/lib.rs:299` |
+| About: Lead | C: lore | `lorehub.members` needs admin or owner; a reader-callable read | `api/lorehub/api/src/lib.rs:299` |
 | About: Protected branches | D | No protection read-back, only BranchProtect/Unprotect; owner 2026-12-01: leave as is | `G:/References/lore/lore-server/src/legacy/proto/revision.proto:26-27` |
 | About: Your access | B | As the header access badge | `portal/src/lore/mod.rs:127` |
 | Open merge requests panel | B | `review.list` by repository, open | `api/review/api/src/lib.rs:259` |
@@ -619,7 +619,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 |---|---|---|---|
 | Crumbs per folder segment | A | Override `crumb_tail`; `crumbs` is in the context | `portal/src/pages.rs:434,527` |
 | Go to file | B (costly) | As on Repository files | |
-| Lock chips on files | B | Page `lore.locks` as the file page does (1000 cap); a path filter on `lore.locks` is C | `api/lore/api/src/lib.rs:367` |
+| Lock chips on files | B | Page `lorehub.locks` as the file page does (1000 cap); a path filter on `lorehub.locks` is C | `api/lorehub/api/src/lib.rs:367` |
 | Folder file counts, footer recursive count | B (costly) | Subtree walks | `model.proto:139` |
 
 ### File text
@@ -643,8 +643,8 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Type line | B | Extension-to-type table plus the binary flag | `portal/src/pages.rs:606-607` |
 | Lockable | D | No lockable attribute in Lore (hypothesis: grep lower bound) | |
 | Revisions count and stored size | D | No path-filtered revision list; one RevisionDiff per revision is O(history) | `G:/References/lore/lore-proto/proto/model.proto:248-253` |
-| Lock id, machine, branch | C: lore / D / B | Lock id: the stored hash (see Repository locks); machine: Lore's `Lock` is resource, owner, `locked_at`; branch: `loreapi::Lock.branch` | `G:/References/lore/lore-proto/proto/lock.proto:21-31`; `api/lore/api/src/lib.rs:159` |
-| Stale lockbox state | B | Keep `Lock.stale` in `LockView`; 14 d is `STALE_LOCK_DAYS` | `portal/src/pages.rs:556-561`; `api/lore/api/src/lib.rs:53` |
+| Lock id, machine, branch | C: lore / D / B | Lock id: the stored hash (see Repository locks); machine: Lore's `Lock` is resource, owner, `locked_at`; branch: `lorehubapi::Lock.branch` | `G:/References/lore/lore-proto/proto/lock.proto:21-31`; `api/lorehub/api/src/lib.rs:159` |
+| Stale lockbox state | B | Keep `Lock.stale` in `LockView`; 14 d is `STALE_LOCK_DAYS` | `portal/src/pages.rs:556-561`; `api/lorehub/api/src/lib.rs:53` |
 | Lock button, read-only text | B (owner, 2026-12-12) | Lore's `LockService.Lock` exists; see the decision below | `lock.proto:39` |
 | History of this file panel | D | As Revisions | `model.proto:248-253` |
 | Referenced in panel | D | No asset dependency graph in Lore (hypothesis) | |
@@ -670,7 +670,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Browse files at this revision | B | Revision-aware file pages | `portal/src/browse_pages.rs:310` |
 | Copy id; selected-file marker | A | Signature on the page; `:target` CSS | `portal/src/templates/revision.html:13`; `file-row.html:2` |
 | Parents with branch names; ±MB; size delta | B | `Parent.identifier.branch_id` through BranchList; sums of the asset diffs' sizes | `thin_client/v1/model.proto:189-196`; `file-diff.html:49-52` |
-| "Contained in main · not in …" | C: lore | A user op over the ancestry check (`Revisions::merged_heads` is wire-only); B fallback: capped walks (hypothesis) | `api/lore/api/src/lib.rs:235` |
+| "Contained in main · not in …" | C: lore | A user op over the ancestry check (`Revisions::merged_heads` is wire-only); B fallback: capped walks (hypothesis) | `api/lorehub/api/src/lib.rs:235` |
 | Line and file comment threads | C | Revision comments: new storage and ops, module decided in the plan (decision 1); review comments belong to a merge request today | `api/review/api/src/lib.rs:358` |
 | Asset thumbnails, engine metadata | D | Previews owner-deferred | |
 
@@ -702,7 +702,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
-| New MR on the cross-repo list | B | A pick-a-repository step from `lore.list` | `portal/src/merge_request_new.rs` |
+| New MR on the cross-repo list | B | A pick-a-repository step from `lorehub.list` | `portal/src/merge_request_new.rs` |
 | Repository / Author / Reviewer filters | B | `list` already takes them | `api/review/api/src/lib.rs:259-268` |
 | Label / Target branch / text filters | C: review | New `list` parameters | same signature |
 | Reviewers column | C: review | Reviewers on list items; B workaround: one `get` per row | |
@@ -737,7 +737,7 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Revision count, tab counts | B | Revision walk | |
 | Edit / Review buttons | B | Add `May` and its forms to `FilesPage` | `portal/src/merge_request_pages.rs:172` |
 | Binary total, viewed count, filter box, folder tree, per-file viewed and lock icons | B | View-model work; locks via the locks helper (filter box: hypothesis) | `portal/src/merge_request_files.rs`; `portal/src/pages_history.rs:266` |
-| Lock id in the lock banners | C: lore | Lock state is B; the id needs lore's stored hash | `api/lore/api/src/lib.rs:159-176` |
+| Lock id in the lock banners | C: lore | Lock state is B; the id needs lore's stored hash | `api/lorehub/api/src/lib.rs:159-176` |
 | Asset thumbnails, facts | D | No preview RPC | |
 
 ### Merge box states
@@ -755,11 +755,11 @@ settings hold only rows recorded before this inventory and were not classified; 
 
 | Item | Bucket | What it takes | Evidence |
 |---|---|---|---|
-| Counts on All / Mine / Stale | C: lore | Counts on `lore.locks`; All alone is B via `ListedRepository.locks` | `portal/src/lore/mod.rs:136` |
-| Holder and Path chips, path input | C: lore | Owner and path-prefix parameters on `lore.locks` | `modules/lore/src/locks.rs:72-75`; `modules/lore/src/admin_reads.rs:414` |
-| Lock id | C: lore | Return the stored `hash` as the id; an "L-2290" number does not exist in Lore (D for that form) | `modules/lore/src/lib.rs:176-184` |
+| Counts on All / Mine / Stale | C: lore | Counts on `lorehub.locks`; All alone is B via `ListedRepository.locks` | `portal/src/lore/mod.rs:136` |
+| Holder and Path chips, path input | C: lore | Owner and path-prefix parameters on `lorehub.locks` | `modules/lorehub/src/locks.rs:72-75`; `modules/lorehub/src/admin_reads.rs:414` |
+| Lock id | C: lore | Return the stored `hash` as the id; an "L-2290" number does not exist in Lore (D for that form) | `modules/lorehub/src/lib.rs:176-184` |
 | "Showing 8 of 14", pager | B | Total from `ListedRepository.locks` (hypothesis); a cursor trail | `portal/src/locks_pages.rs:148-152` |
-| Footer stale rule | B | The lock ops answer the rule: the portal sees only a `stale` bool, and a literal 14 d would copy `STALE_LOCK_DAYS` | `portal/src/gateway.rs:139-141`; `api/lore/api/src/lib.rs:53` |
+| Footer stale rule | B | The lock ops answer the rule: the portal sees only a `stale` bool, and a literal 14 d would copy `STALE_LOCK_DAYS` | `portal/src/gateway.rs:139-141`; `api/lorehub/api/src/lib.rs:53` |
 
 ### My locks
 
@@ -779,8 +779,8 @@ settings hold only rows recorded before this inventory and were not classified; 
 | Subtitle "Kept for 90 d." | C: notifications | Retention is module env; a field on `Page` or an op (fixed text would drift from it) | `modules/notifications/src/projection.rs:93-115` |
 | Repository and Reason chips | B | Pass `repository` and `kind` to `InboxFilter` | `api/notifications/api/src/lib.rs:117-132` |
 | Day groups, icon per kind, Start review | B | Group by `created_at` (UTC); carry `kind` in `Row` | `portal/src/notifications_pages.rs:72-101,147` |
-| Lock kind "asked you to release" | C | A new ask-to-release op (likely modules/lore) with a durable event, plus a notifications kind; Lore has no such RPC | `lock.proto:38-51` |
-| Lock kind "released… You asked" | C: notifications | Subscribe to `lore.lock_changed` joined with the stored ask | `api/lore/events/src/lib.rs:85-92` |
+| Lock kind "asked you to release" | C | A new ask-to-release op (likely modules/lorehub) with a durable event, plus a notifications kind; Lore has no such RPC | `lock.proto:38-51` |
+| Lock kind "released… You asked" | C: notifications | Subscribe to `lorehub.lock_changed` joined with the stored ask | `api/lorehub/events/src/lib.rs:85-92` |
 | Lock meta `lock:L-2290` | D | Lore's `Lock` has no id; the stored hash is the C alternative | `lock.proto:21-31` |
 | Merged row "into main", "as rev:…" | C: notifications (B workaround) | New `Notification` fields from `reviewevents::Merged`; `target_head` is not the merge revision | `modules/notifications/src/review.rs:254-263`; `api/review/events/src/lib.rs:159-179` |
 | Bell popover | B | Raise the shell's inbox read to about 4 rows; toggle in `boot.js` (hypothesis) | `portal/src/browse_pages.rs:44-57` |
@@ -840,13 +840,13 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
 - **Existing `review.list` filters (B):** shell counts, both Home panels, the files-page panel, the Branches MR column.
 - **Accounts own-sessions ops (C: accounts):** list and revoke own refresh families, with client, User-Agent and IP on
   the family; serve Profile devices and the device-approval Profile texts.
-- **Lock id from the stored hash (C: lore):** one additive `loreapi::Lock` field for every lock id on the pages.
-- **`lore.locks` parameters (C: lore):** path prefix, owner and per-filter counts.
+- **Lock id from the stored hash (C: lore):** one additive `lorehubapi::Lock` field for every lock id on the pages.
+- **`lorehub.locks` parameters (C: lore):** path prefix, owner and per-filter counts.
 - **Review read-model additions (C: review):** `resolved_by`, the verdict comment on `Reviewer`, reviewers on list
   items, label/target/text filters, a timeline read.
 - **Merge revision recording (C: review):** the MR id on History rows and "merge of !N" on Revision.
 - **Pins storage (C):** the shell sub-items and Home pinned repositories.
-- **Lock notifications (C: lore, notifications):** an ask-to-release op and a `lore.lock_changed` subscription.
+- **Lock notifications (C: lore, notifications):** an ask-to-release op and a `lorehub.lock_changed` subscription.
 - **Lore has no API (D):** per-path history and counts, search, blame, protection read-back, lock id and machine,
   lockable, previews and metadata, client OS and hostname.
 
@@ -867,7 +867,7 @@ The templates are in `modules/accounts/src/web/templates/`, so even A here chang
 Decided (owner, 2026-12-12, after this classification): the portal locks and releases through Lore's LockService
 (Lock/Unlock) with the user's exchanged token, replacing the 2026-12-10 read-only ruling. This covers the asset
 page's Lock button and the My locks footer "Releasing a lock does not discard your local changes". It goes in
-`docs/todo/lore.md` "Lock and release from the portal".
+`docs/todo/lorehub.md` "Lock and release from the portal".
 
 ## Corrections
 

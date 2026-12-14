@@ -1,6 +1,6 @@
 # Splitproof
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -42,7 +42,7 @@ _None._
 ### Known limits (service-client-credentials step 7)
 
 - [ ] **[CC1]/[CC2] cannot tell a role's actions from the server's**
-  The test client holds lore's `creator` role, which has every lore action. A regression that gave any role
+  The test client holds lorehub's `creator` role, which has every lorehub action. A regression that gave any role
   holder every action of the server would still pass. A second client with a narrower global role (for example
   `read` only), expecting exactly `[read]`, would pin the intersection on the split.
 
@@ -55,7 +55,7 @@ _None._
   No break run turned it red, for example `audience_access` answering `Granted` when nothing is held.
 
 - [ ] **The [CC] action set is a hand-kept copy**
-  The expected actions are `lore_checks::ACTIONS` minus `create-repo`, a copy of `modules/lore/src/catalog.rs`.
+  The expected actions are `lorehub_checks::ACTIONS` minus `create-repo`, a copy of `modules/lorehub/src/catalog.rs`.
   A drift makes the check falsely red, never falsely green.
 
 ### Known limits (lore-token-exchange step 7)
@@ -65,7 +65,7 @@ _None._
   any resource lookup; the dropped action filter and `Denied` branch (`modules/authz/src/service.rs`)
   were seen red only as [LX2m]/[LX3m]. A split run with only the `Denied` branch removed would close it.
 - [ ] **[LX4] relies on the boot gate polling `/readyz`**
-  `lore_exchange_checks.rs` proves "accounts-svc needs no authz to be ready" by boot order; if
+  `lorehub_exchange_checks.rs` proves "accounts-svc needs no authz to be ready" by boot order; if
   `wait_healthy` (`tools/splitproof/src/main.rs`) ever polled `/healthz`, [LX4] would stay green with a
   `stub:authz` readiness check. A direct check would stop authz-svc and read accounts-svc's `/readyz`.
 - [ ] **The code flow exists twice**

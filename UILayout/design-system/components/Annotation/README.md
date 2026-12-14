@@ -8,7 +8,7 @@ On every contributed fragment, through the `c: { module, point, prim }` option o
 
 ## What the consumer provides
 
-`module` (a module id such as `lore`, `wallet`, `core.events`), `point` (an extension point such as `entity.user.tab`, `dashboard.tile`, `page`), `prim` (a primitive name from this system). Module colors come from `Swarog.MODULE_COLORS`.
+`module` (a module id such as `lorehub`, `wallet`, `core.events`), `point` (an extension point such as `entity.user.tab`, `dashboard.tile`, `page`), `prim` (a primitive name from this system). Module colors come from `Swarog.MODULE_COLORS`.
 
 ## Do and don't
 

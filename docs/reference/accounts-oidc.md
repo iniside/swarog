@@ -160,7 +160,7 @@ Refusals, all 400 JSON unless noted:
 - 500 `server_error`: authz answered list-only for a `resource` (it never does; logged). The token
   exchange answers the same.
 
-`accountsapi::ServiceTokens::mint_service_token` (lore's bridge) mints only a Granted answer: a list-only
+`accountsapi::ServiceTokens::mint_service_token` (lorehub's bridge) mints only a Granted answer: a list-only
 answer is `Forbidden` there, as is no access.
 
 The audience guard: a token never carries `SWAROG_AUDIENCE`, another client's `audience`, or an audience
@@ -212,7 +212,7 @@ family), `iat`, `exp`, `jti`, `preferred_username` (the user's handle, always pr
 
 ## Verifying a resource server's tokens inside Swarog
 
-The gateway verifies only `swarog`-audience tokens. A module that serves another audience (lore) asks
+The gateway verifies only `swarog`-audience tokens. A module that serves another audience (lorehub) asks
 accounts' wire-only `accountsapi::TokenVerifier` (`verify_access_token(token, audiences)`). The caller names
 1 to `MAX_VERIFY_AUDIENCES` (8) audiences, never `swarog` (`Invalid`). The answer is the subject, a user or
 a client (a token with `is_service_account` is a client's), or no subject for any failed check: signature,
@@ -235,6 +235,6 @@ loreserver verifies access tokens itself against the JWKS.
 - loreserver does not pull Swarog's revocations. A revoked Lore-audience token stays valid there
   until its `exp`, at most 15 minutes. The same holds for a service token after its client is deleted: the
   delete purges the client's grants and stops new tokens, but loreserver honours a token already minted
-  until its `exp`. Inside Swarog lore asks `TokenVerifier` on every call, which sees a revocation or a
+  until its `exp`. Inside Swarog lorehub asks `TokenVerifier` on every call, which sees a revocation or a
   deleted user or client on the next call; the gateway's 5 s `token_state` pull covers only
-  `swarog`-audience tokens. Setup: [lore.md](lore.md).
+  `swarog`-audience tokens. Setup: [lorehub.md](lorehub.md).

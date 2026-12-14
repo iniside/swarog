@@ -7,7 +7,7 @@ window.REG = (() => {
   const sections = [
     { id: "overview", label: "Overview", order: 0, owner: "portal" },
     { id: "users", label: "Users", order: 10, owner: "accounts" },
-    { id: "lore", label: "Lore", order: 20, owner: "lore" },
+    { id: "lorehub", label: "LoreHub", order: 20, owner: "lorehub" },
     { id: "economy", label: "Economy", order: 30, owner: "wallet" },
     { id: "platform", label: "Platform", order: 40, owner: "portal" },
     { id: "design", label: "Design system", order: 90, owner: "portal" },
@@ -18,12 +18,12 @@ window.REG = (() => {
     { module: "accounts", section: "users", id: "users", label: "Users", icon: "users", href: "users.html", count: "214,903" },
     { module: "characters", section: "users", id: "characters", label: "Characters", icon: "swords", href: "characters.html", count: String(D.characters.length) },
     { module: "groups", section: "users", id: "groups", label: "Groups", icon: "group", href: "groups.html", count: String(D.groups.length) },
-    { module: "lore", section: "lore", id: "lore.repos", label: "Repositories", icon: "repo", href: "lore-repos.html", count: "6" },
-    { module: "lore", section: "lore", id: "lore.permissions", label: "Permissions", icon: "shield", href: "lore-permissions.html" },
-    { module: "lore", section: "lore", id: "lore.locks", label: "Locks", icon: "lock", href: "lore-locks.html", count: "26", countTone: "warn" },
-    { module: "lore", section: "lore", id: "lore.server", label: "Server instance", icon: "server", href: "lore-server.html" },
-    { module: "lore", section: "lore", id: "lore.events", label: "Events", icon: "activity", href: "lore-events.html" },
-    { module: "lore", section: "lore", id: "lore.billing", label: "Billing & usage", icon: "chart", href: "lore-billing.html" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.repos", label: "Repositories", icon: "repo", href: "lore-repos.html", count: "6" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.permissions", label: "Permissions", icon: "shield", href: "lore-permissions.html" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.locks", label: "Locks", icon: "lock", href: "lore-locks.html", count: "26", countTone: "warn" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.server", label: "Server instance", icon: "server", href: "lore-server.html" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.events", label: "Events", icon: "activity", href: "lore-events.html" },
+    { module: "lorehub", section: "lorehub", id: "lorehub.billing", label: "Billing & usage", icon: "chart", href: "lore-billing.html" },
     { module: "wallet", section: "economy", id: "economy", label: "Currencies & ledger", icon: "coins", href: "economy.html", down: true },
     { module: "inventory", section: "economy", id: "items", label: "Item catalog", icon: "box", href: "items.html" },
     { module: "apikeys", section: "platform", id: "apikeys", label: "API keys", icon: "key", href: "apikeys.html" },
@@ -41,7 +41,7 @@ window.REG = (() => {
   // search.provider — each provider answers independently; one may time out.
   const search = [
     { module: "accounts", kind: "user", label: "Users", icon: "user", results: q => D.users.filter(u => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q)).slice(0, 5).map(u => ({ title: u.handle, sub: `${u.kind} · ${u.id.slice(0, 8)}`, right: u.status, href: `user.html?u=${u.handle}` })) },
-    { module: "lore", kind: "repository", label: "Lore repositories", icon: "repo", results: q => D.repos.filter(r => !q || r.name.includes(q)).slice(0, 4).map(r => ({ title: r.name, sub: `${r.branches} branches · default ${r.branch}`, right: `${r.locks} locks`, href: `lore-repo.html?r=${r.name}` })) },
+    { module: "lorehub", kind: "repository", label: "Lore repositories", icon: "repo", results: q => D.repos.filter(r => !q || r.name.includes(q)).slice(0, 4).map(r => ({ title: r.name, sub: `${r.branches} branches · default ${r.branch}`, right: `${r.locks} locks`, href: `lore-repo.html?r=${r.name}` })) },
     { module: "apikeys", kind: "apikey", label: "API keys", icon: "key", results: q => D.apiKeys.filter(k => !q || k.name.includes(q) || k.id.includes(q)).slice(0, 3).map(k => ({ title: k.name, sub: `${k.id} · role ${k.role}`, right: k.status, href: "apikeys.html" })) },
     { module: "wallet", kind: "transaction", label: "Wallet transactions", icon: "coins", timeout: true },
   ];
@@ -72,7 +72,7 @@ window.REG = (() => {
     { module: "groups", id: "groups", label: "Groups", prim: "DataTable", count: u => D.memberships.filter(m => m.user_id === u.id).length },
     { module: "storage", id: "saves", label: "Cloud saves", prim: "DataTable", readonly: true },
     { module: "notifications", id: "inbox", label: "Inbox", prim: "Timeline", count: () => 4 },
-    { module: "lore", id: "repositories", label: "Repositories", prim: "PropertyList + DataTable", when: u => !!u.loreRole },
+    { module: "lorehub", id: "repositories", label: "Repositories", prim: "PropertyList + DataTable", when: u => !!u.loreRole },
   ];
 
   // entity.user.summary_field — facts shown in the entity header.
@@ -132,7 +132,7 @@ window.REG = (() => {
     ] },
     { module: "inventory", items: [{ label: "Grant item…", icon: "box", run: "PAGES.grantItem('$')" }] },
     { module: "notifications", items: [{ label: "Send notification…", icon: "send", run: "UI.toast('Compose notification…','info')" }] },
-    { module: "lore", when: u => !!u.loreRole, items: [
+    { module: "lorehub", when: u => !!u.loreRole, items: [
       { label: "Release all locks…", icon: "unlock", danger: true, run: "PAGES.releaseAll('$')" },
     ] },
   ];

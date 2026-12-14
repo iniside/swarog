@@ -1,6 +1,6 @@
 # Admin
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -505,10 +505,10 @@ _None._
 
 - [ ] **NUL bytes in admin filters and search may answer Internal**
   The portal passes query values through as decoded (core/admin/src/routes.rs:680), and PostgreSQL rejects a NUL byte
-  in a text value. Step 10d1d refuses NUL only in the apikeys, lore repository, lore branch and inventory cursor
-  parsers. Filters and searches that bind text, such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lore's `search`
+  in a text value. Step 10d1d refuses NUL only in the apikeys, lorehub repository, lorehub branch and inventory cursor
+  parsers. Filters and searches that bind text, such as the apikeys `role` filter (modules/apikeys/src/admin.rs:93, length-checked only) and lorehub's `search`
   through `contains_pattern`, probably answer Internal for `%00`; also the apikeys search box (admin.rs:81) and
-  lore's `PARAM_REPO`/`PARAM_TYPE` (modules/lore/src/admin.rs:506, :534), and inventory's panel `user_id`
+  lorehub's `PARAM_REPO`/`PARAM_TYPE` (modules/lorehub/src/admin.rs:506, :534), and inventory's panel `user_id`
   (modules/inventory/src/admin.rs:310, cast `$1::uuid` at store.rs:246, 22021 is not mapped). Not verified. One fix point would be
   refusing NUL in the portal's query decode instead of per parameter. Source: core-reviewer of 99020148 (2026-12-02).
 

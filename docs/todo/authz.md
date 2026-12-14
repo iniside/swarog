@@ -1,6 +1,6 @@
 # Authz
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -173,7 +173,7 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 ### Known limits (lore-token-exchange step 2.3)
 
 - [ ] **The registry round-trip test cannot see swapped or Client arguments**
-  `api/authz/rpc/src/tests.rs:125` declares with kind and owner both `"lore"`, so a swap in
+  `api/authz/rpc/src/tests.rs:125` declares with kind and owner both `"lorehub"`, so a swap in
   the wire glue passes; `tests.rs:79` sends only a `User` principal to `resource_access`.
   Send distinct kind/owner and assert on `seen`; add a Client case.
 
@@ -234,10 +234,10 @@ The registry moves from accounts to authz (plan Revision 2); these review findin
 - [ ] **No test runs through the stale-shape refusal in `migrate`**
   `modules/authz/src/lib.rs:167` calls `refuse_stale_resource_servers(pool, "authz")`, but the tests call the
   function on a scratch schema only, so dropping the call from `migrate` stays green. Lore has the same gap
-  (`modules/lore/src/lib.rs:119`, tested only at `modules/lore/src/tests.rs:495-505`). The root cause is that the
+  (`modules/lorehub/src/lib.rs:119`, tested only at `modules/lorehub/src/tests.rs:495-505`). The root cause is that the
   DDL hard-codes the schema name. Source: proof-auditor of 1accac31 (2026-11-29).
-- [ ] **The stale-shape refusal is duplicated in lore and authz**
-  `modules/lore/src/lib.rs:184` and `modules/authz/src/lib.rs:256` repeat one check. It belongs in `core/lifecycle`
+- [ ] **The stale-shape refusal is duplicated in lorehub and authz**
+  `modules/lorehub/src/lib.rs:184` and `modules/authz/src/lib.rs:256` repeat one check. It belongs in `core/lifecycle`
   as a required-columns option on `Ddl` (`core/lifecycle/src/ddl.rs`). Source: core-reviewer of 1accac31 (2026-11-29).
 - [ ] **The wildcard collision check leans on two equal caps**
   `wildcard()` (`api/authz/api/src/resource_server.rs:80-81`) skips the id length because the wildcard cap equals

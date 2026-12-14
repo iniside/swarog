@@ -63,7 +63,7 @@ units are `swarog`, `swarog-portal` and `swarog-caddy`.
       argument). Repeat later to reset a password. `install.sh` only creates the admin user;
       it does not install the server.
 - [ ] An existing `.env` without `SWAROG_FEATURES` is read as `profile-full`: re-running
-      `scripts/docker-install.sh --profile profile-lore` is refused, and `.env` is never rewritten.
+      `scripts/docker-install.sh --profile profile-lorehub` is refused, and `.env` is never rewritten.
       To switch such a host, add `SWAROG_FEATURES=<profile>` to `.env` by hand, then re-run.
       The compose default is `${SWAROG_FEATURES-profile-full}` (dash form): an explicitly empty
       value builds the base modules only.

@@ -67,19 +67,19 @@ _None._
 ### Known limits (tracker-f1-5-dogfood-prep step 8)
 
 - [ ] **Genesis replay can clear a relinked repository**
-  On first registration `tracker.repository-changed.v1` replays up to 30 days of `lore.repository_changed`. An
+  On first registration `tracker.repository-changed.v1` replays up to 30 days of `lorehub.repository_changed`. An
   `unregistered` event for an id that was later registered again and relinked during the replay clears the valid link.
   Unlinking and relinking by hand fixes it.
 
 ### Known limits (tracker-f1-5-dogfood-prep step 6)
 
-- [ ] **A global lore admin can link an unregistered repository**
-  `tracker.setRepository` checks lore's `admin` or `owner` through authz (`modules/tracker/src/service.rs`
-  `may_link`) and has no `requires(lore)`, so the tracker cannot see whether the repository is registered: a
+- [ ] **A global lorehub admin can link an unregistered repository**
+  `tracker.setRepository` checks lorehub's `admin` or `owner` through authz (`modules/tracker/src/service.rs`
+  `may_link`) and has no `requires(lorehub)`, so the tracker cannot see whether the repository is registered: a
   caller holding either action globally can link any well-formed id. Unlinking by hand fixes it.
 - [ ] **An unregister racing a link can leave a stale link**
   An unregister that commits between the link's authz check and its write leaves a link that no
-  `lore.repository_changed` event will clear. Unlinking by hand fixes it.
+  `lorehub.repository_changed` event will clear. Unlinking by hand fixes it.
 
 ### Known limits (tracker-f1-4-cli step 8)
 
@@ -200,7 +200,7 @@ _None._
 
 - [ ] **Derive `ADDED_COLUMNS` from the DDL**
   `modules/tracker/src/schema.rs` lists the columns `migrate` must find on an old
-  table by hand, copied from lore. A column added to the DDL but not to the list lets
+  table by hand, copied from lorehub. A column added to the DDL but not to the list lets
   `migrate` accept a stale table. Fix: derive the list from the DDL, or test that every
   non-initial column is listed.
 - [ ] **Split the conformance policy file**
@@ -224,7 +224,7 @@ _None._
 - [ ] **Member change answers Unavailable after a landed write**
   `member_change` looks up the holder's handle after the grant commits, so an
   accounts outage answers Unavailable for a change that landed. Lore has the same
-  shape (`modules/lore/src/members.rs`); fix both modules together.
+  shape (`modules/lorehub/src/members.rs`); fix both modules together.
 - [ ] **Area add race on a deleted project**
   A project deleted between the admin check and the area insert surfaces as a raw
   23503 foreign-key error instead of NotFound.

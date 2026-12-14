@@ -15,7 +15,7 @@
 <div id="root" class="pv"></div>
 <script>
   var S = window.Swarog;
-  var c = { module: "lore", point: "dashboard.tile", prim: "KpiTile" };
+  var c = { module: "lorehub", point: "dashboard.tile", prim: "KpiTile" };
   document.getElementById("root").innerHTML = '<div class="pv-row">' +
     S.KpiTile({ c: { module: "storage", point: "dashboard.tile", prim: "KpiTile" }, noForce: true, label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / user" }) +
     S.KpiTile({ c: { module: "accounts", point: "dashboard.tile", prim: "KpiTile" }, noForce: true, label: "Active users (24 h)", value: "38,412" }) +

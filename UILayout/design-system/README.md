@@ -9,7 +9,7 @@ The portal knows nothing about game domains. Every screen is assembled from **pa
 - **Buttons say exactly what happens**: "Force unlock", "Revoke key", "Skip and resume". The toast confirms in the past tense: "Lock released", "Key revoked".
 - **Confirmation titles are questions**: "Force unlock this file?", "Revoke horde-agents?".
 - **Errors name the module and the next step**: "wallet module unavailable", then the detail ("wallet-svc did not answer within 2 s. The rest of this page is unaffected.") and a Retry. Never "Something went wrong".
-- **Identifiers stay verbatim and in mono**: `c41f9e2`, `ak_c4a8`, `lore.branch.pushed`, `0 7 * * *`. Entity references are written `kind:id`: `user:7f3a9c21`, `repository:ashfall-game`, `apikey:ak_9f2c`.
+- **Identifiers stay verbatim and in mono**: `c41f9e2`, `ak_c4a8`, `lorehub.branch.pushed`, `0 7 * * *`. Entity references are written `kind:id`: `user:7f3a9c21`, `repository:ashfall-game`, `apikey:ak_9f2c`.
 - **Numbers carry units**: "13.29 TB", "lag 273", "p99 38 ms", "held 22 d". Use tabular figures in every column of digits.
 - **No emoji, no exclamation marks, no filler stats.**
 
@@ -51,7 +51,7 @@ Load `tokens.css`, then `components/bundle.css`, then `components/bundle.js`. Th
 
 ```js
 root.innerHTML = Swarog.Panel({ title: "Open locks", flush: true,
-  c: { module: "lore", point: "page", prim: "DataTable" },
+  c: { module: "lorehub", point: "page", prim: "DataTable" },
   body: Swarog.DataTable({ cols: [{ label: "File" }, { label: "Owner" }], rows: [["Hub.umap", "sam.o"]] }) });
 ```
 

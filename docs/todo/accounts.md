@@ -1,6 +1,6 @@
 # Accounts
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -33,7 +33,7 @@ _None._
   Owner, 2026-12-12: a user sets their own display name and chooses whether others see them under it or under
   their handle. `accounts.users.display_name` (`modules/accounts/src/lib.rs:196`) is the base of the permanent
   `Name#1234` handle (`accounts.handles`), so the free name is a separate, non-unique, editable field beside it,
-  with a user op to set both and `me`, `Directory` and `lore.users` answering the name to show; mentions and
+  with a user op to set both and `me`, `Directory` and `lorehub.users` answering the name to show; mentions and
   reviewer handles stay on the handle. Names already copied into events (e.g. `actor_handle`) keep the old one.
   The Lore portal's sidebar foot (display name + login) waits for it.
 - [ ] **`user.promoted` `from_provider` is the constant `guest`**
@@ -327,7 +327,7 @@ _None._
 
 - [ ] **Each token verification reads the store fresh**
   `verify_access_token` (modules/accounts/src/lib.rs, `Tokens::verify_for` in jwt.rs) reads the signing keys, every
-  live revocation and the subject row on each call; from Step 6b that is every lore gRPC request. Same cause as
+  live revocation and the subject row on each call; from Step 6b that is every lorehub gRPC request. Same cause as
   "`verify_subject` reads every token revocation on each exchange". Source: implementer and core-reviewer of 4df32538
   (2026-12-01).
 - [ ] **Token verifier tests miss three branches**

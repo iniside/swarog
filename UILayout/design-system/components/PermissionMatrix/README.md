@@ -4,7 +4,7 @@ A two-axis grid of small enum values: boolean (roles × actions) or override (us
 
 ## When to use
 
-Lore role definitions and per-repository overrides; any permission model with a base value and exceptions. Pair it with an effective-permissions preview that explains one cell.
+LoreHub role definitions and per-repository overrides; any permission model with a base value and exceptions. Pair it with an effective-permissions preview that explains one cell.
 
 ## What the consumer provides
 

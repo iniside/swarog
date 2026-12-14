@@ -122,7 +122,7 @@ unlink <item> <kind> <to-kind> <to>
   (`delegate`, `area`, `flags`, `body` or `priority`) empties a field.
 - `project show` prints the project's key, name, visibility, linked Lore repository and the actions the caller holds.
   `project repository <repo-id>` links the project to a Lore repository and `-` unlinks it. Linking needs project admin
-  plus Lore `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
+  plus lorehub `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
   project at most.
 - `commits` lists the pushed commits `tracker.commits` holds for the project (`--project`, else the profile's), newest push
   first (the order they were first seen), one line per commit: the first 12 characters of the signature, `seen_at`, model,
@@ -196,7 +196,7 @@ mr merge <id> [--override <reason>]
   verdict, round and whether it is `current`, `older revision` or `no verdict`, the open thread count, `merge allowed`
   with its blockers, and an override when one is recorded. A verdict is given at the source head `show` prints.
 - `set-rules` reads the rules and writes them back at the revision it read, so a change made in between is a Conflict. It
-  needs lore `admin` or `owner` on the repository; no agent role's key allows it.
+  needs lorehub `admin` or `owner` on the repository; no agent role's key allows it.
 - `create` adopts the open draft of the same source and target (the first push of a branch opens one) instead of opening
   a second: it sets the draft's title and description, replaces its reviewers when any `--reviewer` is given, and makes it
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
@@ -210,7 +210,7 @@ mr merge <id> [--override <reason>]
   it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
   the target. Review marks the request merged when the push arrives; the command does not wait for that.
   A `lore branch info` output without a `Latest:` line (the format of Lore v0.15.0) is refused, not guessed.
-  Squash merges and cherry-picks are not detected as merges ([lore](lore.md#merge-detection)); `merge` always
+  Squash merges and cherry-picks are not detected as merges ([lorehub](lorehub.md#merge-detection)); `merge` always
   makes a parent-link merge. The gate is advisory: a developer can still push a merge to the target with plain `lore`.
 
 ## Agent roles
@@ -218,7 +218,7 @@ mr merge <id> [--override <reason>]
 Runbook for an implementer and a reviewer agent on one repository:
 
 1. The human account creates two agent accounts (`tracker agent create`).
-2. On the repository, the reviewer agent holds the Lore role `viewer` and the implementer `developer` or `lead` (`lead`
+2. On the repository, the reviewer agent holds the lorehub role `viewer` and the implementer `developer` or `lead` (`lead`
    also pushes to protected branches).
 3. One API key per agent role, under the roles `scripts/lore-install.sh` creates (policies in `scripts/lib/tracker.sh`):
    `apikeysctl create-key --name <k> --role agent-implementer --out <file>`, and the same with `agent-reviewer`.
@@ -230,14 +230,14 @@ Runbook for an implementer and a reviewer agent on one repository:
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
    `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
    writes and `tracker lore` refuse the profile.
-5. `mr set-rules` is run by a human holding lore `admin` or `owner` on the repository, with a key whose role allows
+5. `mr set-rules` is run by a human holding lorehub `admin` or `owner` on the repository, with a key whose role allows
    `review.setRules`.
 
 The two agents work through `.claude/agents/lore-implementer.md` and `.claude/agents/lore-reviewer.md`.
 
 An API key is not bound to an account: the key in a profile only limits which ops its tokens may call, and nothing ties
 it to that profile's agent. A reviewer agent that is given the implementer's profile gets the implementer's ops; only the
-Lore roles limit pushes.
+LoreHub roles limit pushes.
 
 ## Session key and claim files
 

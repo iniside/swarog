@@ -1,6 +1,6 @@
 # Lore deploy installer
 
-`scripts/lore-install.sh` installs Swarog (monolith, `profile-lore`) and the [Lore portal](lore-portal.md) natively on one
+`scripts/lore-install.sh` installs Swarog (monolith, `profile-lorehub`) and the [Lore portal](lore-portal.md) natively on one
 Linux host behind Caddy, for a loreserver that runs elsewhere. It is a monolith installer, like `native-install.sh`
 (every module still boots as its own svc, unchanged). Source: `scripts/lore-install.sh` and
 `scripts/lib/{env,portal,proxy}.sh`; text builders tested by `scripts/tests/lore_install_test.sh`. The plan it landed
@@ -28,7 +28,7 @@ and closes them, or when another process holds either port.
 | `--database-url` | The existing database's DSN. |
 | `--acme-email` | The account email Caddy gives Let's Encrypt. Optional. |
 | `--admin <name>` | Creates one admin login; the password is prompted before the build (needs a terminal) and never echoed. |
-| `--default-global-role <r>` | `LORE_DEFAULT_GLOBAL_ROLE`, the global role on kind `lore` every new non-guest user gets ([lore](lore.md)); `''` gives none. Without it, asked on a terminal (Enter takes `repo-creator`, `none` gives none), else `repo-creator`. Only while `swarog.env` holds no `LORE_DEFAULT_GLOBAL_ROLE`: once written it is kept, and a flag that differs is refused. |
+| `--default-global-role <r>` | `LOREHUB_DEFAULT_GLOBAL_ROLE`, the global role on kind `lorehub` every new non-guest user gets ([lorehub](lorehub.md)); `''` gives none. Without it, asked on a terminal (Enter takes `repo-creator`, `none` gives none), else `repo-creator`. Only while `swarog.env` holds no `LOREHUB_DEFAULT_GLOBAL_ROLE`: once written it is kept, and a flag that differs is refused. |
 
 The two domains, the gRPC URL and, on a first install, the database URL are required: a missing one is asked on a
 terminal (the database URL silently, so its password stays off argv), else refused. Secrets are never put on argv or
@@ -36,32 +36,32 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
 
 ## What it does
 
-1. Builds `server` (`--no-default-features --features profile-lore`; no module selection) and `portal`, `adminctl`,
+1. Builds `server` (`--no-default-features --features profile-lorehub`; no module selection) and `portal`, `adminctl`,
    `accountsctl`, `authzctl`, `apikeysctl`, before touching the system, and installs them into `/opt/swarog/bin`.
-2. Checks the database is PostgreSQL 14 or newer (the lore bridge's leader lock needs it).
+2. Checks the database is PostgreSQL 14 or newer (the lorehub bridge's leader lock needs it).
 3. Writes `/etc/swarog/swarog.env` once (mode 600; never rewritten). Beside the database URL and a generated
    `ACCOUNTS_SIGNING_KEK` it holds the behind-a-proxy layout: `PORT=127.0.0.1:8080`, `CLIENT_EDGE_ADDR=127.0.0.1:9100`,
    `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128`, no `TLS_*`, and the Lore keys `ACCOUNTS_OIDC_ISSUER`,
    `LORE_LOGIN_AUDIENCE=lore-cli`, `LORE_AUDIENCE`, `LORE_RESOURCE_TEMPLATE`, `LORE_ROOT_DOMAINS` (the Swarog domain and
-   the gRPC host), `LORE_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lore`. The answer for
-   `LORE_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
+   the gRPC host), `LOREHUB_CLONE_HOST`, `ADMIN_DEPLOYMENT_NAME`, `SWAROG_FEATURES=profile-lorehub`. The answer for
+   `LOREHUB_DEFAULT_GLOBAL_ROLE` is appended when the file holds none (a file from an older run gets it on a re-run);
    no key it holds is rewritten.
 4. Starts `swarog.service`, then creates five OIDC clients with `accountsctl create-client` and records them in
    `/etc/swarog/clients.conf` (mode 600): the Lore CLI (public, device code, audience `lore-cli`), the portal
-   (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lore user
+   (confidential, redirect `https://<lore-domain>/callback`, audience `swarog`: it calls the gateway's lorehub user
    ops with its login token), the bridge (confidential, `client_credentials`) and the anonymous browsing client (confidential,
-   `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lore's admin visibility toggle grants it
+   `client_credentials`, default audience `LORE_AUDIENCE`, no global role: lorehub's admin visibility toggle grants it
    per repository) and the tracker CLI (public, device code and `refresh_token`, audience `swarog`: it calls the
    gateway's tracker and accounts agent user ops). A client is created only when
    the id stored in `clients.conf` no longer exists (`accountsctl client-exists`). An existing client whose
    audience is not the one above (a portal client from an older run has `lore-cli`) stops the run with its id: the
    installer never edits a client, so delete it on the admin's OIDC clients page and re-run, which creates a new one.
-5. Gives the bridge client the built-in `creator` role on kind `lore` with `authzctl grant-global`, retried for 2
-   minutes while lore has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
-   client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LORE_PUBLIC_CLIENT_ID`, the anonymous client's id,
+5. Gives the bridge client the built-in `creator` role on kind `lorehub` with `authzctl grant-global`, retried for 2
+   minutes while lorehub has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
+   client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LOREHUB_PUBLIC_CLIENT_ID`, the anonymous client's id,
    kept here because `swarog.env` is never rewritten) and restarts Swarog.
-6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lore and review user op plus
-   `notifications.list`, `markRead` and `markAllRead` (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `loreapi::User`, `reviewapi::User` and `notificationsapi::User` by `apikeysctl`'s tests).
+6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lorehub and review user op plus
+   `notifications.list`, `markRead` and `markAllRead` (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `lorehubapi::User`, `reviewapi::User` and `notificationsapi::User` by `apikeysctl`'s tests).
    A role that exists with another policy (an install from before an op was added) is set to the portal's with
    `apikeysctl set-policy --from <the stored policy>`, the old one printed; a role edited between the two calls is
    refused and the run stops. Then, only when `portal.env` holds no
@@ -74,8 +74,8 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
 7. Writes `/etc/swarog/portal.env` (with `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET`, the anonymous
    client, `PORTAL_GATEWAY_URL=http://127.0.0.1:8080` and `PORTAL_API_KEY`) and starts `swarog-portal.service` on `127.0.0.1:8081`. It sets
    `PORTAL_LORE_RESOURCE_TEMPLATE`, equal to Swarog's `LORE_RESOURCE_TEMPLATE`; the two must match, see
-   [lore-portal](lore-portal.md). `LORE_PUBLIC_CLIENT_ID` (`bridge.env`) and `PORTAL_PUBLIC_CLIENT_ID` must name the
-   same client: lore lists the public repositories by the first, the portal reads them with the second's tokens.
+   [lore-portal](lore-portal.md). `LOREHUB_PUBLIC_CLIENT_ID` (`bridge.env`) and `PORTAL_PUBLIC_CLIENT_ID` must name the
+   same client: lorehub lists the public repositories by the first, the portal reads them with the second's tokens.
 8. Installs Caddy v2.11.9 into `/usr/local/bin/caddy` from its GitHub release (x86_64 only; SHA-512 checked against
    the release's checksums file), writes `/etc/caddy/Caddyfile` and `swarog-caddy.service`, and waits until the OIDC
    discovery document and the portal's `/healthz` answer through Caddy, certificate issuance included.
@@ -106,9 +106,9 @@ other ones than `install.conf` or `swarog.env` records is refused. To change the
 
 At the end the installer prints the settings that make Swarog loreserver's identity provider: `user_url`,
 `jwt_issuer`, `jwt_audience`, `jwt_typ`, `resource_claim`, and `[server.auth.oidc]` with the Lore CLI client's id and
-`resource_template` (the shape of [lore](lore.md) "loreserver settings", with the Swarog domain). Apply it to
+`resource_template` (the shape of [lorehub](lorehub.md) "loreserver settings", with the Swarog domain). Apply it to
 loreserver's config and restart it, then `lore login lore://<host>` with the gRPC URL's host. Until loreserver runs
-with those settings Swarog's `/readyz` check `lore-bridge` is red. loreserver also calls
+with those settings Swarog's `/readyz` check `lorehub-bridge` is red. loreserver also calls
 `https://<swarog-domain>`, so its trust bundle must hold Let's Encrypt's root.
 
 ## Reading the logs

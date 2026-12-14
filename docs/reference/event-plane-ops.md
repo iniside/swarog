@@ -106,8 +106,8 @@ the same outcome as a resubmit after the prune. The claim is the grant's first s
 so the waiting grant holds no lock the prune could need, and the prune never waits on a
 row, so no deadlock is possible.
 
-`lore`'s events prune (`modules/lore/src/prune.rs`, `scheduler.fired{lore-events-prune}`)
-deletes the `lore.events` rows older than 90 days, cut off by the database's `now()`, in the
+`lorehub`'s events prune (`modules/lorehub/src/prune.rs`, `scheduler.fired{lorehub-events-prune}`)
+deletes the `lorehub.events` rows older than 90 days, cut off by the database's `now()`, in the
 same watermarked `FOR UPDATE SKIP LOCKED` batches of 256 inside the delivery transaction; a
 fire that spends its 5 s budget keeps its batches and the next fire resumes. A redelivered or
 concurrent fire repeats the same delete and finds nothing left to remove.

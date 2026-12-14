@@ -12,5 +12,5 @@ Markup with `.panel > .entity-head` (avatar or icon well, `h1`, status badges, `
 
 ## Do and don't
 
-- Do load only the active tab; keep it in the URL (`?tab=lore`).
+- Do load only the active tab; keep it in the URL (`?tab=lorehub`).
 - Do keep facts to one short line each.

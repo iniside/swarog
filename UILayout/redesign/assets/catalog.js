@@ -28,11 +28,11 @@ EntityRef   = "user:7f3a9c21" | "repository:ashfall-game" | "apikey:ak_9f2c"`,
       actions: ["Row action → <span class='tag'>*.row_action</span> menu, grouped by module", "Bulk action on selection (same ActionDef, <code>multi: true</code>)", "Row click → entity detail via EntityRef", "Search / filter / sort / page → refetch with Params"],
       states: ["ok", "loading", "empty", "stale", "error", "readonly", "denied"],
       points: ["page", "entity tab", "dashboard.panel"],
-      demo: () => panel({ c: C("lore", "page", "DataTable"), title: "Open locks", meta: "ashfall-game", flush: true, noForce: true, body: table({ selectable: true, filters: [{ k: "Owner", v: "any" }], cols: [{ label: "File" }, { label: "Owner" }, { label: "Held" }], rows: sampleRows, rowMenu: () => `<button class="btn sm icon ghost" onclick="UI.openMenu(event,'lock','L-2291')">${icon("more")}</button>`, total: "3 of 14", page: "1 / 5" }) }),
+      demo: () => panel({ c: C("lorehub", "page", "DataTable"), title: "Open locks", meta: "ashfall-game", flush: true, noForce: true, body: table({ selectable: true, filters: [{ k: "Owner", v: "any" }], cols: [{ label: "File" }, { label: "Owner" }, { label: "Held" }], rows: sampleRows, rowMenu: () => `<button class="btn sm icon ghost" onclick="UI.openMenu(event,'lock','L-2291')">${icon("more")}</button>`, total: "3 of 14", page: "1 / 5" }) }),
     },
     {
       id: "EntityDetail", name: "Entity detail", used: ["user.html", "lore-repo.html"],
-      desc: "Host for one entity: header (title, status, facts), header actions and a tab strip. The portal owns the frame; <b>every tab, fact and action is a contribution</b> keyed by entity kind, so a new module adds a Wallet or Lore tab without touching the host.",
+      desc: "Host for one entity: header (title, status, facts), header actions and a tab strip. The portal owns the frame; <b>every tab, fact and action is a contribution</b> keyed by entity kind, so a new module adds a Wallet or LoreHub tab without touching the host.",
       data: `
 EntityKind  { kind: "user" | "repository" | "apikey" | …, owner: Module,
               resolve(ref) -> { title, subtitle, status, avatar? } }
@@ -42,7 +42,7 @@ HeaderAction{ kind, ActionDef }`,
       actions: ["Header actions (<span class='tag'>entity.user.header_action</span>)", "Overflow menu = the row-action set for that kind", "Tab switch keeps the URL (<code>?tab=repositories</code>), loads only that tab"],
       states: ["ok", "loading", "error", "denied"],
       points: ["entity.&lt;kind&gt;.tab", "entity.&lt;kind&gt;.summary_field", "entity.&lt;kind&gt;.header_action"],
-      demo: () => frag(C("portal", "entity.user (host)", "EntityDetail"), `<section class="panel"><div class="entity-head">${UI.avatar(D.byHandle["aiko.tanaka"], true)}<div class="grow"><div class="row"><h1 style="font-size:16px">Aiko Tanaka</h1>${status("active")}</div><div class="entity-facts">${frag(C("accounts", "entity.user.summary_field", "SummaryFact"), `<span>${icon("hash")} <span class="mono">7f3a9c21</span></span>`, { inline: true, tag: "span" })}${frag(C("lore", "entity.user.summary_field", "SummaryFact"), `<span>${icon("shield")} Lore Lead</span>`, { inline: true, tag: "span" })}${frag(C("wallet", "entity.user.summary_field", "SummaryFact"), `<span style="color:var(--err)">${icon("alert")} wallet unavailable</span>`, { inline: true, tag: "span" })}</div></div></div><div class="tabs">${["Profile & identities", "Wallet", "Lore"].map((t, i) => frag(C(["accounts", "wallet", "lore"][i], "entity.user.tab", "EntityTab"), `<button class="tab ${i ? "" : "on"}">${t}${i === 1 ? '<span class="dot err"></span>' : ""}</button>`, { inline: true, tag: "span" })).join("")}</div></section>`, { left: true }),
+      demo: () => frag(C("portal", "entity.user (host)", "EntityDetail"), `<section class="panel"><div class="entity-head">${UI.avatar(D.byHandle["aiko.tanaka"], true)}<div class="grow"><div class="row"><h1 style="font-size:16px">Aiko Tanaka</h1>${status("active")}</div><div class="entity-facts">${frag(C("accounts", "entity.user.summary_field", "SummaryFact"), `<span>${icon("hash")} <span class="mono">7f3a9c21</span></span>`, { inline: true, tag: "span" })}${frag(C("lorehub", "entity.user.summary_field", "SummaryFact"), `<span>${icon("shield")} LoreHub Lead</span>`, { inline: true, tag: "span" })}${frag(C("wallet", "entity.user.summary_field", "SummaryFact"), `<span style="color:var(--err)">${icon("alert")} wallet unavailable</span>`, { inline: true, tag: "span" })}</div></div></div><div class="tabs">${["Profile & identities", "Wallet", "LoreHub"].map((t, i) => frag(C(["accounts", "wallet", "lorehub"][i], "entity.user.tab", "EntityTab"), `<button class="tab ${i ? "" : "on"}">${t}${i === 1 ? '<span class="dot err"></span>' : ""}</button>`, { inline: true, tag: "span" })).join("")}</div></section>`, { left: true }),
     },
     {
       id: "Form", name: "Form / configurator", used: ["lore-repo.html", "config.html", "economy.html", "apikeys.html"],
@@ -119,7 +119,7 @@ Entry {
       actions: ["Load older", "Filter by type / actor / target", "Entry click → target"],
       states: ["ok", "loading", "empty", "stale", "error", "denied"],
       points: ["page", "entity tab", "dashboard.panel"],
-      demo: () => panel({ c: C("lore", "page", "Timeline"), title: "Events", flush: true, noForce: true, body: timeline(D.loreEvents.slice(0, 3).map(e => ({ t: e.t, day: e.day, icon: e.icon, tone: e.tone, html: `${userCell(e.who)} ${esc(e.text)}`, meta: esc(e.detail) }))) }),
+      demo: () => panel({ c: C("lorehub", "page", "Timeline"), title: "Events", flush: true, noForce: true, body: timeline(D.loreEvents.slice(0, 3).map(e => ({ t: e.t, day: e.day, icon: e.icon, tone: e.tone, html: `${userCell(e.who)} ${esc(e.text)}`, meta: esc(e.detail) }))) }),
     },
     {
       id: "WorkQueue", name: "Work queue", used: ["mail.html", "events.html"],
@@ -154,7 +154,7 @@ Explain(row, col) -> { resolved, steps: (source, value)[] }`,
       actions: ["Stage cell change", "Apply / discard change set", "Explain effective permission"],
       states: ["ok", "loading", "stale", "error", "readonly", "denied"],
       points: ["page", "entity tab"],
-      demo: () => panel({ c: C("lore", "page", "PermissionMatrix"), flush: true, noForce: true, title: "Overrides", body: `<div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>User</th><th class="rot mono">ashfall-art</th><th class="rot mono">engine-fork</th></tr></thead><tbody><tr><td>${userCell("elena.p")}</td><td class="cell"><span class="pcell none">none</span></td><td class="cell"><span class="pcell none">none</span></td></tr><tr><td>${userCell("priya.n")}</td><td class="cell"><span class="pcell override pending">Lead</span></td><td class="cell"><span class="pcell inherit">Developer</span></td></tr></tbody></table></div>` }),
+      demo: () => panel({ c: C("lorehub", "page", "PermissionMatrix"), flush: true, noForce: true, title: "Overrides", body: `<div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>User</th><th class="rot mono">ashfall-art</th><th class="rot mono">engine-fork</th></tr></thead><tbody><tr><td>${userCell("elena.p")}</td><td class="cell"><span class="pcell none">none</span></td><td class="cell"><span class="pcell none">none</span></td></tr><tr><td>${userCell("priya.n")}</td><td class="cell"><span class="pcell override pending">Lead</span></td><td class="cell"><span class="pcell inherit">Developer</span></td></tr></tbody></table></div>` }),
     },
     {
       id: "ServiceStatus", name: "Process / service status", used: ["index.html#health", "lore-server.html", "lore-events.html"],
@@ -168,7 +168,7 @@ ProcessStatus extends item { pid, host, ports: (name, port)[],
       actions: ["Restart (ConfirmAction)", "Open logs", "Drill into module page"],
       states: ["ok", "loading", "stale", "error", "denied"],
       points: ["dashboard.health", "shell.health", "page"],
-      demo: () => panel({ c: C("portal", "dashboard.health", "ServiceStatus"), flush: true, noForce: true, title: "Service health", body: UI.services(D.services.filter(s => ["wallet-svc", "mail-svc", "lore-svc"].includes(s.name))) }),
+      demo: () => panel({ c: C("portal", "dashboard.health", "ServiceStatus"), flush: true, noForce: true, title: "Service health", body: UI.services(D.services.filter(s => ["wallet-svc", "mail-svc", "lorehub-svc"].includes(s.name))) }),
     },
     {
       id: "PropertyList", name: "Property list", used: ["user.html", "lore-server.html", "lore-events.html"],
@@ -196,7 +196,7 @@ Panel.tools = [Copy]                    // copies the printed text`,
       actions: ["Range switch (re-fetch with Params)", "Export CSV"],
       states: ["ok", "loading", "empty", "stale", "error", "denied"],
       points: ["page", "dashboard.panel"],
-      demo: () => panel({ c: C("lore", "page", "TimeSeriesChart"), title: "Seats & TB", noForce: true, body: UI.chart({ labels: D.billing.months, right: true, series: [{ values: D.billing.seats, max: 10, color: "var(--chart-1)", unit: "seats" }, { values: D.billing.tb, max: 15, color: "var(--chart-2)", unit: "TB" }] }) }),
+      demo: () => panel({ c: C("lorehub", "page", "TimeSeriesChart"), title: "Seats & TB", noForce: true, body: UI.chart({ labels: D.billing.months, right: true, series: [{ values: D.billing.seats, max: 10, color: "var(--chart-1)", unit: "seats" }, { values: D.billing.tb, max: 15, color: "var(--chart-2)", unit: "TB" }] }) }),
     },
     {
       id: "MenuAction", name: "Action (row / header / bulk)", used: ["users.html", "lore-locks.html", "apikeys.html"],
@@ -205,7 +205,7 @@ Panel.tools = [Copy]                    // copies the printed text`,
 ActionDef {
   id, kind: EntityKind, label, icon, order, danger?: bool
   multi?: bool                       // bulk-capable
-  when?: Predicate                   // e.g. user.has_lore_role
+  when?: Predicate                   // e.g. user.has_lorehub_role
   requires: Permission
   then: invoke | form(Form) | confirm(ConfirmAction) | link(PageRef)
 }`,
@@ -244,7 +244,7 @@ NavEntry   { section, id, label, icon, order, page: PageId,
       actions: ["Navigate"],
       states: ["ok", "error", "denied"],
       points: ["nav.section", "nav.entry"],
-      demo: () => `<div style="width:232px" class="panel"><div style="padding:6px">${frag(C("lore", "nav.entry", "NavEntry"), `<a class="nav-item">${icon("lock")}<span>Locks</span><span class="count warn">26</span></a>`, { inline: true })}${frag(C("wallet", "nav.entry", "NavEntry"), `<a class="nav-item down">${icon("coins")}<span>Currencies &amp; ledger</span></a>`, { inline: true })}</div></div>`,
+      demo: () => `<div style="width:232px" class="panel"><div style="padding:6px">${frag(C("lorehub", "nav.entry", "NavEntry"), `<a class="nav-item">${icon("lock")}<span>Locks</span><span class="count warn">26</span></a>`, { inline: true })}${frag(C("wallet", "nav.entry", "NavEntry"), `<a class="nav-item down">${icon("coins")}<span>Currencies &amp; ledger</span></a>`, { inline: true })}</div></div>`,
     },
   ];
 
@@ -279,9 +279,9 @@ NavEntry   { section, id, label, icon, order, page: PageId,
     ["entity.group.summary_field", "groups", "EntityRef group", "Cell", "order"],
     ["entity.group.row_action", "groups", "EntityRef group", "ActionDef", "grouped by module"],
     ["entity.group.member_action", "groups", "EntityRef group + EntityRef user", "ActionDef", "grouped by module"],
-    ["entity.repository.tab / row_action", "lore", "EntityRef repository", "Panel[] / ActionDef", "order"],
+    ["entity.repository.tab / row_action", "lorehub", "EntityRef repository", "Panel[] / ActionDef", "order"],
     ["entity.apikey.row_action", "apikeys", "EntityRef apikey", "ActionDef", "grouped by module"],
-    ["entity.lock.row_action", "lore", "EntityRef lock", "ActionDef", "grouped by module"],
+    ["entity.lock.row_action", "lorehub", "EntityRef lock", "ActionDef", "grouped by module"],
     ["entity.&lt;kind&gt; (host), dashboard.attention (host)", "portal", "—", "EntityDetail, AttentionList", "portal-owned frames, outlined so the host is visible"],
     ["shell.breadcrumbs / shell.health", "portal", "—", "Breadcrumbs, ServiceStatus", "shell-owned, no module input"],
     ["SubmitOutcome.reveal", "any module", "—", "SecretReveal", "returned from a submit, not a contribution"],
@@ -296,7 +296,7 @@ NavEntry   { section, id, label, icon, order, page: PageId,
 
       const envelope = `<section class="cat-entry" id="envelope"><h2>${icon("layers")} Panel envelope <span class="tag">every contribution</span></h2><p class="dim" style="max-width:820px">A module never draws chrome or failure UI. It contributes a <b>Panel</b> = envelope + one primitive payload. The portal fetches each panel independently, applies the deadline, picks the state and renders the chrome. That is what lets one module lag or fail while the rest of the page works.</p><div class="grid g-2">${panel({ title: "Contract", body: code(`
 Contribution {
-  module: ModuleId               // "lore"
+  module: ModuleId               // "lorehub"
   point: ExtensionPointId        // "entity.user.tab"
   id, order: i32, title, icon?
   requires: Permission           // checked by portal before fetch → denied

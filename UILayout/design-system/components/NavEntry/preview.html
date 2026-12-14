@@ -16,8 +16,8 @@
 <script>
   var S = window.Swarog;
   var e = function (m, ic, l, extra, cls) { return S.frag({ module: m, point: "nav.entry", prim: "NavEntry" }, '<a class="nav-item ' + (cls || "") + '" href="#">' + S.icon(ic) + "<span>" + l + "</span>" + (extra || "") + "</a>", { inline: true }); };
-  document.getElementById("root").innerHTML = '<div class="sidebar" style="width:232px;border:1px solid var(--border);border-radius:var(--radius-lg)"><nav class="nav"><div class="nav-section"><div class="nav-title">Lore</div>' +
-    e("lore", "repo", "Repositories", '<span class="count">6</span>') + e("lore", "lock", "Locks", '<span class="count warn">26</span>', "active") + e("lore", "server", "Server instance") +
+  document.getElementById("root").innerHTML = '<div class="sidebar" style="width:232px;border:1px solid var(--border);border-radius:var(--radius-lg)"><nav class="nav"><div class="nav-section"><div class="nav-title">LoreHub</div>' +
+    e("lorehub", "repo", "Repositories", '<span class="count">6</span>') + e("lorehub", "lock", "Locks", '<span class="count warn">26</span>', "active") + e("lorehub", "server", "Server instance") +
     '</div><div class="nav-section"><div class="nav-title">Economy</div>' + e("wallet", "coins", "Currencies &amp; ledger", "", "down") + "</div></nav></div>";
 </script>
 </body>

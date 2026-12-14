@@ -1,6 +1,6 @@
 # Admin second pass
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 The admin redesign ships mockup elements the backend cannot back as deterministic fakes
 (`// FAKE: <why>`, plan R1) and not-yet-possible actions as `implemented: false`, rendered
@@ -245,19 +245,19 @@ modules/audit/src/admin.rs, as committed in admin-control-plane-redesign step 24
 - [ ] **No cross-module page point**
   A page draws only its own module's contributions (`core/admin/src/routes.rs`, the page route),
   and no `Point` lets one module place a panel on another's page. So `core.events` cannot put the
-  mockup's "Consumers of lore.*" ServiceStatus on the lore Events page; lore shows an "Event plane"
+  mockup's "Consumers of lorehub.*" ServiceStatus on the LoreHub Events page; lorehub shows an "Event plane"
   link on its "Last 24 h" panel instead.
 - [ ] **Timeline and PanelBody carry no filters**
-  `FilterDef` lives on `DataTable` only (`core/controlplane`), so the lore Events timeline has no
+  `FilterDef` lives on `DataTable` only (`core/controlplane`), so the LoreHub Events timeline has no
   segmented type filter and no Repository or User chips. Its type filter is five link tools on the
   panel (a `type` page param) with no selected state.
 
 ### Known limits (lore-admin-pages step 9j)
 
 - [ ] **No ProcessStatus primitive**
-  `Primitive` has no ProcessStatus (`core/controlplane`), so the lore Server instance page draws
+  `Primitive` has no ProcessStatus (`core/controlplane`), so the LoreHub Server instance page draws
   loreserver as a PropertyList with no state block (big dot with Running) and no supervisor
-  segment (running, restarting, crashed). Supervisor data is a separate lore item.
+  segment (running, restarting, crashed). Supervisor data is a separate lorehub item.
 
 ## Accepted contract gaps
 

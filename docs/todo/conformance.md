@@ -1,6 +1,6 @@
 # Conformance
 
-Last updated: 2026-12-10
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -116,12 +116,12 @@ _None._
 
 - [ ] **An EnvCase holds one UTF-8 variable**
   `EnvCase` sets one variable with a `&'static str` value (tools/conformance/src/main.rs:138), so a both-or-neither pair
-  or a non-UTF-8 value can never be a case; lore's `validate()` and UTF-8 branches are covered only by its own init
+  or a non-UTF-8 value can never be a case; lorehub's `validate()` and UTF-8 branches are covered only by its own init
   tests, and the note sits as a comment at tools/conformance/src/policy.rs:1607-1612 instead of a `COVERAGE_BOUNDARIES`
   entry (tools/conformance/src/checks.rs:513). Let a case carry several `(var, value)` pairs or an `OsString`, or at
-  least record lore under `COVERAGE_BOUNDARIES`. Source: core-reviewer and proof-auditor of a8acab72 (2026-11-29).
+  least record lorehub under `COVERAGE_BOUNDARIES`. Source: core-reviewer and proof-auditor of a8acab72 (2026-11-29).
 - [ ] **An env case removes the variable instead of restoring it**
-  `run_env_case` (tools/conformance/src/main.rs:149) calls `remove_var`; with an inherited `LORE_*` the lore cases
+  `run_env_case` (tools/conformance/src/main.rs:149) calls `remove_var`; with an inherited `LORE_*` the lorehub cases
   and every later case go falsely red. Save and restore the old value. Source: proof-auditor of a8acab72 (2026-11-29).
 
 ### Known limits (review-module step 10d1c)
@@ -129,6 +129,6 @@ _None._
 - [ ] **Count caps cannot be bound through `proves`**
   A `CapCase::proves` pair must run at its row's single cap (tools/conformance/src/checks.rs:476-481), and a
   `Validated` row holds one byte cap. A count case (review create label and reviewer counts, authz "authz declare
-  kind action count" at policy.rs:900-906, lore "lore merged heads candidate count" at policy.rs:1891-1897) runs at the
+  kind action count" at policy.rs:900-906, lorehub "lorehub merged heads candidate count" at policy.rs:1891-1897) runs at the
   count cap, so it keeps `proves: &[]` and deleting it trips no binding. Needs a second, count cap on a row that a
   count case can prove. Source: core-implementer of 66c8580e; owner deferred (2026-12-02).

@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-12
+Last updated: 2026-12-14
 
 ## In progress
 
@@ -27,7 +27,7 @@ _None._
 - [ ] **User purge lifts the one-draft-per-branch rule**
   A user purge deletes the merge requests they authored, so a branch whose only merge request was purged can get an automatic draft again.
 - [ ] **Admin branches list shows the actor only for pushes**
-  `BRANCHES_SQL` (modules/lore/src/admin_reads.rs:286-288) shows an actor only for branch_pushed rows, though created rows now carry one too.
+  `BRANCHES_SQL` (modules/lorehub/src/admin_reads.rs:286-288) shows an actor only for branch_pushed rows, though created rows now carry one too.
 - [ ] **Auto-open lost-claim paths untested**
   No test covers a claim lost to another worker, a generation moved between read and commit, or that the lease is renewed after each call.
 - [ ] **Lore branches planner test fails**
@@ -36,15 +36,15 @@ _None._
 ### Known limits (lore-portal-review step 17)
 
 - [ ] **Account names hidden from visitors**
-  Pages opened with the anonymous token (visitors, and signed-in users with no grant on a public repository) make no lore.users call and show 8-character id prefixes; names there need a public op.
+  Pages opened with the anonymous token (visitors, and signed-in users with no grant on a public repository) make no lorehub.users call and show 8-character id prefixes; names there need a public op.
 - [ ] **My locks shows the viewer's own id prefix**
   A lock with no handle on My locks shows the viewer's id prefix (portal/src/locks_pages.rs:322) though the session knows their handle.
 - [ ] **Lock owner name lookup almost never finds a name**
-  lore.users reads the same accounts directory that already fills owner_handle (portal/src/locks_pages.rs:141), so the call only helps when lore's own handle lookup failed.
+  lorehub.users reads the same accounts directory that already fills owner_handle (portal/src/locks_pages.rs:141), so the call only helps when lorehub's own handle lookup failed.
 - [ ] **No test for the anonymous names path**
-  No test checks that an anonymous page makes no lore.users call and shows the prefix (portal/src/views.rs:63).
+  No test checks that an anonymous page makes no lorehub.users call and shows the prefix (portal/src/views.rs:63).
 - [ ] **One malformed id blanks a page's names**
-  lore.users refuses the whole batch when one id is over 64 bytes; the portal drops only empty ids (portal/src/views.rs:62).
+  lorehub.users refuses the whole batch when one id is over 64 bytes; the portal drops only empty ids (portal/src/views.rs:62).
 - [ ] **Conformance input golden red since step 8c hides new drift**
   The golden misses the review.openCounts row; until the end-of-plan bless any new input key fails with the same message. Before blessing, diff the regenerated golden and accept only planned rows.
 
@@ -85,16 +85,16 @@ _None._
 
 - [ ] **Merge detection follows parent links only**
   A squash merge or a cherry-pick makes no link from the target to the source head, so the merge request stays
-  open. Detection reference: `docs/reference/lore.md` (Merge detection).
+  open. Detection reference: `docs/reference/lorehub.md` (Merge detection).
 - [ ] **A long or wide history is not fully walked**
   `merged_heads` stops at `MAX_WALK` (500 revisions) or `MAX_CALLS` (32 calls) and answers `truncated`; review
   marks what was reached, logs a warning and leaves the rest open. Spending `WALK_DEADLINE` (30 s) is Unavailable and
   retried.
 - [ ] **No bridge means no detection**
-  Merged detection and source-head tracking run on `lore.branch_pushed`; without `LORE_GRPC_URL` and the bridge
+  Merged detection and source-head tracking run on `lorehub.branch_pushed`; without `LORE_GRPC_URL` and the bridge
   client no event arrives and no merge request becomes merged.
 - [ ] **A deleted source branch leaves the merge request open**
-  review does not subscribe to `lore.branch_deleted`; the request keeps its last source head.
+  review does not subscribe to `lorehub.branch_deleted`; the request keeps its last source head.
 - [ ] **A merge check dropped after 7 days is a lost detection**
   A check that keeps failing (Unavailable or Internal, for example a state whose blake3 does not match) is retried
   with a backoff up to 5 min and dropped with a warning after 7 days; the merge it would have found is not marked.
@@ -177,7 +177,7 @@ _None._
 
 - [ ] **The added-column list is kept by hand**
   `ADDED_COLUMNS` (`modules/review/src/lib.rs`) names every column added after a table's first release, and its
-  test reads the same list, so a new column left out of it boots on an old table unnoticed. lore's `ADDED_COLUMNS`
+  test reads the same list, so a new column left out of it boots on an old table unnoticed. lorehub's `ADDED_COLUMNS`
   has the same shape. Fix: freeze each table's first-release column set and compare it with `information_schema`
   after `migrate`.
 - [ ] **The event-sample exception is value-based**
@@ -257,5 +257,5 @@ Research 2026-12-10, Lore v0.15.0 (`G:\References\lore`):
   can reject a push and does not treat service accounts differently.
 - So a real portal merge means Swarog builds the merge revision itself (merge base, 3-way merge with
   `lore-revision`, state written to Lore's store) and then pushes it with the user's token, which keeps `pushed_by`,
-  and so `merged_by`, right. Merged detection (`lore.branch_pushed`, `merge_checks`) needs no change. A conflict
+  and so `merged_by`, right. Merged detection (`lorehub.branch_pushed`, `merge_checks`) needs no change. A conflict
   disables the button. Lore's roadmap lists a web client with code review for 2027.

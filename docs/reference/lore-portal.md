@@ -13,7 +13,7 @@ modules it names). The plan it landed under:
 - It reaches Swarog only over the public OIDC endpoints and loreserver only over gRPC. archcheck rule 24
   (`tools/archcheck/src/isolation.rs`) holds it to that, with `tools/tracker-cli`, in its `ISOLATED` table: the portal
   depends on no workspace crate but `lore-wire` and the `shared/` crates (`lorefragment`, the fragment leaf decoder it
-  shares with the lore module; normal, build or dev dependency), the CLI on none, nothing depends on either, a
+  shares with the lorehub module; normal, build or dev dependency), the CLI on none, nothing depends on either, a
   `shared/` crate depends at normal or build kind on no workspace crate but another `shared/` crate and on no tokio,
   tonic or sqlx, and the rule fails when no workspace member is at `portal/Cargo.toml` or `tools/tracker-cli/Cargo.toml`.
 - The browser never holds a token. Pages are minijinja templates rendered by the portal; the CSS and `boot.js` are
@@ -24,7 +24,7 @@ modules it names). The plan it landed under:
   live session is redirected to `/login`, unless the anonymous client is configured (below). Signed in only:
   `GET`/`POST /new` (New repository), `GET /r/{id}/settings`, `POST /r/{id}/members`, `/r/{id}/members/change`,
   `/r/{id}/members/remove`, `/r/{id}/protect`, `/r/{id}/visibility` and `/r/{id}/delete`,
-  each a lore user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
+  each a lorehub user op through the gateway (`portal/src/manage_pages.rs`); `GET /agents` with `POST /agents/create`,
   `/agents/disable`, `/agents/enable` and `/agents/delete` (My agents, below); and the review screens: `/merge-requests`,
   `/r/{id}/merge-requests`, `/r/{id}/compare`, `/r/{id}/mr/new`, `/r/{id}/mr/{mr}` with `/files`, `/revisions` and
   their forms, `/r/{id}/locks`, `/locks` and `/notifications`.
@@ -32,7 +32,7 @@ modules it names). The plan it landed under:
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the browse routes above
 also serve a visitor without a session, who sees only the public repositories (those the anonymous client holds
 `public-viewer` on in Swarog; the portal never decides visibility). The shell shows a Sign in button instead of the account
-menu; the repositories page lists the public repositories (`lore.publicList`, with the API key alone) with a Public
+menu; the repositories page lists the public repositories (`lorehub.publicList`, with the API key alone) with a Public
 badge (a signed-in list adds the Private ones the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
 repositories" page. A visitor is limited per client address; over the limit the answer is a plain-text 429. A
 visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
@@ -83,8 +83,8 @@ fails startup. A blank value counts as unset.
 | `PORTAL_PUBLIC_CLIENT_ID`, `PORTAL_PUBLIC_CLIENT_SECRET` | Optional, both or neither (one alone fails startup). The anonymous client's id and secret at the issuer (`client_credentials`); set, they open browsing to visitors without a session. The secret comes from the environment only; never logged. |
 | `PORTAL_DEPLOYMENT_NAME` | Optional. The deployment's name on the sign-in page and in the shell; unset shows "—". |
 | `PORTAL_DISPLAY_NAME` | Optional. The name the sign-in heading signs in to ("Sign in to <name>"); unset uses `PORTAL_DEPLOYMENT_NAME`, then "Lore". The brand line under "Lore Portal" keeps the deployment name. |
-| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lore and review user ops (`POST /lore/...`, `api/lore/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), its inbox user ops (`portal/src/gateway/inbox.rs`) and the agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
-| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lore user ops (`lore.list`, `lore.publicList`, `lore.create`, `lore.delete`, `lore.members`, `lore.addMember`, `lore.changeMember`, `lore.removeMember`, `lore.protect`, `lore.setVisibility`, `lore.locks`, `lore.myLocks`, `lore.publicLocks`, `lore.users`), every review user op (seventeen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`) and the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`). From the environment only; never logged. |
+| `PORTAL_GATEWAY_URL` | **Required.** The base URL of Swarog's gateway, whose lorehub and review user ops (`POST /lorehub/...`, `api/lorehub/api/src/lib.rs`; `POST /review/...`, `api/review/api/src/lib.rs`), its inbox user ops (`portal/src/gateway/inbox.rs`) and the agent account ops (`GET`/`POST /accounts/agents...`, `api/accounts/api/src/lib.rs`) the portal calls with the signed-in user's access token. |
+| `PORTAL_API_KEY` | **Required.** The API key the portal sends as `X-Api-Key` on every gateway call; its role's policy names the lorehub user ops (`lorehub.list`, `lorehub.publicList`, `lorehub.create`, `lorehub.delete`, `lorehub.members`, `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`, `lorehub.protect`, `lorehub.setVisibility`, `lorehub.locks`, `lorehub.myLocks`, `lorehub.publicLocks`, `lorehub.users`), every review user op (seventeen, `review.openCounts` among them) and `notifications.list`, `notifications.markRead`, `notifications.markAllRead` (not `delete`) and the agent ops `accounts.listAgents`, `accounts.createAgent`, `accounts.disableAgent`, `accounts.enableAgent`, `accounts.deleteAgent` (not `accounts.issueAgentSession`). From the environment only; never logged. |
 
 ## Client registration
 
@@ -92,7 +92,7 @@ Create the portal's client in the admin's Clients page ([accounts-oidc](accounts
 
 - confidential (it gets a secret);
 - grants `authorization_code`, `refresh_token` and `token-exchange`;
-- audience `swarog` (the default), so the gateway accepts the login token on the lore user ops; not
+- audience `swarog` (the default), so the gateway accepts the login token on the lorehub user ops; not
   `LORE_LOGIN_AUDIENCE`, which the gateway refuses;
 - redirect URI = `PORTAL_OIDC_REDIRECT_URI`;
 - scope `openid` (the only scope the portal asks for).
@@ -104,8 +104,8 @@ The same script also creates the tracker CLI's public client (`ensure_client TRA
 `tracker`, written alone to `/etc/swarog/tracker-cli.key`): [tracker-cli](tracker-cli.md).
 
 Sign-in is the authorization code grant with PKCE S256, `state` and `nonce`; the ID token is checked against the
-issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lore.list`
-with the login access token and `PORTAL_API_KEY`, merged with `lore.publicList` when the anonymous client is set (a
+issuer's JWKS (ES256, issuer, audience = the client id, nonce). The repositories list calls the gateway's `lorehub.list`
+with the login access token and `PORTAL_API_KEY`, merged with `lorehub.publicList` when the anonymous client is set (a
 failing public list leaves a signed-in user their own list); every loreserver call uses a token exchanged per repository with
 `resource` = `PORTAL_LORE_RESOURCE_TEMPLATE` with the repository's hex id in `{id}` (Swarog refuses any
 other resource with `invalid_target`), cached per repository id in the session until it or the login token
@@ -113,7 +113,7 @@ expires.
 
 ## Deploy requirements on loreserver
 
-- `jwt_audience` contains `LORE_AUDIENCE`, the audience of the exchanged tokens ([lore](lore.md), loreserver
+- `jwt_audience` contains `LORE_AUDIENCE`, the audience of the exchanged tokens ([lorehub](lorehub.md), loreserver
   settings; the Lore CLI also needs `LORE_LOGIN_AUDIENCE` there).
 - `[environment.endpoint] user_url` is set, so loreserver answers `RepositoryList` through Swarog's
   `lore.user.v1`.
@@ -165,15 +165,15 @@ expires.
   cut folder shows no README past its cut, and a file past the cut answers "This folder is too large to search".
 - A revision page diffs at most 20 files; the branches page reads ahead/behind for at most 50 branches, counted from
   the fork point and labelled "since fork".
-- Lock state is shown read-only: from `lore.publicLocks` (the API key alone) when the page was opened with the
-  anonymous token (a visitor, or a signed-in user with no grant on a public repository), else from `lore.locks`.
+- Lock state is shown read-only: from `lorehub.publicLocks` (the API key alone) when the page was opened with the
+  anonymous token (a visitor, or a signed-in user with no grant on a public repository), else from `lorehub.locks`.
   The owner is shown by handle only (a signed-out read gets the handle, never the user id); a lock whose owner has no
   handle shows a bare "Locked".
   Lock and release and per-line attribution are not built.
 - Revision authors (history, revision, branches, folder and file pages, a merge request's Revisions tab, the compare
-  page) and, on the locks page, a lock owner lore sent no handle for are shown by handle: one `lore.users` call per
+  page) and, on the locks page, a lock owner lorehub sent no handle for are shown by handle: one `lorehub.users` call per
   page for its distinct user ids, with the signed-in user's token. An id it does not name, a failed call, or a
   page opened with the anonymous token (no call: the op takes a user's token) shows the id's first 8 characters;
   the page never fails on it.
 
-Open work: [docs/todo/lore.md](../todo/lore.md).
+Open work: [docs/todo/lorehub.md](../todo/lorehub.md).

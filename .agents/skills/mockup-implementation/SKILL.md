@@ -92,7 +92,7 @@ rows):
   - the theme toggle in the topbar (template choice; the mockup's sits in the devbar,
     which D3 drops);
   - the Design-system nav section (declared deviation D3);
-  - the Lore nav section (no Lore module exists);
+  - the LoreHub nav section (`tools/admindiff/accept/index.txt` says `no lore module exists`);
   - the nav entries and nav sections of ports not landed yet (not ported yet).
 
   The checklist carries these shell-frame rows and names the `index.txt` entries to
@@ -278,7 +278,7 @@ iteration.
   - `not ported yet`: names a port step other than the current one. An element the
     module under port owns never takes it (R3, and the pilot needs `diff` clean).
     An element of a module that does not exist yet says `no <module> module exists`
-    instead of a port step, as the Lore entries do
+    instead of a port step, as the LoreHub entries do
   - `template choice`
   - `contract gap`
   - `declared deviation Dn`

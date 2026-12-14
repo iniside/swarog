@@ -33,7 +33,7 @@
     render: () => {
       const roles = panel({ c: pg("apikeys", "DataTable"), title: "Roles", meta: `${D.apiRoles.length}`, flush: true, tools: `<button class="btn sm">${icon("plus")} Role</button>`,
         body: table({ pager: false, cols: [{ label: "Role" }, { label: "Scopes", wrap: true }, { label: "Keys", num: true }], rows: D.apiRoles.map(r => [`<span style="font-weight:500">${r.name}</span>`, r.scopes.map(s => `<span class="tag">${s}</span>`).join(" "), r.keys]), rowMenu: () => `<button class="btn sm icon ghost">${icon("more")}</button>` }),
-        foot: "Scopes are contributed by modules (e.g. lore.presign by lore)." });
+        foot: "Scopes are contributed by modules (e.g. lorehub.presign by lorehub)." });
       const keys = panel({ c: pg("apikeys", "DataTable"), title: "Keys", meta: `${D.apiKeys.filter(k => k.status === "active").length} active`, flush: true,
         body: table({ filters: [{ k: "Status", v: "active + revoked" }, { k: "Role", v: "any" }], searchPlaceholder: "Name or key id", cols: [{ label: "Name" }, { label: "Key" }, { label: "Role" }, { label: "Created" }, { label: "Status" }],
           rows: D.apiKeys.map(k => [`<span style="font-weight:500">${k.name}</span>`, `<span class="mono muted">${k.prefix}</span>`, `<span class="tag">${k.role}</span>`, `<span class="row"><span class="dim">${k.created}</span> ${userCell(k.by)}</span>`, status(k.status)]),

@@ -14,7 +14,7 @@ window.PAGES = window.PAGES || {};
     c: { module: "accounts", point: "entity.user.row_action", prim: "ConfirmAction" },
     title: `Suspend ${h}?`, tone: "warn", icon: "ban",
     body: "The user is signed out everywhere and cannot sign in until reinstated. Game data is kept.",
-    impact: [["Active sessions", "2 (revoked now)"], ["Lore access", D.byHandle[h]?.loreRole ? "blocked; still counted as a seat" : "none"], ["Agents covered", D.users.filter(a => a.parent === h).length ? `${D.users.filter(a => a.parent === h).length} agents are suspended with it` : "none"], ["Reversible", "yes — Enable"]],
+    impact: [["Active sessions", "2 (revoked now)"], ["LoreHub access", D.byHandle[h]?.loreRole ? "blocked; still counted as a seat" : "none"], ["Agents covered", D.users.filter(a => a.parent === h).length ? `${D.users.filter(a => a.parent === h).length} agents are suspended with it` : "none"], ["Reversible", "yes — Enable"]],
     reason: "e.g. offboarding, chargeback, CS ticket #", confirm: "Suspend", done: `${h} suspended`,
   });
   P.enable = (h = P.currentUser?.handle) => { const u = D.byHandle[h]; const covered = D.users.filter(a => a.parent === h && a.suspendedBy === "parent"); return UI.confirm({
@@ -74,7 +74,7 @@ window.PAGES = window.PAGES || {};
   P.releaseAll = h => {
     const mine = D.locks.filter(l => l.owner === h);
     UI.confirm({
-      c: { module: "lore", point: "entity.user.row_action", prim: "ConfirmAction" },
+      c: { module: "lorehub", point: "entity.user.row_action", prim: "ConfirmAction" },
       title: `Release all ${mine.length} locks held by ${h}?`, icon: "unlock",
       body: "Each lock is force-unlocked on its repository. The owner's local edits to those files are not lost, but they may conflict on their next push.",
       impact: mine.map(l => [l.repo, `<span class="mono">${esc(l.file.split("/").pop())}</span>`]),
@@ -113,7 +113,7 @@ window.PAGES = window.PAGES || {};
   const listCols = [
     { label: "User" }, { label: "Kind" }, { label: "Status" }, { label: "Identities" },
     { label: "Characters", num: true, c: { module: "characters", point: "entity.user.list_column", prim: "Column" } },
-    { label: "Lore role", c: { module: "lore", point: "entity.user.list_column", prim: "Column" } },
+    { label: "LoreHub role", c: { module: "lorehub", point: "entity.user.list_column", prim: "Column" } },
     { label: "Embers", num: true, c: { module: "wallet", point: "entity.user.list_column", prim: "Column" } },
     { label: "Last seen", sorted: "desc" }, { label: "Created" },
   ];
@@ -141,7 +141,7 @@ window.PAGES = window.PAGES || {};
         rowMenu: r => rowMenuBtn("user", r.href.split("=")[1]),
         total: "214,903 accounts · showing 1–14", page: "1 / 15,351",
       });
-      return head("Users", "Staff and users share one account space; Lore access is a role on the account.") +
+      return head("Users", "Staff and users share one account space; LoreHub access is a role on the account.") +
         panel({ c: { module: "accounts", point: "page", prim: "DataTable" }, flush: true, body: tbl, cls: "users-table",
           banner: `<div class="banner warn" data-module="wallet">${icon("alert")} Embers column unavailable — wallet module did not answer. Other columns are live.<button class="btn sm" onclick="UI.retry(this)">${icon("refresh")} Retry</button></div>` });
     },
@@ -221,9 +221,9 @@ window.PAGES = window.PAGES || {};
     // FAKE (mockup): create right and per-repo roles derived from the global role and overrides.
     const canCreate = u.loreRole === "Admin" ? `Admin, set on the Access control page` : u.loreRole === "Lead" ? "yes" : "no";
     const rows = D.repos.map(r => [r.name, D.overrides[u.handle]?.[r.name] || u.loreRole]).filter(x => x[1] !== "none").map(([n, role]) => [UI.repoLink(n), badge(role, "", true)]);
-    return `<div class="stack">${panel({ c: { module: "lore", point: "entity.user.tab", prim: "PropertyList" }, title: "Can create repositories", tools: `<button class="btn sm" onclick="UI.toast('Can create repositories…','info')">${icon("shield")} Can create repositories…</button>`,
+    return `<div class="stack">${panel({ c: { module: "lorehub", point: "entity.user.tab", prim: "PropertyList" }, title: "Can create repositories", tools: `<button class="btn sm" onclick="UI.toast('Can create repositories…','info')">${icon("shield")} Can create repositories…</button>`,
       body: props([["Can create repositories", canCreate]]) })}
-      ${panel({ c: { module: "lore", point: "entity.user.tab", prim: "DataTable" }, title: "Repositories", meta: `${rows.length}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add Repository…','info')">${icon("plus")} Add Repository…</button>`,
+      ${panel({ c: { module: "lorehub", point: "entity.user.tab", prim: "DataTable" }, title: "Repositories", meta: `${rows.length}`, flush: true, tools: `<button class="btn sm" onclick="UI.toast('Add Repository…','info')">${icon("plus")} Add Repository…</button>`,
         body: table({ pager: false, cols: [{ label: "Repository" }, { label: "Role" }], rows, rowMenu: () => `<button class="btn sm ghost" onclick="UI.toast('Change role…','info')">Change role…</button><button class="btn sm danger-ghost" onclick="UI.toast('Remove','info')">Remove</button>` }) })}</div>`;
   };
 
@@ -426,12 +426,12 @@ window.PAGES = window.PAGES || {};
         ["ok", "Live data", {}],
         ["loading", "First fetch in flight; skeleton matches the primitive's shape. Shown after 150 ms to avoid flicker.", { state: "loading" }],
         ["empty", "Fetch succeeded with zero rows. The module supplies the message and an optional call to action.", { state: "empty", emptyTitle: "No open locks", emptyDetail: "Nobody holds a lock in this repository.", emptyIcon: "unlock" }],
-        ["stale", "Module is slow or flapping; the portal shows its last good response with age. Writes stay enabled only if the module is reachable.", { state: "stale", staleText: "Showing cached data from 3 min ago — lore-svc is lagging (p99 4.2 s)." }],
-        ["error", "Module did not answer. Only this panel fails; Retry re-fetches this panel alone.", { state: "error", errorDetail: "lore-svc: connection refused (10.0.4.17:7301). Last good response 3 min ago." }],
+        ["stale", "Module is slow or flapping; the portal shows its last good response with age. Writes stay enabled only if the module is reachable.", { state: "stale", staleText: "Showing cached data from 3 min ago — lorehub-svc is lagging (p99 4.2 s)." }],
+        ["error", "Module did not answer. Only this panel fails; Retry re-fetches this panel alone.", { state: "error", errorDetail: "lorehub-svc: connection refused (10.0.4.17:7301). Last good response 3 min ago." }],
         ["readonly", "Module declared no remote write support. Data visible, write actions disabled with explanation.", { readonly: true }],
-        ["denied", "Operator lacks the permission the panel declares. Nothing is fetched.", { state: "denied", perm: "lore.locks.read" }],
+        ["denied", "Operator lacks the permission the panel declares. Nothing is fetched.", { state: "denied", perm: "lorehub.locks.read" }],
       ];
-      const tableCards = st.map(([k, d, o]) => `<div><div class="cat-state-label">${k}</div>${panel({ c: { module: "lore", point: "page", prim: "DataTable" }, title: "Open locks", meta: "ashfall-audio", flush: true, noForce: true, tools: ({ readonly }) => `<button class="btn sm danger-ghost" ${readonly ? "disabled" : ""}>Force unlock</button>`, body: table(sample), ...o })}<div class="muted" style="font-size:12px;margin-top:6px">${d}</div></div>`).join("");
+      const tableCards = st.map(([k, d, o]) => `<div><div class="cat-state-label">${k}</div>${panel({ c: { module: "lorehub", point: "page", prim: "DataTable" }, title: "Open locks", meta: "ashfall-audio", flush: true, noForce: true, tools: ({ readonly }) => `<button class="btn sm danger-ghost" ${readonly ? "disabled" : ""}>Force unlock</button>`, body: table(sample), ...o })}<div class="muted" style="font-size:12px;margin-top:6px">${d}</div></div>`).join("");
       const rawCards = st.map(([k, , o]) => `<div><div class="cat-state-label">${k}</div>${panel({ c: { module: "characters", point: "entity.character.tab", prim: "RawRecord" }, title: "Raw record", meta: "characters.characters", noForce: true, tools: UI.rawCopyBtn(), body: UI.rawJson(D.characters[0]), ...o, emptyTitle: "No record", emptyDetail: "The characters module returned no row for this id.", emptyIcon: "box", staleText: "Showing cached data from 3 min ago — characters-svc is lagging.", errorDetail: "characters-svc: connection refused. Last good response 3 min ago.", perm: "characters.read" })}</div>`).join("");
       const kpis = ["ok", "loading", "empty", "stale", "error", "denied"].map(k => `<div><div class="cat-state-label">${k}</div>${kpi({ c: { module: "storage", point: "dashboard.tile", prim: "KpiTile" }, label: "Cloud saves used", value: "1.82", unit: "TB", delta: "10,000 slots / user", state: k, noForce: true })}</div>`).join("");
       return head("Panel states", "Every primitive renders inside the same panel chrome, which owns these states. Modules return data or a typed failure; they never draw their own error UI.") +

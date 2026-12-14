@@ -2,6 +2,8 @@
 
 Status: approved by the owner 2026-12-12 ("ok to zaczynaj")
 
+Erratum (2026-12-14, before Step 12b runs): the lore → lorehub rename landed after this plan's other steps, so its names are one rename behind — `api/lore/api` is `api/lorehub/api`, `modules/lore` is `modules/lorehub`, the `lore.list`, `lore.myLocks` and `lore.locks` ops are `lorehub.*` (and `lore.locks` as a table is `lorehub.locks`), and `docs/todo/lore.md` is `docs/todo/lorehub.md`; see [the rename plan](2026-12-14-0918-lore-to-lorehub-rename-plan.md).
+
 Parent: `docs/design/2026-12-12-0000-lore-portal-mockup-inventory.md`, section "Classification (2026-12-12)", bucket B.
 Follows `docs/plans/2026-12-12-0945-lore-portal-visual-fidelity-plan.md` (bucket A, done).
 
