@@ -15,21 +15,29 @@ The portal knows nothing about game domains. Every screen is assembled from **pa
 
 ## Visual foundations
 
-**Color.** Neutral greys with a slight blue bias, one indigo `accent`, four status hues. Status color is never decoration: `ok` (running, sent, active), `warn` (degraded, lagging, retrying, stale), `err` (down, failed, paused, destructive), `info` (pending, read-only). Each status appears as text on its `*-soft` fill (badges, banners) or as a solid dot or bar. Status is always carried by a word or icon as well as color. Text uses `text` / `text-2` / `text-3` on `panel`, `panel-2` or `bg`; every pair meets 4.5:1 in both themes. `text-3` never goes on a soft status fill.
+Calm, precise and dense: a developer tool that is pleasant to look at. Layered neutral surfaces, hairline borders, one indigo accent, short motion. Depth comes only from floating layers.
 
-**Themes.** Light is first and the fallback; dark is a full second palette, not an inversion. In dark, the accent lightens, so labels on it switch to dark text (`accent-text`, `on-err`).
+**Color.** Neutral greys with a slight blue bias, one indigo `accent`, four status hues. Status color is never decoration: `ok` (running, sent, active), `warn` (degraded, lagging, retrying, stale), `err` (down, failed, paused, destructive), `info` (pending, read-only). Each status appears as text on its `*-soft` fill (badges, banners) or as a solid dot or bar. Status is always carried by a word or icon as well as color. Text uses `text` / `text-2` / `text-3` on `panel`, `panel-2`, `bg`, `bg-sunken` or the glass fills; every pair meets 4.5:1 in both themes, and `control-border` holds 3:1 against every surface it sits on. `text-3` never goes on a soft status fill.
 
-**Type.** One sans at 13px base (`ts-body`), tables at 12.5px (`ts-table`), metadata at 12px (`ts-meta`), labels at 11.5px (`ts-label`). The largest text on any screen is a KPI value at 22px; page titles are 18px. Mono (`ts-mono`, `ts-tag`) is for identifiers only.
+**Themes.** Light is first and the fallback; dark is a full second palette, not an inversion: near-black surfaces stepped by elevation (`bg-sunken` < `bg` < `panel` < `panel-2` < `hover`), brighter status hues, a lighter accent. In dark, labels on the accent switch to dark text (`accent-text`, `on-err`).
 
-**Spacing and density.** Controls are 28px tall (`control-height`), small controls 24px; table rows 36px (`row-height`). Panels pad 12px (`space-3`) and sit 12px apart. Page gutter 20px (`space-5`) on desktop, 12–16px on tablet and phone.
+**Type.** Inter (self-hosted from `fonts/`, weights 400/500–600/700, system sans fallback). Base 14px (`ts-body`, 14/20). Hierarchy: KPI value 24/30, page and entity title 20/28, modal title 16/22, panel title 14/20 semibold, body 14/20, tables 13.5/20 (`ts-table`), metadata 12.5/18 (`ts-meta`), labels 12/16 (`ts-label`), section labels 11.5/16 uppercase (`ts-section-label`). Titles take a slight negative tracking. Mono (`ts-mono`, `ts-tag`, 12.5px) is for identifiers only: hashes, branches, keys, topics, paths.
 
-**Surfaces, borders, shadows.** Panels are `panel` with a 1px `border` and `radius-lg`; they never cast shadows. Only floating things (menus, popovers, modals, the search palette, toasts) use `shadow-pop`. Controls use `control-border`, which holds 3:1 against the panel. Keyboard focus is a solid 2px `accent` outline, offset 2px.
+**Spacing and density.** A 4px scale (`space-1` … `space-8`). Controls are 34px tall (`control-height`), small controls 28px (`control-height-sm`). Table rows are 40px (`row-height`) in both products, with 16px cell padding and 36px headers. Panels pad 16px (head 12px 16px), sit 16px apart, and the page gutter is 24px (`space-6`); 16px/14px on phone. Lists inside panels (timeline, file tree, merge checks, comments) use 16–18px side padding to line up with the panel head.
 
-**Radii.** `radius-sm` 4px for tags and cells, `radius-item` 5px for nav and menu items, `radius` 6px for controls, `radius-lg` 8px for panels and menus, `radius-xl` 10px for modals and status pills.
+**Surfaces, borders, shadows.** `bg` is the page, `panel` the card, `panel-2` the raised strip (table head, sidebar, panel footers), `bg-sunken` code and diff gutters. Panels have a 1px `border` hairline and `radius-lg`; they never cast shadows and never use glass. Only floating layers (menus, popovers, the search palette, modals, toasts) carry `shadow-pop`, a soft two-layer shadow. The entity/repository header may carry one restrained `accent-soft` radial glow in its top-left corner; text over it still meets 4.5:1. Controls use `control-border`. Keyboard focus is a solid 2px `accent` outline offset 2px; a focused input, select or textarea turns its border `accent` and gets a 3px `focus-ring` halo.
 
-**Motion.** Only the skeleton shimmer while loading, the 120 ms toggle knob and the drawer slide on tablet. No entrance animations.
+**Glass.** Backdrop blur is reserved for chrome that floats over content:
+- the sticky topbar: `glass` fill, `blur(14px) saturate(1.5)`, hairline bottom border;
+- menus and dropdowns (the branch menu too), popovers, the search palette, modals and toasts: `glass-float` fill, `blur(16px) saturate(1.6)`, `glass-border` hairline, `shadow-pop`.
 
-**Layout.** A 232px sidebar (`sidebar-width`) with module-contributed nav sections, a 48px topbar (`topbar-height`) with breadcrumbs, global search, health, notifications. Content is a grid of panels (`g-tiles` for KPI rows, `g-21`, `g-2`, `stack`). Under 1080px the sidebar becomes a drawer and multi-column grids stack. Wide tables scroll inside their panel, never the page.
+Never on panels, tables, lists, diffs, code or any main content. The glass fills are at least 80% opaque, so text contrast is measured against the fill over the worst-case backdrop and still meets 4.5:1. Without `backdrop-filter` support the layers fall back to solid `panel`.
+
+**Radii.** `radius-sm` 5px for tags, cells and small chips, `radius-item` 6px for controls, nav and menu items, `radius` 8px for icon wells and toasts, `radius-lg` 10px for panels, menus, popovers, diff files and merge boxes, `radius-xl` 14px for modals and the search palette, `radius-pill` for badges, filter chips, toggles and bars.
+
+**Motion.** Short and snappy: `dur-fast` 120ms for hover, press and color changes, `dur` 160ms for toggles, tab underline, modals and toasts, `dur-slow` 180ms for the tablet drawer and page transitions, all on `ease` (`cubic-bezier(.2,0,0,1)`). Menus, popovers, the palette and modals open with a 4px fade-and-rise; nothing else animates in. Page-to-page navigation uses cross-document View Transitions (`@view-transition { navigation: auto; }`). Under `prefers-reduced-motion: reduce` every animation, transition and view transition is turned off; the skeleton shimmer stops.
+
+**Layout and frame.** The frame — a 240px sidebar (`sidebar-width`) plus a 52px sticky glass topbar (`topbar-height`) and the content — is one centered block. Its width is global and set once on `<html>` with `data-width`: `standard` (default, `frame-standard` 1440px), `wide` (`frame-wide` 1920px) or `full` (no limit). The `WidthSwitch` segmented control in the topbar changes it; the choice is persisted like the theme. Every page uses the same width — no page, diff, code or table view widens itself. Content is a grid of panels (`g-tiles` for KPI rows, `g-21`, `g-2`, `stack`). Under 1080px the sidebar becomes a drawer and multi-column grids stack. Wide tables scroll inside their panel, never the page.
 
 ## Panel states (owned by the portal, never by a module)
 
@@ -57,7 +65,7 @@ root.innerHTML = Swarog.Panel({ title: "Open locks", flush: true,
 
 Pass `c: { module, point, prim }` on every contributed fragment. It feeds the annotation layer (`Annotation`): with `document.body.classList.add("annot")` each fragment is outlined in its module's color and labelled with module, extension point and primitive. Set the panel state with `state` (`"loading"`, `"empty"`, `"stale"`, `"error"`, `"denied"`) or `readonly: true`.
 
-Status badges come only from `Swarog.status(value)`, so one value always gets one tone. Icons come from `Swarog.icon(name)`: a 1.7px-stroke 24px line set drawn inline with `currentColor` (home, users, repo, lock, unlock, shield, server, activity, chart, key, mail, clock, sliders, list, zap, coins, search, bell, alert, info, check, x, more, refresh, branch, trash, edit, ban, gift, send and more). No icon font, no emoji.
+Status badges come only from `Swarog.status(value)`, so one value always gets one tone. Icons come from `Swarog.icon(name)`: a 1.6px-stroke line set drawn inline at 16px with `currentColor` (home, users, repo, lock, unlock, shield, server, activity, chart, key, mail, clock, sliders, list, zap, coins, search, bell, alert, info, check, x, more, refresh, branch, trash, edit, ban, gift, send and more). No icon font, no emoji.
 
 ## Brand mark
 

@@ -1,0 +1,40 @@
+<!-- @dsCard group="Chrome" height=150 subtitle="Global frame width: one root attribute, the same on every page" -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { height: auto; }
+  .pv { padding: 16px; display: grid; gap: 12px; }
+</style>
+</head>
+<body>
+<div id="root" class="pv">
+  <header class="topbar" style="border:1px solid var(--border);border-radius:var(--radius-lg)">
+    <div class="crumbs"><span class="cur">Topbar</span></div>
+    <div class="width-switch" role="group" aria-label="Page width" style="margin-left:auto">
+      <button type="button" data-w="standard" aria-pressed="true">Standard</button>
+      <button type="button" data-w="wide" aria-pressed="false">Wide</button>
+      <button type="button" data-w="full" aria-pressed="false">Full</button>
+    </div>
+  </header>
+  <div class="muted" id="wout"></div>
+</div>
+<script>
+  (function () {
+    var root = document.documentElement;
+    var btns = document.querySelectorAll(".width-switch button");
+    var out = document.getElementById("wout");
+    var css = getComputedStyle(root);
+    var max = { standard: css.getPropertyValue("--frame-standard").trim(), wide: css.getPropertyValue("--frame-wide").trim(), full: "none" };
+    function set(w) {
+      root.setAttribute("data-width", w);
+      btns.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-w") === w)); });
+      out.innerHTML = '<code>html[data-width="' + w + '"]</code> → .app max-width: <code>' + max[w] + "</code>";
+    }
+    btns.forEach(function (b) { b.addEventListener("click", function () { set(b.getAttribute("data-w")); }); });
+    set(root.getAttribute("data-width") || "standard");
+  })();
+</script>
+</body>
+</html>

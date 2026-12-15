@@ -340,7 +340,7 @@ window.UI = (() => {
   }
   function toast(text, tone = "ok") {
     const t = document.createElement("div");
-    t.style.cssText = "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:90;background:var(--text);color:var(--bg);padding:8px 14px;border-radius:7px;box-shadow:var(--shadow-pop);font-weight:500;display:flex;gap:8px;align-items:center";
+    t.className = "toast";
     t.innerHTML = `${icon(tone === "ok" ? "check" : "info")} ${esc(text)}`;
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2600);

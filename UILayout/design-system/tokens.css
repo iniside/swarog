@@ -1,70 +1,78 @@
 /* Swarog Admin — generated from tokens.json */
 :root, [data-theme="light"] {
-  --bg: #f5f6f8;
-  --bg-sunken: #eceef2;
+  --bg: #f6f7f9;
+  --bg-sunken: #eef0f3;
   --panel: #ffffff;
-  --panel-2: #f9fafb;
-  --hover: #f1f3f6;
-  --selected: #eaedff;
-  --border: #e2e5ea;
-  --border-strong: #cdd2da;
-  --control-border: #878e9b;
-  --text: #171a21;
-  --text-2: #4a5160;
-  --text-3: #687080;
+  --panel-2: #fafbfc;
+  --hover: #f2f4f7;
+  --selected: #ebedfe;
+  --border: #e5e7ec;
+  --border-strong: #d3d7de;
+  --control-border: #858c99;
+  --text: #16181e;
+  --text-2: #4a5060;
+  --text-3: #646b7b;
   --accent: #4f5bd5;
   --accent-text: #ffffff;
   --accent-soft: #eceefe;
   --accent-fg: #3c46b8;
   --ok: #11743f;
-  --ok-soft: #e4f5ea;
-  --warn: #9a5500;
-  --warn-soft: #fdf1dc;
+  --ok-soft: #e5f5eb;
+  --warn: #985300;
+  --warn-soft: #fdf2de;
   --err: #c3282f;
   --on-err: #ffffff;
-  --err-soft: #fce8e8;
+  --err-soft: #fce9e9;
   --info: #1a64b0;
-  --info-soft: #e5f0fb;
-  --muted-soft: #eef0f3;
+  --info-soft: #e6f0fb;
+  --muted-soft: #eff1f4;
   --chart-1: #4f5bd5;
   --chart-2: #0f9488;
-  --chart-grid: #e8eaee;
-  --scrim: rgba(18, 20, 28, .38);
-  --shadow-pop: 0 8px 28px rgba(16, 20, 30, .14), 0 1px 3px rgba(16, 20, 30, .08);
+  --chart-grid: #eceef1;
+  --glass: rgba(255, 255, 255, .80);
+  --glass-float: rgba(255, 255, 255, .90);
+  --glass-border: rgba(16, 20, 30, .10);
+  --focus-ring: rgba(79, 91, 213, .30);
+  --scrim: rgba(16, 18, 26, .32);
+  --shadow-pop: 0 12px 32px -8px rgba(16, 20, 30, .16), 0 2px 6px -1px rgba(16, 20, 30, .06);
   color-scheme: light;
 }
 [data-theme="dark"] {
-  --bg: #0d0e11;
-  --bg-sunken: #08090b;
-  --panel: #15171b;
-  --panel-2: #191b20;
-  --hover: #1e2127;
-  --selected: #22264a;
-  --border: #262930;
-  --border-strong: #353943;
-  --control-border: #6a7180;
-  --text: #e6e8ec;
-  --text-2: #a8aeba;
-  --text-3: #858c9a;
+  --bg: #0e0f12;
+  --bg-sunken: #0a0b0d;
+  --panel: #16171b;
+  --panel-2: #1a1c21;
+  --hover: #202228;
+  --selected: #252849;
+  --border: #25272e;
+  --border-strong: #33363f;
+  --control-border: #6b7181;
+  --text: #e9eaee;
+  --text-2: #a9aebb;
+  --text-3: #878d9b;
   --accent: #6f7bf0;
-  --accent-text: #0d0e11;
-  --accent-soft: #1f2347;
-  --accent-fg: #a3abff;
-  --ok: #3fbf7a;
-  --ok-soft: #13291d;
-  --warn: #e3a43b;
-  --warn-soft: #2d2412;
-  --err: #f0656b;
-  --on-err: #0d0e11;
-  --err-soft: #331719;
-  --info: #5aa7f0;
-  --info-soft: #132538;
-  --muted-soft: #1f2228;
+  --accent-text: #0e0f12;
+  --accent-soft: #1f2346;
+  --accent-fg: #a5adff;
+  --ok: #45c27f;
+  --ok-soft: #13281d;
+  --warn: #e3a540;
+  --warn-soft: #2b2313;
+  --err: #f06a70;
+  --on-err: #0e0f12;
+  --err-soft: #321819;
+  --info: #62acf2;
+  --info-soft: #132436;
+  --muted-soft: #212329;
   --chart-1: #7d88f5;
   --chart-2: #2fbfae;
-  --chart-grid: #23262d;
+  --chart-grid: #22242b;
+  --glass: rgba(24, 25, 30, .80);
+  --glass-float: rgba(28, 30, 35, .90);
+  --glass-border: rgba(255, 255, 255, .09);
+  --focus-ring: rgba(111, 123, 240, .40);
   --scrim: rgba(0, 0, 0, .55);
-  --shadow-pop: 0 10px 32px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 16px 40px -8px rgba(0, 0, 0, .60), 0 2px 8px -1px rgba(0, 0, 0, .40);
   color-scheme: dark;
 }
 :root {
@@ -76,26 +84,39 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
-  --radius-sm: 4px;
-  --radius-item: 5px;
-  --radius: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-  --sidebar-width: 232px;
-  --topbar-height: 48px;
-  --control-height: 28px;
-  --row-height: 36px;
-  --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 5px;
+  --radius-item: 6px;
+  --radius: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-pill: 999px;
+  --sidebar-width: 240px;
+  --topbar-height: 52px;
+  --control-height: 34px;
+  --control-height-sm: 28px;
+  --row-height: 40px;
+  --frame-standard: 1440px;
+  --frame-wide: 1920px;
+  --dur-fast: 120ms;
+  --dur: 160ms;
+  --dur-slow: 180ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
-.ts-kpi-value { font-family: var(--font-sans); font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.02em; }
-.ts-page-title { font-family: var(--font-sans); font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; }
-.ts-modal-title { font-family: var(--font-sans); font-size: 15px; line-height: 20px; font-weight: 600; }
-.ts-panel-title { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 600; }
-.ts-body { font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-weight: 400; }
-.ts-table { font-family: var(--font-sans); font-size: 12.5px; line-height: 18px; font-weight: 400; }
-.ts-meta { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
-.ts-label { font-family: var(--font-sans); font-size: 11.5px; line-height: 16px; font-weight: 500; }
-.ts-section-label { font-family: var(--font-sans); font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.04em; }
-.ts-mono { font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 400; }
-.ts-tag { font-family: var(--font-mono); font-size: 11.5px; line-height: 18px; font-weight: 400; }
+.ts-kpi-value { font-family: var(--font-sans); font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -0.02em; }
+.ts-page-title { font-family: var(--font-sans); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
+.ts-modal-title { font-family: var(--font-sans); font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.ts-panel-title { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; }
+.ts-body { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.ts-table { font-family: var(--font-sans); font-size: 13.5px; line-height: 20px; font-weight: 400; }
+.ts-meta { font-family: var(--font-sans); font-size: 12.5px; line-height: 18px; font-weight: 400; }
+.ts-label { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500; }
+.ts-section-label { font-family: var(--font-sans); font-size: 11.5px; line-height: 16px; font-weight: 600; letter-spacing: 0.05em; }
+.ts-mono { font-family: var(--font-mono); font-size: 12.5px; line-height: 18px; font-weight: 400; }
+.ts-tag { font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 400; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Medium.woff2") format("woff2"); font-weight: 500 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }

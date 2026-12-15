@@ -17,8 +17,8 @@
   },
   "lastChange": {
     "by": "Lukasz Baran",
-    "at": "2026-10-22T14:52:51Z",
+    "at": "2026-12-15T13:43:02Z",
     "via": "Claude Code",
-    "note": "Created from UILayout/redesign (swarog.css, ui.js)"
+    "note": "Visual restyle: Inter, 14px base, 34px controls, 40px rows, glass chrome, centered frame with the WidthSwitch (standard/wide/full)"
   }
 }
