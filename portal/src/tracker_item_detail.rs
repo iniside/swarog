@@ -1,6 +1,8 @@
 //! Item detail view (`GET /t/{key}/i/{item}`, `GET /r/{id}/issues/{n}` under the project's repository) and
 //! signed-in item mutations under both.
 
+#[path = "tracker_item_links.rs"]
+mod link_titles;
 #[path = "tracker_item_mutations.rs"]
 mod mutations;
 #[path = "tracker_item_view.rs"]
@@ -457,7 +459,8 @@ pub(crate) async fn render_item_with_forms(
     );
 
     let claim = claim_view(&detail, now);
-    let link_groups = build_link_groups(links, &detail.item.key, &project, &chrome, user.is_some());
+    let mut link_groups = build_link_groups(links, &detail.item.key, &project, &chrome, user.is_some());
+    link_titles::titled(portal, session, bearer.as_deref(), &mut link_groups).await;
     let comments: Vec<CommentView> = comments
         .into_iter()
         .map(|c| {

@@ -377,6 +377,65 @@ async fn links_render_expected_hrefs_and_anonymous_lore_review_fallback() {
 }
 
 #[tokio::test]
+async fn lore_links_show_commit_subject_and_merge_request_title_the_caller_reads() {
+    const HIDDEN_REPO: &str = "fedcba9876543210fedcba9876543210";
+    const BRANCH: &str = "11111111111111111111111111111111";
+    let f = fixture(false).await;
+    {
+        let mut lore = f.gateway.lore.state.lock().unwrap();
+        let signature = crate::pages_history::unhex(REV_SIG).unwrap();
+        let revision = lore_wire::lore::thin_client::v1::Revision {
+            signature: signature.clone().into(),
+            commit_message: "fix(portal): commit links show their subject\n\nThe body is not the title.".to_string(),
+            number: 7,
+            ..Default::default()
+        };
+        lore.revisions.insert(signature, revision);
+    }
+    let (shown, hidden) = {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.reviews.users = vec![(USER_ID.to_string(), HANDLE.to_string())];
+        let shown = state.reviews.add(REPO_ID, BRANCH, BRANCH, "Item links show titles", USER_ID, "open");
+        let hidden = state.reviews.add(HIDDEN_REPO, BRANCH, BRANCH, "Secret review title", USER_ID, "open");
+        state.reviews.unreadable.push(HIDDEN_REPO.to_string());
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Main item", "bug", "open");
+        let link = |to_kind: &str, to: String| {
+            json!({
+                "from": "ASH-1", "kind": "implemented-by", "to_kind": to_kind, "to": to,
+                "source": "commit", "source_ref": "", "created_by": HANDLE, "on_behalf_of": "", "model": "", "created_at": "2026-12-10T10:00:00Z"
+            })
+        };
+        let (shown, hidden) = (shown["id"].as_str().unwrap().to_string(), hidden["id"].as_str().unwrap().to_string());
+        state.tracker.links.extend([
+            link("lore-revision", format!("{REPO_ID}:{REV_SIG}")),
+            link("lore-review", shown.clone()),
+            link("lore-review", hidden.clone()),
+        ]);
+        (shown, hidden)
+    };
+
+    let page = body(f.get("/t/ASH/i/ASH-1").await).await;
+    // A commit shows its subject, linked to its revision page, with the revision number and short signature beside.
+    assert_eq!(link_href(&page, "fix(portal): commit links show their subject"), format!("/r/{REPO_ID}/rev/{REV_SIG}"));
+    assert!(page.contains("rev:7 \u{b7} abcdef0"), "{page}");
+    assert!(!page.contains("The body is not the title"), "{page}");
+    assert!(!page.contains(&format!("{REPO_ID}:{REV_SIG}</")), "{page}");
+    // A review shows `!<number> <title>`, linked to its merge request page.
+    assert_eq!(link_href(&page, "!1 Item links show titles"), format!("/r/{REPO_ID}/mr/{shown}"));
+    // A merge request the caller cannot read keeps its raw id: no title leaks.
+    assert!(page.contains(&hidden), "{page}");
+    assert!(!page.contains("Secret review title"), "{page}");
+
+    // Anonymous: the private repository's commit and the merge requests stay raw.
+    let anon = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
+    assert!(anon.contains(&format!("{REPO_ID}:{REV_SIG}")), "{anon}");
+    assert!(!anon.contains("commit links show their subject"), "{anon}");
+    assert!(anon.contains(&shown) && !anon.contains("Item links show titles"), "{anon}");
+}
+
+#[tokio::test]
 async fn comment_link_and_decision_paging_works() {
     let f = fixture(false).await;
     {
