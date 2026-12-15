@@ -108,6 +108,7 @@
       <div class="tabs">
         <a class="tab" href="repo-issues.html">Items <span class="count">9</span></a>
         <a class="tab on" href="repo-docs.html">Docs <span class="count">5</span></a>
+        <a class="tab" href="repo-issue-new.html">New item</a>
         <a class="tab" href="repo-tracker-settings.html">Settings</a>
       </div>
       <div class="panel">
@@ -174,6 +175,14 @@
         </div>
         <div class="panel-foot"><span class="dim small">5 documents on this page</span><span class="grow"></span><div class="pager"><button class="btn sm" type="button" disabled>Previous</button><a class="btn sm" href="repo-docs.html?cursor=wwise-ci-failure-research">Next</a></div></div>
       </div>
+      <!-- repository layout states: 1 repository has no project, 2 caller has no tracker read, 3 tracker unavailable (states.html) -->
+      <div class="panel"><div class="panel-head"><div class="panel-title">Layout states</div><div class="panel-meta">under the repository layout</div></div><div class="panel-body">
+        <div class="stack" style="gap: 14px">
+          <div><div class="dim small" style="margin-bottom: 6px">no project</div><div class="panel"><div class="panel-head"><div class="panel-title">Docs</div><div class="panel-meta mono">ashfall-game</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">Not found</div><div class="state-detail">This repository has no Issues and Docs. The page answers not found, as for a repository that does not exist.</div><div style="margin-top: 10px"><span class="dim small">Repository admin or owner: <a href="repo-settings.html">create the project in Settings, Issues &amp; Docs</a>.</span></div></div></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">no tracker read</div><div class="panel"><div class="panel-head"><div class="panel-title">Docs</div><div class="panel-meta mono">ashfall-game</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">Not found</div><div class="state-detail">You have no read access to this repository's project. The answer is the same not found as on the tracker pages, never a 403.</div></div></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">tracker unavailable</div><div class="panel"><div class="panel-head"><div class="panel-title">Docs</div><div class="panel-meta mono">ashfall-game</div></div><div class="panel-body flush"><div class="state compact err" style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Could not load docs</div><div class="state-detail">The tracker is unavailable (<span class="mono">503</span>). Request id <span class="mono">req:9f2c41</span>. The repository tabs still work.</div><div style="margin-top: 10px"><button class="btn sm" type="button">Retry</button></div></div></div></div></div>
+        </div>
+      </div></div>
     </div>
   </main>
 </div>

@@ -176,6 +176,13 @@
               </div>
             </div>
             <div class="panel-foot"><span class="dim small">Creates the Issues and Docs of this repository. Needs the tracker admin role.</span></div>
+            <div class="panel-body stack" style="gap: 10px; border-top: 1px solid var(--border)">
+              <div class="dim small">Error states of Create project</div>
+              <div class="banner err"><div class="grow">The key must be 2 to 10 capital letters (<span class="mono">ash1</span> is not valid).</div></div>
+              <div class="banner err"><div class="grow">The key <span class="mono">ASH</span> is already taken by another project.</div></div>
+              <div class="banner err"><div class="grow"><span class="mono">REPOSITORY_TAKEN</span>: this repository is already linked to another project.</div></div>
+              <div class="banner err"><div class="grow">Forbidden: only a repository admin or owner can create the Issues and Docs project.</div></div>
+            </div>
           </div>
           <!-- Issues & Docs panel, state 2 of 2: repository linked to project ASH -->
           <div class="panel">
