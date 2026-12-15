@@ -105,6 +105,9 @@ members = [
     # The agent tracker's CLI (binary `tracker`): plain JSON over HTTP to the gateway, no
     # workspace-crate dependencies.
     "tools/tracker-cli",
+    # Copies git master's first-parent history into a Lore repository through the lore CLI.
+    # No workspace-crate dependencies; step 1 is the git-reading half.
+    "tools/lore-import",
     "tools/loadgen",
     "tools/admindiff",
     # External C# client generator (Step 2): scrapes the user-reachable API (runtime
@@ -267,6 +270,7 @@ strip = "none"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 async-trait = "0.1"
 anyhow = "1"
+tempfile = "3"
 thiserror = "1"
 tracing = "0.1"
 # `ws`: the push hub's `GET /push` WebSocket upgrade on the gateway front door.

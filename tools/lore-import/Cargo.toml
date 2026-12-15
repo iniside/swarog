@@ -1,0 +1,18 @@
+[package]
+name = "lore-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Copies git master's first-parent history into a Lore repository, one commit at a time,
+# through the lore CLI. No workspace-crate dependency: git and lore are child processes.
+[[bin]]
+name = "lore-import"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
