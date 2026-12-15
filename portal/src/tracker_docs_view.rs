@@ -48,6 +48,31 @@ pub(crate) struct DocDecisionForm {
     pub(crate) model: String,
 }
 
+/// The status control's form: `from_status` is the status the page showed, which the write compares against.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct DocStatusForm {
+    #[serde(skip_serializing)]
+    pub(crate) csrf: Option<String>,
+    pub(crate) from_status: String,
+    pub(crate) status: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct StatusOption {
+    pub(crate) name: &'static str,
+    pub(crate) selected: bool,
+}
+
+/// The document's newest status change, as the Provenance panel shows it.
+#[derive(Serialize)]
+pub(crate) struct DocStatusChangeView {
+    pub(crate) changed_by: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+    pub(crate) at: String,
+}
+
 #[derive(Serialize)]
 pub(crate) struct DocsPage {
     pub(crate) title: String,
@@ -112,6 +137,7 @@ pub(crate) struct DocDetailPage {
     pub(crate) revisions_pager: PagerLinks,
     pub(crate) banner: Option<Banner>,
     pub(crate) decision_form: DocDecisionForm,
+    pub(crate) status_options: Vec<StatusOption>,
 }
 
 #[derive(Serialize)]
@@ -131,6 +157,7 @@ pub(crate) struct DocView {
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
     pub(crate) updated_ago: String,
+    pub(crate) status_change: Option<DocStatusChangeView>,
 }
 
 #[derive(Serialize)]

@@ -112,6 +112,10 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let dec = RecordDecision { what: "ship it", ..Default::default() };
     assert_eq!(user.record_decision("NEW-1", &dec).await.unwrap().what, "ship it");
     assert_eq!(user.document_decision("PUB", "plan-one", &dec).await.unwrap().document, "plan-one");
+    let stored = user.get_document("PUB", "plan-one").await.unwrap().document.status;
+    let target = if stored == "done" { "draft" } else { "done" };
+    let change = user.set_document_status("PUB", "plan-one", &stored, target).await.unwrap();
+    assert_eq!((change.from_status.as_str(), change.status.as_str()), (stored.as_str(), target));
     assert_eq!(user.decisions("PUB", "doc:plan-one", "", 10).await.unwrap().decisions.len(), 1);
     let lnk = LinkChange { kind: "blocks", to_kind: "item", to: "PUB-1", ..Default::default() };
     user.link("NEW-1", &lnk).await.unwrap();
@@ -160,7 +164,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 51);
+    assert_eq!(ROUTES.len(), 52);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();

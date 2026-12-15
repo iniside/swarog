@@ -1,6 +1,7 @@
 //! Tracker document list (`GET /t/{key}/docs`), document detail (`GET /t/{key}/docs/{slug}`),
-//! and signed-in document decision recording (`POST /t/{key}/docs/{slug}/decision`); the same under the project's
-//! repository (`/r/{id}/docs`, `/r/{id}/docs/{slug}`, `POST /r/{id}/docs/{slug}/decision`).
+//! signed-in document decision recording (`POST /t/{key}/docs/{slug}/decision`) and status setting
+//! (`POST /t/{key}/docs/{slug}/status`); the same under the project's
+//! repository (`/r/{id}/docs`, `/r/{id}/docs/{slug}`, `POST /r/{id}/docs/{slug}/decision` and `.../status`).
 
 #[path = "tracker_docs_view.rs"]
 mod view;
@@ -20,7 +21,7 @@ use crate::cursor_trail::trail_of;
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
     CommitFilter, CommitPage, DecisionPage, RecordDecision, RevisionPage, Vocabulary, DEFAULT_PAGE_LIMIT,
-    MAX_REVISION_PAGE,
+    DOC_STATUSES, MAX_REVISION_PAGE,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -37,7 +38,8 @@ use crate::{markdown, Portal};
 use view::{
     build_type_chips, commit_row, doc_href, doc_row, doc_status_tone, docs_href, docs_pager, format_ago, format_utc,
     item_href, section_pager, step_state_counts, valid_slug, DocAddressRow, DocCommitRow, DocDecisionForm, DocDecisionView,
-    DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStepRow, DocView, DocsPage, DocsParams,
+    DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStatusChangeView, DocStatusForm, DocStepRow, DocView, DocsPage,
+    DocsParams, StatusOption,
 };
 
 pub(crate) const TEMPLATES: [(&str, &str); 2] = [
@@ -59,6 +61,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/t/{key}/docs/{slug}/decision", post(record_decision))
         .route("/r/{id}/docs/{slug}/decision", post(record_decision))
+        .route("/t/{key}/docs/{slug}/status", post(set_status))
+        .route("/r/{id}/docs/{slug}/status", post(set_status))
 }
 
 /// The path of a docs page: `/t/{key}/docs[/{slug}]`, or `/r/{id}/docs[/{slug}]` under the project's repository.
@@ -281,20 +285,31 @@ async fn doc_detail(
         Ok(at) => at,
         Err(answer) => return answer,
     };
-    render_doc(&portal, session, at, &path.slug, params, None, None, StatusCode::OK).await
+    render_doc(&portal, session, at, &path.slug, params, Page::default()).await
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What a refused POST hands back to the page: the forms as posted, the banner and the status code.
+#[derive(Default)]
+struct Page {
+    kept_decision: Option<DocDecisionForm>,
+    /// The status the refused status form asked for.
+    kept_status: Option<String>,
+    refusal: Option<(StatusCode, Banner)>,
+}
+
 async fn render_doc(
     portal: &Portal,
     session: Option<&Session>,
     at: DocsAt,
     slug: &str,
     params: DocParams,
-    kept_decision: Option<DocDecisionForm>,
-    mut banner: Option<Banner>,
-    mut status: StatusCode,
+    kept: Page,
 ) -> Response {
+    let Page { kept_decision, kept_status, refusal } = kept;
+    let (mut status, mut banner) = match refusal {
+        Some((status, banner)) => (status, Some(banner)),
+        None => (StatusCode::OK, None),
+    };
     let DocsAt { key, repo } = at;
     let key = key.as_str();
     let (known, repo_view) = split_place(repo);
@@ -503,7 +518,15 @@ async fn render_doc(
         created_at: format_utc(&detail.document.created_at),
         updated_at: format_utc(&detail.document.updated_at),
         updated_ago: format_ago(&detail.document.updated_at, now),
+        status_change: detail.document.status_change.map(|c| DocStatusChangeView {
+            changed_by: c.changed_by,
+            on_behalf_of: c.on_behalf_of,
+            model: c.model,
+            at: format_utc(&c.changed_at),
+        }),
     };
+    let chosen = kept_status.unwrap_or_else(|| doc_view.status.clone());
+    let status_options = DOC_STATUSES.iter().map(|&name| StatusOption { name, selected: name == chosen }).collect();
 
     let model = DocDetailPage {
         title: detail.document.slug,
@@ -529,6 +552,7 @@ async fn render_doc(
         revisions_pager,
         banner,
         decision_form: kept_decision.unwrap_or_default(),
+        status_options,
     };
     let mut response = page(portal, "tracker-doc.html", &model);
     if response.status() == StatusCode::OK {
@@ -581,7 +605,48 @@ async fn record_decision(
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
     tracing::warn!("tracker document decision on {key:?}/{slug:?} refused: {error}");
-    render_doc(&portal, Some(&session), at, slug, DocParams::default(), Some(form), Some(banner), status).await
+    let kept = Page { kept_decision: Some(form), refusal: Some((status, banner)), ..Page::default() };
+    render_doc(&portal, Some(&session), at, slug, DocParams::default(), kept).await
+}
+
+async fn set_status(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(path): Path<DocsPath>,
+    Form(form): Form<DocStatusForm>,
+) -> Response {
+    if !csrf_ok(&session, form.csrf.as_deref()) {
+        tracing::warn!("tracker document status refused: the form does not carry the session's CSRF token");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let slug = path.slug.as_str();
+    if !valid_slug(slug) || path.key.as_deref().is_some_and(|key| !valid_project_key(key)) {
+        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
+    }
+    let at = match DocsAt::find(&portal, Some(&session), &path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let key = at.key.clone();
+    let bearer = token(&session).await;
+    let error = match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .set_document_status(&key, slug, form.from_status.trim(), form.status.trim())
+        .await
+    {
+        Ok(_) => return Redirect::to(&doc_href(&at.docs_base(), slug)).into_response(),
+        Err(error) => error,
+    };
+    let Some((status, banner)) = banner_of(&error, "Setting the status is unavailable right now. Try again later.") else {
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
+    };
+    if status == StatusCode::NOT_FOUND {
+        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
+    }
+    tracing::warn!("tracker document status on {key:?}/{slug:?} refused: {error}");
+    let kept = Page { kept_status: Some(form.status), refusal: Some((status, banner)), ..Page::default() };
+    render_doc(&portal, Some(&session), at, slug, DocParams::default(), kept).await
 }
 
 #[cfg(test)]

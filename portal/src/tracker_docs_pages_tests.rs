@@ -1,5 +1,5 @@
 //! End-to-end tests for `GET /t/{key}/docs`, `GET /t/{key}/docs/{slug}`, and `POST /t/{key}/docs/{slug}/decision`,
-//! and the same under the project's repository (`/r/{id}/docs/...`).
+//! `POST /t/{key}/docs/{slug}/status`, and the same under the project's repository (`/r/{id}/docs/...`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -699,4 +699,80 @@ async fn an_anonymous_decision_under_the_repository_is_sent_to_sign_in() {
     assert_eq!(location(&anon), format!("/login?next=%2Fr%2F{REPO_ID}%2Fdocs%2Ffog-plan%2Fdecision"));
     assert!(f.tracker_calls().iter().all(|c| !c.path.ends_with("/documents/decision")));
     assert!(f.gateway.state.lock().unwrap().tracker.decisions.is_empty());
+}
+
+#[tokio::test]
+async fn a_writer_sees_the_status_control_and_a_post_sets_the_status_shown_in_provenance() {
+    let f = fixture(true).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_document("ASH", "fog-plan", "plan", "in progress", "Fog plan", "Body");
+    }
+    let page = body(f.get("/t/ASH/docs/fog-plan").await).await;
+    assert!(page.contains(r#"aria-label="Set status""#), "{page}");
+    assert!(page.contains(r#"name="from_status" value="in progress""#), "{page}");
+    assert!(page.contains("<option selected>in progress</option>"), "{page}");
+    assert!(!page.contains("Status set by"), "no change yet: {page}");
+
+    let anon = f.post_anon("/t/ASH/docs/fog-plan/status", "from_status=in+progress&status=done").await;
+    assert_eq!(anon.status(), StatusCode::SEE_OTHER);
+    assert!(location(&anon).starts_with("/login"));
+    let bad_csrf = f.post("/t/ASH/docs/fog-plan/status", "from_status=in+progress&status=done").await;
+    assert_eq!(bad_csrf.status(), StatusCode::FORBIDDEN);
+    assert!(f.tracker_calls().iter().all(|c| !c.path.ends_with("/documents/status")));
+
+    let ok = f.post("/t/ASH/docs/fog-plan/status", &f.signed("from_status=in+progress&status=waiting+for+approval")).await;
+    assert_eq!(ok.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&ok), "/t/ASH/docs/fog-plan");
+    let after = body(f.get("/t/ASH/docs/fog-plan").await).await;
+    assert!(after.contains("<option selected>waiting for approval</option>"), "{after}");
+    assert!(after.contains("Status set by"), "{after}");
+    assert!(after.contains(HANDLE), "{after}");
+
+    // The same control under the project's repository.
+    let under = f
+        .post(&format!("/r/{REPO_ID}/docs/fog-plan/status"), &f.signed("from_status=waiting+for+approval&status=done"))
+        .await;
+    assert_eq!(under.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&under), format!("/r/{REPO_ID}/docs/fog-plan"));
+    assert_eq!(f.gateway.state.lock().unwrap().tracker.documents[0].1["status"], "done");
+}
+
+#[tokio::test]
+async fn a_reader_sees_no_status_control_and_a_post_is_refused() {
+    let f = fixture(true).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["actions"] = json!(["read"]);
+        state.tracker.add_document("ASH", "fog-plan", "plan", "in progress", "Fog plan", "Body");
+    }
+    let page = body(f.get("/t/ASH/docs/fog-plan").await).await;
+    assert!(page.contains("Fog plan"), "{page}");
+    assert!(!page.contains("Set status"), "{page}");
+
+    let refused = f.post("/t/ASH/docs/fog-plan/status", &f.signed("from_status=in+progress&status=done")).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(body(refused).await.contains("write action required"));
+    assert_eq!(f.gateway.state.lock().unwrap().tracker.documents[0].1["status"], "in progress");
+}
+
+#[tokio::test]
+async fn a_status_conflict_rerenders_with_the_current_status_named() {
+    let f = fixture(true).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_document("ASH", "fog-plan", "plan", "done", "Fog plan", "Body");
+    }
+    // The page the caller loaded showed "in progress"; the document has since become "done".
+    let res = f.post("/t/ASH/docs/fog-plan/status", &f.signed("from_status=in+progress&status=draft")).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let page = body(res).await;
+    assert!(page.contains("the document&#x27;s status is &quot;done&quot;"), "{page}");
+    assert!(page.contains(r#"name="from_status" value="done""#), "the form now carries the current status: {page}");
+    assert!(page.contains("<option selected>draft</option>"), "the chosen status is kept: {page}");
+    assert_eq!(f.gateway.state.lock().unwrap().tracker.documents[0].1["status"], "done");
 }

@@ -16,6 +16,8 @@ use crate::gateway::tracker_types::MAX_SHOWN;
 
 #[path = "tracker_ops.rs"]
 mod ops;
+#[path = "tracker_doc_ops.rs"]
+mod doc_ops;
 
 pub(super) const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 pub(super) const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -294,6 +296,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/items/{key}/unclaim", post(unclaim))
         .route("/tracker/my-claims", post(my_claims))
         .route("/tracker/commits", post(commits))
+        .route("/tracker/projects/{id}/documents/status", post(set_document_status))
         .route("/tracker/projects/{id}/documents/get", post(get_document))
         .route("/tracker/projects/{id}/documents/list", post(list_documents))
         .route("/tracker/projects/{id}/documents/revisions", post(document_revisions))
@@ -452,6 +455,9 @@ async fn record_decision(Extract(f): Extract<FakeGateway>, Path(k): Path<String>
 }
 async fn document_decision(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_write(f, u, h, b.clone(), |t| t.document_decision(&id, &b)).await
+}
+async fn set_document_status(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_write(f, u, h, b.clone(), |t| t.set_document_status(&id, &b)).await
 }
 async fn decisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.decisions(&id, &b, false)).await

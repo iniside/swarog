@@ -310,7 +310,24 @@ pub(crate) struct Document {
     pub(crate) model: String,
     pub(crate) created_at: String,
     pub(crate) updated_at: String,
+    /// The newest status change; none while the document holds the status it was created with.
+    #[serde(default)]
+    pub(crate) status_change: Option<DocumentStatusChange>,
 }
+
+/// `trackerapi::DocumentStatusChange`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct DocumentStatusChange {
+    pub(crate) from_status: String,
+    pub(crate) status: String,
+    pub(crate) changed_by: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+    pub(crate) changed_at: String,
+}
+
+/// `trackerapi::DOC_STATUSES`: the statuses a document holds, in the order the status control lists them.
+pub(crate) const DOC_STATUSES: [&str; 4] = ["draft", "waiting for approval", "in progress", "done"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct DocumentStep {

@@ -27,6 +27,12 @@
         <a class="btn" href="{{ revisions_show_href }}#revisions">Revisions</a>
         {%- endif %}
         {%- if user and project.can_write %}
+        <form class="row" style="gap: 6px" method="post" action="{{ doc.href }}/status" aria-label="Set status">
+          <input type="hidden" name="csrf" value="{{ user.csrf }}">
+          <input type="hidden" name="from_status" value="{{ doc.status }}">
+          <select class="select" name="status" aria-label="Status">{% for o in status_options %}<option{% if o.selected %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
+          <button class="btn" type="submit">Set</button>
+        </form>
         <a class="btn primary" href="#decide">Record decision</a>
         {%- endif %}
       </div>
@@ -217,6 +223,9 @@
                 <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ doc.model or "—" }}</span></td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>{{ doc.created_at }}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>{{ doc.updated_at }}</td></tr>
+                {%- if doc.status_change %}
+                <tr><th style="width: 140px; text-align: left" class="dim">Status set by</th><td><span class="mono">{{ doc.status_change.changed_by }}</span>{% if doc.status_change.on_behalf_of %} for <span class="mono">{{ doc.status_change.on_behalf_of }}</span>{% endif %}{% if doc.status_change.model %} · <span class="mono">{{ doc.status_change.model }}</span>{% endif %} · {{ doc.status_change.at }}</td></tr>
+                {%- endif %}
               </tbody></table>
             </div>
           </div>

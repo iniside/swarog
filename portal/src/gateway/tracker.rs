@@ -48,6 +48,7 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.comment", method: Method::Post, path: "/tracker/items/{key}/comment" },
     Route { wire: "tracker.recordDecision", method: Method::Post, path: "/tracker/items/{key}/decision" },
     Route { wire: "tracker.documentDecision", method: Method::Post, path: "/tracker/projects/{id}/documents/decision" },
+    Route { wire: "tracker.setDocumentStatus", method: Method::Post, path: "/tracker/projects/{id}/documents/status" },
     Route { wire: "tracker.decisions", method: Method::Post, path: "/tracker/projects/{id}/decisions" },
     Route { wire: "tracker.publicDecisions", method: Method::Post, path: "/tracker/public/projects/{id}/decisions" },
     Route { wire: "tracker.link", method: Method::Post, path: "/tracker/items/{key}/link" },
@@ -324,6 +325,25 @@ impl Tracker<'_> {
             "model": decision.model,
         });
         self.call_user_at("tracker.documentDecision", "{id}", project, &body).await
+    }
+
+    /// Sets the status of document `slug` of `project` from `from_status` to `status`; a document no longer holding
+    /// `from_status` is a Conflict naming its status.
+    pub(crate) async fn set_document_status(
+        &self,
+        project: &str,
+        slug: &str,
+        from_status: &str,
+        status: &str,
+    ) -> Result<DocumentStatusChange, OpError> {
+        let body = json!({
+            "slug": slug,
+            "from_status": from_status,
+            "status": status,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.call_user_at("tracker.setDocumentStatus", "{id}", project, &body).await
     }
 
     pub(crate) async fn decisions(
