@@ -858,7 +858,8 @@ impl Items for Projects {
         project: String,
         slug: String,
         doc_type: String,
-        status: String,
+        // Ignored: a sync never writes a document's status.
+        _status: String,
         title: String,
         body: String,
         steps: Vec<DocStep>,
@@ -872,7 +873,6 @@ impl Items for Projects {
             project,
             slug,
             doc_type,
-            status,
             title,
             body,
             steps,

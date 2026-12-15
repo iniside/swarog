@@ -12,7 +12,7 @@ pub const MAX_DOC_STEPS: usize = 200;
 /// The document types the tracker seeds, in position order.
 pub const DOC_TYPES: [&str; 3] = ["plan", "research", "reference"];
 
-/// The statuses a document's file declares.
+/// The statuses a document holds; [`crate::Items::sync_document`] creates one as `draft` and never writes it.
 pub const DOC_STATUSES: [&str; 4] = ["draft", "waiting for approval", "in progress", "done"];
 
 /// Bytes of a document slug: a lowercase ASCII letter or digit, then lowercase letters, digits or dashes.

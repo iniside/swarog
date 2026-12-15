@@ -41,7 +41,6 @@ fn doc(project: &str) -> SyncDocument {
         project: project.into(),
         slug: "a-plan".into(),
         doc_type: "plan".into(),
-        status: "draft".into(),
         title: "A plan".into(),
         body,
         steps,
@@ -53,19 +52,25 @@ fn doc(project: &str) -> SyncDocument {
     }
 }
 
+/// The sync of `d` sending the empty status the CLI sends.
 async fn sync(f: &Fixture, user: &str, d: SyncDocument) -> Result<DocumentSynced, Error> {
+    sync_status(f, user, d, "").await
+}
+
+async fn sync_status(f: &Fixture, user: &str, d: SyncDocument, status: &str) -> Result<DocumentSynced, Error> {
     let items: &dyn Items = &f.projects;
-    let SyncDocument {
-        project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area,
-    } = d;
+    let SyncDocument { project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area } = d;
     items
-        .sync_document(who(user), project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area)
+        .sync_document(who(user), project, slug, doc_type, status.into(), title, body, steps, expected_version, on_behalf_of, model, priority, area)
         .await
 }
 
 async fn documents(pool: &PgPool) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM tracker.documents").fetch_one(pool).await.unwrap()
 }
+
+/// A case name, the change to a valid sync and the refusal it gets.
+type Case<'a> = (&'a str, Box<dyn Fn(&mut SyncDocument) + 'a>, String);
 
 #[tokio::test]
 async fn every_input_rule_is_refused_with_its_field() {
@@ -80,12 +85,11 @@ async fn every_input_rule_is_refused_with_its_field() {
         end,
     };
     let long_title = "t".repeat(252);
-    let cases: Vec<(&str, Box<dyn Fn(&mut SyncDocument)>, String)> = vec![
+    let cases: Vec<Case<'_>> = vec![
         ("empty slug", Box::new(|d| d.slug = String::new()), MALFORMED_SLUG.into()),
         ("upper slug", Box::new(|d| d.slug = "A-plan".into()), MALFORMED_SLUG.into()),
         ("dash first", Box::new(|d| d.slug = "-plan".into()), MALFORMED_SLUG.into()),
         ("long slug", Box::new(|d| d.slug = "a".repeat(257)), MALFORMED_SLUG.into()),
-        ("status", Box::new(|d| d.status = "Draft".into()), "status: not one of draft, waiting for approval, in progress, done".into()),
         ("empty title", Box::new(|d| d.title = String::new()), "title: 1 to 255 bytes".into()),
         ("long title", Box::new(|d| d.title = "t".repeat(256)), "title: 1 to 255 bytes".into()),
         ("body", Box::new(|d| d.body = "b".repeat(MAX_DOC_BODY_BYTES + 1)), format!("body: at most {MAX_DOC_BODY_BYTES} bytes")),
@@ -222,6 +226,32 @@ async fn a_body_at_the_cap_syncs_end_to_end() {
     .await
     .unwrap();
     assert_eq!((stored as usize, task as usize), (MAX_DOC_BODY_BYTES, MAX_BODY_BYTES));
+}
+
+/// (status, version) of the document `a-plan`.
+async fn stored(pool: &PgPool) -> (String, i64) {
+    sqlx::query_as("SELECT status, version FROM tracker.documents WHERE slug = 'a-plan'").fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_sync_creates_a_draft_and_never_writes_the_status_it_sends() {
+    let f = fixture().await;
+    let pool = pool().await;
+    f.create(ALICE, "SWG", false).await.unwrap();
+    let mut d = doc("SWG");
+    d.steps.clear();
+    assert_eq!(sync_status(&f, ALICE, d.clone(), "done").await.unwrap().version, 1);
+    assert_eq!(stored(&pool).await, ("draft".into(), 1), "a new document is a draft whatever the request sends");
+
+    d.expected_version = 1;
+    for status in ["in progress", "", "Not a status"] {
+        assert_eq!(sync_status(&f, ALICE, d.clone(), status).await.unwrap().version, 1, "{status:?}");
+        assert_eq!(stored(&pool).await, ("draft".into(), 1), "a status alone writes nothing: {status:?}");
+    }
+    sqlx::query("UPDATE tracker.documents SET status = 'waiting for approval' WHERE slug = 'a-plan'").execute(&pool).await.unwrap();
+    d.body.push_str("More text.\n");
+    assert_eq!(sync_status(&f, ALICE, d.clone(), "draft").await.unwrap().version, 2);
+    assert_eq!(stored(&pool).await, ("waiting for approval".into(), 2), "a new revision keeps the stored status");
 }
 
 #[tokio::test]

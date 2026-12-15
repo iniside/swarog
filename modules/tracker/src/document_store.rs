@@ -15,7 +15,8 @@ pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- the item keys the body names outside its step headings, refreshed as the document's addresses links in scope
 -- (p_all, p_readable). p_closed is trackerapi::CLOSED_STATES. p_priority and p_area (an area name of p_project, case
 -- sensitive) are NULL for none and are written only into the step tasks this sync creates; every new task's owner
--- is p_on_behalf_of, else p_actor, and an existing step task without an owner gets that owner.
+-- is p_on_behalf_of, else p_actor, and an existing step task without an owner gets that owner. A new document is
+-- 'draft'; the sync never writes the status of a stored one, so a status change bumps no version.
 --
 -- Lock order, the system order of documents (id order) before items (id order) that delete_project and the purge
 -- sweep follow: lock_users (a purged actor or on_behalf_of), the project FOR NO KEY UPDATE (it numbers the new step
@@ -33,8 +34,11 @@ pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- naming the key and step id). A keyed step's task follows its title and text whatever its state, closed included.
 DROP FUNCTION IF EXISTS tracker.sync_document(uuid, text, text, text, text, text, jsonb, bigint, uuid, uuid, text, text[],
                                               bigint[], boolean, uuid[], text[]);
+-- The signature that took the file's status.
+DROP FUNCTION IF EXISTS tracker.sync_document(uuid, text, text, text, text, text, jsonb, bigint, uuid, uuid, text, text, text,
+                                              text[], bigint[], boolean, uuid[], text[]);
 CREATE OR REPLACE FUNCTION tracker.sync_document(
-    p_project uuid, p_slug text, p_doc_type text, p_status text, p_title text, p_body text, p_steps jsonb,
+    p_project uuid, p_slug text, p_doc_type text, p_title text, p_body text, p_steps jsonb,
     p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text, p_priority text, p_area text, p_keys text[],
     p_ns bigint[], p_all boolean, p_readable uuid[], p_closed text[])
 RETURNS TABLE(out_status text, out_detail text, out_version bigint, out_steps jsonb, out_obsoleted text[],
@@ -153,13 +157,13 @@ BEGIN
     IF NOT v_found THEN
         INSERT INTO tracker.documents (id, project_id, slug, doc_type, status, title, body, created_by, updated_by,
                                        on_behalf_of, model)
-        VALUES (gen_random_uuid(), p_project, p_slug, p_doc_type, p_status, p_title, p_body, p_actor, p_actor,
+        VALUES (gen_random_uuid(), p_project, p_slug, p_doc_type, 'draft', p_title, p_body, p_actor, p_actor,
                 p_on_behalf_of, p_model)
         RETURNING * INTO v_doc;
         INSERT INTO tracker.document_revisions (document_id, version, title, body, author, on_behalf_of, model, at)
         VALUES (v_doc.id, v_doc.version, p_title, p_body, p_actor, p_on_behalf_of, p_model, v_doc.updated_at);
-    ELSIF (v_doc.doc_type, v_doc.status, v_doc.title, v_doc.body) IS DISTINCT FROM (p_doc_type, p_status, p_title, p_body) THEN
-        UPDATE tracker.documents SET doc_type = p_doc_type, status = p_status, title = p_title, body = p_body,
+    ELSIF (v_doc.doc_type, v_doc.title, v_doc.body) IS DISTINCT FROM (p_doc_type, p_title, p_body) THEN
+        UPDATE tracker.documents SET doc_type = p_doc_type, title = p_title, body = p_body,
             version = version + 1, updated_by = p_actor, on_behalf_of = p_on_behalf_of, on_behalf_of_deleted = false,
             model = p_model, updated_at = now()
         WHERE id = v_doc.id
@@ -258,7 +262,6 @@ pub(crate) struct SyncWrite<'a> {
     pub(crate) project: &'a str,
     pub(crate) slug: &'a str,
     pub(crate) doc_type: &'a str,
-    pub(crate) status: &'a str,
     pub(crate) title: &'a str,
     pub(crate) body: &'a str,
     /// The steps as `tracker.sync_document` takes them, a jsonb array.
@@ -297,8 +300,8 @@ pub(crate) enum Synced {
 
 pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, Error> {
     let sql = "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept \
-               FROM tracker.sync_document($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::uuid, NULLIF($10, '')::uuid, \
-               $11, NULLIF($12, ''), NULLIF($13, ''), $14::text[], $15::bigint[], $16, $17::text[]::uuid[], $18::text[])";
+               FROM tracker.sync_document($1::uuid, $2, $3, $4, $5, $6::jsonb, $7, $8::uuid, NULLIF($9, '')::uuid, \
+               $10, NULLIF($11, ''), NULLIF($12, ''), $13::text[], $14::bigint[], $15, $16::text[]::uuid[], $17::text[])";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
@@ -307,7 +310,6 @@ pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, E
                 (&write.project, Type::TEXT),
                 (&write.slug, Type::TEXT),
                 (&write.doc_type, Type::TEXT),
-                (&write.status, Type::TEXT),
                 (&write.title, Type::TEXT),
                 (&write.body, Type::TEXT),
                 (&write.steps, Type::TEXT),

@@ -1,6 +1,7 @@
 //! `tracker.sync_document` against the local Postgres: a first sync creates a task per step, a re-sync of an
 //! unchanged file writes nothing, a step's task follows its text, a step gone from the file goes obsolete (one in
-//! needs-decision is kept), a keyed step follows its text in any state, and every
+//! needs-decision is kept), a keyed step follows its text in any state, a new document is a draft whose status no
+//! re-sync writes, and every
 //! refusal or failing step leaves the database as it was.
 
 use serde_json::{json, Value};
@@ -64,7 +65,7 @@ async fn sync_on<'e>(
     type Row = (String, Option<String>, Option<i64>, Option<String>, Option<Vec<String>>, Option<Vec<String>>);
     let row: Row = sqlx::query_as(
         "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept FROM tracker.sync_document(\
-         $1::uuid, $2, 'plan', 'draft', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', NULL, NULL, \
+         $1::uuid, $2, 'plan', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', NULL, NULL, \
          $7::text[], $8::bigint[], true, '{}'::uuid[], $9::text[])",
     )
     .bind(project)
@@ -189,6 +190,29 @@ async fn a_resync_of_an_unchanged_file_writes_nothing_and_a_renamed_step_updates
     assert_eq!(count(&pool, history, &k1).await, 1);
 }
 
+/// (status, version) of the document `slug`.
+async fn stored(pool: &PgPool, slug: &str) -> (String, i64) {
+    sqlx::query_as("SELECT status, version FROM tracker.documents WHERE slug = $1").bind(slug).fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_new_document_is_a_draft_and_a_resync_never_writes_its_status() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let p = f.create(ALICE, "DOC", false).await.unwrap().id;
+    let first = sync(&pool, &p, "a-plan", &plan("", &[Step("1", "", "Schema", "a")]), 0).await;
+    ok(&first, 1);
+    assert_eq!(stored(&pool, "a-plan").await, ("draft".into(), 1));
+    sqlx::query("UPDATE tracker.documents SET status = 'in progress' WHERE slug = 'a-plan'").execute(&pool).await.unwrap();
+    let keyed = plan("", &[Step("1", &first.keys()[0], "Schema", "a")]);
+    ok(&sync(&pool, &p, "a-plan", &keyed, 1).await, 2);
+    let before = snapshot(&pool).await;
+
+    ok(&sync(&pool, &p, "a-plan", &keyed, 2).await, 2);
+    assert_eq!(snapshot(&pool).await, before, "an unchanged file bumps nothing whatever the stored status");
+    assert_eq!(stored(&pool, "a-plan").await, ("in progress".into(), 2), "a new revision keeps the stored status");
+}
+
 #[tokio::test]
 async fn a_removed_claimed_step_goes_obsolete_with_its_claim_released_and_its_id_is_not_reused() {
     let f = fixture().await;
@@ -216,7 +240,7 @@ async fn a_removed_claimed_step_goes_obsolete_with_its_claim_released_and_its_id
 
     let synced = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A", "a")]), 1).await;
     ok(&synced, 2);
-    assert_eq!(synced.obsoleted, [k2.clone()]);
+    assert_eq!(synced.obsoleted, [k2.as_str()]);
     let (_, _, state, version, claimed, _) = task(&pool, &k2).await;
     assert_eq!((state.as_str(), version, claimed), ("obsolete", 2, None));
     let (_, _, state, version, ..) = task(&pool, &k3).await;
@@ -261,7 +285,7 @@ async fn a_removed_step_in_needs_decision_is_kept_with_its_subject() {
     let synced = sync(&pool, &p, "a-plan", &plan("", &[Step("1", &k1, "A", "a")]), 1).await;
     ok(&synced, 2);
     assert!(synced.obsoleted.is_empty(), "{synced:?}");
-    assert_eq!(synced.kept, [k2.clone()]);
+    assert_eq!(synced.kept, [k2.as_str()]);
     let (_, _, state, version, ..) = task(&pool, &k2).await;
     assert_eq!((state.as_str(), version), ("needs-decision", 1));
     let subject: Option<String> = sqlx::query_scalar(

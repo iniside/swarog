@@ -4,7 +4,7 @@
 use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{
-    DocStep, DocumentSynced, DOC_STATUSES, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
+    DocStep, DocumentSynced, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
     MAX_TITLE_BYTES, WRITE,
 };
 
@@ -19,12 +19,12 @@ pub(crate) const MALFORMED_STEP_ID: &str = "steps: a step id is digits without a
 pub(crate) const TASK_TYPE_ARCHIVED: &str = "steps: the item type task is archived; a step without a key needs it for its new task";
 pub(crate) const NEGATIVE_VERSION: &str = "expected_version: 0 for a new document, else the version the file was synced at";
 
-/// The arguments of [`trackerapi::Items::sync_document`] after the identity.
+/// The arguments of [`trackerapi::Items::sync_document`] after the identity, but the `status` it ignores.
+#[derive(Clone)]
 pub(crate) struct SyncDocument {
     pub(crate) project: String,
     pub(crate) slug: String,
     pub(crate) doc_type: String,
-    pub(crate) status: String,
     pub(crate) title: String,
     pub(crate) body: String,
     pub(crate) steps: Vec<DocStep>,
@@ -111,9 +111,6 @@ fn check_sync(sync: &SyncDocument) -> Result<(), Error> {
     if !is_slug(&sync.slug) {
         return Err(Error::invalid(MALFORMED_SLUG));
     }
-    if !DOC_STATUSES.contains(&sync.status.as_str()) {
-        return Err(Error::invalid(format!("status: not one of {}", DOC_STATUSES.join(", "))));
-    }
     if sync.title.is_empty() || sync.title.len() > MAX_TITLE_BYTES {
         return Err(Error::invalid(format!("title: 1 to {MAX_TITLE_BYTES} bytes")));
     }
@@ -157,7 +154,6 @@ impl Projects {
             project: &row.id,
             slug: &sync.slug,
             doc_type: &sync.doc_type,
-            status: &sync.status,
             title: &sync.title,
             body: &sync.body,
             steps,

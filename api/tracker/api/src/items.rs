@@ -621,7 +621,7 @@ pub trait Items: Send + Sync {
     ) -> Result<CommitPage, Error>;
 
     /// Stores a plan file as the document `slug` of `project` (its id or its key; one the caller cannot read is
-    /// NotFound): the next revision when `title`, `body`, `doc_type` or `status` changed, and one
+    /// NotFound): the next revision when `title`, `body` or `doc_type` changed, and one
     /// [`crate::LINK_PART_OF`] `task` item per step. The caller needs [`crate::WRITE`] (else Forbidden), as at
     /// [`Self::create_item`]. `expected_version` is the version the file was synced at, 0 for a new document; any
     /// other is Conflict naming the stored one. A step naming no key gets a new task; a keyed step's task (the key
@@ -630,8 +630,11 @@ pub trait Items: Send + Sync {
     /// file is behind), and Invalid when that task is obsolete. The item keys the body names outside its
     /// `### Step` headings are linked as [`crate::LINK_ADDRESSES`], at most [`crate::MAX_DOC_MENTIONS`].
     ///
-    /// Invalid before any I/O: a `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]), a `status` not one of
-    /// [`crate::DOC_STATUSES`], a `title` empty or over [`MAX_TITLE_BYTES`], a `body` over
+    /// `status` is ignored, whatever it holds: a new document is `draft` and a sync never writes the status of a stored
+    /// one, so a status alone makes no revision.
+    ///
+    /// Invalid before any I/O: a `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]), a `title` empty or over
+    /// [`MAX_TITLE_BYTES`], a `body` over
     /// [`crate::MAX_DOC_BODY_BYTES`], more than [`crate::MAX_DOC_STEPS`] steps, step ids malformed (a leading zero
     /// included), repeated or not ascending, a step key that is no item
     /// key, a step title empty or over [`MAX_TITLE_BYTES`] with its id prefix, a step range outside the body, off

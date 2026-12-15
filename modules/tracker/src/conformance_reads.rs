@@ -106,7 +106,6 @@ fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
         project: NO_PROJECT.into(),
         slug: "a-plan".into(),
         doc_type: "plan".into(),
-        status: "draft".into(),
         title: "title".into(),
         body: String::new(),
         steps: Vec::new(),
@@ -119,9 +118,9 @@ fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
     set(&mut d);
     invalid(|svc, id| async move {
         let SyncDocument {
-            project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area,
+            project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area,
         } = d;
-        svc.sync_document(id, project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area)
+        svc.sync_document(id, project, slug, doc_type, String::new(), title, body, steps, expected_version, on_behalf_of, model, priority, area)
             .await
     })
 }
