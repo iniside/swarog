@@ -82,9 +82,19 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
 1. **First-parent history only.** Recommendation: one Lore commit per first-parent commit of `master`; a merge
    becomes one commit with its first-parent diff and the merge's own message. Side-branch commits stay only in git.
 2. **Which date.** Recommendation: the git author date (what `git log` shows), `%aI`. Alternative: committer date.
-3. **Where the copy runs.** The tool writes each commit's files into a Lore instance, so it cannot run in
-   `G:/Projects/swarog` (it would overwrite the git checkout). Recommendation: a separate instance directory,
-   `G:/Projects/swarog-lore`, made by `lore clone <url>` of the empty repository, holding only files the tool wrote.
+3. **Where the copy runs: in `G:/Projects/swarog`** (owner 2026-12-15: "nie robimy zadnego swarog-lore, lore bedzie
+   w tym folderze"). This folder is both the git checkout and the Lore instance. Consequences:
+   - The tool runs here with `--instance .`. It refuses to start unless the git tree is clean (`git status
+     --porcelain --untracked-files=no` empty), because it rewrites tracked files commit by commit through the whole
+     history. At the end the tree equals `master` (I3), so `git status` is clean again. Nobody works in this
+     folder during the first copy (no agents, no editor saves).
+   - `.gitignore` gets `/.lore/`; a `.loreignore` keeps `.git/`, `target/` and the other git-ignored files out
+     of Lore, so `lore status --scan` sees only tracked files.
+   - How this non-empty folder becomes an instance of the empty repository (`lore clone` into it, or clone
+     elsewhere and move `.lore/` in) is not researched yet; the rehearsal finds out and Step 4 uses that.
+   - Crash recovery: the Lore side as below (drop `.lore/`, link again, resume from the pushed tip's trailer);
+     the git side holds only files the tool wrote, so the owner restores the tracked files to `HEAD` (the git
+     safety hook blocks an agent from doing it) and the tool is run again.
 4. **New commits after the copy.** Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
    Nowe commity do lore bedziesz robic sam" and "repo lore bedzie tutaj... Bedziemy commitowac do lore bezposrednio
    z tego katalogu". **The recommendation reverses that decision**, so it needs an explicit yes:
@@ -92,16 +102,13 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
      it copies the new commits with the I2 trailer. `G:/Projects/swarog` does not become a Lore instance. Why: every
      Lore commit then carries its git sha, so resume and drift checks stay one mechanism, and the git checkout and
      the Lore instance cannot overwrite each other. Rule text (Step 3): "After each git commit on `master`, the
-     main session runs `lore-import --instance G:/Projects/swarog-lore`. A failed copy is reported to the owner and
+     main session runs `lore-import --instance .` in this folder. A failed copy is reported to the owner and
      does not undo the git commit. No amend or reset of a commit after its Lore copy. Nobody commits to the copy's
      branch by hand. Subagents do not touch Lore."
-   - **(b) The 2026-12-13 routine.** The tool copies history once (into a separate instance, decision 3). Then
-     `G:/Projects/swarog` becomes an instance: Step 4 adds `/.lore/` to `.gitignore`, a `.loreignore` with
-     `.git/` and `target/`, and links this directory to the repository at the copied tip. Rule text (Step 3): "After
+   - **(b) The 2026-12-13 routine.** The tool copies history once (in this folder, decision 3). Rule text (Step 3): "After
      each git commit on `master`, the main session runs `lore stage` on the commit's changed paths, then
      `lore commit -- <git message + I2 trailer>` and `lore push` from this directory. The trailer is required, so
-     the tool can still check and resume. Same rules on failures, amend and subagents as (a)." The linking step
-     for (b) is not researched yet; choosing (b) adds that research before Step 4.
+     the tool can still check and resume. Same rules on failures, amend and subagents as (a)."
 
 ## Steps
 
@@ -152,9 +159,10 @@ defaults to `master`; no state file, no hook, no lock.
 - Output: one line per pushed chunk, then `copied N commits` or `nothing to copy`. `--dry-run` prints the count and
   the first and last sha.
 - The instance must hold nothing the tool did not write: before the first commit of a run, `lore status --scan`
-  reporting a change is an error (`instance has uncommitted changes; delete <dir> and lore clone it again`).
-  **Recovery** after a crash between writing files and committing: delete the instance directory and `lore clone`
-  the repository again; the pushed tip's trailer is where the next run resumes. Unpushed local commits are lost and
+  reporting a change is an error (`instance has uncommitted changes`); a dirty git tree (tracked files) is the error `git tree has uncommitted
+  changes` (decision 3).
+  **Recovery** after a crash between writing files and committing: drop `.lore/`, link the folder to the repository
+  again (decision 3), the owner restores tracked files to `HEAD`; the pushed tip's trailer is where the next run resumes. Unpushed local commits are lost and
   copied again, which is safe. Whether `lore status --scan --json` gives a parseable clean/dirty signal is checked
   in the rehearsal; if not, the check uses the exit code or the text form found there.
 - **Rehearsal (part of this step, run by the implementer with the owner's login):** a throwaway Lore repository
@@ -175,7 +183,7 @@ proven by the rehearsal and its fixture tests. Test-only dependency: `tempfile` 
 ### Step 3: docs [docs-writer, sonnet]
 
 (a) New `docs/reference/lore-import.md`: purpose, build (`cargo build --release -p lore-import`), `lore login`,
-the instance directory (decision 3), flags, the I2 trailer, first-parent rule, resume, the outside-commit refusal,
+running in this folder (decision 3), flags, the I2 trailer, first-parent rule, resume, the outside-commit refusal,
 Known limits, skipped commits, the re-clone recovery. `.agents/shared/core-rules.md` commit section, new
 subsection **Lore copy of each commit** with the rule text of the chosen decision 4 option, verbatim. `docs/roadmap/feature-tracker.md` row;
 the roadmap's F1.16 text: revision 2 shape, open question closed by decision 4. `docs/todo/lore-import.md` +
@@ -185,15 +193,17 @@ the roadmap's F1.16 text: revision 2 shape, open question closed by decision 4. 
 
 ### Step 4: repository, SWG, first copy [main]
 
-(a) The test host through the portal and the owner's `lore login`; the instance directory of decision 3.
+(a) The test host through the portal and the owner's `lore login`; this folder (decision 3), `.gitignore`, a new
+`.loreignore`.
 (b) Last: needs Steps 1-3.
 (c) Runbook; each command that writes to the host is shown to the owner before it runs:
 1. `lore login lore://swarog.arcx.dev`; create the repository (portal `/new`, description "swarog"); note its
    clone URL and 32-hex id.
-2. `lore clone <url> G:/Projects/swarog-lore` (empty repository warning expected).
+2. Add `/.lore/` to `.gitignore` and write `.loreignore` (git commit); make this folder an instance of the empty
+   repository the way the rehearsal found (decision 3).
 3. Portal `/tracker/new`: project `SWG` "swarog"; link the repository at `/t/SWG/settings` (or `tracker project
    repository --project SWG <id>`); `tracker project show --project SWG` shows the repository id.
-4. `cargo build --release -p lore-import`; `lore-import --instance G:/Projects/swarog-lore --dry-run`, then without
+4. `cargo build --release -p lore-import`; with a clean git tree and nothing else working here, `lore-import --instance . --dry-run`, then without
    `--dry-run`; a second run prints `nothing to copy`.
 5. The checks under Verification; then the first git commit after the copy (this plan's closing commit) goes
    through the decision 4 rule and shows up in the portal.
