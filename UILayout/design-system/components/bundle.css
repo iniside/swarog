@@ -1,7 +1,7 @@
 /* Swarog Admin components — token values come from tokens.css */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-html { scrollbar-color: var(--border-strong) transparent; }
+html { scrollbar-color: var(--border-strong) transparent; scroll-padding-top: var(--topbar-height); }
 body {
   background: var(--bg);
   color: var(--text);
@@ -65,11 +65,15 @@ html[data-width="full"] .app { max-width: none; box-shadow: none; }
 .me { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--radius-item); transition: background-color var(--dur-fast) var(--ease); }
 .me:hover { background: var(--hover); }
 
-/* sticky topbar — glass chrome */
+/* sticky topbar — glass chrome. The blur sits on a ::before layer, not on the
+   topbar itself, so menus and popovers nested in the topbar keep their own glass. */
 .topbar {
   display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border);
-  background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
   position: sticky; top: 0; z-index: 40; min-width: 0;
+}
+.topbar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
 }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-3); white-space: nowrap; overflow: hidden; }
 .crumbs a { color: var(--text-2); }
@@ -94,7 +98,7 @@ html[data-width="full"] .app { max-width: none; box-shadow: none; }
 .menu-toggle { display: none; }
 
 /* global width switch (topbar) — small segmented control */
-.width-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-item); background: var(--muted-soft); flex: none; }
+.width-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-item); background: var(--panel-2); flex: none; }
 .width-switch button {
   height: calc(var(--control-height-sm) - 2px); padding: 0 10px; border: 0; border-radius: calc(var(--radius-item) - 2px);
   background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
@@ -232,7 +236,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .topbar { background: var(--panel); }
+  .topbar::before { background: var(--panel); }
   .menu, .popover, .palette, .modal, .toast { background: var(--panel); border-color: var(--border-strong); }
 }
 @keyframes float-in { from { opacity: 0; transform: translateY(-4px) scale(.985); } }

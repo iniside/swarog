@@ -14,7 +14,7 @@ Once, in the topbar of both products. It sets `data-width` on `<html>`; `bundle.
 
 ## What the consumer provides
 
-Markup: `div.width-switch[role=group]` with three `button[aria-pressed]` (or `.on`) children. The page wiring sets the attribute on click and persists the choice in a cookie, the same way as the theme, so the width is set before first paint.
+Markup: `div.width-switch[role=group]` with three `button[aria-pressed]` (or `.on`) children. Setting the attribute on click and persisting the choice (a cookie, read before first paint) is done by the pages, not by this system; no page is wired yet.
 
 ## Do and don't
 

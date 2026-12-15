@@ -17,8 +17,8 @@
   },
   "lastChange": {
     "by": "Lukasz Baran",
-    "at": "2026-12-15T13:43:02Z",
+    "at": "2026-12-15T13:50:15Z",
     "via": "Claude Code",
-    "note": "Visual restyle: Inter, 14px base, 34px controls, 40px rows, glass chrome, centered frame with the WidthSwitch (standard/wide/full)"
+    "note": "Restyle review fixes: topbar glass on a ::before layer, glass 93-97% opaque, width-switch contrast, scroll padding under the sticky topbar"
   }
 }
