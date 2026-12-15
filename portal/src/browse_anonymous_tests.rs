@@ -129,6 +129,20 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert_eq!(issuer.anonymous(), 0, "listing mints no anonymous token");
 }
 
+/// Server HTML only: a signed-out topbar has the Sign in link and no Account menu, so boot.js
+/// finds no account anchor and must still insert the width switch and theme button.
+#[tokio::test]
+async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_guards_the_anchor() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    let (status, body) = page(&app, "/repositories", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{body}");
+    assert!(!body.contains(r#"aria-label="Account menu""#), "{body}");
+    assert!(crate::assets::BOOT_JS.contains("var anchor = account ? (account.closest(\".acct\") || account) : null;"));
+}
+
 #[tokio::test]
 async fn an_empty_public_list_lists_nothing_to_a_visitor() {
     let issuer = FakeIssuer::start().await;

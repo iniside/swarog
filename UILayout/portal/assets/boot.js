@@ -151,7 +151,7 @@
       });
       paint();
       var account = bar.querySelector('[aria-label="Account menu"]');
-      var anchor = account.closest(".acct") || account;
+      var anchor = account ? (account.closest(".acct") || account) : null;
       bar.insertBefore(group, anchor);
       bar.insertBefore(btn, anchor);
     } else {
