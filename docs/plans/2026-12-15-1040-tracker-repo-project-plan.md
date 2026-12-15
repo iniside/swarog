@@ -1,7 +1,7 @@
 # Repository = project: Issues and Docs inside the repository
 
-Status: in progress
-Version: 1
+Status: done
+Version: 2
 
 ## Context
 

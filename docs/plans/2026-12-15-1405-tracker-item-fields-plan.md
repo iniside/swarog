@@ -1,7 +1,7 @@
 # Tracker items get priority, area, owner and delegate
 
-Status: in progress
-Version: 1
+Status: done
+Version: 2
 
 ## Context
 
@@ -123,3 +123,16 @@ the live host: the owner adds the SWG areas (decision 6) in portal Settings; the
 lines to the plans synced to SWG that are not done, re-syncs them (owner fill), and sets priority and area with `set-fields` on their existing open steps and on the open
 non-plan SWG issues. (b) Last. (c) Check: the SWG issue list shows owner, priority and area on every open
 item and the delegate on items an agent claimed after Step 2.
+
+## Outcome (Step 5, 2026-12-15)
+
+- Steps 1-4 each landed as one Lore merge and one git copy: Step 1 !14 (revision 4321, git b264a479), Step 2 !15
+  (4324, 510e698d), Step 3 !16 (4326, e2cd8fa3), Step 4 !18 (4329, cedd10f8); each item closed by `Closes SWG-<n>`.
+- Errata: Step 1 also added the conformance input policies for `tracker.syncDocument` `priority` and `area`
+  (review finding; the area cap is `MAX_AREA_NAME_BYTES`). Step 4 also dims an empty type cell and the detail page's
+  On behalf of, Model, Claimed for and claim Model rows. Step 4's first request !17 was opened before its commit and
+  recorded as merged with no change; !18 superseded it.
+- Goldens blessed and audited (git 23e46e6c). verifyctl was not run: the owner stopped it ("po co robisz ten
+  verifyctl"), the step tests and the merge reviews' test runs covered the change.
+- Deployed to Hetzner (git 23e46e6c, server profile-lorehub and portal). Backfill: plans re-synced (owner filled),
+  open SWG items set to priority `next`; areas wait until the owner adds them in SWG Settings (decision 6).
