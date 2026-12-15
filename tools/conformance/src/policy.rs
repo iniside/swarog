@@ -443,6 +443,7 @@ pub fn input_policies() -> Vec<(InputKey, InputPolicy)> {
         (key("tracker.create", "description", External), Validated { cap: trackerapi::MAX_DESCRIPTION_BYTES, basis: "tracker validates the description (at most MAX_DESCRIPTION_BYTES, in tracker::service::check_fields) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create description\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.create", "key", External), Validated { cap: trackerapi::MAX_KEY_LEN, basis: "tracker validates the key (MIN_KEY_LEN to MAX_KEY_LEN ASCII uppercase letters, trackerapi::check_key) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create key\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
         (key("tracker.create", "name", External), Validated { cap: trackerapi::MAX_NAME_BYTES, basis: "tracker validates the name (1 to MAX_NAME_BYTES, in tracker::service::check_fields) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create name\" CapCase drives User::create itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers Unavailable or NotFound, and over it Invalid" }),
+        (key("tracker.create", "repository", External), Validated { cap: tracker::conformance::ID_HEX_BYTES, basis: "tracker::service::is_repository_or_empty admits only empty or exactly ID_HEX_BYTES lowercase hex characters, and create checks it (in tracker::service::check_fields) before its first statement, authz or directory call. The \"tracker create repository\" CapCase drives User::create itself against unreachable capabilities: at the one admitted length it answers Unavailable, at any other Invalid (exact)" }),
         (key("tracker.createItem", "area", External), Opaque { rationale: "empty or an opaque uuid: tracker::items::check_create answers Invalid for anything else before any statement or authz call, and tracker.create_item matches it against the project's live areas, so it is never interpolated; a refusal names the live areas, never the value" }),
         (key("tracker.createItem", "body", External), Validated { cap: trackerapi::MAX_BODY_BYTES, basis: "tracker validates the body (at most MAX_BODY_BYTES, in tracker::items::check_create) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item body\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so at the cap the op passes its guard and answers NotFound, and over it Invalid" }),
         (key("tracker.createItem", "claim_token", External), Validated { cap: trackerapi::MAX_CLAIM_TOKEN_BYTES, basis: "tracker validates the claim token (at most MAX_CLAIM_TOKEN_BYTES, in tracker::items::check_create via tracker::claims::check_token; it must be a canonical uuid; compared as uuid with the stored tokens in tracker.create_item, a bound parameter never interpolated or echoed) before its first pool, authz or directory call and answers Invalid over the cap; the \"tracker create item claim token\" CapCase drives Items::create_item itself against capabilities that are all unreachable, so a uuid at the cap passes its guard and answers NotFound, and any other non-empty value (over the cap, or a non-uuid at or under it) Invalid" }),
@@ -4082,6 +4083,15 @@ fn tracker() -> Entry {
                         credential: None,
                         proves: &[("tracker.create", "description")],
                         probe: Arc::new(tracker::conformance::conformance_create_description_rejected),
+                    },
+                    CapCase {
+                        name: "tracker create repository",
+                        cap: tracker::conformance::ID_HEX_BYTES,
+                        exact: true,
+                        writer: None,
+                        credential: None,
+                        proves: &[("tracker.create", "repository")],
+                        probe: Arc::new(tracker::conformance::conformance_create_repository_rejected),
                     },
                     CapCase {
                         name: "tracker list cursor",

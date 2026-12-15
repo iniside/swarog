@@ -80,6 +80,8 @@ mod commit_links_tests;
 #[cfg(test)]
 mod commits_tests;
 #[cfg(test)]
+mod create_repository_tests;
+#[cfg(test)]
 mod review_links_tests;
 #[cfg(test)]
 mod schema_tests;

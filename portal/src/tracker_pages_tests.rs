@@ -265,6 +265,7 @@ async fn new_project_requires_session_and_csrf_and_surfaces_refusals_with_preser
         "name": "New Project",
         "description": "Hello",
         "public": true,
+        "repository": "",
     }));
 }
 

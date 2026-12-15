@@ -112,8 +112,14 @@ impl Tracker {
         Ok(proj)
     }
 
+    /// A create with a repository skips `can_create_project`: the fake models no lorehub role, so
+    /// the caller links as [`Self::set_repository`] lets it.
     pub(super) fn create_project(&mut self, body: &Value) -> Answer {
-        if !self.can_create_project {
+        let repo = text(body, "repository");
+        if !repo.is_empty() && !is_lore_id(&repo) {
+            return Err((INVALID, "repository must be 32 lowercase hex characters"));
+        }
+        if repo.is_empty() && !self.can_create_project {
             return Err((FORBIDDEN, "missing create-project"));
         }
         let key = text(body, "key");
@@ -127,9 +133,13 @@ impl Tracker {
         if self.projects.iter().any(|p| p["key"] == key.as_str()) {
             return Err((CONFLICT, "project key already exists"));
         }
+        if !repo.is_empty() && self.projects.iter().any(|p| p["repository"] == repo.as_str()) {
+            return Err((CONFLICT, "repository is already linked to another project"));
+        }
         let public = body["public"].as_bool().unwrap_or(false);
         let mut proj = self.add_project(&key, &name, public);
         proj["description"] = json!(text(body, "description"));
+        proj["repository"] = json!(repo);
         *self.projects.last_mut().unwrap() = proj.clone();
         Ok((StatusCode::CREATED, Json(proj)).into_response())
     }

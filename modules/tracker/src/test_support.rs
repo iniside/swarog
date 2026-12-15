@@ -412,7 +412,7 @@ pub(crate) fn who(user: &str) -> Identity {
 
 impl Fixture {
     pub(crate) async fn create(&self, user: &str, key: &str, public: bool) -> Result<trackerapi::Project, Error> {
-        self.projects.create(who(user), key.into(), format!("{key} name"), String::new(), public).await
+        self.projects.create(who(user), key.into(), format!("{key} name"), String::new(), public, String::new()).await
     }
 
     pub(crate) async fn row(&self, key: &str) -> Option<ProjectRow> {

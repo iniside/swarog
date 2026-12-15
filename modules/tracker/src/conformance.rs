@@ -192,7 +192,7 @@ fn token_filler(len: usize) -> String {
 /// allowed while authz is down).
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
-    projects().create(identity(), "AB".into(), "name".into(), String::new(), false).await.map(|_| ())
+    projects().create(identity(), "AB".into(), "name".into(), String::new(), false, String::new()).await.map(|_| ())
 }
 
 /// The member ops' hydrate (`Projects::handles`) with the accounts directory unreachable: its
@@ -206,19 +206,26 @@ pub async fn conformance_directory_outage() -> Result<(), Error> {
 /// `trackerapi::MAX_KEY_LEN`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_key_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "A".repeat(len), "name".into(), String::new(), false).await })
+    invalid(|svc, id| async move { svc.create(id, "A".repeat(len), "name".into(), String::new(), false, String::new()).await })
 }
 
 /// `trackerapi::MAX_NAME_BYTES`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_name_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "AB".into(), filler(len), String::new(), false).await })
+    invalid(|svc, id| async move { svc.create(id, "AB".into(), filler(len), String::new(), false, String::new()).await })
 }
 
 /// `trackerapi::MAX_DESCRIPTION_BYTES`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_description_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), filler(len), false).await })
+    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), filler(len), false, String::new()).await })
+}
+
+/// `ID_HEX_BYTES`, through `User::create`'s `repository` (the filler is lowercase hex): at the one
+/// admitted length it passes the format check and answers Unavailable.
+#[doc(hidden)]
+pub fn conformance_create_repository_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), String::new(), false, filler(len)).await })
 }
 
 /// A `User::list` cursor is a project key, so the bound it meets is `trackerapi::MAX_KEY_LEN`.

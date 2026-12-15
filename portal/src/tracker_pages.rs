@@ -349,7 +349,7 @@ async fn create_project(
     }
     let public = form.visibility == "public";
     let bearer = token(&session).await;
-    let error = match portal.gateway.tracker(Some(&bearer)).create_project(&form.key, &form.name, &form.description, public).await {
+    let error = match portal.gateway.tracker(Some(&bearer)).create_project(&form.key, &form.name, &form.description, public, "").await {
         Ok(created) if valid_project_key(&created.key) => {
             return Redirect::to(&format!("/t/{}", created.key)).into_response();
         }

@@ -36,13 +36,14 @@ impl ProjectRow {
     }
 }
 
-/// What a create asks for.
+/// What a create asks for; `repository` empty links none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewProject {
     pub(crate) key: String,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) public: bool,
+    pub(crate) repository: String,
 }
 
 /// What [`insert`] answers.
@@ -129,6 +130,31 @@ pub(crate) async fn update_pending(pipe: &Pipe, id: &str, by: &str, new: &NewPro
         )
         .await?;
     Ok(row.as_ref().map(ProjectRow::from_row))
+}
+
+/// What [`set_pending_repository`] answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PendingLinked {
+    Row(ProjectRow),
+    /// The row is gone, granted, or links another repository.
+    Stale,
+    /// Another project links the repository.
+    Taken,
+}
+
+/// Links `repository` (32 lowercase hex digits) to the row while it is pending and links none
+/// or that one.
+pub(crate) async fn set_pending_repository(pipe: &Pipe, id: &str, repository: &str) -> Result<PendingLinked, Error> {
+    let sql = format!(
+        "UPDATE tracker.projects SET repository = $2 \
+         WHERE id = $1::uuid AND NOT granted AND (repository IS NULL OR repository = $2) RETURNING {COLUMNS}"
+    );
+    match pipe.query_opt(&sql, &[(&id, Type::TEXT), (&repository, Type::TEXT)]).await {
+        Ok(Some(row)) => Ok(PendingLinked::Row(ProjectRow::from_row(&row))),
+        Ok(None) => Ok(PendingLinked::Stale),
+        Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => Ok(PendingLinked::Taken),
+        Err(e) => Err(e),
+    }
 }
 
 /// Deletes the row while it is a pending registration of `by`.

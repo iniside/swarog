@@ -82,7 +82,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let user = gateway.tracker(Some(BEARER));
     let anon = gateway.tracker(None);
 
-    let created = user.create_project("NEW", "New Proj", "desc", false).await.unwrap();
+    let created = user.create_project("NEW", "New Proj", "desc", false, "").await.unwrap();
     assert_eq!(created.key, "NEW");
     assert_eq!(user.list_projects("", 10).await.unwrap().projects.len(), 3);
     assert_eq!(user.get_project("NEW").await.unwrap().name, "New Proj");
@@ -183,7 +183,7 @@ async fn anonymous_caller_cannot_see_private_projects_or_call_user_ops() {
     assert!(matches!(anon.list_documents("PRIV", "", "", "", 10).await, Err(OpError::NotFound)));
 
     let calls_before = fake.calls().len();
-    assert!(matches!(anon.create_project("X", "X", "", false).await, Err(OpError::Unauthorized)));
+    assert!(matches!(anon.create_project("X", "X", "", false, "").await, Err(OpError::Unauthorized)));
     assert!(matches!(anon.my_claims("", 10).await, Err(OpError::Unauthorized)));
     assert_eq!(fake.calls().len(), calls_before, "user-only ops fail closed before sending when bearer is None");
 }

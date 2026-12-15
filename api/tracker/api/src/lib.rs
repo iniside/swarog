@@ -184,12 +184,17 @@ pub struct Vocabulary {
 #[rpc(prefix = "tracker")]
 #[async_trait]
 pub trait User: Send + Sync {
-    /// Creates a project; the caller needs the global [`CREATE_PROJECT`] (else Forbidden) and
-    /// becomes its creator. A `key` failing [`check_key`] or held by another project, a
-    /// `name` empty or over [`MAX_NAME_BYTES`] or a `description` over
-    /// [`MAX_DESCRIPTION_BYTES`] is Invalid.
-    /// A create whose creator grant did not land is finished by the same caller's repeat;
-    /// another caller's create of that key meanwhile is Unavailable.
+    /// Creates a project; the caller becomes its creator. A `key` failing [`check_key`] or held
+    /// by another project, a `name` empty or over [`MAX_NAME_BYTES`], a `description` over
+    /// [`MAX_DESCRIPTION_BYTES`] or a `repository` neither empty nor 32 lowercase hex is Invalid.
+    /// With `repository` empty the caller needs the global [`CREATE_PROJECT`] (else Forbidden).
+    /// With a repository the project links it, and instead of [`CREATE_PROJECT`] the caller itself
+    /// (an agent by its own grants) needs lorehub's `admin` or `owner`, global or on that
+    /// repository (else Forbidden; Unavailable while authz has no lorehub kind); a repository another project links is Conflict and creates
+    /// nothing. Whether the repository is registered is not checked.
+    /// A create whose creator grant did not land is finished by the same caller's repeat (one
+    /// asking for another repository than the pending project holds is Conflict); another
+    /// caller's create of that key meanwhile is Unavailable.
     #[http(verb = "POST", path = "/tracker/projects", auth = "user", success = 201)]
     async fn create(
         &self,
@@ -198,6 +203,7 @@ pub trait User: Send + Sync {
         name: String,
         description: String,
         public: bool,
+        repository: String,
     ) -> Result<Project, Error>;
 
     /// Deletes `project` (its id or its key) and drops its authz resource; the caller needs [`ADMIN`] there (else

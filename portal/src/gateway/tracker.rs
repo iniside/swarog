@@ -153,8 +153,9 @@ impl Tracker<'_> {
         name: &str,
         description: &str,
         public: bool,
+        repository: &str,
     ) -> Result<Project, OpError> {
-        let body = json!({ "key": key, "name": name, "description": description, "public": public });
+        let body = json!({ "key": key, "name": name, "description": description, "public": public, "repository": repository });
         self.call_user("tracker.create", &body).await
     }
 

@@ -15,7 +15,7 @@ use trackerapi::{
 };
 
 use crate::query::page_limit;
-use crate::store::{self, Inserted, NewProject, ProjectRow, Relinked};
+use crate::store::{self, Inserted, NewProject, PendingLinked, ProjectRow, Relinked};
 
 pub(crate) const MISSING_USER: &str = "tracker: a user identity is required";
 pub(crate) const UNKNOWN_PROJECT: &str = "tracker: unknown project";
@@ -34,6 +34,7 @@ pub(crate) const MALFORMED_SHOWN_REPOSITORY: &str = "shown_repository: 32 lowerc
 pub(crate) const REPOSITORY_UNCHANGED: &str = "repository: equal to shown_repository";
 pub(crate) const REPOSITORY_CHANGED: &str = "tracker: the project's repository changed since it was shown";
 pub(crate) const REPOSITORY_TAKEN: &str = "tracker: another project is linked to the repository";
+pub(crate) const PENDING_REPOSITORY: &str = "tracker: the pending project links another repository";
 pub(crate) const MAY_NOT_LINK: &str = "tracker: linking needs admin or owner on the lore repository";
 pub(crate) const LOREHUB_KIND_NOT_DECLARED: &str = "tracker: the lorehub kind is not declared with authz";
 pub(crate) const MALFORMED_CURSOR: &str = "cursor: malformed";
@@ -147,6 +148,9 @@ fn check_fields(new: &NewProject) -> Result<(), Error> {
     }
     if new.description.len() > MAX_DESCRIPTION_BYTES {
         return Err(Error::invalid(format!("description: at most {MAX_DESCRIPTION_BYTES} bytes")));
+    }
+    if !is_repository_or_empty(&new.repository) {
+        return Err(Error::invalid(MALFORMED_REPOSITORY));
     }
     Ok(())
 }
@@ -308,31 +312,62 @@ impl Projects {
     }
 }
 
-/// Inserts the row and settles its creator grant. A row of the key that is granted is the key
-/// taken; one pending for `caller` takes this call's fields under its id and is finished by it;
+/// Inserts the row, links its repository and settles its creator grant. A row of the key that is
+/// granted is the key taken; one pending for `caller` takes this call's fields under its id and is finished by it,
+/// unless it links another repository (Conflict [`PENDING_REPOSITORY`], the row left as it was);
 /// one pending for another caller is Unavailable [`REGISTRATION_PENDING`]. A deleted caller is
 /// Forbidden [`USER_PURGED`].
 async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, new: NewProject) -> Result<Project, Error> {
     for _ in 0..INSERT_ATTEMPTS {
-        match store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
-            Inserted::Row(row) => return grant_and_mark(pipe, write, caller, row).await,
+        let row = match store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
+            Inserted::Row(row) => row,
             Inserted::Purged => return Err(Error::forbidden(USER_PURGED)),
-            Inserted::Taken => {}
-        }
-        match store::by_key(pipe, &new.key).await.map_err(internal)? {
-            None => continue,
-            Some(row) if row.granted => return Err(key_taken(&new.key)),
-            Some(row) if row.registered_by == caller.id => {
-                // Granted or deleted since it was read: the next attempt sees which.
-                let Some(row) = store::update_pending(pipe, &row.id, &caller.id, &new).await.map_err(internal)? else {
-                    continue;
-                };
-                return grant_and_mark(pipe, write, caller, row).await;
-            }
-            Some(_) => return Err(Error::unavailable(REGISTRATION_PENDING)),
-        }
+            Inserted::Taken => match store::by_key(pipe, &new.key).await.map_err(internal)? {
+                None => continue,
+                Some(row) if row.granted => return Err(key_taken(&new.key)),
+                Some(row) if row.registered_by == caller.id => {
+                    // Refused before the fields are written, so a refused repeat changes nothing.
+                    if !row.repository.is_empty() && row.repository != new.repository {
+                        return Err(Error::conflict(PENDING_REPOSITORY));
+                    }
+                    // Granted or deleted since it was read: the next attempt sees which.
+                    let Some(row) = store::update_pending(pipe, &row.id, &caller.id, &new).await.map_err(internal)? else {
+                        continue;
+                    };
+                    row
+                }
+                Some(_) => return Err(Error::unavailable(REGISTRATION_PENDING)),
+            },
+        };
+        let Some(row) = link_pending(pipe, &caller, row, &new.repository).await? else {
+            continue;
+        };
+        return grant_and_mark(pipe, write, caller, row).await;
     }
     Err(Error::unavailable(CREATE_RACED))
+}
+
+/// Links `repository` (empty for none) to `caller`'s pending `row`; `None` when the row changed
+/// since it was read. A pending row linking another repository is Conflict
+/// [`PENDING_REPOSITORY`]; a repository another project links deletes the row and is Conflict
+/// [`REPOSITORY_TAKEN`].
+async fn link_pending(pipe: &Pipe, caller: &Principal, row: ProjectRow, repository: &str) -> Result<Option<ProjectRow>, Error> {
+    if row.repository == repository {
+        return Ok(Some(row));
+    }
+    if !row.repository.is_empty() {
+        return Err(Error::conflict(PENDING_REPOSITORY));
+    }
+    match store::set_pending_repository(pipe, &row.id, repository).await.map_err(internal)? {
+        PendingLinked::Row(row) => Ok(Some(row)),
+        PendingLinked::Stale => Ok(None),
+        PendingLinked::Taken => {
+            if let Err(undo) = store::delete_pending(pipe, &row.id, &caller.id).await {
+                tracing::error!(project = %row.id, error = %undo, "tracker: a project whose repository is taken stays pending");
+            }
+            Err(Error::conflict(REPOSITORY_TAKEN))
+        }
+    }
 }
 
 /// Grants `caller` the creator role on `row` and marks it granted. A refused grant deletes the
@@ -365,13 +400,18 @@ impl trackerapi::User for Projects {
         name: String,
         description: String,
         public: bool,
+        repository: String,
     ) -> Result<Project, Error> {
         let caller = user(&identity)?;
-        let new = NewProject { key, name, description, public };
+        let new = NewProject { key, name, description, public, repository };
         check_fields(&new)?;
-        let held = self.query.actions(caller.clone(), AUTHZ_KIND.into(), None).await.map_err(authz)?;
-        if !held.global.iter().any(|action| action == CREATE_PROJECT) {
-            return Err(Error::forbidden(MAY_NOT_CREATE));
+        if new.repository.is_empty() {
+            let held = self.query.actions(caller.clone(), AUTHZ_KIND.into(), None).await.map_err(authz)?;
+            if !held.global.iter().any(|action| action == CREATE_PROJECT) {
+                return Err(Error::forbidden(MAY_NOT_CREATE));
+            }
+        } else {
+            self.may_link(caller.clone(), &new.repository).await?;
         }
         // Spawned so a caller that goes away after the insert cannot strand the row without
         // its grant.

@@ -68,7 +68,7 @@ async fn the_same_callers_changed_repeat_finishes_a_pending_create_with_its_fiel
     let pending = f.pending("SWG", false).await;
     let created = f
         .projects
-        .create(who(ALICE), "SWG".into(), "Swarog".into(), "the backend".into(), true)
+        .create(who(ALICE), "SWG".into(), "Swarog".into(), "the backend".into(), true, String::new())
         .await
         .unwrap();
     assert_eq!(created.id, pending.id, "the repeat finishes the row, never a second one");
