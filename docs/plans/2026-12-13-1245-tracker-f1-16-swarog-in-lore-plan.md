@@ -1,6 +1,6 @@
 # Tracker F1.16: swarog in Lore
 
-Status: approved (owner 2026-12-15; Step 4 waits for the owner's go, decision 4 still open)
+Status: in progress
 
 ## Context
 
@@ -73,6 +73,9 @@ splitproof (decision F); the host deploy (done in F1.15).
   (`isolation.rs:136-147`) does not apply to it.
 - **lorehub bridge** sees each chunk push as one push; the repository is seeded, so no draft merge request appears
   (research 2026-12-13).
+
+Approved by the owner 2026-12-15 ("ok zaczynaj, krok 4 poczekaj"): Steps 1-3 go ahead; Step 4 waits for the
+owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection only after it is answered.
 
 ## Owner decisions needed
 
