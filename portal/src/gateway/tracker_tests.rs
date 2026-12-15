@@ -128,6 +128,14 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     assert_eq!(user.get_document("PUB", "plan-one").await.unwrap().steps.len(), 1);
     assert_eq!(user.list_documents("PUB", "", "", "", 10).await.unwrap().documents[0].steps_done, 1);
     assert_eq!(user.document_revisions("PUB", "plan-one", "", 4).await.unwrap().revisions.len(), 1);
+    fake.state.lock().unwrap().tracker.links.push(json!({
+        "from": "PUB-1", "kind": "implemented-by", "to_kind": "lore-review", "to": "mr-1", "source": "", "source_ref": "",
+        "created_by": "", "on_behalf_of": "", "model": "", "created_at": "2026-12-15T10:00:00Z",
+    }));
+    let linked = user.items_linked_to("PUB", "lore-review", "mr-1").await.unwrap();
+    assert_eq!(linked.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["PUB-1"]);
+    assert_eq!(gateway.tracker(None).items_linked_to("PUB", "lore-review", "mr-1").await.unwrap().items.len(), 1);
+    fake.state.lock().unwrap().tracker.links.pop();
     user.delete_project("NEW", "NEW").await.unwrap();
 
     // Public anonymous reads (all 15 auth = "none" ops).
@@ -164,7 +172,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 52);
+    assert_eq!(ROUTES.len(), 54);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();

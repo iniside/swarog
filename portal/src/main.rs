@@ -28,6 +28,7 @@ mod manage_pages;
 mod markdown;
 mod merge_box;
 mod merge_request_pages;
+mod merge_request_panel;
 mod merge_request_files;
 mod merge_request_new;
 mod merge_request_revisions;

@@ -232,6 +232,23 @@ pub(crate) struct LinkPage {
     pub(crate) next: String,
 }
 
+/// An item with an `implemented-by` link to the target `tracker.itemsLinkedTo` names; `plan` and `step` are empty
+/// unless the item is a document's step task.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct LinkedItem {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) state: String,
+    pub(crate) plan: String,
+    pub(crate) step: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct LinkedItems {
+    pub(crate) items: Vec<LinkedItem>,
+    pub(crate) more: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct ItemHistoryEntry {
     pub(crate) version: i64,

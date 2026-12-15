@@ -18,6 +18,8 @@ use crate::gateway::tracker_types::MAX_SHOWN;
 mod ops;
 #[path = "tracker_doc_ops.rs"]
 mod doc_ops;
+#[path = "tracker_linked_ops.rs"]
+mod linked_ops;
 
 pub(super) const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 pub(super) const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -300,6 +302,8 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/projects/{id}/documents/get", post(get_document))
         .route("/tracker/projects/{id}/documents/list", post(list_documents))
         .route("/tracker/projects/{id}/documents/revisions", post(document_revisions))
+        .route("/tracker/projects/{id}/items/linked", post(items_linked_to))
+        .route("/tracker/public/projects/{id}/items/linked", post(public_items_linked_to))
         .route("/tracker/public/items/{key}/get", post(public_item))
         .route("/tracker/public/items/{key}/history", post(public_item_history))
         .route("/tracker/public/items/{key}/comments/list", post(public_item_comments))
@@ -446,6 +450,12 @@ async fn item_links(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: 
 }
 async fn public_item_links(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_links(&k, &b, true)).await
+}
+async fn items_linked_to(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_read(f, u, h, b.clone(), |t| t.items_linked_to(&id, &b, false)).await
+}
+async fn public_items_linked_to(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_read(f, u, h, b.clone(), |t| t.items_linked_to(&id, &b, true)).await
 }
 async fn comment(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_write(f, u, h, b.clone(), |t| t.comment(&k, &b)).await

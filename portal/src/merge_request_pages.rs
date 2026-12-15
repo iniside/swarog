@@ -29,6 +29,7 @@ use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_files::{compare, diff_pair};
+use crate::merge_request_panel::{head_revision, read_implements, HeadRevision, Implements};
 use crate::merge_request_revisions::source_history;
 use crate::pages::{ago, encode_path, rfc3339_ms};
 use crate::pages_history::{binary_view, unhex, BinaryView, DIFF_CAP_LABEL};
@@ -222,6 +223,8 @@ struct Counts {
     files: Option<String>,
     /// The asset files' binary totals; none with no asset file, or when a changed file was not read.
     binary: Option<BinaryView>,
+    /// The source head's revision number and short signature, linked to its page.
+    head_revision: Option<HeadRevision>,
 }
 
 #[derive(Serialize)]
@@ -240,6 +243,8 @@ struct ConversationPage {
     /// The head's "18 revisions"; none when the revisions were not counted.
     revisions_text: Option<String>,
     binary: Option<BinaryView>,
+    head_revision: Option<HeadRevision>,
+    implements: Option<Implements>,
     threads: Vec<Thread>,
     timeline: Vec<TimelineRow>,
     later: Option<String>,
@@ -532,6 +537,7 @@ struct Input<'a> {
     ends: Ends,
     reads: Option<Reads>,
     counts: Counts,
+    implements: Option<Implements>,
     timeline: Vec<TimelineEvent>,
     kept: Kept,
     banner: Option<Banner>,
@@ -539,7 +545,7 @@ struct Input<'a> {
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, timeline, kept, banner, now } = input;
+    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, implements, timeline, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let open = mr.state == "open";
@@ -569,6 +575,8 @@ fn conversation(input: Input<'_>) -> ConversationPage {
         revisions_text: revisions_text(counts.revisions.as_deref()),
         revisions_count: counts.revisions,
         binary: counts.binary,
+        head_revision: counts.head_revision,
+        implements,
         threads,
         timeline,
         later,
@@ -716,8 +724,10 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
                 (Some(files_label(count, cut)), binary_view(binary))
             })
         };
-        let (revisions, (files, binary)) = tokio::join!(revisions, files);
-        Ok::<_, BrowseError>(Counts { revisions, files, binary })
+        let repo_href = format!("/r/{}", repository.hex());
+        let head_revision = head_revision(&repo, mr, &repo_href, deadline);
+        let (revisions, (files, binary), head_revision) = tokio::join!(revisions, files, head_revision);
+        Ok::<_, BrowseError>(Counts { revisions, files, binary, head_revision })
     };
     read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read).await.unwrap_or_default()
 }
@@ -739,10 +749,13 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
             Err(response) => return *response,
         };
     let hex = repository.hex();
-    let (reads, counts, timeline) = tokio::join!(
+    let repo_href = format!("/r/{hex}");
+    let bearer = Some(token.as_str()).filter(|token| !token.is_empty());
+    let (reads, counts, timeline, implements) = tokio::join!(
         merge_box::read(portal, session, &token, repository, &view.merge_request, &ends),
         counts(portal, session, repository, &view.merge_request, &ends),
         read_timeline(portal, &token, &view.merge_request.id),
+        read_implements(portal, bearer, &hex, &repo_href, &view.merge_request.id),
     );
     let model = conversation(Input {
         session,
@@ -754,6 +767,7 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
         ends,
         reads,
         counts,
+        implements,
         timeline,
         kept,
         banner,

@@ -174,9 +174,28 @@
             {%- endfor %}
           </div>
           {%- endif %}
+          {%- if implements %}
+          <div class="side-sec"><div class="k">Implements</div>
+            {%- for row in implements.rows %}
+            <div class="rv-row"{% if not loop.first %} style="margin-top: 6px"{% endif %}><a class="key mono small" href="{{ row.href }}">{{ row.key }}</a><span class="grow small">{{ row.title }}</span><span class="badge {{ row.badge }}">{{ row.state }}</span></div>
+            {%- if row.plan %}
+            <div class="dim small">{{ row.plan }}</div>
+            {%- endif %}
+            {%- endfor %}
+            {%- if implements.more %}
+            <div class="dim small" style="margin-top: 6px">More items are linked than shown.</div>
+            {%- endif %}
+          </div>
+          {%- endif %}
           <div class="side-sec"><div class="k">Details</div>
             <dl class="props">
               <dt>Id</dt><dd class="mono">mr:{{ head.number }}</dd>
+              {%- if head.source and head.target %}
+              <dt>Branches</dt><dd class="mono small"><span class="ref">{{ head.source }}</span> -> <span class="ref">{{ head.target }}</span></dd>
+              {%- endif %}
+              {%- if head_revision %}
+              <dt>Head</dt><dd class="mono small"><a href="{{ head_revision.href }}">{{ head_revision.label }}</a></dd>
+              {%- endif %}
               {%- if revisions_count %}
               <dt>Revisions</dt><dd>{{ revisions_count }}</dd>
               {%- endif %}

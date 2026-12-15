@@ -11,6 +11,7 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
 use lore_wire::lore::model::v1::{Branch, BranchPoint, Repository};
+use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::revision_diff_response::Payload;
 use lore_wire::lore::thin_client::v1::{DiffChange, DiffConflict, RevisionDiffResponse};
 use lore_wire::urc::model::Revision as ListedRevision;
@@ -77,6 +78,8 @@ fn lore() -> FakeLore {
         Branch { id: branch_id("main"), name: "main".to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() },
         Branch { id: branch_id(MINE), name: MINE.to_string(), latest: Bytes::from_static(&[2; 32]), ..Default::default() },
     ];
+    // Any revision the repository is asked for by signature; a test of the head line seeds its own or none.
+    state.revision = Some(thin::Revision { signature: Bytes::from_static(&[2; 32]), number: 7, ..Default::default() });
     drop(state);
     fake
 }
@@ -746,5 +749,7 @@ pub(crate) fn tabs(body: &str) -> &str {
 mod box_tests;
 #[path = "merge_request_counts_tests.rs"]
 mod counts_tests;
+#[path = "merge_request_panel_tests.rs"]
+mod panel_tests;
 
 pub(crate) use counts_tests::past_the_first_page_of_names;

@@ -43,6 +43,8 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.publicItemComments", method: Method::Post, path: "/tracker/public/items/{key}/comments/list" },
     Route { wire: "tracker.itemLinks", method: Method::Post, path: "/tracker/items/{key}/links/list" },
     Route { wire: "tracker.publicItemLinks", method: Method::Post, path: "/tracker/public/items/{key}/links/list" },
+    Route { wire: "tracker.itemsLinkedTo", method: Method::Post, path: "/tracker/projects/{id}/items/linked" },
+    Route { wire: "tracker.publicItemsLinkedTo", method: Method::Post, path: "/tracker/public/projects/{id}/items/linked" },
     Route { wire: "tracker.listItems", method: Method::Post, path: "/tracker/projects/{id}/items/list" },
     Route { wire: "tracker.publicItems", method: Method::Post, path: "/tracker/public/projects/{id}/items/list" },
     Route { wire: "tracker.comment", method: Method::Post, path: "/tracker/items/{key}/comment" },
@@ -274,6 +276,13 @@ impl Tracker<'_> {
     pub(crate) async fn item_links(&self, key: &str, cursor: &str, limit: i64) -> Result<LinkPage, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
         self.call_dual_at("tracker.itemLinks", "tracker.publicItemLinks", "{key}", key, &body).await
+    }
+
+    /// The items of the projects the caller reads with an `implemented-by` link to `to` of kind `to_kind`; `project`
+    /// gates the call (NotFound when the caller cannot read it).
+    pub(crate) async fn items_linked_to(&self, project: &str, to_kind: &str, to: &str) -> Result<LinkedItems, OpError> {
+        let body = json!({ "to_kind": to_kind, "to": to });
+        self.call_dual_at("tracker.itemsLinkedTo", "tracker.publicItemsLinkedTo", "{id}", project, &body).await
     }
 
     pub(crate) async fn list_items(
