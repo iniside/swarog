@@ -335,6 +335,7 @@ tracker.commits	task	external
 tracker.create	description	external
 tracker.create	key	external
 tracker.create	name	external
+tracker.create	repository	external
 tracker.createItem	area	external
 tracker.createItem	body	external
 tracker.createItem	claim_token	external

@@ -817,6 +817,7 @@ rpc-arg module=trackerapi::user_rpc method=tracker.create param=description wire
 rpc-arg module=trackerapi::user_rpc method=tracker.create param=key wire_key=key source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.create param=name wire_key=name source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.create param=public wire_key=public source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.create param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=confirm_key wire_key=confirm_key source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.get param=project wire_key=project source=path:id
@@ -1176,6 +1177,7 @@ rpc-body module=trackerapi::user_rpc method=tracker.create body.description:stri
 rpc-body module=trackerapi::user_rpc method=tracker.create body.key:string
 rpc-body module=trackerapi::user_rpc method=tracker.create body.name:string
 rpc-body module=trackerapi::user_rpc method=tracker.create body.public:bool
+rpc-body module=trackerapi::user_rpc method=tracker.create body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.delete body.confirm_key:string
 rpc-body module=trackerapi::user_rpc method=tracker.get body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.list body.cursor:string
