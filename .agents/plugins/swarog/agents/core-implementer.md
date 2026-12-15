@@ -26,6 +26,6 @@ Implement ONE fully-specified unit (a plan step or a diagnosed fix).
 - **Long steps:** if the step grows large (~80–100 tool calls) while unfinished, stop at a coherent point, commit what is done as `<subject>, part <k> (<plan-slug> step <id>)`, and return a part hand-off (`Done:` shas/build state + `Remaining:` `path:line` anchors and `Change:` lines).
 
 ## Commit & return
-- Fix gaps inside the step's files/scope before committing; list out-of-scope items under **Leftovers for owner** (effect, reason, cost, recommendation) and close finished TODO items in the same commit.
+- Fix gaps inside the step's files/scope before committing; list out-of-scope items under **Leftovers for owner** (effect, reason, cost, recommendation) and close finished TODO items in the same commit; a fixed tracker issue is named with a closing keyword (`Closes SWG-n`) in the commit message.
 - Stage by explicit path (`git add <paths>`), Conventional Commits (`<type>(<scope>): <imperative> (<plan-slug> step <id>)`, plus `Kind: review-fix` in the trailer paragraph for review fixes). Fill `Co-Authored-By:` with your own executing runtime model identity (never bare `Gemini` or a copied example).
 - Return the commit SHA + **(a)** authority changed (one sentence), **(b)** minimal closure, **(c)** test covering the previously-wrong branch and its topology, **(d)** siblings swept or listed as leftovers.

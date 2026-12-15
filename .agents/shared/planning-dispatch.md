@@ -31,10 +31,10 @@ Lanes, models, prompts and hand-offs: the `implementation-dispatch` skill
 - **Dispatch threshold — below it, `[inline]`, and a subagent is banned.** No
   subagent call, no plan tag, no approval, no review round for exactly these:
   comment edits of any size, log/format/UI strings, include add/reorder, a
-  literal or typo fix, a rename inside one file, the lead's `docs/todo/`
-  edits outside a dispatched step (adding owner-deferred leftovers, and
-  moving an item to `## In progress` before dispatching the step that works
-  on it). That list is closed — it is not a size rule. A change that is not
+  literal or typo fix, a rename inside one file, the lead's tracker issue
+  filing and `docs/todo/` edits outside a dispatched step (filing
+  owner-deferred leftovers, and moving an item to `## In progress` before
+  dispatching the step that works on it). That list is closed — it is not a size rule. A change that is not
   on it goes to a subagent lane however small it looks; never divide a
   feature to fit the threshold.
 - Never `[inline]`, at any line count: a new function, type or signature, a

@@ -16,7 +16,9 @@ on a scratch drive or temp path.
 - Status/progress/fix/summary:
   `docs/<subdir>/YYYY-MM-DD-HHMM-<kebab-topic>-<status|progress|fix|summary>.md`
 - Reference (durable knowledge): `docs/reference/<topic>.md`
-- TODO lists: only in `docs/todo/`, no date prefix.
+- Open work items (bugs, gaps, known limits): tracker issues in project `SWG`
+  (`.claude/rules/status-docs.md` **Tracker issues**). `docs/todo/` takes no new
+  items; its existing ones are only closed or moved to the tracker.
 
 The `-HHMM` suffix is mandatory. Never put plan/status files at repo root or in
 a temp dir. The TODO file format, done-file refs, plan header lines and
@@ -28,7 +30,8 @@ owner decision) is fixed in the same step when it lies in the step's files and
 scope. What remains is never written to a TODO file by the implementer: list it
 in the report under **Leftovers for owner**, each with what it is and its
 user-visible effect, why it was not fixed, the cost of fixing it now, and a
-recommendation (fix now or defer). The owner decides per item.
+recommendation (fix now or defer). The owner decides per item; the lead files
+the deferred ones as tracker issues linked `discovered-from` the step's task.
 
 Work lands directly on `master`; do not create a branch unless the user
 explicitly requests one. Do not use git worktrees.

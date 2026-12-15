@@ -67,6 +67,6 @@ not an automatic fix.
 Group the findings by origin before dispatching any fix. Local findings get
 one fix commit carrying `Kind: review-fix`. Fix by severity, not list order:
 correctness first, comment/doc-truth only if it fits; leftovers go under
-**Leftovers for owner** in the report, and the owner-deferred ones are written
-to `docs/todo` by the lead. When the allowed rounds are spent, stop, report
+**Leftovers for owner** in the report, and the owner-deferred ones are filed
+as tracker issues by the lead (`.claude/rules/status-docs.md` **Tracker issues**). When the allowed rounds are spent, stop, report
 what stands open plus the recommended fix, and wait.

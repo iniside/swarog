@@ -10,7 +10,31 @@ paths:
 File locations and the leftover rule: `.agents/shared/core-rules.md` **Plans And
 Status Docs**.
 
-## TODO lists
+## Tracker issues
+
+New open work (a bug, a gap, a known limit, a review leftover the owner
+deferred) is a tracker issue in project `SWG`, never a new `- [ ]` item in
+`docs/todo/`. The lead files it after the owner's decision:
+
+```
+tracker create "<short title>" --type <bug|feature|limit|perf|test-gap|debt|chore> \
+  --priority <now|next|later> --area <the plan's Area> --body-file - --no-claim
+tracker link <new key> discovered-from item <the step's task key>
+```
+
+- The body says what it is and its user-visible effect, why it was not fixed and
+  the cost of fixing it: the **Leftovers for owner** entry as reported.
+- A leftover of a plan step links `discovered-from` that step's task item (`tracker
+  doc show <slug>` lists the step tasks); one with no plan step gets no link.
+- The commit that fixes an issue names it with a closing keyword (`Closes SWG-n`,
+  `docs/reference/tracker-cli.md` Automatic links); the tracker closes it on the push.
+- `## Owner checks` stay in the TODO files until the owner decides their place in
+  the tracker.
+
+## TODO lists (legacy)
+
+The files below predate the tracker: they are only closed, or moved to the
+tracker. The rest of this section is their format.
 
 - A TODO list is a set of `- [ ]` task items; a plan's migration inventory
   table is a record, not a TODO list. Feature-level status lives in
@@ -22,7 +46,6 @@ Status Docs**.
   `core-edge`, `splitproof`); cross-cutting topics use a name
   (`account-deletion`, `event-plane`, `agent-tooling`). Both files have a
   `Last updated: YYYY-MM-DD` line under the title, changed on every edit.
-- Before creating a topic, list `docs/todo/` and add to a matching file.
 
 ### Open file
 
@@ -41,9 +64,8 @@ These sections, in this order, and nothing else:
 Every task is a `- [ ] **Short title**` line (a short noun phrase) with detail
 indented under it. Empty `In progress`/`Open` keep a `_None._` line.
 
-Leftovers the owner chose to defer go under `### Known limits (<plan-slug> step
-N)` in `## Open`; `<plan-slug>` is the plan file name without the date and
-`-plan.md`. Leftovers with no plan step use `### Known limits (<area>)`.
+Existing deferred leftovers sit under `### Known limits (<plan-slug> step N)`
+or `### Known limits (<area>)` in `## Open`; new ones are tracker issues.
 
 ### Done file
 
@@ -63,7 +85,7 @@ that took someone else's file): say those in the report.
 
 - The implementer lists leftovers under **Leftovers for owner**; the owner
   decides per item; the lead fixes the "fix now" items in the same task and
-  writes only the deferred ones to the TODO file.
+  files only the deferred ones as tracker issues (**Tracker issues** above).
 - Starting an item moves it to `In progress` (the lead, before dispatching the
   step). Finishing it moves it to the done file with the date and the plan step
   or commit (the step's implementer, in the step commit).
