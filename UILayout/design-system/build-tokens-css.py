@@ -18,7 +18,7 @@ def per_theme(tokens, theme):
     return out
 
 
-themed = T['color']['tokens'] + T.get('shadow', {}).get('tokens', [])
+themed = T['color']['tokens'] + T.get('shadow', {}).get('tokens', []) + T.get('effect', {}).get('tokens', [])
 lines = [f'/* {T["name"]} — generated from tokens.json */']
 lines.append(f':root, [data-theme="{themes[0]}"] {{')
 lines += per_theme(themed, themes[0])
@@ -31,7 +31,7 @@ for th in themes[1:]:
     lines.append('}')
 lines.append(':root {')
 for fam, body in T.items():
-    if fam in ('name', 'version', 'meta', 'color', 'type', 'shadow') or not isinstance(body, dict) or 'tokens' not in body:
+    if fam in ('name', 'version', 'meta', 'color', 'type', 'shadow', 'effect') or not isinstance(body, dict) or 'tokens' not in body:
         continue
     for t in body['tokens']:
         lines.append('  --' + t['name'].replace('.', '\\.') + f': {t["value"]};')
