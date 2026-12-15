@@ -1,7 +1,7 @@
 # Lore merge requests run by the existing agents, end to end
 
-Status: in progress
-Version: 1
+Status: done
+Version: 2
 
 ## Context
 
@@ -179,3 +179,21 @@ the build from this step (`cargo build -p tracker-cli`, copy `target/debug/track
 `Task:`, the item is `done` without `tracker state`, the merge revision's `Model:` is the implementer's model, and
 no main-session bookkeeping commit exists, the post-commit reminder stayed silent on those copies, and each
 request has an approval at its merged head or an override with its reason. Set `Status: done`, `tracker doc sync`, commit.
+
+## Outcome (Step 5, 2026-12-15)
+
+- Steps 3, 4a and 4b each landed as one Lore merge (revisions 4303, 4308, 4311; requests !11, !12, !13) and one
+  git copy (b7af70f8, 54f22283, 9a8233fd) carrying the merge message, `Task:`, `Agent: core-implementer` and
+  `Model: claude-opus-5-5`. SWG-31..33 closed by `Closes SWG-<n>` with no `tracker state`, about 15 s after the
+  merge (closing is asynchronous). Each request has an approval at its merged head, no override. The post-commit
+  reminder stayed silent on all three copies.
+- Step 4a: another session committed to Lore while the working copy was on `swg-32` (revision 4304) and made two
+  git-only commits (f531ed16, bf036b38) whose files then blocked `mr merge`'s switch to `main`. With the owner's
+  go the operator edited the auto-opened draft !12 in the portal, copied the two commits to `swg-32` (4306, 4307),
+  and the merge carried all three into `main`. `lore-commit` now stops when the working copy is off `main`
+  (f937d3fe).
+- Two implementers passed 100k before their merge, so a fresh core-implementer on the same model took over and
+  merged (decision 1); a takeover brief must start with `Do Step <id>` for the dispatch hook.
+- The installed `~/bin/tracker` is a script that runs `target/debug/tracker.exe`, not a copy: a
+  `cargo build -p tracker-cli` installs it ("What exists" above was wrong).
+
