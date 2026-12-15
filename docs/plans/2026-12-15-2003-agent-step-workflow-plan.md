@@ -1,5 +1,5 @@
 # Agent step workflow: step and review commands, scope check, step log
-Version: 1
+Version: 3
 
 Priority: next
 Area: tracker
@@ -103,7 +103,7 @@ plus its merge request state). Also out: admindiff/admincheck, the C# client.
    today (`{status, message}`, `http::error_json`) plus top-level `"state"` and `"next"`. The codes sit at 110 and
    above, outside every range Lore uses (16-19, 28-33, 40, 79-99, `G:/References/lore/lore-base/src/error.rs`), so
    no code means two things in the one binary: 110 staged changes at start, 111 working copy on the wrong branch,
-   112 out of scope in enforce, 113 a never path, 114 task claimed by someone else, 120 waiting for review,
+   112 out of scope in enforce, 113 a never path, 114 task claimed by someone else (or, for `submit` and `finish`, the caller holds no live claim on it), 120 waiting for review,
    121 changes requested, 122 the head moved since the review started, 123 merge request draft or closed,
    130 merge conflict, 132 push refused because the target moved, 140 git copy blocked by staged changes outside the
    step. Step commands never pass a Lore child's code through: a failing Lore command is 1 with Lore's code in the
@@ -116,14 +116,16 @@ plus its merge request state). Also out: admindiff/admincheck, the C# client.
    beside the claim files (`steps/<profile>/<session>.json`: it describes this working copy, not the task). `submit`
    leaves baseline paths out of the changed set unless `--include <path>` names one. Patterns are matched with the
    `globset` crate (newest stable).
-6. **Step status** is computed by the CLI: the task (`getItem`: state, claim), its merge request (the item's
-   `implemented-by` link to `lore-review`) and `review.get` (verdicts at the head, `merge_allowed`, open threads)
+6. **Step status** is computed by the CLI: the task (`getItem`: state, claim), its merge request (among the item's `implemented-by` links to `lore-review`, the one whose
+   source branch is `swg-<n>`, the branch `step start` creates; failing that, the newest whose description carries
+   `Closes <key>`: the tracker links every request that merely mentions the key, `review_links.rs:1-4`) and `review.get` (verdicts at the head, `merge_allowed`, open threads)
    give one state and the one allowed next command:
 
    | State | Next |
    | --- | --- |
    | open, unclaimed | `step start` |
-   | claimed by someone else (114) | none, report |
+   | claimed by someone else, lease live (114) | none, report |
+   | in progress, someone else's lease lapsed | `step start` (re-claims, as `claim` allows a lapsed lease) |
    | in progress, no merge request | `step submit` |
    | merge request draft or closed (123) | `step submit` (makes it ready or reports closed) |
    | merge request open, no verdict at the head | wait (120) |
@@ -140,8 +142,8 @@ plus its merge request state). Also out: admindiff/admincheck, the C# client.
    back with `lore --json revision info`. `finish` first checks whether the request is already merged (`review.get`)
    and skips the merge then; it does not rely on `mr merge`'s "Latest unchanged". The copy is
    `git add -- <paths>` and `git commit -m <message> -- <paths>` (only those paths; untracked files are ignored; staged
-   changes outside the set refuse with 140). Idempotent: a commit among the last 50 whose whole message equals the
-   merge message means "already copied" (exit 0, the sha in the log); a staged but uncommitted copy is finished.
+   changes outside the set refuse with 140). Idempotent: a commit found by the same search `step status` uses (`git log --fixed-strings --grep "Task: <KEY>"`,
+   no depth limit, `step::copied`) whose whole message equals the merge message means "already copied" (exit 0, the sha in the log); a staged but uncommitted copy is finished.
    The git runner uses only `status`, `add`, `commit` and `log`; the commit-msg hook exempts "Merge " subjects
    (`.claude/hooks/commit_format.py`).
 8. **Review commands.** `review start <mr>` saves the source head in a session file beside the claim files
