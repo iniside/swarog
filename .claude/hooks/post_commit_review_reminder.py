@@ -3,7 +3,9 @@
 one `core-reviewer` pass (planning-dispatch.md Adversarial Diff Review), naming `proof-auditor` only when the commit touches a verify stage
 or a golden file. Silent on prose-only commits, --amend, --dry-run and
 output without a `[branch sha]` line (failed or no-op commit), and on step-part
-commits (", part <k> (<plan> step <id>)"). The commit that completes a step
+commits (", part <k> (<plan> step <id>)"), and on the git copy of a Lore merge
+("Merge <source>: <title>" whose last paragraph carries Task:, Agent: and Model:
+lines; the review ran on the Lore merge request). The commit that completes a step
 after its parts is classified by the union of the parts' paths and points the
 reviewer at the step's cumulative diff. Uncertainty about which files a landed
 commit touched resolves toward reminding. Any internal error exits 0 with no output.
@@ -85,6 +87,23 @@ def commit_paths(cwd, sha):
 
 def is_part(subject):
     return bool(PART_SUBJECT and PART_SUBJECT.search(subject))
+
+
+def is_lore_merge_copy(cwd, sha):
+    """Git copy of a Lore merge: "Merge <src>: ..." subject, and the last paragraph
+    holds Task:, Agent: and Model: lines. Any git error means no."""
+    ok, body = run_git(cwd, ["log", "-1", "--format=%B", sha])
+    if not ok:
+        return False
+    text = body.replace("\r\n", "\n").strip()
+    subject = text.split("\n", 1)[0]
+    if not subject.startswith("Merge ") or ": " not in subject:
+        return False
+    paragraphs = re.split(r"\n[ \t]*\n", text)
+    if len(paragraphs) < 2:
+        return False
+    keys = {line.split(":", 1)[0].strip() for line in paragraphs[-1].splitlines() if ":" in line}
+    return {"Task", "Agent", "Model"} <= keys
 
 
 def step_commits(cwd, sha, subject):
@@ -169,7 +188,7 @@ def reminder(data):
     for sha in shas:
         ok, subject = run_git(cwd, ["log", "-1", "--format=%s", sha])
         subject = subject.strip() if ok else ""
-        if is_part(subject):
+        if is_part(subject) or is_lore_merge_copy(cwd, sha):
             continue
         commits = step_commits(cwd, sha, subject)
         paths = union_paths(cwd, commits) if len(commits) > 1 else None
@@ -187,6 +206,8 @@ def reminder(data):
             targets.append("`git show %s`" % sha)
         all_paths.extend(paths)
 
+    if not targets:
+        return None
     base = BASE
     if len(targets) == 1 and ranges:
         base = BASE_TEMPLATE.format(

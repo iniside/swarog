@@ -75,6 +75,18 @@ def _build_fixture():
         repo, "docs/reference/public-api-baseline/y.md", "b\n", "baseline")
     shas["accept"] = _commit(repo, "tools/admindiff/accept/a.txt", "a\n", "accept")
     shas["corereadme"] = _commit(repo, "core/README.md", "hi\n", "corereadme")
+    trailer = "Task: SWG-1\nAgent: core-implementer\nModel: opus"
+    shas["loremerge"] = _commit(
+        repo, "core/lm/src/a.rs", "fn a() {}\n",
+        "Merge swg-1: Do thing\n\nTask: SWG-1 text\nCloses SWG-1\n\n" + trailer
+        + "\nCo-Authored-By: Claude <noreply@anthropic.com>")
+    shas["handtask"] = _commit(
+        repo, "core/lm/src/b.rs", "fn b() {}\n", "fix: x\n\nTask: SWG-1")
+    shas["mergenotrailer"] = _commit(
+        repo, "core/lm/src/c.rs", "fn c() {}\n", "Merge x: y\n\nplain description")
+    shas["mergemiddle"] = _commit(
+        repo, "core/lm/src/d.rs", "fn d() {}\n",
+        "Merge x: y\n\n" + trailer + "\n\nclosing prose")
     return repo, shas
 
 
@@ -691,6 +703,14 @@ class PostCommitFixture(unittest.TestCase):
     def test_admindiff_accept_list_only_commit_is_reviewed(self):
         for tool in SHELL_TOOLS:
             self.assertEqual(self.reminder("accept", tool), self.BASE)
+
+    def test_lore_merge_git_copy_is_silent(self):
+        for tool in SHELL_TOOLS:
+            self.assertIsNone(self.reminder("loremerge", tool))
+
+    def test_non_copy_commits_still_remind(self):
+        for which in ("handtask", "mergenotrailer", "mergemiddle"):
+            self.assertEqual(self.reminder(which), self.BASE, which)
 
     def test_merge_commit_is_unknown(self):
         for tool in SHELL_TOOLS:
