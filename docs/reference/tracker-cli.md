@@ -123,7 +123,8 @@ unlink <item> <kind> <to-kind> <to>
 - `project show` prints the project's key, name, visibility, linked Lore repository and the actions the caller holds.
   `project repository <repo-id>` links the project to a Lore repository and `-` unlinks it. Linking needs project admin
   plus lorehub `admin` or `owner` on the repository; unlinking needs only project admin; a repository is linked to one
-  project at most.
+  project at most. The CLI cannot create a project: one is created in the portal, from `/tracker/new` or from the
+  repository's Settings ("Issues & Docs", [lore-portal](lore-portal.md)).
 - `commits` lists the pushed commits `tracker.commits` holds for the project (`--project`, else the profile's), newest push
   first (the order they were first seen), one line per commit: the first 12 characters of the signature, `seen_at`, model,
   kind, task key and subject, a missing field as `-`; `more:` prints the command with `--cursor` for the next page. It needs
