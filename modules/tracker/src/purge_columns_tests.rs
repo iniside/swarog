@@ -210,6 +210,12 @@ async fn plant(pool: &PgPool, rows: i64) {
         ))
         .await;
         run(pool, format!(
+            "INSERT INTO tracker.document_status_changes (document_id, from_status, to_status, actor, on_behalf_of) \
+             SELECT d.id, 'draft', 'done', '{who}', '{who}' FROM tracker.documents d JOIN tracker.items i ON i.id = d.id \
+             WHERE i.title LIKE '{title}'"
+        ))
+        .await;
+        run(pool, format!(
             "INSERT INTO tracker.document_revisions (document_id, version, title, body, author, on_behalf_of)              SELECT d.id, 1, d.title, 'b', '{who}', '{who}' FROM tracker.documents d JOIN tracker.items i ON i.id = d.id              WHERE i.title LIKE '{title}'"
         ))
         .await;

@@ -14,7 +14,7 @@ use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
     check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
-    DocumentPage, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, AUTHZ_KIND,
+    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, AUTHZ_KIND,
     MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES,
     RevisionPage, STATE_OPEN, WRITE,
 };
@@ -24,6 +24,7 @@ use crate::commits::CommitFilter;
 use crate::decision_store;
 use crate::decisions::{decision_of, decision_users, DocumentDecision, ListDecisions, RecordDecision};
 use crate::document_reads::ListDocuments;
+use crate::document_status::SetDocumentStatus;
 use crate::documents::SyncDocument;
 use crate::item_list::ListItems;
 use crate::item_store::{self, Created, ItemRow, NewItem, Refusal};
@@ -687,6 +688,20 @@ impl Items for Projects {
     ) -> Result<Decision, Error> {
         let write = DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model };
         self.doc_record_decision(user(&identity)?, write).await
+    }
+
+    async fn set_document_status(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        from_status: String,
+        status: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<DocumentStatusChange, Error> {
+        let write = SetDocumentStatus { project, slug, from_status, status, on_behalf_of, model };
+        self.doc_set_status(user(&identity)?, write).await
     }
 
     async fn decisions(

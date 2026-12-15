@@ -10,7 +10,7 @@ use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use trackerapi::{
-    Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStep, DocumentSummary,
+    Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange, DocumentStep, DocumentSummary,
     RevisionPage, MAX_DOC_COMMITS, MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE, MAX_SHOWN,
 };
 
@@ -40,8 +40,13 @@ pub(crate) struct ListDocuments {
 
 const DOCUMENT_SQL: &str = "SELECT d.id::text, d.slug, d.doc_type, d.status, d.title, d.body, d.version, \
          d.created_by::text, d.updated_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
-         tracker.utc_text(d.created_at), tracker.utc_text(d.updated_at) \
-       FROM tracker.documents d WHERE d.project_id = $1::uuid AND d.slug = $2";
+         tracker.utc_text(d.created_at), tracker.utc_text(d.updated_at), \
+         c.id, c.from_status, c.to_status, c.actor::text, c.on_behalf_of::text, c.on_behalf_of_deleted, c.model, \
+         tracker.utc_text(c.at) \
+       FROM tracker.documents d \
+       LEFT JOIN LATERAL (SELECT x.* FROM tracker.document_status_changes x WHERE x.document_id = d.id \
+                          ORDER BY x.id DESC LIMIT 1) c ON true \
+       WHERE d.project_id = $1::uuid AND d.slug = $2";
 
 /// The steps in step order: the number, then the letter (none first).
 const STEPS_SQL: &str = "SELECT s.step_id, p.key || '-' || i.n, i.title, i.state, i.claimed_for::text \
@@ -163,7 +168,7 @@ impl Projects {
             .take(MAX_DOC_COMMITS)
             .map(|r| commit_of(r).map(|(c, _)| c))
             .collect::<Result<_, _>>()?;
-        let users = [d.get::<_, Option<String>>(7), d.get(8), d.get(9)]
+        let users = [d.get::<_, Option<String>>(7), d.get(8), d.get(9), d.get(17), d.get(18)]
             .into_iter()
             .chain(steps.iter().map(|s| s.get(4)))
             .chain(decision_users(&decision_rows).map(Some))
@@ -184,6 +189,14 @@ impl Projects {
             model: d.get(11),
             created_at: d.get(12),
             updated_at: d.get(13),
+            status_change: d.get::<_, Option<i64>>(14).map(|_| DocumentStatusChange {
+                from_status: d.get(15),
+                status: d.get(16),
+                changed_by: author(&handles, &d.get(17)),
+                on_behalf_of: for_whom(&handles, &d.get(18), d.get(19)),
+                model: d.get(20),
+                changed_at: d.get(21),
+            }),
         };
         let steps = steps
             .iter()

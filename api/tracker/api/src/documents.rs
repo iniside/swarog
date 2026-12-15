@@ -12,7 +12,8 @@ pub const MAX_DOC_STEPS: usize = 200;
 /// The document types the tracker seeds, in position order.
 pub const DOC_TYPES: [&str; 3] = ["plan", "research", "reference"];
 
-/// The statuses a document holds; [`crate::Items::sync_document`] creates one as `draft` and never writes it.
+/// The statuses a document holds; [`crate::Items::sync_document`] creates one as `draft` and never writes it,
+/// [`crate::Items::set_document_status`] sets it.
 pub const DOC_STATUSES: [&str; 4] = ["draft", "waiting for approval", "in progress", "done"];
 
 /// Bytes of a document slug: a lowercase ASCII letter or digit, then lowercase letters, digits or dashes.
@@ -61,6 +62,21 @@ pub struct Document {
     pub model: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The newest status change; none while the document holds the status it was created with.
+    #[serde(default)]
+    pub status_change: Option<DocumentStatusChange>,
+}
+
+/// A change of a document's status by [`crate::Items::set_document_status`]. Users are handles as at [`Document`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentStatusChange {
+    pub from_status: String,
+    pub status: String,
+    pub changed_by: String,
+    /// Empty when the change was made for no one else.
+    pub on_behalf_of: String,
+    pub model: String,
+    pub changed_at: String,
 }
 
 /// A step of a document and its `task` item, as [`crate::Items::get_document`] answers it.

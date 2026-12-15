@@ -39,6 +39,7 @@ mod commits;
 mod decision_schema;
 mod document_schema;
 mod document_reads;
+mod document_status;
 mod document_store;
 mod documents;
 mod history_store;
@@ -113,6 +114,8 @@ mod public_tests;
 mod public_reads_tests;
 #[cfg(test)]
 mod document_schema_tests;
+#[cfg(test)]
+mod document_status_tests;
 #[cfg(test)]
 mod document_store_tests;
 #[cfg(test)]

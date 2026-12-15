@@ -12,7 +12,8 @@ use rpc_macro::rpc;
 
 use crate::{
     Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
-    DocumentPage, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage, RevisionPage,
+    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage,
+    RevisionPage,
 };
 
 pub const STATE_OPEN: &str = "open";
@@ -399,6 +400,25 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
     ) -> Result<Decision, Error>;
+
+    /// Sets the status of the document `slug` of `project` (its id or its key; one the caller cannot read, or no such
+    /// document, is NotFound) from `from_status` to `status`, recording the caller, `on_behalf_of` and `model` as at
+    /// [`Self::record_decision`]. `from_status` and `status` are each one of [`crate::DOC_STATUSES`] and differ, else
+    /// Invalid before any I/O. A document whose status is not `from_status` is a Conflict naming its status, and
+    /// nothing is written. The document's version and revisions are unchanged. The caller needs [`crate::WRITE`] on
+    /// the project (else Forbidden). A `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/status", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn set_document_status(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        from_status: String,
+        status: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<DocumentStatusChange, Error>;
 
     /// The decisions on the items and documents of `project` (its id or its key), newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated

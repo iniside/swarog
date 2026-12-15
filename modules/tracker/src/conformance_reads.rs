@@ -3,6 +3,7 @@
 use trackerapi::{Items as _, User as _};
 
 use crate::decisions::{DocumentDecision, RecordDecision};
+use crate::document_status::SetDocumentStatus;
 use crate::documents::SyncDocument;
 use crate::item_writes::SetState;
 
@@ -227,6 +228,41 @@ pub fn conformance_document_decision_model_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_document_decision_slug_rejected(len: usize) -> bool {
     document_decision_rejected(|write| write.slug = filler(len))
+}
+
+/// `Items::set_document_status` on `NO_PROJECT` with one field set by `set`; every other field passes its check.
+fn set_document_status_rejected(set: impl FnOnce(&mut SetDocumentStatus)) -> bool {
+    let mut write = SetDocumentStatus {
+        project: NO_PROJECT.into(),
+        slug: "a-plan".into(),
+        from_status: "draft".into(),
+        status: "done".into(),
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut write);
+    invalid(|svc, id| async move {
+        let SetDocumentStatus { project, slug, from_status, status, on_behalf_of, model } = write;
+        svc.set_document_status(id, project, slug, from_status, status, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES` on `slug`, through `Items::set_document_status`.
+#[doc(hidden)]
+pub fn conformance_set_document_status_slug_rejected(len: usize) -> bool {
+    set_document_status_rejected(|write| write.slug = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `Items::set_document_status`.
+#[doc(hidden)]
+pub fn conformance_set_document_status_on_behalf_of_rejected(len: usize) -> bool {
+    set_document_status_rejected(|write| write.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES` on `model`, through `Items::set_document_status`.
+#[doc(hidden)]
+pub fn conformance_set_document_status_model_rejected(len: usize) -> bool {
+    set_document_status_rejected(|write| write.model = filler(len))
 }
 
 /// `Items::record_decision` on `NO_ITEM` with one field set by `set`; every other field passes its cap.

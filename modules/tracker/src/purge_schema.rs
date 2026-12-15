@@ -4,9 +4,9 @@
 //! of that user left, so a user with more rows is finished by later fires. An item change bumps the
 //! item's `version` and writes a `purge` history row with a NULL actor that names the field
 //! cleared, never the id; `clear-item-deleted` and `clear-history-deleted` also set the column's
-//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's, decision's, commit's, document's or
-//! revision's column (and the mark) with no item version or history, picking rows by `ctid` since `tracker.commits` has no `id`:
-//! a NULL author, link creator, decision recorder, decider or pusher already reads as deleted. A row a
+//! `<col>_deleted` mark. `clear-row` and `clear-row-deleted` clear a comment's, link's, decision's, commit's, document's,
+//! revision's or status change's column (and the mark) with no item version or history, picking rows by `ctid` since `tracker.commits` has no `id`:
+//! a NULL author, link creator, decision recorder, decider, pusher or status changer already reads as deleted. A row a
 //! concurrent write moved between the pick and the update is left to a later fire.
 //! `release-claim` releases a claim held by or for the user whole (no `claimed_for_deleted` mark):
 //! it clears every claim column and reopens the item, its history row naming the state, the claim
@@ -49,7 +49,9 @@ LANGUAGE sql IMMUTABLE AS $$
            (23, 'documents', 'updated_by', 'clear-row'),
            (24, 'documents', 'on_behalf_of', 'clear-row-deleted'),
            (25, 'document_revisions', 'author', 'clear-row'),
-           (26, 'document_revisions', 'on_behalf_of', 'clear-row-deleted')
+           (26, 'document_revisions', 'on_behalf_of', 'clear-row-deleted'),
+           (27, 'document_status_changes', 'actor', 'clear-row'),
+           (28, 'document_status_changes', 'on_behalf_of', 'clear-row-deleted')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].

@@ -5,7 +5,7 @@ use crate::claim_schema::CLAIM_DDL;
 use crate::close_schema::CLOSE_DDL;
 use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
-use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL};
+use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL, DOCUMENT_STATUS_DDL};
 use crate::document_store::DOCUMENT_STORE_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
@@ -319,6 +319,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(SCHEMA_DDL)
         .sql(ITEM_DDL)
         .sql(DOCUMENT_DDL)
+        .sql(DOCUMENT_STATUS_DDL)
         .sql(LINK_DDL)
         .sql(DECISION_DDL)
         .sql(ITEM_WRITE_DDL)
@@ -397,6 +398,18 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.comments_on_behalf_of_idx",
             "CREATE INDEX comments_on_behalf_of_idx ON tracker.comments (on_behalf_of)",
+        )
+        .index(
+            "tracker.document_status_changes_document_idx",
+            "CREATE INDEX document_status_changes_document_idx ON tracker.document_status_changes (document_id, id)",
+        )
+        .index(
+            "tracker.document_status_changes_actor_idx",
+            "CREATE INDEX document_status_changes_actor_idx ON tracker.document_status_changes (actor)",
+        )
+        .index(
+            "tracker.document_status_changes_on_behalf_of_idx",
+            "CREATE INDEX document_status_changes_on_behalf_of_idx ON tracker.document_status_changes (on_behalf_of)",
         )
         .index(
             "tracker.decisions_item_idx",
