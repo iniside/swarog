@@ -1,6 +1,6 @@
 # Tracker F1.16: swarog in Lore
 
-Status: in progress
+Status: done
 
 ## Context
 
@@ -75,7 +75,7 @@ splitproof (decision F); the host deploy (done in F1.15).
   (research 2026-12-13).
 
 Approved by the owner 2026-12-15 ("ok zaczynaj, krok 4 poczekaj"): Steps 1-3 go ahead; Step 4 waits for the
-owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection only after it is answered.
+owner's go. Decision 4 is answered (plain Lore commits, owner 2026-12-15).
 
 ## Owner decisions needed
 
@@ -96,11 +96,11 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
    - Crash recovery: see Step 2 **Recovery**.
    - During the first copy the tracked `.claude/` hooks and settings and `AGENTS.md` take historical versions, so
      the copy runs from a plain terminal, not from a Claude session (review 2026-12-15).
-4. **New commits after the copy. DEFERRED by the owner 2026-12-15:** "zdecydujemy pozniej po kilku eksperymentach.
+4. **New commits after the copy. ANSWERED by the owner 2026-12-15: plain Lore commits, no git-commit trailer. Original deferral:** "zdecydujemy pozniej po kilku eksperymentach.
    najpierw sprobojemy manualnych comitow do lore. czyli bedziesz uzywac normalnie lore cli, zeby robic commity
-   bezposrednio." Interim rule = option (b), written to `.agents/shared/core-rules.md` **Lore copy of each commit**
+   bezposrednio." Rule = option (b) without the I2 trailer, written to `.agents/shared/core-rules.md` **Lore copy of each commit**
    (stage the commit's changed paths, `lore commit` with the I2 trailer, `lore push`); the choice between (a) and (b)
-   stays open. Original text: Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
+   is closed. Original text: Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
    Nowe commity do lore bedziesz robic sam" and "repo lore bedzie tutaj... Bedziemy commitowac do lore bezposrednio
    z tego katalogu". **The recommendation reverses that decision**, so it needs an explicit yes:
    - **(a) Recommended: the tool.** After each git commit on `master` the main session runs `lore-import --instance .`

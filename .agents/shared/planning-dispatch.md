@@ -49,7 +49,9 @@ The dispatch rules:
   a fresh `core-reviewer` subagent, never inline: the context that wrote the
   code cannot judge it. Dispatch it after every task commit, on that commit
   plus the cumulative diff from the task-start commit to `HEAD`; tests
-  written in the step are reviewed with it. Model ≥ the author's tier.
+  written in the step are reviewed with it. Model ≥ the author's tier. In the Lore flow
+  (`lore-merge-request` skill) the reviewer runs on the merge request before the merge, briefed by the main session
+  from the plan, not on a git commit.
 - Never resume a `core-reviewer` or `proof-auditor`, including round 2, a
   re-review after fix-up commits, and "just re-check this one finding".
 - No review: prose-only commits (`docs/`, `.agents/`, `.claude/agents/`,
@@ -64,7 +66,9 @@ The dispatch rules:
 - One review round per task (one plan step, or one off-plan request; fix-up
   commits do not restart the count). A second round only when the task
   touches `core/`, split/edge wiring, or a verify gate (verifyctl, archcheck,
-  conformance, splitproof, goldens); there is no third.
+  conformance, splitproof, goldens); there is no third. In the Lore flow there is one round, then a fresh reviewer
+  checks only its punch list at the new head; still red, or any structural finding, stops before the merge and goes
+  to the owner.
 - Every finding names its origin: `local` (this diff) or `structural` (wrong
   layer, flawed plan, half-ported subsystem, second source of truth). A
   structural finding gets no review-fix round and is never patched one by

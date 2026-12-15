@@ -99,7 +99,7 @@ link when linked); `tracker-items.html`, `tracker-items-anon.html`, `tracker-ite
 head and tabs, the tracker sub-head under it). (b) The mockup is the spec for Steps 3a-6. (c) Plain copies of the
 existing repo chrome; ugly is fine, the owner restyles. Republish the claude-artifacts copies of every changed mockup.
 
-### Step 2 (SWG-2): `tracker.create` takes an optional repository [lore-implementer, opus, medium]
+### Step 2 (SWG-2): `tracker.create` takes an optional repository [core-implementer, opus, medium]
 
 (a) `api/tracker/api/src/lib.rs` `create` gains `repository: &str` (empty = none; additive, generated requests are
 already `#[serde(default)]`, `core/opsapi/src/databind.rs:33-35`); `modules/tracker/src/service.rs`
@@ -119,7 +119,7 @@ an invalid repository is Invalid; a repository already linked is Conflict `REPOS
 that key; a retry after a failed grant completes with the repository. The contract golden gains one `rpc-arg` line,
 blessed in Step 8.
 
-### Step 3a (SWG-3): Portal: repository layout for tracker pages [lore-implementer, opus, medium]
+### Step 3a (SWG-3): Portal: repository layout for tracker pages [core-implementer, opus, medium]
 
 (a) `portal/src/browse_pages.rs`: `linked_project` returns the whole `Project`; a new `open_with_project` for the
 `/r/{id}` tracker routes runs the project read as required (errors pass on as tracker errors, NotFound when the
@@ -132,7 +132,7 @@ templates `{% extends layout %}` with `layout` set by the renderer. (b) Steps 3b
 yet; unit tests: `ProjectChrome` under both bases; a required project read turns a tracker 503 into the tracker
 error page, not 404.
 
-### Step 3b (SWG-4): Portal: Issues tab and the items list under the repository [lore-implementer, opus, medium]
+### Step 3b (SWG-4): Portal: Issues tab and the items list under the repository [core-implementer, opus, medium]
 
 (a) `browse_pages.rs:436-440` (`Opened::view` tab hrefs `/r/{id}/issues`, `/r/{id}/docs`), `repo.html:43-48` (`on`
 state), `tracker_items_pages.rs` (`render_items` takes the base and repository view; builders 366, 449, 673;
@@ -142,7 +142,7 @@ calls `open_with_project`, then `render_items(project.key, base, repo view)`. Te
 asserts the new tab hrefs; `/r/{id}/issues` lists items with links under `/r/{id}`; an anonymous visitor sees a public
 repository's public project; a repository without a project is 404; `/t/{key}` still renders with `/t/` links.
 
-### Step 4 (SWG-5): Portal: item detail, new item and item actions under the repository [lore-implementer, opus, medium]
+### Step 4 (SWG-5): Portal: item detail, new item and item actions under the repository [core-implementer, opus, medium]
 
 (a) `tracker_item_detail.rs` (`safe_item_href` at 88, routes 49-61), `tracker_item_mutations.rs` (redirects
 168-402), `tracker_item_view.rs:412` (doc link rows, decision 5), `tracker_items_pages.rs:571` (new-item candidate
@@ -152,14 +152,14 @@ links); routes `GET/POST /r/{id}/issues/new`, `GET /r/{id}/issues/{n}` and the s
 another project's item. Each POST redirects to the base the form came from. Tests: detail and a state change under
 `/r` redirect under `/r`; the same under `/t` stay under `/t`; a link to another project's item stays `/t/{other}`.
 
-### Step 5 (SWG-6): Portal: Docs under the repository [lore-implementer, opus, medium]
+### Step 5 (SWG-6): Portal: Docs under the repository [core-implementer, opus, medium]
 
 (a) `tracker_docs_pages.rs` (routes 47-53, redirect 510), `tracker_docs_view.rs:317` (`doc_href`; cross-project
 links per decision 5); routes `GET /r/{id}/docs`, `GET /r/{id}/docs/{slug}` and the decision POST under it, in the
 docs `public_routes`. (b) Needs 3a. (c) As 3b. Tests: list and detail under `/r`, decision redirect under `/r`, a
 `CORE-1` reference from an `ASH` doc stays `/t/CORE` (`tracker_docs_pages_tests.rs:342`).
 
-### Step 6 (SWG-7): Portal: tracker key in repository Settings and tracker settings under the repository [lore-implementer, opus, medium]
+### Step 6 (SWG-7): Portal: tracker key in repository Settings and tracker settings under the repository [core-implementer, opus, medium]
 
 (a) `portal/src/manage_pages.rs` (`/r/{id}/settings`, 360-428) and `templates/repo-settings.html` gain the
 "Issues & Docs" panel; `POST /r/{id}/settings/tracker/create` calls `tracker.create` with key, name = repository name,

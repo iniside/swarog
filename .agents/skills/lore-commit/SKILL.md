@@ -1,6 +1,6 @@
 ---
 name: lore-commit
-description: Commit a change to the swarog Lore repository with the lore CLI (stage exact paths, commit, push). Use right after every git commit on master in G:/Projects/swarog, after a Lore agent step's merge (to copy it into git), and whenever a Lore command in this folder fails or the user asks about Lore.
+description: Commit a change to the swarog Lore repository with the lore CLI (stage exact paths, commit, push). Use right after every git commit on master in G:/Projects/swarog, and whenever a Lore command in this folder fails or the user asks about Lore.
 ---
 
 # Lore Commit
@@ -31,15 +31,10 @@ Run in the repo root, one script, nothing else working in the folder:
 5. Check: `lore status` says "Local branch in sync with remote" and nothing
    staged.
 
-## After a Lore agent step (Lore first)
+## Implementer steps
 
-The `lore-implementer` merged its branch into Lore `main` (working copy left
-on `main`). The main session then:
-
-1. `lore status` shows `main`, in sync with remote, nothing staged.
-2. `git status` lists the step's files; git-commit exactly those paths with
-   the usual subject format, a `Task: SWG-<n>` line and the
-   `Co-Authored-By` trailer. No Lore commit follows: the change is in Lore.
+Not this skill: the implementer merges in Lore and makes the git copy itself
+(`lore-merge-request` skill).
 
 ## Failures
 

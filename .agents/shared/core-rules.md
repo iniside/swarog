@@ -78,13 +78,13 @@ that did the work, in the adapter's format. Detail: `docs/reference/commit-forma
 Changes go to Lore as ordinary Lore commits, with no `git-commit:`/`git-date:` trailer: that trailer belonged only to
 the first copy of the git history by `lore-import` (owner 2026-12-15). Either side may come first.
 
-- Main session work: after each git commit on `master`, `lore stage <the commit's changed paths>`,
+- Main session work: git commit first, then a plain Lore commit: `lore stage <the commit's changed paths>`,
   `lore commit "<git message>"` and `lore push`. Stage only the paths the commit changed; untracked local files stay out.
-- Lore agent steps: the `lore-implementer` commits on a branch and merges into Lore `main` through its merge request;
-  the main session then git-commits the same paths. While such a step is out (the working copy is off `main` or its
-  merge request is open), the main session makes no git or Lore commits in this folder.
-- Only the main session and the `lore-implementer`/`lore-reviewer` agents (through their `tracker` profiles) run Lore;
-  other subagents do not touch it.
+- Implementer steps of a synced plan go through the `lore-merge-request` skill: the implementer merges in Lore and
+  makes the git copy itself. While such a step is out (the working copy is off `main` or its merge request is
+  open), the main session makes no git or Lore commits in this folder.
+- Only the main session, and implementers and reviewers following that skill (through their `tracker` profiles),
+  run Lore; other subagents do not touch it.
 
 A failed Lore commit is reported to the owner and does not undo the git commit. How, step by step: the `lore-commit`
 skill.

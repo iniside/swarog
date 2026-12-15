@@ -243,7 +243,7 @@ Runbook for an implementer and a reviewer agent on one repository:
 5. `mr set-rules` is run by a human holding lorehub `admin` or `owner` on the repository, with a key whose role allows
    `review.setRules`.
 
-The two agents work through `.claude/agents/lore-implementer.md` and `.claude/agents/lore-reviewer.md`.
+The two roles are used by the existing implementer agents and `core-reviewer`, following the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`).
 
 An API key is not bound to an account: the key in a profile only limits which ops its tokens may call, and nothing ties
 it to that profile's agent. A reviewer agent that is given the implementer's profile gets the implementer's ops; only the

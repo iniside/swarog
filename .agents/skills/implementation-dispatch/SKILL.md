@@ -101,9 +101,11 @@ boundary; subagents do not auto-compact. Neither is held at 400k or more. Keep
 owner decisions in the plan or commits, not only in the conversation.
 For a synced plan the step heading carries its key (`### Step 3 (AB-12): ...`):
 the implementer claims it (`tracker claim AB-12`) and commits through
-`tracker lore -- commit` with `Task: AB-12`. Until F1.6 the swarog repo is git
-only, so the commit is made with git, the trailer is written by hand, and the
-step task is closed by hand (`tracker state`).
+`tracker lore -- commit` with `Task: AB-12`. A synced step on an implementer
+lane runs through the `lore-merge-request` skill (the brief names `SWG-<n>` and
+"Lore flow"). Steps of an approved plan run one after another without asking the
+owner; stop only for a decision, a structural finding, a red result the step
+cannot fix, or a hand-off.
 A hand-off states the outcome, verified anchors, what was and was not
 validated, open questions, and **Leftovers for owner**. A subagent's commit
 trailer names the executing model (adapter **Commit Trailers**): never pre-fill
