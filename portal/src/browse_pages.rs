@@ -491,10 +491,9 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
-        if let Some(project) = &self.project {
-            let encoded = crate::tracker_pages::encode_key(&project.key);
-            view.tracker_issues = Some(format!("/t/{encoded}"));
-            view.tracker_docs = Some(format!("/t/{encoded}/docs"));
+        if self.project.is_some() {
+            view.tracker_issues = Some(format!("{}/issues", view.href));
+            view.tracker_docs = Some(format!("{}/docs", view.href));
         }
         view.device = format!("{}/device", portal.config.issuer.as_str().trim_end_matches('/'));
         if !self.on_default() {

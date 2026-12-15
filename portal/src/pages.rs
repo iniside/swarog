@@ -273,9 +273,9 @@ pub(crate) struct RepoView {
     pub(crate) switch: Vec<BranchLink>,
     /// The number of the revision a Files tab page is pinned to (`?rev=`): the picker names it in place of the branch.
     pub(crate) revision: Option<u64>,
-    /// The linked tracker project's Items page (`/t/<key>`), when a readable project is linked.
+    /// The repository's Issues page (`/r/<id>/issues`), when a readable project is linked.
     pub(crate) tracker_issues: Option<String>,
-    /// The linked tracker project's Docs page (`/t/<key>/docs`), when a readable project is linked.
+    /// The repository's Docs page (`/r/<id>/docs`), when a readable project is linked.
     pub(crate) tracker_docs: Option<String>,
 }
 

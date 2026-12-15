@@ -1,4 +1,5 @@
-//! Project item list (`GET /t/{key}`, `GET /t/{key}/items`) and item creation (`GET`/`POST /t/{key}/items/new`).
+//! Project item list (`GET /t/{key}`, `GET /t/{key}/items`, `GET /r/{id}/issues`) and item creation
+//! (`GET`/`POST /t/{key}/items/new`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
+use crate::browse_pages::{failed, now_ms, open_with_project, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
@@ -21,7 +22,7 @@ use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
-use crate::pages::{ago, rfc3339_ms};
+use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
 use crate::tracker_pages::{banner_of, encode_key, project_not_found, state_tone, valid_project_key, ProjectChrome};
@@ -52,6 +53,7 @@ pub(crate) fn public_routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/t/{key}", get(project_items))
         .route("/t/{key}/items", get(items_page))
+        .route("/r/{id}/issues", get(repository_issues))
 }
 
 /// Signed-in tracker project-item routes, mounted behind `require_session`.
@@ -362,8 +364,8 @@ fn build_chips(
     ]
 }
 
-fn item_row(project_seg: &str, item: ItemSummary, area_names: &HashMap<String, String>, now: u64) -> ItemRow {
-    let href = format!("/t/{project_seg}/i/{}", encode_key(&item.key));
+fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<String, String>, now: u64) -> ItemRow {
+    let href = chrome.item_href(&item.key);
     let area = item
         .area
         .filter(|a| !a.is_empty())
@@ -398,7 +400,7 @@ async fn project_items(
     Path(key): Path<String>,
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
-    render_items(&portal, session.as_deref(), &key, false, params).await
+    render_items(&portal, session.as_deref(), &key, Under::Tracker { items_subpath: false }, params).await
 }
 
 async fn items_page(
@@ -407,14 +409,34 @@ async fn items_page(
     Path(key): Path<String>,
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
-    render_items(&portal, session.as_deref(), &key, true, params).await
+    render_items(&portal, session.as_deref(), &key, Under::Tracker { items_subpath: true }, params).await
+}
+
+async fn repository_issues(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
+    Path(id): Path<String>,
+    params: Result<Query<ItemsParams>, QueryRejection>,
+) -> Response {
+    let session = session.as_deref();
+    let (opened, project) = match open_with_project(&portal, session, &id).await {
+        Ok(found) => found,
+        Err(opening) => return opening.answer(&portal, session).await,
+    };
+    render_items(&portal, session, &project.key, Under::Repository(opened.view(&portal)), params).await
+}
+
+/// Where an items list is drawn: under `/t/{key}` (`items_subpath` for `/t/{key}/items`) or under its repository.
+enum Under {
+    Tracker { items_subpath: bool },
+    Repository(RepoView),
 }
 
 async fn render_items(
     portal: &Portal,
     session: Option<&Session>,
     key: &str,
-    items_subpath: bool,
+    under: Under,
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
     let ItemsParams { q, cursor, trail } = params.ok().map(|Query(p)| p).unwrap_or_default();
@@ -443,12 +465,17 @@ async fn render_items(
         Err(OpError::NotFound) => return project_not_found(portal, user),
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
-    let chrome = ProjectChrome::of(&project, user.is_some());
-    let project_seg = encode_key(&project.key);
-    let base_href = if items_subpath {
-        format!("/t/{project_seg}/items")
-    } else {
-        chrome.href.clone()
+    let (chrome, base_href) = match under {
+        Under::Tracker { items_subpath } => {
+            let chrome = ProjectChrome::of(&project, user.is_some());
+            let base_href = if items_subpath { format!("{}/items", chrome.base) } else { chrome.href.clone() };
+            (chrome, base_href)
+        }
+        Under::Repository(view) => {
+            let chrome = ProjectChrome::in_repository(&project, user.is_some(), view);
+            let base_href = chrome.href.clone();
+            (chrome, base_href)
+        }
     };
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     match listed {
@@ -459,7 +486,7 @@ async fn render_items(
             let rows = listed
                 .items
                 .into_iter()
-                .map(|item| item_row(&project_seg, item, &area_names, now))
+                .map(|item| item_row(&chrome, item, &area_names, now))
                 .collect();
             let model = ItemsPage {
                 title: format!("{} items", chrome.key),

@@ -10,7 +10,7 @@
     .tbl-toolbar .menu-item { text-decoration: none; }
   </style>
 {% endblock %}
-{% block crumb_tail %}{% block project_crumb %}<span class="cur">Items</span>{% endblock %}{% endblock %}
+{% block crumb_tail %}{% block project_crumb %}<span class="cur">{{ project.crumb }}</span>{% endblock %}{% endblock %}
 {% block body %}
       <div class="page-head">
         <div class="grow">

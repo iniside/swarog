@@ -1,5 +1,5 @@
 //! End-to-end tests for `/t/{key}`, `/t/{key}/items`, `/t/{key}/items/new`,
-//! and the repository Issues/Docs tabs on `/r/{id}`.
+//! the repository Issues/Docs tabs on `/r/{id}` and `/r/{id}/issues`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -192,6 +192,7 @@ async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
     assert!(!anon_page.contains(&escaped(&format!("/r/{REPO_ID}"))), "publicProject hides repo link: {anon_page}");
     assert!(anon_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/docs"))), "{anon_page}");
     assert!(anon_page.contains(&format!(r#"<a class="key" href="{}">ASH-52</a>"#, escaped("/t/ASH/i/ASH-52"))), "{anon_page}");
+    assert!(anon_page.contains(r#"<span class="cur">Items</span>"#), "{anon_page}");
     assert!(anon_page.contains("<td>Lighting</td>"), "area UUID must resolve to Lighting: {anon_page}");
     for chip in ["state", "type", "priority", "flag", "area", "owner", "claimed_for"] {
         assert!(anon_page.contains(&format!(">{chip}</button>")), "missing {chip} chip: {anon_page}");
@@ -409,8 +410,10 @@ async fn repository_page_shows_issues_and_docs_tabs_when_linked_and_degrades_on_
         state.tracker.projects[0]["repository"] = json!(REPO_ID);
     }
     let linked_signed = body(f.get(&repo_url).await).await;
-    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{}">Issues</a>"#, escaped("/t/ASH"))), "{linked_signed}");
-    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{}">Docs</a>"#, escaped("/t/ASH/docs"))), "{linked_signed}");
+    let issues = escaped(&format!("{repo_url}/issues"));
+    let docs = escaped(&format!("{repo_url}/docs"));
+    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{issues}">Issues</a>"#)), "{linked_signed}");
+    assert!(linked_signed.contains(&format!(r#"<a class="tab" href="{docs}">Docs</a>"#)), "{linked_signed}");
 
     let linked_anon_private = body(f.get_anon(&repo_url).await).await;
     assert!(!linked_anon_private.contains(">Issues</a>") && !linked_anon_private.contains(">Docs</a>"), "{linked_anon_private}");
@@ -422,8 +425,8 @@ async fn repository_page_shows_issues_and_docs_tabs_when_linked_and_degrades_on_
         state.tracker.projects[0]["public"] = json!(true);
     }
     let linked_anon_public = body(f.get_anon(&repo_url).await).await;
-    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{}">Issues</a>"#, escaped("/t/ASH"))), "{linked_anon_public}");
-    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{}">Docs</a>"#, escaped("/t/ASH/docs"))), "{linked_anon_public}");
+    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{issues}">Issues</a>"#)), "{linked_anon_public}");
+    assert!(linked_anon_public.contains(&format!(r#"<a class="tab" href="{docs}">Docs</a>"#)), "{linked_anon_public}");
     assert!(
         f.tracker_calls()
             .iter()
@@ -496,4 +499,56 @@ async fn repository_tracker_open_requires_the_project_and_answers_tracker_errors
     };
     assert!(matches!(missing, TrackerOpening::Repository(_)));
     assert_eq!(missing.answer(&f.portal, session).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn repository_issues_lists_the_projects_items_under_the_repository() {
+    let f = fixture(true, true).await;
+    let repo_url = format!("/r/{REPO_ID}");
+    let issues_url = format!("{repo_url}/issues");
+
+    let unlinked = f.get(&issues_url).await;
+    assert_eq!(unlinked.status(), StatusCode::NOT_FOUND);
+    assert!(body(unlinked).await.contains("This project does not exist, or you may not read it."));
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Night fog pops at the ridge", "bug", "open");
+    }
+    let signed = f.get(&issues_url).await;
+    assert_eq!(signed.status(), StatusCode::OK);
+    let signed = body(signed).await;
+    let issues = escaped(&issues_url);
+    assert!(signed.contains(&format!(r#"<a class="tab on" href="{issues}">Issues</a>"#)), "{signed}");
+    assert!(signed.contains(&format!(r#"<a class="tab" href="{}">Docs</a>"#, escaped(&format!("{repo_url}/docs")))), "{signed}");
+    assert!(signed.contains(r#"<span class="cur">Issues</span>"#), "{signed}");
+    assert!(signed.contains("ashfall-game") && signed.contains("Ashfall"), "{signed}");
+    assert!(signed.contains(&format!(r#"<a class="key" href="{}">ASH-1</a>"#, escaped(&format!("{issues_url}/1")))), "{signed}");
+    assert!(signed.contains(&format!(r#"action="{issues}""#)), "{signed}");
+    assert!(signed.contains(&escaped(&format!("{issues_url}/new"))), "{signed}");
+    assert!(signed.contains(&escaped(&format!("{repo_url}/settings/tracker"))), "{signed}");
+    assert!(!signed.contains(&escaped("/t/ASH")), "no /t links under the repository: {signed}");
+
+    let anon = f.get_anon(&issues_url).await;
+    assert_eq!(anon.status(), StatusCode::OK);
+    let anon = body(anon).await;
+    assert!(anon.contains("You are not signed in"), "{anon}");
+    assert!(anon.contains(&format!(r#"<a class="key" href="{}">ASH-1</a>"#, escaped(&format!("{issues_url}/1")))), "{anon}");
+    assert!(!anon.contains(&escaped(&format!("{issues_url}/new"))), "anonymous hides New item: {anon}");
+
+    let filtered = body(f.get_anon(&format!("{issues_url}?q={}", encoded("state:done"))).await).await;
+    assert!(filtered.contains(&format!(r#"href="{issues}" aria-label="Clear state filter""#)), "{filtered}");
+    assert!(!filtered.contains("ASH-1</a>"), "{filtered}");
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.projects[0]["public"] = json!(false);
+    }
+    assert_eq!(f.get_anon(&issues_url).await.status(), StatusCode::NOT_FOUND);
+
+    let tracker_page = body(f.get("/t/ASH").await).await;
+    assert!(tracker_page.contains(&format!(r#"<a class="key" href="{}">ASH-1</a>"#, escaped("/t/ASH/i/ASH-1"))), "{tracker_page}");
+    assert!(tracker_page.contains(r#"<span class="cur">Items</span>"#), "{tracker_page}");
 }

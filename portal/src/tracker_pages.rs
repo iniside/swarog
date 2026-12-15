@@ -172,6 +172,8 @@ pub(crate) struct ProjectChrome {
     pub(crate) docs_href: String,
     pub(crate) new_item_href: String,
     pub(crate) settings_href: String,
+    /// The breadcrumb naming the item list: `Items` under `/t/{key}`, `Issues` under the repository.
+    pub(crate) crumb: &'static str,
     pub(crate) repo_href: Option<String>,
     /// The template the tracker page extends: `tracker-project.html`, or `repo-tracker.html` under the repository.
     pub(crate) layout: &'static str,
@@ -184,14 +186,27 @@ impl ProjectChrome {
     pub(crate) fn of(project: &Project, signed_in: bool) -> Self {
         let base = format!("/t/{}", encode_key(&project.key));
         let links = [base.clone(), format!("{base}/docs"), format!("{base}/items/new"), format!("{base}/settings")];
-        Self::at(project, signed_in, base, links, "tracker-project.html", None)
+        Self::at(project, signed_in, base, links, "Items", "tracker-project.html", None)
     }
 
     /// The chrome of the project's pages under its repository `repo` (`/r/{id}`).
     pub(crate) fn in_repository(project: &Project, signed_in: bool, repo: RepoView) -> Self {
         let base = repo.href.clone();
         let links = [format!("{base}/issues"), format!("{base}/docs"), format!("{base}/issues/new"), format!("{base}/settings/tracker")];
-        Self::at(project, signed_in, base, links, "repo-tracker.html", Some(repo))
+        Self::at(project, signed_in, base, links, "Issues", "repo-tracker.html", Some(repo))
+    }
+
+    /// The link to item `item_key`: `{base}/issues/{n}` for the project's own item under its repository, else the
+    /// item under `/t/{key}`.
+    pub(crate) fn item_href(&self, item_key: &str) -> String {
+        let number = item_key
+            .strip_prefix(self.key.as_str())
+            .and_then(|rest| rest.strip_prefix('-'))
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        match number {
+            Some(n) if self.repo.is_some() => format!("{}/issues/{n}", self.base),
+            _ => format!("/t/{}/i/{}", encode_key(&self.key), encode_key(item_key)),
+        }
     }
 
     fn at(
@@ -199,6 +214,7 @@ impl ProjectChrome {
         signed_in: bool,
         base: String,
         [href, docs_href, new_item_href, settings_href]: [String; 4],
+        crumb: &'static str,
         layout: &'static str,
         repo: Option<RepoView>,
     ) -> Self {
@@ -230,6 +246,7 @@ impl ProjectChrome {
             docs_href,
             new_item_href,
             settings_href,
+            crumb,
             repo_href,
             layout,
             repo,

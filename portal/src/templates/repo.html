@@ -39,13 +39,13 @@
         <a class="tab{% if tab is defined and tab == "history" %} on{% endif %}" href="{{ repo.href }}/history{{ repo.branch_on }}">History</a>
         <a class="tab{% if tab is defined and tab == "branches" %} on{% endif %}" href="{{ repo.href }}/branches">Branches <span class="count">{{ repo.branches }}</span></a>
         <a class="tab{% if tab is defined and tab == "merge-requests" %} on{% endif %}" href="{{ repo.href }}/merge-requests">Merge requests{% if repo.merge_requests is not none %} <span class="count">{{ repo.merge_requests }}</span>{% endif %}</a>
-        <a class="tab{% if tab is defined and tab == "locks" %} on{% endif %}" href="{{ repo.href }}/locks">Locks{% if repo.locks is not none %} <span class="count">{{ repo.locks }}</span>{% endif %}</a>
         {%- if repo.tracker_issues %}
-        <a class="tab" href="{{ repo.tracker_issues }}">Issues</a>
+        <a class="tab{% if tab is defined and tab == "items" %} on{% endif %}" href="{{ repo.tracker_issues }}">Issues</a>
         {%- endif %}
         {%- if repo.tracker_docs %}
-        <a class="tab" href="{{ repo.tracker_docs }}">Docs</a>
+        <a class="tab{% if tab is defined and tab == "docs" %} on{% endif %}" href="{{ repo.tracker_docs }}">Docs</a>
         {%- endif %}
+        <a class="tab{% if tab is defined and tab == "locks" %} on{% endif %}" href="{{ repo.href }}/locks">Locks{% if repo.locks is not none %} <span class="count">{{ repo.locks }}</span>{% endif %}</a>
         {%- if repo.settings %}
         <a class="tab{% if tab is defined and tab == "settings" %} on{% endif %}" href="{{ repo.href }}/settings">Settings</a>
         {%- endif %}

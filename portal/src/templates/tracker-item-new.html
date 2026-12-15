@@ -1,5 +1,5 @@
 {% extends project.layout %}
-{% block project_crumb %}<a href="{{ project.href }}">Items</a><span class="sep">/</span><span class="cur">New item</span>{% endblock %}
+{% block project_crumb %}<a href="{{ project.href }}">{{ project.crumb }}</a><span class="sep">/</span><span class="cur">New item</span>{% endblock %}
 {% block project_body %}
       {%- if banner %}
       <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
