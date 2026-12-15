@@ -16,7 +16,7 @@ use crate::items::{CreateItem, AGENT_FOR_OWNER};
 use crate::purge::sweep_tx;
 use crate::query::encode_cursor;
 use crate::service::MALFORMED_CURSOR;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, AGENT2, ALICE, BOB, CAROL};
 
 fn items(f: &Fixture) -> &dyn Items {
     &f.projects
@@ -837,6 +837,64 @@ async fn an_agent_claims_for_its_owner_only() {
     // A human caller is unchanged.
     assert_eq!(claim(&f, BOB, &three.key, "Alice#0001").await.unwrap().item.claimed_for, "Alice#0001");
     assert_eq!(claim(&f, BOB, &four.key, "").await.unwrap().item.claimed_for, "");
+}
+
+/// An agent's claim names it delegate; a person's claim, one for another member too, leaves delegate
+/// as it is; a later agent's claim replaces it; delegate survives `done`.
+#[tokio::test]
+async fn an_agents_claim_names_it_delegate() {
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
+    for agent in [AGENT, AGENT2] {
+        f.authz.grants(agent, &swg, CONTRIBUTOR_ROLE);
+        f.agents.owns(BOB, agent);
+    }
+    // The delegate is neither the claimant nor the claimed_for user, so a claim that set it would show.
+    let it = item(&f, &swg, "delegated", |new| new.delegate = "Carol#0003".into()).await;
+
+    let by_person = claim(&f, BOB, &it.key, "Alice#0001").await.unwrap().item;
+    assert_eq!((by_person.claimed_by.as_str(), by_person.claimed_for.as_str()), ("Bob#0002", "Alice#0001"));
+    assert_eq!(by_person.delegate, "Carol#0003");
+    lapse(&pool, &it).await;
+    assert_eq!(claim(&f, AGENT, &it.key, "").await.unwrap().item.delegate, "Agent#0004");
+    lapse(&pool, &it).await;
+    assert_eq!(claim(&f, BOB, &it.key, "").await.unwrap().item.delegate, "Agent#0004");
+    lapse(&pool, &it).await;
+    let held = claim(&f, AGENT2, &it.key, "").await.unwrap();
+    assert_eq!(held.item.delegate, "Agent#0005");
+
+    let none = String::new;
+    items(&f)
+        .set_state(who(ALICE), it.key.clone(), held.item.version, STATE_DONE.into(), none(), none(), none(), none(), none(), none())
+        .await
+        .unwrap();
+    let done = items(&f).get_item(who(ALICE), it.key.clone()).await.unwrap().item;
+    assert_eq!((done.state.as_str(), done.claimed_by.as_str(), done.delegate.as_str()), (STATE_DONE, "", "Agent#0005"));
+}
+
+/// An agent's claim while the agent lookup is down is Unavailable and writes nothing: it is never
+/// read as a person's claim, which would leave delegate unset.
+#[tokio::test]
+async fn an_agents_claim_with_the_agent_lookup_down_is_unavailable_and_writes_nothing() {
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = project(&f, "SWG").await;
+    f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
+    f.agents.owns(BOB, AGENT);
+    let it = item(&f, &swg, "lookup down", |_| {}).await;
+    let rows = history_rows(&pool, &it).await;
+
+    f.agents.go_down();
+    assert_refused(claim(&f, AGENT, &it.key, "").await, Status::Unavailable, crate::items::AGENTS_UNAVAILABLE);
+    assert_eq!(token_of(&pool, &it).await, None);
+    assert_eq!(history_rows(&pool, &it).await, rows);
+    let (state, delegate): (String, Option<String>) =
+        sqlx::query_as("SELECT state, delegate::text FROM tracker.items WHERE id = $1::uuid")
+            .bind(&it.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((state.as_str(), delegate), (STATE_OPEN, None));
 }
 
 /// The actor and `on_behalf_of` of the item's `unclaim` history rows.

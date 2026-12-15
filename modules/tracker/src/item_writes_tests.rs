@@ -12,7 +12,7 @@ use crate::item_writes::{
 };
 use crate::items::{AGENT_FOR_OWNER, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::service::USER_PURGED;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, AGENT2, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -482,6 +482,30 @@ async fn flags_are_a_set_stored_sorted() {
         assert_refused(set_fields(&f, BOB, write).await, Status::Invalid, NOTHING_TO_CHANGE);
     }
     assert_eq!(get(&f, &item.key).await, item);
+}
+
+/// A delegate may be an agent whose parent holds a role on the project (an agent's claim names it, and
+/// the portal's edit form sends it back), with no role of its own; an agent whose parent holds none is
+/// refused, in create and in set-fields.
+#[tokio::test]
+async fn an_agent_delegate_needs_a_parent_on_the_project() {
+    let f = fixture().await;
+    let swg = project(&f).await;
+    f.agents.owns(BOB, AGENT);
+    f.agents.owns("00000000-0000-4000-8000-00000000000f", AGENT2);
+    let no_role = "delegate: holds no role on the project";
+
+    let mut new = new_item(&swg, "agent delegate");
+    new.delegate = "Agent#0004".into();
+    let item = f.create_item(BOB, new).await.unwrap();
+    assert_eq!(item.delegate, "Agent#0004");
+    let item = set_fields(&f, BOB, SetFields { title: "kept".into(), delegate: "Agent#0004".into(), ..fields(&item) }).await.unwrap();
+    assert_eq!((item.title.as_str(), item.delegate.as_str()), ("kept", "Agent#0004"));
+
+    let mut new = new_item(&swg, "stray agent delegate");
+    new.delegate = "Agent#0005".into();
+    assert_refused(f.create_item(BOB, new).await, Status::Invalid, no_role);
+    assert_refused(set_fields(&f, BOB, SetFields { delegate: "Agent#0005".into(), ..fields(&item) }).await, Status::Invalid, no_role);
 }
 
 /// An agent's field and state writes are on behalf of its owner: none named is the owner, the owner

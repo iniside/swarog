@@ -81,7 +81,11 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let claimed_for = self.effective_member("claimed_for", &project.id, &caller, claimed_for).await?;
+        // An agent's claim names it delegate: decided by the caller's parent, never by claimed_for,
+        // which a person may set to another member.
+        let parent = self.parent_of(&caller).await?;
+        let agent = parent.is_some();
+        let claimed_for = self.member_for("claimed_for", &project.id, parent, claimed_for).await?;
         let mut ids: Vec<String> = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of]
             .into_iter()
             .flatten()
@@ -96,7 +100,7 @@ impl Projects {
         }
         let claimed_for = id_of(&claimed_for);
         let target = Target { item: &item.id, key: &item.key, project: &project.id };
-        let (written, token) = claim_store::claim(&self.pipe, &target, &caller.id, &claimed_for, &model, ttl_secs)
+        let (written, token) = claim_store::claim(&self.pipe, &target, &caller.id, &claimed_for, agent, &model, ttl_secs)
             .await
             .map_err(internal)?;
         let row = landed(written, &caller, &[("claimed_for", &*claimed_for)])?;

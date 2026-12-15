@@ -202,8 +202,8 @@ pub const SOURCE_SYNC: &str = "sync";
 /// directory is unreachable; the `public_*` reads need no identity and never ask authz, only the
 /// directory. An empty argument is one not given. A write names the user it acts for
 /// in `on_behalf_of` and the model in `model` (at most [`MAX_MODEL_BYTES`]); every user it names
-/// by handle must hold a role on the project, and a handle no user has, or a user who does not or
-/// is deleted, is Invalid. A deleted caller is Forbidden once the write passes its other checks
+/// by handle must hold a role on the project (an agent named as `delegate` counts its parent's
+/// role instead), and a handle no user has, or a user who does not or is deleted, is Invalid. A deleted caller is Forbidden once the write passes its other checks
 /// and reaches the store.
 #[rpc(prefix = "tracker")]
 #[async_trait]
@@ -533,7 +533,9 @@ pub trait Items: Send + Sync {
     /// Takes a lease on the item `key` for `ttl_secs` (0 for [`DEFAULT_CLAIM_TTL_SECS`], else
     /// [`MIN_CLAIM_TTL_SECS`] to [`MAX_CLAIM_TTL_SECS`]), moving it to [`STATE_IN_PROGRESS`] and
     /// bumping its version with one history entry; the caller holds it, for the `claimed_for` user
-    /// when named (a handle, checked as an `on_behalf_of` is), and names its `model`. Access is as at
+    /// when named (a handle, checked as an `on_behalf_of` is), and names its `model`. An agent's claim
+    /// (a caller with a parent) also sets the item's `delegate` to the agent in the same write,
+    /// replacing any delegate; a person's claim leaves `delegate` as it is. Access is as at
     /// [`Self::set_fields`]. An item in another state than [`STATE_OPEN`] or [`STATE_IN_PROGRESS`] is
     /// Invalid; one with an unlapsed lease is Conflict, so of two claims one wins. A claim over a
     /// lapsed lease takes it over with a new token.

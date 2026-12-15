@@ -7,8 +7,11 @@
 //! detail, the token for a claim, and the item as `tracker.item_columns` reads it after the change.
 
 pub(crate) const CLAIM_DDL: &str = r#"
+-- p_agent: the actor is an agent (the caller has a parent), which the claim names the item's delegate
+-- in the same write; a person's claim leaves delegate as it is.
+DROP FUNCTION IF EXISTS tracker.claim_item(uuid, uuid, uuid, uuid, text, bigint);
 CREATE OR REPLACE FUNCTION tracker.claim_item(
-    p_item uuid, p_project uuid, p_actor uuid, p_claimed_for uuid, p_model text, p_ttl_secs bigint)
+    p_item uuid, p_project uuid, p_actor uuid, p_claimed_for uuid, p_model text, p_ttl_secs bigint, p_agent boolean)
 RETURNS TABLE(out_status text, out_detail text, out_token text, out_id text, out_title text, out_body text, out_type text,
               out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
               out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
@@ -41,7 +44,11 @@ BEGIN
     v_new.claim_model := p_model;
     v_new.claim_token := gen_random_uuid();
     v_new.claim_expires_at := now() + make_interval(secs => p_ttl_secs);
-    UPDATE tracker.items SET state = v_new.state, claimed_by = v_new.claimed_by, claimed_for = v_new.claimed_for,
+    IF p_agent THEN
+        v_new.delegate := p_actor;
+    END IF;
+    UPDATE tracker.items SET state = v_new.state, delegate = v_new.delegate, claimed_by = v_new.claimed_by,
+        claimed_for = v_new.claimed_for,
         claim_model = v_new.claim_model, claim_token = v_new.claim_token, claim_expires_at = v_new.claim_expires_at,
         version = version + 1, updated_at = now()
     WHERE id = p_item RETURNING version, updated_at INTO v_new.version, v_at;

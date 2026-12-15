@@ -16,16 +16,17 @@ pub(crate) struct Target<'a> {
 }
 
 /// Claims the item for `actor` in `tracker.claim_item`'s one transaction; an empty `claimed_for` is
-/// none. A landed claim answers its token.
+/// none, and an `agent` actor becomes the item's delegate. A landed claim answers its token.
 pub(crate) async fn claim(
     pipe: &Pipe,
     target: &Target<'_>,
     actor: &str,
     claimed_for: &str,
+    agent: bool,
     model: &str,
     ttl_secs: i64,
 ) -> Result<(Written, String), Error> {
-    let sql = "SELECT * FROM tracker.claim_item($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5, $6)";
+    let sql = "SELECT * FROM tracker.claim_item($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5, $6, $7)";
     let row = pipe
         .query_one(
             sql,
@@ -36,6 +37,7 @@ pub(crate) async fn claim(
                 (&claimed_for, Type::TEXT),
                 (&model, Type::TEXT),
                 (&ttl_secs, Type::INT8),
+                (&agent, Type::BOOL),
             ],
         )
         .await?;

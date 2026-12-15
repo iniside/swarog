@@ -26,6 +26,8 @@ pub(crate) const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 pub(crate) const CAROL: &str = "00000000-0000-4000-8000-00000000000c";
 /// A user with a handle who is nobody's agent until a test calls [`FakeAgents::owns`].
 pub(crate) const AGENT: &str = "00000000-0000-4000-8000-00000000000d";
+/// A second user with a handle who is nobody's agent until a test calls [`FakeAgents::owns`].
+pub(crate) const AGENT2: &str = "00000000-0000-4000-8000-00000000ad02";
 pub(crate) const PROJECT_ACTIONS: [&str; 4] = ["read", "write", "decide", "admin"];
 
 /// Global actions and per-project roles by user id, and the kind's roles; `lore_global` and
@@ -384,7 +386,7 @@ pub(crate) struct Fixture {
 }
 
 /// An empty `tracker.links`, `tracker.items` (and so comments) and `tracker.projects`, held for the test against the schema tests' drops. `ALICE` holds
-/// the global create-project; ALICE, BOB and CAROL have handles.
+/// the global create-project; ALICE, BOB, CAROL, AGENT and AGENT2 have handles.
 pub(crate) async fn fixture() -> Fixture {
     let lock = DB_LOCK.lock().await;
     assert!(!testdb::skip_allowed(), "tracker tests require strict testdb");
@@ -398,7 +400,7 @@ pub(crate) async fn fixture() -> Fixture {
     let authz = Arc::new(FakeAuthz::default());
     authz.holds_globally(ALICE, &[CREATE_PROJECT]);
     let users = Arc::new(FakeDirectory::default());
-    for (id, handle) in [(ALICE, "Alice#0001"), (BOB, "Bob#0002"), (CAROL, "Carol#0003"), (AGENT, "Agent#0004")] {
+    for (id, handle) in [(ALICE, "Alice#0001"), (BOB, "Bob#0002"), (CAROL, "Carol#0003"), (AGENT, "Agent#0004"), (AGENT2, "Agent#0005")] {
         users.knows(id, handle);
     }
     let agents = Arc::new(FakeAgents::default());

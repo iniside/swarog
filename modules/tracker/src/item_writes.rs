@@ -159,7 +159,7 @@ impl Projects {
         }
         let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
         let owner = self.named_member("owner", &project.id, write.owner).await?;
-        let delegate = self.named_member("delegate", &project.id, write.delegate).await?;
+        let delegate = self.delegate_member(&project.id, write.delegate).await?;
         let mentions = match write.body.is_empty() {
             true => Mentions::default(),
             false => self.mentions(&caller, &held, &project.id, &write.body, MAX_MENTIONS).await?,

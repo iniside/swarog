@@ -201,13 +201,35 @@ impl Projects {
         let Some(found) = self.users.find_by_handle(handle).await? else {
             return Err(Error::invalid(format!("{field}: no user has the handle")));
         };
+        self.check_project_role(field, project, &found.user_id).await?;
+        Ok(Some(Named { id: found.user_id, handle: found.handle }))
+    }
+
+    /// The `delegate` a create or set-fields names: [`Self::named_member`], except that an agent is
+    /// accepted when its parent holds a role on `project` (an agent's claim names it delegate, and
+    /// the portal's edit form sends the stored delegate back). A failed agent lookup is Unavailable.
+    pub(crate) async fn delegate_member(&self, project: &str, handle: String) -> Result<Option<Named>, Error> {
+        if handle.is_empty() {
+            return Ok(None);
+        }
+        let Some(found) = self.users.find_by_handle(handle).await? else {
+            return Err(Error::invalid("delegate: no user has the handle"));
+        };
         let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
+        let member = self.parent_of(&principal).await?.unwrap_or_else(|| found.user_id.clone());
+        self.check_project_role("delegate", project, &member).await?;
+        Ok(Some(Named { id: found.user_id, handle: found.handle }))
+    }
+
+    /// Invalid unless `user` holds a role on `project`.
+    async fn check_project_role(&self, field: &str, project: &str, user: &str) -> Result<(), Error> {
+        let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
         let held = self.query.actions(principal, AUTHZ_KIND.into(), Some(project.to_string())).await.map_err(authz)?;
         // A global role on the kind is no role on the project.
         if !held.resource.iter().any(|action| is_project_action(action)) {
             return Err(Error::invalid(format!("{field}: holds no role on the project")));
         }
-        Ok(Some(Named { id: found.user_id, handle: found.handle }))
+        Ok(())
     }
 
     /// The id of an agent caller's parent; `None` for a human caller. A failed lookup is Unavailable.
@@ -231,7 +253,19 @@ impl Projects {
         caller: &Principal,
         handle: String,
     ) -> Result<Option<Named>, Error> {
-        let Some(parent) = self.parent_of(caller).await? else {
+        let parent = self.parent_of(caller).await?;
+        self.member_for(field, project, parent, handle).await
+    }
+
+    /// [`Self::effective_member`] with the caller's parent already looked up (`None`: a human caller).
+    pub(crate) async fn member_for(
+        &self,
+        field: &str,
+        project: &str,
+        parent: Option<String>,
+        handle: String,
+    ) -> Result<Option<Named>, Error> {
+        let Some(parent) = parent else {
             return self.named_member(field, project, handle).await;
         };
         let for_owner = || Error::invalid(format!("{field}: {AGENT_FOR_OWNER}"));
@@ -256,7 +290,7 @@ impl Projects {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
         let on_behalf_of = self.effective_member("on_behalf_of", &row.id, &caller, new.on_behalf_of).await?;
-        let delegate = self.named_member("delegate", &row.id, new.delegate).await?;
+        let delegate = self.delegate_member(&row.id, new.delegate).await?;
         let owner = match self.named_member("owner", &row.id, new.owner).await? {
             Some(owner) => Some(owner),
             None => on_behalf_of.clone(),
