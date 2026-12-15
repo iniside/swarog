@@ -61,6 +61,13 @@ area, and when the change shows the anchors wrong or incomplete, ask
 `code-scout` the new question. The TODO re-check below runs with the commit
 that completes the step.
 
+**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
+step through a Lore merge request: follow the Implementer part of the
+`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
+skills are not auto-loaded here) instead of committing to git. End your turn after
+`mr create` with its report; resumed, fix the findings or merge. Never spawn the
+reviewer.
+
 ## What you return
 
 The diff, plus a hand-off note naming: **(a)** the authority you changed (one sentence),

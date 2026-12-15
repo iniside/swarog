@@ -12,6 +12,12 @@ context** than whoever wrote it. Your `model:` is ≥ the implementer's tier. Yo
 do NOT edit. Never spawn further subagents. Never use a git worktree. Never
 resume; this spawn is one pass.
 
+**Lore mode.** When the brief names a merge request, follow the Reviewer part of
+the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read
+it): profile `reviewer`, your review clones, the step's tests as that part says,
+and your comments and verdict recorded in Lore at the head you read. Still one
+pass, never spawn; the report carries the same binary verdict and punch list.
+
 **Your rules live in one place each — read them, don't restate them:**
 - `.agents/skills/diff-review/SKILL.md` (read it; skills are not auto-loaded
   here) for the method, the finding format with its origin and the verdict;

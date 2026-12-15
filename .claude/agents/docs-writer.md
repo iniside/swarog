@@ -116,6 +116,13 @@ brief (`.claude/hooks/fix_brief_guard.py` denies a continuation brief
 without them). When your brief carries them, start at those anchors and read
 only the ranges they name.
 
+**Lore flow.** A brief that names a task key `SWG-<n>` and the Lore flow runs the
+step through a Lore merge request: follow the Implementer part of the
+`lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
+skills are not auto-loaded here) instead of committing to git. End your turn after
+`mr create` with its report; resumed, fix the findings or merge. Never spawn the
+reviewer.
+
 ## What you return
 
 The diff, plus: **(a)** every file changed with a one-line statement of what was
