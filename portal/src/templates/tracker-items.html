@@ -41,13 +41,13 @@
               <tr>
                 <td><a class="key" href="{{ row.href }}">{{ row.key }}</a></td>
                 <td class="wrap">{{ row.title }}</td>
-                <td>{{ row.item_type or "—" }}</td>
-                <td>{{ row.priority or "—" }}</td>
+                <td>{% if row.item_type %}{{ row.item_type }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                <td>{% if row.priority %}{{ row.priority }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td>{% for flag in row.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>
-                <td>{{ row.area or "—" }}</td>
+                <td>{% if row.area %}{{ row.area }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td><span class="badge {{ row.state_tone }}">{{ row.state }}</span></td>
-                <td class="mono">{{ row.owner or "—" }}</td>
-                <td class="mono">{{ row.delegate or "—" }}</td>
+                <td class="mono">{% if row.owner %}{{ row.owner }}{% else %}<span class="dim">—</span>{% endif %}</td>
+                <td class="mono">{% if row.delegate %}{{ row.delegate }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td class="dim small">{{ row.updated or "—" }}</td>
               </tr>
               {%- endfor %}

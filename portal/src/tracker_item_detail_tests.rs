@@ -231,6 +231,29 @@ async fn signed_in_and_anonymous_item_detail_with_404_parity_and_markdown() {
 }
 
 #[tokio::test]
+async fn empty_priority_area_owner_and_delegate_render_the_dimmed_dash() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Bare item", "task", "open");
+        let item = &mut state.tracker.items[0];
+        item["priority"] = json!("");
+        item["area"] = json!("");
+        item["owner"] = json!("");
+        item["claimed_for"] = json!("");
+        item["claimed_by"] = json!("");
+    }
+    let page = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
+    for label in ["Priority", "Area", "Owner", "Delegate"] {
+        let row = format!(r#"class="dim">{label}</th><td><span class="dim">—</span></td>"#);
+        assert!(page.contains(&row), "{label} must be a dimmed dash: {page}");
+    }
+    assert!(!page.contains("<td>—</td>"), "{page}");
+}
+
+#[tokio::test]
 async fn history_provenance_deleted_user_operator_system_and_empty_changes() {
     let f = fixture(false).await;
     {

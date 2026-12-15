@@ -175,6 +175,11 @@ async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
             stored["priority"] = json!(if i == total - 1 { "p1" } else { "p2" });
             stored["flags"] = json!(if i == total - 1 { vec!["regression"] } else { vec![] });
             stored["area"] = json!(area_id);
+            if i == total - 2 {
+                stored["priority"] = json!("");
+                stored["area"] = json!("");
+                stored["owner"] = json!("");
+            }
             stored["claimed_for"] = json!(if i == total - 1 { HANDLE } else { "" });
         }
         area_id
@@ -194,6 +199,18 @@ async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
     assert!(anon_page.contains(&format!(r#"<a class="key" href="{}">ASH-52</a>"#, escaped("/t/ASH/i/ASH-52"))), "{anon_page}");
     assert!(anon_page.contains(r#"<span class="cur">Items</span>"#), "{anon_page}");
     assert!(anon_page.contains("<td>Lighting</td>"), "area UUID must resolve to Lighting: {anon_page}");
+    // Decision 4: empty owner and delegate cells are the mockup's dimmed dash, not a bare one.
+    assert!(anon_page.contains(r#"<td class="mono"><span class="dim">—</span></td>"#), "empty owner/delegate must be a dimmed dash: {anon_page}");
+    // The row with an empty priority, flags and area shows three dimmed cells in a row; its empty owner
+    // is the mono cell right after the state badge.
+    let flat: String = anon_page.lines().map(str::trim).collect();
+    let dash = r#"<td><span class="dim">—</span></td>"#;
+    assert!(flat.contains(&dash.repeat(3)), "empty priority, flags and area: {anon_page}");
+    assert!(
+        flat.contains(r#"open</span></td><td class="mono"><span class="dim">—</span></td>"#),
+        "empty owner: {anon_page}"
+    );
+    assert!(!anon_page.contains("<td>—</td>") && !anon_page.contains(r#"<td class="mono">—</td>"#), "{anon_page}");
     for chip in ["state", "type", "priority", "flag", "area", "owner", "claimed_for"] {
         assert!(anon_page.contains(&format!(">{chip}</button>")), "missing {chip} chip: {anon_page}");
     }

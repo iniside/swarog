@@ -235,11 +235,11 @@
                 <tr><th style="width: 140px; text-align: left" class="dim">Key</th><td><span class="mono">{{ item.key }}</span></td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">State</th><td><span class="badge {{ item.state_tone }}">{{ item.state }}</span></td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Type</th><td>{{ item.item_type }}</td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Priority</th><td>{{ item.priority or "—" }}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Priority</th><td>{% if item.priority %}{{ item.priority }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Flags</th><td>{% for flag in item.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Area</th><td>{{ item.area or "—" }}</td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Owner</th><td><span class="mono">{{ item.owner or "—" }}</span></td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Delegate</th><td><span class="mono">{{ item.delegate or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Area</th><td>{% if item.area %}{{ item.area }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Owner</th><td>{% if item.owner %}<span class="mono">{{ item.owner }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Delegate</th><td>{% if item.delegate %}<span class="mono">{{ item.delegate }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Version</th><td>{{ item.version }}</td></tr>
               </tbody></table>
             </div>
@@ -250,8 +250,8 @@
             <div class="panel-body flush">
               <table class="tbl"><tbody>
                 <tr><th style="width: 140px; text-align: left" class="dim">Created by</th><td><span class="mono">{{ item.created_by }}</span></td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">On behalf of</th><td><span class="mono">{{ item.on_behalf_of or "—" }}</span></td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ item.model or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">On behalf of</th><td>{% if item.on_behalf_of %}<span class="mono">{{ item.on_behalf_of }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td>{% if item.model %}<span class="mono">{{ item.model }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>{{ item.created_at }}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>{{ item.updated_at }}</td></tr>
               </tbody></table>
@@ -264,8 +264,8 @@
             <div class="panel-body flush">
               <table class="tbl"><tbody>
                 <tr><th style="width: 140px; text-align: left" class="dim">Claimed by</th><td><span class="mono">{{ claim.claimed_by }}</span></td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Claimed for</th><td><span class="mono">{{ claim.claimed_for or "—" }}</span></td></tr>
-                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">{{ claim.claim_model or "—" }}</span></td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Claimed for</th><td>{% if claim.claimed_for %}<span class="mono">{{ claim.claimed_for }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td>{% if claim.claim_model %}<span class="mono">{{ claim.claim_model }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Lease expires</th><td>{{ claim.expires_at }}{% if claim.lapsed %} <span class="badge warn">lapsed</span>{% elif claim.expiring_soon %} <span class="badge warn">{{ claim.expires_in }}</span>{% elif claim.expires_in %} <span class="dim small">({{ claim.expires_in }})</span>{% endif %}</td></tr>
               </tbody></table>
             </div>
