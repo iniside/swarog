@@ -10,7 +10,7 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepEvent, StepExtension, StepScope,
+    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepEvent, StepEventPage, StepExtension, StepScope,
     Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
@@ -592,6 +592,10 @@ impl trackerapi::User for Projects {
     ) -> Result<StepEvent, Error> {
         let write = RecordStepEvent { key, command, exit_code, state, detail, extensions, model, on_behalf_of };
         self.item_record_step_event(user(&identity)?, write).await
+    }
+
+    async fn step_events(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<StepEventPage, Error> {
+        self.item_step_events(user(&identity)?, key, cursor, limit).await
     }
 
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error> {

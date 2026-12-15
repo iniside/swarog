@@ -98,6 +98,9 @@ pub const OPAQUE_REQUEST_TYPES: &[OpaqueType] = &[OpaqueType {
           public field at all",
 }];
 
+/// A free-form JSON document is caller text with no declared field names: it is one input under its field name.
+const JSON_VALUE_TYPE: &str = "serde_json::Value";
+
 /// String-keyed map types: a caller-controlled bag of text with no declared field names,
 /// so both legs are recorded under the reserved `<key>`/`<value>` suffixes.
 const STRING_MAP_TYPES: &[&str] = &["BTreeMap", "HashMap"];
@@ -409,6 +412,9 @@ fn collect_type(
         return Ok(());
     }
     let written = written_path(ty).unwrap_or_else(|| name.clone());
+    if written == JSON_VALUE_TYPE {
+        return record(method, field, exposure, out);
+    }
     if OPAQUE_REQUEST_TYPES
         .iter()
         .any(|opaque| opaque.name == written)

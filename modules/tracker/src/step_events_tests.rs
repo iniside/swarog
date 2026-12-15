@@ -5,13 +5,14 @@ use opsapi::{Error, Status};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use trackerapi::{
-    Item, StepEvent, StepExtension, User, CONTRIBUTOR_ROLE, MAX_STEP_DETAIL_BYTES, MAX_STEP_EXTENSIONS, MAX_STEP_WHY_BYTES,
-    VIEWER_ROLE,
+    Item, StepEvent, StepExtension, User, CONTRIBUTOR_ROLE, MAX_STEP_DETAIL_BYTES, MAX_STEP_EXIT_CODE, MAX_STEP_EXTENSIONS,
+    MAX_STEP_STATE_BYTES, MAX_STEP_VALUE_BYTES, MAX_STEP_WHY_BYTES, VIEWER_ROLE,
 };
 
 use crate::items::{MAY_NOT_WRITE, UNKNOWN_ITEM};
+use crate::query::FOREIGN_CURSOR;
 use crate::purge::{sweep_tx, PER_FIRE};
-use crate::step_events::DETAIL_NOT_OBJECT;
+use crate::step_events::{DETAIL_HAS_NUL, DETAIL_NOT_OBJECT};
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
@@ -158,10 +159,17 @@ async fn an_over_cap_or_malformed_write_is_invalid_before_any_io_and_the_caps_th
     let named = format!("extensions: at most {MAX_STEP_EXTENSIONS}");
     assert_refused(record(&f, BOB, "NOPE-1", "submit", json!({}), many).await, Status::Invalid, &named);
     let blank = vec![ext("path", "a.rs", " ")];
-    let named = format!("extensions[0].why: 1 to {MAX_STEP_WHY_BYTES} bytes, not blank");
+    let named = format!("extensions[0].why: 1 to {MAX_STEP_WHY_BYTES} bytes, not blank, no control character");
     assert_refused(record(&f, BOB, "NOPE-1", "submit", json!({}), blank).await, Status::Invalid, &named);
     let long = vec![ext("path", "a.rs", &"w".repeat(MAX_STEP_WHY_BYTES + 1))];
     assert_refused(record(&f, BOB, "NOPE-1", "submit", json!({}), long).await, Status::Invalid, &named);
+    for bad in ["a\0b", "a\nb"] {
+        let control = vec![ext("path", "a.rs", bad)];
+        assert_refused(record(&f, BOB, "NOPE-1", "submit", json!({}), control).await, Status::Invalid, &named);
+    }
+    for detail in [json!({"x": "a\0b"}), json!({"k\0": 1}), json!({"x": [{"y": ["\0"]}]})] {
+        assert_refused(record(&f, BOB, "NOPE-1", "submit", detail, Vec::new()).await, Status::Invalid, DETAIL_HAS_NUL);
+    }
     let kind = vec![ext("file", "a.rs", "why")];
     assert_refused(record(&f, BOB, "NOPE-1", "submit", json!({}), kind).await, Status::Invalid, "extensions[0].kind: one of path, area");
     assert_refused(
@@ -177,6 +185,16 @@ async fn an_over_cap_or_malformed_write_is_invalid_before_any_io_and_the_caps_th
     let full = vec![ext("path", "a.rs", &"w".repeat(MAX_STEP_WHY_BYTES)); MAX_STEP_EXTENSIONS];
     record(&f, BOB, &item.key, "submit", at_cap, full).await.unwrap();
     assert_eq!(logged(&pool, &item).await, (1, MAX_STEP_EXTENSIONS as i64));
+
+    // The state, extension value and exit code caps, which the table CHECKs repeat, pass at their values.
+    let state = "s".repeat(MAX_STEP_STATE_BYTES);
+    let value = vec![ext("path", &"v".repeat(MAX_STEP_VALUE_BYTES), "why")];
+    let made = user(&f)
+        .record_step_event(who(BOB), item.key.clone(), "finish".into(), MAX_STEP_EXIT_CODE, state.clone(), json!({}), value.clone(), "m".into(), String::new())
+        .await
+        .unwrap();
+    assert_eq!((made.exit_code, made.state, made.extensions), (MAX_STEP_EXIT_CODE, state, value));
+    assert_eq!(logged(&pool, &item).await, (2, MAX_STEP_EXTENSIONS as i64 + 1));
 }
 
 #[tokio::test]
@@ -204,4 +222,49 @@ async fn purging_the_actor_clears_it_and_keeps_the_event_and_its_extensions() {
             .unwrap();
     assert_eq!(row, (None, "submit".into(), "m".into()), "the actor is cleared, the row kept");
     assert_eq!(logged(&pool, &item).await, (1, 1));
+}
+
+#[tokio::test]
+async fn step_events_page_newest_first_with_their_extensions_and_a_cursor() {
+    let f = fixture().await;
+    let (swg, item) = task(&f).await;
+    let other = f.create_item(ALICE, new_item(&swg, "zebra quartz")).await.unwrap();
+    let first = record(&f, BOB, &item.key, "start", json!({"n": 1}), vec![ext("area", "portal", "the page")]).await.unwrap();
+    let second = record(&f, ALICE, &item.key, "submit", json!({"n": 2}), vec![ext("path", "a.rs", "one"), ext("path", "b.rs", "two")])
+        .await
+        .unwrap();
+    let third = record(&f, BOB, &item.key, "finish", json!({"n": 3}), Vec::new()).await.unwrap();
+    record(&f, BOB, &other.key, "start", json!({}), vec![ext("path", "z.rs", "other item")]).await.unwrap();
+
+    let page = user(&f).step_events(who(BOB), item.key.clone(), String::new(), 2).await.unwrap();
+    assert_eq!(page.events, vec![third.clone(), second.clone()], "newest first, extensions attached in order");
+    assert!(!page.next.is_empty());
+    let rest = user(&f).step_events(who(BOB), item.key.clone(), page.next.clone(), 2).await.unwrap();
+    assert_eq!(rest.events, vec![first.clone()]);
+    assert!(rest.next.is_empty());
+    assert_eq!(rest.events[0].at, first.at);
+
+    let all = user(&f).step_events(who(ALICE), item.key.clone(), String::new(), 50).await.unwrap();
+    assert_eq!(all.events.iter().map(|e| e.id).collect::<Vec<_>>(), vec![third.id, second.id, first.id]);
+    assert_eq!(all.events[1].recorded_by, "Alice#0001");
+    assert!(all.next.is_empty());
+
+    assert_refused(
+        user(&f).step_events(who(BOB), item.key.clone(), "garbage".into(), 2).await,
+        Status::Invalid,
+        "cursor: malformed",
+    );
+    assert_refused(user(&f).step_events(who(BOB), other.key.clone(), page.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
+}
+
+#[tokio::test]
+async fn a_reader_reads_the_events_and_one_without_access_gets_not_found() {
+    let f = fixture().await;
+    let (swg, item) = task(&f).await;
+    record(&f, BOB, &item.key, "start", json!({}), Vec::new()).await.unwrap();
+    assert_refused(user(&f).step_events(who(CAROL), item.key.clone(), String::new(), 10).await, Status::NotFound, UNKNOWN_ITEM);
+    f.authz.grants(CAROL, &swg, VIEWER_ROLE);
+    assert_eq!(user(&f).step_events(who(CAROL), item.key.clone(), String::new(), 10).await.unwrap().events.len(), 1);
+    assert_refused(user(&f).step_events(who(BOB), "SWG-999".into(), String::new(), 10).await, Status::NotFound, UNKNOWN_ITEM);
+    assert_refused(user(&f).step_events(who(BOB), item.key.clone(), String::new(), -1).await, Status::Invalid, "limit: negative");
 }

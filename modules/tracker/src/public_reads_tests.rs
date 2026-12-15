@@ -442,6 +442,14 @@ fn public_conformance_probes_refuse_only_outside_their_cap() {
         ("publicDocuments.cursor", trackerapi::MAX_CURSOR_BYTES, conformance_public_documents_cursor_rejected),
         ("publicDocumentRevisions.slug", trackerapi::MAX_SLUG_BYTES, conformance_public_document_revisions_slug_rejected),
         ("publicDocumentRevisions.cursor", trackerapi::MAX_CURSOR_BYTES, conformance_public_document_revisions_cursor_rejected),
+        ("recordStepEvent.state", trackerapi::MAX_STEP_STATE_BYTES, conformance_record_step_event_state_rejected),
+        ("recordStepEvent.detail", trackerapi::MAX_STEP_DETAIL_BYTES, conformance_record_step_event_detail_rejected),
+        ("recordStepEvent.extensions", trackerapi::MAX_STEP_EXTENSIONS, conformance_record_step_event_extensions_rejected),
+        ("recordStepEvent.extensions.value", trackerapi::MAX_STEP_VALUE_BYTES, conformance_record_step_event_extension_value_rejected),
+        ("recordStepEvent.extensions.why", trackerapi::MAX_STEP_WHY_BYTES, conformance_record_step_event_extension_why_rejected),
+        ("recordStepEvent.model", trackerapi::MAX_MODEL_BYTES, conformance_record_step_event_model_rejected),
+        ("recordStepEvent.on_behalf_of", trackerapi::MAX_HANDLE_BYTES, conformance_record_step_event_on_behalf_of_rejected),
+        ("stepEvents.cursor", trackerapi::MAX_CURSOR_BYTES, conformance_step_events_cursor_rejected),
     ];
     for (name, cap, probe) in bounds {
         assert!(!probe(*cap), "{name} should pass at cap {cap}");

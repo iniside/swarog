@@ -22,3 +22,11 @@ fn the_scope_ops_are_posts_to_the_scope_paths() {
     let scope = route("tracker.stepScope");
     assert_eq!((scope.method, scope.path), (Method::Post, "/tracker/projects/{id}/scope"));
 }
+
+#[test]
+fn the_step_event_ops_are_posts_to_the_step_events_paths() {
+    let record = route("tracker.recordStepEvent");
+    assert_eq!((record.method, record.path), (Method::Post, "/tracker/items/{key}/step-events"));
+    let read = route("tracker.stepEvents");
+    assert_eq!((read.method, read.path), (Method::Post, "/tracker/items/{key}/step-events/list"));
+}

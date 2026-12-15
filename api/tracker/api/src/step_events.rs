@@ -26,6 +26,14 @@ pub struct StepExtension {
     pub why: String,
 }
 
+/// One page of [`crate::User::step_events`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepEventPage {
+    pub events: Vec<StepEvent>,
+    /// The cursor of the next (older) page; empty on the last.
+    pub next: String,
+}
+
 /// One logged `tracker step` command on a task item, as [`crate::User::record_step_event`] wrote it. `detail` is
 /// an immutable measurement record (a JSON object) nothing reads to act; `recorded_by` and `on_behalf_of` are
 /// handles, empty for none or a deleted user.

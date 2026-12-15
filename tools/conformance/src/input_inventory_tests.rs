@@ -626,3 +626,8 @@ fn an_unscannable_modules_dir_fails_discovery() {
     assert!(discover(&root).is_err());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_json_value_is_one_string_input_under_its_field_name() {
+    assert_eq!(keys(&contract("serde_json::Value", "")), ["demo.send\trequest\twire"]);
+}

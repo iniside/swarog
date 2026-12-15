@@ -423,6 +423,13 @@ pub trait User: Send + Sync {
         on_behalf_of: String,
     ) -> Result<StepEvent, Error>;
 
+    /// The step events logged on item `key` by [`Self::record_step_event`], newest first, each with its
+    /// extensions in their order. Paged as at [`crate::Items::list_items`]; an item the caller cannot read is NotFound.
+    #[http(verb = "POST", path = "/tracker/items/{key}/step-events/list", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[retry_safe]
+    async fn step_events(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<StepEventPage, Error>;
+
     /// The global vocabulary items take, live and archived values alike; any signed-in caller
     /// reads it, with no project check. An operator edits it in the admin portal.
     #[http(verb = "POST", path = "/tracker/vocabulary", auth = "user", success = 200)]

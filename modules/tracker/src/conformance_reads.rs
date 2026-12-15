@@ -540,3 +540,66 @@ pub fn conformance_set_area_paths_pattern_count_rejected(len: usize) -> bool {
     let patterns = (0..len).map(|i| format!("p{i}")).collect();
     invalid(|svc, id| async move { svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), patterns).await })
 }
+
+/// `User::record_step_event` on `NO_ITEM` with a valid command and exit code and the given values; past its guards
+/// the op answers NotFound for the item.
+fn step_event_rejected(state: String, detail: serde_json::Value, extensions: Vec<trackerapi::StepExtension>, model: String, on_behalf_of: String) -> bool {
+    invalid(|svc, id| async move {
+        svc.record_step_event(id, NO_ITEM.into(), "start".into(), 0, state, detail, extensions, model, on_behalf_of).await
+    })
+}
+
+fn step_extension(value: String, why: String) -> Vec<trackerapi::StepExtension> {
+    vec![trackerapi::StepExtension { kind: "path".into(), value, why }]
+}
+
+/// `trackerapi::MAX_STEP_STATE_BYTES`, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_state_rejected(len: usize) -> bool {
+    step_event_rejected(filler(len), serde_json::json!({}), Vec::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_STEP_DETAIL_BYTES` of compact JSON (an object holding one string), through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_detail_rejected(len: usize) -> bool {
+    let detail = serde_json::json!({ "x": filler(len.saturating_sub(8)) });
+    step_event_rejected(String::new(), detail, Vec::new(), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_STEP_EXTENSIONS`, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_extensions_rejected(len: usize) -> bool {
+    let extensions = (0..len).flat_map(|_| step_extension("a".into(), "w".into())).collect();
+    step_event_rejected(String::new(), serde_json::json!({}), extensions, String::new(), String::new())
+}
+
+/// `trackerapi::MAX_STEP_VALUE_BYTES` on one extension's value, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_extension_value_rejected(len: usize) -> bool {
+    step_event_rejected(String::new(), serde_json::json!({}), step_extension(filler(len), "w".into()), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_STEP_WHY_BYTES` on one extension's why, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_extension_why_rejected(len: usize) -> bool {
+    step_event_rejected(String::new(), serde_json::json!({}), step_extension("a".into(), filler(len)), String::new(), String::new())
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_model_rejected(len: usize) -> bool {
+    step_event_rejected(String::new(), serde_json::json!({}), Vec::new(), filler(len), String::new())
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `User::record_step_event`.
+#[doc(hidden)]
+pub fn conformance_record_step_event_on_behalf_of_rejected(len: usize) -> bool {
+    step_event_rejected(String::new(), serde_json::json!({}), Vec::new(), String::new(), filler(len))
+}
+
+/// `trackerapi::MAX_CURSOR_BYTES`, through `User::step_events`: only the cap is checked before the item is read,
+/// so an at-cap filler reaches `readable_item` and answers NotFound.
+#[doc(hidden)]
+pub fn conformance_step_events_cursor_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.step_events(id, NO_ITEM.into(), filler(len), 0).await })
+}
