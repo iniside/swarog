@@ -15,12 +15,21 @@ Main session only: subagents never run `lore`.
 
 Run in the repo root, one script, nothing else working in the folder:
 
-1. Facts of the commit: `git log -1 --format=%H%n%aI%n%B <sha>` and its paths:
-   `git show --name-only --format= <sha>` (deletes included; a deleted path
-   staged by name stages its delete).
-2. `lore stage <paths...>` — exact paths only. Never `lore stage .`,
-   `--scan` or `--force`: they pull in untracked local files
-   (`.claude/launch.json`, `__pycache__`, empty dirs).
+0. Once per session: `cargo build -p lore-import` if
+   `target/debug/lore-import.exe` is missing (step 5 uses it).
+1. Facts of the commit: `git log -1 --format=%H%n%aI%n%B <sha>`. Its paths
+   from the first-parent diff, renames split into delete + add, paths
+   unquoted: `git -c core.quotepath=off diff-tree -r --no-renames --name-only
+   --no-commit-id --root <sha>^1 <sha>` (for the root commit, just `--root
+   <sha>`). Never `git show --name-only`: it drops a rename's old path and
+   prints nothing useful for a merge. A deleted path staged by name stages
+   its delete. Several commits at once: `git diff --no-renames --name-only
+   <old> <new>`.
+2. `lore stage <paths...>` — exact paths only; for many paths write them one
+   per line to a file in the scratchpad and use `lore stage --targets <file>`.
+   Never `lore stage .`, `--scan` or `--force`: they pull in untracked
+   local files (`.claude/launch.json`, untracked `.pyc`, empty dirs). A
+   tracked file the commit changed (even a `.pyc`) is staged like any other.
 3. `lore commit <message>`, the message passed as ONE argument:
 
    ```
