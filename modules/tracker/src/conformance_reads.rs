@@ -527,3 +527,16 @@ pub fn conformance_public_document_revisions_slug_rejected(len: usize) -> bool {
 pub fn conformance_public_document_revisions_cursor_rejected(len: usize) -> bool {
     public_document_revisions_rejected("a-plan".into(), filler(len))
 }
+
+/// `trackerapi::MAX_AREA_PATH_BYTES` on one pattern, through `User::set_area_paths`.
+#[doc(hidden)]
+pub fn conformance_set_area_paths_pattern_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), vec![filler(len)]).await })
+}
+
+/// `trackerapi::MAX_AREA_PATHS` distinct patterns, through `User::set_area_paths`.
+#[doc(hidden)]
+pub fn conformance_set_area_paths_pattern_count_rejected(len: usize) -> bool {
+    let patterns = (0..len).map(|i| format!("p{i}")).collect();
+    invalid(|svc, id| async move { svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), patterns).await })
+}

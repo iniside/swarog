@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 mod documents;
 mod item_types;
 mod items;
+mod scope;
 pub use documents::*;
 pub use item_types::*;
 pub use items::*;
+pub use scope::*;
 
 /// The authz kind the tracker declares: a project is a resource of it, named by its id.
 pub const AUTHZ_KIND: &str = "tracker";
@@ -360,6 +362,21 @@ pub trait User: Send + Sync {
     #[http(verb = "POST", path = "/tracker/projects/{id}/areas/archive", auth = "user", success = 204,
            path_args(project = "id"))]
     async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error>;
+
+    /// Replaces the path patterns of `area` of `project` with `patterns`, kept in their order; an empty list
+    /// clears them. The caller needs [`ADMIN`] there (else Forbidden), and a project the caller cannot read is
+    /// NotFound. An area the project lacks is NotFound and an archived one Invalid. More than [`MAX_AREA_PATHS`]
+    /// patterns, or one empty, over [`MAX_AREA_PATH_BYTES`], absolute, holding a `..` segment or a control
+    /// character, or repeated, is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/paths", auth = "user", success = 200,
+           path_args(project = "id"))]
+    async fn set_area_paths(
+        &self,
+        identity: Identity,
+        project: String,
+        area: String,
+        patterns: Vec<String>,
+    ) -> Result<AreaPaths, Error>;
 
     /// The global vocabulary items take, live and archived values alike; any signed-in caller
     /// reads it, with no project check. An operator edits it in the admin portal.

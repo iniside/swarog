@@ -63,6 +63,8 @@ mod query;
 mod repository;
 mod review_links;
 mod schema;
+mod scope;
+mod scope_schema;
 mod service;
 mod store;
 mod trailers;
@@ -87,6 +89,8 @@ mod create_repository_tests;
 mod review_links_tests;
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod scope_tests;
 #[cfg(test)]
 mod areas_tests;
 #[cfg(test)]

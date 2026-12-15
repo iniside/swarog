@@ -10,7 +10,7 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, Areas, Member, Members, Project, ProjectPage, Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT,
+    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT,
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
@@ -550,6 +550,16 @@ impl trackerapi::User for Projects {
 
     async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error> {
         self.area_archive(user(&identity)?, project, area).await
+    }
+
+    async fn set_area_paths(
+        &self,
+        identity: Identity,
+        project: String,
+        area: String,
+        patterns: Vec<String>,
+    ) -> Result<AreaPaths, Error> {
+        self.area_set_paths(user(&identity)?, project, area, patterns).await
     }
 
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error> {
