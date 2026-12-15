@@ -995,3 +995,16 @@ fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
         assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
     }
 }
+
+#[test]
+fn branch_id_is_none_for_a_branch_lore_does_not_know() {
+    let dir = lore_caller("http://127.0.0.1:9");
+    let env = dir.env();
+    let ctx = Ctx { env: &env, json: false, profile: None };
+    let runner = Scripted::new(vec![(79, String::new()), branch_info("swg-7", FEATURE_ID), (1, String::new())]);
+    assert_eq!(super::branch_id(&ctx, &runner, "swg-7").unwrap(), None);
+    assert_eq!(super::branch_id(&ctx, &runner, "swg-7").unwrap().as_deref(), Some(FEATURE_ID));
+    let Err(Fail::Failed { message, .. }) = super::branch_id(&ctx, &runner, "swg-7") else { panic!("a failing lore is an error") };
+    assert_eq!(message, "cannot resolve branch swg-7: `lore branch info swg-7` exited 1");
+    assert_eq!(runner.commands(), ["branch info swg-7", "branch info swg-7", "branch info swg-7"]);
+}

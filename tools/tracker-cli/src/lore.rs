@@ -222,7 +222,7 @@ fn signing_flag<'a>(args: &'a Args, name: &str) -> Result<Option<&'a str>, Fail>
     Ok(Some(value.trim()))
 }
 
-fn my_claims(session: &crate::http::Session) -> Result<serde_json::Value, Fail> {
+pub(crate) fn my_claims(session: &crate::http::Session) -> Result<serde_json::Value, Fail> {
     session.call(crate::routes::route("tracker.myClaims"), &[], Some(&serde_json::json!({ "cursor": "", "limit": 0 })))
 }
 

@@ -18,6 +18,7 @@ mod plan;
 mod projects;
 mod routes;
 mod session;
+mod step;
 
 #[cfg(test)]
 mod test_support;
@@ -41,6 +42,9 @@ pub enum Fail {
     Failed { status: Option<u16>, message: String },
     /// `create` found likely duplicates and created nothing: exit 3. `json` is the `CreateResult` as sent.
     Duplicates { text: String, json: Value },
+    /// A step command stopped in a state with its own exit code (110 and above); `next` is the one
+    /// command allowed next, none when the step waits or is over.
+    Step { code: i32, state: String, next: Option<String>, message: String },
 }
 
 impl Fail {
@@ -91,6 +95,8 @@ commands:
   mr approve <id> --head <h> [body]
   mr request-changes <id> --head <h> <body>
   mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
+  step status <item>   (the step's state and its one next command)
+  step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -127,6 +133,12 @@ commands:
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
 --flag values are the whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
+step commands exit 0 or with their state's code: 114 task claimed by someone else, 120 waiting for review,
+121 changes requested, 123 merge request draft or closed; with --json that is the error document with `state`
+and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
+merge-request state. The step's merge request is, among the requests linked to the task, the one whose source branch
+is swg-<n> (`lore branch info` in the current directory), else the newest whose description has the line
+`Closes <key>`. step status reads the git log of the current directory once the request is merged.
 
 profile add's client id defaults to tracker-cli (the dev seed's); on a deployed host pass the --client-id the
 installer prints. A profile agent session creates takes --client-id, else the calling profile's;
@@ -214,6 +226,8 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "close", rest @ ..] => mr::close(ctx, args, rest, out),
         ["mr", "reopen", rest @ ..] => mr::reopen(ctx, args, rest, out),
         ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
+        ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &step::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
+        ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),
@@ -291,7 +305,8 @@ pub fn emit(ctx: &Ctx, out: &mut dyn Write, text: &str, json: &Value) -> Result<
 }
 
 /// Prints a failure and returns its exit code: a usage error to stderr (exit 2); a refusal as
-/// the server's text on stderr, or with `--json` as `{"error":{"status","message"}}` on stdout (exit 1).
+/// the server's text on stderr, or with `--json` as `{"error":{"status","message"}}` on stdout (exit 1); a step
+/// failure the same way with `"state"` and `"next"` beside `"error"` and `next:` after the text, exiting with its code.
 pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     match fail {
         Fail::Usage(message) => {
@@ -313,6 +328,20 @@ pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write)
                 let _ = writeln!(err, "{message}");
             }
             EXIT_FAILED
+        }
+        Fail::Step { code, state, next, message } => {
+            if json {
+                let mut document = http::error_json(None, message);
+                document["state"] = Value::from(state.as_str());
+                document["next"] = next.as_deref().map_or(Value::Null, Value::from);
+                let _ = writeln!(out, "{document}");
+            } else {
+                let _ = writeln!(err, "{message}");
+                if let Some(next) = next {
+                    let _ = writeln!(err, "next: {next}");
+                }
+            }
+            *code
         }
     }
 }

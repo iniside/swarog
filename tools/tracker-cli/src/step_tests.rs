@@ -1,0 +1,371 @@
+use serde_json::{json, Value};
+
+use super::{copied, Branches, Git, GitLog, Step, StepState};
+use crate::auth::{self, Tokens};
+use crate::config::Settings;
+use crate::test_support::{profile, stub, TempDir};
+use crate::{report, Fail, EXIT_DUPLICATES, EXIT_FAILED, EXIT_USAGE};
+
+const MR: &str = "7da470ed-6c6e-4c4a-a4fe-198dd6d5e39f";
+const MENTION: &str = "d866beb5-2f0f-4f8f-8fc7-6f1c1e2e237d";
+const OWN_BRANCH: &str = "01a27bcc1e8f764995b33c17f20004a2";
+const OTHER_BRANCH: &str = "841d8dc0fb89edd5855665968a8ed2a4";
+const LIVE: &str = "2999-01-01T00:00:00Z";
+const LAPSED: &str = "2000-01-01T00:00:00Z";
+const TITLE: &str = "feat(x): add x (plan step 3)";
+
+fn caller(base: &str) -> TempDir {
+    let dir = TempDir::new();
+    let store = dir.store();
+    store.save_profile("me", &profile(base)).unwrap();
+    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
+    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
+    dir
+}
+
+fn leak(value: Value) -> &'static str {
+    Box::leak(value.to_string().into_boxed_str())
+}
+
+fn item(state: &str, claimed_by: &str, expires: &str, merge_request: bool) -> &'static str {
+    item_linking(state, claimed_by, expires, if merge_request { &[MR] } else { &[] })
+}
+
+/// The task with `implemented-by` links to the merge requests `requests`, oldest first.
+fn item_linking(state: &str, claimed_by: &str, expires: &str, requests: &[&str]) -> &'static str {
+    let mut links = vec![json!({ "kind": "part-of", "to_kind": "document", "to": "plan" })];
+    if !requests.is_empty() {
+        links.push(json!({ "kind": "implemented-by", "to_kind": "lore-revision", "to": "repo:rev" }));
+    }
+    links.extend(requests.iter().map(|id| json!({ "kind": "implemented-by", "to_kind": "lore-review", "to": id })));
+    leak(json!({
+        "item": { "key": "SWG-7", "state": state, "claimed_by": claimed_by, "claim_expires_at": expires },
+        "links": links,
+    }))
+}
+
+fn claims(keys: &[&str]) -> &'static str {
+    leak(json!({ "items": keys.iter().map(|key| json!({ "key": key })).collect::<Vec<_>>(), "next": "" }))
+}
+
+fn view(state: &str, draft: i64, merge_allowed: bool, reviewer: Option<(&str, bool)>) -> &'static str {
+    request(MR, OWN_BRANCH, TITLE, "What changed.\n\nCloses SWG-7\n", state, draft, merge_allowed, reviewer)
+}
+
+/// The `review.get` page of merge request `id` on source branch `source`.
+#[allow(clippy::too_many_arguments)]
+fn request(
+    id: &str,
+    source: &str,
+    title: &str,
+    description: &str,
+    state: &str,
+    draft: i64,
+    merge_allowed: bool,
+    reviewer: Option<(&str, bool)>,
+) -> &'static str {
+    let reviewers: Vec<Value> = reviewer
+        .map(|(state, current)| json!({ "handle": "reviewer #1", "state": state, "reviewed_head": "aaaa", "current": current }))
+        .into_iter()
+        .collect();
+    leak(json!({
+        "merge_request": {
+            "id": id, "number": 9, "title": title, "description": description, "source_branch": source, "state": state, "draft": draft,
+        },
+        "reviewers": reviewers,
+        "merge_allowed": merge_allowed,
+        "comments": [],
+        "next_cursor": "",
+    }))
+}
+
+struct FakeGit(Vec<String>);
+
+impl GitLog for FakeGit {
+    fn messages(&self, key: &str) -> Result<Vec<String>, Fail> {
+        assert_eq!(key, "SWG-7");
+        Ok(self.0.clone())
+    }
+}
+
+struct NoGit;
+
+impl GitLog for NoGit {
+    fn messages(&self, _: &str) -> Result<Vec<String>, Fail> {
+        panic!("the git log is read only for a merged request of a done task")
+    }
+}
+
+/// The working copy's branch `swg-7`: this id, or none.
+struct StepBranch(Option<&'static str>);
+
+impl Branches for StepBranch {
+    fn id(&self, name: &str) -> Result<Option<String>, Fail> {
+        assert_eq!(name, "swg-7");
+        Ok(self.0.map(str::to_string))
+    }
+}
+
+const OWN: StepBranch = StepBranch(Some(OWN_BRANCH));
+
+fn status(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, json: bool) -> (i32, String, String) {
+    status_on(answers, git, &OWN, json)
+}
+
+fn status_on(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, branches: &dyn Branches, json: bool) -> (i32, String, String) {
+    let (base, _seen) = stub(answers);
+    let dir = caller(&base);
+    let argv: Vec<String> =
+        if json { vec!["--json".into(), "step".into(), "status".into(), "SWG-7".into()] } else { vec!["step".into(), "status".into(), "SWG-7".into()] };
+    let ctx_env = dir.env();
+    let ctx = crate::Ctx { env: &ctx_env, json, profile: None };
+    let args = crate::args::parse(&argv).unwrap();
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = match super::status(&ctx, &args, &words[2..], &mut out, git, branches) {
+        Ok(()) => 0,
+        Err(fail) => report(&fail, json, &mut out, &mut err),
+    };
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+fn expect(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, code: i32, state: &str, next: Option<&str>) {
+    expect_on(answers, git, &OWN, code, state, next);
+}
+
+fn expect_on(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, branches: &dyn Branches, code: i32, state: &str, next: Option<&str>) {
+    let (got, out, err) = status_on(answers, git, branches, true);
+    assert_eq!(got, code, "{out}{err}");
+    let document: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(document["state"], state, "{out}");
+    assert_eq!(document["next"], next.map_or(Value::Null, Value::from), "{out}");
+}
+
+#[test]
+fn an_open_unclaimed_task_starts() {
+    expect(vec![(200, item("open", "", "", false))], &NoGit, 0, "unclaimed", Some("tracker step start SWG-7"));
+}
+
+#[test]
+fn a_live_claim_of_someone_else_is_114_and_a_lapsed_one_is_not() {
+    expect(vec![(200, item("in-progress", "other #2", LIVE, false)), (200, claims(&[]))], &NoGit, 114, "claimed-by-other", None);
+    expect(vec![(200, item("in-progress", "other #2", LIVE, true)), (200, view("open", 0, true, None)), (200, claims(&["SWG-8"]))], &NoGit, 114, "claimed-by-other", None);
+    expect(vec![(200, item("open", "other #2", LAPSED, false))], &NoGit, 0, "unclaimed", Some("tracker step start SWG-7"));
+}
+
+#[test]
+fn an_own_claim_without_a_merge_request_submits() {
+    expect(vec![(200, item("in-progress", "me #1", LIVE, false)), (200, claims(&["swg-7"]))], &NoGit, 0, "in-progress", Some("tracker step submit SWG-7"));
+}
+
+#[test]
+fn a_draft_or_closed_request_is_123_and_submits() {
+    for (state, draft, name) in [("open", 1, "draft"), ("closed", 0, "closed")] {
+        let answers = vec![(200, item("in-progress", "me #1", LIVE, true)), (200, view(state, draft, false, None)), (200, claims(&["SWG-7"]))];
+        expect(answers, &NoGit, 123, name, Some("tracker step submit SWG-7"));
+    }
+}
+
+#[test]
+fn an_open_request_without_a_verdict_at_the_head_waits_with_120() {
+    let older = Some(("changes_requested", false));
+    for reviewer in [None, Some(("requested", true)), older] {
+        let answers = vec![(200, item("in-progress", "", "", true)), (200, view("open", 0, false, reviewer))];
+        expect(answers, &NoGit, 120, "waiting-for-review", None);
+    }
+}
+
+#[test]
+fn changes_requested_at_the_head_is_121_and_reads_the_comments() {
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, view("open", 0, false, Some(("changes_requested", true))))];
+    expect(answers, &NoGit, 121, "changes-requested", Some("tracker step comments SWG-7"));
+}
+
+#[test]
+fn an_allowed_merge_finishes() {
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, view("open", 0, true, Some(("approved", true))))];
+    expect(answers, &NoGit, 0, "merge-allowed", Some("tracker step finish SWG-7"));
+}
+
+#[test]
+fn merged_with_the_task_not_done_finishes_without_reading_git() {
+    let answers = vec![(200, item("in-progress", "me #1", LIVE, true)), (200, view("merged", 0, false, None))];
+    expect(answers, &NoGit, 0, "merged", Some("tracker step finish SWG-7"));
+}
+
+#[test]
+fn merged_and_done_without_the_git_copy_finishes() {
+    let other = FakeGit(vec![format!("Merge swg-6: {TITLE}\n\nCloses SWG-6\n\nTask: SWG-6"), "feat(x): add x".into()]);
+    let answers = vec![(200, item("done", "", "", true)), (200, view("merged", 0, false, None))];
+    expect(answers, &other, 0, "not-copied", Some("tracker step finish SWG-7"));
+}
+
+#[test]
+fn done_and_copied_has_no_next_command() {
+    let git = FakeGit(vec!["chore: later".into(), format!("Merge swg-7: {TITLE}\n\nWhat changed.\n\nTask: SWG-7\nAgent: a\nModel: m")]);
+    let answers = vec![(200, item("done", "", "", true)), (200, view("merged", 0, false, None))];
+    expect(answers, &git, 0, "done", None);
+    expect(vec![(200, item("done", "", "", false))], &NoGit, 0, "done", None);
+}
+
+#[test]
+fn a_newer_request_that_only_mentions_the_task_is_not_its_own() {
+    let git = FakeGit(vec![format!("Merge swg-7: {TITLE}\n\nCloses SWG-7\n\nTask: SWG-7")]);
+    let mention = request(MENTION, OTHER_BRANCH, "feat(y): add y (plan step 4)", "Follows SWG-7.\n\nCloses SWG-70\n", "merged", 0, false, None);
+    let answers = vec![(200, item_linking("done", "", "", &[MR, MENTION])), (200, mention), (200, view("merged", 0, false, None))];
+    expect(answers, &git, 0, "done", None);
+}
+
+#[test]
+fn a_request_on_another_branch_is_found_by_its_closes_line() {
+    let mention = request(MENTION, OTHER_BRANCH, "feat(y): add y (plan step 4)", "Closes SWG-70\n", "open", 0, false, None);
+    let own = request(MR, OTHER_BRANCH, TITLE, "What changed.\n\nCloses SWG-7\n", "open", 0, false, Some(("changes_requested", true)));
+    let answers = vec![(200, item_linking("in-progress", "", "", &[MR, MENTION])), (200, mention), (200, own)];
+    expect_on(answers, &NoGit, &StepBranch(None), 121, "changes-requested", Some("tracker step comments SWG-7"));
+}
+
+#[test]
+fn a_task_that_is_only_mentioned_has_no_merge_request() {
+    let mention = request(MENTION, OTHER_BRANCH, "feat(y): add y (plan step 4)", "Follows SWG-7.\n\nCloses SWG-70\n", "open", 0, false, None);
+    let answers = vec![(200, item_linking("in-progress", "me #1", LIVE, &[MENTION])), (200, mention), (200, claims(&["SWG-7"]))];
+    expect(answers, &NoGit, 0, "in-progress", Some("tracker step submit SWG-7"));
+}
+
+#[test]
+fn git_finds_a_copy_older_than_fifty_commits() {
+    let dir = TempDir::new();
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir.path).args(args).output().unwrap();
+    assert!(git(&["init", "-q"]).status.success());
+    let copy = format!("Merge swg-7: {TITLE}\n\nCloses SWG-7\n\nTask: SWG-7\n");
+    let mut stream = String::new();
+    for message in std::iter::once(copy).chain((0..60).map(|n| format!("chore: later {n}\n\nTask: SWG-70\n"))) {
+        stream.push_str(&format!("commit refs/heads/main\ncommitter t <t@t> 0 +0000\ndata {}\n{message}\n", message.len()));
+    }
+    let mut import = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&dir.path)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut import.stdin.take().unwrap(), stream.as_bytes()).unwrap();
+    assert!(import.wait().unwrap().success());
+    assert!(git(&["symbolic-ref", "HEAD", "refs/heads/main"]).status.success());
+    let messages = Git(Some(&dir.path)).messages("SWG-7").unwrap();
+    assert_eq!(messages.len(), 61);
+    assert!(copied(&messages, "SWG-7", TITLE));
+}
+
+#[test]
+fn the_copy_check_needs_the_merge_subject_and_the_task_trailer() {
+    let messages = |message: &str| vec![message.to_string()];
+    assert!(copied(&messages(&format!("Merge swg-7: {TITLE}\n\nTask: SWG-7")), "SWG-7", TITLE));
+    assert!(!copied(&messages(&format!("Merge swg-7: {TITLE}\n\nTask: SWG-70")), "SWG-7", TITLE));
+    assert!(!copied(&messages(&format!("{TITLE}\n\nTask: SWG-7")), "SWG-7", TITLE));
+    assert!(!copied(&messages("Merge swg-7: other\n\nTask: SWG-7"), "SWG-7", TITLE));
+}
+
+#[test]
+fn a_state_without_a_code_prints_state_and_next() {
+    let (code, out, err) = status(vec![(200, item("open", "", "", false))], &NoGit, false);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert_eq!(out, "SWG-7: open and unclaimed\nstate  unclaimed\nnext  tracker step start SWG-7\n");
+}
+
+#[test]
+fn a_coded_state_keeps_the_error_object_and_adds_state_and_next_beside_it() {
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, view("open", 0, false, Some(("changes_requested", true))))];
+    let (code, out, err) = status(answers, &NoGit, true);
+    assert_eq!((code, err.as_str()), (121, ""));
+    let document: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(
+        document,
+        json!({
+            "error": { "status": null, "message": "SWG-7: changes requested on merge request !9" },
+            "state": "changes-requested",
+            "next": "tracker step comments SWG-7",
+        })
+    );
+    let answers = vec![(200, item("in-progress", "", "", true)), (200, view("open", 0, false, Some(("changes_requested", true))))];
+    let (code, out, err) = status(answers, &NoGit, false);
+    assert_eq!((code, out.as_str()), (121, ""));
+    assert_eq!(err, "SWG-7: changes requested on merge request !9\nnext: tracker step comments SWG-7\n");
+}
+
+#[test]
+fn the_older_failures_keep_their_codes_and_output() {
+    let run_report = |fail: &Fail, json: bool| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = report(fail, json, &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+    let usage = Fail::usage("bad");
+    assert_eq!(run_report(&usage, true), (EXIT_USAGE, String::new(), "tracker: bad (see `tracker help`)\n".into()));
+    let failed = Fail::Failed { status: Some(409), message: "conflict".into() };
+    assert_eq!(run_report(&failed, false), (EXIT_FAILED, String::new(), "conflict\n".into()));
+    assert_eq!(run_report(&failed, true), (EXIT_FAILED, "{\"error\":{\"message\":\"conflict\",\"status\":409}}\n".into(), String::new()));
+    let duplicates = Fail::Duplicates { text: "dupes".into(), json: json!({ "created": null }) };
+    assert_eq!(run_report(&duplicates, true), (EXIT_DUPLICATES, "{\"created\":null}\n".into(), String::new()));
+    let step = Step { key: "SWG-7".into(), item: json!({}), view: None, state: StepState::Done };
+    assert!(step.refusal().is_none());
+    let step = Step { state: StepState::WaitingForReview, ..step };
+    assert_eq!(run_report(&step.refusal().unwrap(), false), (120, String::new(), "SWG-7: merge request !0 has no verdict at its head\n".into()));
+}
+
+#[test]
+fn comments_print_the_open_threads_of_every_page() {
+    let first = leak(json!({
+        "merge_request": { "id": MR, "source_branch": OWN_BRANCH },
+        "comments": [
+            { "id": "c1", "thread_root": "", "resolved": 0, "file": "src/a.rs", "line": 12, "author_handle": "reviewer #1", "body": "Blocking:\nfix  this" },
+            { "id": "c2", "thread_root": "c1", "resolved": 0, "file": "src/a.rs", "line": 12, "author_handle": "me #1", "body": "a reply" },
+            { "id": "c3", "thread_root": "", "resolved": 1, "file": "", "line": 0, "author_handle": "reviewer #1", "body": "resolved" },
+        ],
+        "next_cursor": "page-2",
+    }));
+    let second = leak(json!({
+        "merge_request": { "id": MR },
+        "comments": [
+            { "id": "c4", "thread_root": "", "resolved": 0, "file": "", "line": 0, "author_handle": "reviewer #1", "body": "REJECT" },
+            { "id": "c5", "thread_root": "", "resolved": 0, "file": "docs/x.md", "line": 0, "author_handle": "reviewer #1", "body": "whole file" },
+        ],
+        "next_cursor": "",
+    }));
+    let (base, seen) = stub(vec![(200, item("in-progress", "", "", true)), (200, first), (200, second)]);
+    let dir = caller(&base);
+    let (code, out, err) = comments(&dir, &OWN);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "c1 · src/a.rs:12 · reviewer #1 · Blocking: fix this\nc4 · - · reviewer #1 · REJECT\nc5 · docs/x.md · reviewer #1 · whole file\n"
+    );
+    assert_eq!(seen.recv().unwrap().line, "POST /tracker/items/SWG-7/get HTTP/1.1");
+    let page = seen.recv().unwrap();
+    assert_eq!(page.line, format!("POST /review/merge-requests/{MR}/get HTTP/1.1"));
+    assert_eq!(serde_json::from_str::<Value>(&page.body).unwrap(), json!({ "cursor": "", "limit": 100 }));
+    assert_eq!(serde_json::from_str::<Value>(&seen.recv().unwrap().body).unwrap()["cursor"], "page-2");
+}
+
+#[test]
+fn comments_without_a_merge_request_fail() {
+    let (base, _seen) = stub(vec![(200, item("in-progress", "", "", false))]);
+    let dir = caller(&base);
+    let (code, out, err) = comments(&dir, &OWN);
+    assert_eq!((code, out.as_str(), err.as_str()), (1, "", "SWG-7 has no merge request\n"));
+}
+
+/// Runs `tracker step comments SWG-7` with `branches` as the working copy's branches.
+fn comments(dir: &TempDir, branches: &dyn Branches) -> (i32, String, String) {
+    let env = dir.env();
+    let argv: Vec<String> = ["step", "comments", "SWG-7"].iter().map(|word| word.to_string()).collect();
+    let args = crate::args::parse(&argv).unwrap();
+    let ctx = crate::Ctx { env: &env, json: false, profile: None };
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = match super::comments(&ctx, &args, &words[2..], &mut out, branches) {
+        Ok(()) => 0,
+        Err(fail) => report(&fail, false, &mut out, &mut err),
+    };
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}

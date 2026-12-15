@@ -245,7 +245,7 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     });
     if let Err(fail) = kept {
         let why = match &fail {
-            Fail::Usage(message) | Fail::Failed { message, .. } | Fail::Duplicates { text: message, .. } => message,
+            Fail::Usage(message) | Fail::Failed { message, .. } | Fail::Duplicates { text: message, .. } | Fail::Step { message, .. } => message,
         };
         return Err(Fail::failed(format!(
             "the server holds the claim on {key}, but its token was not kept in {}: {why}; the token, shown only once: {} (`tracker unclaim --claim {key}` releases the claim without it)",

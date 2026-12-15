@@ -625,14 +625,25 @@ impl LoreSteps<'_> {
         if is_lore_id(name) {
             return Ok(name.to_string());
         }
+        self.find(name)?
+            .ok_or_else(|| Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {LORE_NOT_FOUND}")))
+    }
+
+    /// The id of branch `name` from `lore branch info <name>`; none when Lore knows no such branch.
+    fn find(&self, name: &str) -> Result<Option<String>, Fail> {
         let (code, stdout) = self.capture(&["branch", "info", name])?;
         match code {
             0 => {}
-            LORE_NOT_FOUND => return Err(Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {code}"))),
+            LORE_NOT_FOUND => return Ok(None),
             _ => return Err(Fail::failed(format!("cannot resolve branch {name}: `lore branch info {name}` exited {code}"))),
         }
-        id_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
+        id_line(&stdout).map(Some).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
     }
+}
+
+/// The id of branch `name` in the Lore working copy of the current directory; none when it has no such branch.
+pub fn branch_id(ctx: &Ctx, runner: &dyn Runner, name: &str) -> Result<Option<String>, Fail> {
+    LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? }.find(name)
 }
 
 /// Lore's exit code for `NotFound` (lore-base/src/error.rs:406, `#[ffi_code(79)]`).
