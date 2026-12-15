@@ -1,6 +1,6 @@
 # Restyle rollout: width switch, toast, Inter font, deploy
 
-Status: in progress
+Status: done
 
 Owner go: 2026-12-15 ("ok zaczynaj"). The design-system restyle (commits 65bcfd4a, 91d80c55, 9ad35f42,
 f531ed16, bf036b38) already reaches the admin (`core/admin/src/assets.rs:7-8`), the accounts login pages
@@ -49,3 +49,6 @@ One pass over the cumulative diff of steps 1-2.
 
 Whole-tree `git archive HEAD` to `/opt/swarog-src`, build `swarog` with the host's `SWAROG_FEATURES` and the portal,
 back up the binaries as `.prev`, restart `swarog` then `swarog-portal`, check both pages answer.
+
+Outcome: steps 1-2 landed as f0cb458f and 625b27be, the review fix as 5bf4ba96; deployed 2026-12-15 16:12 host time
+(server and portal built from 5bf4ba96, both active, fonts and boot.js served).
