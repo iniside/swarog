@@ -24,5 +24,6 @@ _None._
 
 ## Notes
 
-- Decision 4 of the plan (new commits by hand or by re-running the tool) is deferred by the owner; the interim manual
-  rule is in `.agents/shared/core-rules.md` **Lore copy of each commit**.
+- Decision 4 of the plan (new commits by hand or by re-running the tool): new commits go to Lore by hand as ordinary
+  commits without the import trailer, Lore first in agent steps (owner 2026-12-15); the rule is in
+  `.agents/shared/core-rules.md` **Lore commits**.

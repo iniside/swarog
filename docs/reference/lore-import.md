@@ -3,7 +3,9 @@
 Copies the first-parent history of `master` from this git checkout into a Lore repository, one Lore commit per git
 commit, through the plain `lore` CLI. It is a one-way, development-time tool (`tools/lore-import`, `Kind::Other` in
 archcheck): it depends on no Swarog crate and runs `git` and `lore` as child processes. Nothing flows from Lore back to
-git; git stays the fallback if Lore has to be wiped. Plan:
+git; git stays the fallback if Lore has to be wiped. It was used for the first copy of the history; later Lore commits are
+ordinary commits without its trailer (`.agents/shared/core-rules.md` **Lore commits**), so it no longer resumes on this
+repository. Plan:
 [tracker-f1-16-swarog-in-lore](../plans/2026-12-13-1245-tracker-f1-16-swarog-in-lore-plan.md).
 
 ## Build and login
@@ -65,7 +67,8 @@ The newest Lore revision's `git-commit:` trailer is the resume point; the tool c
 It refuses, before writing anything:
 
 - the newest Lore revision has no trailer: `the Lore branch has a commit made outside lore-import (revision <n>)`. Every
-  Lore commit made by hand must carry the trailer, see the core-rules subsection **Lore copy of each commit**;
+  Lore commit made since the first copy is such a commit (core-rules **Lore commits**), so on this repository the tool
+  now stops here;
 - the trailer's commit is not an ancestor of `--upto`;
 - the git tree has uncommitted tracked changes (untracked files are fine);
 - `--upto` is not the instance `HEAD`;

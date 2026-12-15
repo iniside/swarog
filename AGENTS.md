@@ -35,7 +35,7 @@ their files have not changed. Area rules in `.claude/rules/` load by path;
 | Action | Required authority |
 | --- | --- |
 | Edit source/config/docs/memory; add or commit | `.agents/shared/core-rules.md` |
-| Copy a git commit to Lore (main session, after each commit on `master`) | `.agents/shared/core-rules.md` **Lore copy of each commit**; `lore-commit` skill |
+| Commit to Lore (main session after each commit on `master`; git copy after a Lore agent step) | `.agents/shared/core-rules.md` **Lore commits**; `lore-commit` skill |
 | Research APIs/usages/data flow/overlap; navigate Rust | `.agents/shared/research-navigation.md`; `code-navigation` skill |
 | Write/review a plan | `.agents/shared/research-navigation.md`; `.agents/shared/planning-dispatch.md`; `research-plan-present` skill |
 | Implement/delegate a step | `.agents/shared/core-rules.md`; `.agents/shared/planning-dispatch.md`; `implementation-dispatch` skill |

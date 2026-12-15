@@ -25,3 +25,22 @@ flags: `tracker help`, `docs/reference/tracker-cli.md` ("Merge requests").
 
 Request changes only for blocking findings; approve when only non-blocking ones remain. Report
 the merge request id, the head and your verdict.
+
+## In swarog
+
+The brief names the merge request id and the task key (`SWG-<n>`).
+
+- **Binary:** `tracker` on PATH; if it is missing, `target/debug/tracker.exe` from the repo root. Below, `lore -- <args>`
+  means `tracker --profile reviewer lore -- --repository G:/References/swarog-review <args>`: always pass
+  `--repository`, because the shell starts in the repo root and a bare command would act on the shared working copy.
+- **Your clone:** `G:/References/swarog-review`. The first time,
+  `tracker --profile reviewer lore -- clone lore://swarog.arcx.dev/swarog G:/References/swarog-review`; after that reuse
+  it. `lore -- branch switch <source>`, then check with `lore -- status` that its revision
+  is the source head `mr show` printed. Never run Lore or edit files in `G:/Projects/swarog`: that is the
+  implementer's working copy. Read the change with `lore -- branch diff main --source <source>` and read files by their
+  paths under `G:/References/swarog-review`, never under `G:/Projects/swarog`.
+- **Method:** `.agents/skills/diff-review/SKILL.md`, against `.agents/shared/gamebackend.md` (seam laws) and
+  `docs/reference/core-failure-taxonomy.md`, plus the plan step the brief names: does the change do what the step says,
+  and nothing else.
+- **No builds or tests** unless the brief asks for one; the implementer ran the step's tests.
+- Report each finding with file:line, whether it blocks, and why.

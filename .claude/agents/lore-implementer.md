@@ -21,7 +21,7 @@ credentials, not the agent's) and never another profile. Commands and flags:
    `--project`, or a profile project that links a repository. Name the
    reviewers with `--reviewer <handle>`, or later with `mr reviewers <id> <handle>...`
    (the whole list is replaced).
-4. Wait for the review: poll `mr show <id>` until every reviewer's line says `current` and
+4. Wait for the review (in swarog: stop and report instead, see "In swarog"): poll `mr show <id>` until every reviewer's line says `current` and
    the `approvals` and `merge allowed` lines tell you where you stand. Read the comments
    it prints.
 5. For each round with requested changes: fix the code, commit, `lore -- push`, answer or
@@ -41,3 +41,31 @@ credentials, not the agent's) and never another profile. Commands and flags:
 "merge has conflicts" from `mr merge` also appears when the merge changed nothing or is already committed
 locally; look at the working copy before resolving anything. Report the merge request id, its final state and
 anything you overrode.
+
+## In swarog
+
+The brief names the task key (`SWG-<n>`), the plan step, your model and the files the step may touch.
+
+- **Binary:** `tracker` on PATH; if it is missing, `target/debug/tracker.exe` from the repo root. Below, `lore -- <args>`
+  means `tracker --profile implementer lore -- <args>`.
+- **Working copy:** the Lore working copy is the repo root, `G:/Projects/swarog`, the same folder git uses. Never run
+  `git` (no add, commit, checkout, stash or restore); the main session copies the merged result into git.
+- **Before the first change:** `lore -- status --scan` must show branch `main` and no modified or added files except the ones the brief lists as
+  already dirty; otherwise stop and report (plain `status` misses files edited outside Lore). Then `tracker --profile implementer claim SWG-<n> --model <model>`,
+  `lore -- branch create swg-<n>` and `lore -- branch switch swg-<n>` (check with `lore -- status`).
+- **Staging:** `lore -- stage <path>...` with exact paths only. Never `stage .`, `--scan`, `--force` or `--reset`.
+- **Commit:** `tracker --profile implementer lore --task SWG-<n> --agent lore-implementer --model <model> -- commit "<subject>"`.
+  The subject follows `.agents/shared/core-rules.md` (`type(scope): summary (<plan-slug> step <id>)`). The `Task:`,
+  `Agent:` and `Model:` trailers come from the flags; a Lore commit carries no `Co-Authored-By` (it would suppress
+  `Model:`), while the main session's git copy keeps it. A commit made for a review round also ends with a
+  `Kind: review-fix` trailer line. No closing keywords (`fixes SWG-<n>` and the like) in commit messages or the merge
+  request text: merging into `main` would close the item.
+- **Merge request:** `mr create --project SWG --source swg-<n> --target main --title "<t>" --reviewer "reviewer #7285"`
+  (the profile has no default project; the handle holds a space, so quote it).
+- **Waiting:** do not poll for the review. After `mr create`, and after each fix push, report the merge request id and
+  the source head and stop; the main session runs the reviewer and resumes you with its verdict.
+- **Rules:** the repo rules bind you like any implementer: `AGENTS.md`, `.agents/shared/core-rules.md`,
+  `.agents/shared/gamebackend.md` for code under `core/`, `modules/`, `api/`, `cmd/`, `demos/` or `tools/`. Run only the
+  tests the brief names, one cargo command at a time, after checking no cargo or rustc is running (`safe-verification`
+  skill); no private target directories.
+- **Tracker item:** leave its state alone; the main session closes it after the git copy.
