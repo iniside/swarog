@@ -36,3 +36,27 @@ UILayout/.thumbnail
 /run/
 tls/
 !/vendor/sqlx-core/src/net/tls/
+
+# Lore reads only this root file, so the nested .gitignore files and the
+# user's global git excludes are repeated here with their paths.
+# clients/csharp/.gitignore
+/clients/csharp/**/bin/
+/clients/csharp/**/obj/
+# core/edge/fuzz/.gitignore
+/core/edge/fuzz/**/target
+/core/edge/fuzz/**/corpus
+/core/edge/fuzz/**/artifacts
+/core/edge/fuzz/**/coverage
+# experiments/jvm-kotlin-sketch/.gitignore
+/experiments/jvm-kotlin-sketch/**/.gradle/
+/experiments/jvm-kotlin-sketch/**/build/
+/experiments/jvm-kotlin-sketch/**/.idea/
+/experiments/jvm-kotlin-sketch/**/.kotlin/
+# experiments/jvm-quarkus-sketch/.gitignore
+/experiments/jvm-quarkus-sketch/**/build/
+/experiments/jvm-quarkus-sketch/**/.gradle/
+/experiments/jvm-quarkus-sketch/**/.idea/
+/experiments/jvm-quarkus-sketch/**/.quarkus/
+/experiments/jvm-quarkus-sketch/**/run/
+# global git excludes (~/.config/git/ignore)
+.claude/settings.local.json
