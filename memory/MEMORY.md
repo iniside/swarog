@@ -21,5 +21,5 @@
 - [Player→user rename now](decision-player-to-user-rename.md) — 2026-12-11: full scope, wipe OK, before tracker/sweep; player only for real game domain
 - [Sweep before lore deploy](decision-sweep-before-lore-deploy.md) — 2026-12-13: tokio-postgres sweep before deploy; drop asyncevents for the events_scan change
 - [Lore commits manual for now](lore-commits-manual-for-now.md) — 2026-12-15: F1.16 decision 4 deferred; lore stage/commit/push by hand, keep git-commit/git-date trailers
-- [DROP SCHEMA rule stays for now](drop-schema-rule-stays-for-now.md) — owner will say when to switch to migrations; keep adding features
+- [Live system, no wipe](live-system-no-wipe.md) — 2026-12-15: no DROP on the host, migrate data; plans and issues go into the live tracker
 - [Local Postgres](reference_local_postgres.md) — role/db/DSN; tests use local PG, never Docker
