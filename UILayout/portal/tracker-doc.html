@@ -82,6 +82,11 @@
           </div>
         </div>
         <a class="btn" href="#revisions">Revisions (4)</a>
+        <form class="row" style="gap: 6px" aria-label="Set status">
+          <input type="hidden" name="from_status" value="in progress">
+          <select class="select" name="status" aria-label="Status"><option>draft</option><option>waiting for approval</option><option selected>in progress</option><option>done</option></select>
+          <button class="btn" type="submit">Set</button>
+        </form>
         <a class="btn primary" href="#decide">Record decision</a>
       </div>
       <div class="tabs">
@@ -91,6 +96,7 @@
       </div>
       <div class="grid g-21" style="margin-top: 14px">
         <div class="stack">
+          <div class="banner err"><div class="grow">Conflict: the status changed since you loaded this page (you saw <span class="mono">in progress</span>, it is now <span class="mono">done</span>). Reload and try again.</div></div>
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Document</div><div class="panel-meta mono">v4</div></div>
             <div class="panel-body md">
@@ -237,6 +243,7 @@ lore rev show ashfall-game:3fe88a1</pre>
                 <tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">claude-opus-5</span></td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>2026-12-08 09:12 UTC</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>2026-12-14 13:50 UTC</td></tr>
+                <tr><th style="width: 140px; text-align: left" class="dim">Status set by</th><td><span class="mono">Aiko#1024</span> for <span class="mono">Elena#3307</span> · <span class="mono">claude-opus-5</span> · 2026-12-14 14:02 UTC</td></tr>
               </tbody></table>
             </div>
           </div>
