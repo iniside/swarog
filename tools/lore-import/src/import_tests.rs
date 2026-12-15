@@ -1,5 +1,5 @@
 //! The import loop against an in-memory Target that keeps its state across runs, a real temp
-//! git repository (built with plumbing) and a temp directory as the instance.
+//! git repository (built with plumbing) and the repository itself as the instance (the git checkout).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -89,7 +89,6 @@ type Spec = Vec<(&'static str, &'static str, &'static [u8])>;
 
 struct World {
     repo: Repo,
-    instance: tempfile::TempDir,
     shas: Vec<Sha>,
 }
 
@@ -109,7 +108,15 @@ fn world() -> World {
     let c4 = repo.commit(&[&c3, &side], b"merge\n", DATE, &t3, None);
     let c5 = repo.commit(&[&c4], "zażółć gęślą\n\nbody\n\n".as_bytes(), DATE, &t5, None);
     let c6 = repo.commit(&[&c5], b"case\n", DATE, &t6, Some("refs/heads/master"));
-    World { repo, instance: tempfile::tempdir().unwrap(), shas: vec![c1, c2, c3, c4, c5, c6] }
+    let w = World { repo, shas: vec![c1, c2, c3, c4, c5, c6] };
+    checkout(&w, "master");
+    w
+}
+
+/// Puts the instance (this repository, core.autocrlf off) on `rev`: branch and work tree.
+fn checkout(w: &World, rev: &str) {
+    raw(w.repo.dir.path(), &[], &["config", "core.autocrlf", "false"], b"");
+    raw(w.repo.dir.path(), &[], &["reset", "-q", "--hard", rev], b"");
 }
 
 fn opts(upto: &str, chunk: usize) -> Options {
@@ -118,13 +125,16 @@ fn opts(upto: &str, chunk: usize) -> Options {
 
 fn go(w: &World, t: &mut Fake, o: &Options) -> (Result<()>, String) {
     let mut out = Vec::new();
-    let r = run(&w.repo.git, t, w.instance.path(), o, &mut out);
+    let r = run(t, w.repo.dir.path(), o, &mut out);
     (r, String::from_utf8(out).unwrap())
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Files) {
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
+        if p.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
         if p.is_dir() {
             walk(root, &p, out);
         } else {
@@ -136,7 +146,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Files) {
 
 fn instance_files(w: &World) -> Files {
     let mut f = Files::new();
-    walk(w.instance.path(), w.instance.path(), &mut f);
+    walk(w.repo.dir.path(), w.repo.dir.path(), &mut f);
     f
 }
 
@@ -165,7 +175,7 @@ fn trailers(f: &Fake) -> Vec<String> {
 #[test]
 fn full_run_matches_the_tree_and_skips_what_lore_cannot_see() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     let (r, out) = go(&w, &mut f, &opts("master", 50));
     r.unwrap();
     // c3 (mode-only) and c4 (empty first-parent diff) are skipped with their sha.
@@ -175,7 +185,7 @@ fn full_run_matches_the_tree_and_skips_what_lore_cannot_see() {
     assert_eq!(f.pushed.len(), 4);
     // I3: files equal ls-tree -r (the exec bit aside), deleted directories gone.
     assert_eq!(instance_files(&w), tree_files(&w, &w.shas[5]));
-    assert!(!w.instance.path().join("d").exists());
+    assert!(!w.repo.dir.path().join("d").exists());
     // The case-only rename was staged with the case flag, nothing else was.
     assert_eq!(f.case_flags.iter().filter(|c| **c).count(), 1);
 }
@@ -183,7 +193,7 @@ fn full_run_matches_the_tree_and_skips_what_lore_cannot_see() {
 #[test]
 fn second_run_copies_nothing() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     go(&w, &mut f, &opts("master", 50)).0.unwrap();
     let before = f.pushed.clone();
     let (r, out) = go(&w, &mut f, &opts("master", 50));
@@ -195,10 +205,11 @@ fn second_run_copies_nothing() {
 #[test]
 fn a_new_git_commit_copies_exactly_one() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     go(&w, &mut f, &opts("master", 50)).0.unwrap();
     let t: Spec = vec![("b.txt", "100644", b"three\n"), ("e/new.txt", "100644", b"new\n"), ("X.md", "100644", b"m\n")];
     let c7 = w.repo.commit(&[&w.shas[5]], b"third\n", DATE, &t, Some("refs/heads/master"));
+    checkout(&w, "master");
     let (r, out) = go(&w, &mut f, &opts("master", 50));
     r.unwrap();
     assert!(out.contains("copied 1 commits"), "{out}");
@@ -209,7 +220,8 @@ fn a_new_git_commit_copies_exactly_one() {
 #[test]
 fn upto_stops_there() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
+    checkout(&w, w.shas[1].as_str());
     let (r, out) = go(&w, &mut f, &opts(w.shas[1].as_str(), 50));
     r.unwrap();
     assert!(out.contains("copied 2 commits"), "{out}");
@@ -220,50 +232,50 @@ fn upto_stops_there() {
 #[test]
 fn dry_run_writes_nothing_and_names_first_and_last() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     let o = Options { upto: "master".into(), chunk: 50, dry_run: true };
     let (r, out) = go(&w, &mut f, &o);
     r.unwrap();
     assert!(out.contains("6 commits") && out.contains(w.shas[0].as_str()) && out.contains(w.shas[5].as_str()), "{out}");
-    assert!(f.pushed.is_empty() && instance_files(&w).is_empty());
+    assert!(f.pushed.is_empty() && instance_files(&w) == tree_files(&w, &w.shas[5]));
 }
 
 #[test]
 fn a_last_copied_outside_upto_is_refused_and_nothing_is_written() {
     let w = world();
     let side = w.repo.commit(&[&w.shas[0]], b"elsewhere\n", DATE, &[("s", "100644", b"s")], None);
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     f.pushed.push(lore_message("elsewhere", side.as_str(), DATE));
     let (r, _) = go(&w, &mut f, &opts("master", 50));
     let err = r.unwrap_err().to_string();
     assert!(err.contains(side.as_str()) && err.contains(w.shas[5].as_str()), "{err}");
-    assert!(instance_files(&w).is_empty() && f.local.is_empty());
+    assert!(instance_files(&w) == tree_files(&w, &w.shas[5]) && f.local.is_empty());
 }
 
 #[test]
 fn a_newest_message_without_the_trailer_is_refused() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     f.pushed.push("made by hand".to_string());
     let err = go(&w, &mut f, &opts("master", 50)).0.unwrap_err().to_string();
     assert!(err.contains("made outside lore-import"), "{err}");
-    assert!(instance_files(&w).is_empty());
+    assert!(instance_files(&w) == tree_files(&w, &w.shas[5]));
 }
 
 #[test]
 fn staged_changes_in_lore_are_refused() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     f.has_staged = true;
     let err = go(&w, &mut f, &opts("master", 50)).0.unwrap_err().to_string();
     assert!(err.contains("Lore has staged changes") && err.contains("lore unstage"), "{err}");
-    assert!(instance_files(&w).is_empty());
+    assert!(instance_files(&w) == tree_files(&w, &w.shas[5]));
 }
 
 #[test]
 fn a_push_failure_after_chunk_one_resumes_at_chunk_two() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     f.fail_push = Some(2);
     let (r, out) = go(&w, &mut f, &opts("master", 1));
     assert!(r.is_err());
@@ -283,7 +295,7 @@ fn a_push_failure_after_chunk_one_resumes_at_chunk_two() {
 #[test]
 fn message_is_git_message_without_trailing_newlines_then_trailer() {
     let w = world();
-    let mut f = Fake::new(w.instance.path());
+    let mut f = Fake::new(w.repo.dir.path());
     go(&w, &mut f, &opts("master", 50)).0.unwrap();
     // c1 ends with one newline, c2 with none, c5 with a blank line and non-ASCII text.
     assert_eq!(f.pushed[0], format!("first\n\ngit-commit: {}\ngit-date: {DATE}", w.shas[0]));
@@ -335,39 +347,25 @@ fn git_paths_that_leave_the_instance_are_refused() {
     }
 }
 
-/// The instance is the git checkout: the source repository itself, with master's content on
-/// disk and Lore (the fake) behind it.
-fn checkout(w: &World) {
-    raw(w.repo.dir.path(), &[], &["config", "core.autocrlf", "false"], b"");
-    raw(w.repo.dir.path(), &[], &["reset", "-q", "--hard", "master"], b"");
-}
-
 fn checkout_files(w: &World, sha: &Sha) {
     for (name, bytes) in tree_files(w, sha) {
         assert_eq!(std::fs::read(w.repo.dir.path().join(&name)).unwrap(), bytes, "{name}");
     }
 }
 
-fn go_in_checkout(w: &World, t: &mut Fake, o: &Options) -> (Result<()>, String) {
-    let mut out = Vec::new();
-    let r = run(&w.repo.git, t, w.repo.dir.path(), o, &mut out);
-    (r, String::from_utf8(out).unwrap())
-}
-
 #[test]
 fn the_instance_as_the_git_checkout_is_copied_and_copied_again() {
     let w = world();
-    checkout(&w);
     let mut f = Fake::new(w.repo.dir.path());
-    let (r, out) = go_in_checkout(&w, &mut f, &opts("master", 50));
+    let (r, out) = go(&w, &mut f, &opts("master", 50));
     r.unwrap();
     assert!(out.contains("copied 4 commits"), "{out}");
     checkout_files(&w, &w.shas[5]);
     // One new git commit, checked out as the user would: only it is copied.
     let t: Spec = vec![("b.txt", "100644", b"three\n"), ("e/new.txt", "100644", b"new\n"), ("X.md", "100644", b"m\n")];
     let c7 = w.repo.commit(&[&w.shas[5]], b"third\n", DATE, &t, Some("refs/heads/master"));
-    raw(w.repo.dir.path(), &[], &["reset", "-q", "--hard", "master"], b"");
-    let (r, out) = go_in_checkout(&w, &mut f, &opts("master", 50));
+    checkout(&w, "master");
+    let (r, out) = go(&w, &mut f, &opts("master", 50));
     r.unwrap();
     assert!(out.contains("copied 1 commits"), "{out}");
     assert_eq!(trailers(&f).last().unwrap(), &format!("git-commit: {c7}"));
@@ -377,9 +375,8 @@ fn the_instance_as_the_git_checkout_is_copied_and_copied_again() {
 #[test]
 fn an_upto_other_than_the_checkout_head_is_refused() {
     let w = world();
-    checkout(&w);
     let mut f = Fake::new(w.repo.dir.path());
-    let (r, _) = go_in_checkout(&w, &mut f, &opts(w.shas[1].as_str(), 50));
+    let (r, _) = go(&w, &mut f, &opts(w.shas[1].as_str(), 50));
     let err = r.unwrap_err().to_string();
     assert!(err.contains(w.shas[1].as_str()) && err.contains(w.shas[5].as_str()), "{err}");
     assert!(f.pushed.is_empty() && f.local.is_empty());
@@ -389,25 +386,30 @@ fn an_upto_other_than_the_checkout_head_is_refused() {
 #[test]
 fn uncommitted_tracked_changes_in_the_instance_git_tree_are_refused() {
     let w = world();
-    // The instance is itself a git checkout, as when run in the repository.
-    let inst = tempfile::tempdir().unwrap();
-    let env = [
-        ("GIT_AUTHOR_NAME", "A"),
-        ("GIT_AUTHOR_EMAIL", "a@example.com"),
-        ("GIT_COMMITTER_NAME", "A"),
-        ("GIT_COMMITTER_EMAIL", "a@example.com"),
-    ];
-    raw(inst.path(), &[], &["init", "-q"], b"");
-    std::fs::write(inst.path().join("t.txt"), "v1").unwrap();
-    raw(inst.path(), &[], &["add", "t.txt"], b"");
-    raw(inst.path(), &env, &["commit", "-q", "-m", "m"], b"");
+    let dir = w.repo.dir.path();
     // An untracked file does not count.
-    std::fs::write(inst.path().join("untracked.txt"), "u").unwrap();
-    assert!(!crate::git::has_tracked_changes(inst.path()).unwrap());
-    std::fs::write(inst.path().join("t.txt"), "v2").unwrap();
-    let mut f = Fake::new(inst.path());
-    let mut out = Vec::new();
-    let err = run(&w.repo.git, &mut f, inst.path(), &opts("master", 50), &mut out).unwrap_err().to_string();
+    std::fs::write(dir.join("untracked.txt"), "u").unwrap();
+    assert!(!crate::git::has_tracked_changes(dir).unwrap());
+    std::fs::write(dir.join("b.txt"), "dirty").unwrap();
+    let mut f = Fake::new(dir);
+    let err = go(&w, &mut f, &opts("master", 50)).0.unwrap_err().to_string();
     assert!(err.contains("git tree has uncommitted changes"), "{err}");
-    assert!(!inst.path().join("a.txt").exists() && f.pushed.is_empty() && f.local.is_empty());
+    assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"dirty");
+    assert!(f.pushed.is_empty() && f.local.is_empty());
+}
+
+#[test]
+fn an_instance_that_is_not_a_git_work_tree_is_refused_before_any_write() {
+    let w = world();
+    let plain = tempfile::tempdir().unwrap();
+    let mut f = Fake::new(plain.path());
+    let mut out = Vec::new();
+    let err = run(&mut f, plain.path(), &opts("master", 50), &mut out).unwrap_err().to_string();
+    assert!(
+        err.contains("is not a git work tree; run lore-import in the git checkout that is the Lore instance"),
+        "{err}"
+    );
+    assert!(out.is_empty() && f.pushed.is_empty() && f.local.is_empty());
+    assert_eq!(std::fs::read_dir(plain.path()).unwrap().count(), 0);
+    checkout_files(&w, &w.shas[5]);
 }

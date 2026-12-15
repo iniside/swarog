@@ -250,14 +250,9 @@ pub(crate) fn is_work_tree(dir: &Path) -> Result<bool> {
     Ok(inside.status.success())
 }
 
-/// Whether the git working tree at `dir` has uncommitted changes to tracked files. A directory
-/// that is not inside a git work tree has none (the production instance is the git checkout;
-/// the skip only serves a plain directory).
+/// Whether the git working tree at `dir` has uncommitted changes to tracked files.
 pub(crate) fn has_tracked_changes(dir: &Path) -> Result<bool> {
     let git = Git::new(dir);
-    if !is_work_tree(dir)? {
-        return Ok(false);
-    }
     Ok(!git.run_text(&["status", "--porcelain", "--untracked-files=no"])?.is_empty())
 }
 

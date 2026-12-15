@@ -23,12 +23,18 @@ pub(crate) fn lore_message(message: &str, sha: &str, date: &str) -> String {
 
 /// Copies every first-parent commit after the target's last copied one, up to `opts.upto`.
 pub(crate) fn run(
-    git: &Git,
     target: &mut dyn Target,
     instance: &Path,
     opts: &Options,
     out: &mut dyn Write,
 ) -> Result<()> {
+    if !crate::git::is_work_tree(instance)? {
+        bail!(
+            "{} is not a git work tree; run lore-import in the git checkout that is the Lore instance",
+            instance.display()
+        );
+    }
+    let git = &Git::new(instance);
     let upto = git.resolve(&opts.upto)?;
     let last = target.last_copied()?;
     if let Some(l) = &last {
@@ -51,13 +57,11 @@ pub(crate) fn run(
     if crate::git::has_tracked_changes(instance)? {
         bail!("git tree has uncommitted changes ({}); commit them first, nothing written", instance.display());
     }
-    // The copy rewrites the instance tree commit by commit; when the instance is the git
-    // checkout it must end on HEAD's content, so only HEAD may be the end point.
-    if crate::git::is_work_tree(instance)? {
-        let head = Git::new(instance).resolve("HEAD")?;
-        if head != upto {
-            bail!("--upto {upto} is not the instance HEAD {head}; the tree would be left rewritten, nothing written");
-        }
+    // The copy rewrites the instance tree commit by commit; the instance is the git checkout, so
+    // it must end on HEAD's content and only HEAD may be the end point.
+    let head = git.resolve("HEAD")?;
+    if head != upto {
+        bail!("--upto {upto} is not the instance HEAD {head}; the tree would be left rewritten, nothing written");
     }
     if target.has_staged()? {
         bail!("Lore has staged changes; lore unstage them and run again");
