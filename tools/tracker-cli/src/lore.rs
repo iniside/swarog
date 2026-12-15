@@ -207,15 +207,16 @@ fn one_line(name: &str, value: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-/// The `--task`, `--agent` and `--model` values, each refused unless it is one non-empty line.
+/// The `--task`, `--agent` and `--model` values, each refused unless it is one non-empty line, and trimmed:
+/// `tracker lore` and `tracker mr merge` both sign with these trimmed values.
 pub fn signing_flags(args: &Args) -> Result<(Option<&str>, Option<&str>, Option<&str>), Fail> {
-    let (task, agent, model) = (args.value("task")?, args.value("agent")?, args.value("model")?);
-    for (name, value) in [("task", task), ("agent", agent), ("model", model)] {
-        if let Some(value) = value {
-            one_line(name, value)?;
-        }
-    }
-    Ok((task, agent, model))
+    Ok((signing_flag(args, "task")?, signing_flag(args, "agent")?, signing_flag(args, "model")?))
+}
+
+fn signing_flag<'a>(args: &'a Args, name: &str) -> Result<Option<&'a str>, Fail> {
+    let Some(value) = args.value(name)? else { return Ok(None) };
+    one_line(name, value)?;
+    Ok(Some(value.trim()))
 }
 
 /// Refuses an item key the tracker does not know (its `tracker.getItem` answer, a 404 included).

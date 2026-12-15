@@ -31,7 +31,7 @@ credentials, not the agent's) and never another profile. Commands and flags:
    description with `mr edit <id> --description-file <path|->`. A push moves the source head,
    so earlier verdicts show `older revision` until the reviewer reviews the new head.
 6. `mr merge <id> --task <key> --agent <your agent name> --model <your model>` when `merge allowed` is yes; the
-   flags sign the merge revision with `Task:`, `Agent:` and `Model:` trailers (you, the merging agent, with your own
+   three flags are required and sign the merge revision with `Task:`, `Agent:` and `Model:` trailers (you, the merging agent, with your own
    agent name and model). It merges the target in your working copy
    and pushes, which leaves the working copy on the target. If it reports that the push was
    refused because the target moved, do not rerun `mr merge` (the merge is already committed locally, so
@@ -39,7 +39,7 @@ credentials, not the agent's) and never another profile. Commands and flags:
    `lore -- sync <target>@LATEST`, resolve any conflicts and commit, then `lore -- push`. That recovery is untested; if `sync` does
    not keep the local merge commit, stop and report instead of improvising.
 7. Blocking findings (changes requested) you fix. When only non-blocking findings remain and
-   `mr show` still blocks the merge, use `mr merge <id> --override "<reason>"` instead of
+   `mr show` still blocks the merge, use `mr merge <id> --task <key> --agent <your agent name> --model <your model> --override "<reason>"` instead of
    another round; the repository rules must allow it (`mr rules`), and it covers only the
    current source head.
 

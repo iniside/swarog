@@ -488,18 +488,20 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
 /// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
 /// revision's message is [`merge_message`] of the source branch's name, the merge request's title and description
-/// and the `--task`, `--agent` and `--model` trailers: each optional, validated as `tracker lore` validates them
-/// (one non-empty line; a task key the tracker does not know is refused before anything runs), and a trailer
-/// whose flag is absent is left out (no claim lookup).
+/// and the `--task`, `--agent` and `--model` trailers: all three required (a missing one is a usage error before
+/// any request), validated and trimmed as `tracker lore` does (one non-empty line; a task key the tracker does
+/// not know is refused before anything runs; no claim lookup). Requiring them keeps the trailers the message's
+/// last paragraph, so a description that ends in trailer-like lines is never read as the revision's trailers.
 pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["override", "task", "agent", "model"])?;
     let id = args::one_word(rest, "a merge request id")?;
     let reason = args.value("override")?;
-    let (task, agent, model) = lore::signing_flags(args)?;
+    let (task, agent, model) = match lore::signing_flags(args)? {
+        (Some(task), Some(agent), Some(model)) => (task, agent, model),
+        _ => return Err(Fail::usage("`mr merge` needs --task <item>, --agent <type> and --model <m>: they sign the merge revision")),
+    };
     let session = own_session(ctx)?;
-    if let Some(task) = task {
-        lore::known_task(&session, task)?;
-    }
+    lore::known_task(&session, task)?;
     let mut view = get(&session, id, "", 1)?;
     let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
     if let (Some(reason), true) = (reason, blocked) {
@@ -602,18 +604,20 @@ fn name_line(output: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The trailers the merging agent signs the merge revision with; an absent one is left out.
+/// The trailers the merging agent signs the merge revision with.
 struct Signature<'a> {
-    task: Option<&'a str>,
-    agent: Option<&'a str>,
-    model: Option<&'a str>,
+    task: &'a str,
+    agent: &'a str,
+    model: &'a str,
 }
 
 /// The merge revision's message for merging branch `source`: the subject "Merge <source>: <title>" (the whole
 /// title, its whitespace runs folded to one space; a blank title gives "Merge <source>"), then a blank line and
 /// the description as written, trimmed, when it is not blank, then a blank line and the `Task:`, `Agent:` and
-/// `Model:` trailers that are given. The message goes to Lore as one argument, with no shell between, and Lore
-/// keeps it whole as the revision's message.
+/// `Model:` trailers (their values as [`lore::signing_flags`] gives them, already trimmed). The trailers are always
+/// the last paragraph, which is the one the server reads trailers from (modules/tracker/src/trailers.rs
+/// `trailers_of`). The message goes to Lore as one argument, with no shell between, and Lore keeps it whole as
+/// the revision's message.
 fn merge_message(source: &str, title: &str, description: &str, signature: &Signature) -> String {
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut message = if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") };
@@ -623,14 +627,7 @@ fn merge_message(source: &str, title: &str, description: &str, signature: &Signa
         message.push_str("\n\n");
         message.push_str(description);
     }
-    let trailers: Vec<String> = [("Task", signature.task), ("Agent", signature.agent), ("Model", signature.model)]
-        .into_iter()
-        .filter_map(|(name, value)| value.map(|value| format!("{name}: {}", value.trim())))
-        .collect();
-    if !trailers.is_empty() {
-        message.push_str("\n\n");
-        message.push_str(&trailers.join("\n"));
-    }
+    message.push_str(&format!("\n\nTask: {}\nAgent: {}\nModel: {}", signature.task, signature.agent, signature.model));
     message
 }
 

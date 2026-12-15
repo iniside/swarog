@@ -435,7 +435,7 @@ fn every_write_refuses_an_inherited_key() {
         vec!["mr", "request-changes", "mr-4", "--head", HEAD, "x"],
         vec!["mr", "close", "mr-4"],
         vec!["mr", "reopen", "mr-4"],
-        vec!["mr", "merge", "mr-4"],
+        vec!["mr", "merge", "mr-4", "--task", "TRK-5", "--agent", "a", "--model", "m"],
         vec!["mr", "set-rules", "--repo", REPO, "--review", "off"],
     ] {
         let (code, _, err) = run(&dir.env(), &argv);
@@ -518,8 +518,8 @@ fn lore_caller(base: &str) -> TempDir {
     dir
 }
 
-/// Runs `tracker <argv>` through `mr merge` with the scripted runner.
-fn merge_with(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fail>, String) {
+/// Runs `tracker <argv>` through `mr merge` with the scripted runner, `argv` as given.
+fn merge_raw(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fail>, String) {
     let env = dir.env();
     let argv: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
     let args = args::parse(&argv).unwrap();
@@ -528,6 +528,18 @@ fn merge_with(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fa
     let mut out = Vec::new();
     let result = merge(&ctx, &args, &words[2..], &mut out, runner);
     (result, String::from_utf8(out).unwrap())
+}
+
+const ITEM: &str = r#"{"key":"TRK-5","title":"Fix it","state":"in_progress"}"#;
+
+/// The signing flags every merge needs, and the trailer paragraph they give.
+const SIGN: [&str; 6] = ["--task", "TRK-5", "--agent", "lore-implementer", "--model", "opus"];
+const TRAILERS: &str = "Task: TRK-5\nAgent: lore-implementer\nModel: opus";
+
+/// [`merge_raw`] with [`SIGN`] appended; the server must first answer the task check (`ITEM`).
+fn merge_with(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fail>, String) {
+    let argv: Vec<&str> = argv.iter().chain(&SIGN).copied().collect();
+    merge_raw(dir, &argv, runner)
 }
 
 fn refusal(result: Result<(), Fail>) -> String {
@@ -541,14 +553,14 @@ const SIX: [&str; 6] = [
     "branch info feature",
     "branch switch main",
     "branch info main",
-    "branch merge start feature --message Merge feature",
+    "branch merge start feature --message Merge feature\n\nTask: TRK-5\nAgent: lore-implementer\nModel: opus",
     "branch info main",
     "push",
 ];
 
 #[test]
 fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
-    let (base, seen) = stub(vec![(200, ALLOWED)]);
+    let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, out) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
@@ -559,14 +571,15 @@ fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
         assert_eq!(call.env, vec![("LORE_IDENTITY_TOKEN".to_string(), "lore-access".to_string())]);
         assert_eq!(call.remove, vec!["LORE_ACCESS_TOKEN".to_string()]);
     }
+    assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
     let get = seen.recv().unwrap();
     assert_eq!(get.line, post("/review/merge-requests/mr-1/get"));
-    assert!(seen.try_recv().is_err(), "one read, no other request");
+    assert!(seen.try_recv().is_err(), "the task check and one read, no other request");
 }
 
 #[test]
 fn a_blocked_merge_prints_the_blockers_and_runs_no_lore() {
-    let (base, _seen) = stub(vec![(200, BLOCKED)]);
+    let (base, _seen) = stub(vec![(200, ITEM), (200, BLOCKED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
@@ -577,11 +590,12 @@ fn a_blocked_merge_prints_the_blockers_and_runs_no_lore() {
 
 #[test]
 fn override_posts_at_the_shown_head_then_rereads_and_merges() {
-    let (base, seen) = stub(vec![(200, BLOCKED), (200, OVERRIDDEN), (200, ALLOWED)]);
+    let (base, seen) = stub(vec![(200, ITEM), (200, BLOCKED), (200, OVERRIDDEN), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
     assert_eq!(result, Ok(()));
+    assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     let overridden = seen.recv().unwrap();
     assert_eq!(overridden.line, post("/review/merge-requests/mr-1/override"));
@@ -592,11 +606,12 @@ fn override_posts_at_the_shown_head_then_rereads_and_merges() {
 
 #[test]
 fn override_is_skipped_when_the_gate_already_allows() {
-    let (base, seen) = stub(vec![(200, ALLOWED)]);
+    let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
     assert_eq!(result, Ok(()));
+    assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     assert!(seen.try_recv().is_err(), "one read, no override request");
     assert_eq!(runner.commands(), SIX);
@@ -604,7 +619,7 @@ fn override_is_skipped_when_the_gate_already_allows() {
 
 #[test]
 fn a_local_source_ahead_of_the_reviewed_head_is_refused_before_the_switch() {
-    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info("b2b2")]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
@@ -615,7 +630,7 @@ fn a_local_source_ahead_of_the_reviewed_head_is_refused_before_the_switch() {
 
 #[test]
 fn branch_info_without_a_latest_line_is_refused() {
-    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![(0, "  Remote Latest: a1a1\n".to_string())]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
@@ -626,7 +641,7 @@ fn branch_info_without_a_latest_line_is_refused() {
 
 #[test]
 fn a_merge_that_leaves_the_target_unchanged_is_not_pushed() {
-    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-1")]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
@@ -637,12 +652,12 @@ fn a_merge_that_leaves_the_target_unchanged_is_not_pushed() {
 
 #[test]
 fn a_failing_branch_merge_stops_before_the_push() {
-    let (base, _seen) = stub(vec![(200, ALLOWED)]);
+    let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), (1, String::new())]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
-    assert!(message.contains("`lore branch merge start feature --message Merge feature` exited 1"), "{message}");
+    assert!(message.contains(&format!("`lore {}` exited 1", SIX[3])), "{message}");
     assert_eq!(runner.commands(), SIX[..4]);
 }
 
@@ -657,10 +672,10 @@ fn allowed_described(title: &str, description: &str) -> &'static str {
     ALLOWED.replacen(r#""number":7,"#, &fields, 1).leak()
 }
 
-/// The argument words of the `lore branch merge start` call `mr merge` made for the view `view`, the source's
-/// `lore branch info` answering with `source_info`.
+/// The argument words of the `lore branch merge start` call `mr merge mr-1` signed with [`SIGN`] made for the view
+/// `view`, the source's `lore branch info` answering with `source_info`.
 fn merge_start_args(view: &'static str, source_info: (i32, String)) -> Vec<String> {
-    signed_merge_start_args(view, source_info, &[], vec![])
+    signed_merge_start_args(view, source_info, &SIGN, vec![(200, ITEM)])
 }
 
 /// [`merge_start_args`] for `mr merge mr-1 <flags>`, the server first answering `before` (the task check).
@@ -671,7 +686,7 @@ fn signed_merge_start_args(view: &'static str, source_info: (i32, String), flags
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![source_info, ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(flags).copied().collect();
-    let (result, _) = merge_with(&dir, &argv, &runner);
+    let (result, _) = merge_raw(&dir, &argv, &runner);
     assert_eq!(result, Ok(()));
     let calls = runner.calls.borrow();
     let start = calls.iter().find(|call| call.args.starts_with("branch merge start ")).expect("a merge start");
@@ -682,44 +697,43 @@ fn signed_merge_start_args(view: &'static str, source_info: (i32, String), flags
 fn the_merge_message_is_the_source_name_and_the_title() {
     let view = allowed_titled("fix(tracker): merges carry a title");
     let args = merge_start_args(view, info_of("swg-13", MERGE_HEAD));
-    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge swg-13: fix(tracker): merges carry a title"]);
+    let message = format!("Merge swg-13: fix(tracker): merges carry a title\n\n{TRAILERS}");
+    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", message.as_str()]);
 }
 
 #[test]
 fn the_merge_message_keeps_the_whole_title_on_one_line_as_one_argument() {
     let title = format!("a \"quoted\"\n `title`  {}", "x".repeat(100));
     let args = merge_start_args(allowed_titled(&title), info(MERGE_HEAD));
-    let message = format!("Merge feature: a \"quoted\" `title` {}", "x".repeat(100));
+    let message = format!("Merge feature: a \"quoted\" `title` {}\n\n{TRAILERS}", "x".repeat(100));
     assert_eq!(args, ["branch", "merge", "start", "feature", "--message", message.as_str()]);
 }
 
 #[test]
 fn a_blank_title_falls_back_to_merge_source() {
     let args = merge_start_args(allowed_titled(" \n "), info(MERGE_HEAD));
-    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge feature"]);
+    assert_eq!(args[5], format!("Merge feature\n\n{TRAILERS}"));
 }
 
 #[test]
 fn without_a_branch_name_line_the_message_names_the_source_id() {
     let unnamed = (0, format!("  Latest: {MERGE_HEAD}\n"));
     let args = merge_start_args(allowed_titled("Add x"), unnamed);
-    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge feature: Add x"]);
+    assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
 }
 
 #[test]
 fn the_description_follows_the_subject_after_a_blank_line() {
     let view = allowed_described("Add x", "\r\n  What changed:\r\n\r\n- a thing\r\n\r\n");
     let args = merge_start_args(view, info(MERGE_HEAD));
-    assert_eq!(args[5], "Merge feature: Add x\n\nWhat changed:\n\n- a thing");
+    assert_eq!(args[5], format!("Merge feature: Add x\n\nWhat changed:\n\n- a thing\n\n{TRAILERS}"));
 }
 
 #[test]
 fn a_blank_description_is_left_out() {
     let args = merge_start_args(allowed_described("Add x", " \n\t "), info(MERGE_HEAD));
-    assert_eq!(args[5], "Merge feature: Add x");
+    assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
 }
-
-const ITEM: &str = r#"{"key":"TRK-5","title":"Fix it","state":"in_progress"}"#;
 
 #[test]
 fn the_flags_sign_the_merge_with_a_trailer_paragraph() {
@@ -730,10 +744,39 @@ fn the_flags_sign_the_merge_with_a_trailer_paragraph() {
 }
 
 #[test]
-fn only_the_given_flags_are_trailers_and_no_claim_is_read() {
-    let flags = ["--agent", "lore-implementer", "--model", "opus"];
-    let args = signed_merge_start_args(allowed_titled("Add x"), info(MERGE_HEAD), &flags, vec![]);
-    assert_eq!(args[5], "Merge feature: Add x\n\nAgent: lore-implementer\nModel: opus");
+fn a_merge_missing_any_signing_flag_is_a_usage_error_before_any_request() {
+    let missing: [&[&str]; 4] = [
+        &[],
+        &["--agent", "lore-implementer", "--model", "opus"],
+        &["--task", "TRK-5", "--model", "opus"],
+        &["--task", "TRK-5", "--agent", "lore-implementer", "--override", "nits"],
+    ];
+    for flags in missing {
+        let (base, seen) = stub(vec![]);
+        let dir = lore_caller(&base);
+        let runner = Scripted::new(vec![]);
+        let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(flags).copied().collect();
+        let (result, _) = merge_raw(&dir, &argv, &runner);
+        assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("needs --task <item>, --agent <type> and --model <m>")), "{flags:?}: {result:?}");
+        assert!(seen.try_recv().is_err(), "{flags:?}: no request");
+        assert!(runner.commands().is_empty(), "{flags:?}: no lore");
+    }
+}
+
+#[test]
+fn a_description_ending_in_trailer_like_lines_is_followed_by_the_flag_trailers() {
+    let view = allowed_described("Add x", "What changed.\n\nTests: 5 passed\nTask: SWG-3\n");
+    let args = merge_start_args(view, info(MERGE_HEAD));
+    assert_eq!(args[5], format!("Merge feature: Add x\n\nWhat changed.\n\nTests: 5 passed\nTask: SWG-3\n\n{TRAILERS}"));
+    let last = args[5].rsplit("\n\n").next().unwrap();
+    assert_eq!(last, TRAILERS, "the server reads trailers from the last paragraph only");
+}
+
+#[test]
+fn the_flag_values_are_trimmed_in_the_trailers() {
+    let flags = ["--task", " TRK-5 ", "--agent", "\tlore-implementer ", "--model", " opus"];
+    let args = signed_merge_start_args(allowed_titled("Add x"), info(MERGE_HEAD), &flags, vec![(200, ITEM)]);
+    assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
 }
 
 #[test]
@@ -741,7 +784,7 @@ fn the_task_key_is_checked_before_the_view_is_read() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
-    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--task", "TRK-5"], &runner);
+    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a", "--model", "m"], &runner);
     assert_eq!(result, Ok(()));
     assert!(seen.recv().unwrap().line.contains("TRK-5"));
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
@@ -752,7 +795,7 @@ fn an_unknown_task_is_refused_before_the_merge_request_is_read_or_lore_runs() {
     let (base, seen) = stub(vec![(404, "tracker: not found")]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![]);
-    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--task", "TRK-99"], &runner);
+    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-99", "--agent", "a", "--model", "m"], &runner);
     assert!(matches!(result, Err(Fail::Failed { status: Some(404), .. })), "{result:?}");
     seen.recv().unwrap();
     assert!(seen.try_recv().is_err(), "only the task check");
@@ -766,7 +809,7 @@ fn a_flag_that_is_not_one_non_empty_line_is_refused_before_any_request() {
         let dir = lore_caller(&base);
         let runner = Scripted::new(vec![]);
         let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(&flags).copied().collect();
-        let (result, _) = merge_with(&dir, &argv, &runner);
+        let (result, _) = merge_raw(&dir, &argv, &runner);
         assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("must be one non-empty line")), "{flags:?}: {result:?}");
         assert!(seen.try_recv().is_err(), "{flags:?}: no request");
         assert!(runner.commands().is_empty());

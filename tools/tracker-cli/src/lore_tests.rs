@@ -204,6 +204,16 @@ fn commit_gains_a_trailer_paragraph_from_the_flags() {
 }
 
 #[test]
+fn the_flag_values_are_trimmed_in_the_trailers() {
+    let (base, seen) = stub(vec![(200, ITEM)]);
+    let argv = ["lore", "--task", " TRK-5 ", "--agent", "\timplementer ", "--model", " opus", "--", "commit", "fix: a thing"];
+    let (result, runner) = signed(&base, &argv);
+    assert_eq!(result, Ok(0));
+    assert_eq!(message_of(&runner), "fix: a thing\n\nTask: TRK-5\nAgent: implementer\nModel: opus");
+    assert!(seen.recv_timeout(WAIT).unwrap().line.contains("/TRK-5/"), "the trimmed key is checked");
+}
+
+#[test]
 fn the_one_claim_is_the_task_and_an_existing_paragraph_is_extended() {
     let (base, seen) = stub(vec![(200, ONE_CLAIM)]);
     let (result, runner) = signed(&base, &["lore", "--agent", "dev", "--", "commit", "fix: x\n\nbody\n\nSigned-off-by: Me"]);

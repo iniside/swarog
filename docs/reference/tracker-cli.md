@@ -77,7 +77,7 @@ else the profile's one claimed item; none or several claims without `--task` is 
 and `Model: <model>` (`--model`; not added when the message holds `Co-Authored-By` or `Model:`), each only when given and
 not already in the message. A `Task:` the tracker does not know (`tracker.getItem` fails) is refused before Lore runs; a
 message already holding `Task:` is checked, not doubled, and one that disagrees with `--task` is a usage error. A flag value
-must be one non-empty line. `--task`, `--agent` and `--model` on any other Lore command are a usage error. Every other
+must be one non-empty line and is trimmed. `--task`, `--agent` and `--model` on any other Lore command are a usage error. Every other
 command passes through verbatim, merge, cherry-pick and revert and the per-link and per-layer messages unsigned (a known
 limit in `docs/todo/tracker.md`). The profile's account is not changed by `--model`; the model is per commit.
 
@@ -188,7 +188,7 @@ mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
 mr resolve <id> <comment-id>
 mr approve <id> --head <h> [body]
 mr request-changes <id> --head <h> <body>
-mr merge <id> [--override <reason>] [--task <item>] [--agent <type>] [--model <m>]
+mr merge <id> --task <item> --agent <type> --model <m> [--override <reason>]
 ```
 
 - `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
@@ -209,10 +209,12 @@ mr merge <id> [--override <reason>] [--task <item>] [--agent <type>] [--model <m
   The merge revision's message is the subject "Merge <source name>: <title>" (the whole title, its whitespace runs folded
   to one space; "Merge <source name>" for a blank title), then a blank line and the request's description as written
   (trimmed; left out when blank), then a blank line and a trailer paragraph of `Task: <item>`, `Agent: <type>` and
-  `Model: <m>` from `--task`, `--agent` and `--model`. The three flags are optional and checked as `lore`'s are (one
-  non-empty line each; a `--task` key the tracker does not know is refused before the gate is read); a flag not given
-  leaves its trailer out, and an absent `--task` is not filled from the profile's claim. The message goes to Lore as one
-  argument and Lore keeps it whole, so an agent that merges passes all three to sign the merge. A Lore
+  `Model: <m>` from `--task`, `--agent` and `--model`. The three flags are required: a missing one is a usage error
+  before any request (`--task` is not filled from the profile's claim). They are checked as `lore`'s are (one non-empty
+  line each, trimmed, as `lore` trims them; a `--task` key the tracker does not know is refused before the gate is read).
+  The trailer paragraph is always the message's last, the paragraph the server reads trailers from, so a description
+  that ends in trailer-like lines (`Tests: 5 passed`, `Task: SWG-3`) never becomes the merge revision's trailers. The
+  message goes to Lore as one argument and Lore keeps it whole. A Lore
   command that exits non-zero stops the sequence. When the target's Latest is the same before and after the merge start,
   it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
   the target. Review marks the request merged when the push arrives; the command does not wait for that.
