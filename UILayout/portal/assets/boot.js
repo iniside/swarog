@@ -12,6 +12,13 @@
   }
   document.documentElement.dataset.theme = theme;
 
+  var WKEY = "lore.width";
+  var WIDTHS = ["standard", "wide", "full"];
+  var width;
+  try { width = localStorage.getItem(WKEY); } catch (e) { width = null; }
+  if (WIDTHS.indexOf(width) < 0) width = "standard";
+  document.documentElement.dataset.width = width;
+
   var MOON = '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"></path>';
   var SUN = '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>';
   function icon(body) {
@@ -92,6 +99,27 @@
         document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }
     }
+    var group = null;
+    if (bar) {
+      group = document.createElement("div");
+      group.className = "width-switch";
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "Page width");
+      WIDTHS.forEach(function (w) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("data-w", w);
+        b.textContent = w.charAt(0).toUpperCase() + w.slice(1);
+        b.setAttribute("aria-pressed", String(w === document.documentElement.dataset.width));
+        b.addEventListener("click", function () {
+          document.documentElement.dataset.width = w;
+          try { localStorage.setItem(WKEY, w); } catch (e) { /* ignore */ }
+          var all = group.querySelectorAll("button");
+          for (var j = 0; j < all.length; j++) all[j].setAttribute("aria-pressed", String(all[j] === b));
+        });
+        group.appendChild(b);
+      });
+    }
     var btn = null;
     if (bar) {
       btn = document.createElement("button");
@@ -123,7 +151,9 @@
       });
       paint();
       var account = bar.querySelector('[aria-label="Account menu"]');
-      bar.insertBefore(btn, account.closest(".acct") || account);
+      var anchor = account.closest(".acct") || account;
+      bar.insertBefore(group, anchor);
+      bar.insertBefore(btn, anchor);
     } else {
       paint();
     }

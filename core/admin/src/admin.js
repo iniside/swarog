@@ -14,6 +14,32 @@
   root.dataset.theme = storedTheme() ||
     (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
+  var WIDTHS = ["standard", "wide", "full"];
+  function storedWidth() {
+    try {
+      var w = localStorage.getItem("swg.width");
+      return WIDTHS.indexOf(w) >= 0 ? w : "standard";
+    } catch (e) {
+      return "standard";
+    }
+  }
+  root.dataset.width = storedWidth();
+
+  function paintWidth() {
+    document.querySelectorAll(".width-switch button").forEach(function (b) {
+      b.setAttribute("aria-pressed", String(b.dataset.w === root.dataset.width));
+    });
+  }
+
+  function setWidth(w) {
+    if (WIDTHS.indexOf(w) < 0) return;
+    root.dataset.width = w;
+    try {
+      localStorage.setItem("swg.width", w);
+    } catch (e) { /* storage unavailable */ }
+    paintWidth();
+  }
+
   function toggleTheme() {
     root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
     try {
@@ -480,6 +506,10 @@
       openPalette();
       return;
     }
+    if ((el = t.closest(".width-switch button"))) {
+      setWidth(el.dataset.w);
+      return;
+    }
     if ((el = t.closest("[data-action=theme]"))) {
       toggleTheme();
       return;
@@ -722,6 +752,7 @@
   document.addEventListener("htmx:afterSettle", countAttention);
 
   document.addEventListener("DOMContentLoaded", function () {
+    paintWidth();
     armToasts(document);
     focusModal();
     countAttention();

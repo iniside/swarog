@@ -171,6 +171,7 @@ window.REG = (() => {
       <span class="devbar">
         <select class="select" title="Preview panel state (mockup only)" onchange="REG.setForce(this.value)">${states.map(s => `<option value="${s}" ${UI.state.force === s ? "selected" : ""}>${s ? "State: " + s : "State: as designed"}</option>`).join("")}</select>
         <button class="top-btn ${UI.state.annot ? "on" : ""}" id="annot-btn" onclick="REG.toggleAnnot()" title="Outline every contributed fragment">${icon("layers")}<span class="hide-tablet">Show contributions</span></button>
+        <div class="width-switch" role="group" aria-label="Page width">${["standard", "wide", "full"].map(w => `<button type="button" data-w="${w}" aria-pressed="${width() === w}" onclick="REG.setWidth('${w}')">${w[0].toUpperCase() + w.slice(1)}</button>`).join("")}</div>
         <button class="top-btn" onclick="REG.toggleTheme()" aria-label="Toggle theme">${icon(UI.state.theme === "dark" ? "sun" : "moon")}</button>
       </span>
     </header>`;
@@ -205,6 +206,8 @@ window.REG = (() => {
 
   function setForce(v) { UI.state.force = v; render(); }
   function toggleAnnot() { UI.state.annot = !UI.state.annot; try { localStorage.setItem("swg.annot", UI.state.annot ? "1" : "0"); } catch (e) { /* ignore */ } render(); }
+  function width() { let w = "standard"; try { w = localStorage.getItem("swg.width") || w; } catch (e) { /* ignore */ } w = ["standard", "wide", "full"].includes(w) ? w : "standard"; document.documentElement.dataset.width = w; return w; }
+  function setWidth(w) { try { localStorage.setItem("swg.width", w); } catch (e) { /* ignore */ } document.documentElement.dataset.width = w; render(); }
   function toggleTheme() { UI.state.theme = UI.state.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = UI.state.theme; try { localStorage.setItem("swg.theme", UI.state.theme); } catch (e) { /* ignore */ } render(); }
 
   function healthPop(ev) {
@@ -237,5 +240,5 @@ window.REG = (() => {
     input.focus();
   }
 
-  return { sections, nav, search, tiles, attention, userTabs, userFacts, characterTabs, characterFacts, groupTabs, groupFacts, userHeaderActions, userRowActions, mount, render, setForce, toggleAnnot, toggleTheme, healthPop, openSearch };
+  return { sections, nav, search, tiles, attention, userTabs, userFacts, characterTabs, characterFacts, groupTabs, groupFacts, userHeaderActions, userRowActions, mount, render, setForce, toggleAnnot, toggleTheme, setWidth, healthPop, openSearch };
 })();

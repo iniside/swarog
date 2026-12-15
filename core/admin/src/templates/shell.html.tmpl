@@ -37,6 +37,7 @@
 <div class="crumbs">{% for c in shell.crumbs %}{% if loop.last %}<span class="cur" id="crumb-cur">{{ c.label }}</span>{% elif c.href %}<a href="{{ c.href }}">{{ c.label }}</a><span class="sep">/</span>{% else %}<span>{{ c.label }}</span><span class="sep">/</span>{% endif %}{% endfor %}</div>
 <button type="button" class="search-trigger" data-action="palette">{{ ui.icon("search") }}<span class="grow" style="text-align:left">Search users, repositories, keys…</span><span class="kbd">Ctrl K</span></button>
 <button type="button" class="top-btn" id="health-btn" data-popover="health" title="System health"><span class="health-pill">{% if shell.health %}<span class="dot {{ 'err' if shell.health.unhealthy else 'ok' }}"></span><span class="hide-tablet">{{ shell.health.healthy }}/{{ shell.health.total }} healthy</span>{% else %}<span class="dot muted"></span><span class="hide-tablet">—</span>{% endif %}</span></button>
+<div class="width-switch" role="group" aria-label="Page width"><button type="button" data-w="standard" aria-pressed="true">Standard</button><button type="button" data-w="wide" aria-pressed="false">Wide</button><button type="button" data-w="full" aria-pressed="false">Full</button></div>
 <button type="button" class="top-btn" data-action="theme" aria-label="Toggle theme">{{ ui.icon("sun", "theme-sun") }}{{ ui.icon("moon", "theme-moon") }}</button>
 </header>
 <main class="main"><div class="page">

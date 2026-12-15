@@ -354,7 +354,7 @@ async fn finishing(response: Response) -> String {
     assert!(page.contains(&format!(r#"Signed in as <span class="mono">{HANDLE}</span>. You will land on "#)), "{page}");
     let lower = page.to_ascii_lowercase();
     assert_eq!(lower.matches("<script").count(), 1, "one script on the finishing page: {page}");
-    assert!(lower.contains(r#"<script src="/assets/boot.js" defer></script>"#), "boot.js applies the theme: {page}");
+    assert!(lower.contains(r#"<script src="/assets/boot.js"></script>"#), "boot.js applies the theme: {page}");
     page
 }
 
