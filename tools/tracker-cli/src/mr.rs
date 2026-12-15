@@ -10,7 +10,8 @@ use std::io::{Read, Write};
 use crate::args::{self, Args};
 use crate::config::require_own_key;
 use crate::http::Session;
-use crate::lore::{self, Runner, REMOVED_VARS, TOKEN_VAR};
+use crate::lore::{self, Runner};
+use crate::lore_steps::{is_lore_id, without_escapes, LoreSteps};
 use crate::projects;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -356,11 +357,6 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
     emit(ctx, out, &rendered, &json!({ "merge_request": merge_request, "adopted": adopted }))
 }
 
-/// A Lore id as `--source`, `--target` and `--repo` take them: 32 lowercase hex.
-fn is_lore_id(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// `--source` and `--target` as branch ids: an id passes as given, a name is resolved with `lore branch info`
 /// in the current directory, which must be a working copy of `repository` because names are per repository.
 fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str; 2]) -> Result<[String; 2], Fail> {
@@ -579,107 +575,9 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     emit(ctx, out, &rendered, &json!({ "id": id, "source": source, "target": target, "source_head": head, "merged": after }))
 }
 
-/// The Lore CLI as the profile's agent, one command at a time; a non-zero exit stops the sequence.
-struct LoreSteps<'a> {
-    runner: &'a dyn Runner,
-    program: String,
-    token: String,
-}
-
-impl LoreSteps<'_> {
-    fn env(&self) -> [(&str, &str); 1] {
-        [(TOKEN_VAR, self.token.as_str())]
-    }
-
-    fn capture(&self, words: &[&str]) -> Result<(i32, String), Fail> {
-        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)
-    }
-
-    fn run(&self, words: &[&str]) -> Result<(), Fail> {
-        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        match self.runner.run(&self.program, &args, &self.env(), REMOVED_VARS)? {
-            0 => Ok(()),
-            code => Err(stopped(words, code)),
-        }
-    }
-
-    /// The Latest revision `lore branch info <branch>` prints; a missing line is a refusal.
-    fn latest(&self, branch: &str) -> Result<String, Fail> {
-        self.info(branch).map(|(latest, _)| latest)
-    }
-
-    /// The Latest revision and, when printed, the branch name of `lore branch info <branch>`.
-    fn info(&self, branch: &str) -> Result<(String, Option<String>), Fail> {
-        let words = ["branch", "info", branch];
-        let (code, stdout) = self.capture(&words)?;
-        if code != 0 {
-            return Err(stopped(&words, code));
-        }
-        let latest = latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))?;
-        Ok((latest, name_line(&stdout)))
-    }
-
-    /// The id of branch `name` from `lore branch info <name>`; an id is returned as given.
-    fn id(&self, name: &str) -> Result<String, Fail> {
-        if is_lore_id(name) {
-            return Ok(name.to_string());
-        }
-        self.find(name)?
-            .ok_or_else(|| Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {LORE_NOT_FOUND}")))
-    }
-
-    /// The id of branch `name` from `lore branch info <name>`; none when Lore knows no such branch.
-    fn find(&self, name: &str) -> Result<Option<String>, Fail> {
-        let (code, stdout) = self.capture(&["branch", "info", name])?;
-        match code {
-            0 => {}
-            LORE_NOT_FOUND => return Ok(None),
-            _ => return Err(Fail::failed(format!("cannot resolve branch {name}: `lore branch info {name}` exited {code}"))),
-        }
-        id_line(&stdout).map(Some).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
-    }
-}
-
 /// The id of branch `name` in the Lore working copy of the current directory; none when it has no such branch.
 pub fn branch_id(ctx: &Ctx, runner: &dyn Runner, name: &str) -> Result<Option<String>, Fail> {
     LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? }.find(name)
-}
-
-/// Lore's exit code for `NotFound` (lore-base/src/error.rs:406, `#[ffi_code(79)]`).
-const LORE_NOT_FOUND: i32 = 79;
-
-fn stopped(words: &[&str], code: i32) -> Fail {
-    Fail::failed(format!("`lore {}` exited {code}; the merge stopped there", words.join(" ")))
-}
-
-/// The value of the `  Latest: <revision>` line of `lore branch info` (lore-client
-/// src/cli/commands/branch.rs:736-745, v0.15.0), its colour codes removed; `Remote Latest:` is not it.
-fn latest_line(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(without_escapes)
-        .find_map(|line| line.trim().strip_prefix("Latest:").map(|value| value.trim().to_string()))
-        .filter(|value| !value.is_empty())
-}
-
-/// The branch name of the `Branch <name>` line `lore branch info` prints first (lore-client
-/// src/cli/commands/branch.rs:722-728, v0.15.0), its colour codes removed.
-fn name_line(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(without_escapes)
-        .find_map(|line| line.strip_prefix("Branch ").map(|value| value.trim().to_string()))
-        .filter(|value| !value.is_empty())
-}
-
-/// The value of the `  ID: <id>` line of `lore branch info`, its colour codes removed, when it is a Lore id.
-fn id_line(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(without_escapes)
-        .find_map(|line| line.trim().strip_prefix("ID:").map(|value| value.trim().to_string()))
-        .filter(|value| is_lore_id(value))
 }
 
 /// The repository id of the `Repository <id>` line `lore status` prints first, its colour codes removed.
@@ -716,24 +614,6 @@ fn merge_message(source: &str, title: &str, description: &str, signature: &Signa
     }
     message.push_str(&format!("\n\nTask: {}\nAgent: {}\nModel: {}", signature.task, signature.agent, signature.model));
     message
-}
-
-/// The line without its ANSI CSI sequences (`ESC [ ... letter`).
-fn without_escapes(line: &str) -> String {
-    let mut kept = String::with_capacity(line.len());
-    let mut chars = line.chars();
-    while let Some(c) = chars.next() {
-        if c != '\u{1b}' {
-            kept.push(c);
-        } else if chars.next() == Some('[') {
-            for c in chars.by_ref() {
-                if c.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        }
-    }
-    kept
 }
 
 #[cfg(test)]

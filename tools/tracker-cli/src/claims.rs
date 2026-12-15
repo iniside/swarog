@@ -224,14 +224,23 @@ pub fn ready(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
 pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["ttl", "for", "model"])?;
     let key = args::one_word(rest, "an item key")?;
-    let session_key = session::key(ctx.env).ok_or_else(|| {
-        Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID so the claim's token has a claim file")
-    })?;
     let model = match args.value("model")? {
         Some(model) => Some(model),
         None => ctx.env.get("TRACKER_MODEL"),
     };
-    let body = json!({ "claimed_for": args.value("for")?.unwrap_or_default(), "model": model.unwrap_or_default(), "ttl_secs": ttl(args)? });
+    let answer = acquire(ctx, key, model.unwrap_or_default(), ttl(args)?, args.value("for")?.unwrap_or_default())?;
+    let claimed: ClaimAnswer = parse(answer.clone(), "claim")?;
+    let held_for = if claimed.item.claimed_for.is_empty() { String::new() } else { format!(" for {}", claimed.item.claimed_for) };
+    let text = format!("claimed {}{held_for} until {}", claimed.item.key, claimed.item.claim_expires_at);
+    emit(ctx, out, &text, &answer)
+}
+
+/// `tracker.claim` for `key` with the lease's token kept in this session's claim file; the answer as sent.
+pub(crate) fn acquire(ctx: &Ctx, key: &str, model: &str, ttl_secs: i64, claimed_for: &str) -> Result<Value, Fail> {
+    let session_key = session::key(ctx.env).ok_or_else(|| {
+        Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID so the claim's token has a claim file")
+    })?;
+    let body = json!({ "claimed_for": claimed_for, "model": model, "ttl_secs": ttl_secs });
     let session = Session::open(ctx)?;
     let answer = session.call(route("tracker.claim"), &[("key", key)], Some(&body))?;
     let claimed: ClaimAnswer = parse(answer.clone(), "claim")?;
@@ -244,9 +253,7 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
         })
     });
     if let Err(fail) = kept {
-        let why = match &fail {
-            Fail::Usage(message) | Fail::Failed { message, .. } | Fail::Duplicates { text: message, .. } | Fail::Step { message, .. } => message,
-        };
+        let why = fail.message();
         return Err(Fail::failed(format!(
             "the server holds the claim on {key}, but its token was not kept in {}: {why}; the token, shown only once: {} (`tracker unclaim --claim {key}` releases the claim without it)",
             path.display(),
@@ -254,9 +261,14 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
             key = claimed.item.key,
         )));
     }
-    let held_for = if claimed.item.claimed_for.is_empty() { String::new() } else { format!(" for {}", claimed.item.claimed_for) };
-    let text = format!("claimed {}{held_for} until {}", claimed.item.key, claimed.item.claim_expires_at);
-    emit(ctx, out, &text, &answer)
+    Ok(answer)
+}
+
+/// The live lease on `key` in this session's claim file, if any.
+pub(crate) fn held_here(ctx: &Ctx, store: &Store, profile: &str, key: &str) -> Result<Option<Held>, Fail> {
+    let Some(session_key) = session::key(ctx.env) else { return Ok(None) };
+    let now = now_secs();
+    Ok(load(&store.claim_path(profile, &session_key.stem()))?.claims.into_iter().find(|held| held.expires_at > now && held.key.eq_ignore_ascii_case(key)))
 }
 
 pub fn unclaim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {

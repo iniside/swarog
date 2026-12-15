@@ -117,6 +117,10 @@ impl Store {
         self.root.join("claims").join(name).join(format!("{session}.json"))
     }
 
+    pub fn step_path(&self, name: &str, session: &str) -> PathBuf {
+        self.root.join("steps").join(name).join(format!("{session}.json"))
+    }
+
     /// The profile's claim files.
     pub fn claim_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
         json_files(&self.root.join("claims").join(name))
