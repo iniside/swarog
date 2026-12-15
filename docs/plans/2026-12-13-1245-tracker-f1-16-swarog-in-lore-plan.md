@@ -92,16 +92,15 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
      of Lore, so `lore status --scan` sees only tracked files.
    - How this non-empty folder becomes an instance of the empty repository (`lore clone` into it, or clone
      elsewhere and move `.lore/` in) is not researched yet; the rehearsal finds out and Step 4 uses that.
-   - Crash recovery: the Lore side as below (drop `.lore/`, link again, resume from the pushed tip's trailer);
-     the git side holds only files the tool wrote, so the owner restores the tracked files to `HEAD` (the git
-     safety hook blocks an agent from doing it) and the tool is run again.
+   - Crash recovery: see Step 2 **Recovery**.
+   - During the first copy the tracked `.claude/` hooks and settings and `AGENTS.md` take historical versions, so
+     the copy runs from a plain terminal, not from a Claude session (review 2026-12-15).
 4. **New commits after the copy.** Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
    Nowe commity do lore bedziesz robic sam" and "repo lore bedzie tutaj... Bedziemy commitowac do lore bezposrednio
    z tego katalogu". **The recommendation reverses that decision**, so it needs an explicit yes:
-   - **(a) Recommended: the tool.** After each git commit on `master` the main session runs `lore-import` again;
-     it copies the new commits with the I2 trailer. `G:/Projects/swarog` does not become a Lore instance. Why: every
-     Lore commit then carries its git sha, so resume and drift checks stay one mechanism, and the git checkout and
-     the Lore instance cannot overwrite each other. Rule text (Step 3): "After each git commit on `master`, the
+   - **(a) Recommended: the tool.** After each git commit on `master` the main session runs `lore-import --instance .`
+     again in this folder; it copies the new commits with the I2 trailer. Why: every Lore commit then carries its git
+     sha, so resume and drift checks stay one mechanism. Rule text (Step 3): "After each git commit on `master`, the
      main session runs `lore-import --instance .` in this folder. A failed copy is reported to the owner and
      does not undo the git commit. No amend or reset of a commit after its Lore copy. Nobody commits to the copy's
      branch by hand. Subagents do not touch Lore."
@@ -158,13 +157,17 @@ defaults to `master`; no state file, no hook, no lock.
   the exact value is fixed in the rehearsal.
 - Output: one line per pushed chunk, then `copied N commits` or `nothing to copy`. `--dry-run` prints the count and
   the first and last sha.
-- The instance must hold nothing the tool did not write: before the first commit of a run, `lore status --scan`
-  reporting a change is an error (`instance has uncommitted changes`); a dirty git tree (tracked files) is the error `git tree has uncommitted
-  changes` (decision 3).
-  **Recovery** after a crash between writing files and committing: drop `.lore/`, link the folder to the repository
-  again (decision 3), the owner restores tracked files to `HEAD`; the pushed tip's trailer is where the next run resumes. Unpushed local commits are lost and
-  copied again, which is safe. Whether `lore status --scan --json` gives a parseable clean/dirty signal is checked
-  in the rehearsal; if not, the check uses the exit code or the text form found there.
+- Preconditions, all checked before any write: the git tree has no uncommitted tracked changes (`git tree has
+  uncommitted changes`, decision 3); `--upto` resolves to the instance's git `HEAD` when the instance is a git work
+  tree, so the run always ends with the tree equal to `HEAD`; nothing is staged in Lore (`lore --json status`
+  without `--scan`, no `repositoryStatusFile` with `flagStaged`; error `Lore has staged changes`). The tool does
+  not require the disk to equal the Lore tip: with the instance being the checkout, the disk is ahead of Lore by
+  design, and the tool stages exact paths, so `commit` takes only what it staged (review 2026-12-15).
+- Every git path is checked before it is joined to the instance: no `..`, no absolute or drive prefix, no leading
+  `.git` or `.lore` component.
+- **Recovery** after a crash between writing files and committing: the owner restores tracked files to `HEAD`
+  (the git safety hook blocks an agent from doing it), `lore unstage` of what the tool staged, then run again; the
+  run resumes from the newest Lore commit's trailer and rewrites the same paths.
 - **Rehearsal (part of this step, run by the implementer with the owner's login):** a throwaway Lore repository
   `lore-import-rehearsal` (the owner creates it in the portal `/new` and deletes it afterwards) and a small
   synthetic git repo with: a normal commit, a rename, a case-only rename, a mode-only commit, an empty-diff merge,
