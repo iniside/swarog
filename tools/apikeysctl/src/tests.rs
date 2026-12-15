@@ -308,21 +308,21 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         .map(|b| b.operation.method.as_str())
         .collect();
     // The plan's Step 6 lists, exactly.
-    let want_implementer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.vocabulary tracker.createItem tracker.getItem \
+    let want_implementer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.stepScope tracker.vocabulary tracker.createItem tracker.getItem \
         tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo \
         tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
         tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims tracker.commits \
         tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
         review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
         review.overrideReview review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
-    let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
+    let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.stepScope tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
         tracker.decisions tracker.comment tracker.commits tracker.getDocument tracker.listDocuments tracker.documentRevisions \
         review.list review.openCounts review.get review.comment review.resolve \
         review.review review.viewed review.viewedFiles review.rules \
         review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     // The ops each role is refused: one explicit deny list per role.
-    let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "review.setRules", "review.review"];
-    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims", "tracker.syncDocument", "tracker.documentDecision", "tracker.setDocumentStatus"];
+    let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "review.setRules", "review.review"];
+    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims", "tracker.syncDocument", "tracker.documentDecision", "tracker.setDocumentStatus"];
     let sorted = |ops: &[&str]| -> Vec<String> {
         let mut v: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
         v.sort();

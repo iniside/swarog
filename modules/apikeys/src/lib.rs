@@ -133,7 +133,7 @@ accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\
 accounts.createPat,accounts.listPats,accounts.revokePat,\
 tracker.create,tracker.list,tracker.get,tracker.projectByRepository,tracker.delete,tracker.setVisibility,tracker.setRepository,\
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
-tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,tracker.setAreaPaths,\
+tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,tracker.setAreaPaths,tracker.setScopeMode,tracker.stepScope,\
 tracker.createItem,tracker.listItems,tracker.getItem,tracker.itemComments,tracker.itemHistory,tracker.itemLinks,tracker.itemsLinkedTo,\
 tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
 tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\

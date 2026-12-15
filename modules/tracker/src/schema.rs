@@ -12,7 +12,7 @@ use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
 use crate::purge_schema::PURGE_DDL;
-use crate::scope_schema::AREA_PATHS_DDL;
+use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
 use crate::vocabulary_schema::VOCABULARY_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
@@ -319,6 +319,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
     Ddl::new(pool)
         .sql(SCHEMA_DDL)
         .sql(AREA_PATHS_DDL)
+        .sql(PROJECT_SCOPE_DDL)
         .sql(ITEM_DDL)
         .sql(DOCUMENT_DDL)
         .sql(DOCUMENT_STATUS_DDL)

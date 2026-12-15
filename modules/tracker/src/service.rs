@@ -10,8 +10,8 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT,
-    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
+    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepScope, Vocabulary, ACTIONS, ADMIN,
+    AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
 use crate::query::page_limit;
@@ -560,6 +560,20 @@ impl trackerapi::User for Projects {
         patterns: Vec<String>,
     ) -> Result<AreaPaths, Error> {
         self.area_set_paths(user(&identity)?, project, area, patterns).await
+    }
+
+    async fn set_scope_mode(
+        &self,
+        identity: Identity,
+        project: String,
+        mode: String,
+        from_mode: String,
+    ) -> Result<ScopeMode, Error> {
+        self.scope_set_mode(user(&identity)?, project, mode, from_mode).await
+    }
+
+    async fn step_scope(&self, identity: Identity, project: String) -> Result<StepScope, Error> {
+        self.scope_read(user(&identity)?, project).await
     }
 
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error> {

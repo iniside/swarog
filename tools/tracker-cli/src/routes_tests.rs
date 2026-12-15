@@ -14,3 +14,11 @@ fn set_area_paths_is_a_post_to_the_areas_paths_path() {
     assert_eq!(found.method, Method::Post);
     assert_eq!(found.path, "/tracker/projects/{id}/areas/paths");
 }
+
+#[test]
+fn the_scope_ops_are_posts_to_the_scope_paths() {
+    let mode = route("tracker.setScopeMode");
+    assert_eq!((mode.method, mode.path), (Method::Post, "/tracker/projects/{id}/scope/mode"));
+    let scope = route("tracker.stepScope");
+    assert_eq!((scope.method, scope.path), (Method::Post, "/tracker/projects/{id}/scope"));
+}

@@ -1,9 +1,10 @@
 use opsapi::Status;
 use pgpipe::tokio_postgres::types::Type;
-use trackerapi::{User, MAINTAINER_ROLE};
+use trackerapi::{AreaScope, User, MAINTAINER_ROLE};
 
 use crate::areas::{AREA_ARCHIVED, UNKNOWN_AREA};
-use crate::service::MAY_NOT_ADMINISTER;
+use crate::scope::SAME_MODE;
+use crate::service::{MAY_NOT_ADMINISTER, UNKNOWN_PROJECT};
 use crate::test_support::{assert_refused, fixture, who, Fixture, ALICE, BOB};
 
 impl Fixture {
@@ -83,13 +84,14 @@ async fn malformed_patterns_are_invalid_before_any_io() {
     let f = fixture().await;
     let (project, area) = f.project_with_area().await;
     let long = "a".repeat(257);
-    let refused: [(&[&str], &str); 8] = [
+    let refused: [(&[&str], &str); 9] = [
         (&[""], "patterns[0]: 1 to 256 bytes"),
         (&["web/**", &long], "patterns[1]: 1 to 256 bytes"),
         (&["/etc/**"], "patterns[0]: a repository-relative path"),
         (&["C:/x"], "patterns[0]: a repository-relative path"),
         (&["a/../b"], "patterns[0]: a .. segment"),
-        (&["..\\b"], "patterns[0]: a .. segment"),
+        (&["..\\b"], "patterns[0]: a backslash; paths are /-separated"),
+        (&["portal\\**"], "patterns[0]: a backslash; paths are /-separated"),
         (&["a\nb"], "patterns[0]: a control character"),
         (&["web/**", "web/**"], "patterns[1]: a repeat"),
     ];
@@ -102,4 +104,83 @@ async fn malformed_patterns_are_invalid_before_any_io() {
     f.set_paths(ALICE, &project, &area, &many[..64]).await.unwrap();
     f.set_paths(ALICE, &project, &area, &["a".repeat(256).as_str()]).await.unwrap();
     assert!(f.stored_paths(&area).await.len() == 1);
+}
+
+#[tokio::test]
+async fn a_project_without_a_scope_row_is_warn() {
+    let f = fixture().await;
+    let (project, _) = f.project_with_area().await;
+    let scope = f.projects.step_scope(who(ALICE), project).await.unwrap();
+    assert_eq!(scope.mode.mode, "warn");
+    assert_eq!(scope.mode.updated_by, "");
+    assert_eq!(scope.mode.updated_at, "");
+}
+
+#[tokio::test]
+async fn a_stale_from_mode_is_a_conflict_naming_the_current_mode_and_writes_nothing() {
+    let f = fixture().await;
+    let (project, _) = f.project_with_area().await;
+    let set = |mode: &str, from: &str| f.projects.set_scope_mode(who(ALICE), project.clone(), mode.into(), from.into());
+    assert_refused(set("off", "enforce").await, Status::Conflict, "from_mode: the project is warn");
+    assert_eq!(f.projects.step_scope(who(ALICE), project.clone()).await.unwrap().mode.updated_by, "");
+
+    let changed = set("enforce", "warn").await.unwrap();
+    assert_eq!((changed.mode.as_str(), changed.updated_by.as_str()), ("enforce", "Alice#0001"));
+    assert!(!changed.updated_at.is_empty());
+    assert_refused(set("off", "warn").await, Status::Conflict, "from_mode: the project is enforce");
+    let read = f.projects.step_scope(who(ALICE), project.clone()).await.unwrap().mode;
+    assert_eq!(read, changed);
+
+    set("off", "enforce").await.unwrap();
+    assert_eq!(f.projects.step_scope(who(ALICE), project.clone()).await.unwrap().mode.mode, "off");
+}
+
+#[tokio::test]
+async fn only_a_project_admin_sets_the_scope_mode_and_bad_modes_are_invalid_before_any_io() {
+    let f = fixture().await;
+    let (project, _) = f.project_with_area().await;
+    f.authz.grants(BOB, &project, MAINTAINER_ROLE);
+    let set = |by: &str, mode: &str, from: &str| {
+        f.projects.set_scope_mode(who(by), project.clone(), mode.into(), from.into())
+    };
+    assert_refused(set(BOB, "enforce", "warn").await, Status::Forbidden, MAY_NOT_ADMINISTER);
+    assert_eq!(f.projects.step_scope(who(BOB), project.clone()).await.unwrap().mode.mode, "warn");
+
+    let refused = |mode: &str, from: &str| {
+        f.projects.set_scope_mode(who(ALICE), "not-a-project".into(), mode.into(), from.into())
+    };
+    assert_refused(refused("strict", "warn").await, Status::Invalid, "mode: one of off, warn, enforce");
+    assert_refused(refused("off", "").await, Status::Invalid, "from_mode: one of off, warn, enforce");
+    assert_refused(refused("warn", "warn").await, Status::Invalid, SAME_MODE);
+}
+
+#[tokio::test]
+async fn step_scope_lists_live_areas_with_their_paths_and_leaves_archived_ones_out() {
+    let f = fixture().await;
+    let (project, portal) = f.project_with_area().await;
+    let add = |name: &str| f.projects.add_area(who(ALICE), project.clone(), name.into());
+    let core = add("core").await.unwrap().id;
+    let old = add("old").await.unwrap().id;
+    let docs = add("docs").await.unwrap().id;
+    f.set_paths(ALICE, &project, &portal, &["portal/**", "api/portal/*"]).await.unwrap();
+    f.set_paths(ALICE, &project, &old, &["legacy/**"]).await.unwrap();
+    f.set_paths(ALICE, &project, &core, &["core/**"]).await.unwrap();
+    f.projects.archive_area(who(ALICE), project.clone(), old).await.unwrap();
+
+    f.authz.grants(BOB, &project, MAINTAINER_ROLE);
+    let scope = f.projects.step_scope(who(BOB), project.clone()).await.unwrap();
+    let area = |area: &str, name: &str, patterns: &[&str]| AreaScope {
+        area: area.into(),
+        name: name.into(),
+        patterns: patterns.iter().map(|p| p.to_string()).collect(),
+    };
+    let want = [
+        area(&core, "core", &["core/**"]),
+        area(&docs, "docs", &[]),
+        area(&portal, "portal", &["portal/**", "api/portal/*"]),
+    ];
+    assert_eq!(scope.areas, want);
+
+    let private = f.create(ALICE, "PRV", false).await.unwrap().id;
+    assert_refused(f.projects.step_scope(who(BOB), private).await, Status::NotFound, UNKNOWN_PROJECT);
 }
