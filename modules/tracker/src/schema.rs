@@ -13,6 +13,7 @@ use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
 use crate::purge_schema::PURGE_DDL;
 use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
+use crate::step_event_schema::STEP_EVENT_DDL;
 use crate::vocabulary_schema::VOCABULARY_DDL;
 
 /// `pg_trgm` lives in schema `tracker`, so `DROP SCHEMA tracker CASCADE` drops it with the
@@ -323,6 +324,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(ITEM_DDL)
         .sql(DOCUMENT_DDL)
         .sql(DOCUMENT_STATUS_DDL)
+        .sql(STEP_EVENT_DDL)
         .sql(LINK_DDL)
         .sql(DECISION_DDL)
         .sql(ITEM_WRITE_DDL)
@@ -413,6 +415,23 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .index(
             "tracker.document_status_changes_on_behalf_of_idx",
             "CREATE INDEX document_status_changes_on_behalf_of_idx ON tracker.document_status_changes (on_behalf_of)",
+        )
+        .index(
+            "tracker.step_events_item_idx",
+            "CREATE INDEX step_events_item_idx ON tracker.step_events (item_id, id)",
+        )
+        .index("tracker.step_events_actor_idx", "CREATE INDEX step_events_actor_idx ON tracker.step_events (actor)")
+        .index(
+            "tracker.step_events_on_behalf_of_idx",
+            "CREATE INDEX step_events_on_behalf_of_idx ON tracker.step_events (on_behalf_of)",
+        )
+        .index(
+            "tracker.step_extensions_event_idx",
+            "CREATE INDEX step_extensions_event_idx ON tracker.step_extensions (event_id, id)",
+        )
+        .index(
+            "tracker.step_extensions_item_idx",
+            "CREATE INDEX step_extensions_item_idx ON tracker.step_extensions (item_id)",
         )
         .index(
             "tracker.decisions_item_idx",

@@ -215,6 +215,11 @@ async fn plant(pool: &PgPool, rows: i64) {
              WHERE i.title LIKE '{title}'"
         ))
         .await;
+        run(pool, format!(
+            "INSERT INTO tracker.step_events (item_id, command, exit_code, actor, on_behalf_of) \
+             SELECT id, 'submit', 0, '{who}', '{who}' FROM tracker.items WHERE title LIKE '{title}'"
+        ))
+        .await;
         if who == BOB {
             run(pool, format!(
                 "INSERT INTO tracker.project_scope (project_id, mode, updated_by) \

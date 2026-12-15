@@ -66,6 +66,8 @@ mod schema;
 mod scope;
 mod scope_schema;
 mod service;
+mod step_event_schema;
+mod step_events;
 mod store;
 mod trailers;
 mod vocabulary;
@@ -91,6 +93,8 @@ mod review_links_tests;
 mod schema_tests;
 #[cfg(test)]
 mod scope_tests;
+#[cfg(test)]
+mod step_events_tests;
 #[cfg(test)]
 mod areas_tests;
 #[cfg(test)]

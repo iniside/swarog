@@ -18,10 +18,12 @@ mod documents;
 mod item_types;
 mod items;
 mod scope;
+mod step_events;
 pub use documents::*;
 pub use item_types::*;
 pub use items::*;
 pub use scope::*;
+pub use step_events::*;
 
 /// The authz kind the tracker declares: a project is a resource of it, named by its id.
 pub const AUTHZ_KIND: &str = "tracker";
@@ -398,6 +400,28 @@ pub trait User: Send + Sync {
            path_args(project = "id"))]
     #[retry_safe]
     async fn step_scope(&self, identity: Identity, project: String) -> Result<StepScope, Error>;
+
+    /// Logs one `tracker step` `command` on the item `key` with its `exit_code` (0 to [`MAX_STEP_EXIT_CODE`]),
+    /// the step `state` it reported (at most [`MAX_STEP_STATE_BYTES`]), the `detail` JSON object (at most
+    /// [`MAX_STEP_DETAIL_BYTES`] serialized) and its scope `extensions` (at most [`MAX_STEP_EXTENSIONS`], each with
+    /// a non-empty `why`), all in one write. The item's state, version and history are unchanged. The caller needs
+    /// [`WRITE`] on the item's project (else Forbidden); an item the caller cannot read is NotFound. A `command`
+    /// outside [`STEP_COMMANDS`] or any value over its cap is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/items/{key}/step-events", auth = "user", success = 200,
+           path_args(key = "key"))]
+    #[allow(clippy::too_many_arguments)]
+    async fn record_step_event(
+        &self,
+        identity: Identity,
+        key: String,
+        command: String,
+        exit_code: i32,
+        state: String,
+        detail: serde_json::Value,
+        extensions: Vec<StepExtension>,
+        model: String,
+        on_behalf_of: String,
+    ) -> Result<StepEvent, Error>;
 
     /// The global vocabulary items take, live and archived values alike; any signed-in caller
     /// reads it, with no project check. An operator edits it in the admin portal.

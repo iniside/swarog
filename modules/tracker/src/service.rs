@@ -10,11 +10,12 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepScope, Vocabulary, ACTIONS, ADMIN,
-    AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
+    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepEvent, StepExtension, StepScope,
+    Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
 use crate::query::page_limit;
+use crate::step_events::RecordStepEvent;
 use crate::store::{self, Inserted, NewProject, PendingLinked, ProjectRow, Relinked};
 
 pub(crate) const MISSING_USER: &str = "tracker: a user identity is required";
@@ -574,6 +575,23 @@ impl trackerapi::User for Projects {
 
     async fn step_scope(&self, identity: Identity, project: String) -> Result<StepScope, Error> {
         self.scope_read(user(&identity)?, project).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_step_event(
+        &self,
+        identity: Identity,
+        key: String,
+        command: String,
+        exit_code: i32,
+        state: String,
+        detail: serde_json::Value,
+        extensions: Vec<StepExtension>,
+        model: String,
+        on_behalf_of: String,
+    ) -> Result<StepEvent, Error> {
+        let write = RecordStepEvent { key, command, exit_code, state, detail, extensions, model, on_behalf_of };
+        self.item_record_step_event(user(&identity)?, write).await
     }
 
     async fn vocabulary(&self, identity: Identity) -> Result<Vocabulary, Error> {
