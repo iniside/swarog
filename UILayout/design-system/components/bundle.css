@@ -17,13 +17,13 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
-::selection { background: var(--accent-soft); color: var(--text); }
+::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text); }
 a { color: var(--accent-fg); text-decoration: none; }
 a:hover { text-decoration: underline; }
-/* The accent is monochrome, so a plain text link also carries a quiet underline. */
-a:not([class]) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 32%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color var(--dur-fast) var(--ease); }
-a:not([class]):hover { text-decoration-color: currentColor; }
-.crumbs a:not(:hover), .cat-toc a, a[style*="color:inherit"]:not(:hover) { text-decoration: none; }
+/* The accent is monochrome, so a plain link inside running text also carries a
+   quiet underline. Links in tables, crumbs and lists keep the hover underline only. */
+:is(p, li, .modal-body, .state-detail, .help, .banner, .cmt) a:not([class]) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 32%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; transition: text-decoration-color var(--dur-fast) var(--ease); }
+:is(p, li, .modal-body, .state-detail, .help, .banner, .cmt) a:not([class]):hover { text-decoration-color: currentColor; }
 button, input, select, textarea { font: inherit; color: inherit; }
 code, .mono { font-family: var(--font-mono); font-size: 12.5px; }
 h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -.01em; }
