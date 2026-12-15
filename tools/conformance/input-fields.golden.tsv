@@ -374,6 +374,9 @@ tracker.itemHistory	cursor	external
 tracker.itemHistory	key	external
 tracker.itemLinks	cursor	external
 tracker.itemLinks	key	external
+tracker.itemsLinkedTo	project	external
+tracker.itemsLinkedTo	to	external
+tracker.itemsLinkedTo	to_kind	external
 tracker.link	key	external
 tracker.link	kind	external
 tracker.link	model	external
@@ -426,6 +429,9 @@ tracker.publicItems	cursor	external
 tracker.publicItems	fields	external
 tracker.publicItems	project	external
 tracker.publicItems	query	external
+tracker.publicItemsLinkedTo	project	external
+tracker.publicItemsLinkedTo	to	external
+tracker.publicItemsLinkedTo	to_kind	external
 tracker.publicProject	project	external
 tracker.publicProjectByRepository	repository	external
 tracker.publicProjects	cursor	external
@@ -444,6 +450,12 @@ tracker.renameArea	name	external
 tracker.renameArea	project	external
 tracker.renew	key	external
 tracker.renew	token	external
+tracker.setDocumentStatus	from_status	external
+tracker.setDocumentStatus	model	external
+tracker.setDocumentStatus	on_behalf_of	external
+tracker.setDocumentStatus	project	external
+tracker.setDocumentStatus	slug	external
+tracker.setDocumentStatus	status	external
 tracker.setFields	area	external
 tracker.setFields	body	external
 tracker.setFields	clear	external

@@ -386,6 +386,7 @@ rpc module=trackerapi::items_rpc method=tracker.getItem verb=POST path=/tracker/
 rpc module=trackerapi::items_rpc method=tracker.itemComments verb=POST path=/tracker/items/{key}/comments/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.itemHistory verb=POST path=/tracker/items/{key}/history auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.itemLinks verb=POST path=/tracker/items/{key}/links/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.itemsLinkedTo verb=POST path=/tracker/projects/{id}/items/linked auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.link verb=POST path=/tracker/items/{key}/link auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.listDocuments verb=POST path=/tracker/projects/{id}/documents/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.listItems verb=POST path=/tracker/projects/{id}/items/list auth=User success=200 retry=OnceAfterReconnect
@@ -400,9 +401,11 @@ rpc module=trackerapi::items_rpc method=tracker.publicItemComments verb=POST pat
 rpc module=trackerapi::items_rpc method=tracker.publicItemHistory verb=POST path=/tracker/public/items/{key}/history auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.publicItemLinks verb=POST path=/tracker/public/items/{key}/links/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.publicItems verb=POST path=/tracker/public/projects/{id}/items/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo verb=POST path=/tracker/public/projects/{id}/items/linked auth=None success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.ready verb=POST path=/tracker/projects/{id}/items/ready auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::items_rpc method=tracker.recordDecision verb=POST path=/tracker/items/{key}/decision auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.renew verb=POST path=/tracker/items/{key}/renew auth=User success=200 retry=Never
+rpc module=trackerapi::items_rpc method=tracker.setDocumentStatus verb=POST path=/tracker/projects/{id}/documents/status auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.setFields verb=POST path=/tracker/items/{key}/fields auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.setState verb=POST path=/tracker/items/{key}/state auth=User success=200 retry=Never
 rpc module=trackerapi::items_rpc method=tracker.syncDocument verb=POST path=/tracker/projects/{id}/documents auth=User success=200 retry=Never
@@ -691,6 +694,9 @@ rpc-arg module=trackerapi::items_rpc method=tracker.itemHistory param=limit wire
 rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::items_rpc method=tracker.itemLinks param=limit wire_key=limit source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemsLinkedTo param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.itemsLinkedTo param=to wire_key=to source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.itemsLinkedTo param=to_kind wire_key=to_kind source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=kind wire_key=kind source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.link param=model wire_key=model source=body
@@ -750,6 +756,9 @@ rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=fields wir
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::items_rpc method=tracker.publicItems param=query wire_key=query source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo param=to wire_key=to source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo param=to_kind wire_key=to_kind source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.ready param=limit wire_key=limit source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.ready param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::items_rpc method=tracker.recordDecision param=decided_by wire_key=decided_by source=body
@@ -761,6 +770,12 @@ rpc-arg module=trackerapi::items_rpc method=tracker.recordDecision param=what wi
 rpc-arg module=trackerapi::items_rpc method=tracker.renew param=key wire_key=key source=path:key
 rpc-arg module=trackerapi::items_rpc method=tracker.renew param=token wire_key=token source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.renew param=ttl_secs wire_key=ttl_secs source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=from_status wire_key=from_status source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=model wire_key=model source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=slug wire_key=slug source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.setDocumentStatus param=status wire_key=status source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.setFields param=area wire_key=area source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.setFields param=body wire_key=body source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.setFields param=clear wire_key=clear source=body
@@ -1076,6 +1091,8 @@ rpc-body module=trackerapi::items_rpc method=tracker.itemHistory body.cursor:str
 rpc-body module=trackerapi::items_rpc method=tracker.itemHistory body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.itemLinks body.cursor:string
 rpc-body module=trackerapi::items_rpc method=tracker.itemLinks body.limit:number
+rpc-body module=trackerapi::items_rpc method=tracker.itemsLinkedTo body.to:string
+rpc-body module=trackerapi::items_rpc method=tracker.itemsLinkedTo body.to_kind:string
 rpc-body module=trackerapi::items_rpc method=tracker.link body.kind:string
 rpc-body module=trackerapi::items_rpc method=tracker.link body.model:string
 rpc-body module=trackerapi::items_rpc method=tracker.link body.on_behalf_of:string
@@ -1124,6 +1141,8 @@ rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.cursor:str
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.fields:array[]
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.publicItems body.query:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo body.to:string
+rpc-body module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo body.to_kind:string
 rpc-body module=trackerapi::items_rpc method=tracker.ready body.limit:number
 rpc-body module=trackerapi::items_rpc method=tracker.recordDecision body.decided_by:string
 rpc-body module=trackerapi::items_rpc method=tracker.recordDecision body.model:string
@@ -1132,6 +1151,11 @@ rpc-body module=trackerapi::items_rpc method=tracker.recordDecision body.quote:s
 rpc-body module=trackerapi::items_rpc method=tracker.recordDecision body.what:string
 rpc-body module=trackerapi::items_rpc method=tracker.renew body.token:string
 rpc-body module=trackerapi::items_rpc method=tracker.renew body.ttl_secs:number
+rpc-body module=trackerapi::items_rpc method=tracker.setDocumentStatus body.from_status:string
+rpc-body module=trackerapi::items_rpc method=tracker.setDocumentStatus body.model:string
+rpc-body module=trackerapi::items_rpc method=tracker.setDocumentStatus body.on_behalf_of:string
+rpc-body module=trackerapi::items_rpc method=tracker.setDocumentStatus body.slug:string
+rpc-body module=trackerapi::items_rpc method=tracker.setDocumentStatus body.status:string
 rpc-body module=trackerapi::items_rpc method=tracker.setFields body.area:string
 rpc-body module=trackerapi::items_rpc method=tracker.setFields body.body:string
 rpc-body module=trackerapi::items_rpc method=tracker.setFields body.clear:array[]
@@ -1355,6 +1379,7 @@ wire module=trackerapi::items_rpc method=tracker.getItem retry=OnceAfterReconnec
 wire module=trackerapi::items_rpc method=tracker.itemComments retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.itemHistory retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.itemLinks retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.itemsLinkedTo retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.link retry=Never
 wire module=trackerapi::items_rpc method=tracker.listDocuments retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.listItems retry=OnceAfterReconnect
@@ -1369,9 +1394,11 @@ wire module=trackerapi::items_rpc method=tracker.publicItemComments retry=OnceAf
 wire module=trackerapi::items_rpc method=tracker.publicItemHistory retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.publicItemLinks retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.publicItems retry=OnceAfterReconnect
+wire module=trackerapi::items_rpc method=tracker.publicItemsLinkedTo retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.ready retry=OnceAfterReconnect
 wire module=trackerapi::items_rpc method=tracker.recordDecision retry=Never
 wire module=trackerapi::items_rpc method=tracker.renew retry=Never
+wire module=trackerapi::items_rpc method=tracker.setDocumentStatus retry=Never
 wire module=trackerapi::items_rpc method=tracker.setFields retry=Never
 wire module=trackerapi::items_rpc method=tracker.setState retry=Never
 wire module=trackerapi::items_rpc method=tracker.syncDocument retry=Never
