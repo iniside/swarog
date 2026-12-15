@@ -635,6 +635,14 @@ pub trait Items: Send + Sync {
     /// key, a step title empty or over [`MAX_TITLE_BYTES`] with its id prefix, a step range outside the body, off
     /// a character boundary, over [`MAX_BODY_BYTES`] or overlapping another, and `on_behalf_of` and `model` as
     /// at [`Self::create_item`]. A `doc_type` that is no live type is Invalid naming the live ones.
+    ///
+    /// Every new step task gets the owner [`Self::create_item`] gives (`on_behalf_of`, else the caller), and an
+    /// existing one without an owner gets it, a change with its history row; an owner is never replaced. `priority`
+    /// and `area` (an area name of the project, matched exactly; both empty for none, the default when the request
+    /// leaves them out) go only into the step tasks this sync creates, and only then are they checked: a priority or
+    /// area that is unknown or archived (an area of another project is unknown) is Invalid naming the live ones and
+    /// nothing is written. A `priority` over [`MAX_TITLE_BYTES`] or an `area` over [`crate::MAX_AREA_NAME_BYTES`]
+    /// is Invalid before any I/O.
     #[http(verb = "POST", path = "/tracker/projects/{id}/documents", auth = "user", success = 200,
            path_args(project = "id"))]
     async fn sync_document(
@@ -650,6 +658,8 @@ pub trait Items: Send + Sync {
         expected_version: i64,
         on_behalf_of: String,
         model: String,
+        priority: String,
+        area: String,
     ) -> Result<DocumentSynced, Error>;
 
     /// The document `slug` of `project` (its id or its key; one the caller cannot read, or no such document,

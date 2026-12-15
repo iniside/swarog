@@ -160,6 +160,8 @@ async fn item_history_hydrates_actors_operator_system_deleted_users_areas_and_li
             0,
             none(),
             none(),
+            none(),
+            none(),
         )
         .await
         .unwrap();

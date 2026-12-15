@@ -64,8 +64,8 @@ async fn sync_on<'e>(
     type Row = (String, Option<String>, Option<i64>, Option<String>, Option<Vec<String>>, Option<Vec<String>>);
     let row: Row = sqlx::query_as(
         "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept FROM tracker.sync_document(\
-         $1::uuid, $2, 'plan', 'draft', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', $7::text[], \
-         $8::bigint[], true, '{}'::uuid[], $9::text[])",
+         $1::uuid, $2, 'plan', 'draft', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', NULL, NULL, \
+         $7::text[], $8::bigint[], true, '{}'::uuid[], $9::text[])",
     )
     .bind(project)
     .bind(slug)

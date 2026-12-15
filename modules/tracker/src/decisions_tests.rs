@@ -468,7 +468,7 @@ async fn an_agents_decision_is_decided_by_and_on_behalf_of_its_owner() {
 async fn document(f: &Fixture, project: &str) {
     let none = String::new;
     items(f)
-        .sync_document(who(ALICE), project.into(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), none(), Vec::new(), 0, none(), none())
+        .sync_document(who(ALICE), project.into(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), none(), Vec::new(), 0, none(), none(), none(), none())
         .await
         .unwrap();
 }
@@ -572,7 +572,7 @@ async fn decisions_doc_filter_and_project_key_lookup() {
     document(&f, &swg).await;
     let other_doc = "# Other\n";
     items(&f)
-        .sync_document(who(ALICE), "SWG".into(), "b-plan".into(), "plan".into(), "draft".into(), "B".into(), other_doc.into(), Vec::new(), 0, String::new(), String::new())
+        .sync_document(who(ALICE), "SWG".into(), "b-plan".into(), "plan".into(), "draft".into(), "B".into(), other_doc.into(), Vec::new(), 0, String::new(), String::new(), String::new(), String::new())
         .await
         .unwrap();
     let item = waiting(&f, &swg, "t").await;

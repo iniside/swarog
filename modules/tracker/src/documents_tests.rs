@@ -6,7 +6,7 @@ use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
     DocStep, DocumentSynced, Items, StepTask, CONTRIBUTOR_ROLE, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_STEPS, MAX_HANDLE_BYTES,
-    MAX_MODEL_BYTES, VIEWER_ROLE,
+    MAX_MODEL_BYTES, MAX_TITLE_BYTES, User, VIEWER_ROLE,
 };
 
 use crate::documents::{MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, SyncDocument, TASK_TYPE_ARCHIVED};
@@ -48,13 +48,19 @@ fn doc(project: &str) -> SyncDocument {
         expected_version: 0,
         on_behalf_of: String::new(),
         model: "test-model".into(),
+        priority: String::new(),
+        area: String::new(),
     }
 }
 
 async fn sync(f: &Fixture, user: &str, d: SyncDocument) -> Result<DocumentSynced, Error> {
     let items: &dyn Items = &f.projects;
-    let SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model } = d;
-    items.sync_document(who(user), project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model).await
+    let SyncDocument {
+        project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area,
+    } = d;
+    items
+        .sync_document(who(user), project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area)
+        .await
 }
 
 async fn documents(pool: &PgPool) -> i64 {
@@ -303,4 +309,171 @@ async fn an_archived_task_type_refuses_a_keyless_step_naming_the_type() {
     sqlx::query("UPDATE tracker.types SET archived = false WHERE name = 'task'").execute(&pool).await.unwrap();
     assert_refused(got, Status::Invalid, TASK_TYPE_ARCHIVED);
     assert_eq!(documents(&pool).await, 0);
+}
+
+/// The owner, priority, area and version of the task of `key`, ids as text.
+async fn task_fields(pool: &PgPool, key: &str) -> (Option<String>, Option<String>, Option<String>, i64) {
+    let n: i64 = key.rsplit('-').next().unwrap().parse().unwrap();
+    sqlx::query_as(
+        "SELECT i.owner::text, i.priority, i.area_id::text, i.version FROM tracker.items i \
+         JOIN tracker.projects p ON p.id = i.project_id WHERE p.key = $1 AND i.n = $2",
+    )
+    .bind(key.split('-').next().unwrap())
+    .bind(n)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// The history changes of version `version` of the task of `key`.
+async fn task_changes(pool: &PgPool, key: &str, version: i64) -> serde_json::Value {
+    let n: i64 = key.rsplit('-').next().unwrap().parse().unwrap();
+    sqlx::query_scalar(
+        "SELECT h.changes FROM tracker.item_history h JOIN tracker.items i ON i.id = h.item_id \
+         JOIN tracker.projects p ON p.id = i.project_id WHERE p.key = $1 AND i.n = $2 AND h.version = $3",
+    )
+    .bind(key.split('-').next().unwrap())
+    .bind(n)
+    .bind(version)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn items_of(pool: &PgPool, project: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM tracker.items WHERE project_id = $1::uuid")
+        .bind(project)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The first sync of `doc` in `project` with `priority` and `area`, its one step's task keyed for a re-sync.
+fn keyed(project: &str, key: &str) -> SyncDocument {
+    let mut d = doc(project);
+    d.expected_version = 1;
+    d.steps[0].key = key.into();
+    d
+}
+
+#[tokio::test]
+async fn a_new_step_task_gets_the_owner_priority_and_area_of_the_sync() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap();
+    f.authz.grants(BOB, &project.id, CONTRIBUTOR_ROLE);
+    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+
+    let mut d = doc("SWG");
+    d.on_behalf_of = "Bob#0002".into();
+    d.priority = "now".into();
+    d.area = "core".into();
+    assert_eq!(sync(&f, ALICE, d).await.unwrap().steps[0].key, "SWG-1");
+    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), Some("now".into()), Some(core.id.clone()), 1));
+    let changes = task_changes(&pool, "SWG-1", 1).await;
+    assert_eq!(changes["owner"], serde_json::json!([null, BOB]));
+    assert_eq!(changes["priority"], serde_json::json!([null, "now"]));
+    assert_eq!(changes["area"], serde_json::json!([null, core.id]));
+
+    // A request without the new fields still syncs; the caller owns the task.
+    let mut plain = doc("SWG");
+    plain.slug = "b-plan".into();
+    assert_eq!(sync(&f, ALICE, plain).await.unwrap().steps[0].key, "SWG-2");
+    assert_eq!(task_fields(&pool, "SWG-2").await, (Some(ALICE.into()), None, None, 1));
+}
+
+#[tokio::test]
+async fn a_resync_fills_an_empty_owner_and_brings_no_priority_or_area_back() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap();
+    f.authz.grants(BOB, &project.id, CONTRIBUTOR_ROLE);
+    f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+    let mut d = doc("SWG");
+    d.priority = "now".into();
+    d.area = "core".into();
+    sync(&f, ALICE, d).await.unwrap();
+    // Cleared by hand, then the owner emptied as a task synced before sync set owners.
+    let none = String::new;
+    let clear = vec!["priority".to_string(), "area".to_string()];
+    let items: &dyn Items = &f.projects;
+    items
+        .set_fields(who(ALICE), "SWG-1".into(), 1, none(), none(), none(), none(), Vec::new(), none(), none(), none(), clear, none(), none())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tracker.items SET owner = NULL WHERE project_id = $1::uuid").bind(&project.id).execute(&pool).await.unwrap();
+    assert_eq!(task_fields(&pool, "SWG-1").await, (None, None, None, 2));
+
+    let mut again = keyed("SWG", "SWG-1");
+    again.on_behalf_of = "Bob#0002".into();
+    again.priority = "next".into();
+    again.area = "core".into();
+    assert_eq!(sync(&f, ALICE, again).await.unwrap().version, 1);
+    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), None, None, 3));
+    assert_eq!(task_changes(&pool, "SWG-1", 3).await, serde_json::json!({"owner": [null, BOB]}));
+
+    // A filled owner is never replaced, and an unchanged step is no change.
+    sync(&f, ALICE, keyed("SWG", "SWG-1")).await.unwrap();
+    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), None, None, 3));
+}
+
+#[tokio::test]
+async fn an_unknown_or_archived_priority_or_area_is_refused_with_no_write() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap();
+    let other = f.create(ALICE, "OTH", false).await.unwrap();
+    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+    let gone = f.projects.add_area(who(ALICE), project.id.clone(), "gone".into()).await.unwrap();
+    f.projects.archive_area(who(ALICE), project.id.clone(), gone.id.clone()).await.unwrap();
+    f.projects.add_area(who(ALICE), other.id.clone(), "elsewhere".into()).await.unwrap();
+    let live = format!("{} (core)", core.id);
+
+    for (priority, area, message) in [
+        ("", "nope", format!("area: not one of {live}")),
+        ("", "Core", format!("area: not one of {live}")),
+        ("", "elsewhere", format!("area: not one of {live}")),
+        ("", "gone", format!("area: archived; one of {live}")),
+        ("urgent", "core", "priority: not one of ".to_string()),
+    ] {
+        let mut d = doc("SWG");
+        d.priority = priority.into();
+        d.area = area.into();
+        let err = sync(&f, ALICE, d).await.unwrap_err();
+        assert_eq!(err.status, Status::Invalid, "{priority}/{area}: {err:?}");
+        assert!(err.msg.starts_with(&message), "{priority}/{area}: {} is not {message}", err.msg);
+    }
+    let mut long = doc("SWG");
+    long.area = "a".repeat(MAX_TITLE_BYTES + 1);
+    assert_refused(sync(&f, ALICE, long).await, Status::Invalid, &format!("area: at most {MAX_TITLE_BYTES} bytes"));
+    let mut long = doc("SWG");
+    long.priority = "p".repeat(MAX_TITLE_BYTES + 1);
+    assert_refused(sync(&f, ALICE, long).await, Status::Invalid, &format!("priority: at most {MAX_TITLE_BYTES} bytes"));
+    assert_eq!((documents(&pool).await, items_of(&pool, &project.id).await), (0, 0));
+}
+
+#[tokio::test]
+async fn an_archived_area_blocks_only_a_sync_that_creates_a_step() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap();
+    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+    let mut d = doc("SWG");
+    d.area = "core".into();
+    sync(&f, ALICE, d).await.unwrap();
+    f.projects.archive_area(who(ALICE), project.id.clone(), core.id.clone()).await.unwrap();
+
+    let mut again = keyed("SWG", "SWG-1");
+    again.area = "core".into();
+    again.steps[0].title = "First, renamed".into();
+    assert_eq!(sync(&f, ALICE, again).await.unwrap().version, 1);
+    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(ALICE.into()), None, Some(core.id.clone()), 2));
+
+    let (body, steps) = plan(&[("1", "SWG-1", "First, renamed", "do the first thing"), ("2", "", "Second", "then this")]);
+    let mut grown = keyed("SWG", "SWG-1");
+    grown.body = body;
+    grown.steps = steps;
+    grown.area = "core".into();
+    assert_refused(sync(&f, ALICE, grown).await, Status::Invalid, "area: archived; one of none");
+    assert_eq!(items_of(&pool, &project.id).await, 1);
 }

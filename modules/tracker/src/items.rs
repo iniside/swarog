@@ -831,8 +831,23 @@ impl Items for Projects {
         expected_version: i64,
         on_behalf_of: String,
         model: String,
+        priority: String,
+        area: String,
     ) -> Result<DocumentSynced, Error> {
-        let sync = SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model };
+        let sync = SyncDocument {
+            project,
+            slug,
+            doc_type,
+            status,
+            title,
+            body,
+            steps,
+            expected_version,
+            on_behalf_of,
+            model,
+            priority,
+            area,
+        };
         self.document_sync(user(&identity)?, sync).await
     }
 

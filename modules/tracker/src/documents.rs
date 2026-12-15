@@ -4,7 +4,7 @@
 use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{
-    DocStep, DocumentSynced, DOC_STATUSES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
+    DocStep, DocumentSynced, DOC_STATUSES, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
     MAX_TITLE_BYTES, WRITE,
 };
 
@@ -31,6 +31,9 @@ pub(crate) struct SyncDocument {
     pub(crate) expected_version: i64,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
+    /// The priority and the area name the step tasks this sync creates get; empty for none.
+    pub(crate) priority: String,
+    pub(crate) area: String,
 }
 
 pub(crate) fn is_slug(slug: &str) -> bool {
@@ -122,6 +125,12 @@ fn check_sync(sync: &SyncDocument) -> Result<(), Error> {
     }
     check_model(&sync.model)?;
     check_handles(&[("on_behalf_of", &sync.on_behalf_of)])?;
+    // Longer than any priority or area name; a shorter unknown one is refused by the statement.
+    for (field, value, cap) in [("priority", &sync.priority, MAX_TITLE_BYTES), ("area", &sync.area, MAX_AREA_NAME_BYTES)] {
+        if value.len() > cap {
+            return Err(Error::invalid(format!("{field}: at most {cap} bytes")));
+        }
+    }
     check_steps(&sync.body, &sync.steps)
 }
 
@@ -156,6 +165,8 @@ impl Projects {
             actor: &caller.id,
             on_behalf_of: &on_behalf_of,
             model: &sync.model,
+            priority: &sync.priority,
+            area: &sync.area,
             mentions: &mentions,
         };
         let synced = match document_store::sync(&self.pipe, &write).await.map_err(internal)? {
@@ -173,7 +184,7 @@ impl Projects {
                 let live = if live.is_empty() { "none".to_string() } else { live };
                 return Err(Error::invalid(format!("doc_type: not one of {live}")));
             }
-            // Only a keyless step's new task checks the vocabulary, and only its type.
+            // Only a sync creating a step task checks the vocabulary: the type task, the priority and the area.
             Synced::Refused { what: Refusal::Type, .. } => return Err(Error::invalid(TASK_TYPE_ARCHIVED)),
             Synced::Refused { what, live } => return Err(refused(what, &live)),
             Synced::Range(id) => {

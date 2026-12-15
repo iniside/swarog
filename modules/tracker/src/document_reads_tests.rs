@@ -78,7 +78,7 @@ async fn sync(f: &Fixture, project: &str, slug: &str, doc_type: &str, title: &st
     let items: &dyn Items = &f.projects;
     let (body, steps) = steps;
     items
-        .sync_document(who(ALICE), project.into(), slug.into(), doc_type.into(), "draft".into(), title.into(), body, steps, version, String::new(), "m".into())
+        .sync_document(who(ALICE), project.into(), slug.into(), doc_type.into(), "draft".into(), title.into(), body, steps, version, String::new(), "m".into(), String::new(), String::new())
         .await
         .unwrap()
 }

@@ -13,7 +13,9 @@ pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- {id, key, title, start, end}: start and end are byte offsets of the step's text in p_body; key is '' for a step
 -- the file names no key for. p_expected is the version the file was synced at, 0 for a new document. p_keys/p_ns are
 -- the item keys the body names outside its step headings, refreshed as the document's addresses links in scope
--- (p_all, p_readable). p_closed is trackerapi::CLOSED_STATES.
+-- (p_all, p_readable). p_closed is trackerapi::CLOSED_STATES. p_priority and p_area (an area name of p_project, case
+-- sensitive) are NULL for none and are written only into the step tasks this sync creates; every new task's owner
+-- is p_on_behalf_of, else p_actor, and an existing step task without an owner gets that owner.
 --
 -- Lock order, the system order of documents (id order) before items (id order) that delete_project and the purge
 -- sweep follow: lock_users (a purged actor or on_behalf_of), the project FOR NO KEY UPDATE (it numbers the new step
@@ -24,14 +26,17 @@ pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
 -- null step ids, overlapping ranges) is the caller's to validate and rolls the whole sync back. Answers 'ok' with the
 -- document version, [{id, key}] per step in request order, the obsoleted keys and the kept keys (a removed step whose
 -- task is in needs-decision, left as it is); else the refusal: 'purged' (the user), 'gone', 'pending', 'stale' (the
--- stored version, 0 without a document), 'doc-type' or check_vocabulary's refusal (the live names), 'range' (the
+-- stored version, 0 without a document), 'doc-type' or check_vocabulary's refusal of the task type, p_priority or
+-- p_area (the live names; checked only when a step gets a new task, so a sync creating none refuses neither), 'range' (the
 -- step id: an offset outside the body or inside a character), 'obsolete' (the step id: a keyless step whose row's
 -- task is obsolete, an id reused), 'behind' (the step id: a keyless step that has any other row) or 'key' (the message
 -- naming the key and step id). A keyed step's task follows its title and text whatever its state, closed included.
+DROP FUNCTION IF EXISTS tracker.sync_document(uuid, text, text, text, text, text, jsonb, bigint, uuid, uuid, text, text[],
+                                              bigint[], boolean, uuid[], text[]);
 CREATE OR REPLACE FUNCTION tracker.sync_document(
     p_project uuid, p_slug text, p_doc_type text, p_status text, p_title text, p_body text, p_steps jsonb,
-    p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text, p_keys text[], p_ns bigint[], p_all boolean,
-    p_readable uuid[], p_closed text[])
+    p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text, p_priority text, p_area text, p_keys text[],
+    p_ns bigint[], p_all boolean, p_readable uuid[], p_closed text[])
 RETURNS TABLE(out_status text, out_detail text, out_version bigint, out_steps jsonb, out_obsoleted text[],
               out_kept text[])
 LANGUAGE plpgsql VOLATILE AS $$
@@ -64,6 +69,8 @@ DECLARE
     v_steps jsonb := '[]'::jsonb;
     v_obsoleted text[] := '{}';
     v_kept text[] := '{}';
+    v_area uuid;
+    v_owner uuid := coalesce(p_on_behalf_of, p_actor);
 BEGIN
     v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
     IF v_user IS NOT NULL THEN
@@ -95,8 +102,16 @@ BEGIN
             RETURN;
         END IF;
     END IF;
+    -- A keyless step is the only one that gets a new task (any other refusal below comes before a write).
     IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_steps_in) s WHERE coalesce(s->>'key', '') = '') THEN
-        SELECT c.refusal, c.live INTO v_refusal, v_live FROM tracker.check_vocabulary('task', NULL, NULL, p_project, NULL) c;
+        IF p_area IS NOT NULL THEN
+            SELECT a.id INTO v_area FROM tracker.areas a WHERE a.project_id = p_project AND a.name = p_area;
+            -- An unknown name is checked as the nil uuid, which no area has (ids are random), so check_vocabulary
+            -- refuses it as 'area' with the live names.
+            v_area := coalesce(v_area, '00000000-0000-0000-0000-000000000000'::uuid);
+        END IF;
+        SELECT c.refusal, c.live INTO v_refusal, v_live
+        FROM tracker.check_vocabulary('task', p_priority, NULL, p_project, v_area) c;
         IF v_refusal IS NOT NULL THEN
             RETURN QUERY SELECT v_refusal, v_live, NULL::bigint, NULL::jsonb, NULL::text[], NULL::text[];
             RETURN;
@@ -164,8 +179,10 @@ BEGIN
             -- No similar check and no mention links from the step text: the plan, not the step, names items.
             UPDATE tracker.projects SET next_n = next_n + 1 WHERE id = p_project RETURNING next_n INTO v_n;
             v_item := gen_random_uuid();
-            INSERT INTO tracker.items (id, project_id, n, title, body, type, created_by, on_behalf_of, model)
-            VALUES (v_item, p_project, v_n, v_title, v_text, 'task', p_actor, p_on_behalf_of, p_model)
+            INSERT INTO tracker.items (id, project_id, n, title, body, type, priority, area_id, owner, created_by,
+                                       on_behalf_of, model)
+            VALUES (v_item, p_project, v_n, v_title, v_text, 'task', p_priority, v_area, v_owner, p_actor,
+                    p_on_behalf_of, p_model)
             RETURNING created_at INTO v_at;
             INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
             VALUES (gen_random_uuid(), 'item', v_item::text, 'part-of', 'document', v_doc.id::text, 'sync', p_actor,
@@ -176,7 +193,10 @@ BEGIN
                 'title', jsonb_build_array(NULL::text, v_title),
                 'body', jsonb_build_array(NULL::text, v_text),
                 'type', jsonb_build_array(NULL::text, 'task'),
+                'priority', jsonb_build_array(NULL::text, p_priority),
+                'area', jsonb_build_array(NULL::text, v_area::text),
                 'state', jsonb_build_array(NULL::text, 'open'),
+                'owner', jsonb_build_array(NULL::text, v_owner::text),
                 'links', jsonb_build_array(NULL::jsonb,
                     jsonb_build_array(tracker.link_entry('part-of', 'document', v_doc.id::text, 'sync', NULL)))));
             v_step_key := v_key || '-' || v_n;
@@ -184,11 +204,14 @@ BEGIN
             SELECT i.* INTO v_old
             FROM tracker.document_steps ds JOIN tracker.items i ON i.id = ds.item_id
             WHERE ds.document_id = v_doc.id AND ds.step_id = v_id;
-            IF v_old.title <> v_title OR v_old.body <> v_text THEN
+            -- An empty owner is filled, never replaced; priority and area are the creating sync's only.
+            IF v_old.title <> v_title OR v_old.body <> v_text OR v_old.owner IS NULL THEN
                 v_new := v_old;
                 v_new.title := v_title;
                 v_new.body := v_text;
-                UPDATE tracker.items SET title = v_title, body = v_text, version = version + 1, updated_at = now()
+                v_new.owner := coalesce(v_old.owner, v_owner);
+                UPDATE tracker.items SET title = v_title, body = v_text, owner = v_new.owner, version = version + 1,
+                    updated_at = now()
                 WHERE id = v_old.id RETURNING version, updated_at INTO v_new.version, v_at;
                 INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
                 VALUES (v_old.id, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'sync',
@@ -244,6 +267,9 @@ pub(crate) struct SyncWrite<'a> {
     pub(crate) actor: &'a str,
     pub(crate) on_behalf_of: &'a str,
     pub(crate) model: &'a str,
+    /// The priority and the area name a new step task gets; empty for none.
+    pub(crate) priority: &'a str,
+    pub(crate) area: &'a str,
     pub(crate) mentions: &'a Mentions,
 }
 
@@ -272,7 +298,7 @@ pub(crate) enum Synced {
 pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, Error> {
     let sql = "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept \
                FROM tracker.sync_document($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::uuid, NULLIF($10, '')::uuid, \
-               $11, $12::text[], $13::bigint[], $14, $15::text[]::uuid[], $16::text[])";
+               $11, NULLIF($12, ''), NULLIF($13, ''), $14::text[], $15::bigint[], $16, $17::text[]::uuid[], $18::text[])";
     let closed = CLOSED_STATES.to_vec();
     let rows = pipe
         .query(
@@ -289,6 +315,8 @@ pub(crate) async fn sync(pipe: &Pipe, write: &SyncWrite<'_>) -> Result<Synced, E
                 (&write.actor, Type::TEXT),
                 (&write.on_behalf_of, Type::TEXT),
                 (&write.model, Type::TEXT),
+                (&write.priority, Type::TEXT),
+                (&write.area, Type::TEXT),
                 (&write.mentions.keys, Type::TEXT_ARRAY),
                 (&write.mentions.ns, Type::INT8_ARRAY),
                 (&write.mentions.scope.all, Type::BOOL),

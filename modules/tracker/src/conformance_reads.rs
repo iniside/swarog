@@ -113,11 +113,16 @@ fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
         expected_version: 0,
         on_behalf_of: String::new(),
         model: String::new(),
+        priority: String::new(),
+        area: String::new(),
     };
     set(&mut d);
     invalid(|svc, id| async move {
-        let SyncDocument { project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model } = d;
-        svc.sync_document(id, project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model).await
+        let SyncDocument {
+            project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area,
+        } = d;
+        svc.sync_document(id, project, slug, doc_type, status, title, body, steps, expected_version, on_behalf_of, model, priority, area)
+            .await
     })
 }
 

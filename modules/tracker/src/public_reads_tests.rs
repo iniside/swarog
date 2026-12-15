@@ -166,7 +166,7 @@ async fn public_decisions_and_public_commits_read_public_only() {
 
     let (body, steps) = doc_plan(&["1"], "");
     let synced = items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "pub-plan".into(), "plan".into(), "draft".into(), "Pub plan".into(), body, steps, 0, none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "pub-plan".into(), "plan".into(), "draft".into(), "Pub plan".into(), body, steps, 0, none(), none(), none(), none())
         .await
         .unwrap();
     let step_key = &synced.steps[0].key;
@@ -282,7 +282,7 @@ async fn public_item_history_comments_and_links_redact_private_targets_and_hide_
 
     let (body, steps) = doc_plan(&["1"], "");
     let prv_doc = items(&f)
-        .sync_document(who(ALICE), "PRV".into(), "prv-plan".into(), "plan".into(), "draft".into(), "Private plan".into(), body, steps, 0, none(), none())
+        .sync_document(who(ALICE), "PRV".into(), "prv-plan".into(), "plan".into(), "draft".into(), "Private plan".into(), body, steps, 0, none(), none(), none(), none())
         .await
         .unwrap();
     // Link pub_item to a private document in PRV via direct row for redaction check in history & links.
@@ -355,23 +355,23 @@ async fn public_documents_document_and_revisions_read_public_only_and_redact_add
     let mention_text = format!("Addresses {} and {}", pub_item.key, prv_item.key);
     let (body1, steps1) = doc_plan(&["1"], &mention_text);
     let v1 = items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "draft".into(), "Alpha v1".into(), body1, steps1, 0, none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "draft".into(), "Alpha v1".into(), body1, steps1, 0, none(), none(), none(), none())
         .await
         .unwrap();
     let (body2, mut steps2) = doc_plan(&["1"], &mention_text);
     steps2[0].key = v1.steps[0].key.clone();
     items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "in progress".into(), "Alpha v2".into(), body2, steps2, 1, none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "in progress".into(), "Alpha v2".into(), body2, steps2, 1, none(), none(), none(), none())
         .await
         .unwrap();
     let (beta_body, beta_steps) = doc_plan(&[], "Beta reference");
     items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "beta-ref".into(), "reference".into(), "draft".into(), "Beta".into(), beta_body, beta_steps, 0, none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "beta-ref".into(), "reference".into(), "draft".into(), "Beta".into(), beta_body, beta_steps, 0, none(), none(), none(), none())
         .await
         .unwrap();
     let (prv_body, prv_steps) = doc_plan(&[], "Secret");
     items(&f)
-        .sync_document(who(ALICE), "PRV".into(), "secret-doc".into(), "plan".into(), "draft".into(), "Secret".into(), prv_body, prv_steps, 0, none(), none())
+        .sync_document(who(ALICE), "PRV".into(), "secret-doc".into(), "plan".into(), "draft".into(), "Secret".into(), prv_body, prv_steps, 0, none(), none(), none(), none())
         .await
         .unwrap();
 
