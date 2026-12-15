@@ -232,17 +232,18 @@ it is on**, because libtest captures a passing test's output, so an opted-out ru
 would be green and silent about having proven nothing. `testdb`'s own suite scans the
 workspace crate by crate and fails if any one grows a second skip authority.
 
-**No data migrations — wipe is the migration strategy (current phase).** This is
-pre-production with no persistent users yet: when a schema or event-contract
-change would need a data migration, DROP the affected schemas (or the whole DB)
-and boot fresh — do NOT build bridges, dual-writes, backfills, or versioned
-data-migration machinery (the event-log rollout deliberately deleted exactly that
-class of code). Module `migrate` is create-only DDL through `lifecycle::Ddl`
+**No wipe on the live host — a schema or contract break is a forward migration
+(2026-12-15 ruling).** The system is live: the Hetzner host runs real data, so
+nothing is DROPped there. When a schema or event-contract change would break
+existing data, write a forward migration that keeps the data, per change and only
+with the owner's go. Do NOT build dual-writes, long-lived data-migration bridges,
+or versioned data-migration machinery kept around for compatibility (the
+event-log rollout deliberately deleted exactly that class of code). Module
+`migrate` is create-only DDL through `lifecycle::Ddl`
 (`core/lifecycle/src/ddl.rs`: one bounded transaction, indexes and triggers
-created only when missing), nothing more. If losing dev data hurts, the answer
-is a **seed script** minting fake data (like the `APIKEYS_DEV_SEED` dev-keys
-upsert), not a migration.
-Revisit only if this ever grows real persistent users.
+created only when missing), nothing more. Local dev/test databases may still be
+dropped and booted fresh; if losing dev data hurts, the answer is a **seed
+script** minting fake data (like the `APIKEYS_DEV_SEED` dev-keys upsert).
 
 **Fewest round trips per request.** A request does its database work in as few
 round trips and transactions as its semantics allow. Batch what can be batched:

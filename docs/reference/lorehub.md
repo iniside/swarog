@@ -263,8 +263,8 @@ Operations:
   and its last complete sweep, or its taking the lead, is more than 3 sweep periods old. A follower is green.
 - A repository registered before the bridge existed emits its whole current state once, on its first reconcile.
 - Schema change: `lorehub.branch_heads`, `lorehub.locks` (with `locked_at`, Lore's lock time), `lorehub.events` and
-  `lorehub.billing_snapshots` are created by `migrate`; the contract is DROP and boot fresh. `migrate` refuses a
-  `lorehub.locks` without `locked_at` with the `DROP SCHEMA lorehub CASCADE` remedy.
+  `lorehub.billing_snapshots` are created by `migrate`; a local database is dropped and booted fresh, the live host needs a forward migration
+  with the owner's go. `migrate` refuses a `lorehub.locks` without `locked_at` (remedy string: `DROP SCHEMA lorehub CASCADE`, local databases only).
 - Every emitted `lorehub.*` event is also a `lorehub.events` row (repository, topic, branch, actor, the payload as
   `summary`) written in the same transaction; the table has no foreign key, so an unregister keeps its event.
 

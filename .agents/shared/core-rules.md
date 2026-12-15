@@ -131,15 +131,18 @@ and `vendor/` are exempt.
 
 ## No Dual-Write, No Topology Branch, Wipe
 
-Wipe is the migration strategy (current phase). When a schema or event-contract
-change would need a data migration, DROP the affected schemas (or the whole
-DB) and boot fresh. Do not build bridges, dual-writes, backfills, versioned
-data-migration machinery, or "kept for compatibility" fields. Module `migrate`
+The system is live (the Hetzner host runs real data): no wipe and no DROP there.
+When a schema or event-contract change would break existing data, write a forward
+migration that keeps the data, per change and only with the owner's go. Do not
+build dual-writes, long-lived data-migration bridges, versioned data-migration
+machinery, or "kept for compatibility" fields. Local dev/test databases may still
+be dropped and booted fresh. Module `migrate`
 is create-only DDL through `lifecycle::Ddl` (`core/lifecycle/src/ddl.rs`), never
-an alter or replace of an existing object, nothing more. One exception: a
+an alter or replace of an existing object, nothing more; the forward migration is
+a separate, owner-approved step. One exception: a
 function holds code, not data, so it ships as `CREATE OR REPLACE FUNCTION` and is
 re-applied on every boot. If losing dev
-data hurts, the answer is a seed script, not a migration.
+data hurts, the answer is a seed script.
 
 Modules are topology-blind. No `Option<transport>`, no `if split`, no env
 topology branches in domain code. Edge exposure goes through `EDGE_SLOT`;

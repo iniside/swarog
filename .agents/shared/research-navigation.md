@@ -35,5 +35,5 @@ Decided examples that stay closed: one shared Postgres is the ops model, not
 a stepping stone to DB-per-service
 (`memory/shared-postgres-is-the-model.md`); the north-star extraction is
 process isolation over network-shaped seams, not an in-process plugin
-framework (`memory/gamebackend-north-star-and-jvm-exploration.md`); wipe is
-the current-phase schema strategy.
+framework (`memory/gamebackend-north-star-and-jvm-exploration.md`); the live
+host is never wiped; a schema break is a forward migration with the owner's go.

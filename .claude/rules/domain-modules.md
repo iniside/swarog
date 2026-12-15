@@ -149,7 +149,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `ServiceTokens` mint at `init` (lorehub-svc dials accounts-svc). A configured resource server declares the wildcard `urc-*`
   (`modules/lorehub/src/catalog.rs`), the `resource_id` of a service token for the whole server; `LORE_ROOT_DOMAINS` gives that server's tokens
   their `root_domains`. `migrate` refuses a `lorehub.repositories`, `lorehub.repository_intents` or `lorehub.locks` without a column
-  added after its first release (`ADDED_COLUMNS`, `modules/lorehub/src/lib.rs`): `DROP SCHEMA lorehub CASCADE` and reboot. `scheduler.fired{lorehub-events-prune}` (daily) deletes `lorehub.events` rows older than
+  added after its first release (`ADDED_COLUMNS`, `modules/lorehub/src/lib.rs`): a local database is dropped and rebooted; the live host needs a forward migration with the owner's go. `scheduler.fired{lorehub-events-prune}` (daily) deletes `lorehub.events` rows older than
   90 days. The event bridge (`bridge.rs`, `leader.rs`, `reconcile.rs`, `streams.rs`) turns loreserver's
   lossy `Subscribe` hints into durable `lorehub.branch_pushed/branch_created/branch_deleted/lock_changed`: a reconcile
   reads `BranchList` and lock `Query` with no pool connection held, diffs against `lorehub.branch_heads`/`lorehub.locks` and
@@ -221,8 +221,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   The same trigger trims the key's history to its newest `store::MAX_REVISIONS` rows (the
   panel's bound, one constant feeding both), a delete entry counting like any other; the
   `CREATE OR REPLACE` function re-applies on boot, so no drop is needed.
-  The column rolls out by `DROP SCHEMA config CASCADE` and a fresh boot, no data
-  migration: an old table boots but fails on its first write.
+  On a local database the column rolls out by `DROP SCHEMA config CASCADE` and a fresh boot; the live host
+  needs a forward migration with the owner's go. An old table boots but fails on its first write.
 - **admin** — `core/admin` (a core module, not under `modules/`): GameOps portal at `/admin` (minijinja over the embedded Go-era theme),
   owning schema `admin`. CSRF is checked BEFORE the local/remote editability
   decision; one generic 401 for wrong-pass/unknown-user/locked (no username oracle);
@@ -230,8 +230,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   permit is owned BY the blocking closure (not the async handler frame) so a
   cancelled request can't release it while the hash keeps running; login admission
   (`login_slots`/`IpLimiter`) still releases on cancel by design. The
-  `admin_login_attempts_updated_idx` addition rolls out by `DROP SCHEMA admin CASCADE`,
-  fresh boot, then user reseed with `adminctl` — no data migration. Users are created
+  `admin_login_attempts_updated_idx` addition rolls out on a local database by `DROP SCHEMA admin CASCADE`,
+  fresh boot, then user reseed with `adminctl`; the live host needs a forward migration with the owner's go. Users are created
   by **`cargo run -p adminctl`** (`create-user` upsert = also password reset,
   `--password-stdin`/`ADMINCTL_PASSWORD`, never argv) wrapped by the **`install`**
   script; zero-user boot warns instead of failing; `ADMIN_OPEN=1` bypasses sessions
@@ -361,8 +361,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   purge sweep and `delete_project`; never hold a vocabulary row `FOR UPDATE` while waiting for an
   item) and writes `item_history` rows with `actor` NULL and `operator` the login; nothing reads that
   column yet. A rename is three transactions, so a failure can leave the old name archived. Schema
-  changes are DROP + boot fresh: `DROP SCHEMA tracker CASCADE` before the rollout (`migrate` refuses a
-  table lacking a newer column). A project links to one Lore repository (`tracker.setRepository`, `Project.repository`;
+  changes need a forward migration on the live host, with the owner's go (`migrate` refuses a
+  table lacking a newer column; a local database is dropped with `DROP SCHEMA tracker CASCADE`). A project links to one Lore repository (`tracker.setRepository`, `Project.repository`;
   one project per repository, a second is Conflict): linking needs tracker project admin and lorehub `admin` or `owner`
   held by the caller itself, global or on the repository, read through `AuthzQuery` on kind `lorehub` (no `requires(lorehub)`);
   unlinking needs only project admin. Subscription `tracker.repository-changed.v1` (Genesis) on `lorehub.repository_changed`

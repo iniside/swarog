@@ -308,7 +308,7 @@ is filled by a later delivery that read it. Read with `tracker commits`.
 An item a human reopens is not closed again by a redelivery. The new subscriptions (`tracker.commit-links-pushed.v1`,
 `tracker.commit-links-created.v1`, `tracker.review-links-opened.v1`, `-updated.v1`, `-merged.v1`, all `AfterRegistration`)
 join the topic and subscription goldens at F1.11. Boot refuses a `tracker` schema without the `commit` and `review` link
-sources or a `close_intents` key with `branch`, or a `links` table without `links_lore_revision_check`: `DROP SCHEMA tracker CASCADE`; Hetzner needs it at deploy, with the owner's go.
+sources or a `close_intents` key with `branch`, or a `links` table without `links_lore_revision_check`: a local database is dropped with `DROP SCHEMA tracker CASCADE`; the Hetzner host needs a forward migration at deploy, with the owner's go.
 
 ## Limits
 

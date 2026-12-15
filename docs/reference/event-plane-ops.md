@@ -155,8 +155,8 @@ and on every emit, inside `asyncevents.emit_event` on the producer's transaction
 `core/asyncevents/src/transport.rs`). So after a policy change in the
 code (for example `character.created` going from `MinRetention{7}` to `KeepForever`), a
 database seeded under the old policy makes every process that subscribes to the topic fail
-startup, and the producer fail its emit. The rollout is the usual one for a contract break:
-drop and boot fresh. Events the old policy already let the retention sweep delete do not come
+startup, and the producer fail its emit. On a local database the rollout is drop and boot fresh; on the live host
+it is a forward migration with the owner's go. Events the old policy already let the retention sweep delete do not come
 back, so a new `Genesis` consumer on such a database sees a partial history.
 
 ## Topic-filtered cursor queries bound `events_scan` from both ends
@@ -196,7 +196,7 @@ Scan). `next_event_generic_plan_bounds_events_scan_by_topic`,
 `due_subs_generic_plan_bounds_events_scan_by_topic` and
 `gc_batch_generic_plan_bounds_events_scan_by_topic` do the same on a uniform
 seed. The index is created only when missing, so a database created before the
-widening keeps the old shape: drop `asyncevents` and boot fresh.
+widening keeps the old shape: drop `asyncevents` and boot fresh locally; the live host needs a forward migration with the owner's go.
 
 ## Related
 

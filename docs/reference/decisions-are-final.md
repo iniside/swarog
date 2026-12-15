@@ -13,7 +13,8 @@ question, never a revised plan that quietly adopts the rejected shape.
 - **North-star extraction is process isolation over network-shaped seams**,
   not an in-process plugin framework. Record:
   `memory/gamebackend-north-star-and-jvm-exploration.md`.
-- **Wipe is the current-phase schema strategy.** No data-migration bridges,
+- **No wipe on the live host.** A schema or contract break is a forward migration
+  that keeps the data, with the owner's go; no long-lived data-migration bridges,
   dual-writes, or compatibility columns. `.agents/shared/gamebackend.md` **Database** /
   `.agents/shared/core-rules.md` **No Dual-Write, No Topology Branch, Wipe**.
 

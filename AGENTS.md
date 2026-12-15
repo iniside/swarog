@@ -53,5 +53,6 @@ in `.agents/`. Do not invent APIs, tools, models, or paths.
   an ad-hoc `cargo test`); check for live cargo/rustc and an active fleet
   before launching another.
 - No module→module imports, every domain module boots as `cmd/<name>-svc`,
-  and schema/event contract breaks are DROP + boot fresh — no dual-writes or
-  data-migration bridges.
+  and a schema/event contract break is a forward migration that keeps the live
+  host's data, written per change with the owner's go (no DROP on the host) — no
+  dual-writes or long-lived data-migration bridges.

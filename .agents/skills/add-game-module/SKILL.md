@@ -59,7 +59,7 @@ ONLY — never infra/DB/HTTP), `register` (provide capabilities, no I/O), `init`
 `SETTINGS_NOTIFY_TRIGGER_DDL`) or `index(...)`/`trigger(...)` args, and a
 `*_DDL` reaches only `Ddl::sql`/`index`/`trigger`; archcheck rule 22 is a textual
 tripwire that catches the common violations (see its banner in
-`tools/archcheck/src/main.rs`); no data migrations, wipe is the strategy; test helpers build schemas through the module's `migrate`),
+`tools/archcheck/src/main.rs`); no dual-writes or compatibility bridges, a live-data schema break is a forward migration with the owner's go; test helpers build schemas through the module's `migrate`),
 `start`/`stop`. In `init`:
 
 - contribute ops to `opsapi` slots, edge face to `edge::EDGE_SLOT`, admin page
