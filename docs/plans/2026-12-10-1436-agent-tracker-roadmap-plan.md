@@ -533,7 +533,7 @@ Done phases (kept for their decisions):
 - No new code expected. Goldens and verifyctl already ran in F1.14 (decision F), not here.
 
 ### F1.16 Swarog in Lore (formerly F1.6)
-- Draft plan: `docs/plans/2026-12-13-1245-tracker-f1-6-swarog-in-lore-plan.md` (waiting for approval; update its phase number and `profile-lorehub` references before approval).
+- Plan: `docs/plans/2026-12-13-1245-tracker-f1-16-swarog-in-lore-plan.md` (approved 2026-12-15).
 - Owner 2026-12-13: swarog is copied into Lore so agents work on it where F1.8 and F1.9
   apply. A small tool copies the git history into a Lore repository so both start at the
   same point; after that every commit goes to both Lore and git. Git stays the fallback
