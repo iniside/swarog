@@ -8,7 +8,7 @@ use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::{clock, date};
 use crate::tracker_item_detail::mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
-use crate::tracker_item_detail::{item_project_key, safe_item_href};
+use crate::tracker_item_detail::item_project_key;
 use crate::tracker_pages::{encode_key, ProjectChrome};
 use crate::views::User;
 
@@ -384,6 +384,7 @@ pub(crate) fn build_link_groups(
     links: Vec<Link>,
     item_key: &str,
     project: &Project,
+    chrome: &ProjectChrome,
     signed_in: bool,
 ) -> Vec<LinkGroup> {
     let mut item_rows = Vec::new();
@@ -408,8 +409,8 @@ pub(crate) fn build_link_groups(
         let is_item = (is_outgoing && link.to_kind == "item") || (!is_outgoing && link.kind != "addresses");
 
         if is_doc {
-            let href = valid_slug(&target_label)
-                .then(|| format!("/t/{}/docs/{}", encode_key(&project.key), encode_key(&target_label)));
+            // A document link names a document of the item's own project: under the project's base.
+            let href = valid_slug(&target_label).then(|| format!("{}/{}", chrome.docs_href, encode_key(&target_label)));
             doc_rows.push(LinkRow {
                 display_kind,
                 raw_kind: link.kind,
@@ -423,7 +424,7 @@ pub(crate) fn build_link_groups(
                 removable,
             });
         } else if is_item {
-            let href = item_project_key(&target_label).map(|proj| safe_item_href(proj, &target_label));
+            let href = item_project_key(&target_label).map(|_| chrome.item_href(&target_label));
             item_rows.push(LinkRow {
                 display_kind,
                 raw_kind: link.kind,

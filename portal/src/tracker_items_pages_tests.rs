@@ -552,3 +552,83 @@ async fn repository_issues_lists_the_projects_items_under_the_repository() {
     assert!(tracker_page.contains(&format!(r#"<a class="key" href="{}">ASH-1</a>"#, escaped("/t/ASH/i/ASH-1"))), "{tracker_page}");
     assert!(tracker_page.contains(r#"<span class="cur">Items</span>"#), "{tracker_page}");
 }
+
+#[tokio::test]
+async fn item_detail_new_item_and_item_actions_under_the_repository_stay_under_their_base() {
+    let f = fixture(true, true).await;
+    let issues_url = format!("/r/{REPO_ID}/issues");
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Night fog pops at the ridge", "bug", "open");
+        state.tracker.add_item("ASH", "Ridge shader stalls", "task", "open");
+        state.tracker.add_project("CORE", "Core", true);
+        state.tracker.add_item("CORE", "Shared fog sampler", "task", "open");
+        state.tracker.add_document("ASH", "fog-plan", "plan", "draft", "Fog plan", "Plan body");
+        for (to_kind, to) in [("item", "ASH-2"), ("item", "CORE-1"), ("document", "fog-plan")] {
+            state.tracker.links.push(json!({
+                "from": "ASH-1", "kind": "mentions", "to_kind": to_kind, "to": to,
+                "source": "manual", "source_ref": "", "created_by": HANDLE, "on_behalf_of": "", "model": "", "created_at": "2026-12-10T10:00:00Z"
+            }));
+        }
+    }
+
+    // The detail under the repository: repository chrome, forms and own links under /r, another project's item under /t.
+    let item_url = format!("{issues_url}/1");
+    let detail = f.get(&item_url).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    let detail = body(detail).await;
+    assert!(detail.contains("ashfall-game") && detail.contains("Night fog pops at the ridge"), "{detail}");
+    assert!(detail.contains(&format!(r#"<a href="{}">Issues</a>"#, escaped(&issues_url))), "{detail}");
+    assert!(detail.contains(&format!(r#"action="{}/state""#, escaped(&item_url))), "{detail}");
+    assert!(detail.contains(&format!(r#"href="{}">ASH-2</a>"#, escaped(&format!("{issues_url}/2")))), "{detail}");
+    assert!(detail.contains(&format!(r#"href="{}">CORE-1</a>"#, escaped("/t/CORE/i/CORE-1"))), "{detail}");
+    assert!(detail.contains(&format!(r#"href="{}">fog-plan</a>"#, escaped(&format!("/r/{REPO_ID}/docs/fog-plan")))), "{detail}");
+    assert!(!detail.contains(&escaped("/t/ASH")), "no /t/ASH links under the repository: {detail}");
+
+    // `{n}` that names no item number, or an unknown item, is the tracker's Not found.
+    assert_eq!(f.get(&format!("{issues_url}/01")).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.get(&format!("{issues_url}/x")).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.get(&format!("{issues_url}/9")).await.status(), StatusCode::NOT_FOUND);
+
+    // A state change under the repository redirects under the repository; a refusal re-renders there.
+    let refused = f.post(&format!("{item_url}/state"), &f.signed("expected_version=1&state=needs-decision&subject=")).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refused = body(refused).await;
+    assert!(refused.contains("ashfall-game") && refused.contains(&format!(r#"action="{}/state""#, escaped(&item_url))), "{refused}");
+    let moved = f.post(&format!("{item_url}/state"), &f.signed("expected_version=1&state=in-progress")).await;
+    assert_eq!(moved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&moved), item_url);
+    let commented = f.post(&format!("{item_url}/comment"), &f.signed("body=Seen+it")).await;
+    assert_eq!(commented.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&commented), item_url);
+    assert_eq!(f.gateway.state.lock().unwrap().tracker.items[0]["state"], json!("in-progress"));
+
+    // The same under /t stays under /t, and its links to another project's item stay /t/{other}.
+    let t_detail = body(f.get("/t/ASH/i/ASH-1").await).await;
+    assert!(t_detail.contains(&format!(r#"href="{}">ASH-2</a>"#, escaped("/t/ASH/i/ASH-2"))), "{t_detail}");
+    assert!(t_detail.contains(&format!(r#"href="{}">CORE-1</a>"#, escaped("/t/CORE/i/CORE-1"))), "{t_detail}");
+    assert!(t_detail.contains(&format!(r#"href="{}">fog-plan</a>"#, escaped("/t/ASH/docs/fog-plan"))), "{t_detail}");
+    let t_moved = f.post("/t/ASH/i/ASH-1/state", &f.signed("expected_version=2&state=open")).await;
+    assert_eq!(t_moved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&t_moved), "/t/ASH/i/ASH-1");
+
+    // An anonymous visitor is sent to sign in for a new item under the repository.
+    let new_url = format!("{issues_url}/new");
+    let anon_new = f.get_anon(&new_url).await;
+    assert_eq!(anon_new.status(), StatusCode::SEE_OTHER);
+
+    // New item under the repository: the form posts there and the created item opens there.
+    let new_page = f.get(&new_url).await;
+    assert_eq!(new_page.status(), StatusCode::OK);
+    let new_page = body(new_page).await;
+    assert!(new_page.contains("ashfall-game"), "{new_page}");
+    assert!(new_page.contains(&format!(r#"action="{}""#, escaped(&new_url))), "{new_page}");
+    let created = f.post(&new_url, &f.signed("title=Lantern+flicker+at+dusk&item_type=bug")).await;
+    assert_eq!(created.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&created), format!("{issues_url}/3"));
+    let t_created = f.post("/t/ASH/items/new", &f.signed("title=Bridge+collision+gap&item_type=bug")).await;
+    assert_eq!(t_created.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&t_created), "/t/ASH/i/ASH-4");
+}

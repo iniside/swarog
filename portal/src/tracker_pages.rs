@@ -12,9 +12,10 @@ use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, page, signed_in};
+use crate::browse_pages::{failed, now_ms, open_with_project, page, signed_in};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker_types::{ItemSummary, Project, DEFAULT_PAGE_LIMIT};
+use crate::gateway::tracker::Tracker;
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -23,6 +24,7 @@ use crate::merge_request_pages::token;
 use crate::pages::{self, rfc3339_ms, RepoView};
 use crate::pages_history::{clock, date};
 use crate::session::Session;
+use crate::tracker_item_detail::item_project_key;
 use crate::views::User;
 use crate::Portal;
 
@@ -196,20 +198,21 @@ impl ProjectChrome {
         Self::at(project, signed_in, base, links, "Issues", "repo-tracker.html", Some(repo))
     }
 
-    /// The link to item `item_key`: `{base}/issues/{n}` for the project's own item under its repository, else the
-    /// item under `/t/{key}`.
-    pub(crate) fn item_href(&self, item_key: &str) -> String {
-        let number = item_key
-            .strip_prefix(self.key.as_str())
-            .and_then(|rest| rest.strip_prefix('-'))
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        match number {
-            Some(n) if self.repo.is_some() => format!("{}/issues/{n}", self.base),
-            _ => format!("/t/{}/i/{}", encode_key(&self.key), encode_key(item_key)),
+    /// The chrome of the project's pages under `/t/{key}`, or under its repository when `repo` is given.
+    pub(crate) fn placed(project: &Project, signed_in: bool, repo: Option<RepoView>) -> Self {
+        match repo {
+            Some(repo) => Self::in_repository(project, signed_in, repo),
+            None => Self::of(project, signed_in),
         }
     }
 
+    /// The link to item `item_key` ([`item_link`]).
+    pub(crate) fn item_href(&self, item_key: &str) -> String {
+        item_link(&self.key, self.repo.as_ref().map(|repo| repo.href.as_str()), item_key)
+    }
+
     fn at(
+
         project: &Project,
         signed_in: bool,
         base: String,
@@ -251,6 +254,52 @@ impl ProjectChrome {
             layout,
             repo,
         }
+    }
+}
+
+/// The link to item `item_key` from a page of project `key`: `{repo_href}/issues/{n}` for the project's own item when
+/// the page is drawn under its repository `repo_href`, `/t/{key}/i/{item}` for its own item elsewhere, and
+/// `/t/{other}/i/{item}` for another project's item (decision 5 of the tracker-repo-project plan).
+pub(crate) fn item_link(key: &str, repo_href: Option<&str>, item_key: &str) -> String {
+    let owner = item_project_key(item_key).unwrap_or(key);
+    match repo_href {
+        Some(repo_href) if owner == key => format!("{repo_href}/issues/{}", &item_key[owner.len() + 1..]),
+        _ => format!("/t/{}/i/{}", encode_key(owner), encode_key(item_key)),
+    }
+}
+
+/// A project page drawn under its repository: the repository's head and tabs, and the project read when the
+/// repository opened ([`open_with_project`]), which the page then does not read again.
+pub(crate) struct InRepository {
+    pub(crate) view: RepoView,
+    pub(crate) project: Project,
+}
+
+impl InRepository {
+    /// Opens repository `id` with its project for a `/r/{id}` tracker page, or the page its failure answers
+    /// ([`crate::browse_pages::TrackerOpening::answer`]).
+    pub(crate) async fn open(portal: &Portal, session: Option<&Session>, id: &str) -> Result<Self, Response> {
+        match open_with_project(portal, session, id).await {
+            Ok((opened, project)) => Ok(Self { view: opened.view(portal), project }),
+            Err(opening) => Err(opening.answer(portal, session).await),
+        }
+    }
+}
+
+/// Splits where a project page is drawn into the project already read (under the repository) and the repository
+/// view; both none under `/t/{key}`.
+pub(crate) fn split_place(repo: Option<InRepository>) -> (Option<Project>, Option<RepoView>) {
+    match repo {
+        Some(InRepository { view, project }) => (Some(project), Some(view)),
+        None => (None, None),
+    }
+}
+
+/// Project `key`: the one `known` already holds, else `tracker.get`.
+pub(crate) async fn known_or_read(tracker: &Tracker<'_>, key: &str, known: Option<Project>) -> Result<Project, OpError> {
+    match known {
+        Some(project) => Ok(project),
+        None => tracker.get_project(key).await,
     }
 }
 

@@ -13,7 +13,7 @@ use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::session::Session;
 use crate::tracker_item_detail::{
-    item_project_key, parse_flags, render_item_with_forms, safe_item_href, KeptForms, PageParams,
+    item_project_key, parse_flags, render_item_with_forms, ItemPath, KeptForms, Located, PageParams,
 };
 use crate::tracker_pages::{banner_of, project_not_found, valid_project_key};
 use crate::Portal;
@@ -93,11 +93,20 @@ fn check_route(key: &str, item: &str) -> bool {
     valid_project_key(key) && item_project_key(item) == Some(key)
 }
 
+/// The item a mutation's form came from: under `/t/{key}` the route must name one of the project's items; under
+/// `/r/{id}` [`Located::find`] already checked that.
+async fn locate(portal: &Portal, session: &Session, path: ItemPath) -> Result<Located, Response> {
+    let at = Located::find(portal, Some(session), path).await?;
+    if !check_route(&at.key, &at.item) {
+        return Err(project_not_found(portal, signed_in(portal, Some(session)).await));
+    }
+    Ok(at)
+}
+
 async fn refuse_or_fail(
     portal: &Portal,
     session: &Session,
-    key: &str,
-    item: &str,
+    at: Located,
     error: crate::gateway::OpError,
     unavailable_msg: &str,
     keep_not_found_banner: bool,
@@ -114,23 +123,25 @@ async fn refuse_or_fail(
     } else {
         banner
     };
-    tracing::warn!("tracker mutation on {item:?} refused: {error}");
-    render_item_with_forms(portal, Some(session), key, item, PageParams::default(), kept, Some(banner), status).await
+    tracing::warn!("tracker mutation on {:?} refused: {error}", at.item);
+    render_item_with_forms(portal, Some(session), at, PageParams::default(), kept, Some(banner), status).await
 }
 
 pub(crate) async fn set_fields(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<EditForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker set fields refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let expected_version = form.expected_version.trim().parse::<i64>().unwrap_or(0);
     let flags = parse_flags(&form.flags);
     let mut clear: Vec<String> = Vec::new();
@@ -165,14 +176,13 @@ pub(crate) async fn set_fields(
         model: form.model.trim(),
     };
     match portal.gateway.tracker(Some(&bearer)).set_fields(&item, &payload).await {
-        Ok(updated) => Redirect::to(&safe_item_href(&key, &updated.key)).into_response(),
+        Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
         Err(error) => {
             let kept = KeptForms { edit: Some(form), ..KeptForms::default() };
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Updating item fields is unavailable right now. Try again later.",
                 false,
@@ -186,16 +196,18 @@ pub(crate) async fn set_fields(
 pub(crate) async fn set_state(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<StateForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker set state refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let expected_version = form.expected_version.trim().parse::<i64>().unwrap_or(0);
     let bearer = token(&session).await;
     let payload = SetState {
@@ -209,14 +221,13 @@ pub(crate) async fn set_state(
         model: form.model.trim(),
     };
     match portal.gateway.tracker(Some(&bearer)).set_state(&item, &payload).await {
-        Ok(updated) => Redirect::to(&safe_item_href(&key, &updated.key)).into_response(),
+        Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
         Err(error) => {
             let kept = KeptForms { state: Some(form), ..KeptForms::default() };
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Changing item state is unavailable right now. Try again later.",
                 false,
@@ -230,16 +241,18 @@ pub(crate) async fn set_state(
 pub(crate) async fn comment(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<CommentForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker comment refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -247,14 +260,13 @@ pub(crate) async fn comment(
         .comment(&item, &form.body, form.on_behalf_of.trim(), form.model.trim())
         .await
     {
-        Ok(_) => Redirect::to(&safe_item_href(&key, &item)).into_response(),
+        Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
             let kept = KeptForms { comment: Some(form), ..KeptForms::default() };
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Posting comments is unavailable right now. Try again later.",
                 false,
@@ -268,16 +280,18 @@ pub(crate) async fn comment(
 pub(crate) async fn record_decision(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<DecisionForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker record decision refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let bearer = token(&session).await;
     let payload = RecordDecision {
         decided_by: form.decided_by.trim(),
@@ -287,14 +301,13 @@ pub(crate) async fn record_decision(
         model: form.model.trim(),
     };
     match portal.gateway.tracker(Some(&bearer)).record_decision(&item, &payload).await {
-        Ok(_) => Redirect::to(&safe_item_href(&key, &item)).into_response(),
+        Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
             let kept = KeptForms { decision: Some(form), ..KeptForms::default() };
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Recording decisions is unavailable right now. Try again later.",
                 false,
@@ -308,16 +321,18 @@ pub(crate) async fn record_decision(
 pub(crate) async fn link(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<LinkForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker link refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let bearer = token(&session).await;
     let payload = LinkChange {
         kind: form.kind.trim(),
@@ -327,14 +342,13 @@ pub(crate) async fn link(
         model: "",
     };
     match portal.gateway.tracker(Some(&bearer)).link(&item, &payload).await {
-        Ok(_) => Redirect::to(&safe_item_href(&key, &item)).into_response(),
+        Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
             let kept = KeptForms { link: Some(form), ..KeptForms::default() };
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Linking items is unavailable right now. Try again later.",
                 true,
@@ -348,16 +362,18 @@ pub(crate) async fn link(
 pub(crate) async fn unlink(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<LinkForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker unlink refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let bearer = token(&session).await;
     let payload = LinkChange {
         kind: form.kind.trim(),
@@ -367,13 +383,12 @@ pub(crate) async fn unlink(
         model: "",
     };
     match portal.gateway.tracker(Some(&bearer)).unlink(&item, &payload).await {
-        Ok(()) => Redirect::to(&safe_item_href(&key, &item)).into_response(),
+        Ok(()) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Removing links is unavailable right now. Try again later.",
                 true,
@@ -387,25 +402,26 @@ pub(crate) async fn unlink(
 pub(crate) async fn unclaim(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     Form(form): Form<UnclaimForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker unclaim refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !check_route(&key, &item) {
-        return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
-    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
     let bearer = token(&session).await;
     match portal.gateway.tracker(Some(&bearer)).unclaim(&item, "").await {
-        Ok(updated) => Redirect::to(&safe_item_href(&key, &updated.key)).into_response(),
+        Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
-                &item,
+                at,
                 error,
                 "Releasing the claim is unavailable right now. Try again later.",
                 false,

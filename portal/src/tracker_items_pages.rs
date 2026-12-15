@@ -1,5 +1,5 @@
 //! Project item list (`GET /t/{key}`, `GET /t/{key}/items`, `GET /r/{id}/issues`) and item creation
-//! (`GET`/`POST /t/{key}/items/new`).
+//! (`GET`/`POST /t/{key}/items/new`, `GET`/`POST /r/{id}/issues/new`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::browse_pages::{failed, now_ms, open_with_project, page, signed_in, COUNT_BUDGET};
+use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
@@ -25,7 +25,10 @@ use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
-use crate::tracker_pages::{banner_of, encode_key, project_not_found, state_tone, valid_project_key, ProjectChrome};
+use crate::tracker_pages::{
+    banner_of, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
+    ProjectChrome,
+};
 use crate::views::User;
 use crate::Portal;
 
@@ -58,7 +61,33 @@ pub(crate) fn public_routes() -> Router<Arc<Portal>> {
 
 /// Signed-in tracker project-item routes, mounted behind `require_session`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/t/{key}/items/new", get(new_item_page).post(create_item))
+    Router::new()
+        .route("/t/{key}/items/new", get(new_item_page).post(create_item))
+        .route("/r/{id}/issues/new", get(new_item_page).post(create_item))
+}
+
+/// The path of the new-item page: `/t/{key}/items/new`, or `/r/{id}/issues/new` under the project's repository.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct NewItemPath {
+    key: Option<String>,
+    id: Option<String>,
+}
+
+/// The project a new-item page is for: its key and, under the repository, the repository with the project.
+async fn new_item_place(
+    portal: &Portal,
+    session: &Session,
+    path: NewItemPath,
+) -> Result<(String, Option<InRepository>), Response> {
+    match path {
+        NewItemPath { key: Some(key), .. } => Ok((key, None)),
+        NewItemPath { id: Some(id), .. } => {
+            let repo = InRepository::open(portal, Some(session), &id).await?;
+            Ok((repo.project.key.clone(), Some(repo)))
+        }
+        NewItemPath { .. } => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -419,17 +448,19 @@ async fn repository_issues(
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
     let session = session.as_deref();
-    let (opened, project) = match open_with_project(&portal, session, &id).await {
-        Ok(found) => found,
-        Err(opening) => return opening.answer(&portal, session).await,
+    let repo = match InRepository::open(&portal, session, &id).await {
+        Ok(repo) => repo,
+        Err(answer) => return answer,
     };
-    render_items(&portal, session, &project.key, Under::Repository(opened.view(&portal)), params).await
+    let key = repo.project.key.clone();
+    render_items(&portal, session, &key, Under::Repository(repo), params).await
 }
 
-/// Where an items list is drawn: under `/t/{key}` (`items_subpath` for `/t/{key}/items`) or under its repository.
+/// Where an items list is drawn: under `/t/{key}` (`items_subpath` for `/t/{key}/items`) or under its repository,
+/// with the project read when the repository opened.
 enum Under {
     Tracker { items_subpath: bool },
-    Repository(RepoView),
+    Repository(InRepository),
 }
 
 async fn render_items(
@@ -449,8 +480,12 @@ async fn render_items(
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
     let fields: Vec<String> = LIST_FIELDS.iter().map(|s| (*s).to_string()).collect();
+    let (items_subpath, known, view) = match under {
+        Under::Repository(InRepository { view, project }) => (false, Some(project), Some(view)),
+        Under::Tracker { items_subpath } => (items_subpath, None, None),
+    };
     let (project, areas, vocabulary, listed, user) = tokio::join!(
-        tracker.get_project(key),
+        known_or_read(&tracker, key, known),
         read_areas(&tracker, key),
         read_vocabulary(&tracker),
         tracker.list_items(key, &query, &fields, &cursor, DEFAULT_PAGE_LIMIT),
@@ -465,18 +500,8 @@ async fn render_items(
         Err(OpError::NotFound) => return project_not_found(portal, user),
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
-    let (chrome, base_href) = match under {
-        Under::Tracker { items_subpath } => {
-            let chrome = ProjectChrome::of(&project, user.is_some());
-            let base_href = if items_subpath { format!("{}/items", chrome.base) } else { chrome.href.clone() };
-            (chrome, base_href)
-        }
-        Under::Repository(view) => {
-            let chrome = ProjectChrome::in_repository(&project, user.is_some(), view);
-            let base_href = chrome.href.clone();
-            (chrome, base_href)
-        }
-    };
+    let chrome = ProjectChrome::placed(&project, user.is_some(), view);
+    let base_href = if items_subpath { format!("{}/items", chrome.base) } else { chrome.href.clone() };
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     match listed {
         Ok(listed) => {
@@ -577,8 +602,10 @@ fn area_options(areas: &Areas, selected_id: &str) -> Vec<SelectOption> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_new_item_model(
     project: Project,
+    view: Option<RepoView>,
     areas: Areas,
     vocabulary: Vocabulary,
     user: Option<User>,
@@ -586,8 +613,7 @@ fn render_new_item_model(
     candidates: Vec<Candidate>,
     banner: Option<Banner>,
 ) -> NewItemPage {
-    let chrome = ProjectChrome::of(&project, user.is_some());
-    let project_seg = encode_key(&project.key);
+    let chrome = ProjectChrome::placed(&project, user.is_some(), view);
     let types = select_options(live_vocab_names(&vocabulary.types), &form.item_type, true);
     let priorities = select_options(live_vocab_names(&vocabulary.priorities), &form.priority, false);
     let areas = area_options(&areas, &form.area);
@@ -595,7 +621,7 @@ fn render_new_item_model(
     let candidates = candidates
         .into_iter()
         .map(|c| CandidateRow {
-            href: format!("/t/{project_seg}/i/{}", encode_key(&c.key)),
+            href: chrome.item_href(&c.key),
             state_tone: state_tone(&c.state),
             key: c.key,
             title: c.title,
@@ -618,10 +644,12 @@ fn render_new_item_model(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn render_new_item(
     portal: &Portal,
     session: &Session,
     key: &str,
+    repo: Option<InRepository>,
     form: NewItemForm,
     candidates: Vec<Candidate>,
     banner: Option<Banner>,
@@ -629,8 +657,9 @@ async fn render_new_item(
 ) -> Response {
     let bearer = token(session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
+    let (known, view) = split_place(repo);
     let (project, areas, vocabulary, user) = tokio::join!(
-        tracker.get_project(key),
+        known_or_read(&tracker, key, known),
         read_areas(&tracker, key),
         read_vocabulary(&tracker),
         signed_in(portal, Some(session)),
@@ -644,7 +673,7 @@ async fn render_new_item(
         Err(OpError::NotFound) => return project_not_found(portal, user),
         Err(error) => return failed(portal, Some(session), &BrowseError::from(error)).await,
     };
-    let model = render_new_item_model(project, areas, vocabulary, user, form, candidates, banner);
+    let model = render_new_item_model(project, view, areas, vocabulary, user, form, candidates, banner);
     let mut response = page(portal, "tracker-item-new.html", &model);
     if response.status() == StatusCode::OK {
         *response.status_mut() = status;
@@ -655,21 +684,29 @@ async fn render_new_item(
 async fn new_item_page(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<NewItemPath>,
 ) -> Response {
-    render_new_item(&portal, &session, &key, NewItemForm::default(), Vec::new(), None, StatusCode::OK).await
+    let (key, repo) = match new_item_place(&portal, &session, path).await {
+        Ok(place) => place,
+        Err(answer) => return answer,
+    };
+    render_new_item(&portal, &session, &key, repo, NewItemForm::default(), Vec::new(), None, StatusCode::OK).await
 }
 
 async fn create_item(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<NewItemPath>,
     Form(form): Form<NewItemForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker create item refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
+    let (key, repo) = match new_item_place(&portal, &session, path).await {
+        Ok(place) => place,
+        Err(answer) => return answer,
+    };
     let flags: Vec<String> = form
         .flags
         .split(|c: char| c == ',' || c.is_whitespace())
@@ -695,15 +732,15 @@ async fn create_item(
     let result = portal.gateway.tracker(Some(&bearer)).create_item(&key, &new_item).await;
     let error = match result {
         Ok(CreateResult { created: Some(item), .. }) => {
-            let proj_key = item.key.split_once('-').map_or(key.as_str(), |(p, _)| p);
-            if valid_project_key(proj_key) && valid_project_key(&item.key) {
-                return Redirect::to(&format!("/t/{}/i/{}", encode_key(proj_key), encode_key(&item.key))).into_response();
+            if valid_project_key(&item.key) {
+                let repo_href = repo.as_ref().map(|repo| repo.view.href.as_str());
+                return Redirect::to(&item_link(&key, repo_href, &item.key)).into_response();
             }
             let error = BrowseError::Failed(format!("tracker.createItem answered invalid key {:?}", item.key));
             return failed(&portal, Some(&session), &error).await;
         }
         Ok(CreateResult { created: None, candidates }) => {
-            return render_new_item(&portal, &session, &key, form, candidates, None, StatusCode::OK).await;
+            return render_new_item(&portal, &session, &key, repo, form, candidates, None, StatusCode::OK).await;
         }
         Err(error) => error,
     };
@@ -714,7 +751,7 @@ async fn create_item(
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
     tracing::warn!("tracker create item on {key:?} refused: {error}");
-    render_new_item(&portal, &session, &key, form, Vec::new(), Some(banner), status).await
+    render_new_item(&portal, &session, &key, repo, form, Vec::new(), Some(banner), status).await
 }
 
 #[cfg(test)]

@@ -86,6 +86,18 @@ fn chrome_under_the_repository_links_to_r() {
 }
 
 #[test]
+fn item_links_keep_another_projects_item_under_its_own_project() {
+    let r = format!("/r/{}", HEX);
+    let in_repo = ProjectChrome::in_repository(&project(&["read"]), true, repo_view());
+    assert_eq!(in_repo.item_href("ASH-12"), format!("{r}/issues/12"));
+    assert_eq!(in_repo.item_href("CORE-3"), "/t/CORE/i/CORE-3");
+    assert_eq!(in_repo.item_href("ASHX-4"), "/t/ASHX/i/ASHX-4");
+    let tracker = ProjectChrome::of(&project(&["read"]), true);
+    assert_eq!(tracker.item_href("ASH-12"), "/t/ASH/i/ASH-12");
+    assert_eq!(tracker.item_href("CORE-3"), "/t/CORE/i/CORE-3");
+}
+
+#[test]
 fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_head() {
     let r = format!("/r/{}", HEX);
     let user = Some(User::new("aiko", "csrf-token"));

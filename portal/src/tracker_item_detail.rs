@@ -1,4 +1,5 @@
-//! Item detail view (`GET /t/{key}/i/{item}`) and signed-in item mutations.
+//! Item detail view (`GET /t/{key}/i/{item}`, `GET /r/{id}/issues/{n}` under the project's repository) and
+//! signed-in item mutations under both.
 
 #[path = "tracker_item_mutations.rs"]
 mod mutations;
@@ -14,6 +15,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Router};
+use serde::Deserialize;
 
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::tracker::Tracker;
@@ -26,7 +28,10 @@ use crate::manage_pages::Banner;
 use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::session::Session;
-use crate::tracker_pages::{encode_key, project_not_found, state_tone, valid_project_key, ProjectChrome};
+use crate::tracker_pages::{
+    encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
+    ProjectChrome,
+};
 use crate::views::initials;
 use crate::{markdown, Portal};
 
@@ -46,19 +51,67 @@ pub(crate) const LINK_TO_KINDS: [&str; 4] = ["item", "lore-revision", "lore-revi
 
 /// Public item detail read route, mounted unconditionally with `optional_session` + `anonymous_limiter`.
 pub(crate) fn public_routes() -> Router<Arc<Portal>> {
-    Router::new().route("/t/{key}/i/{item}", get(item_page))
+    Router::new()
+        .route("/t/{key}/i/{item}", get(item_page))
+        .route("/r/{id}/issues/{n}", get(item_page))
 }
 
 /// Signed-in item mutation routes, mounted behind `require_session`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new()
-        .route("/t/{key}/i/{item}/fields", post(mutations::set_fields))
-        .route("/t/{key}/i/{item}/state", post(mutations::set_state))
-        .route("/t/{key}/i/{item}/comment", post(mutations::comment))
-        .route("/t/{key}/i/{item}/decision", post(mutations::record_decision))
-        .route("/t/{key}/i/{item}/link", post(mutations::link))
-        .route("/t/{key}/i/{item}/unlink", post(mutations::unlink))
-        .route("/t/{key}/i/{item}/unclaim", post(mutations::unclaim))
+    let mut router = Router::new();
+    for base in ["/t/{key}/i/{item}", "/r/{id}/issues/{n}"] {
+        router = router
+            .route(&format!("{base}/fields"), post(mutations::set_fields))
+            .route(&format!("{base}/state"), post(mutations::set_state))
+            .route(&format!("{base}/comment"), post(mutations::comment))
+            .route(&format!("{base}/decision"), post(mutations::record_decision))
+            .route(&format!("{base}/link"), post(mutations::link))
+            .route(&format!("{base}/unlink"), post(mutations::unlink))
+            .route(&format!("{base}/unclaim"), post(mutations::unclaim));
+    }
+    router
+}
+
+/// The path of an item page: `/t/{key}/i/{item}`, or `/r/{id}/issues/{n}` under the project's repository.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ItemPath {
+    key: Option<String>,
+    item: Option<String>,
+    id: Option<String>,
+    n: Option<String>,
+}
+
+/// An item page's project key, item key and, under the repository, the repository with its project.
+pub(crate) struct Located {
+    pub(crate) key: String,
+    pub(crate) item: String,
+    pub(crate) repo: Option<InRepository>,
+}
+
+impl Located {
+    /// Resolves `path`: under `/r/{id}` the repository opens with its project and `{n}` becomes `{KEY}-{n}`, which
+    /// must name one of the project's items. Answers the page a failure shows.
+    pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: ItemPath) -> Result<Self, Response> {
+        match path {
+            ItemPath { key: Some(key), item: Some(item), .. } => Ok(Self { key, item, repo: None }),
+            ItemPath { id: Some(id), n: Some(n), .. } => {
+                let repo = InRepository::open(portal, session, &id).await?;
+                let key = repo.project.key.clone();
+                let item = format!("{key}-{n}");
+                if item_project_key(&item) != Some(key.as_str()) {
+                    return Err(project_not_found(portal, signed_in(portal, session).await));
+                }
+                Ok(Self { key, item, repo: Some(repo) })
+            }
+            _ => Err(project_not_found(portal, signed_in(portal, session).await)),
+        }
+    }
+
+    /// The link to item `item_key` from this page's base ([`item_link`]).
+    pub(crate) fn href(&self, item_key: &str) -> String {
+        item_link(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str()), item_key)
+    }
 }
 
 #[derive(Default)]
@@ -182,25 +235,31 @@ async fn read_decisions(
 async fn item_page(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
-    Path((key, item)): Path<(String, String)>,
+    Path(path): Path<ItemPath>,
     params: Result<Query<PageParams>, QueryRejection>,
 ) -> Response {
+    let session = session.as_deref();
     let params = params.ok().map(|Query(p)| p).unwrap_or_default();
-    render_item_with_forms(&portal, session.as_deref(), &key, &item, params, KeptForms::default(), None, StatusCode::OK)
-        .await
+    let at = match Located::find(&portal, session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    render_item_with_forms(&portal, session, at, params, KeptForms::default(), None, StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn render_item_with_forms(
     portal: &Portal,
     session: Option<&Session>,
-    key: &str,
-    item: &str,
+    at: Located,
     params: PageParams,
     kept: KeptForms,
     mut banner: Option<Banner>,
     mut status: StatusCode,
 ) -> Response {
+    let Located { key, item, repo } = at;
+    let (key, item) = (key.as_str(), item.as_str());
+    let (known, repo_view) = split_place(repo);
     let qstate = QueryState::from_params(&params);
     let bearer = match session {
         Some(s) => Some(token(s).await),
@@ -208,7 +267,7 @@ pub(crate) async fn render_item_with_forms(
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
     let (project, detail, areas, vocabulary, history_res, comments_res, links_res, decisions_res, user) = tokio::join!(
-        tracker.get_project(key),
+        known_or_read(&tracker, key, known),
         tracker.get_item(item),
         read_areas(&tracker, key),
         read_vocabulary(&tracker),
@@ -233,7 +292,8 @@ pub(crate) async fn render_item_with_forms(
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
 
-    let item_href = safe_item_href(&project.key, &detail.item.key);
+    let chrome = ProjectChrome::placed(&project, user.is_some(), repo_view);
+    let item_href = chrome.item_href(&detail.item.key);
 
     let mut invalid_cursor = |msg: String| {
         if banner.is_none() {
@@ -297,7 +357,6 @@ pub(crate) async fn render_item_with_forms(
     };
 
     let now = now_ms();
-    let chrome = ProjectChrome::of(&project, user.is_some());
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     let area_label = if detail.item.area.is_empty() {
         String::new()
@@ -402,7 +461,7 @@ pub(crate) async fn render_item_with_forms(
     );
 
     let claim = claim_view(&detail, now);
-    let link_groups = build_link_groups(links, &detail.item.key, &project, user.is_some());
+    let link_groups = build_link_groups(links, &detail.item.key, &project, &chrome, user.is_some());
     let comments: Vec<CommentView> = comments
         .into_iter()
         .map(|c| {
