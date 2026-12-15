@@ -153,5 +153,5 @@
       }
     ]
   },
-  "autoCompactWindow": 150000
+  "autoCompactWindow": 400000
 }
