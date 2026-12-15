@@ -74,11 +74,14 @@ that took someone else's file): say those in the report.
 
 ## Plans
 
-When a plan is finished but some steps have no step commit, add a
-`Status: done` line under the plan title. When a plan or its finished work
-waits for the owner's approval, the line is `Status: waiting for approval`
-instead, replaced once the owner decides.
+A plan file carries no `Status:` line (`tracker doc check` warns, sync never sends
+it): the status (`draft`, `waiting for approval`, `in progress`, `done`) is set in
+the tracker with `tracker doc status <slug> <status>` or the status control on
+the plan's portal page. A new plan syncs as `draft`. When a plan is finished
+but some steps have no step commit, set `done`; when it waits for the owner's
+approval, set `waiting for approval`.
 
-A plan synced with `tracker doc sync` has its status record in the tracker. The
-`Status:` line is what sync reads; the `Version:` line under it is written by
-sync, never by hand.
+The title is followed by a `Version:` line that sync writes, never by hand.
+Every tracker item carries a priority and an area (owner, 2026-12-15), so the
+header also carries `Priority:` and `Area:` lines; sync applies them to the
+step tasks it creates (`docs/reference/tracker-cli.md` Plan files).

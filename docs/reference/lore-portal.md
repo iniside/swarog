@@ -34,9 +34,9 @@ modules it names). The plan it landed under:
   `POST /tracker/my-agents/release`, `GET`/`POST /t/{key}/items/new`, `POST /t/{key}/i/{item}/fields`, `/state`,
   `/comment`, `/decision`, `/link`, `/unlink` and `/unclaim`, `GET /t/{key}/settings` with `POST /t/{key}/settings/visibility`,
   `/repository`, `/members`, `/members/change`, `/members/remove`, `/areas`, `/areas/rename`, `/areas/archive` and
-  `/delete`, and `POST /t/{key}/docs/{slug}/decision`; the item forms, the settings routes and the document decision are
+  `/delete`, and `POST /t/{key}/docs/{slug}/decision` and `/status`; the item forms, the settings routes and the document decision and status are
   also served under `/r/{id}/issues/{n}`, `/r/{id}/issues/new`, `/r/{id}/settings/tracker` and
-  `/r/{id}/docs/{slug}/decision`, plus `POST /r/{id}/settings/tracker/create` (`portal/src/manage_pages.rs`). On `/r/{id}`,
+  `/r/{id}/docs/{slug}/decision` and `/status`, plus `POST /r/{id}/settings/tracker/create` (`portal/src/manage_pages.rs`). On `/r/{id}`,
   `repo.html` adds conditional **Issues** and **Docs** tabs when a readable linked tracker project is found.
 
 **Anonymous browsing.** With `PORTAL_PUBLIC_CLIENT_ID` and `PORTAL_PUBLIC_CLIENT_SECRET` set, the Lore browse routes above
@@ -73,6 +73,10 @@ call per page, drafts included. Files, folders, a file and History take `?branch
 it) with a branch switcher; a name the repository lacks shows a page linking the default branch. On Branches a branch
 that is the source of an open merge request shows its number with an open or draft badge in the Merge request column
 and an Open button to it instead of New merge request.
+A merge request page's side panel shows the source and target branches and the source head revision ("Head", linking the
+revision) under Details, and an Implements block listing the tracker items linked to the merge request
+(`tracker.itemsLinkedTo` / `publicItemsLinkedTo`, `portal/src/merge_request_panel.rs`); the head and the block are left out
+when their read failed, missed its budget or found nothing.
 Review opens a draft into the default branch on the first push of a new branch, titled with the branch name and
 authored by the pusher if they read the repository; none when the pusher is unknown, the branch ever had a merge
 request or the repository has no default branch.
@@ -91,7 +95,10 @@ signed in with a linked repository, else plain text), paged comments/links/decis
 and deletion. Docs (`/t/{key}/docs` and `/t/{key}/docs/{slug}`, `portal/src/tracker_docs_pages.rs`) render read-only
 document lists (`steps_done`/`steps_total`) and details (markdown via `markdown::render_plain`, steps, addressed items,
 decisions, commits, revision history) plus signed-in `POST /t/{key}/docs/{slug}/decision` (`tracker.documentDecision`);
-document authoring stays file-first (`tracker doc sync`).
+document authoring stays file-first (`tracker doc sync`). A signed-in caller with project write sees a status select with a
+Set button (`POST /t/{key}/docs/{slug}/status`, `tracker.setDocumentStatus` with the shown status as `from_status`, so a
+change made meanwhile is a Conflict banner), and Provenance shows "Status set by" for the last status change; a plan file has no
+status, so this page or `tracker doc status` is where it is set.
 
 A project linked to a repository is also shown under it: `/r/{id}/issues` (list, `/new`, `/{n}` item page and its forms),
 `/r/{id}/docs` (list, `/{slug}`, decision) and `/r/{id}/settings/tracker` (the project settings) draw the repository's head
@@ -106,7 +113,8 @@ A repository without a project gets one from its **Settings** page: the "Issues 
 holds a key field and a Create project button (`POST /r/{id}/settings/tracker/create`), for a repository `admin` or
 `owner`. The project takes the repository's name and is public only when the repository's visibility is known and public,
 else private; success redirects to `/r/{id}/issues`. The Issues tab offers no Enable action. A Lore link on an item page
-shows the commit subject or `!<n> <title>`, not the raw id.
+shows the commit subject or `!<n> <title>`, not the raw id; a target the caller cannot read shows "commit" or "merge request"
+with "not available to you" and no id.
 
 ## Configuration
 

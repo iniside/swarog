@@ -19,7 +19,7 @@ on a scratch drive or temp path.
 - TODO lists: only in `docs/todo/`, no date prefix.
 
 The `-HHMM` suffix is mandatory. Never put plan/status files at repo root or in
-a temp dir. The TODO file format, done-file refs, `Status:` lines and
+a temp dir. The TODO file format, done-file refs, plan header lines and
 close-on-commit are in `.claude/rules/status-docs.md` (loaded by path in Claude
 Code; read it before editing `docs/todo/`, `docs/plans/` or `docs/roadmap/`).
 

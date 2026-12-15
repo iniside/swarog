@@ -61,8 +61,10 @@ Run these in order for any plan (plan mode / "write me a plan" / a
    (never split to get under the inline threshold or to keep an old path
    alive).
 
-   **Plan file format.** A new plan has the title `# <title>`, a `Status:`
-   line, one `## Steps` section and step headings
+   **Plan file format.** A new plan has the title `# <title>`, `Priority:` and
+   `Area:` lines (every tracker item carries both; sync applies them to the step
+   tasks), no `Status:` line (the status is set in the tracker: after approval
+   `tracker doc status <slug> "in progress"`, when finished `... done`), one `## Steps` section and step headings
    `### Step <id>: <title> [<tags>]` (`<id>` is `\d+[a-z]?`, unique and
    ascending; tags are comma-separated tokens, checked against
    `.agents/shared/plan-tags.toml`). Full rules: `docs/reference/tracker-cli.md`
