@@ -69,6 +69,45 @@ fn history_and_decide_call_their_routes() {
 }
 
 #[test]
+fn status_sends_slug_status_and_from_and_reads_the_current_one_without_it() {
+    let (base, seen) = stub(vec![(200, "{}"), (200, r#"{"document":{"slug":"demo","status":"draft"}}"#), (200, "{}")]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["doc", "status", "demo", "in progress", "--from", "draft"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out.trim_end(), "document demo: draft -> in progress");
+    let seen_one = seen.recv().unwrap();
+    assert_eq!(seen_one.line, format!("POST /tracker/projects/{PROJECT_ID}/documents/status HTTP/1.1"));
+    let body: Value = serde_json::from_str(&seen_one.body).unwrap();
+    assert_eq!((body["slug"].as_str(), body["from_status"].as_str(), body["status"].as_str()), (Some("demo"), Some("draft"), Some("in progress")));
+    let (code, _, err) = run(&dir.env(), &["doc", "status", "demo", "done"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(seen.recv().unwrap().line.ends_with("/documents/get HTTP/1.1"));
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!(body["from_status"], "draft");
+    assert_eq!(run(&dir.env(), &["doc", "status", "demo", "finished"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn status_shows_the_conflict_naming_the_stored_status() {
+    let (base, seen) = stub(vec![(409, "tracker: document status is in progress, not draft")]);
+    let dir = caller(&base);
+    let (code, _, err) = run(&dir.env(), &["doc", "status", "demo", "done", "--from", "draft"]);
+    assert_eq!(code, crate::EXIT_FAILED, "{err}");
+    assert!(err.contains("document status is in progress, not draft"), "{err}");
+    assert!(seen.recv().unwrap().line.ends_with("/documents/status HTTP/1.1"));
+}
+
+#[test]
+fn show_prints_the_last_status_change() {
+    let detail = r#"{"document":{"slug":"demo","status":"done","version":3,"title":"Demo","status_change":{"from_status":"draft","status":"done","changed_by":"ann","on_behalf_of":"","model":"m","changed_at":"t9"}},"steps":[],"commits":[],"more_commits":false}"#;
+    let (base, _seen) = stub(vec![(200, detail)]);
+    let dir = caller(&base);
+    let (code, out, err) = run(&dir.env(), &["doc", "show", "demo"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("status changed draft -> done at t9 by ann"), "{out}");
+}
+
+#[test]
 fn decisions_name_the_document_when_there_is_no_item() {
     let page = r#"{"decisions":[{"decided_at":"t","item":"","document":"demo","decided_by":"ann","what":"go"},{"decided_at":"t","item":"TRK-1","document":"","decided_by":"ann","what":"no"}],"next":""}"#;
     let (base, _seen) = stub(vec![(200, page)]);

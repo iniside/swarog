@@ -105,6 +105,9 @@ commands:
   doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
   doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
   doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
+  doc status <slug> <status> [--from <status>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
+         (sets the document's status: draft, waiting for approval, in progress or done; without --from the current status
+         is read first and sent as the expected one, with --from a stale value is a Conflict naming the stored status)
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)
@@ -227,6 +230,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["doc", "list", rest @ ..] => doc_read::list(ctx, args, rest, out),
         ["doc", "history", rest @ ..] => doc_read::history(ctx, args, rest, out),
         ["doc", "decide", rest @ ..] => doc_read::decide(ctx, args, rest, out),
+        ["doc", "status", rest @ ..] => doc_read::status(ctx, args, rest, out),
         ["commits", rest @ ..] => commits::commits(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),

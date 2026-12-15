@@ -1,6 +1,6 @@
-//! The plan file format (owner decision 2 of tracker-f3-documents): a title, a `Status:` line, optional `Priority:` and `Area:` lines (one value each), one
+//! The plan file format (owner decisions 2 of tracker-f3-documents and 3 of doc-status-and-portal-fixes): a title, an optional `Version:` line right under it, optional `Priority:` and `Area:` lines (one value each), one
 //! `## Steps` section of `### Step <id>: <title> [<tags>]` headings (`### Step <id> (<KEY>-<n>): ...` once
-//! synced). [`parse`] reports every error as `<file>:<line>: <message>`; nothing here touches the network.
+//! synced). A `Status:` line is no longer read: it is a warning (status lives in the tracker), and `Version:` under it still parses. [`parse`] reports every error as `<file>:<line>: <message>`; nothing here touches the network.
 //!
 //! The CLI shares no crate with the backend, so the limits below copy `trackerapi`'s `documents.rs`
 //! (`MAX_DOC_BODY_BYTES`, `MAX_DOC_STEPS`, `MAX_SLUG_BYTES`, `DOC_STATUSES`).
@@ -40,12 +40,14 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub title: String,
-    pub status: String,
-    /// The `Version:` line under `Status:` (the version the file was synced at); 0 when there is none.
+    /// The `Version:` line under the title, or under a legacy `Status:` line (the version the file was synced at); 0 when there is none.
     pub version: i64,
-    /// The 1-based lines of `Status:` and of `Version:`, when the file has them.
+    /// The 1-based line of the title, of a legacy `Status:` line (0 when none) and of `Version:`, when the file has them.
+    pub title_line: usize,
     pub status_line: usize,
     pub version_line: Option<usize>,
+    /// Non-fatal findings, each `<file>:<line>: <message>`: a `Status:` line is ignored.
+    pub warnings: Vec<String>,
     /// The optional header `Priority:` and `Area:` values (the area by name), empty when absent; sync sends them for the
     /// steps it creates.
     pub priority: String,
@@ -119,28 +121,18 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     if let Some(extra) = titles.next() {
         errors.push((extra.line, "a second `# ` title".into()));
     }
-    let status = match status_lines.as_slice() {
-        [] => {
-            errors.push((1, "missing `Status:` line before the first `##` heading".into()));
-            String::new()
-        }
-        [(line, value), rest @ ..] => {
-            if let Some((again, _)) = rest.first() {
-                errors.push((*again, "a second `Status:` line".into()));
-            }
-            if !DOC_STATUSES.contains(&value.as_str()) {
-                errors.push((*line, format!("status `{value}` is not one of: {}", DOC_STATUSES.join(", "))));
-            }
-            value.clone()
-        }
-    };
+    let warnings: Vec<String> = status_lines
+        .iter()
+        .map(|(line, _)| format!("{file}:{line}: the `Status:` line is ignored: status lives in the tracker (tracker doc status)"))
+        .collect();
     let status_line = status_lines.first().map_or(0, |(line, _)| *line);
+    let title_line = headings.iter().find(|h| h.level == 1).map_or(0, |h| h.line);
     let (mut version, mut version_line) = (0, None);
     for (n, (line, value)) in version_lines.iter().enumerate() {
         if n > 0 {
             errors.push((*line, "a second `Version:` line".into()));
-        } else if *line != status_line + 1 || status_line == 0 {
-            errors.push((*line, "`Version:` belongs directly under the `Status:` line".into()));
+        } else if title_line == 0 || (*line != title_line + 1 && (status_line == 0 || *line != status_line + 1)) {
+            errors.push((*line, "`Version:` belongs directly under the title line".into()));
         } else if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
             errors.push((*line, format!("version `{value}` is not a non-negative integer")));
         } else {
@@ -197,7 +189,7 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
         errors.push((sections.first().map_or(1, |h| h.line), format!("{} steps, over {MAX_DOC_STEPS}", steps.len())));
     }
     if errors.is_empty() {
-        return Ok(Plan { title, status, version, status_line, version_line, priority, area, slug, doc_type: DOC_TYPE, body, steps });
+        return Ok(Plan { title, version, title_line, status_line, version_line, warnings, priority, area, slug, doc_type: DOC_TYPE, body, steps });
     }
     errors.sort_by_key(|(line, _)| *line);
     Err(errors.into_iter().map(|(line, message)| format!("{file}:{}: {message}", line.max(1))).collect())

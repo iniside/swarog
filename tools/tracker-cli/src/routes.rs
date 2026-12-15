@@ -40,6 +40,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "tracker.listDocuments", method: Method::Post, path: "/tracker/projects/{id}/documents/list" },
     Route { wire: "tracker.documentRevisions", method: Method::Post, path: "/tracker/projects/{id}/documents/revisions" },
     Route { wire: "tracker.documentDecision", method: Method::Post, path: "/tracker/projects/{id}/documents/decision" },
+    Route { wire: "tracker.setDocumentStatus", method: Method::Post, path: "/tracker/projects/{id}/documents/status" },
     Route { wire: "tracker.commits", method: Method::Post, path: "/tracker/commits" },
     Route { wire: "tracker.myClaims", method: Method::Post, path: "/tracker/my-claims" },
     Route { wire: "review.list", method: Method::Post, path: "/review/merge-requests/list" },
@@ -68,3 +69,7 @@ pub const ROUTES: &[Route] = &[
 pub fn route(wire: &str) -> &'static Route {
     ROUTES.iter().find(|route| route.wire == wire).unwrap_or_else(|| panic!("tracker-cli: no route for {wire}"))
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod routes_tests;

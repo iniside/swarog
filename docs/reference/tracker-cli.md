@@ -110,6 +110,7 @@ doc show <slug> [--project <key>]
 doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
 doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
 doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>]
+doc status <slug> <status> [--from <status>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
 commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--plan <slug>]
         [--by <user-id>] [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
@@ -155,11 +156,12 @@ Both link kinds are written by sync only; `link` and `unlink` refuse them. A re-
 
 Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>`; offline errors exit 2 before any call):
 
-- title `# <title>`, a `Status:` line (`draft`, `waiting for approval`, `in progress` or `done`), an optional
-  `Version: N` line right under it, optional `Priority: <p>` and `Area: <name>` lines anywhere in the header
+- title `# <title>`, an optional `Version: N` line right under it (the old position, under a `Status:` line, still parses),
+  optional `Priority: <p>` and `Area: <name>` lines anywhere in the header
   before the first `##` heading (one value each, for every step of the plan; an empty or repeated one is an error),
   one `## Steps` section; the slug is the file name `YYYY-MM-DD-HHMM-<slug>-plan.md`
-  without date and suffix;
+  without date and suffix. A `Status:` line is not read: `doc check` prints a warning (exit 0), `doc sync` prints it too
+  and sends no status; status lives in the tracker and is set with `doc status`;
 - step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`; `<id>` is
   `\d+[a-z]?`, unique and ascending; tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
   `.agents/shared/plan-tags.toml` (found from the git root) only when that file exists;
@@ -175,11 +177,14 @@ resolved through `tracker.areas`; an unknown name is a usage error listing the l
 `doc check` then asks the server that every key in the file is a step of this document. `doc sync` refuses an invalid
 file and sends nothing; it sends the file's `Version:` as the expected version (absent is 0, a new document;
 `--expected-version` overrides), so a copy behind the server gets a Conflict, never the server's current version.
-After the call it rewrites the headings that gained a key and the `Version:` line (inserted under `Status:`) in one
+After the call it rewrites the headings that gained a key and the `Version:` line (updated in place, else inserted directly under the title) in one
 atomic write, every other byte kept. If that write fails, the error names the new version and each `step id -> key`.
 The `Version:` line is written by sync, not by hand.
 
-`doc show` prints the steps with key, state and claim and the recent commits (`--json` for the whole answer);
+`doc status <slug> <status> [--from <status>]` sets the document's status (`tracker.setDocumentStatus`; `draft`, `waiting for
+approval`, `in progress` or `done`). `--from` is the status the caller expects; without it the CLI reads the current status with
+`getDocument` first and sends that, so only a change between the read and the write is a Conflict (naming the stored status); the
+same status is Invalid. `doc show` prints the steps with key, state and claim, the last status change when there is one and the recent commits (`--json` for the whole answer);
 `doc list` and `doc history` page with a `more:` line; `doc decide` records a decision on the document, as `decide` does for an item.
 Commits reach a plan through `commits --plan <slug>` and through a `Task:` naming one of its steps.
 

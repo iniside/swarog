@@ -1,4 +1,4 @@
-//! `tracker doc show|list|history|decide`: the document reads and the decision on a document.
+//! `tracker doc show|list|history|decide|status`: the document reads, the decision on a document and its status.
 
 use std::io::Write;
 
@@ -25,6 +25,18 @@ fn render(detail: &Value) -> String {
         document["version"],
         text_of(document, "title")
     )];
+    let change = &document["status_change"];
+    if change.is_object() {
+        let behalf = text_of(change, "on_behalf_of");
+        let behalf = if behalf.is_empty() { String::new() } else { format!(" for {behalf}") };
+        lines.push(format!(
+            "  status changed {} -> {} at {} by {}{behalf}",
+            text_of(change, "from_status"),
+            text_of(change, "status"),
+            text_of(change, "changed_at"),
+            text_of(change, "changed_by")
+        ));
+    }
     for step in array(&detail["steps"]) {
         let claim = match step["claimed_for"].as_str().filter(|who| !who.is_empty()) {
             Some(who) => format!("  claimed for {who}"),
@@ -146,6 +158,36 @@ pub fn decide(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     });
     let answer = projects::call(&session, &project, route("tracker.documentDecision"), &request)?;
     emit(ctx, out, &format!("recorded a decision on document {slug}: {what}"), &answer)
+}
+
+/// `tracker doc status <slug> <status> [--from <status>]`: sets the document's status. Without `--from` the current
+/// status is read with getDocument and sent as the expected one; the server refuses a stale `--from` with a Conflict.
+pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&["project", "from", "on-behalf-of", "model"])?;
+    let [slug, new] = rest else {
+        return Err(Fail::usage("doc status takes a document slug and the new status"));
+    };
+    if !crate::plan::DOC_STATUSES.contains(new) {
+        return Err(Fail::usage(format!("status `{new}` is not one of: {}", crate::plan::DOC_STATUSES.join(", "))));
+    }
+    let session = Session::open(ctx)?;
+    let project = projects::key(args, &session)?;
+    let from = match args.value("from")? {
+        Some(from) => from.to_string(),
+        None => {
+            let current = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": slug }))?;
+            text_of(&current["document"], "status")
+        }
+    };
+    let request = json!({
+        "slug": slug,
+        "from_status": from,
+        "status": new,
+        "on_behalf_of": on_behalf_of(ctx, args, &session)?,
+        "model": model(ctx, args)?,
+    });
+    let answer = projects::call(&session, &project, route("tracker.setDocumentStatus"), &request)?;
+    emit(ctx, out, &format!("document {slug}: {from} -> {new}"), &answer)
 }
 
 #[cfg(test)]

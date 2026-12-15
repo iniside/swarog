@@ -54,8 +54,11 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
             return Err(Fail::failed(errors.join("\n")));
         }
     }
-    let text = format!("{file}: ok ({} steps, {} with a key)", parsed.steps.len(), keyed.len());
-    let document = json!({ "file": file, "slug": parsed.slug, "status": parsed.status, "steps": parsed.steps.len(), "keyed": keyed.len() });
+    let mut text = format!("{file}: ok ({} steps, {} with a key)", parsed.steps.len(), keyed.len());
+    for warning in &parsed.warnings {
+        text.push_str(&format!("\nwarning: {warning}"));
+    }
+    let document = json!({ "file": file, "slug": parsed.slug, "steps": parsed.steps.len(), "keyed": keyed.len(), "warnings": parsed.warnings });
     emit(ctx, out, &text, &document)
 }
 
@@ -80,7 +83,8 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let request = json!({
         "slug": parsed.slug,
         "doc_type": parsed.doc_type,
-        "status": parsed.status,
+        // The server ignores a synced status (it lives in `tracker doc status`).
+        "status": "",
         "title": parsed.title,
         "body": parsed.body,
         "steps": steps,
@@ -119,12 +123,13 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     if let Err((err, new_version)) = wrote {
         let ids: Vec<String> = given.iter().map(|(id, key)| format!("{id} -> {key}")).collect();
         return Err(Fail::failed(format!(
-            "{file}: synced {} in {project} at version {new_version}, but the file was not rewritten: {err}; set `Version: {new_version}` under `Status:` and put the keys in the headings: {}",
+            "{file}: synced {} in {project} at version {new_version}, but the file was not rewritten: {err}; set `Version: {new_version}` directly under the title and put the keys in the headings: {}",
             parsed.slug,
             ids.join(", ")
         )));
     }
     let mut lines = vec![format!("{file}: synced {} in {project} (version {}, {} keys written)", parsed.slug, answer["version"], new_keys.len())];
+    lines.extend(parsed.warnings.iter().map(|warning| format!("warning: {warning}")));
     for (label, name) in [("obsoleted", "obsoleted"), ("kept", "kept")] {
         let keys: Vec<&str> = answer[name].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(|k| k.as_str()).collect();
         if !keys.is_empty() {
@@ -141,8 +146,8 @@ fn split_ending(line: &str) -> (&str, &str) {
     (body, &line[body.len()..])
 }
 
-/// `text` with ` (<KEY>)` after the id of each named step's heading and `Version: <version>` under `Status:`
-/// (replacing the file's `Version:` line); every other byte stays, CRLF too.
+/// `text` with ` (<KEY>)` after the id of each named step's heading and `Version: <version>` directly under the title
+/// (replacing the file's `Version:` line in place, wherever the parser accepted it); every other byte stays, CRLF too.
 fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i64) -> Result<String, String> {
     let mut lines: Vec<std::borrow::Cow<str>> = text.split_inclusive('\n').map(std::borrow::Cow::Borrowed).collect();
     for (step, key) in keys {
@@ -157,9 +162,6 @@ fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i
             _ => return Err(format!("line {} is no longer the heading of step {}", step.line, step.id)),
         }
     }
-    let status = lines.get(plan.status_line.wrapping_sub(1)).filter(|line| line.starts_with("Status:")).ok_or("the Status: line is gone")?;
-    // The Status: line always has a newline: the `## Steps` section follows it.
-    let ending = split_ending(status).1.to_string();
     match plan.version_line {
         Some(line) => {
             let old = lines.get(line - 1).filter(|old| old.starts_with("Version:")).ok_or("the Version: line is gone")?;
@@ -168,7 +170,10 @@ fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i
             lines[line - 1] = new.into();
         }
         None => {
-            lines.insert(plan.status_line, format!("Version: {version}{ending}").into());
+            let title = lines.get(plan.title_line.wrapping_sub(1)).filter(|line| line.starts_with("# ")).ok_or("the title line is gone")?;
+            // The title line always has a newline: the `## Steps` section follows it.
+            let ending = split_ending(title).1.to_string();
+            lines.insert(plan.title_line, format!("Version: {version}{ending}").into());
         }
     }
     Ok(lines.concat())

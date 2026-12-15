@@ -16,7 +16,7 @@ fn with_steps(steps: &str) -> String {
 #[test]
 fn good_plan_parses_into_title_status_slug_and_steps() {
     let plan = parse("f.md", FILE, GOOD, None).unwrap();
-    assert_eq!((plan.title.as_str(), plan.status.as_str(), plan.slug.as_str(), plan.doc_type), ("Demo plan", "draft", "demo", "plan"));
+    assert_eq!((plan.title.as_str(), plan.slug.as_str(), plan.doc_type), ("Demo plan", "demo", "plan"));
     let ids: Vec<_> = plan.steps.iter().map(|s| (s.id.as_str(), s.key.as_deref(), s.title.as_str())).collect();
     assert_eq!(ids, [("1", None, "first"), ("2", Some("TRK-7"), "second"), ("2a", None, "third")]);
     assert_eq!(plan.steps[0].tags, ["core-implementer", "opus", "medium"]);
@@ -89,9 +89,7 @@ fn duplicate_descending_and_repeated_key_ids_are_errors() {
 #[test]
 fn title_status_and_file_name_are_checked() {
     assert_eq!(errors("Status: draft\n\n## Steps\n"), ["f.md:1: missing `# <title>` line"]);
-    assert_eq!(errors("# T\n\n## Steps\n"), ["f.md:1: missing `Status:` line before the first `##` heading"]);
-    assert!(errors("# T\nStatus: finished\n## Steps\n")[0].starts_with("f.md:2: status `finished` is not one of: draft, waiting for approval"));
-    assert!(parse("f.md", FILE, "# T\nStatus: waiting for approval\n## Steps\n", None).is_ok());
+    assert!(parse("f.md", FILE, "# T\n\n## Steps\n", None).is_ok());
     let bad = parse("f.md", "notes.md", GOOD, None).unwrap_err();
     assert_eq!(bad, ["f.md:1: file name must be YYYY-MM-DD-HHMM-<slug>-plan.md"]);
     assert!(slug_of("2026-12-13-2100-Demo-plan.md").is_err());
@@ -201,6 +199,28 @@ fn version_line_under_status_parses_and_absent_is_zero() {
 }
 
 #[test]
+fn a_file_without_status_parses_with_version_under_the_title() {
+    let text = "# Demo plan\nVersion: 7\n\n## Steps\n\n### Step 1: a [x]\n";
+    let plan = parse("f.md", FILE, text, None).unwrap();
+    assert_eq!((plan.version, plan.title_line, plan.status_line, plan.version_line), (7, 1, 0, Some(2)));
+    assert!(plan.warnings.is_empty());
+    let bare = parse("f.md", FILE, "# Demo plan\n\n## Steps\n\n### Step 1: a [x]\n", None).unwrap();
+    assert_eq!((bare.version, bare.version_line), (0, None));
+}
+
+#[test]
+fn a_status_line_is_a_warning_and_the_old_version_position_still_parses() {
+    let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
+    let plan = parse("f.md", FILE, &with, None).unwrap();
+    assert_eq!(plan.version, 12);
+    assert_eq!(plan.warnings.len(), 1);
+    assert!(plan.warnings[0].starts_with("f.md:3: ") && plan.warnings[0].contains("tracker doc status"), "{:?}", plan.warnings);
+    // Any status value is accepted: it is not read.
+    let odd = GOOD.replace("Status: draft", "Status: nonsense");
+    assert!(parse("f.md", FILE, &odd, None).is_ok());
+}
+
+#[test]
 fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
     for (text, line, message) in [
         (GOOD.replace("Status: draft\n", "Status: draft\nVersion: -1\n"), 4, "not a non-negative integer"),
@@ -208,7 +228,6 @@ fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
         (GOOD.replace("Status: draft\n", "Status: draft\nVersion:\n"), 4, "not a non-negative integer"),
         (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 99999999999999999999\n"), 4, "does not fit an i64"),
         (GOOD.replace("Status: draft\n", "Status: draft\n\nVersion: 1\n"), 5, "directly under"),
-        (GOOD.replace("Status: draft\n", "Version: 1\nStatus: draft\n"), 3, "directly under"),
         (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 1\nVersion: 2\n"), 5, "a second"),
     ] {
         let found = errors(&text);
