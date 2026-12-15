@@ -632,3 +632,48 @@ async fn item_detail_new_item_and_item_actions_under_the_repository_stay_under_t
     assert_eq!(t_created.status(), StatusCode::SEE_OTHER);
     assert_eq!(location(&t_created), "/t/ASH/i/ASH-4");
 }
+
+#[tokio::test]
+async fn item_pages_under_the_repository_answer_anonymous_reads_and_refuse_what_they_cannot_place() {
+    let f = fixture(true, true).await;
+    let issues_url = format!("/r/{REPO_ID}/issues");
+
+    // A POST under a repository with no project is the tracker's Not found, before any tracker write.
+    let unlinked = f.post(&format!("{issues_url}/1/state"), &f.signed("expected_version=1&state=done")).await;
+    assert_eq!(unlinked.status(), StatusCode::NOT_FOUND);
+    assert!(body(unlinked).await.contains("This project does not exist, or you may not read it."));
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Night fog pops at the ridge", "bug", "open");
+    }
+
+    // Anonymous: a public repository's public project renders the item under the repository.
+    let anon = f.get_anon(&format!("{issues_url}/1")).await;
+    assert_eq!(anon.status(), StatusCode::OK);
+    let anon = body(anon).await;
+    assert!(anon.contains("ashfall-game") && anon.contains("Night fog pops at the ridge"), "{anon}");
+    assert!(anon.contains("You are not signed in"), "{anon}");
+
+    // A POST with `{n}` that names no item number is Not found and writes nothing.
+    let writes_before = f.tracker_calls().len();
+    for n in ["01", "x", "1-2"] {
+        let bad = f.post(&format!("{issues_url}/{n}/state"), &f.signed("expected_version=1&state=done")).await;
+        assert_eq!(bad.status(), StatusCode::NOT_FOUND, "{n}");
+    }
+    assert!(
+        f.tracker_calls()[writes_before..].iter().all(|c| !c.path.ends_with("/state")),
+        "{:?}",
+        f.tracker_calls()
+    );
+    assert_eq!(f.gateway.state.lock().unwrap().tracker.items[0]["state"], json!("open"));
+
+    // A private project is Not found to an anonymous visitor, like a missing one.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.projects[0]["public"] = json!(false);
+    }
+    assert_eq!(f.get_anon(&format!("{issues_url}/1")).await.status(), StatusCode::NOT_FOUND);
+}

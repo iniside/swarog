@@ -8,7 +8,7 @@ use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::{clock, date};
-use crate::tracker_item_detail::{item_project_key, safe_item_href};
+use crate::tracker_item_detail::item_project_key;
 use crate::tracker_pages::{encode_key, state_tone, ProjectChrome};
 use crate::views::User;
 
@@ -313,8 +313,16 @@ pub(crate) fn valid_slug(slug: &str) -> bool {
         && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-pub(crate) fn doc_href(project_key: &str, slug: &str) -> String {
-    format!("/t/{}/docs/{}", encode_key(project_key), encode_key(slug))
+/// The link to document `slug` under the project's docs list `docs_base` ([`ProjectChrome::docs_href`]: `/t/{key}/docs`,
+/// or `/r/{id}/docs` under its repository). Documents link only within their own project.
+pub(crate) fn doc_href(docs_base: &str, slug: &str) -> String {
+    format!("{docs_base}/{}", encode_key(slug))
+}
+
+/// The link to item `key` from a docs page drawn with `chrome`, none for a key that names no project's item
+/// (decision 5: another project's item stays `/t/{other}`).
+pub(crate) fn item_href(chrome: &ProjectChrome, key: &str) -> Option<String> {
+    item_project_key(key).map(|_| chrome.item_href(key))
 }
 
 pub(crate) fn doc_status_tone(status: &str) -> &'static str {
@@ -407,9 +415,9 @@ pub(crate) fn build_type_chips(base: &str, active_type: &str, query: &str, vocab
         .collect()
 }
 
-pub(crate) fn doc_row(project_key: &str, doc: DocumentSummary, now: u64) -> DocRow {
+pub(crate) fn doc_row(docs_base: &str, doc: DocumentSummary, now: u64) -> DocRow {
     DocRow {
-        href: doc_href(project_key, &doc.slug),
+        href: doc_href(docs_base, &doc.slug),
         slug: doc.slug,
         title: doc.title,
         doc_type: doc.doc_type,
@@ -452,7 +460,7 @@ fn revision_href(repo: &str, sig: &str) -> Option<String> {
     Some(format!("/r/{repo}/rev/{sig}"))
 }
 
-pub(crate) fn commit_row(commit: CommitSummary, now: u64) -> DocCommitRow {
+pub(crate) fn commit_row(chrome: &ProjectChrome, commit: CommitSummary, now: u64) -> DocCommitRow {
     let href = revision_href(&commit.repository, &commit.signature);
     let short_sig = commit.signature.get(..commit.signature.len().min(7)).unwrap_or(&commit.signature);
     let rev_label = if short_sig.is_empty() {
@@ -461,7 +469,7 @@ pub(crate) fn commit_row(commit: CommitSummary, now: u64) -> DocCommitRow {
         format!("rev:{short_sig}")
     };
     let task_key = commit.task_key.unwrap_or_default();
-    let task_href = item_project_key(&task_key).map(|proj| safe_item_href(proj, &task_key));
+    let task_href = item_href(chrome, &task_key);
     let pushed_by = if !commit.pushed_by_handle.is_empty() {
         commit.pushed_by_handle
     } else {

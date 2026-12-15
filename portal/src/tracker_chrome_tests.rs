@@ -98,6 +98,29 @@ fn item_links_keep_another_projects_item_under_its_own_project() {
 }
 
 #[test]
+fn a_malformed_item_key_never_takes_the_repository_form() {
+    let r = format!("/r/{}", HEX);
+    let in_repo = ProjectChrome::in_repository(&project(&["read"]), true, repo_view());
+    // No `{KEY}-{n}`: the page's own key would once take the /r branch and slice past the key (a panic, a misroute).
+    assert_eq!(in_repo.item_href("ASH"), "/t/ASH/i/ASH");
+    assert_eq!(in_repo.item_href("ASHX9"), "/t/ASH/i/ASHX9");
+    assert_eq!(in_repo.item_href("ASH-"), "/t/ASH/i/ASH-");
+    assert_eq!(in_repo.item_href("ASH-01"), "/t/ASH/i/ASH-01");
+    assert_eq!(in_repo.item_href(""), "/t/ASH/i/");
+    assert_eq!(in_repo.item_href("a b/c"), "/t/ASH/i/a+b%2Fc");
+    assert_eq!(item_link("ASH", Some(&r), "ASH"), "/t/ASH/i/ASH");
+    assert_eq!(item_link("ASH", Some(&r), "ASH-7"), format!("{r}/issues/7"));
+    assert_eq!(item_link("ASH", None, "ASHX9"), "/t/ASH/i/ASHX9");
+}
+
+#[test]
+fn project_base_is_the_repository_or_the_project() {
+    let r = format!("/r/{}", HEX);
+    assert_eq!(project_base("ASH", Some(&r)), r);
+    assert_eq!(project_base("ASH", None), "/t/ASH");
+}
+
+#[test]
 fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_head() {
     let r = format!("/r/{}", HEX);
     let user = Some(User::new("aiko", "csrf-token"));

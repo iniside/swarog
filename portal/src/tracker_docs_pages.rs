@@ -1,5 +1,6 @@
 //! Tracker document list (`GET /t/{key}/docs`), document detail (`GET /t/{key}/docs/{slug}`),
-//! and signed-in document decision recording (`POST /t/{key}/docs/{slug}/decision`).
+//! and signed-in document decision recording (`POST /t/{key}/docs/{slug}/decision`); the same under the project's
+//! repository (`/r/{id}/docs`, `/r/{id}/docs/{slug}`, `POST /r/{id}/docs/{slug}/decision`).
 
 #[path = "tracker_docs_view.rs"]
 mod view;
@@ -12,6 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
+use serde::Deserialize;
 
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::trail_of;
@@ -26,13 +28,15 @@ use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::session::Session;
-use crate::tracker_item_detail::{item_project_key, safe_item_href};
-use crate::tracker_pages::{banner_of, project_not_found, state_tone, valid_project_key, ProjectChrome};
+use crate::tracker_pages::{
+    banner_of, known_or_read, project_base, project_not_found, split_place, state_tone, valid_project_key,
+    InRepository, ProjectChrome,
+};
 use crate::{markdown, Portal};
 
 use view::{
     build_type_chips, commit_row, doc_href, doc_row, doc_status_tone, docs_href, docs_pager, format_ago, format_utc,
-    section_pager, step_state_counts, valid_slug, DocAddressRow, DocCommitRow, DocDecisionForm, DocDecisionView,
+    item_href, section_pager, step_state_counts, valid_slug, DocAddressRow, DocCommitRow, DocDecisionForm, DocDecisionView,
     DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStepRow, DocView, DocsPage, DocsParams,
 };
 
@@ -46,11 +50,50 @@ pub(crate) fn public_routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/t/{key}/docs", get(docs_list))
         .route("/t/{key}/docs/{slug}", get(doc_detail))
+        .route("/r/{id}/docs", get(docs_list))
+        .route("/r/{id}/docs/{slug}", get(doc_detail))
 }
 
-/// Signed-in tracker document mutation route, mounted behind `require_session`.
+/// Signed-in tracker document mutation routes, mounted behind `require_session`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/t/{key}/docs/{slug}/decision", post(record_decision))
+    Router::new()
+        .route("/t/{key}/docs/{slug}/decision", post(record_decision))
+        .route("/r/{id}/docs/{slug}/decision", post(record_decision))
+}
+
+/// The path of a docs page: `/t/{key}/docs[/{slug}]`, or `/r/{id}/docs[/{slug}]` under the project's repository.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DocsPath {
+    key: Option<String>,
+    id: Option<String>,
+    slug: String,
+}
+
+/// A docs page's project key and, under the repository, the repository with its project.
+struct DocsAt {
+    key: String,
+    repo: Option<InRepository>,
+}
+
+impl DocsAt {
+    /// Resolves `path`: under `/r/{id}` the repository opens with its project ([`InRepository::open`]). Answers the
+    /// page a failure shows.
+    async fn find(portal: &Portal, session: Option<&Session>, path: &DocsPath) -> Result<Self, Response> {
+        match path {
+            DocsPath { key: Some(key), .. } => Ok(Self { key: key.clone(), repo: None }),
+            DocsPath { id: Some(id), .. } => {
+                let repo = InRepository::open(portal, session, id).await?;
+                Ok(Self { key: repo.project.key.clone(), repo: Some(repo) })
+            }
+            _ => Err(project_not_found(portal, signed_in(portal, session).await)),
+        }
+    }
+
+    /// The project's docs list this page belongs to: `/t/{key}/docs` or `/r/{id}/docs`.
+    fn docs_base(&self) -> String {
+        format!("{}/docs", project_base(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str())))
+    }
 }
 
 enum ReadPage<T> {
@@ -133,9 +176,15 @@ async fn read_decisions(
 async fn docs_list(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
-    Path(key): Path<String>,
+    Path(path): Path<DocsPath>,
     params: Result<Query<DocsParams>, QueryRejection>,
 ) -> Response {
+    let at = match DocsAt::find(&portal, session.as_deref(), &path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let DocsAt { key, repo } = at;
+    let (known, repo_view) = split_place(repo);
     let DocsParams { doc_type, q, cursor, trail } = params.ok().map(|Query(p)| p).unwrap_or_default();
     let doc_type = doc_type.unwrap_or_default();
     let query = q.unwrap_or_default();
@@ -147,7 +196,7 @@ async fn docs_list(
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
     let (project, vocabulary, listed, user) = tokio::join!(
-        tracker.get_project(&key),
+        known_or_read(&tracker, &key, known),
         read_vocabulary(&tracker),
         tracker.list_documents(&key, &doc_type, &query, &cursor, DEFAULT_PAGE_LIMIT),
         signed_in(&portal, session.as_deref()),
@@ -161,7 +210,7 @@ async fn docs_list(
         Err(OpError::NotFound) => return project_not_found(&portal, user),
         Err(error) => return failed(&portal, session.as_deref(), &BrowseError::from(error)).await,
     };
-    let chrome = ProjectChrome::of(&project, user.is_some());
+    let chrome = ProjectChrome::placed(&project, user.is_some(), repo_view);
     let base_href = chrome.docs_href.clone();
     let all_types_href = docs_href(&base_href, "", &query, "", &[]);
     let type_chips = build_type_chips(&base_href, &doc_type, &query, &vocabulary);
@@ -172,7 +221,7 @@ async fn docs_list(
             let rows = listed
                 .documents
                 .into_iter()
-                .map(|d| doc_row(&project.key, d, now))
+                .map(|d| doc_row(&base_href, d, now))
                 .collect();
             let model = DocsPage {
                 title: format!("{} docs", chrome.key),
@@ -223,24 +272,32 @@ async fn docs_list(
 async fn doc_detail(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Option<Arc<Session>>>,
-    Path((key, slug)): Path<(String, String)>,
+    Path(path): Path<DocsPath>,
     params: Result<Query<DocParams>, QueryRejection>,
 ) -> Response {
+    let session = session.as_deref();
     let params = params.ok().map(|Query(p)| p).unwrap_or_default();
-    render_doc(&portal, session.as_deref(), &key, &slug, params, None, None, StatusCode::OK).await
+    let at = match DocsAt::find(&portal, session, &path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    render_doc(&portal, session, at, &path.slug, params, None, None, StatusCode::OK).await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn render_doc(
     portal: &Portal,
     session: Option<&Session>,
-    key: &str,
+    at: DocsAt,
     slug: &str,
     params: DocParams,
     kept_decision: Option<DocDecisionForm>,
     mut banner: Option<Banner>,
     mut status: StatusCode,
 ) -> Response {
+    let DocsAt { key, repo } = at;
+    let key = key.as_str();
+    let (known, repo_view) = split_place(repo);
     let qstate = DocQueryState::from_params(&params);
     let bearer = match session {
         Some(s) => Some(token(s).await),
@@ -248,7 +305,7 @@ async fn render_doc(
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
     let (project, detail, revisions_res, commits_res, decisions_res, user) = tokio::join!(
-        tracker.get_project(key),
+        known_or_read(&tracker, key, known),
         tracker.get_document(key, slug),
         read_revisions(&tracker, key, slug, qstate.revisions_show, &qstate.revisions_cursor),
         read_commits(&tracker, key, slug, qstate.commits_all, &qstate.commits_cursor),
@@ -274,7 +331,8 @@ async fn render_doc(
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
 
-    let href = doc_href(&project.key, &detail.document.slug);
+    let chrome = ProjectChrome::placed(&project, user.is_some(), repo_view);
+    let href = doc_href(&chrome.docs_href, &detail.document.slug);
     let mut invalid_cursor = |msg: String| {
         if banner.is_none() {
             banner = Some(Banner::err(msg));
@@ -374,7 +432,6 @@ async fn render_doc(
     );
 
     let now = now_ms();
-    let chrome = ProjectChrome::of(&project, user.is_some());
     let steps_total = detail.steps.len();
     let steps_done = detail.steps.iter().filter(|s| s.state == "done").count();
     let counts = step_state_counts(&detail.steps);
@@ -382,7 +439,7 @@ async fn render_doc(
         .steps
         .into_iter()
         .map(|s| {
-            let step_href = item_project_key(&s.key).map(|proj| safe_item_href(proj, &s.key));
+            let step_href = item_href(&chrome, &s.key);
             DocStepRow {
                 id: s.id,
                 key: s.key,
@@ -398,7 +455,7 @@ async fn render_doc(
         .addresses
         .into_iter()
         .map(|a| DocAddressRow {
-            href: item_project_key(&a.key).map(|proj| safe_item_href(proj, &a.key)),
+            href: item_href(&chrome, &a.key),
             key: a.key,
             title: a.title,
             state_tone: state_tone(&a.state),
@@ -417,7 +474,7 @@ async fn render_doc(
             decided_ago: format_ago(&d.decided_at, now),
         })
         .collect();
-    let commits: Vec<DocCommitRow> = commits.into_iter().map(|c| commit_row(c, now)).collect();
+    let commits: Vec<DocCommitRow> = commits.into_iter().map(|c| commit_row(&chrome, c, now)).collect();
     let revisions: Vec<DocRevisionRow> = revisions
         .into_iter()
         .map(|r| DocRevisionRow {
@@ -483,16 +540,22 @@ async fn render_doc(
 async fn record_decision(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path((key, slug)): Path<(String, String)>,
+    Path(path): Path<DocsPath>,
     Form(form): Form<DocDecisionForm>,
 ) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("tracker document decision refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !valid_project_key(&key) || !valid_slug(&slug) {
+    let slug = path.slug.as_str();
+    if !valid_slug(slug) || path.key.as_deref().is_some_and(|key| !valid_project_key(key)) {
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
+    let at = match DocsAt::find(&portal, Some(&session), &path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     let payload = RecordDecision {
         decided_by: form.decided_by.trim(),
@@ -504,10 +567,10 @@ async fn record_decision(
     let error = match portal
         .gateway
         .tracker(Some(&bearer))
-        .document_decision(&key, &slug, &payload)
+        .document_decision(&key, slug, &payload)
         .await
     {
-        Ok(_) => return Redirect::to(&doc_href(&key, &slug)).into_response(),
+        Ok(_) => return Redirect::to(&doc_href(&at.docs_base(), slug)).into_response(),
         Err(error) => error,
     };
     let Some((status, banner)) = banner_of(&error, "Recording decisions is unavailable right now. Try again later.")
@@ -518,7 +581,7 @@ async fn record_decision(
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
     tracing::warn!("tracker document decision on {key:?}/{slug:?} refused: {error}");
-    render_doc(&portal, Some(&session), &key, &slug, DocParams::default(), Some(form), Some(banner), status).await
+    render_doc(&portal, Some(&session), at, slug, DocParams::default(), Some(form), Some(banner), status).await
 }
 
 #[cfg(test)]

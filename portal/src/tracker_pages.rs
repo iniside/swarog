@@ -186,7 +186,7 @@ pub(crate) struct ProjectChrome {
 impl ProjectChrome {
     /// The chrome of the project's pages under `/t/{key}`.
     pub(crate) fn of(project: &Project, signed_in: bool) -> Self {
-        let base = format!("/t/{}", encode_key(&project.key));
+        let base = project_base(&project.key, None);
         let links = [base.clone(), format!("{base}/docs"), format!("{base}/items/new"), format!("{base}/settings")];
         Self::at(project, signed_in, base, links, "Items", "tracker-project.html", None)
     }
@@ -212,7 +212,6 @@ impl ProjectChrome {
     }
 
     fn at(
-
         project: &Project,
         signed_in: bool,
         base: String,
@@ -260,11 +259,19 @@ impl ProjectChrome {
 /// The link to item `item_key` from a page of project `key`: `{repo_href}/issues/{n}` for the project's own item when
 /// the page is drawn under its repository `repo_href`, `/t/{key}/i/{item}` for its own item elsewhere, and
 /// `/t/{other}/i/{item}` for another project's item (decision 5 of the tracker-repo-project plan).
+/// A malformed `item_key` (no `{KEY}-{n}`) never takes the repository form: it links `/t/{key}/i/{item}`, encoded.
 pub(crate) fn item_link(key: &str, repo_href: Option<&str>, item_key: &str) -> String {
-    let owner = item_project_key(item_key).unwrap_or(key);
+    match (item_project_key(item_key), repo_href) {
+        (Some(owner), Some(repo_href)) if owner == key => format!("{repo_href}/issues/{}", &item_key[owner.len() + 1..]),
+        (owner, _) => format!("/t/{}/i/{}", encode_key(owner.unwrap_or(key)), encode_key(item_key)),
+    }
+}
+
+/// The link base of project `key`'s pages: `repo_href` (`/r/{id}`) under its repository, else `/t/{key}`.
+pub(crate) fn project_base(key: &str, repo_href: Option<&str>) -> String {
     match repo_href {
-        Some(repo_href) if owner == key => format!("{repo_href}/issues/{}", &item_key[owner.len() + 1..]),
-        _ => format!("/t/{}/i/{}", encode_key(owner), encode_key(item_key)),
+        Some(repo_href) => repo_href.to_string(),
+        None => format!("/t/{}", encode_key(key)),
     }
 }
 

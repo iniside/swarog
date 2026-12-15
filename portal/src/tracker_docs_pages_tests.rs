@@ -1,4 +1,5 @@
-//! End-to-end tests for `GET /t/{key}/docs`, `GET /t/{key}/docs/{slug}`, and `POST /t/{key}/docs/{slug}/decision`.
+//! End-to-end tests for `GET /t/{key}/docs`, `GET /t/{key}/docs/{slug}`, and `POST /t/{key}/docs/{slug}/decision`,
+//! and the same under the project's repository (`/r/{id}/docs/...`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -9,7 +10,9 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
+use lore_wire::lore::model::v1::{Branch, Repository};
 use serde_json::json;
+use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
@@ -35,6 +38,24 @@ struct Fixture {
 async fn fixture(with_public_client: bool) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let fake_lore = FakeLore::default();
+    {
+        // Repository `REPO_ID` (`ashfall-game`), public, which a test links to a project for the `/r/{id}/docs` pages.
+        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO_ID[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let repo = Repository {
+            id: Bytes::from(id),
+            name: "ashfall-game".to_string(),
+            default_branch_name: "main".to_string(),
+            ..Default::default()
+        };
+        let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+        let mut state = fake_lore.state.lock().unwrap();
+        state.repositories = vec![repo.clone()];
+        state.public = vec![repo];
+        state.branches = vec![main];
+    }
+    if with_public_client {
+        issuer.set_public(&[REPO_ID]);
+    }
     let lore_addr = fake_lore.serve(None).await;
     let gateway = FakeGateway::over(&fake_lore);
     {
@@ -550,4 +571,96 @@ async fn doc_decision_post_enforces_auth_csrf_refusal_banners_and_redirects_303(
     assert!(doc_after.contains("Keep 0.18 fog"), "{doc_after}");
     assert!(doc_after.contains("Looks good"), "{doc_after}");
     assert!(doc_after.contains("Elena#3307"), "{doc_after}");
+}
+
+#[tokio::test]
+async fn docs_under_the_repository_list_detail_and_decision_stay_under_the_repository() {
+    let f = fixture(true).await;
+    let docs_url = format!("/r/{REPO_ID}/docs");
+    let doc_url = format!("{docs_url}/fog-plan");
+
+    // A repository with no project has no Docs: the tracker's Not found, also for a decision.
+    for url in [&docs_url, &doc_url] {
+        let unlinked = f.get(url).await;
+        assert_eq!(unlinked.status(), StatusCode::NOT_FOUND, "{url}");
+        assert!(body(unlinked).await.contains("This project does not exist, or you may not read it."));
+    }
+    let unlinked_post = f.post(&format!("{doc_url}/decision"), &f.signed("what=Ship+it")).await;
+    assert_eq!(unlinked_post.status(), StatusCode::NOT_FOUND);
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_project("CORE", "Core", true);
+        state.tracker.add_item("ASH", "Night fog pops", "bug", "in-progress");
+        state.tracker.add_item("CORE", "Shared shader hook", "task", "open");
+        state.tracker.add_document("ASH", "fog-plan", "plan", "in progress", "Fog plan", "Body");
+        state.tracker.add_doc_step(
+            "ASH",
+            "fog-plan",
+            json!({ "id": "1", "key": "ASH-1", "title": "Step one", "state": "done", "claimed_for": null }),
+        );
+        state.tracker.links.extend([
+            json!({ "from": "fog-plan", "kind": "addresses", "to_kind": "item", "to": "CORE-1", "source": "mention" }),
+        ]);
+    }
+
+    // The list under the repository: repository chrome, the Docs tab on, rows linking under /r.
+    let list = f.get(&docs_url).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let list = body(list).await;
+    let docs = escaped(&docs_url);
+    assert!(list.contains("ashfall-game") && list.contains("Fog plan"), "{list}");
+    assert!(list.contains(&format!(r#"<a class="tab on" href="{docs}">Docs</a>"#)), "{list}");
+    assert!(list.contains(r#"<span class="cur">Docs</span>"#), "{list}");
+    assert!(list.contains(&format!(r#"href="{}">Fog plan</a>"#, escaped(&doc_url))), "{list}");
+    assert!(list.contains(&format!(r#"action="{docs}""#)), "{list}");
+    assert!(!list.contains(&escaped("/t/ASH")), "no /t/ASH links under the repository: {list}");
+    let anon_list = f.get_anon(&docs_url).await;
+    assert_eq!(anon_list.status(), StatusCode::OK);
+    let anon_list = body(anon_list).await;
+    assert!(anon_list.contains("You are not signed in") && anon_list.contains(&escaped(&doc_url)), "{anon_list}");
+
+    // The detail under the repository: own items under /r, another project's item (`CORE-1`) stays /t/CORE.
+    let detail = f.get(&doc_url).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    let detail = body(detail).await;
+    assert!(detail.contains("ashfall-game") && detail.contains("Fog plan"), "{detail}");
+    assert!(detail.contains(&format!(r#"<a href="{docs}">Docs</a>"#)), "{detail}");
+    assert!(detail.contains(&format!(r#"href="{}">ASH-1</a>"#, escaped(&format!("/r/{REPO_ID}/issues/1")))), "{detail}");
+    assert!(detail.contains(&format!(r#"href="{}">CORE-1</a>"#, escaped("/t/CORE/i/CORE-1"))), "{detail}");
+    assert!(detail.contains(&format!(r#"action="{}/decision""#, escaped(&doc_url))), "{detail}");
+    assert!(!detail.contains(&escaped("/t/ASH")), "no /t/ASH links under the repository: {detail}");
+    assert_eq!(f.get_anon(&doc_url).await.status(), StatusCode::OK);
+    assert_eq!(f.get(&format!("{docs_url}/does-not-exist")).await.status(), StatusCode::NOT_FOUND);
+
+    // A refused decision re-renders under the repository; a recorded one redirects there.
+    let refused = f.post(&format!("{doc_url}/decision"), &f.signed("what=&quote=Keep+verbatim")).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refused = body(refused).await;
+    assert!(refused.contains("ashfall-game") && refused.contains(">Keep verbatim</textarea>"), "{refused}");
+    assert!(refused.contains(&format!(r#"action="{}/decision""#, escaped(&doc_url))), "{refused}");
+    let recorded = f.post(&format!("{doc_url}/decision"), &f.signed("what=Keep+0.18+fog")).await;
+    assert_eq!(recorded.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&recorded), doc_url);
+    assert!(body(f.get(&doc_url).await).await.contains("Keep 0.18 fog"));
+    let bad_slug = f.post(&format!("{docs_url}/..%2Fx/decision"), &f.signed("what=Nope")).await;
+    assert_eq!(bad_slug.status(), StatusCode::NOT_FOUND);
+
+    // The same pages under /t keep /t links.
+    let t_list = body(f.get("/t/ASH/docs").await).await;
+    assert!(t_list.contains(&format!(r#"href="{}">Fog plan</a>"#, escaped("/t/ASH/docs/fog-plan"))), "{t_list}");
+    let t_detail = body(f.get("/t/ASH/docs/fog-plan").await).await;
+    assert!(t_detail.contains(&format!(r#"href="{}">ASH-1</a>"#, escaped("/t/ASH/i/ASH-1"))), "{t_detail}");
+    let t_recorded = f.post("/t/ASH/docs/fog-plan/decision", &f.signed("what=Second")).await;
+    assert_eq!(location(&t_recorded), "/t/ASH/docs/fog-plan");
+
+    // A private project's Docs are Not found to an anonymous visitor under the repository.
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.projects[0]["public"] = json!(false);
+    }
+    assert_eq!(f.get_anon(&docs_url).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.get_anon(&doc_url).await.status(), StatusCode::NOT_FOUND);
 }

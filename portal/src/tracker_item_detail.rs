@@ -29,7 +29,7 @@ use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::session::Session;
 use crate::tracker_pages::{
-    encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
+    item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
     ProjectChrome,
 };
 use crate::views::initials;
@@ -135,10 +135,6 @@ pub(crate) fn item_project_key(item: &str) -> Option<&str> {
         return None;
     }
     Some(project)
-}
-
-pub(crate) fn safe_item_href(project_key: &str, item_key: &str) -> String {
-    format!("/t/{}/i/{}", encode_key(project_key), encode_key(item_key))
 }
 
 pub(crate) fn parse_flags(raw: &str) -> Vec<String> {
