@@ -1,0 +1,199 @@
+//! The Lore side: the `Target` the import loop writes to, and its one real implementation that
+//! drives the `lore` CLI with the instance directory as its working directory.
+//!
+//! The event names and flags below are read from the Lore source (v0.15.0, serde of
+//! `LoreEvent`: `{"tagName": "<camelCase variant>", "data": {...}}`, one JSON object per
+//! line with the global `--json` flag). Lines marked REHEARSAL are shapes the rehearsal against
+//! a throwaway Lore repository must confirm before the tool is trusted on the real one.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
+
+use crate::git::Sha;
+
+/// What `commit` did.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Committed {
+    Done,
+    /// Nothing was staged: Lore sees no change.
+    Nothing,
+}
+
+/// Where the import writes. The loop only talks to this trait.
+pub(crate) trait Target {
+    /// The sha in the newest Lore revision's `git-commit:` trailer; `None` for an empty branch.
+    fn last_copied(&mut self) -> Result<Option<Sha>>;
+    /// Whether the instance holds changes (it must hold nothing the tool did not write).
+    fn dirty(&mut self) -> Result<bool>;
+    /// Stage exactly these instance-relative paths (a missing file stages its delete).
+    /// `case_rename` is set when the paths hold a case-only rename.
+    fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()>;
+    fn commit(&mut self, message: &str) -> Result<Committed>;
+    fn push(&mut self) -> Result<()>;
+}
+
+/// Drives `lore` with cwd = the instance.
+pub(crate) struct LoreCli {
+    dir: PathBuf,
+}
+
+impl LoreCli {
+    pub(crate) fn new(dir: impl Into<PathBuf>) -> Self {
+        LoreCli { dir: dir.into() }
+    }
+
+    /// Runs `lore <args>`; returns (success, stdout+stderr as text).
+    fn run(&self, args: &[&str]) -> Result<(bool, String)> {
+        let out = Command::new("lore")
+            .current_dir(&self.dir)
+            .args(args)
+            .output()
+            .with_context(|| format!("spawn lore {}", args.join(" ")))?;
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        Ok((out.status.success(), text))
+    }
+
+    fn run_ok(&self, args: &[&str]) -> Result<String> {
+        let (ok, text) = self.run(args)?;
+        if !ok {
+            bail!("lore {} failed: {}", args.join(" "), text.trim());
+        }
+        Ok(text)
+    }
+}
+
+impl Target for LoreCli {
+    fn last_copied(&mut self) -> Result<Option<Sha>> {
+        let text = self.run_ok(&["--json", "history", "1"])?;
+        parse_last_copied(&text)
+    }
+
+    fn dirty(&mut self) -> Result<bool> {
+        let text = self.run_ok(&["--json", "status", "--scan"])?;
+        Ok(status_is_dirty(&text))
+    }
+
+    fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()> {
+        // The targets file lives outside the instance, so staging cannot see it.
+        let file = std::env::temp_dir().join(format!("lore-import-targets-{}.txt", std::process::id()));
+        std::fs::write(&file, paths.join("\n")).with_context(|| format!("write {}", file.display()))?;
+        let file_arg = file.to_string_lossy().into_owned();
+        // REHEARSAL: `--case rename` is the value that accepts a case-only rename (Lore source:
+        // FileStageCase Keep/Rename); confirm which one keeps the git spelling.
+        let mut args = vec!["--json", "stage"];
+        if case_rename {
+            args.extend(["--case", "rename"]);
+        }
+        args.extend(["--targets", &file_arg]);
+        let res = self.run_ok(&args);
+        let _ = std::fs::remove_file(&file);
+        let text = res?;
+        if let Some(p) = stage_ignored_path(&text) {
+            bail!("lore stage ignored the path {p:?}");
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, message: &str) -> Result<Committed> {
+        let (ok, text) = self.run(&["commit", "--", message])?;
+        if ok {
+            return Ok(Committed::Done);
+        }
+        if is_nothing_staged(&text) {
+            return Ok(Committed::Nothing);
+        }
+        bail!("lore commit failed: {}", text.trim())
+    }
+
+    fn push(&mut self) -> Result<()> {
+        // REHEARSAL: whether the first push of an empty clone needs the branch named.
+        self.run_ok(&["push"]).map(|_| ())
+    }
+}
+
+/// One JSON event per non-empty line; lines that are not JSON objects (plain log text) are skipped.
+fn events(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .filter(|v| v.get("tagName").is_some())
+        .collect()
+}
+
+fn tag(e: &Value) -> &str {
+    e.get("tagName").and_then(Value::as_str).unwrap_or("")
+}
+
+/// The first string leaf of a JSON value.
+fn first_string(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) => Some(s),
+        Value::Array(a) => a.iter().find_map(first_string),
+        Value::Object(o) => o.values().find_map(first_string),
+        _ => None,
+    }
+}
+
+/// The `git-commit:` trailer of the newest revision in `lore --json history 1` output.
+pub(crate) fn parse_last_copied(text: &str) -> Result<Option<Sha>> {
+    let mut number: Option<u64> = None;
+    let mut message: Option<String> = None;
+    for e in events(text) {
+        match tag(&e) {
+            // REHEARSAL: the entry is {"tagName":"revisionHistoryEntry","data":{"revisionNumber":..}}.
+            "revisionHistoryEntry" => {
+                if number.is_some() {
+                    break; // the second entry: only the newest is wanted
+                }
+                number = Some(e["data"]["revisionNumber"].as_u64().unwrap_or(0));
+            }
+            // REHEARSAL: the message is {"tagName":"metadata","data":{"key":"message","value":<enum>}};
+            // the string is taken as the first string leaf of `value`.
+            "metadata"
+                if number.is_some() && message.is_none() && first_string(&e["data"]["key"]) == Some("message") =>
+            {
+                message = first_string(&e["data"]["value"]).map(str::to_string);
+            }
+            _ => {}
+        }
+    }
+    let Some(n) = number else { return Ok(None) };
+    let message = message.unwrap_or_default();
+    trailer_sha(&message, n).map(Some)
+}
+
+/// The sha in a Lore message's `git-commit:` trailer line; an error when there is none.
+pub(crate) fn trailer_sha(message: &str, revision: u64) -> Result<Sha> {
+    match message.lines().rev().find_map(|l| l.strip_prefix("git-commit:")) {
+        Some(sha) => Sha::parse(sha),
+        None => bail!("the Lore branch has a commit made outside lore-import (revision {revision})"),
+    }
+}
+
+/// Any `pathIgnore` event of `lore --json stage` output, with its path.
+pub(crate) fn stage_ignored_path(text: &str) -> Option<String> {
+    events(text)
+        .into_iter()
+        .find(|e| tag(e) == "pathIgnore")
+        .map(|e| first_string(&e["data"]["path"]).unwrap_or("?").to_string())
+}
+
+/// Whether `lore --json status --scan` output lists a changed file.
+/// REHEARSAL: the file events' tag names are not known; any tag naming a file, a staged,
+/// unstaged or unmerged entry counts as a change. Fix to the real names (or the exit code).
+pub(crate) fn status_is_dirty(text: &str) -> bool {
+    events(text).iter().any(|e| {
+        let t = tag(e).to_ascii_lowercase();
+        t.contains("file") || t.contains("staged") || t.contains("unmerged")
+    })
+}
+
+/// Whether the failing `lore commit` output is the NothingStaged error.
+/// REHEARSAL: the exact text/event of the failure.
+pub(crate) fn is_nothing_staged(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("nothingstaged") || t.contains("nothing staged") || t.contains("nothing to commit")
+}

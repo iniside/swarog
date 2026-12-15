@@ -6,12 +6,12 @@ use std::process::{Command, Stdio};
 
 use crate::git::{Blobs, Change, Git, Sha};
 
-struct Repo {
-    dir: tempfile::TempDir,
-    git: Git,
+pub(crate) struct Repo {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) git: Git,
 }
 
-fn raw(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str], stdin: &[u8]) -> String {
+pub(crate) fn raw(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str], stdin: &[u8]) -> String {
     let mut c = Command::new("git");
     c.current_dir(dir).args(args).envs(env.iter().copied());
     let mut child = c
@@ -27,7 +27,7 @@ fn raw(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str], stdin: &[u8])
 }
 
 impl Repo {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         raw(dir.path(), &[], &["init", "-q", "-b", "master"], b"");
         raw(dir.path(), &[], &["config", "core.autocrlf", "true"], b"");
@@ -35,12 +35,12 @@ impl Repo {
         Repo { dir, git }
     }
 
-    fn blob(&self, bytes: &[u8]) -> String {
+    pub(crate) fn blob(&self, bytes: &[u8]) -> String {
         raw(self.dir.path(), &[], &["hash-object", "-w", "--no-filters", "--stdin"], bytes)
     }
 
     /// A commit whose whole tree is `files` (path, mode, content), on `refname` if given.
-    fn commit(
+    pub(crate) fn commit(
         &self,
         parents: &[&Sha],
         message: &[u8],
@@ -79,7 +79,7 @@ impl Repo {
     }
 }
 
-const DATE: &str = "2024-03-05T10:20:30+02:00";
+pub(crate) const DATE: &str = "2024-03-05T10:20:30+02:00";
 
 #[test]
 fn message_and_date_round_trip_byte_for_byte() {
@@ -191,4 +191,28 @@ fn encoding_header_and_non_utf8_message_are_errors_naming_the_sha() {
     let bad = raw_commit(&r, "", b"caf\xe9\n");
     let err = r.git.commit(&bad).unwrap_err().to_string();
     assert!(err.contains(bad.as_str()) && err.contains("UTF-8"), "{err}");
+}
+
+#[test]
+fn author_date_comes_from_the_object_not_from_user_config() {
+    let r = Repo::new();
+    // A signature-printing config would put gpg lines before `git show` output.
+    raw(r.dir.path(), &[], &["config", "log.showSignature", "true"], b"");
+    for date in ["2024-03-05T10:20:30-03:30", "1999-12-31T23:59:59+00:00", "2024-02-29T00:00:00+14:00"] {
+        let c = r.commit(&[], b"m\n", date, &[("a", "100644", b"x")], None);
+        let want = raw(r.dir.path(), &[], &["-c", "log.showSignature=false", "show", "-s", "--format=%aI", c.as_str()], b"");
+        assert_eq!(r.git.commit(&c).unwrap().author_date, want);
+        assert!(want == date || want.ends_with('Z'), "{want} vs {date}");
+    }
+}
+
+#[test]
+fn blobs_get_on_a_tree_errors_and_stays_in_step() {
+    let r = Repo::new();
+    let c1 = r.commit(&[], b"c1\n", DATE, &[("a.txt", "100644", b"abc\n")], None);
+    let tree = Sha::test(&raw(r.dir.path(), &[], &["rev-parse", &format!("{c1}^{{tree}}")], b""));
+    let mut blobs = Blobs::open(&r.git).unwrap();
+    let err = blobs.get(&tree).unwrap_err().to_string();
+    assert!(err.contains("not a blob"), "{err}");
+    assert_eq!(blobs.get(&Sha::test(&r.blob(b"abc\n"))).unwrap(), b"abc\n");
 }

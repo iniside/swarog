@@ -15,6 +15,15 @@ use anyhow::{anyhow, bail, Context, Result};
 pub(crate) struct Sha(String);
 
 impl Sha {
+    /// A full object id as printed by `lore` trailers; refuses anything not 40/64 hex digits.
+    pub(crate) fn parse(s: &str) -> Result<Self> {
+        let s = s.trim();
+        if !(s.len() == 40 || s.len() == 64) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("{s:?} is not a full git sha");
+        }
+        Ok(Sha(s.to_ascii_lowercase()))
+    }
+
     #[cfg(test)]
     pub(crate) fn test(s: &str) -> Self {
         Sha(s.to_string())
@@ -34,7 +43,6 @@ impl std::fmt::Display for Sha {
 /// One commit as the import needs it.
 #[derive(Clone, Debug)]
 pub(crate) struct Commit {
-    pub(crate) sha: Sha,
     /// First parent; `None` for a root commit.
     pub(crate) parent: Option<Sha>,
     /// The commit object's bytes after the header, verbatim (trailing newlines kept).
@@ -135,6 +143,7 @@ impl Git {
         let header = std::str::from_utf8(split.0)
             .map_err(|_| anyhow!("commit {sha}: header is not UTF-8"))?;
         let mut parent = None;
+        let mut author_date = None;
         for line in header.lines() {
             // Continuation lines (a gpgsig block) start with a space and are skipped.
             if line.starts_with("encoding ") {
@@ -145,12 +154,17 @@ impl Git {
                     parent = Some(Sha(p.to_string()));
                 }
             }
+            if author_date.is_none() {
+                if let Some(a) = line.strip_prefix("author ") {
+                    author_date = Some(iso_from_author(a).with_context(|| format!("commit {sha}: author header"))?);
+                }
+            }
         }
         let message = std::str::from_utf8(split.1)
             .map_err(|_| anyhow!("commit {sha}: message is not UTF-8"))?
             .to_string();
-        let author_date = self.run_text(&["show", "-s", "--format=%aI", sha.as_str()])?;
-        Ok(Commit { sha: sha.clone(), parent, message, author_date })
+        let author_date = author_date.ok_or_else(|| anyhow!("commit {sha}: no author header"))?;
+        Ok(Commit { parent, message, author_date })
     }
 
     /// The tree changes of `sha` against `parent`, all deletes first.
@@ -196,6 +210,51 @@ impl Git {
     }
 }
 
+/// Strict ISO 8601 with zone (what `%aI` prints) from an author header value
+/// `Name <email> <epoch> <+hhmm>`. Read from the raw object so user config (log.showSignature,
+/// date settings) cannot change it.
+fn iso_from_author(author: &str) -> Result<String> {
+    let mut it = author.rsplit(' ');
+    let tz = it.next().ok_or_else(|| anyhow!("no timezone"))?;
+    let epoch: i64 = it.next().ok_or_else(|| anyhow!("no epoch"))?.parse().context("epoch")?;
+    if tz.len() != 5 || !(tz.starts_with('+') || tz.starts_with('-')) {
+        bail!("unreadable timezone {tz:?}");
+    }
+    let hh: i64 = tz[1..3].parse().context("timezone hours")?;
+    let mm: i64 = tz[3..5].parse().context("timezone minutes")?;
+    let sign = if tz.starts_with('-') { -1 } else { 1 };
+    let local = epoch + sign * (hh * 3600 + mm * 60);
+    let (days, secs) = (local.div_euclid(86400), local.rem_euclid(86400));
+    // Days since 1970-01-01 to a civil date (Hinnant's algorithm).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    // git prints a zero offset as "Z".
+    let zone = if hh == 0 && mm == 0 {
+        "Z".to_string()
+    } else {
+        format!("{}{hh:02}:{mm:02}", if sign < 0 { '-' } else { '+' })
+    };
+    Ok(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{zone}", secs / 3600, secs % 3600 / 60, secs % 60))
+}
+
+/// Whether the git working tree at `dir` has uncommitted changes to tracked files. A directory
+/// that is not inside a git work tree (a separate Lore instance) has none.
+pub(crate) fn has_tracked_changes(dir: &Path) -> Result<bool> {
+    let git = Git::new(dir);
+    let inside = command(dir).args(["rev-parse", "--is-inside-work-tree"]).output().context("spawn git rev-parse")?;
+    if !inside.status.success() {
+        return Ok(false);
+    }
+    Ok(!git.run_text(&["status", "--porcelain", "--untracked-files=no"])?.is_empty())
+}
+
 /// One long-lived `git cat-file --batch` returning object bytes.
 pub(crate) struct Blobs {
     child: Child,
@@ -209,7 +268,7 @@ impl Blobs {
             .args(["cat-file", "--batch"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .context("spawn git cat-file --batch")?;
         let stdin = child.stdin.take().expect("piped stdin");
@@ -224,14 +283,21 @@ impl Blobs {
         let mut head = String::new();
         self.stdout.read_line(&mut head)?;
         let f: Vec<&str> = head.trim_end().split(' ').collect();
-        if f.len() != 3 || f[1] != "blob" {
+        if f.len() != 3 {
             bail!("object {blob}: cat-file answered {:?}", head.trim_end());
         }
         let size: usize = f[2].parse().with_context(|| format!("object {blob}: size"))?;
+        // Read the content (and its separator) even for a wrong type, so the stream stays in step.
         let mut buf = vec![0u8; size];
         self.stdout.read_exact(&mut buf)?;
         let mut nl = [0u8; 1];
         self.stdout.read_exact(&mut nl)?;
+        if f[1] != "blob" {
+            bail!("object {blob}: is a {}, not a blob", f[1]);
+        }
+        if nl[0] != b'\n' {
+            bail!("object {blob}: cat-file content is not followed by a newline");
+        }
         Ok(buf)
     }
 }
