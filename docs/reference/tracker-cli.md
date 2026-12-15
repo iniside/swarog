@@ -205,7 +205,9 @@ mr merge <id> [--override <reason>]
 - `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).
   When `merge allowed` is no it stops with the blockers. Otherwise, in the current directory's Lore working copy and as
   the profile's agent, it runs `lore branch info <source>` and refuses unless its Latest revision is the reviewed head
-  (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source>`, and `push`. A Lore
+  (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source> --message <m>`, and `push`.
+  The merge revision's message is "Merge <source name>: <title>" from the request's title (characters other than
+  letters, digits and `-_./:,()#+=` become spaces, at most 72 kept), or "Merge <source name>" when nothing is left. A Lore
   command that exits non-zero stops the sequence. When the target's Latest is the same before and after the merge start,
   it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
   the target. Review marks the request merged when the push arrives; the command does not wait for that.

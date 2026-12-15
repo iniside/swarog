@@ -20,12 +20,15 @@ credentials, not the agent's) and never another profile. Commands and flags:
    adopts that draft (title, description, reviewers, ready) or opens a new request. It needs `--repo`,
    `--project`, or a profile project that links a repository. Name the
    reviewers with `--reviewer <handle>`, or later with `mr reviewers <id> <handle>...`
-   (the whole list is replaced).
+   (the whole list is replaced). Always pass a description with `--description-file <path|->`: what
+   changed, the tests run with their results, deviations from the spec, and the review comments it addresses.
+   The title also becomes the merge revision's message.
 4. Wait for the review (in swarog: stop and report instead, see "In swarog"): poll `mr show <id>` until every reviewer's line says `current` and
    the `approvals` and `merge allowed` lines tell you where you stand. Read the comments
    it prints.
 5. For each round with requested changes: fix the code, commit, `lore -- push`, answer or
-   `mr resolve <id> <comment-id>` the threads, then wait again. A push moves the source head,
+   `mr resolve <id> <comment-id>` the threads, then wait again. When a round changes the scope, update the
+   description with `mr edit <id> --description-file <path|->`. A push moves the source head,
    so earlier verdicts show `older revision` until the reviewer reviews the new head.
 6. `mr merge <id>` when `merge allowed` is yes. It merges the target in your working copy
    and pushes, which leaves the working copy on the target. If it reports that the push was
@@ -60,8 +63,8 @@ The brief names the task key (`SWG-<n>`), the plan step, your model and the file
   `Model:`), while the main session's git copy keeps it. A commit made for a review round also ends with a
   `Kind: review-fix` trailer line. No closing keywords (`fixes SWG-<n>` and the like) in commit messages or the merge
   request text: merging into `main` would close the item.
-- **Merge request:** `mr create --project SWG --source <swg-n branch id> --target <main branch id> --title "<t>" --reviewer "reviewer #7285"`
-  (the profile has no default project; the handle holds a space, so quote it). `--source`/`--target` take branch ids
+- **Merge request:** `mr create --project SWG --source <swg-n branch id> --target <main branch id> --title "<t>" --reviewer "reviewer #7285" --description-file <file>`
+  (the description file goes in the scratch dir; the profile has no default project; the handle holds a space, so quote it). `--source`/`--target` take branch ids
   (32 lowercase hex), not names: read them from `lore -- --json branch list`. Plain `mr list` hides the draft the first
   push opened; `mr create` adopts it anyway.
 - **Comments:** `mr show` does not print comments or their ids; `tracker --profile implementer --json mr show <id>` does

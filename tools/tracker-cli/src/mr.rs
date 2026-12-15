@@ -486,7 +486,8 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
 /// `tracker mr merge <id> [--override <reason>]`: merges when review's gate allows it (`merge_allowed`, with
 /// `merge_blockers` printed when not). `--override` records the author's override at the shown source head only
 /// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
-/// marks the merge request merged when the push arrives, and this command does not wait for that.
+/// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
+/// revision's message is [`merge_message`] of the source branch's name and the merge request's title.
 pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["override"])?;
     let id = args::one_word(rest, "a merge request id")?;
@@ -507,7 +508,7 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     let merge_request = &view["merge_request"];
     let (source, target, head) = (text(merge_request, "source_branch"), text(merge_request, "target_branch"), text(merge_request, "source_head"));
     let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
-    let local = steps.latest(&source)?;
+    let (local, source_name) = steps.info(&source)?;
     if local != head {
         return Err(Fail::failed(format!(
             "local source has unreviewed revisions: {source} is at {local}, the reviewed head is {head}"
@@ -515,7 +516,8 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     }
     steps.run(&["branch", "switch", &target])?;
     let before = steps.latest(&target)?;
-    steps.run(&["branch", "merge", "start", &source])?;
+    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"));
+    steps.run(&["branch", "merge", "start", &source, "--message", &message])?;
     let after = steps.latest(&target)?;
     if after == before {
         return Err(Fail::failed(format!(
@@ -552,13 +554,19 @@ impl LoreSteps<'_> {
 
     /// The Latest revision `lore branch info <branch>` prints; a missing line is a refusal.
     fn latest(&self, branch: &str) -> Result<String, Fail> {
+        self.info(branch).map(|(latest, _)| latest)
+    }
+
+    /// The Latest revision and, when printed, the branch name of `lore branch info <branch>`.
+    fn info(&self, branch: &str) -> Result<(String, Option<String>), Fail> {
         let words = ["branch", "info", branch];
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
         let (code, stdout) = self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)?;
         if code != 0 {
             return Err(stopped(&words, code));
         }
-        latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))
+        let latest = latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))?;
+        Ok((latest, name_line(&stdout)))
     }
 }
 
@@ -574,6 +582,30 @@ fn latest_line(output: &str) -> Option<String> {
         .map(without_escapes)
         .find_map(|line| line.trim().strip_prefix("Latest:").map(|value| value.trim().to_string()))
         .filter(|value| !value.is_empty())
+}
+
+/// The branch name of the `Branch <name>` line `lore branch info` prints first (lore-client
+/// src/cli/commands/branch.rs:722-728, v0.15.0), its colour codes removed.
+fn name_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(without_escapes)
+        .find_map(|line| line.strip_prefix("Branch ").map(|value| value.trim().to_string()))
+        .filter(|value| !value.is_empty())
+}
+
+/// The merge revision's message for merging branch `source`: "Merge <source>: <title>", the title's characters
+/// other than letters, digits and `-_./:,()#+=` turned into spaces, runs of spaces folded and at most 72
+/// characters kept (the rule of the portal's merge box); a title with nothing left gives "Merge <source>". The
+/// message goes to Lore as one argument, with no shell between.
+fn merge_message(source: &str, title: &str) -> String {
+    let kept: String = title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')' | '#' | '+' | '=') { c } else { ' ' })
+        .collect();
+    let title: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(72).collect();
+    let title = title.trim_end();
+    if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") }
 }
 
 /// The line without its ANSI CSI sequences (`ESC [ ... letter`).

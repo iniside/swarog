@@ -453,6 +453,7 @@ const OVERRIDDEN: &str = r#"{"id":"c9","body":"merged despite changes requested"
 /// One Lore command the runner was asked to start, as its argument words.
 struct LoreCall {
     args: String,
+    words: Vec<String>,
     env: Vec<(String, String)>,
     remove: Vec<String>,
 }
@@ -472,7 +473,7 @@ impl Scripted {
         assert_eq!(program, "lore");
         let env = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         let remove = remove.iter().map(|name| name.to_string()).collect();
-        self.calls.borrow_mut().push(LoreCall { args: args.join(" "), env, remove });
+        self.calls.borrow_mut().push(LoreCall { args: args.join(" "), words: args.to_vec(), env, remove });
         self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
     }
 
@@ -491,9 +492,14 @@ impl Runner for Scripted {
     }
 }
 
-/// `lore branch info` output as v0.15.0 prints it, with its colour codes.
+/// `lore branch info` output for branch `feature` as v0.15.0 prints it, with its colour codes.
 fn info(latest: &str) -> (i32, String) {
-    (0, format!("Branch: x\n  \u{1b}[1mID: \u{1b}[0mb-1\n  \u{1b}[1mLatest: \u{1b}[0m{latest}\n  \u{1b}[1mRemote Latest: \u{1b}[0mremote\n"))
+    info_of("feature", latest)
+}
+
+/// `lore branch info` output for branch `name`.
+fn info_of(name: &str, latest: &str) -> (i32, String) {
+    (0, format!("\u{1b}[1mBranch\u{1b}[32m {name}\u{1b}[0m\n  \u{1b}[1mID: \u{1b}[0mb-1\n  \u{1b}[1mLatest: \u{1b}[0m{latest}\n  \u{1b}[1mRemote Latest: \u{1b}[0mremote\n"))
 }
 
 fn ok() -> (i32, String) {
@@ -531,7 +537,14 @@ fn refusal(result: Result<(), Fail>) -> String {
     }
 }
 
-const SIX: [&str; 6] = ["branch info feature", "branch switch main", "branch info main", "branch merge start feature", "branch info main", "push"];
+const SIX: [&str; 6] = [
+    "branch info feature",
+    "branch switch main",
+    "branch info main",
+    "branch merge start feature --message Merge feature",
+    "branch info main",
+    "push",
+];
 
 #[test]
 fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
@@ -629,6 +642,52 @@ fn a_failing_branch_merge_stops_before_the_push() {
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), (1, String::new())]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
-    assert!(message.contains("`lore branch merge start feature` exited 1"), "{message}");
+    assert!(message.contains("`lore branch merge start feature --message Merge feature` exited 1"), "{message}");
     assert_eq!(runner.commands(), SIX[..4]);
+}
+
+/// [`ALLOWED`] with the merge request titled `title` (a JSON string body).
+fn allowed_titled(title: &str) -> &'static str {
+    ALLOWED.replacen(r#""number":7,"#, &format!(r#""number":7,"title":{},"#, json!(title)), 1).leak()
+}
+
+/// The argument words of the `lore branch merge start` call `mr merge` made for the view `view`, the source's
+/// `lore branch info` answering with `source_info`.
+fn merge_start_args(view: &'static str, source_info: (i32, String)) -> Vec<String> {
+    let (base, _seen) = stub(vec![(200, view)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![source_info, ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    assert_eq!(result, Ok(()));
+    let calls = runner.calls.borrow();
+    let start = calls.iter().find(|call| call.args.starts_with("branch merge start ")).expect("a merge start");
+    start.words.clone()
+}
+
+#[test]
+fn the_merge_message_is_the_source_name_and_the_title() {
+    let view = allowed_titled("fix(tracker): merges carry a title");
+    let args = merge_start_args(view, info_of("swg-13", MERGE_HEAD));
+    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge swg-13: fix(tracker): merges carry a title"]);
+}
+
+#[test]
+fn the_merge_message_is_one_argument_cut_to_72_title_characters() {
+    let title = format!("a \"quoted\" `title` {}", "x".repeat(100));
+    let args = merge_start_args(allowed_titled(&title), info(MERGE_HEAD));
+    let message = format!("Merge feature: a quoted title {}", "x".repeat(72 - "a quoted title ".len()));
+    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", message.as_str()]);
+}
+
+#[test]
+fn a_title_with_nothing_left_falls_back_to_merge_source() {
+    let args = merge_start_args(allowed_titled(" \"*?* "), info(MERGE_HEAD));
+    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge feature"]);
+}
+
+#[test]
+fn without_a_branch_name_line_the_message_names_the_source_id() {
+    let unnamed = (0, format!("  Latest: {MERGE_HEAD}\n"));
+    let args = merge_start_args(allowed_titled("Add x"), unnamed);
+    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", "Merge feature: Add x"]);
 }
