@@ -8,6 +8,13 @@ _None._
 
 ## Open
 
+- [ ] **Agent display name keeps leading and trailing spaces**
+  `create_agent` (`modules/accounts/src/lib.rs:2069`) checks only that the name is non-empty and within the cap. It
+  stores `"implementer "` as typed, so the handle is `implementer #6669`, and `implementer#6669` matches no account
+  (`user_by_handle` compares the whole name). Seen live on 2026-12-15: the portal's Add member said "No account has the
+  handle implementer#6669". Trim the name (or refuse surrounding whitespace) on create. Then decide how to fix the agents
+  that already have such a name; today no op renames an agent.
+
 - [ ] **Admin UI `Create agent…` button is a stub (not implemented)**
   On the user entity page in `/admin`, `CREATE_AGENT` (`"Create agent…"`, `modules/accounts/src/admin.rs:1061-1067`)
   renders a disabled/stub button with a tooltip stating no operator path creates an agent yet. Implement the operator
