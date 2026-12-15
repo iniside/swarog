@@ -62,6 +62,7 @@ pub struct Ctx<'a> {
 
 const USAGE: &str = "\
 usage: tracker [--profile <name>] [--json] <command>
+       tracker help [<words>...] | tracker <words>... --help|-h   (the commands starting with those words)
 
 commands:
   profile add <name> --gateway <origin> --api-key-file <path> [--client-id <id>] [--project <key>]
@@ -164,7 +165,14 @@ pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dy
 /// The exit code of a command that succeeded: 0, or the child's for `lore`.
 fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Fail> {
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    if args.help {
+        return help(&words[..args.separator.unwrap_or(words.len())], out, err);
+    }
     match words.as_slice() {
+        ["help", rest @ ..] => {
+            args.only(&[])?;
+            help(rest, out, err)
+        }
         ["lore", rest @ ..] => lore::lore(ctx, args, rest, &lore::Process),
         _ => command(ctx, args, &words, out, err).map(|()| 0),
     }
@@ -172,9 +180,9 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
 
 fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Fail> {
     match words {
-        [] | ["help"] => {
+        [] => {
             args.only(&[])?;
-            out.write_all(USAGE.as_bytes()).map_err(|err| Fail::failed(format!("stdout: {err}")))
+            help(&[], out, err).map(|_| ())
         }
         ["profile", "add", rest @ ..] => config::profile_add(ctx, args, rest, out),
         ["profile", "list", rest @ ..] => config::profile_list(ctx, args, rest, out),
@@ -229,6 +237,49 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
     }
 }
 
+/// Help for the commands that start with `words`: their USAGE lines with continuation lines (exit 0),
+/// the whole USAGE for no words. Words matching no command print `no command` and the command list
+/// on stderr (exit 2).
+fn help(words: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, Fail> {
+    let stdout = |written: std::io::Result<()>| written.map_err(|err| Fail::failed(format!("stdout: {err}")));
+    if words.is_empty() {
+        return stdout(out.write_all(USAGE.as_bytes())).map(|()| 0);
+    }
+    let entries = command_entries();
+    let matched: Vec<&Vec<&str>> = entries.iter().filter(|entry| names_command(entry[0], words)).collect();
+    if matched.is_empty() {
+        let _ = writeln!(err, "tracker: no command `{}`\n\ncommands:", words.join(" "));
+        for line in entries.iter().flatten() {
+            let _ = writeln!(err, "{line}");
+        }
+        return Ok(EXIT_USAGE);
+    }
+    for line in matched.into_iter().flatten() {
+        stdout(writeln!(out, "{line}"))?;
+    }
+    Ok(0)
+}
+
+/// USAGE's command list, one entry per command: its line, then the deeper-indented continuation lines.
+fn command_entries() -> Vec<Vec<&'static str>> {
+    let mut entries: Vec<Vec<&str>> = Vec::new();
+    let list = USAGE.lines().skip_while(|line| *line != "commands:").skip(1).take_while(|line| !line.is_empty());
+    for line in list {
+        match entries.last_mut() {
+            Some(entry) if line.starts_with("   ") => entry.push(line),
+            _ => entries.push(vec![line]),
+        }
+    }
+    entries
+}
+
+/// Whether a command line starts with `words`; a word may name one of `a|b|c`.
+fn names_command(line: &str, words: &[&str]) -> bool {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    tokens.len() >= words.len()
+        && words.iter().zip(&tokens).all(|(word, token)| token.split('|').any(|name| name == *word))
+}
+
 /// Writes a command's result: `json` with `--json`, else `text`.
 pub fn emit(ctx: &Ctx, out: &mut dyn Write, text: &str, json: &Value) -> Result<(), Fail> {
     let written = if ctx.json { writeln!(out, "{json}") } else { writeln!(out, "{text}") };
@@ -261,3 +312,7 @@ pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 }
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod main_tests;

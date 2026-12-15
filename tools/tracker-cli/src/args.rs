@@ -1,5 +1,5 @@
 //! Hand-rolled argument parsing: command words, `--flag value` / `--flag=value`, bool flags,
-//! and `--` ending the flags.
+//! `--help`/`-h`, and `--` ending the flags.
 
 use crate::Fail;
 
@@ -19,6 +19,8 @@ pub struct Args {
     pub words: Vec<String>,
     pub json: bool,
     pub profile: Option<String>,
+    /// `--help` or `-h` came before any `--`.
+    pub help: bool,
     /// How many command words came before the first `--`; `None` when there was no `--`.
     pub separator: Option<usize>,
     flags: Vec<(String, Option<String>)>,
@@ -36,6 +38,10 @@ pub fn parse(argv: &[String]) -> Result<Args, Fail> {
         if arg == "--" {
             words_only = true;
             args.separator = Some(args.words.len());
+            continue;
+        }
+        if arg == "--help" || arg == "-h" {
+            args.help = true;
             continue;
         }
         let Some(flag) = arg.strip_prefix("--") else {
