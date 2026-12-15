@@ -538,14 +538,14 @@ Done phases (kept for their decisions):
   apply. A small tool copies the git history into a Lore repository so both start at the
   same point; after that every commit goes to both Lore and git. Git stays the fallback
   if Lore has to be wiped.
-- Expected steps (the phase plan researches first whether the Lore client already has an
-  import path): (1) the copy tool, one-way git → Lore, re-runnable (it records the last
-  copied git commit and copies only newer ones), commit messages, authors and dates kept
-  verbatim; (2) the swarog repository in Lore on the test host and the tracker project
-  `SWG` linked to it (F1.5 step 5); (3) the dual-commit routine written into the agent
-  rules (how a commit reaches both), by owner decision.
-- Open for the phase plan: whether the tool also serves as the ongoing mirror (copy after
-  each git commit) instead of committing twice by hand.
+- Shape (revision 2, owner 2026-12-15): `tools/lore-import` replays the first-parent history of `master`
+  one commit at a time through the plain `lore` CLI (`stage`, `commit`, `push`), with the git sha and author date
+  in a trailer of the Lore message; it resumes from the newest trailer. The copy runs in the swarog folder, which is
+  the Lore instance. Landed 2026-12-15: 4257 revisions, 2 commits skipped as no change Lore can see; `SWG` linked.
+  Reference: `docs/reference/lore-import.md`.
+- Open question (deferred by the owner 2026-12-15, "zdecydujemy pozniej po kilku eksperymentach"): whether new
+  commits reach Lore by hand or by re-running the tool. Interim: manual, the rule in
+  `.agents/shared/core-rules.md` **Lore copy of each commit**.
 - Invariants and tests: a re-run copies nothing new; a copied revision carries the git
   message byte for byte.
 

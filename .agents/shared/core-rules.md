@@ -72,6 +72,19 @@ to the trailer paragraph. The `commit-msg` hook enforces the shape: never skip i
 (`--no-verify`), fix the message. The `Co-Authored-By` trailer names the model
 that did the work, in the adapter's format. Detail: `docs/reference/commit-format.md`.
 
+### Lore copy of each commit
+
+Interim rule; decision 4 of the F1.16 plan (this manual routine or re-running `lore-import`) is open until the owner
+decides after experiments (owner 2026-12-15).
+
+After each git commit on `master`, the main session runs, in `G:/Projects/swarog`, `lore stage <the commit's changed
+paths>`, `lore commit "<git message>\n\ngit-commit: <full sha>\ngit-date: <%aI>"` and `lore push`. The trailer is
+required: `lore-import` reads the newest Lore revision's `git-commit` trailer and refuses to run if it is missing, so a
+later import can still check and resume. Stage only the paths the git commit changed; untracked local files stay out.
+When several git commits are copied at once from the final disk state, one Lore commit may cover them and carries the
+newest sha. A failed Lore copy is reported to the owner and does not undo the git commit. No amend or reset of a git
+commit after its Lore copy. Subagents do not touch Lore. Tool and limits: `docs/reference/lore-import.md`.
+
 ## Comments
 
 Default is no comment. Write one only when it carries what the code cannot

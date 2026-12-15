@@ -90,12 +90,17 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
      folder during the first copy (no agents, no editor saves).
    - `.gitignore` gets `/.lore/`; a `.loreignore` keeps `.git/`, `target/` and the other git-ignored files out
      of Lore, so `lore status --scan` sees only tracked files.
-   - How this non-empty folder becomes an instance of the empty repository (`lore clone` into it, or clone
-     elsewhere and move `.lore/` in) is not researched yet; the rehearsal finds out and Step 4 uses that.
+   - The non-empty folder became an instance by `lore clone lore://swarog.arcx.dev/swarog .` run inside it (errata
+     2026-12-15: without `.` clone makes a `./swarog` subfolder; it refuses only if `.lore/` exists; a differing
+     existing file fails with "File already exist in file system"; never `--force`).
    - Crash recovery: see Step 2 **Recovery**.
    - During the first copy the tracked `.claude/` hooks and settings and `AGENTS.md` take historical versions, so
      the copy runs from a plain terminal, not from a Claude session (review 2026-12-15).
-4. **New commits after the copy.** Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
+4. **New commits after the copy. DEFERRED by the owner 2026-12-15:** "zdecydujemy pozniej po kilku eksperymentach.
+   najpierw sprobojemy manualnych comitow do lore. czyli bedziesz uzywac normalnie lore cli, zeby robic commity
+   bezposrednio." Interim rule = option (b), written to `.agents/shared/core-rules.md` **Lore copy of each commit**
+   (stage the commit's changed paths, `lore commit` with the I2 trailer, `lore push`); the choice between (a) and (b)
+   stays open. Original text: Owner 2026-12-13: "to narzedzie mialo skopiowac istniejace historie. i tyle.
    Nowe commity do lore bedziesz robic sam" and "repo lore bedzie tutaj... Bedziemy commitowac do lore bezposrednio
    z tego katalogu". **The recommendation reverses that decision**, so it needs an explicit yes:
    - **(a) Recommended: the tool.** After each git commit on `master` the main session runs `lore-import --instance .`
@@ -112,6 +117,8 @@ owner's go. Decision 4 is still open; Step 3 writes the core-rules subsection on
 ## Steps
 
 ### Step 1: lore-import crate and git reader [core-implementer, sonnet]
+
+Done 2026-12-15 (b976242c).
 
 (a) New workspace member `tools/lore-import` (root `Cargo.toml` `members`; deps `anyhow`, dev-dep `tempfile`
 added to the root `[workspace.dependencies]`; no `lore` crate, no Swarog crate): `Cargo.toml`, `src/main.rs` (usage stub), `src/git.rs`, `src/git_tests.rs`.
@@ -132,6 +139,9 @@ for byte; the first-parent list skips a side-branch commit and includes the merg
 case-only rename lists the delete first; a symlink is refused; blob bytes stay LF.
 
 ### Step 2: import loop over the lore CLI [core-implementer, sonnet]
+
+Done 2026-12-15 (02d796da, review fixes 62738657 and 12372193). The rehearsal below was not run as written (no
+throwaway repository, no fixtures); recorded in `docs/todo/lore-import.md`.
 
 (a) `tools/lore-import/src/lore.rs`, `src/import.rs`, `src/main.rs`, `src/import_tests.rs`.
 (b) Needs Step 1.
@@ -185,6 +195,9 @@ proven by the rehearsal and its fixture tests. Test-only dependency: `tempfile` 
 
 ### Step 3: docs [docs-writer, sonnet]
 
+Done 2026-12-15. Decision 4 is deferred, so the core-rules subsection states the interim manual rule (option (b)),
+not a chosen option; the roadmap's open question is deferred, not closed.
+
 (a) New `docs/reference/lore-import.md`: purpose, build (`cargo build --release -p lore-import`), `lore login`,
 running in this folder (decision 3), flags, the I2 trailer, first-parent rule, resume, the outside-commit refusal,
 Known limits, skipped commits, the re-clone recovery. `.agents/shared/core-rules.md` commit section, new
@@ -195,6 +208,14 @@ the roadmap's F1.16 text: revision 2 shape, open question closed by decision 4. 
 (c) Prose only.
 
 ### Step 4: repository, SWG, first copy [main]
+
+Done 2026-12-15 by the owner's live run from a plain terminal, plus 1303d24a, 28bb0710 and 58dd7484 (`.gitignore`,
+`.loreignore`). Errata to items 1-2: the repository `swarog` (id `c77ca13733cad002678a2aa1b4654ef2`, branch `main`)
+already existed on `lore://swarog.arcx.dev`, created by the owner, not through portal `/new`; the folder was linked
+by `lore clone lore://swarog.arcx.dev/swarog .` inside the non-empty checkout. The dry run said 4259 commits, Lore got
+4257 revisions (`b7c166fc` and `1fc26974` skipped), the re-run printed `nothing to copy`, and `lore status --scan`
+showed no modified or deleted file and no tracked file as added. `SWG` is linked to the repository (owner). Manual Lore
+commits 4258 and 4259 (git 28bb0710 and 58dd7484, then d5c674c8) were pushed with trailers.
 
 (a) The test host through the portal and the owner's `lore login`; this folder (decision 3), `.gitignore`, a new
 `.loreignore`.
