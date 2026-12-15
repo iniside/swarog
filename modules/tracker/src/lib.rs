@@ -54,6 +54,7 @@ mod items;
 mod link_schema;
 mod link_store;
 mod links;
+mod linked_items;
 mod list_schema;
 mod members;
 mod purge;
@@ -104,6 +105,8 @@ mod item_writes_tests;
 mod items_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod linked_items_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]

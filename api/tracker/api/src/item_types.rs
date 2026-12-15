@@ -249,6 +249,28 @@ pub struct LinkPage {
     pub next: String,
 }
 
+/// An item with an `implemented-by` link to the target [`crate::Items::items_linked_to`] names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedItem {
+    /// `<project key>-<n>`.
+    pub key: String,
+    pub title: String,
+    pub state: String,
+    /// The slug of the document the item is a step task of; empty for none.
+    pub plan: String,
+    /// The step id (`3`, `3a`) of that document; empty for none.
+    pub step: String,
+}
+
+/// What [`crate::Items::items_linked_to`] answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedItems {
+    /// At most [`crate::MAX_SHOWN`], by project key and item number.
+    pub items: Vec<LinkedItem>,
+    /// Whether more such items exist.
+    pub more: bool,
+}
+
 /// One history row of an item ([`crate::Items::item_history`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemHistoryEntry {

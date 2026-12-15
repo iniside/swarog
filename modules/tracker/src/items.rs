@@ -14,7 +14,7 @@ use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
     check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
-    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, AUTHZ_KIND,
+    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, LinkedItems, AUTHZ_KIND,
     MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES,
     RevisionPage, STATE_OPEN, WRITE,
 };
@@ -632,6 +632,14 @@ impl Items for Projects {
 
     async fn public_item_links(&self, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error> {
         self.item_links_page(None, key, cursor, limit).await
+    }
+
+    async fn items_linked_to(&self, identity: Identity, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error> {
+        self.linked_items(Some(&user(&identity)?), project, to_kind, to).await
+    }
+
+    async fn public_items_linked_to(&self, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error> {
+        self.linked_items(None, project, to_kind, to).await
     }
 
     async fn list_items(

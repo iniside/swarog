@@ -309,13 +309,13 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         .collect();
     // The plan's Step 6 lists, exactly.
     let want_implementer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.vocabulary tracker.createItem tracker.getItem \
-        tracker.itemHistory tracker.itemComments tracker.itemLinks \
+        tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo \
         tracker.listItems tracker.comment tracker.recordDecision tracker.decisions tracker.link tracker.unlink \
         tracker.setFields tracker.setState tracker.ready tracker.claim tracker.renew tracker.unclaim tracker.myClaims tracker.commits \
         tracker.syncDocument tracker.documentDecision tracker.setDocumentStatus tracker.getDocument tracker.listDocuments tracker.documentRevisions review.list review.openCounts review.get review.create review.edit review.ready review.setReviewers \
         review.comment review.resolve review.viewed review.viewedFiles review.close review.reopen review.rules \
         review.overrideReview review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
-    let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.listItems \
+    let want_reviewer = "tracker.list tracker.get tracker.projectByRepository tracker.areas tracker.vocabulary tracker.getItem tracker.itemHistory tracker.itemComments tracker.itemLinks tracker.itemsLinkedTo tracker.listItems \
         tracker.decisions tracker.comment tracker.commits tracker.getDocument tracker.listDocuments tracker.documentRevisions \
         review.list review.openCounts review.get review.comment review.resolve \
         review.review review.viewed review.viewedFiles review.rules \

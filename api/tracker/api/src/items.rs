@@ -12,7 +12,7 @@ use rpc_macro::rpc;
 
 use crate::{
     Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
-    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage,
+    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage, LinkedItems,
     RevisionPage,
 };
 
@@ -307,6 +307,24 @@ pub trait Items: Send + Sync {
            path_args(key = "key"))]
     #[retry_safe]
     async fn public_item_links(&self, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
+
+    /// The items with an [`LINK_IMPLEMENTED_BY`] link to `to` of kind `to_kind` ([`OBJECT_LORE_REVIEW`], a merge
+    /// request id, or [`OBJECT_LORE_REVISION`], `<repository>:<signature>`), each with its key, title and state and,
+    /// for a document's step task, that document's slug and the step id. `project` (its id or its key) is the project
+    /// the caller reads, else NotFound; the items answered are those of the projects the caller reads, as
+    /// [`Self::item_links`] keeps a link's other end. Another `to_kind`, a `to` empty or over [`MAX_REF_BYTES`], or a
+    /// `lore-revision` value of another shape is Invalid before any I/O.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/items/linked", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn items_linked_to(&self, identity: Identity, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error>;
+
+    /// [`Self::items_linked_to`] as a caller holding no grant gets it: a private or pending `project` is NotFound,
+    /// and only items of public projects are answered.
+    #[http(verb = "POST", path = "/tracker/public/projects/{id}/items/linked", auth = "none", success = 200,
+           path_args(project = "id"))]
+    #[retry_safe]
+    async fn public_items_linked_to(&self, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error>;
 
     /// The items of `project` matching `query`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated

@@ -472,6 +472,18 @@ pub fn conformance_public_item_links_cursor_rejected(len: usize) -> bool {
     invalid(|svc, _| async move { svc.public_item_links(NO_ITEM.into(), filler(len), 0).await })
 }
 
+/// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::items_linked_to` with `to_kind` `lore-review`.
+#[doc(hidden)]
+pub fn conformance_items_linked_to_to_rejected(len: usize) -> bool {
+    invalid(|svc, id| async move { svc.items_linked_to(id, NO_PROJECT.into(), "lore-review".into(), filler(len)).await })
+}
+
+/// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::public_items_linked_to` with `to_kind` `lore-review`.
+#[doc(hidden)]
+pub fn conformance_public_items_linked_to_to_rejected(len: usize) -> bool {
+    invalid(|svc, _| async move { svc.public_items_linked_to(NO_PROJECT.into(), "lore-review".into(), filler(len)).await })
+}
+
 /// `trackerapi::MAX_SLUG_BYTES`, through `Items::public_document`.
 #[doc(hidden)]
 pub fn conformance_public_document_slug_rejected(len: usize) -> bool {

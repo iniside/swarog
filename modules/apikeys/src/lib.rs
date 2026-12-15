@@ -134,13 +134,13 @@ accounts.createPat,accounts.listPats,accounts.revokePat,\
 tracker.create,tracker.list,tracker.get,tracker.projectByRepository,tracker.delete,tracker.setVisibility,tracker.setRepository,\
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,\
-tracker.createItem,tracker.listItems,tracker.getItem,tracker.itemComments,tracker.itemHistory,tracker.itemLinks,\
+tracker.createItem,tracker.listItems,tracker.getItem,tracker.itemComments,tracker.itemHistory,tracker.itemLinks,tracker.itemsLinkedTo,\
 tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
 tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\
 tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.documentDecision,tracker.setDocumentStatus,tracker.decisions,\
 tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicProjectByRepository,\
 tracker.publicAreas,tracker.publicVocabulary,tracker.publicItems,tracker.publicItem,\
-tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,\
+tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,tracker.publicItemsLinkedTo,\
 tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
