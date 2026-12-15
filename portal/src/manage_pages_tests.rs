@@ -31,7 +31,7 @@ use crate::lore::LISTING_CAP;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
-const REPO: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const REPO: &str = "0123456789abcdef0123456789abcdef";
 
 /// A fake loreserver holding repository `REPO`, named `game`, with branch `main`.
 fn lore() -> FakeLore {
@@ -54,23 +54,23 @@ fn lore() -> FakeLore {
     fake
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     app: Router,
     cookie: String,
     session: Arc<Session>,
-    gateway: FakeGateway,
+    pub(super) gateway: FakeGateway,
     _issuer: FakeIssuer,
 }
 
 /// The portal over the fakes, a session signed in there, and the gateway, whose `lorehub.list`
 /// answers `actions` on every repository.
-async fn fixture(actions: &[&str]) -> Fixture {
+pub(super) async fn fixture(actions: &[&str]) -> Fixture {
     fixture_with(actions, None).await
 }
 
 /// [`fixture`]; with `public` given the anonymous client is configured and its list names `REPO`
 /// when `public` is true.
-async fn fixture_with(actions: &[&str], public: Option<bool>) -> Fixture {
+pub(super) async fn fixture_with(actions: &[&str], public: Option<bool>) -> Fixture {
     fixture_over(actions, public, |_, _, _| {}).await
 }
 
@@ -116,12 +116,12 @@ impl Fixture {
         self.app.clone().oneshot(request).await.unwrap()
     }
 
-    async fn get(&self, path: &str) -> Response {
+    pub(super) async fn get(&self, path: &str) -> Response {
         let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         self.send(request.body(Body::empty()).unwrap()).await
     }
 
-    async fn post(&self, path: &str, form: &str) -> Response {
+    pub(super) async fn post(&self, path: &str, form: &str) -> Response {
         let request = Request::post(path)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
@@ -129,7 +129,7 @@ impl Fixture {
     }
 
     /// `form` with the session's CSRF token in front.
-    fn signed(&self, form: &str) -> String {
+    pub(super) fn signed(&self, form: &str) -> String {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
@@ -151,7 +151,7 @@ impl Fixture {
 
     /// Sets `lorehub.members` to the signed-in user as `admin`, `jonas.l` as `creator` and `elena.p`
     /// as `lead`, the caller able to give viewer, developer, lead and admin.
-    fn members(&self) {
+    pub(super) fn members(&self) {
         self.gateway.state.lock().unwrap().members = Some(serde_json::json!({
             "members": [
                 { "user": USER_ID, "handle": HANDLE, "role": "admin" },
@@ -163,17 +163,17 @@ impl Fixture {
     }
 }
 
-async fn body(response: Response) -> String {
+pub(super) async fn body(response: Response) -> String {
     let bytes = to_bytes(response.into_body(), 1 << 22).await.unwrap();
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 /// `href` as minijinja escapes it in an attribute.
-fn escaped(href: &str) -> String {
+pub(super) fn escaped(href: &str) -> String {
     href.replace('/', "&#x2f;")
 }
 
-fn location(response: &Response) -> &str {
+pub(super) fn location(response: &Response) -> &str {
     response.headers().get(header::LOCATION).unwrap().to_str().unwrap()
 }
 
@@ -447,7 +447,7 @@ async fn the_settings_tab_lists_the_members_with_their_role_and_the_roles_the_ca
     assert!(page.contains(add), "{page}");
     let foot = "Only roles you may grant are listed in Change role. You can grant a role only if you hold every action it holds. The last holder of owner cannot be removed or demoted.";
     assert!(page.contains(foot), "{page}");
-    assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 2, "{page}");
+    assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 3 + 3, "{page}");
     let lists: Vec<_> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/members/list")).collect();
     assert_eq!(lists.len(), 1, "{lists:?}");
     assert_eq!(lists[0].path, format!("/lorehub/repositories/{REPO}/members/list"));
@@ -639,8 +639,9 @@ async fn the_branch_protection_panel_is_drawn_for_a_holder_of_set_protected_only
             assert!(page.contains(buttons), "{page}");
             let foot = "The current protection state is not shown here. Protect and Unprotect set it for the named branch.";
             assert!(page.contains(foot), "{page}");
-            // The members' add form, the protect form, the Merge rules form and the sign-out form each carry the token.
-            assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 2 + 2, "{page}");
+            // The members' add form, the protect form, the Merge rules form, the Issues & Docs create form and the
+            // sign-out form each carry the token.
+            assert_eq!(page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count(), 2 + 3, "{page}");
         }
     }
 }

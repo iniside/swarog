@@ -1,4 +1,5 @@
-//! End-to-end tests for `/t/{key}/settings` and its admin mutations.
+//! End-to-end tests for `/t/{key}/settings` and its admin mutations, and the same under the project's repository
+//! (`/r/{id}/settings/tracker`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::response::Response;
 use axum::Router;
-use lore_wire::lore::model::v1::Repository;
+use lore_wire::lore::model::v1::{Branch, Repository};
 use serde_json::json;
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
@@ -43,7 +44,10 @@ async fn fixture(with_repo: bool) -> Fixture {
             default_branch_name: "main".to_string(),
             ..Default::default()
         };
-        fake_lore.state.lock().unwrap().repositories = vec![repo];
+        let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+        let mut state = fake_lore.state.lock().unwrap();
+        state.repositories = vec![repo];
+        state.branches = vec![main];
     }
     let lore_addr = fake_lore.serve(None).await;
     let gateway = FakeGateway::over(&fake_lore);
@@ -484,4 +488,61 @@ async fn areas_add_rename_archive_and_project_delete_flow() {
 
     let gone = f.get("/t/ASH/settings").await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn tracker_settings_under_the_repository_need_tracker_admin_and_stay_under_the_repository() {
+    let f = fixture(true).await;
+    let settings_url = format!("/r/{REPO_ID}/settings/tracker");
+
+    // Anonymous visitors sign in; a repository with no project has no tracker settings.
+    let anon = f.get_anon(&settings_url).await;
+    assert_eq!(anon.status(), StatusCode::SEE_OTHER);
+    assert!(location(&anon).starts_with("/login?next="), "{}", location(&anon));
+    assert_eq!(f.get(&settings_url).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.post(&format!("{settings_url}/areas"), &f.signed("name=Audio")).await.status(), StatusCode::NOT_FOUND);
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.projects[0]["actions"] = json!(["read", "write", "decide"]);
+    }
+
+    // Without tracker admin: the Forbidden page, for the page and its writes.
+    let non_admin = f.get(&settings_url).await;
+    assert_eq!(non_admin.status(), StatusCode::FORBIDDEN);
+    assert!(body(non_admin).await.contains("admin action"));
+    let refused = f.post(&format!("{settings_url}/areas"), &f.signed("name=Audio")).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    f.gateway.state.lock().unwrap().tracker.projects[0]["actions"] = json!(["read", "write", "decide", "admin"]);
+
+    // With tracker admin: the repository chrome and every form posting under the repository.
+    let page = f.get(&settings_url).await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = body(page).await;
+    let base = escaped(&settings_url);
+    assert!(page.contains("ashfall-game") && page.contains("Ashfall"), "{page}");
+    for action in ["members", "areas", "visibility", "repository", "delete"] {
+        assert!(page.contains(&format!(r#"action="{base}/{action}""#)), "{action}: {page}");
+    }
+    assert!(!page.contains(&escaped("/t/ASH")), "no /t/ASH links under the repository: {page}");
+
+    // A write redirects back under the repository; a refused one re-renders there.
+    let added = f.post(&format!("{settings_url}/areas"), &f.signed("name=Audio")).await;
+    assert_eq!(added.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&added), settings_url);
+    let duplicate = f.post(&format!("{settings_url}/areas"), &f.signed("name=Audio")).await;
+    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+    let duplicate = body(duplicate).await;
+    assert!(duplicate.contains("area already exists") && duplicate.contains("ashfall-game"), "{duplicate}");
+    assert!(duplicate.contains(&format!(r#"action="{base}/areas""#)), "{duplicate}");
+    let no_csrf = f.post(&format!("{settings_url}/areas"), "name=Lighting").await;
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+
+    // The delete still goes to the project list.
+    let deleted = f.post(&format!("{settings_url}/delete"), &f.signed("confirm_key=ASH")).await;
+    assert_eq!(deleted.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&deleted), "/tracker");
 }

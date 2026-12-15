@@ -1,4 +1,5 @@
-//! Tracker project settings (`GET /t/{key}/settings`) and signed-in admin mutations:
+//! Tracker project settings (`GET /t/{key}/settings`, or `GET /r/{id}/settings/tracker` under the project's
+//! repository) and signed-in admin mutations:
 //! visibility (`tracker.setVisibility`), linked Lore repository (`tracker.setRepository`),
 //! members (`tracker.addMember`, `tracker.changeMember`, `tracker.removeMember`),
 //! areas (`tracker.addArea`, `tracker.renameArea`, `tracker.archiveArea`), and delete (`tracker.delete`).
@@ -24,26 +25,70 @@ use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::repository_names::readable;
 use crate::session::Session;
-use crate::tracker_pages::{banner_of, encode_key, project_not_found, valid_project_key, ProjectChrome};
+use crate::tracker_pages::{
+    banner_of, known_or_read, project_base, project_not_found, split_place, valid_project_key, InRepository, ProjectChrome,
+};
 use crate::views::User;
 use crate::Portal;
 
 pub(crate) const TEMPLATES: [(&str, &str); 1] =
     [("tracker-project-settings.html", include_str!("templates/tracker-project-settings.html"))];
 
-/// Signed-in tracker project settings routes, mounted behind `require_session`.
+/// Signed-in tracker project settings routes, mounted behind `require_session`: under `/t/{key}/settings` and under
+/// the project's repository at `/r/{id}/settings/tracker`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new()
-        .route("/t/{key}/settings", get(settings))
-        .route("/t/{key}/settings/visibility", post(set_visibility))
-        .route("/t/{key}/settings/repository", post(set_repository))
-        .route("/t/{key}/settings/members", post(add_member))
-        .route("/t/{key}/settings/members/change", post(change_member))
-        .route("/t/{key}/settings/members/remove", post(remove_member))
-        .route("/t/{key}/settings/areas", post(add_area))
-        .route("/t/{key}/settings/areas/rename", post(rename_area))
-        .route("/t/{key}/settings/areas/archive", post(archive_area))
-        .route("/t/{key}/settings/delete", post(delete))
+    let mut router = Router::new();
+    for base in ["/t/{key}/settings", "/r/{id}/settings/tracker"] {
+        router = router
+            .route(base, get(settings))
+            .route(&format!("{base}/visibility"), post(set_visibility))
+            .route(&format!("{base}/repository"), post(set_repository))
+            .route(&format!("{base}/members"), post(add_member))
+            .route(&format!("{base}/members/change"), post(change_member))
+            .route(&format!("{base}/members/remove"), post(remove_member))
+            .route(&format!("{base}/areas"), post(add_area))
+            .route(&format!("{base}/areas/rename"), post(rename_area))
+            .route(&format!("{base}/areas/archive"), post(archive_area))
+            .route(&format!("{base}/delete"), post(delete));
+    }
+    router
+}
+
+/// The path of a settings page: `/t/{key}/settings`, or `/r/{id}/settings/tracker` under the project's repository.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SettingsPath {
+    key: Option<String>,
+    id: Option<String>,
+}
+
+/// A settings page's project key and, under the repository, the repository with its project.
+struct SettingsAt {
+    key: String,
+    repo: Option<InRepository>,
+}
+
+impl SettingsAt {
+    /// Resolves `path`: under `/r/{id}` the repository opens with its project ([`InRepository::open`]). Answers the
+    /// page a failure shows.
+    async fn find(portal: &Portal, session: &Session, path: &SettingsPath) -> Result<Self, Response> {
+        match path {
+            SettingsPath { key: Some(key), .. } if valid_project_key(key) => Ok(Self { key: key.clone(), repo: None }),
+            SettingsPath { id: Some(id), .. } => {
+                let repo = InRepository::open(portal, Some(session), id).await?;
+                Ok(Self { key: repo.project.key.clone(), repo: Some(repo) })
+            }
+            _ => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+        }
+    }
+
+    /// Where the page's forms go back to: `/t/{key}/settings` or `/r/{id}/settings/tracker`.
+    fn settings_href(&self) -> String {
+        match &self.repo {
+            Some(repo) => format!("{}/settings/tracker", repo.view.href),
+            None => format!("{}/settings", project_base(&self.key, None)),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -200,10 +245,6 @@ struct DeleteForm {
     confirm_key: String,
 }
 
-fn settings_href(key: &str) -> String {
-    format!("/t/{}/settings", encode_key(key))
-}
-
 fn forbidden_page(portal: &Portal, user: Option<User>) -> Response {
     let model = ForbiddenPage {
         title: "Forbidden",
@@ -290,17 +331,17 @@ async fn read_repo_names(portal: &Portal, bearer: &str) -> HashMap<String, Strin
 async fn render_settings(
     portal: &Portal,
     session: &Session,
-    key: &str,
+    at: SettingsAt,
     forms: KeptForms,
     status: StatusCode,
 ) -> Response {
-    if !valid_project_key(key) {
-        return project_not_found(portal, signed_in(portal, Some(session)).await);
-    }
+    let SettingsAt { key, repo } = at;
+    let key = key.as_str();
+    let (known, repo_view) = split_place(repo);
     let bearer = token(session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
     let (project, members, areas, repo_names, user) = tokio::join!(
-        tracker.get_project(key),
+        known_or_read(&tracker, key, known),
         tracker.members(key),
         read_areas(&tracker, key),
         read_repo_names(portal, &bearer),
@@ -324,7 +365,7 @@ async fn render_settings(
         Err(OpError::Forbidden(_)) => return forbidden_page(portal, user),
         Err(error) => return failed(portal, Some(session), &BrowseError::from(error)).await,
     };
-    let chrome = ProjectChrome::of(&project, true);
+    let chrome = ProjectChrome::placed(&project, true, repo_view);
     let add_role = if !forms.add_role.is_empty() {
         forms.add_role
     } else if members.grantable.iter().any(|r| r == "contributor") {
@@ -388,27 +429,34 @@ async fn render_settings(
 async fn settings(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
 ) -> Response {
-    render_settings(&portal, &session, &key, KeptForms::default(), StatusCode::OK).await
+    match SettingsAt::find(&portal, &session, &path).await {
+        Ok(at) => render_settings(&portal, &session, at, KeptForms::default(), StatusCode::OK).await,
+        Err(response) => response,
+    }
 }
 
-async fn check_post(portal: &Portal, session: &Session, csrf: Option<&str>, key: &str, what: &str) -> Result<(), Response> {
+/// The settings page a POST came from, once its CSRF token is the session's; `Err` is the answer.
+async fn check_post(
+    portal: &Portal,
+    session: &Session,
+    csrf: Option<&str>,
+    path: &SettingsPath,
+    what: &str,
+) -> Result<SettingsAt, Response> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("tracker {what} refused: the form does not carry the session's CSRF token");
         return Err(StatusCode::FORBIDDEN.into_response());
     }
-    if !valid_project_key(key) {
-        return Err(project_not_found(portal, signed_in(portal, Some(session)).await));
-    }
-    Ok(())
+    SettingsAt::find(portal, session, path).await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn refuse_or_fail(
     portal: &Portal,
     session: &Session,
-    key: &str,
+    at: SettingsAt,
     what: &str,
     error: OpError,
     unavailable_msg: &str,
@@ -424,19 +472,21 @@ async fn refuse_or_fail(
         }
         banner = Banner::err("That area was not found.");
     }
-    tracing::warn!("tracker {what} on {key:?} refused: {error}");
-    render_settings(portal, session, key, build_forms(banner), status).await
+    tracing::warn!("tracker {what} on {:?} refused: {error}", at.key);
+    render_settings(portal, session, at, build_forms(banner), status).await
 }
 
 async fn set_visibility(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<VisibilityForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "set visibility").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set visibility").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let public = match form.visibility.as_str() {
         "public" => true,
         "private" => false,
@@ -445,7 +495,7 @@ async fn set_visibility(
                 visibility_banner: Some(Banner::err("Choose Public or Private.")),
                 ..KeptForms::default()
             };
-            return render_settings(&portal, &session, &key, forms, StatusCode::BAD_REQUEST).await;
+            return render_settings(&portal, &session, at, forms, StatusCode::BAD_REQUEST).await;
         }
     };
     let Some(shown_public) = form.shown_public else {
@@ -454,16 +504,16 @@ async fn set_visibility(
             vis_selected_public: Some(public),
             ..KeptForms::default()
         };
-        return render_settings(&portal, &session, &key, forms, StatusCode::BAD_REQUEST).await;
+        return render_settings(&portal, &session, at, forms, StatusCode::BAD_REQUEST).await;
     };
     let bearer = token(&session).await;
     match portal.gateway.tracker(Some(&bearer)).set_visibility(&key, public, shown_public).await {
-        Ok(()) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "set visibility",
                 error,
                 "Updating project visibility is unavailable right now. Try again later.",
@@ -482,12 +532,14 @@ async fn set_visibility(
 async fn set_repository(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<RepositoryForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "set repository").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set repository").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -495,13 +547,13 @@ async fn set_repository(
         .set_repository(&key, form.repository.trim(), form.shown_repository.trim())
         .await
     {
-        Ok(()) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let repo_input = form.repository;
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "set repository",
                 error,
                 "Updating the linked repository is unavailable right now. Try again later.",
@@ -520,12 +572,14 @@ async fn set_repository(
 async fn add_member(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<AddMemberForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "add member").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "add member").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -533,14 +587,14 @@ async fn add_member(
         .add_member(&key, form.handle.trim(), form.role.trim())
         .await
     {
-        Ok(_) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let add_handle = form.handle;
             let add_role = form.role;
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "add member",
                 error,
                 "Adding members is unavailable right now. Try again later.",
@@ -560,12 +614,14 @@ async fn add_member(
 async fn change_member(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "change member").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "change member").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -573,12 +629,12 @@ async fn change_member(
         .change_member(&key, &form.user, &form.role, &form.shown_role)
         .await
     {
-        Ok(_) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "change member",
                 error,
                 "Changing member roles is unavailable right now. Try again later.",
@@ -593,12 +649,14 @@ async fn change_member(
 async fn remove_member(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "remove member").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "remove member").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -606,12 +664,12 @@ async fn remove_member(
         .remove_member(&key, &form.user, &form.shown_role)
         .await
     {
-        Ok(()) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "remove member",
                 error,
                 "Removing members is unavailable right now. Try again later.",
@@ -626,21 +684,23 @@ async fn remove_member(
 async fn add_area(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<AddAreaForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "add area").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "add area").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal.gateway.tracker(Some(&bearer)).add_area(&key, form.name.trim()).await {
-        Ok(_) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let add_area_name = form.name;
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "add area",
                 error,
                 "Adding areas is unavailable right now. Try again later.",
@@ -659,12 +719,14 @@ async fn add_area(
 async fn rename_area(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<RenameAreaForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "rename area").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "rename area").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal
         .gateway
@@ -672,13 +734,13 @@ async fn rename_area(
         .rename_area(&key, &form.area, form.name.trim())
         .await
     {
-        Ok(_) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let rename_area = Some((form.area, form.name));
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "rename area",
                 error,
                 "Renaming areas is unavailable right now. Try again later.",
@@ -697,20 +759,22 @@ async fn rename_area(
 async fn archive_area(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<ArchiveAreaForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "archive area").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "archive area").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal.gateway.tracker(Some(&bearer)).archive_area(&key, &form.area).await {
-        Ok(()) => Redirect::to(&settings_href(&key)).into_response(),
+        Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "archive area",
                 error,
                 "Archiving areas is unavailable right now. Try again later.",
@@ -725,12 +789,14 @@ async fn archive_area(
 async fn delete(
     State(portal): State<Arc<Portal>>,
     Extension(session): Extension<Arc<Session>>,
-    Path(key): Path<String>,
+    Path(path): Path<SettingsPath>,
     Form(form): Form<DeleteForm>,
 ) -> Response {
-    if let Err(resp) = check_post(&portal, &session, form.csrf.as_deref(), &key, "delete project").await {
-        return resp;
-    }
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "delete project").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
     let bearer = token(&session).await;
     match portal.gateway.tracker(Some(&bearer)).delete_project(&key, &form.confirm_key).await {
         Ok(()) => Redirect::to("/tracker").into_response(),
@@ -739,7 +805,7 @@ async fn delete(
             refuse_or_fail(
                 &portal,
                 &session,
-                &key,
+                at,
                 "delete project",
                 error,
                 "Deleting the project is unavailable right now. Try again later.",

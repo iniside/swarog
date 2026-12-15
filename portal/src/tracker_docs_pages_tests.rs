@@ -664,3 +664,39 @@ async fn docs_under_the_repository_list_detail_and_decision_stay_under_the_repos
     assert_eq!(f.get_anon(&docs_url).await.status(), StatusCode::NOT_FOUND);
     assert_eq!(f.get_anon(&doc_url).await.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn another_projects_document_under_the_repository_is_not_found_and_takes_no_decision() {
+    let f = fixture(true).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_project("CORE", "Core", true);
+        state.tracker.add_document("CORE", "core-plan", "plan", "in progress", "Core plan", "Body");
+    }
+    let doc_url = format!("/r/{REPO_ID}/docs/core-plan");
+    assert_eq!(f.get(&doc_url).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(f.get_anon(&doc_url).await.status(), StatusCode::NOT_FOUND);
+    let posted = f.post(&format!("{doc_url}/decision"), &f.signed("what=Ship+it")).await;
+    assert_eq!(posted.status(), StatusCode::NOT_FOUND);
+    assert!(f.gateway.state.lock().unwrap().tracker.decisions.is_empty());
+    assert!(body(f.get("/t/CORE/docs/core-plan").await).await.contains("Core plan"), "the document itself is readable");
+}
+
+#[tokio::test]
+async fn an_anonymous_decision_under_the_repository_is_sent_to_sign_in() {
+    let f = fixture(true).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_document("ASH", "fog-plan", "plan", "in progress", "Fog plan", "Body");
+    }
+    let post_url = format!("/r/{REPO_ID}/docs/fog-plan/decision");
+    let anon = f.post_anon(&post_url, "what=Ship+it").await;
+    assert_eq!(anon.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&anon), format!("/login?next=%2Fr%2F{REPO_ID}%2Fdocs%2Ffog-plan%2Fdecision"));
+    assert!(f.tracker_calls().iter().all(|c| !c.path.ends_with("/documents/decision")));
+    assert!(f.gateway.state.lock().unwrap().tracker.decisions.is_empty());
+}

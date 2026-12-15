@@ -74,6 +74,30 @@
             </div>
           </div>
           {%- endif %}
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Issues &amp; Docs</div><div class="panel-meta">{% if tracker %}<span class="badge ok">linked</span>{% else %}<span class="badge plain">not linked</span>{% endif %}</div></div>
+            <div class="panel-body">
+              {%- if tracker_banner %}
+              <div class="banner {{ tracker_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ tracker_banner.lead }}{% if tracker_banner.name %}<span class="mono">{{ tracker_banner.name }}</span>{% endif %}{{ tracker_banner.tail }}</div></div>
+              {%- endif %}
+              {%- if tracker %}
+              <div class="form">
+                <div class="fl">Key</div><div><span class="mono">{{ tracker.key }}</span></div>
+                <div class="fl">Name</div><div>{{ tracker.name }}</div>
+                <div class="fl">Visibility</div><div>{% if tracker.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</div>
+                <div class="form-actions"><a class="btn" href="{{ tracker.settings_href }}">Tracker settings</a></div>
+              </div>
+              {%- else %}
+              <form class="form" method="post" action="{{ repo.href }}/settings/tracker/create">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <label class="fl" for="pk">Project key</label>
+                <div><input id="pk" name="key" class="input mono" style="width: 140px" placeholder="ASH" maxlength="10" value="{{ tracker_key }}"><div class="help">2 to 10 capital letters. The project name follows the repository name and its visibility follows the repository's.</div></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Create project</button></div>
+              </form>
+              {%- endif %}
+            </div>
+            <div class="panel-foot"><span class="dim small">{% if tracker %}Members, areas and visibility of Issues &amp; Docs are managed in Tracker settings (tracker admin only).{% else %}Creates the Issues and Docs of this repository.{% endif %}</span></div>
+          </div>
           {%- if rules or rules_banner %}
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Merge rules</div>{% if rules_default %}<div class="panel-meta"><span class="badge plain">defaults</span></div>{% endif %}</div>

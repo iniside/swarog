@@ -1,7 +1,8 @@
 //! The repository management routes, every one behind a signed-in session: the New repository page
 //! and its create (`lorehub.create`), a repository's Settings tab with its members (`lorehub.members`,
 //! `lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), its branch protection (`lorehub.protect`),
-//! its visibility (`lorehub.setVisibility`) and its delete (`lorehub.delete`). Each
+//! its visibility (`lorehub.setVisibility`), its Issues & Docs project (`tracker.create` with the repository) and its
+//! delete (`lorehub.delete`). Each
 //! POST carries the session's CSRF token, checked before anything is read or called; every rule is
 //! the op's, the page only renders its answer.
 
@@ -27,12 +28,13 @@ use crate::reasons::{
     ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
 use crate::session::Session;
+use crate::tracker_pages::{banner_of, valid_project_key};
 use crate::views::User;
 use crate::Portal;
 
 /// `GET`/`POST /new`, `GET /r/{id}/settings`, `POST /r/{id}/members`, `POST
 /// /r/{id}/members/change`, `POST /r/{id}/members/remove`, `POST /r/{id}/protect`, `POST
-/// /r/{id}/visibility`, `POST /r/{id}/rules` and `POST /r/{id}/delete`.
+/// /r/{id}/visibility`, `POST /r/{id}/rules`, `POST /r/{id}/settings/tracker/create` and `POST /r/{id}/delete`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
         .route("/new", get(new_page).post(create))
@@ -43,6 +45,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         .route("/r/{id}/protect", axum::routing::post(protect))
         .route("/r/{id}/visibility", axum::routing::post(set_visibility))
         .route("/r/{id}/rules", axum::routing::post(set_rules))
+        .route("/r/{id}/settings/tracker/create", axum::routing::post(create_tracker))
         .route("/r/{id}/delete", axum::routing::post(delete))
 }
 
@@ -115,6 +118,21 @@ struct SettingsPage {
     rules_default: bool,
     /// The banner of a refused save of the merge rules.
     rules_banner: Option<Banner>,
+    /// The repository's tracker project when one is linked and the caller reads it; none draws the create form.
+    tracker: Option<TrackerPanel>,
+    /// The banner of a refused create of the tracker project.
+    tracker_banner: Option<Banner>,
+    /// The key the create form was sent with.
+    tracker_key: String,
+}
+
+/// The Issues & Docs panel of a repository linked to a tracker project.
+#[derive(Serialize)]
+struct TrackerPanel {
+    key: String,
+    name: String,
+    public: bool,
+    settings_href: String,
 }
 
 /// One member row of the Settings tab.
@@ -147,6 +165,8 @@ struct Forms {
     delete_error: Option<String>,
     confirm: String,
     rules_banner: Option<Banner>,
+    tracker_banner: Option<Banner>,
+    tracker_key: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -206,6 +226,14 @@ struct RulesForm {
     round_limit: String,
     approvals_required: String,
     shown_revision: Option<i64>,
+}
+
+/// The Issues & Docs create form: only the key; the name and visibility follow the repository.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TrackerCreateForm {
+    csrf: Option<String>,
+    key: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -391,6 +419,12 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         }
     };
     let repo = opened.view(portal);
+    let tracker = opened.project.as_ref().map(|project| TrackerPanel {
+        key: project.key.clone(),
+        name: project.name.clone(),
+        public: project.public,
+        settings_href: format!("{}/settings/tracker", repo.href),
+    });
     let owns = opened.owns();
     let protects = opened.protects();
     let public = opened.public();
@@ -419,6 +453,9 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         rules_default: rules.is_some_and(|rules| rules.revision == 0),
         rules,
         rules_banner: forms.rules_banner,
+        tracker,
+        tracker_banner: forms.tracker_banner,
+        tracker_key: forms.tracker_key,
     };
     let mut response = page(portal, "repo-settings.html", &model);
     if response.status() == StatusCode::OK {
@@ -746,6 +783,50 @@ async fn set_rules(
     settings_page(&portal, &session, &id, Forms { rules_banner: Some(banner), ..Forms::default() }, status).await
 }
 
+/// Creates the repository's tracker project with the key the form names, the repository's name, and its visibility
+/// when known, else private (decision 2 of the tracker-repo-project plan), then goes to its Issues; a refusal is the
+/// Settings tab again with its banner on the Issues & Docs panel and the key sent.
+async fn create_tracker(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(id): Path<String>,
+    Form(form): Form<TrackerCreateForm>,
+) -> Response {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "create tracker project").await {
+        Ok(write) => write,
+        Err(response) => return *response,
+    };
+    let opened = match browse_pages::open(&portal, Some(&session), &id).await {
+        Ok(opened) => opened,
+        Err(error) => return failed(&portal, Some(&session), &error).await,
+    };
+    if !opened.manages() {
+        tracing::warn!("create tracker project on {id} refused: the caller holds neither admin nor owner there");
+        return failed(&portal, Some(&session), &BrowseError::NotFound).await;
+    }
+    let name = opened.view(&portal).name;
+    let public = opened.visibility_known() && opened.public();
+    let token = session.login.lock().await.access_token.clone();
+    let key = form.key.trim();
+    let created = portal.gateway.tracker(Some(&token)).create_project(key, &name, "", public, &repository.hex()).await;
+    let error = match created {
+        Ok(created) if valid_project_key(&created.key) => {
+            return Redirect::to(&format!("/r/{}/issues", repository.hex())).into_response();
+        }
+        Ok(created) => {
+            let error = BrowseError::Failed(format!("tracker.create answered invalid key {:?}", created.key));
+            return failed(&portal, Some(&session), &error).await;
+        }
+        Err(error) => error,
+    };
+    let Some((status, banner)) = banner_of(&error, "Creating the project is unavailable right now. Try again later.") else {
+        return failed(&portal, Some(&session), &BrowseError::from(error)).await;
+    };
+    tracing::warn!("create tracker project on {id} refused: {error}");
+    let forms = Forms { tracker_banner: Some(banner), tracker_key: form.key, ..Forms::default() };
+    settings_page(&portal, &session, &id, forms, status).await
+}
+
 /// Deletes repository `id` when the typed name is its name and goes back to the list; a refusal
 /// is the Settings tab again with its banner.
 async fn delete(
@@ -779,3 +860,6 @@ async fn delete(
 #[cfg(test)]
 #[path = "manage_pages_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "manage_tracker_tests.rs"]
+mod tracker_tests;
