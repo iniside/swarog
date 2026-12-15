@@ -319,7 +319,7 @@ fn adopt(session: &Session, found: &Value, title: &str, description: &str, revie
 /// `tracker mr create`: opens a merge request, or adopts the open draft of the same source and target (the
 /// first push of a branch opens one) so the create does not hit `OPEN_EXISTS`. A create that still
 /// meets it (the auto-open landed in between) adopts once more.
-pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["repo", "project", "source", "target", "title", "description-file", "draft", "reviewer"])?;
     args::no_words(rest)?;
     let source = args.require("source")?;
@@ -330,6 +330,8 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let draft = args.has("draft");
     let session = own_session(ctx)?;
     let repository = repository(args, &session)?;
+    let [source, target] = branch_ids(ctx, runner, &repository, [source, target])?;
+    let (source, target) = (source.as_str(), target.as_str());
     let adopt_found = |found: Value| -> Result<Value, Fail> { adopt(&session, &found, title, &description, &reviewers, draft) };
     let (merge_request, adopted) = match open_draft(&session, &repository, source, target)? {
         Some(found) => (adopt_found(found)?, true),
@@ -352,6 +354,30 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let line = merge_request_line(&merge_request);
     let rendered = if adopted { format!("{line}  (adopted the open draft)") } else { line };
     emit(ctx, out, &rendered, &json!({ "merge_request": merge_request, "adopted": adopted }))
+}
+
+/// A Lore id as `--source`, `--target` and `--repo` take them: 32 lowercase hex.
+fn is_lore_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `--source` and `--target` as branch ids: an id passes as given, a name is resolved with `lore branch info`
+/// in the current directory, which must be a working copy of `repository` because names are per repository.
+fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str; 2]) -> Result<[String; 2], Fail> {
+    if branches.iter().all(|branch| is_lore_id(branch)) {
+        return Ok(branches.map(str::to_string));
+    }
+    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let (code, status) = steps.capture(&["status"])?;
+    let copy = if code == 0 { repository_line(&status) } else { None };
+    if copy.as_deref() != Some(repository) {
+        let here = copy.map_or_else(|| "no Lore working copy".to_string(), |copy| format!("a working copy of repository {copy}"));
+        return Err(Fail::usage(format!(
+            "branch names resolve only in a working copy of repository {repository}, and the current directory is {here}: pass --source and --target as branch ids (32 lowercase hex)"
+        )));
+    }
+    let [source, target] = branches;
+    Ok([steps.id(source)?, steps.id(target)?])
 }
 
 /// `tracker mr ready <id>`: clears the draft flag.
@@ -554,6 +580,11 @@ impl LoreSteps<'_> {
         [(TOKEN_VAR, self.token.as_str())]
     }
 
+    fn capture(&self, words: &[&str]) -> Result<(i32, String), Fail> {
+        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)
+    }
+
     fn run(&self, words: &[&str]) -> Result<(), Fail> {
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
         match self.runner.run(&self.program, &args, &self.env(), REMOVED_VARS)? {
@@ -570,13 +601,26 @@ impl LoreSteps<'_> {
     /// The Latest revision and, when printed, the branch name of `lore branch info <branch>`.
     fn info(&self, branch: &str) -> Result<(String, Option<String>), Fail> {
         let words = ["branch", "info", branch];
-        let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        let (code, stdout) = self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)?;
+        let (code, stdout) = self.capture(&words)?;
         if code != 0 {
             return Err(stopped(&words, code));
         }
         let latest = latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))?;
         Ok((latest, name_line(&stdout)))
+    }
+
+    /// The id of branch `name` from `lore branch info <name>`; an id is returned as given.
+    fn id(&self, name: &str) -> Result<String, Fail> {
+        if is_lore_id(name) {
+            return Ok(name.to_string());
+        }
+        let (code, stdout) = self.capture(&["branch", "info", name])?;
+        if code != 0 {
+            let said = stdout.lines().map(without_escapes).map(|line| line.trim().to_string()).find(|line| !line.is_empty());
+            let said = said.map(|line| format!(": {line}")).unwrap_or_default();
+            return Err(Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {code}{said}")));
+        }
+        id_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
     }
 }
 
@@ -602,6 +646,24 @@ fn name_line(output: &str) -> Option<String> {
         .map(without_escapes)
         .find_map(|line| line.strip_prefix("Branch ").map(|value| value.trim().to_string()))
         .filter(|value| !value.is_empty())
+}
+
+/// The value of the `  ID: <id>` line of `lore branch info`, its colour codes removed, when it is a Lore id.
+fn id_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(without_escapes)
+        .find_map(|line| line.trim().strip_prefix("ID:").map(|value| value.trim().to_string()))
+        .filter(|value| is_lore_id(value))
+}
+
+/// The repository id of the `Repository <id>` line `lore status` prints first, its colour codes removed.
+fn repository_line(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(without_escapes)
+        .find_map(|line| line.trim().strip_prefix("Repository ").map(|value| value.trim().to_string()))
+        .filter(|value| is_lore_id(value))
 }
 
 /// The trailers the merging agent signs the merge revision with.

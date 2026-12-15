@@ -43,9 +43,10 @@ and the hand-off change.
 3. **Push:** `lore -- push`. The first push of a branch opens a draft merge
    request; plain `mr list` hides it, `mr create` adopts it.
 4. **Open the request:**
-   `tracker --profile implementer mr create --project SWG --source <swg-n branch id> --target <main branch id> --title "<t>" --reviewer "reviewer #7285" --description-file <file>`.
-   `--source`/`--target` take branch ids (32 lowercase hex), not names: read
-   them from `lore -- --json branch list`. The profile has no default project;
+   `tracker --profile implementer mr create --project SWG --source swg-<n> --target main --title "<t>" --reviewer "reviewer #7285" --description-file <file>`.
+   `--source`/`--target` take branch names, resolved in the repo root (the
+   working copy of the request's repository), or branch ids (32 lowercase hex,
+   from `lore -- --json branch list`) from anywhere. The profile has no default project;
    the handle holds a space, so quote it; the description file goes in the
    scratchpad. The title is in commit-subject format (it becomes the subject of
    the merge revision and its git copy). The description says what changed, the

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::merge;
+use super::{create, merge};
 use crate::args;
 use crate::auth::{self, Tokens};
 use crate::lore::Runner;
@@ -170,9 +170,9 @@ fn set_rules_needs_a_change_and_on_or_off() {
 }
 
 const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
-const DRAFTS: &str = r#"{"items":[{"id":"mr-9","number":9,"source_branch":"other","target_branch":"main","state":"open","draft":1,"author_handle":"Ann#0001"},{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1,"author_handle":"Me#0001"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":2}}"#;
+const DRAFTS: &str = r#"{"items":[{"id":"mr-9","number":9,"source_branch":"other","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Ann#0001"},{"id":"mr-4","number":4,"source_branch":"feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Me#0001"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":2}}"#;
 const CREATED: &str = r#"{"id":"mr-5","number":5,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
-const OTHERS_DRAFT: &str = r#"{"items":[{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1,"author_handle":"Bob#0002"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":1}}"#;
+const OTHERS_DRAFT: &str = r#"{"items":[{"id":"mr-4","number":4,"source_branch":"feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Bob#0002"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":1}}"#;
 const EDITED: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1}"#;
 const READY: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
 const REVIEWERS: &str = r#"[{"user_id":"u1","handle":"Ann#0001","state":"pending"}]"#;
@@ -202,7 +202,11 @@ fn adopted(seen: &std::sync::mpsc::Receiver<Seen>, description: &str) {
     assert_eq!(body(&ready), json!({}));
 }
 
-const CREATE: &[&str] = &["mr", "create", "--repo", REPO, "--source", "feature", "--target", "main", "--title", "Add x", "--reviewer", "Ann#0001"];
+/// The branch ids of `feature` and `main`, as `lore branch info` prints them.
+const FEATURE_ID: &str = "feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1";
+const MAIN_ID: &str = "dddddddddddddddddddddddddddddd00";
+
+const CREATE: &[&str] = &["mr", "create", "--repo", REPO, "--source", FEATURE_ID, "--target", MAIN_ID, "--title", "Add x", "--reviewer", "Ann#0001"];
 
 #[test]
 fn create_opens_a_merge_request_when_no_draft_is_open() {
@@ -221,7 +225,7 @@ fn create_opens_a_merge_request_when_no_draft_is_open() {
     assert_eq!(create.line, post("/review/merge-requests"));
     assert_eq!(
         body(&create),
-        json!({ "repository": REPO, "source_branch": "feature", "target_branch": "main", "title": "Add x",
+        json!({ "repository": REPO, "source_branch": FEATURE_ID, "target_branch": MAIN_ID, "title": "Add x",
                 "description": "why", "draft": 0, "labels": [], "reviewers": ["Ann#0001"] })
     );
 }
@@ -303,7 +307,7 @@ fn another_users_draft_is_not_adopted() {
 fn adopting_without_a_reviewer_leaves_the_drafts_reviewers() {
     let (base, seen) = stub(vec![(200, DRAFTS), (200, EDITED), (200, READY)]);
     let dir = caller(&base);
-    let argv = ["mr", "create", "--repo", REPO, "--source", "feature", "--target", "main", "--title", "Add x"];
+    let argv = ["mr", "create", "--repo", REPO, "--source", FEATURE_ID, "--target", MAIN_ID, "--title", "Add x"];
     let (code, _, err) = run(&dir.env(), &argv);
     assert_eq!(code, 0, "{err}");
     seen.recv().unwrap();
@@ -813,5 +817,99 @@ fn a_flag_that_is_not_one_non_empty_line_is_refused_before_any_request() {
         assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("must be one non-empty line")), "{flags:?}: {result:?}");
         assert!(seen.try_recv().is_err(), "{flags:?}: no request");
         assert!(runner.commands().is_empty());
+    }
+}
+
+/// `lore branch info` output for branch `name` with id `id`.
+fn branch_info(name: &str, id: &str) -> (i32, String) {
+    (0, format!("\u{1b}[1mBranch\u{1b}[32m {name}\u{1b}[0m\n  \u{1b}[1mID: \u{1b}[0m{id}\n  \u{1b}[1mLatest: \u{1b}[0mabc\n"))
+}
+
+/// `lore status` output in a working copy of `repository`.
+fn status_in(repository: &str) -> (i32, String) {
+    (0, format!("Repository {repository}\nOn branch swg-1 revision 3 -> abc\n"))
+}
+
+/// Runs `tracker mr create --repo REPO --source <source> --target <target> --title "Add x"` with the scripted runner.
+fn create_with(dir: &TempDir, source: &str, target: &str, runner: &Scripted) -> Result<(), Fail> {
+    let env = dir.env();
+    let argv: Vec<String> = ["mr", "create", "--repo", REPO, "--source", source, "--target", target, "--title", "Add x"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+    let args = args::parse(&argv).unwrap();
+    let ctx = Ctx { env: &env, json: args.json, profile: args.profile.clone() };
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    create(&ctx, &args, &words[2..], &mut Vec::new(), runner)
+}
+
+/// The branches the create request names.
+fn created_branches(seen: &std::sync::mpsc::Receiver<Seen>) -> (Value, Value) {
+    drafts_list(&seen.recv().unwrap());
+    let create = body(&seen.recv().unwrap());
+    (create["source_branch"].clone(), create["target_branch"].clone())
+}
+
+#[test]
+fn create_resolves_branch_names_in_a_working_copy_of_the_repository() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![status_in(REPO), branch_info("feature", FEATURE_ID), branch_info("main", MAIN_ID)]);
+    create_with(&dir, "feature", "main", &runner).unwrap();
+    assert_eq!(runner.commands(), ["status", "branch info feature", "branch info main"]);
+    assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
+}
+
+#[test]
+fn create_mixes_a_name_and_an_id_on_either_flag() {
+    for (source, target, resolved) in [("feature", MAIN_ID, "branch info feature"), (FEATURE_ID, "main", "branch info main")] {
+        let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+        let dir = lore_caller(&base);
+        let info = if source == "feature" { branch_info("feature", FEATURE_ID) } else { branch_info("main", MAIN_ID) };
+        let runner = Scripted::new(vec![status_in(REPO), info]);
+        create_with(&dir, source, target, &runner).unwrap();
+        assert_eq!(runner.commands(), ["status", resolved]);
+        assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
+    }
+}
+
+#[test]
+fn create_with_two_ids_runs_no_lore() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+    let dir = caller(&base);
+    let runner = Scripted::new(vec![]);
+    create_with(&dir, FEATURE_ID, MAIN_ID, &runner).unwrap();
+    assert!(runner.commands().is_empty());
+    assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
+}
+
+#[test]
+fn an_unknown_branch_name_is_refused_by_name_before_any_merge_request_call() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![status_in(REPO), (79, "[Error] Not found\n  at info.rs:125:62\n".into())]);
+    let message = refusal(create_with(&dir, "nope", MAIN_ID, &runner));
+    assert_eq!(message, "unknown branch nope: `lore branch info nope` exited 79: [Error] Not found");
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
+}
+
+#[test]
+fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
+    for (status, here) in [
+        (status_in(OTHER), format!("a working copy of repository {OTHER}")),
+        ((89, "[Error] Repository not found: C:/x\n".to_string()), "no Lore working copy".to_string()),
+    ] {
+        let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+        let dir = lore_caller(&base);
+        let runner = Scripted::new(vec![status]);
+        match create_with(&dir, FEATURE_ID, "main", &runner) {
+            Err(Fail::Usage(message)) => {
+                assert!(message.contains(&format!("working copy of repository {REPO}, and the current directory is {here}")), "{message}");
+                assert!(message.contains("pass --source and --target as branch ids"), "{message}");
+            }
+            other => panic!("expected a usage error, got {other:?}"),
+        }
+        assert_eq!(runner.commands(), ["status"]);
+        assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
     }
 }

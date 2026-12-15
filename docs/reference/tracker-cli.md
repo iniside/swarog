@@ -181,7 +181,7 @@ mr show <id>
 mr rules [--repo <id> | --project <key>]
 mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
 mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
-       [--draft] [--reviewer <handle>]...
+       [--draft] [--reviewer <handle>]...   (a branch: an id, or a name resolved in a working copy of the repository)
 mr ready|close|reopen <id>
 mr edit <id> [--title <t>] [--description-file <path|->]
 mr reviewers <id> <handle>...
@@ -201,6 +201,10 @@ mr merge <id> --task <item> --agent <type> --model <m> [--override <reason>]
 - `create` adopts the open draft of the same source and target (the first push of a branch opens one) instead of opening
   a second: it sets the draft's title and description, replaces its reviewers when any `--reviewer` is given, and makes it
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
+  `--source` and `--target` take a branch id (32 lowercase hex) as given; a name is resolved, as the profile's agent, with
+  `lore branch info <name>` (its `ID:` line) in the current directory, after `lore status` shows that directory is a
+  working copy of the request's repository. Another repository or no working copy is a usage error asking for ids; a
+  name `lore branch info` does not know is an error naming it.
   `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
 - `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
 - `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).

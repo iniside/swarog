@@ -82,7 +82,7 @@ commands:
   mr rules [--repo <id> | --project <key>]
   mr set-rules [--repo <id> | --project <key>] [--review on|off] [--round-limit <n>] [--approvals <n>] [--override on|off]
   mr create [--repo <id> | --project <key>] --source <b> --target <b> --title <t> [--description-file <path|->]
-         [--draft] [--reviewer <handle>]...
+         [--draft] [--reviewer <handle>]...   (a branch: an id, or a name resolved in a working copy of the repository)
   mr ready|close|reopen <id>
   mr edit <id> [--title <t>] [--description-file <path|->]
   mr reviewers <id> <handle>...
@@ -200,7 +200,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "show", rest @ ..] => mr::show(ctx, args, rest, out),
         ["mr", "rules", rest @ ..] => mr::rules(ctx, args, rest, out),
         ["mr", "set-rules", rest @ ..] => mr::set_rules(ctx, args, rest, out),
-        ["mr", "create", rest @ ..] => mr::create(ctx, args, rest, out),
+        ["mr", "create", rest @ ..] => mr::create(ctx, args, rest, out, &lore::Process),
         ["mr", "ready", rest @ ..] => mr::ready(ctx, args, rest, out),
         ["mr", "edit", rest @ ..] => mr::edit(ctx, args, rest, out),
         ["mr", "reviewers", rest @ ..] => mr::reviewers(ctx, args, rest, out),
