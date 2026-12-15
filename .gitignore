@@ -22,6 +22,9 @@ nocommit/
 UILayout/uploads/
 UILayout/.thumbnail
 
+# Lore instance (this checkout is also the Lore instance, F1.16)
+/.lore/
+
 # Editor / OS
 .idea/
 .vscode/
