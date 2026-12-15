@@ -207,6 +207,22 @@ fn one_line(name: &str, value: &str) -> Result<(), Fail> {
     Ok(())
 }
 
+/// The `--task`, `--agent` and `--model` values, each refused unless it is one non-empty line.
+pub fn signing_flags(args: &Args) -> Result<(Option<&str>, Option<&str>, Option<&str>), Fail> {
+    let (task, agent, model) = (args.value("task")?, args.value("agent")?, args.value("model")?);
+    for (name, value) in [("task", task), ("agent", agent), ("model", model)] {
+        if let Some(value) = value {
+            one_line(name, value)?;
+        }
+    }
+    Ok((task, agent, model))
+}
+
+/// Refuses an item key the tracker does not know (its `tracker.getItem` answer, a 404 included).
+pub fn known_task(session: &crate::http::Session, key: &str) -> Result<(), Fail> {
+    session.call(crate::routes::route("tracker.getItem"), &[("key", key)], Some(&serde_json::json!({}))).map(|_| ())
+}
+
 /// The message with its trailers: `Task:` (`--task`, else the profile's one claim; a key the tracker
 /// does not know is refused), `Agent:` and `Model:` from their flags, each only when the message
 /// lacks it (`Model:` also when it holds `Co-Authored-By`). The lines join the message's last
@@ -214,16 +230,9 @@ fn one_line(name: &str, value: &str) -> Result<(), Fail> {
 fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
     let normalized = message.replace("\r\n", "\n");
     let message = normalized.as_str();
-    let (flag_task, agent, model) = (args.value("task")?, args.value("agent")?, args.value("model")?);
-    for (name, value) in [("task", flag_task), ("agent", agent), ("model", model)] {
-        if let Some(value) = value {
-            one_line(name, value)?;
-        }
-    }
+    let (flag_task, agent, model) = signing_flags(args)?;
     let session = crate::http::Session::open(ctx)?;
-    let known = |key: &str| -> Result<(), Fail> {
-        session.call(crate::routes::route("tracker.getItem"), &[("key", key)], Some(&serde_json::json!({}))).map(|_| ())
-    };
+    let known = |key: &str| known_task(&session, key);
     let task = match (trailer_value(message, "Task"), flag_task) {
         (Some(held), Some(flag)) if !held.eq_ignore_ascii_case(flag) => {
             return Err(Fail::usage(format!("the message holds `Task: {held}` but `--task {flag}` was given")));

@@ -89,7 +89,7 @@ commands:
   mr resolve <id> <comment-id>
   mr approve <id> --head <h> [body]
   mr request-changes <id> --head <h> <body>
-  mr merge <id> [--override <reason>]
+  mr merge <id> [--override <reason>] [--task <item>] [--agent <type>] [--model <m>]
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -133,6 +133,8 @@ mr create adopts your open draft of the same source and target (the first push o
 of opening a second. approve and request-changes take the source head `mr show` printed; a moved head is refused.
 mr merge merges and pushes through the Lore CLI in the current directory when review allows it
 (--override records your override at the source head only when review blocks the merge); the working copy is left on the target.
+The merge revision's message is `Merge <source>: <title>`, the description, then Task:, Agent: and Model: trailers from
+--task, --agent and --model (each optional, checked as lore's; no claim fallback).
 mr writes refuse a profile whose key was inherited. adopting leaves the draft's reviewers unless --reviewer is given.
 <agent> is an agent's id or its Name#1234 handle.
 A claim's token is kept in the session's claim file, named by TRACKER_SESSION_ID, else

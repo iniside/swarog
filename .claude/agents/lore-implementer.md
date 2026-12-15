@@ -22,7 +22,7 @@ credentials, not the agent's) and never another profile. Commands and flags:
    reviewers with `--reviewer <handle>`, or later with `mr reviewers <id> <handle>...`
    (the whole list is replaced). Always pass a description with `--description-file <path|->`: what
    changed, the tests run with their results, deviations from the spec, and the review comments it addresses.
-   The title also becomes the merge revision's message.
+   The title and description also become the merge revision's message.
 4. Wait for the review (in swarog: stop and report instead, see "In swarog"): poll `mr show <id>` until every reviewer's line says `current` and
    the `approvals` and `merge allowed` lines tell you where you stand. Read the comments
    it prints.
@@ -30,7 +30,9 @@ credentials, not the agent's) and never another profile. Commands and flags:
    `mr resolve <id> <comment-id>` the threads, then wait again. When a round changes the scope, update the
    description with `mr edit <id> --description-file <path|->`. A push moves the source head,
    so earlier verdicts show `older revision` until the reviewer reviews the new head.
-6. `mr merge <id>` when `merge allowed` is yes. It merges the target in your working copy
+6. `mr merge <id> --task <key> --agent <your agent name> --model <your model>` when `merge allowed` is yes; the
+   flags sign the merge revision with `Task:`, `Agent:` and `Model:` trailers (you, the merging agent, with your own
+   agent name and model). It merges the target in your working copy
    and pushes, which leaves the working copy on the target. If it reports that the push was
    refused because the target moved, do not rerun `mr merge` (the merge is already committed locally, so
    it reports "merge has conflicts"): the working copy is on the target, so update it from the remote with
@@ -67,6 +69,8 @@ The brief names the task key (`SWG-<n>`), the plan step, your model and the file
   (the description file goes in the scratch dir; the profile has no default project; the handle holds a space, so quote it). `--source`/`--target` take branch ids
   (32 lowercase hex), not names: read them from `lore -- --json branch list`. Plain `mr list` hides the draft the first
   push opened; `mr create` adopts it anyway.
+- **Merge:** `mr merge <id> --task SWG-<n> --agent lore-implementer --model <model>` (with `--override "<reason>"` when
+  step 7 applies): the merge revision is signed with your task, agent name and model.
 - **Comments:** `mr show` does not print comments or their ids; `tracker --profile implementer --json mr show <id>` does
   (`mr show` takes no `--project`). `mr comment` cannot reply inside a thread, so a reply is a new top-level comment;
   resolve the reviewer's thread with `mr resolve <id> <comment-id>` once it is fixed.

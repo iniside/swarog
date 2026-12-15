@@ -188,7 +188,7 @@ mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
 mr resolve <id> <comment-id>
 mr approve <id> --head <h> [body]
 mr request-changes <id> --head <h> <body>
-mr merge <id> [--override <reason>]
+mr merge <id> [--override <reason>] [--task <item>] [--agent <type>] [--model <m>]
 ```
 
 - `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
@@ -206,8 +206,13 @@ mr merge <id> [--override <reason>]
   When `merge allowed` is no it stops with the blockers. Otherwise, in the current directory's Lore working copy and as
   the profile's agent, it runs `lore branch info <source>` and refuses unless its Latest revision is the reviewed head
   (unreviewed local revisions), then `branch switch <target>`, `branch merge start <source> --message <m>`, and `push`.
-  The merge revision's message is "Merge <source name>: <title>" from the request's title (characters other than
-  letters, digits and `-_./:,()#+=` become spaces, at most 72 kept), or "Merge <source name>" when nothing is left. A Lore
+  The merge revision's message is the subject "Merge <source name>: <title>" (the whole title, its whitespace runs folded
+  to one space; "Merge <source name>" for a blank title), then a blank line and the request's description as written
+  (trimmed; left out when blank), then a blank line and a trailer paragraph of `Task: <item>`, `Agent: <type>` and
+  `Model: <m>` from `--task`, `--agent` and `--model`. The three flags are optional and checked as `lore`'s are (one
+  non-empty line each; a `--task` key the tracker does not know is refused before the gate is read); a flag not given
+  leaves its trailer out, and an absent `--task` is not filled from the profile's claim. The message goes to Lore as one
+  argument and Lore keeps it whole, so an agent that merges passes all three to sign the merge. A Lore
   command that exits non-zero stops the sequence. When the target's Latest is the same before and after the merge start,
   it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
   the target. Review marks the request merged when the push arrives; the command does not wait for that.

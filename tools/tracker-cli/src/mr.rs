@@ -487,12 +487,19 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
 /// `merge_blockers` printed when not). `--override` records the author's override at the shown source head only
 /// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
-/// revision's message is [`merge_message`] of the source branch's name and the merge request's title.
+/// revision's message is [`merge_message`] of the source branch's name, the merge request's title and description
+/// and the `--task`, `--agent` and `--model` trailers: each optional, validated as `tracker lore` validates them
+/// (one non-empty line; a task key the tracker does not know is refused before anything runs), and a trailer
+/// whose flag is absent is left out (no claim lookup).
 pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
-    args.only(&["override"])?;
+    args.only(&["override", "task", "agent", "model"])?;
     let id = args::one_word(rest, "a merge request id")?;
     let reason = args.value("override")?;
+    let (task, agent, model) = lore::signing_flags(args)?;
     let session = own_session(ctx)?;
+    if let Some(task) = task {
+        lore::known_task(&session, task)?;
+    }
     let mut view = get(&session, id, "", 1)?;
     let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
     if let (Some(reason), true) = (reason, blocked) {
@@ -516,7 +523,8 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     }
     steps.run(&["branch", "switch", &target])?;
     let before = steps.latest(&target)?;
-    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"));
+    let signature = Signature { task, agent, model };
+    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"), &text(merge_request, "description"), &signature);
     steps.run(&["branch", "merge", "start", &source, "--message", &message])?;
     let after = steps.latest(&target)?;
     if after == before {
@@ -594,18 +602,36 @@ fn name_line(output: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The merge revision's message for merging branch `source`: "Merge <source>: <title>", the title's characters
-/// other than letters, digits and `-_./:,()#+=` turned into spaces, runs of spaces folded and at most 72
-/// characters kept (the rule of the portal's merge box); a title with nothing left gives "Merge <source>". The
-/// message goes to Lore as one argument, with no shell between.
-fn merge_message(source: &str, title: &str) -> String {
-    let kept: String = title
-        .chars()
-        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')' | '#' | '+' | '=') { c } else { ' ' })
+/// The trailers the merging agent signs the merge revision with; an absent one is left out.
+struct Signature<'a> {
+    task: Option<&'a str>,
+    agent: Option<&'a str>,
+    model: Option<&'a str>,
+}
+
+/// The merge revision's message for merging branch `source`: the subject "Merge <source>: <title>" (the whole
+/// title, its whitespace runs folded to one space; a blank title gives "Merge <source>"), then a blank line and
+/// the description as written, trimmed, when it is not blank, then a blank line and the `Task:`, `Agent:` and
+/// `Model:` trailers that are given. The message goes to Lore as one argument, with no shell between, and Lore
+/// keeps it whole as the revision's message.
+fn merge_message(source: &str, title: &str, description: &str, signature: &Signature) -> String {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut message = if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") };
+    let description = description.replace("\r\n", "\n");
+    let description = description.trim();
+    if !description.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(description);
+    }
+    let trailers: Vec<String> = [("Task", signature.task), ("Agent", signature.agent), ("Model", signature.model)]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| format!("{name}: {}", value.trim())))
         .collect();
-    let title: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(72).collect();
-    let title = title.trim_end();
-    if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") }
+    if !trailers.is_empty() {
+        message.push_str("\n\n");
+        message.push_str(&trailers.join("\n"));
+    }
+    message
 }
 
 /// The line without its ANSI CSI sequences (`ESC [ ... letter`).
