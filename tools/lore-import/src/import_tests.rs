@@ -8,8 +8,8 @@ use anyhow::{bail, Result};
 
 use crate::git::Sha;
 use crate::git_tests::{raw, Repo, DATE};
-use crate::import::{lore_message, run, Options};
-use crate::lore::{is_nothing_staged, parse_last_copied, trailer_sha, Committed, Target};
+use crate::import::{check_path, lore_message, run, Options};
+use crate::lore::{is_nothing_staged, parse_last_copied, status_has_staged, trailer_sha, Committed, Target};
 
 type Files = BTreeMap<String, Vec<u8>>;
 
@@ -17,14 +17,13 @@ type Files = BTreeMap<String, Vec<u8>>;
 struct Fake {
     instance: PathBuf,
     pushed: Vec<String>,
-    pushed_snapshot: Files,
     local: Vec<String>,
     snapshot: Files,
     staged: Vec<String>,
     case_flags: Vec<bool>,
     pushes: usize,
     fail_push: Option<usize>,
-    dirty: bool,
+    has_staged: bool,
 }
 
 impl Fake {
@@ -32,30 +31,27 @@ impl Fake {
         Fake {
             instance: instance.to_path_buf(),
             pushed: vec![],
-            pushed_snapshot: Files::new(),
             local: vec![],
             snapshot: Files::new(),
             staged: vec![],
             case_flags: vec![],
             pushes: 0,
             fail_push: None,
-            dirty: false,
+            has_staged: false,
         }
     }
 }
 
 impl Target for Fake {
     fn last_copied(&mut self) -> Result<Option<Sha>> {
-        // A fresh run sees the server only: unpushed local commits are gone (re-clone).
-        self.local.clear();
-        self.snapshot = self.pushed_snapshot.clone();
-        match self.pushed.last() {
+        // The real adapter reads the local history: pushed and unpushed commits.
+        match self.pushed.iter().chain(self.local.iter()).last() {
             None => Ok(None),
-            Some(m) => trailer_sha(m, self.pushed.len() as u64).map(Some),
+            Some(m) => trailer_sha(m, (self.pushed.len() + self.local.len()) as u64).map(Some),
         }
     }
-    fn dirty(&mut self) -> Result<bool> {
-        Ok(self.dirty)
+    fn has_staged(&mut self) -> Result<bool> {
+        Ok(self.has_staged || !self.staged.is_empty())
     }
     fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()> {
         self.staged = paths.to_vec();
@@ -85,7 +81,6 @@ impl Target for Fake {
             bail!("push failed");
         }
         self.pushed.append(&mut self.local);
-        self.pushed_snapshot = self.snapshot.clone();
         Ok(())
     }
 }
@@ -256,12 +251,12 @@ fn a_newest_message_without_the_trailer_is_refused() {
 }
 
 #[test]
-fn a_dirty_instance_is_refused() {
+fn staged_changes_in_lore_are_refused() {
     let w = world();
     let mut f = Fake::new(w.instance.path());
-    f.dirty = true;
+    f.has_staged = true;
     let err = go(&w, &mut f, &opts("master", 50)).0.unwrap_err().to_string();
-    assert!(err.contains("uncommitted changes") && err.contains("lore clone"), "{err}");
+    assert!(err.contains("Lore has staged changes") && err.contains("lore unstage"), "{err}");
     assert!(instance_files(&w).is_empty());
 }
 
@@ -274,6 +269,10 @@ fn a_push_failure_after_chunk_one_resumes_at_chunk_two() {
     assert!(r.is_err());
     assert!(out.contains("pushed 1 commits"), "{out}");
     assert_eq!(trailers(&f), vec![format!("git-commit: {}", w.shas[0])]);
+    // The failed push left c2 committed locally; the next run resumes after it, and its first
+    // push sends every pending commit.
+    assert_eq!(f.local.len(), 1);
+    assert_eq!(f.last_copied().unwrap().unwrap(), w.shas[1]);
     f.fail_push = None;
     go(&w, &mut f, &opts("master", 1)).0.unwrap();
     let want: Vec<String> = [0, 1, 4, 5].iter().map(|i| format!("git-commit: {}", w.shas[*i])).collect();
@@ -297,17 +296,94 @@ fn message_is_git_message_without_trailing_newlines_then_trailer() {
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 #[test]
-fn parser_shapes_guessed_from_the_source_until_the_rehearsal() {
-    // Synthetic lines in the serde shape of LoreEvent; the rehearsal replaces them with fixtures.
+fn parser_shapes_follow_the_lore_source() {
+    // Lines in the serde shape of LoreEvent (lore-revision interface.rs); the rehearsal may add real fixtures.
     assert_eq!(parse_last_copied("").unwrap(), None);
     let ok = format!(
         "{{\"tagName\":\"revisionHistoryEntry\",\"data\":{{\"revisionNumber\":3}}}}\n\
-         {{\"tagName\":\"metadata\",\"data\":{{\"key\":\"message\",\"value\":{{\"string\":\"m\\n\\ngit-commit: {SHA}\"}}}}}}\n"
+         {{\"tagName\":\"metadata\",\"data\":{{\"key\":\"message\",\"value\":{{\"tagName\":\"string\",\"data\":\"m\\n\\ngit-commit: {SHA}\"}}}}}}\n"
     );
     assert_eq!(parse_last_copied(&ok).unwrap().unwrap().as_str(), SHA);
     let bad = ok.replace("git-commit", "other");
     assert!(parse_last_copied(&bad).unwrap_err().to_string().contains("revision 3"));
-    assert!(is_nothing_staged("Error: NothingStaged"));
+    // A message that is not the string shape is an error, not an empty message.
+    let wrong = ok.replace("\"tagName\":\"string\"", "\"tagName\":\"other\"");
+    assert!(parse_last_copied(&wrong).is_err());
+    assert!(is_nothing_staged("Error: Nothing staged for commit"));
+    assert!(!is_nothing_staged("Error: something else"));
+}
+
+#[test]
+fn status_staged_flag_is_read_from_repository_status_file() {
+    let line = |staged: bool| {
+        format!("{{\"tagName\":\"repositoryStatusFile\",\"data\":{{\"path\":\"a\",\"flagStaged\":{staged}}}}}\n")
+    };
+    let summary = "{\"tagName\":\"repositoryStatusSummary\",\"data\":{\"flagStaged\":true}}\n";
+    assert!(status_has_staged(&format!("{summary}{}", line(true))));
+    assert!(!status_has_staged(&format!("{summary}{}", line(false))));
+    assert!(!status_has_staged(summary));
+    assert!(!status_has_staged(""));
+}
+
+#[test]
+fn git_paths_that_leave_the_instance_are_refused() {
+    for bad in ["../x", "a/../../x", "/abs", "C:/x", "C:\\x", ".git/config", ".GIT/x", ".lore/x", "a\\..\\b"] {
+        assert!(check_path(bad).is_err(), "{bad}");
+    }
+    for ok in ["a/b.txt", ".gitignore", ".github/x", "a/.git/x", "d/..x"] {
+        assert!(check_path(ok).is_ok(), "{ok}");
+    }
+}
+
+/// The instance is the git checkout: the source repository itself, with master's content on
+/// disk and Lore (the fake) behind it.
+fn checkout(w: &World) {
+    raw(w.repo.dir.path(), &[], &["config", "core.autocrlf", "false"], b"");
+    raw(w.repo.dir.path(), &[], &["reset", "-q", "--hard", "master"], b"");
+}
+
+fn checkout_files(w: &World, sha: &Sha) {
+    for (name, bytes) in tree_files(w, sha) {
+        assert_eq!(std::fs::read(w.repo.dir.path().join(&name)).unwrap(), bytes, "{name}");
+    }
+}
+
+fn go_in_checkout(w: &World, t: &mut Fake, o: &Options) -> (Result<()>, String) {
+    let mut out = Vec::new();
+    let r = run(&w.repo.git, t, w.repo.dir.path(), o, &mut out);
+    (r, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn the_instance_as_the_git_checkout_is_copied_and_copied_again() {
+    let w = world();
+    checkout(&w);
+    let mut f = Fake::new(w.repo.dir.path());
+    let (r, out) = go_in_checkout(&w, &mut f, &opts("master", 50));
+    r.unwrap();
+    assert!(out.contains("copied 4 commits"), "{out}");
+    checkout_files(&w, &w.shas[5]);
+    // One new git commit, checked out as the user would: only it is copied.
+    let t: Spec = vec![("b.txt", "100644", b"three\n"), ("e/new.txt", "100644", b"new\n"), ("X.md", "100644", b"m\n")];
+    let c7 = w.repo.commit(&[&w.shas[5]], b"third\n", DATE, &t, Some("refs/heads/master"));
+    raw(w.repo.dir.path(), &[], &["reset", "-q", "--hard", "master"], b"");
+    let (r, out) = go_in_checkout(&w, &mut f, &opts("master", 50));
+    r.unwrap();
+    assert!(out.contains("copied 1 commits"), "{out}");
+    assert_eq!(trailers(&f).last().unwrap(), &format!("git-commit: {c7}"));
+    checkout_files(&w, &c7);
+}
+
+#[test]
+fn an_upto_other_than_the_checkout_head_is_refused() {
+    let w = world();
+    checkout(&w);
+    let mut f = Fake::new(w.repo.dir.path());
+    let (r, _) = go_in_checkout(&w, &mut f, &opts(w.shas[1].as_str(), 50));
+    let err = r.unwrap_err().to_string();
+    assert!(err.contains(w.shas[1].as_str()) && err.contains(w.shas[5].as_str()), "{err}");
+    assert!(f.pushed.is_empty() && f.local.is_empty());
+    checkout_files(&w, &w.shas[5]);
 }
 
 #[test]

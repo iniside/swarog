@@ -3,8 +3,10 @@
 //!
 //! The event names and flags below are read from the Lore source (v0.15.0, serde of
 //! `LoreEvent`: `{"tagName": "<camelCase variant>", "data": {...}}`, one JSON object per
-//! line with the global `--json` flag). Lines marked REHEARSAL are shapes the rehearsal against
-//! a throwaway Lore repository must confirm before the tool is trusted on the real one.
+//! line with the global `--json` flag). Lines marked REHEARSAL are behaviours still open that
+//! the rehearsal against a throwaway Lore repository must confirm before the tool is trusted
+//! on the real one: `history 1` on an empty branch, staging a deleted path whose directory is
+//! gone, the first push of an empty clone, empty directories.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -26,8 +28,9 @@ pub(crate) enum Committed {
 pub(crate) trait Target {
     /// The sha in the newest Lore revision's `git-commit:` trailer; `None` for an empty branch.
     fn last_copied(&mut self) -> Result<Option<Sha>>;
-    /// Whether the instance holds changes (it must hold nothing the tool did not write).
-    fn dirty(&mut self) -> Result<bool>;
+    /// Whether Lore holds staged changes (the tool must be the only one staging). The disk is
+    /// not looked at: the instance is the git checkout and is always ahead of Lore.
+    fn has_staged(&mut self) -> Result<bool>;
     /// Stage exactly these instance-relative paths (a missing file stages its delete).
     /// `case_rename` is set when the paths hold a case-only rename.
     fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()>;
@@ -72,9 +75,10 @@ impl Target for LoreCli {
         parse_last_copied(&text)
     }
 
-    fn dirty(&mut self) -> Result<bool> {
-        let text = self.run_ok(&["--json", "status", "--scan"])?;
-        Ok(status_is_dirty(&text))
+    fn has_staged(&mut self) -> Result<bool> {
+        // No --scan: status then reports only what is staged in Lore, not disk vs the tip.
+        let text = self.run_ok(&["--json", "status"])?;
+        Ok(status_has_staged(&text))
     }
 
     fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()> {
@@ -82,8 +86,7 @@ impl Target for LoreCli {
         let file = std::env::temp_dir().join(format!("lore-import-targets-{}.txt", std::process::id()));
         std::fs::write(&file, paths.join("\n")).with_context(|| format!("write {}", file.display()))?;
         let file_arg = file.to_string_lossy().into_owned();
-        // REHEARSAL: `--case rename` is the value that accepts a case-only rename (Lore source:
-        // FileStageCase Keep/Rename); confirm which one keeps the git spelling.
+        // `--case rename` accepts a case-only rename (Lore source: FileStageCase Keep/Rename).
         let mut args = vec!["--json", "stage"];
         if case_rename {
             args.extend(["--case", "rename"]);
@@ -143,23 +146,28 @@ pub(crate) fn parse_last_copied(text: &str) -> Result<Option<Sha>> {
     let mut message: Option<String> = None;
     for e in events(text) {
         match tag(&e) {
-            // REHEARSAL: the entry is {"tagName":"revisionHistoryEntry","data":{"revisionNumber":..}}.
+            // The entry is {"tagName":"revisionHistoryEntry","data":{"revisionNumber":..}}.
             "revisionHistoryEntry" => {
                 if number.is_some() {
                     break; // the second entry: only the newest is wanted
                 }
                 number = Some(e["data"]["revisionNumber"].as_u64().unwrap_or(0));
             }
-            // REHEARSAL: the message is {"tagName":"metadata","data":{"key":"message","value":<enum>}};
-            // the string is taken as the first string leaf of `value`.
+            // The message is {"tagName":"metadata","data":{"key":"message","value":
+            // {"tagName":"string","data":"<text>"}}} (lore-revision interface.rs).
             "metadata"
                 if number.is_some() && message.is_none() && first_string(&e["data"]["key"]) == Some("message") =>
             {
-                message = first_string(&e["data"]["value"]).map(str::to_string);
+                let value = &e["data"]["value"];
+                match (value["tagName"].as_str(), value["data"].as_str()) {
+                    (Some("string"), Some(s)) => message = Some(s.to_string()),
+                    _ => bail!("the message metadata of revision {} is not a string: {value}", number.unwrap_or(0)),
+                }
             }
             _ => {}
         }
     }
+    // REHEARSAL: `history 1` on an empty branch (assumed: no entry event, so None).
     let Some(n) = number else { return Ok(None) };
     let message = message.unwrap_or_default();
     trailer_sha(&message, n).map(Some)
@@ -181,19 +189,15 @@ pub(crate) fn stage_ignored_path(text: &str) -> Option<String> {
         .map(|e| first_string(&e["data"]["path"]).unwrap_or("?").to_string())
 }
 
-/// Whether `lore --json status --scan` output lists a changed file.
-/// REHEARSAL: the file events' tag names are not known; any tag naming a file, a staged,
-/// unstaged or unmerged entry counts as a change. Fix to the real names (or the exit code).
-pub(crate) fn status_is_dirty(text: &str) -> bool {
-    events(text).iter().any(|e| {
-        let t = tag(e).to_ascii_lowercase();
-        t.contains("file") || t.contains("staged") || t.contains("unmerged")
-    })
+/// Whether `lore --json status` output has a `repositoryStatusFile` event with `flagStaged` true.
+pub(crate) fn status_has_staged(text: &str) -> bool {
+    events(text)
+        .iter()
+        .any(|e| tag(e) == "repositoryStatusFile" && e["data"]["flagStaged"].as_bool() == Some(true))
 }
 
-/// Whether the failing `lore commit` output is the NothingStaged error.
-/// REHEARSAL: the exact text/event of the failure.
+/// Whether the failing `lore commit` output is the NothingStaged error
+/// ("Nothing staged for commit", lore-base error.rs).
 pub(crate) fn is_nothing_staged(text: &str) -> bool {
-    let t = text.to_ascii_lowercase();
-    t.contains("nothingstaged") || t.contains("nothing staged") || t.contains("nothing to commit")
+    text.to_ascii_lowercase().contains("nothing staged for commit")
 }

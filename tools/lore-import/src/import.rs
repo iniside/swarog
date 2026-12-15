@@ -49,10 +49,18 @@ pub(crate) fn run(
         return Ok(());
     }
     if crate::git::has_tracked_changes(instance)? {
-        bail!("git tree has uncommitted changes ({}); commit or stash them, nothing written", instance.display());
+        bail!("git tree has uncommitted changes ({}); commit them first, nothing written", instance.display());
     }
-    if target.dirty()? {
-        bail!("instance has uncommitted changes; delete {} and lore clone it again", instance.display());
+    // The copy rewrites the instance tree commit by commit; when the instance is the git
+    // checkout it must end on HEAD's content, so only HEAD may be the end point.
+    if crate::git::is_work_tree(instance)? {
+        let head = Git::new(instance).resolve("HEAD")?;
+        if head != upto {
+            bail!("--upto {upto} is not the instance HEAD {head}; the tree would be left rewritten, nothing written");
+        }
+    }
+    if target.has_staged()? {
+        bail!("Lore has staged changes; lore unstage them and run again");
     }
 
     let mut blobs = Blobs::open(git)?;
@@ -108,12 +116,31 @@ fn has_case_rename(changes: &[Change]) -> bool {
     })
 }
 
+/// Refuses a git path that would leave the instance or touch `.git` / `.lore`.
+pub(crate) fn check_path(path: &str) -> Result<()> {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let mut parts = path.split(['/', '\\']);
+    let first = parts.next().unwrap_or("");
+    let bad = path.is_empty()
+        || drive
+        || path.starts_with(['/', '\\'])
+        || path.split(['/', '\\']).any(|c| c == "..")
+        || first.eq_ignore_ascii_case(".git")
+        || first.eq_ignore_ascii_case(".lore");
+    if bad {
+        bail!("refusing the git path {path:?}: it leaves the instance or touches .git/.lore");
+    }
+    Ok(())
+}
+
 /// Applies the changes to the instance: deletes (and the directories they leave empty) first,
 /// then writes with their parent directories.
 fn apply(instance: &Path, changes: &[Change], blobs: &mut Blobs) -> Result<()> {
     for c in changes {
         match c {
             Change::Delete { path } => {
+                check_path(path)?;
                 let file = instance.join(path);
                 match std::fs::remove_file(&file) {
                     Ok(()) => {}
@@ -130,6 +157,7 @@ fn apply(instance: &Path, changes: &[Change], blobs: &mut Blobs) -> Result<()> {
                 }
             }
             Change::Write { path, blob } => {
+                check_path(path)?;
                 let file = instance.join(path);
                 if let Some(parent) = file.parent() {
                     std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;

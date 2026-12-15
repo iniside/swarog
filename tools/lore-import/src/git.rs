@@ -244,12 +244,18 @@ fn iso_from_author(author: &str) -> Result<String> {
     Ok(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{zone}", secs / 3600, secs % 3600 / 60, secs % 60))
 }
 
+/// Whether `dir` is inside a git work tree.
+pub(crate) fn is_work_tree(dir: &Path) -> Result<bool> {
+    let inside = command(dir).args(["rev-parse", "--is-inside-work-tree"]).output().context("spawn git rev-parse")?;
+    Ok(inside.status.success())
+}
+
 /// Whether the git working tree at `dir` has uncommitted changes to tracked files. A directory
-/// that is not inside a git work tree (a separate Lore instance) has none.
+/// that is not inside a git work tree has none (the production instance is the git checkout;
+/// the skip only serves a plain directory).
 pub(crate) fn has_tracked_changes(dir: &Path) -> Result<bool> {
     let git = Git::new(dir);
-    let inside = command(dir).args(["rev-parse", "--is-inside-work-tree"]).output().context("spawn git rev-parse")?;
-    if !inside.status.success() {
+    if !is_work_tree(dir)? {
         return Ok(false);
     }
     Ok(!git.run_text(&["status", "--porcelain", "--untracked-files=no"])?.is_empty())
