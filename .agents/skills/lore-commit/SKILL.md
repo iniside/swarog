@@ -15,6 +15,11 @@ was only for the first history copy by `lore-import`).
 
 Run in the repo root, one script, nothing else working in the folder:
 
+0. `lore status` must say `On branch main`. Any other branch means an
+   implementer step is out in this working copy (`lore-merge-request`):
+   stop, make no Lore commit, and report; the git commit stays, and its Lore
+   copy waits until the working copy is back on `main`. Never switch the
+   branch yourself.
 1. The commit's paths from the first-parent diff, renames split into delete +
    add, paths unquoted: `git -c core.quotepath=off diff-tree -r --no-renames
    --name-only --no-commit-id <sha>^1 <sha>`. Never `git show --name-only`: it
