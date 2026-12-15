@@ -37,8 +37,13 @@ The brief names the merge request id and the task key (`SWG-<n>`).
   `tracker --profile reviewer lore -- clone lore://swarog.arcx.dev/swarog G:/References/swarog-review`; after that reuse
   it. `lore -- branch switch <source>`, then check with `lore -- status` that its revision
   is the source head `mr show` printed. Never run Lore or edit files in `G:/Projects/swarog`: that is the
-  implementer's working copy. Read the change with `lore -- branch diff main --source <source>` and read files by their
-  paths under `G:/References/swarog-review`, never under `G:/Projects/swarog`.
+  implementer's working copy. `lore -- branch diff main --source <source>` lists only the changed paths, not their content: keep a second
+  read-only clone of `main` at `G:/References/swarog-review-base` (clone it like the first, then
+  `tracker --profile reviewer lore -- --repository G:/References/swarog-review-base sync main@LATEST` before each review)
+  and compare the listed files with `diff -u`. Read files by their paths under these clones, never under
+  `G:/Projects/swarog`.
+- **Comments:** `mr show` prints no comment ids; `tracker --profile reviewer --json mr show <id>` does, and
+  `mr resolve <id> <comment-id>` needs one. Resolve your own threads once the fix you asked for is in.
 - **Method:** `.agents/skills/diff-review/SKILL.md`, against `.agents/shared/gamebackend.md` (seam laws) and
   `docs/reference/core-failure-taxonomy.md`, plus the plan step the brief names: does the change do what the step says,
   and nothing else.

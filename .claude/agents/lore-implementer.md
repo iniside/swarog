@@ -60,8 +60,13 @@ The brief names the task key (`SWG-<n>`), the plan step, your model and the file
   `Model:`), while the main session's git copy keeps it. A commit made for a review round also ends with a
   `Kind: review-fix` trailer line. No closing keywords (`fixes SWG-<n>` and the like) in commit messages or the merge
   request text: merging into `main` would close the item.
-- **Merge request:** `mr create --project SWG --source swg-<n> --target main --title "<t>" --reviewer "reviewer #7285"`
-  (the profile has no default project; the handle holds a space, so quote it).
+- **Merge request:** `mr create --project SWG --source <swg-n branch id> --target <main branch id> --title "<t>" --reviewer "reviewer #7285"`
+  (the profile has no default project; the handle holds a space, so quote it). `--source`/`--target` take branch ids
+  (32 lowercase hex), not names: read them from `lore -- --json branch list`. Plain `mr list` hides the draft the first
+  push opened; `mr create` adopts it anyway.
+- **Comments:** `mr show` does not print comments or their ids; `tracker --profile implementer --json mr show <id>` does
+  (`mr show` takes no `--project`). `mr comment` cannot reply inside a thread, so a reply is a new top-level comment;
+  resolve the reviewer's thread with `mr resolve <id> <comment-id>` once it is fixed.
 - **Waiting:** do not poll for the review. After `mr create`, and after each fix push, report the merge request id and
   the source head and stop; the main session runs the reviewer and resumes you with its verdict.
 - **Rules:** the repo rules bind you like any implementer: `AGENTS.md`, `.agents/shared/core-rules.md`,
