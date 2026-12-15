@@ -197,9 +197,12 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     Err(errors.into_iter().map(|(line, message)| format!("{file}:{}: {message}", line.max(1))).collect())
 }
 
+/// What [`scan`] finds: headings, `Status:` lines, `Version:` lines (each with its line number) and an unclosed fence.
+type Scan<'a> = (Vec<Heading<'a>>, Vec<(usize, String)>, Vec<(usize, String)>, Option<usize>);
+
 /// Headings (outside code fences), the `Status:` and `Version:` lines before the first `##` heading and the line of a fence
 /// left open at the end of the file. A fence closes on the same character at least as long as its opener.
-fn scan(body: &str) -> (Vec<Heading<'_>>, Vec<(usize, String)>, Vec<(usize, String)>, Option<usize>) {
+fn scan(body: &str) -> Scan<'_> {
     let (mut headings, mut statuses, mut versions) = (Vec::new(), Vec::new(), Vec::new());
     let (mut fenced, mut offset): (Option<(u8, usize, usize)>, usize) = (None, 0);
     for (n, raw) in body.split_inclusive('\n').enumerate() {

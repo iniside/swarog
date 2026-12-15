@@ -753,7 +753,7 @@ fn a_merge_missing_any_signing_flag_is_a_usage_error_before_any_request() {
         &[],
         &["--agent", "lore-implementer", "--model", "opus"],
         &["--task", "TRK-5", "--model", "opus"],
-        &["--task", "TRK-5", "--agent", "lore-implementer", "--override", "nits"],
+        &["--task", "TRK-5", "--override", "nits"],
     ];
     for flags in missing {
         let (base, seen) = stub(vec![]);
@@ -761,7 +761,7 @@ fn a_merge_missing_any_signing_flag_is_a_usage_error_before_any_request() {
         let runner = Scripted::new(vec![]);
         let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(flags).copied().collect();
         let (result, _) = merge_raw(&dir, &argv, &runner);
-        assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("needs --task <item>, --agent <type> and --model <m>")), "{flags:?}: {result:?}");
+        assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("needs --task <item> and --agent <type>")), "{flags:?}: {result:?}");
         assert!(seen.try_recv().is_err(), "{flags:?}: no request");
         assert!(runner.commands().is_empty(), "{flags:?}: no lore");
     }
@@ -820,6 +820,59 @@ fn a_flag_that_is_not_one_non_empty_line_is_refused_before_any_request() {
     }
 }
 
+/// A `tracker.myClaims` answer: the caller's claim on TRK-5 with model `model`, and one on TRK-7.
+fn my_claims(model: &str) -> &'static str {
+    format!(r#"{{"items":[{{"key":"TRK-7","claim_model":"sonnet"}},{{"key":"TRK-5","claimed_by":"Agent#0007","claim_model":{}}}],"next_cursor":""}}"#, json!(model)).leak()
+}
+
+#[test]
+fn without_model_the_merge_is_signed_with_the_callers_claim_model() {
+    let flags = ["--task", "TRK-5", "--agent", "lore-implementer"];
+    let args = signed_merge_start_args(allowed_titled("Add x"), info(MERGE_HEAD), &flags, vec![(200, ITEM), (200, my_claims(" opus "))]);
+    assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
+}
+
+#[test]
+fn the_model_flag_wins_over_the_claim_and_reads_no_claims() {
+    let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
+    assert_eq!(result, Ok(()));
+    assert!(seen.recv().unwrap().line.contains("TRK-5"));
+    assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
+    assert!(seen.try_recv().is_err(), "no claim lookup");
+    assert_eq!(runner.commands(), SIX);
+}
+
+/// `mr merge mr-1 --task TRK-5 --agent a` with `tracker.myClaims` answering `claims`: the refusal, after which
+/// neither the merge request is read nor Lore runs.
+fn claim_refusal(claims: &'static str) -> String {
+    let (base, seen) = stub(vec![(200, ITEM), (200, claims)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![]);
+    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a"], &runner);
+    seen.recv().unwrap();
+    assert_eq!(seen.recv().unwrap().line, post("/tracker/my-claims"));
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "the merge request is not read");
+    assert!(runner.commands().is_empty());
+    match result {
+        Err(Fail::Usage(message)) => message,
+        other => panic!("expected a usage error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_claim_without_a_model_asks_for_the_model_flag() {
+    assert_eq!(claim_refusal(my_claims("")), "task TRK-5 has no claim model; pass --model");
+}
+
+#[test]
+fn a_task_claimed_by_someone_else_asks_for_the_model_flag() {
+    let theirs = r#"{"items":[{"key":"TRK-7","claim_model":"sonnet"}],"next_cursor":""}"#;
+    assert_eq!(claim_refusal(theirs), "you hold no claim on task TRK-5; pass --model");
+}
+
 /// `lore branch info` output for branch `name` with id `id`.
 fn branch_info(name: &str, id: &str) -> (i32, String) {
     (0, format!("\u{1b}[1mBranch\u{1b}[32m {name}\u{1b}[0m\n  \u{1b}[1mID: \u{1b}[0m{id}\n  \u{1b}[1mLatest: \u{1b}[0mabc\n"))
@@ -832,9 +885,16 @@ fn status_in(repository: &str) -> (i32, String) {
 
 /// Runs `tracker mr create --repo REPO --source <source> --target <target> --title "Add x"` with the scripted runner.
 fn create_with(dir: &TempDir, source: &str, target: &str, runner: &Scripted) -> Result<(), Fail> {
+    create_in(dir, &["--repo", REPO], source, target, runner)
+}
+
+/// [`create_with`] naming the repository with `place` (`--repo <id>` or `--project <key>`).
+fn create_in(dir: &TempDir, place: &[&str], source: &str, target: &str, runner: &Scripted) -> Result<(), Fail> {
     let env = dir.env();
-    let argv: Vec<String> = ["mr", "create", "--repo", REPO, "--source", source, "--target", target, "--title", "Add x"]
+    let argv: Vec<String> = ["mr", "create"]
         .iter()
+        .chain(place)
+        .chain(&["--source", source, "--target", target, "--title", "Add x"])
         .map(|arg| arg.to_string())
         .collect();
     let args = args::parse(&argv).unwrap();
@@ -857,6 +917,17 @@ fn create_resolves_branch_names_in_a_working_copy_of_the_repository() {
     let runner = Scripted::new(vec![status_in(REPO), branch_info("feature", FEATURE_ID), branch_info("main", MAIN_ID)]);
     create_with(&dir, "feature", "main", &runner).unwrap();
     assert_eq!(runner.commands(), ["status", "branch info feature", "branch info main"]);
+    assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
+}
+
+#[test]
+fn create_resolves_branch_names_in_the_repository_the_project_links() {
+    let (base, seen) = stub(vec![(200, LINKED), (200, NO_DRAFTS), (201, CREATED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![status_in(REPO), branch_info("feature", FEATURE_ID), branch_info("main", MAIN_ID)]);
+    create_in(&dir, &["--project", "TRK"], "feature", "main", &runner).unwrap();
+    assert_eq!(runner.commands(), ["status", "branch info feature", "branch info main"]);
+    assert_eq!(seen.recv().unwrap().line, post(&format!("/tracker/projects/{PROJECT_ID}/get")));
     assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
 }
 
@@ -887,24 +958,35 @@ fn create_with_two_ids_runs_no_lore() {
 fn an_unknown_branch_name_is_refused_by_name_before_any_merge_request_call() {
     let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![status_in(REPO), (79, "[Error] Not found\n  at info.rs:125:62\n".into())]);
+    let runner = Scripted::new(vec![status_in(REPO), (79, String::new())]);
     let message = refusal(create_with(&dir, "nope", MAIN_ID, &runner));
-    assert_eq!(message, "unknown branch nope: `lore branch info nope` exited 79: [Error] Not found");
+    assert_eq!(message, "unknown branch nope: `lore branch info nope` exited 79");
+    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
+}
+
+#[test]
+fn a_branch_info_failure_other_than_not_found_is_not_called_unknown() {
+    let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
+    let dir = lore_caller(&base);
+    let runner = Scripted::new(vec![status_in(REPO), (1, String::new())]);
+    let message = refusal(create_with(&dir, "feature", MAIN_ID, &runner));
+    assert_eq!(message, "cannot resolve branch feature: `lore branch info feature` exited 1");
     assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
 }
 
 #[test]
 fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
     for (status, here) in [
-        (status_in(OTHER), format!("a working copy of repository {OTHER}")),
-        ((89, "[Error] Repository not found: C:/x\n".to_string()), "no Lore working copy".to_string()),
+        (status_in(OTHER), format!(", and the current directory is a working copy of repository {OTHER}")),
+        ((0, "On branch main\n".to_string()), ", and the current directory is no Lore working copy".to_string()),
+        ((1, String::new()), ", and `lore status` exited 1 in the current directory".to_string()),
     ] {
         let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
         let dir = lore_caller(&base);
         let runner = Scripted::new(vec![status]);
         match create_with(&dir, FEATURE_ID, "main", &runner) {
             Err(Fail::Usage(message)) => {
-                assert!(message.contains(&format!("working copy of repository {REPO}, and the current directory is {here}")), "{message}");
+                assert!(message.contains(&format!("working copy of repository {REPO}{here}")), "{message}");
                 assert!(message.contains("pass --source and --target as branch ids"), "{message}");
             }
             other => panic!("expected a usage error, got {other:?}"),

@@ -5,6 +5,12 @@ JSON over HTTP to the gateway and depends on no workspace crate in any dependenc
 `tools/archcheck/src/main.rs`); its route table (`tools/tracker-cli/src/routes.rs`) is the only link to the
 contracts and a test checks it against them. Run `tracker help` for the full usage text.
 
+`tracker help <words>...` and `tracker <words>... --help` (or `-h`) print only the usage lines of the commands that
+start with those words, each with its continuation lines, and exit 0: `tracker help mr` lists every `mr` command,
+`tracker mr create --help` that one. A word matches one name of an `a|b` alternative (`tracker help mr close`). Words
+that start no command print "no command" and the command list on stderr and exit 2. A `--help` after the `--` of
+`tracker lore` goes to the Lore CLI unchanged.
+
 ## Install and profiles
 
 Build with `cargo build -p tracker-cli --release`. Nothing installs the binary.
@@ -189,7 +195,7 @@ mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
 mr resolve <id> <comment-id>
 mr approve <id> --head <h> [body]
 mr request-changes <id> --head <h> <body>
-mr merge <id> --task <item> --agent <type> --model <m> [--override <reason>]
+mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 ```
 
 - `list` reads every page (default `--state open`) and prints each open request with its approvals at the current head.
@@ -203,8 +209,9 @@ mr merge <id> --task <item> --agent <type> --model <m> [--override <reason>]
   ready unless `--draft`. Only the draft's author may edit it; another caller gets the 403 naming the draft and its author.
   `--source` and `--target` take a branch id (32 lowercase hex) as given; a name is resolved, as the profile's agent, with
   `lore branch info <name>` (its `ID:` line) in the current directory, after `lore status` shows that directory is a
-  working copy of the request's repository. Another repository or no working copy is a usage error asking for ids; a
-  name `lore branch info` does not know is an error naming it.
+  working copy of the request's repository. Another repository, no working copy or a failing `lore status` (named by its
+  exit code) is a usage error asking for ids; a name `lore branch info` does not know (Lore's not-found exit 79) is an
+  error "unknown branch <name>", any other non-zero exit "cannot resolve branch <name>" with the code.
   `edit` keeps the text of the field not given. `reviewers` replaces the whole list.
 - `approve` and `request-changes` refuse a `--head` that is no longer the source head (Conflict, nothing recorded).
 - `merge` reads `show`'s gate; with `--override <reason>` it records the author's override at the shown source head only when that read says the gate blocks (an already-passing gate is merged without an override or its comment).
@@ -214,9 +221,12 @@ mr merge <id> --task <item> --agent <type> --model <m> [--override <reason>]
   The merge revision's message is the subject "Merge <source name>: <title>" (the whole title, its whitespace runs folded
   to one space; "Merge <source name>" for a blank title), then a blank line and the request's description as written
   (trimmed; left out when blank), then a blank line and a trailer paragraph of `Task: <item>`, `Agent: <type>` and
-  `Model: <m>` from `--task`, `--agent` and `--model`. The three flags are required: a missing one is a usage error
-  before any request (`--task` is not filled from the profile's claim). They are checked as `lore`'s are (one non-empty
-  line each, trimmed, as `lore` trims them; a `--task` key the tracker does not know is refused before the gate is read).
+  `Model: <m>` from `--task`, `--agent` and `--model`. `--task` and `--agent` are required: a missing one is a usage
+  error before any request (`--task` is not filled from the profile's claim). Without `--model` the model is the
+  `claim_model` of the caller's own claim on `--task` (`tracker.myClaims`, the claims held by or for the caller, a lapsed
+  lease included); a task the caller holds no claim on, or a claim without a model, is a usage error asking for
+  `--model` before the gate is read. The flags are checked as `lore`'s are (one non-empty line each, trimmed, as `lore`
+  trims them; a `--task` key the tracker does not know is refused before the gate is read).
   The trailer paragraph is always the message's last, the paragraph the server reads trailers from, so a description
   that ends in trailer-like lines (`Tests: 5 passed`, `Task: SWG-3`) never becomes the merge revision's trailers. The
   message goes to Lore as one argument and Lore keeps it whole. A Lore

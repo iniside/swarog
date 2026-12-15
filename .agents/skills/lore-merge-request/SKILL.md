@@ -66,8 +66,10 @@ and the hand-off change.
    it is fixed. Then end the turn with a new report as in 5. A push moves the
    source head, so earlier verdicts show `older revision`.
 7. **Resumed with PASS:**
-   `tracker --profile implementer mr merge <id> --task SWG-<n> --agent <your agent type> --model <model>`;
-   the three flags are required and sign the merge revision. When only
+   `tracker --profile implementer mr merge <id> --task SWG-<n> --agent <your agent type> [--model <model>]`;
+   the flags sign the merge revision. `--task` and `--agent` are required; without `--model` the model of
+   your own claim on the task signs (the one `claim --model` set in step 1), and a claim without a model is
+   refused. When only
    non-blocking findings remain and `mr show` still blocks the merge, add
    `--override "<reason>"` instead of another round; the repository rules
    must allow it (`mr rules`), and it covers only the current source head.

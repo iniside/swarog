@@ -207,9 +207,12 @@ fn one_line(name: &str, value: &str) -> Result<(), Fail> {
     Ok(())
 }
 
+/// `--task`, `--agent` and `--model`, in that order.
+pub type SigningFlags<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
+
 /// The `--task`, `--agent` and `--model` values, each refused unless it is one non-empty line, and trimmed:
 /// `tracker lore` and `tracker mr merge` both sign with these trimmed values.
-pub fn signing_flags(args: &Args) -> Result<(Option<&str>, Option<&str>, Option<&str>), Fail> {
+pub fn signing_flags(args: &Args) -> Result<SigningFlags<'_>, Fail> {
     Ok((signing_flag(args, "task")?, signing_flag(args, "agent")?, signing_flag(args, "model")?))
 }
 
@@ -217,6 +220,23 @@ fn signing_flag<'a>(args: &'a Args, name: &str) -> Result<Option<&'a str>, Fail>
     let Some(value) = args.value(name)? else { return Ok(None) };
     one_line(name, value)?;
     Ok(Some(value.trim()))
+}
+
+fn my_claims(session: &crate::http::Session) -> Result<serde_json::Value, Fail> {
+    session.call(crate::routes::route("tracker.myClaims"), &[], Some(&serde_json::json!({ "cursor": "", "limit": 0 })))
+}
+
+/// The model of the caller's own claim on `key` (`tracker.myClaims` lists only the claims held by or for the caller).
+pub fn claim_model(session: &crate::http::Session, key: &str) -> Result<String, Fail> {
+    let answer = my_claims(session)?;
+    let claim = crate::claims::items(&answer).iter().find(|item| item["key"].as_str().is_some_and(|held| held.eq_ignore_ascii_case(key)));
+    let Some(claim) = claim else {
+        return Err(Fail::usage(format!("you hold no claim on task {key}; pass --model")));
+    };
+    match claim["claim_model"].as_str().map(str::trim).filter(|model| !model.is_empty()) {
+        Some(model) => Ok(model.to_string()),
+        None => Err(Fail::usage(format!("task {key} has no claim model; pass --model"))),
+    }
 }
 
 /// Refuses an item key the tracker does not know (its `tracker.getItem` answer, a 404 included).
@@ -247,7 +267,7 @@ fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
             Some(flag.to_string())
         }
         (None, None) => {
-            let answer = session.call(crate::routes::route("tracker.myClaims"), &[], Some(&serde_json::json!({ "cursor": "", "limit": 0 })))?;
+            let answer = my_claims(&session)?;
             match crate::claims::items(&answer) {
                 [one] => Some(one["key"].as_str().filter(|key| !key.is_empty()).ok_or_else(|| Fail::failed("a claim without a key"))?.to_string()),
                 [] => return Err(Fail::usage("no claimed item to sign the commit with: claim one or name it with --task <key>")),

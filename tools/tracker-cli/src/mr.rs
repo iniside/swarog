@@ -369,7 +369,12 @@ fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str;
     }
     let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
     let (code, status) = steps.capture(&["status"])?;
-    let copy = if code == 0 { repository_line(&status) } else { None };
+    if code != 0 {
+        return Err(Fail::usage(format!(
+            "branch names resolve only in a working copy of repository {repository}, and `lore status` exited {code} in the current directory: pass --source and --target as branch ids (32 lowercase hex)"
+        )));
+    }
+    let copy = repository_line(&status);
     if copy.as_deref() != Some(repository) {
         let here = copy.map_or_else(|| "no Lore working copy".to_string(), |copy| format!("a working copy of repository {copy}"));
         return Err(Fail::usage(format!(
@@ -514,20 +519,26 @@ fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mu
 /// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
 /// revision's message is [`merge_message`] of the source branch's name, the merge request's title and description
-/// and the `--task`, `--agent` and `--model` trailers: all three required (a missing one is a usage error before
-/// any request), validated and trimmed as `tracker lore` does (one non-empty line; a task key the tracker does
-/// not know is refused before anything runs; no claim lookup). Requiring them keeps the trailers the message's
-/// last paragraph, so a description that ends in trailer-like lines is never read as the revision's trailers.
+/// and the `--task`, `--agent` and `--model` trailers: `--task` and `--agent` required (a missing one is a usage
+/// error before any request), `--model` else the model of the caller's own claim on the task, validated and trimmed
+/// as `tracker lore` does (one non-empty line; a task key the tracker does not know is refused before anything runs).
+/// The trailers are always written, so they stay the message's last paragraph and a description that ends in
+/// trailer-like lines is never read as the revision's trailers.
 pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["override", "task", "agent", "model"])?;
     let id = args::one_word(rest, "a merge request id")?;
     let reason = args.value("override")?;
     let (task, agent, model) = match lore::signing_flags(args)? {
-        (Some(task), Some(agent), Some(model)) => (task, agent, model),
-        _ => return Err(Fail::usage("`mr merge` needs --task <item>, --agent <type> and --model <m>: they sign the merge revision")),
+        (Some(task), Some(agent), model) => (task, agent, model),
+        _ => return Err(Fail::usage("`mr merge` needs --task <item> and --agent <type> (and --model <m>, else your claim's): they sign the merge revision")),
     };
     let session = own_session(ctx)?;
     lore::known_task(&session, task)?;
+    let model = match model {
+        Some(model) => model.to_string(),
+        None => lore::claim_model(&session, task)?,
+    };
+    let model = model.as_str();
     let mut view = get(&session, id, "", 1)?;
     let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
     if let (Some(reason), true) = (reason, blocked) {
@@ -615,14 +626,17 @@ impl LoreSteps<'_> {
             return Ok(name.to_string());
         }
         let (code, stdout) = self.capture(&["branch", "info", name])?;
-        if code != 0 {
-            let said = stdout.lines().map(without_escapes).map(|line| line.trim().to_string()).find(|line| !line.is_empty());
-            let said = said.map(|line| format!(": {line}")).unwrap_or_default();
-            return Err(Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {code}{said}")));
+        match code {
+            0 => {}
+            LORE_NOT_FOUND => return Err(Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {code}"))),
+            _ => return Err(Fail::failed(format!("cannot resolve branch {name}: `lore branch info {name}` exited {code}"))),
         }
         id_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
     }
 }
+
+/// Lore's exit code for `NotFound` (lore-base/src/error.rs:406, `#[ffi_code(79)]`).
+const LORE_NOT_FOUND: i32 = 79;
 
 fn stopped(words: &[&str], code: i32) -> Fail {
     Fail::failed(format!("`lore {}` exited {code}; the merge stopped there", words.join(" ")))
