@@ -20,13 +20,14 @@ use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
-use crate::pages::{self, rfc3339_ms};
+use crate::pages::{self, rfc3339_ms, RepoView};
 use crate::pages_history::{clock, date};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
 
-pub(crate) const TEMPLATES: [(&str, &str); 3] = [
+pub(crate) const TEMPLATES: [(&str, &str); 4] = [
+    ("repo-tracker.html", include_str!("templates/repo-tracker.html")),
     ("tracker-projects.html", include_str!("templates/tracker-projects.html")),
     ("tracker-project-new.html", include_str!("templates/tracker-project-new.html")),
     ("tracker-my-agents.html", include_str!("templates/tracker-my-agents.html")),
@@ -154,7 +155,7 @@ pub(crate) fn valid_project_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Shared project header and tab links rendered by `tracker-project.html`.
+/// Shared project header and tab links rendered by the layout the tracker page extends (`layout`).
 #[derive(Serialize)]
 pub(crate) struct ProjectChrome {
     pub(crate) key: String,
@@ -165,17 +166,42 @@ pub(crate) struct ProjectChrome {
     pub(crate) role_tone: &'static str,
     pub(crate) can_write: bool,
     pub(crate) can_admin: bool,
+    /// The link base of the project's own pages: `/t/{key}`, or `/r/{id}` under its repository.
+    pub(crate) base: String,
     pub(crate) href: String,
     pub(crate) docs_href: String,
     pub(crate) new_item_href: String,
     pub(crate) settings_href: String,
     pub(crate) repo_href: Option<String>,
+    /// The template the tracker page extends: `tracker-project.html`, or `repo-tracker.html` under the repository.
+    pub(crate) layout: &'static str,
+    /// The repository head and tabs `repo-tracker.html` draws; none under `/t/{key}`.
+    pub(crate) repo: Option<RepoView>,
 }
 
 impl ProjectChrome {
+    /// The chrome of the project's pages under `/t/{key}`.
     pub(crate) fn of(project: &Project, signed_in: bool) -> Self {
-        let seg = encode_key(&project.key);
-        let href = format!("/t/{seg}");
+        let base = format!("/t/{}", encode_key(&project.key));
+        let links = [base.clone(), format!("{base}/docs"), format!("{base}/items/new"), format!("{base}/settings")];
+        Self::at(project, signed_in, base, links, "tracker-project.html", None)
+    }
+
+    /// The chrome of the project's pages under its repository `repo` (`/r/{id}`).
+    pub(crate) fn in_repository(project: &Project, signed_in: bool, repo: RepoView) -> Self {
+        let base = repo.href.clone();
+        let links = [format!("{base}/issues"), format!("{base}/docs"), format!("{base}/issues/new"), format!("{base}/settings/tracker")];
+        Self::at(project, signed_in, base, links, "repo-tracker.html", Some(repo))
+    }
+
+    fn at(
+        project: &Project,
+        signed_in: bool,
+        base: String,
+        [href, docs_href, new_item_href, settings_href]: [String; 4],
+        layout: &'static str,
+        repo: Option<RepoView>,
+    ) -> Self {
         let has = |action: &str| signed_in && project.actions.iter().any(|a| a == action);
         let (role, role_tone) = if has("admin") {
             (Some("admin"), "ok")
@@ -199,11 +225,14 @@ impl ProjectChrome {
             role_tone,
             can_write: has("write"),
             can_admin: has("admin"),
-            docs_href: format!("{href}/docs"),
-            new_item_href: format!("{href}/items/new"),
-            settings_href: format!("{href}/settings"),
+            base,
             href,
+            docs_href,
+            new_item_href,
+            settings_href,
             repo_href,
+            layout,
+            repo,
         }
     }
 }
@@ -559,3 +588,6 @@ async fn release_claim(
 #[cfg(test)]
 #[path = "tracker_pages_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tracker_chrome_tests.rs"]
+mod chrome_tests;

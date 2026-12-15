@@ -16,7 +16,7 @@ use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
-use crate::browse_pages::COUNT_BUDGET;
+use crate::browse_pages::{open_with_project, TrackerOpening, COUNT_BUDGET};
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, USER_ID};
@@ -29,6 +29,7 @@ const REPO_ID: &str = "0123456789abcdef0123456789abcdef";
 
 struct Fixture {
     app: Router,
+    portal: Arc<Portal>,
     cookie: String,
     session: Arc<Session>,
     gateway: FakeGateway,
@@ -79,8 +80,8 @@ async fn fixture(with_public_client: bool, empty_repo: bool) -> Fixture {
     let cookie = random_token();
     let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
-    let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { app, cookie, session, gateway, _issuer: issuer }
+    let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    Fixture { app, portal, cookie, session, gateway, _issuer: issuer }
 }
 
 impl Fixture {
@@ -458,4 +459,41 @@ async fn repository_page_shows_issues_and_docs_tabs_when_linked_and_degrades_on_
     let late_anon = f.get_anon(&repo_url).await;
     assert_eq!(late_anon.status(), StatusCode::OK);
     assert!(started.elapsed() < COUNT_BUDGET * 3, "repo lookup must respect COUNT_BUDGET");
+}
+
+#[tokio::test]
+async fn repository_tracker_open_requires_the_project_and_answers_tracker_errors() {
+    let f = fixture(true, true).await;
+    let session = Some(&*f.session);
+
+    let Err(unlinked) = open_with_project(&f.portal, session, REPO_ID).await else { panic!("a repository with no project opened") };
+    assert!(matches!(unlinked, TrackerOpening::Tracker(crate::gateway::OpError::NotFound)));
+    let unlinked = unlinked.answer(&f.portal, session).await;
+    assert_eq!(unlinked.status(), StatusCode::NOT_FOUND);
+    let unlinked = body(unlinked).await;
+    assert!(unlinked.contains("This project does not exist, or you may not read it."), "{unlinked}");
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+    }
+    let Ok((opened, project)) = open_with_project(&f.portal, session, REPO_ID).await else { panic!("the linked project did not open") };
+    assert_eq!(project.key, "ASH");
+    assert_eq!(opened.project.map(|p| p.key).as_deref(), Some("ASH"));
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "tracker down".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/by-repository"));
+    }
+    let Err(down) = open_with_project(&f.portal, session, REPO_ID).await else { panic!("a tracker 503 opened the page") };
+    assert!(matches!(down, TrackerOpening::Tracker(crate::gateway::OpError::Unavailable(_))));
+    assert_eq!(down.answer(&f.portal, session).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let Err(missing) = open_with_project(&f.portal, session, "fedcba9876543210fedcba9876543210").await else {
+        panic!("an unknown repository opened")
+    };
+    assert!(matches!(missing, TrackerOpening::Repository(_)));
+    assert_eq!(missing.answer(&f.portal, session).await.status(), StatusCode::NOT_FOUND);
 }

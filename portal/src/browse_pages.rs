@@ -22,6 +22,7 @@ use crate::file_highlight;
 use crate::file_types::{self, Serve};
 use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
+use crate::gateway::tracker_types::Project;
 use crate::gateway::{owned_by, Lock, OpError};
 use crate::lock_release::{self, Current};
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
@@ -39,6 +40,7 @@ use crate::read_budget;
 use crate::request_id;
 use crate::session::Session;
 use crate::shell;
+use crate::tracker_pages::{project_not_found, valid_project_key};
 use crate::views::{Accounts, Bell, User, BELL_ROWS};
 use crate::Portal;
 
@@ -213,8 +215,8 @@ pub(crate) struct Opened<'a> {
     pub(crate) branch: Branch,
     /// What the Merge requests tab counts.
     pub(crate) merge_requests: Option<i64>,
-    /// The linked tracker project's key, when readable.
-    pub(crate) tracker_key: Option<String>,
+    /// The linked tracker project, when readable.
+    pub(crate) project: Option<Project>,
     /// The revision a Files tab page reads in place of the branch's head (`?rev=`, [`open_files`]); none on the head.
     pinned: Option<Pinned>,
 }
@@ -234,13 +236,64 @@ pub(crate) async fn open<'a>(
     open_counting(portal, session, id, true).await
 }
 
-/// Opens repository `id` for one page; `count` reads the open merge requests its Merge requests tab counts.
+/// Opens repository `id` for one page; `count` reads the open merge requests its Merge requests tab counts. The
+/// linked project is read best-effort ([`linked_project`]).
 pub(crate) async fn open_counting<'a>(
     portal: &'a Portal,
     session: Option<&Session>,
     id: &str,
     count: bool,
 ) -> Result<Opened<'a>, BrowseError> {
+    Ok(open_reading(portal, session, id, count, false).await?.0)
+}
+
+/// Why a repository's tracker page did not open: the repository's own read failed, or the read of its project did.
+pub(crate) enum TrackerOpening {
+    Repository(BrowseError),
+    Tracker(OpError),
+}
+
+impl TrackerOpening {
+    /// The page the failure answers: the repository's state page, the tracker's Not found page when the repository
+    /// has no project the caller reads, or the state page of the tracker's error.
+    pub(crate) async fn answer(self, portal: &Portal, session: Option<&Session>) -> Response {
+        match self {
+            TrackerOpening::Repository(error) => failed(portal, session, &error).await,
+            TrackerOpening::Tracker(OpError::NotFound) => project_not_found(portal, signed_in(portal, session).await),
+            TrackerOpening::Tracker(error) => failed(portal, session, &BrowseError::from(error)).await,
+        }
+    }
+}
+
+/// Repository `id` opened for a `/r/{id}` tracker page with its project, which the page needs: unlike the Files page's
+/// best-effort read, a failed project read fails the page as the tracker's error, and a repository with no project
+/// the caller reads is the tracker's Not found.
+pub(crate) async fn open_with_project<'a>(
+    portal: &'a Portal,
+    session: Option<&Session>,
+    id: &str,
+) -> Result<(Opened<'a>, Project), TrackerOpening> {
+    let (opened, read) = open_reading(portal, session, id, true, true).await.map_err(TrackerOpening::Repository)?;
+    match read {
+        Ok(Some(project)) if valid_project_key(&project.key) => Ok((opened, project)),
+        Ok(Some(project)) => {
+            let error = format!("tracker.projectByRepository answered invalid key {:?}", project.key);
+            Err(TrackerOpening::Repository(BrowseError::Failed(error)))
+        }
+        Ok(None) => Err(TrackerOpening::Tracker(OpError::NotFound)),
+        Err(error) => Err(TrackerOpening::Tracker(error)),
+    }
+}
+
+/// Opens repository `id` with its linked project's read: `required` passes the read's error on beside the opened
+/// repository, otherwise the read is [`linked_project`]'s and never fails.
+async fn open_reading<'a>(
+    portal: &'a Portal,
+    session: Option<&Session>,
+    id: &str,
+    count: bool,
+    required: bool,
+) -> Result<(Opened<'a>, Result<Option<Project>, OpError>), BrowseError> {
     let Some(id) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
         return Err(BrowseError::NotFound);
@@ -273,12 +326,19 @@ pub(crate) async fn open_counting<'a>(
             _ => None,
         }
     };
-    let linked = linked_project(portal, token.as_deref(), &hex);
-    let (branches, merge_requests, tracker_key) = tokio::join!(repo.branches(), counted, linked);
+    let linked = async {
+        if required {
+            portal.gateway.tracker(token.as_deref()).project_by_repository(&hex).await.map(Some)
+        } else {
+            Ok(linked_project(portal, token.as_deref(), &hex).await)
+        }
+    };
+    let (branches, merge_requests, read) = tokio::join!(repo.branches(), counted, linked);
     let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
     let branch = default_branch.clone();
-    Ok(Opened {
+    let project = read.as_ref().ok().cloned().flatten().filter(|project| valid_project_key(&project.key));
+    let opened = Opened {
         repo,
         known,
         listed,
@@ -287,12 +347,13 @@ pub(crate) async fn open_counting<'a>(
         default_branch,
         branch,
         merge_requests,
-        tracker_key,
+        project,
         pinned: None,
-    })
+    };
+    Ok((opened, read))
 }
 
-async fn linked_project(portal: &Portal, bearer: Option<&str>, hex: &str) -> Option<String> {
+async fn linked_project(portal: &Portal, bearer: Option<&str>, hex: &str) -> Option<Project> {
     let tracker = portal.gateway.tracker(bearer);
     let found = read_budget::within(COUNT_BUDGET, "the linked tracker project", async {
         match tracker.project_by_repository(hex).await {
@@ -300,11 +361,8 @@ async fn linked_project(portal: &Portal, bearer: Option<&str>, hex: &str) -> Opt
             Err(OpError::NotFound) => Ok(None),
             Err(error) => Err(error),
         }
-    })
-    .await?;
-    found
-        .map(|project| project.key)
-        .filter(|key| crate::tracker_pages::valid_project_key(key))
+    });
+    found.await.flatten()
 }
 
 /// The query of a Files tab page: the branch it reads, and the revision (its signature in hex) it reads instead of
@@ -433,8 +491,8 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
-        if let Some(key) = &self.tracker_key {
-            let encoded = crate::tracker_pages::encode_key(key);
+        if let Some(project) = &self.project {
+            let encoded = crate::tracker_pages::encode_key(&project.key);
             view.tracker_issues = Some(format!("/t/{encoded}"));
             view.tracker_docs = Some(format!("/t/{encoded}/docs"));
         }

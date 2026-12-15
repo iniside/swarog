@@ -1,0 +1,40 @@
+{% extends "repo.html" %}
+{% set repo = project.repo %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .quote { border-left: 3px solid var(--border); padding: 2px 10px; margin: 6px 0; color: var(--text-2); font-size: 13px; }
+    .tbl-toolbar a.filter-chip { text-decoration: none; }
+    .tbl-toolbar .menu { max-height: 320px; overflow-y: auto; min-width: 200px; }
+    .tbl-toolbar .menu-item { text-decoration: none; }
+  </style>
+{% endblock %}
+{% block crumb_tail %}{% block project_crumb %}<span class="cur">Items</span>{% endblock %}{% endblock %}
+{% block body %}
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px"><span class="mono">{{ project.key }}</span><span>{{ project.name }}</span>{% if project.public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}{% if user and project.role %}<span class="badge {{ project.role_tone }}">{{ project.role }}</span>{% endif %}</h2>
+          {%- if project.description %}
+          <div class="muted">{{ project.description }}</div>
+          {%- endif %}
+        </div>
+        {%- if user and project.can_write %}
+        <a class="btn primary" href="{{ project.new_item_href }}">New item</a>
+        {%- endif %}
+      </div>
+      {%- if not user %}
+      <div class="banner info" style="margin-bottom: 12px"><div class="grow">You are not signed in. You see public projects only and cannot write. <a href="/login">Sign in</a> to create or change items.</div></div>
+      {%- endif %}
+      <div class="tabs">
+        <a class="tab{% if tab is defined and tab == "items" %} on{% endif %}" href="{{ project.href }}">Items</a>
+        <a class="tab{% if tab is defined and tab == "docs" %} on{% endif %}" href="{{ project.docs_href }}">Docs</a>
+        {%- if user and project.can_write %}
+        <a class="tab" href="{{ project.new_item_href }}">New item</a>
+        {%- endif %}
+        {%- if project.can_admin %}
+        <a class="tab{% if tab is defined and tab == "settings" %} on{% endif %}" href="{{ project.settings_href }}">Settings</a>
+        {%- endif %}
+      </div>
+      {%- block project_body %}{% endblock %}
+{%- endblock %}
