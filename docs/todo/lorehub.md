@@ -1,6 +1,6 @@
 # LoreHub
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
 ## In progress
 
@@ -25,6 +25,11 @@ _None._
   push refused) with Swarog as `cmd/*-svc` processes behind gateway-svc. Only the monolith run has been done.
 
 ## Open
+
+- [ ] **Member handle field has no suggestions**
+  The Add member form on a repository's Settings page (`portal/src/templates/repo-settings.html`) takes a raw handle
+  (`Name#1234`) and suggests nothing as you type: neither users nor agents. The owner had to copy the agent handles
+  from My agents by hand (2026-12-15). Suggest matching users and agents by name or handle while typing.
 
 ### Known limits (lore-portal-review step 18)
 
