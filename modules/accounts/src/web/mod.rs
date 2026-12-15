@@ -45,6 +45,10 @@ const GOOGLE_ERROR: &str = "Sign-in with Google failed. Please try again.";
 
 const TOKENS_CSS: &str = include_str!("../../../../UILayout/design-system/tokens.css");
 const BUNDLE_CSS: &str = include_str!("../../../../UILayout/design-system/components/bundle.css");
+const FONTS_CSS: &str = include_str!("../../../../UILayout/design-system/fonts.css");
+const INTER_REGULAR: &[u8] = include_bytes!("../../../../UILayout/design-system/fonts/Inter-Regular.woff2");
+const INTER_MEDIUM: &[u8] = include_bytes!("../../../../UILayout/design-system/fonts/Inter-Medium.woff2");
+const INTER_BOLD: &[u8] = include_bytes!("../../../../UILayout/design-system/fonts/Inter-Bold.woff2");
 const BASE_TMPL: &str = include_str!("templates/base.html.tmpl");
 const LOGIN_TMPL: &str = include_str!("templates/login.html.tmpl");
 const LANDING_TMPL: &str = include_str!("templates/landing.html.tmpl");
@@ -286,6 +290,10 @@ pub(crate) fn router(web: Arc<Web>) -> Router {
         .route("/accounts/oidc/google", post(google_start))
         .route("/accounts/oidc/logout", post(logout))
         .route("/accounts/oidc/assets/tokens.css", get(|| css(TOKENS_CSS)))
+        .route("/accounts/oidc/assets/fonts.css", get(|| css(FONTS_CSS)))
+        .route("/accounts/oidc/assets/fonts/Inter-Regular.woff2", get(|| font(INTER_REGULAR)))
+        .route("/accounts/oidc/assets/fonts/Inter-Medium.woff2", get(|| font(INTER_MEDIUM)))
+        .route("/accounts/oidc/assets/fonts/Inter-Bold.woff2", get(|| font(INTER_BOLD)))
         .route("/accounts/oidc/assets/bundle.css", get(|| css(BUNDLE_CSS)))
         .layer(middleware::from_fn(security_headers))
         .with_state(web)
@@ -310,6 +318,10 @@ async fn security_headers(req: Request, next: Next) -> Response {
 
 async fn css(body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], body).into_response()
+}
+
+async fn font(body: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, "font/woff2")], body).into_response()
 }
 
 fn session_lookup_failed(e: sqlx::Error) -> Response {

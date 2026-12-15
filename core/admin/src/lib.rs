@@ -27,7 +27,7 @@
 //! failure: `adminctl create-user` mints one (an installer's `--admin` runs it).
 //!
 //! Routes (mounted via `ctx.mount`, security headers on these routers only):
-//! `GET /admin/assets/{tokens.css,bundle.css,portal.css,admin.js,htmx.min.js}` (ungated),
+//! `GET /admin/assets/{tokens.css,fonts.css,fonts/Inter-*.woff2,bundle.css,portal.css,admin.js,htmx.min.js}` (ungated),
 //! `GET|POST /admin/login`, `POST /admin/logout`, and the control-plane portal in
 //! [`routes`]: `GET /admin`, `/admin/p/{module}/{page}`, `/admin/e/{kind}/{id}`,
 //! `/admin/_panel/{module}/{contribution}`, `/admin/_menu/{kind}/{id}`, `/admin/_search`,
@@ -60,7 +60,10 @@ mod portal_provider;
 mod render;
 mod routes;
 mod session;
-pub(crate) use assets::{asset, ADMIN_JS, BUNDLE_CSS, CSS, HTMX_JS, JS, PORTAL_CSS, TOKENS_CSS};
+pub(crate) use assets::{
+    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS, PORTAL_CSS,
+    TOKENS_CSS,
+};
 pub use drawn_orders::drawn_orders;
 pub use identity::{normalize_username, parse_role, role_name};
 pub use migrations::migrate_users;

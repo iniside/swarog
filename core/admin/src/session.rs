@@ -24,7 +24,10 @@ use sqlx::PgPool;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::engine;
-use crate::{asset, ADMIN_JS, BUNDLE_CSS, CSS, HTMX_JS, JS, PORTAL_CSS, TOKENS_CSS};
+use crate::{
+    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS, PORTAL_CSS,
+    TOKENS_CSS,
+};
 
 /// The session cookie name.
 pub(crate) const SESSION_COOKIE: &str = "admin_session";
@@ -83,6 +86,10 @@ enum LoginOutcome {
 pub(crate) fn router(state: Arc<AdminState>) -> Router {
     Router::new()
         .route("/admin/assets/tokens.css", get(|| asset(CSS, TOKENS_CSS)))
+        .route("/admin/assets/fonts.css", get(|| asset(CSS, FONTS_CSS)))
+        .route("/admin/assets/fonts/Inter-Regular.woff2", get(|| font(INTER_REGULAR)))
+        .route("/admin/assets/fonts/Inter-Medium.woff2", get(|| font(INTER_MEDIUM)))
+        .route("/admin/assets/fonts/Inter-Bold.woff2", get(|| font(INTER_BOLD)))
         .route("/admin/assets/bundle.css", get(|| asset(CSS, BUNDLE_CSS)))
         .route("/admin/assets/portal.css", get(|| asset(CSS, PORTAL_CSS)))
         .route("/admin/assets/admin.js", get(|| asset(JS, ADMIN_JS)))

@@ -145,6 +145,10 @@ async fn assets_are_served_with_their_content_type() {
         ("/assets/tokens.css", "text/css; charset=utf-8"),
         ("/assets/bundle.css", "text/css; charset=utf-8"),
         ("/assets/boot.js", "application/javascript; charset=utf-8"),
+        ("/assets/fonts.css", "text/css; charset=utf-8"),
+        ("/assets/fonts/Inter-Regular.woff2", "font/woff2"),
+        ("/assets/fonts/Inter-Medium.woff2", "font/woff2"),
+        ("/assets/fonts/Inter-Bold.woff2", "font/woff2"),
     ] {
         let response = get(path).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
