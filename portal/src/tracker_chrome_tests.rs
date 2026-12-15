@@ -5,7 +5,7 @@ use lore_wire::lore::model::v1::Branch;
 use serde_json::json;
 
 use super::*;
-use crate::lore::{ListedRepository, Listing};
+use crate::lore::{ListedRepository, Listing, RepositoryId};
 use crate::views::Views;
 
 const HEX: &str = "01010101010101010101010101010101";
@@ -65,7 +65,8 @@ fn chrome_under_the_project_links_to_t() {
     assert_eq!(chrome.docs_href, "/t/ASH/docs");
     assert_eq!(chrome.new_item_href, "/t/ASH/items/new");
     assert_eq!(chrome.settings_href, "/t/ASH/settings");
-    assert_eq!(chrome.repo_href.as_deref(), Some(&*format!("/r/{}", HEX)));
+    // A `/t/{key}` page reads no repository: it carries no repository id (decision 5).
+    assert_eq!(chrome.repo_href, None);
     assert_eq!(chrome.layout, "tracker-project.html");
     assert!(chrome.repo.is_none());
     assert!(chrome.can_admin && chrome.can_write);
@@ -80,6 +81,7 @@ fn chrome_under_the_repository_links_to_r() {
     assert_eq!(chrome.docs_href, format!("{r}/docs"));
     assert_eq!(chrome.new_item_href, format!("{r}/issues/new"));
     assert_eq!(chrome.settings_href, format!("{r}/settings/tracker"));
+    assert_eq!(chrome.repo_href.as_deref(), Some(r.as_str()));
     assert_eq!(chrome.layout, "repo-tracker.html");
     assert_eq!(chrome.repo.as_ref().map(|repo| repo.href.as_str()), Some(r.as_str()));
     assert!(chrome.can_write && !chrome.can_admin);

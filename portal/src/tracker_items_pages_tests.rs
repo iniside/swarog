@@ -232,11 +232,12 @@ async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
     let back_page1 = body(f.get_anon(&prev_href).await).await;
     assert!(back_page1.contains("ASH-52"), "{back_page1}");
 
-    // Signed-in view shows admin badge, Settings tab, New item button, and linked repo link.
+    // Signed-in view shows admin badge, Settings tab and New item button; a `/t/{key}` page reads no repository, so it
+    // carries no repository id (decision 5).
     let signed_page = body(f.get("/t/ASH").await).await;
     assert!(signed_page.contains(&escaped("/t/ASH/items/new")), "{signed_page}");
     assert!(signed_page.contains(&escaped("/t/ASH/settings")), "{signed_page}");
-    assert!(signed_page.contains(&escaped(&format!("/r/{REPO_ID}"))), "{signed_page}");
+    assert!(!signed_page.contains(REPO_ID) && !signed_page.contains("Linked repository"), "{signed_page}");
 
     // Active area chip resolves area UUID to area name.
     let area_filtered = body(f.get(&format!("/t/ASH?q={}", encoded(&format!("area:{area_id}")))).await).await;

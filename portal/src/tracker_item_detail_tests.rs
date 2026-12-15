@@ -379,14 +379,15 @@ async fn links_render_expected_hrefs_and_anonymous_lore_review_fallback() {
     assert!(signed_page.contains("blocked by"), "{signed_page}");
     assert!(signed_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/docs/f1-plan"))), "{signed_page}");
     assert!(signed_page.contains("addressed by"), "{signed_page}");
-    assert!(signed_page.contains(&format!(r#"href="{}""#, escaped(&format!("/r/{REPO_ID}/rev/{REV_SIG}")))), "{signed_page}");
-    assert!(signed_page.contains(&format!(r#"href="{}""#, escaped(&format!("/r/{REPO_ID}/mr/{MR_ID}")))), "{signed_page}");
+    // Neither Lore target is readable in this fixture: no id and no link, only the placeholders.
+    assert!(!signed_page.contains(REV_SIG) && !signed_page.contains(MR_ID), "{signed_page}");
+    assert!(signed_page.contains("not available to you"), "{signed_page}");
     assert!(signed_page.contains("9c1d4e7a2b"), "{signed_page}");
 
-    // Anonymous: lore-review must be plain-text MR badge (no href to /r/.../mr/...).
+    // Anonymous: lore-review is the plain-text MR badge with no id (no href to /r/.../mr/...).
     let anon_page = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
     assert!(anon_page.contains(r#"<span class="badge plain">MR</span>"#), "{anon_page}");
-    assert!(anon_page.contains(MR_ID), "{anon_page}");
+    assert!(!anon_page.contains(MR_ID), "{anon_page}");
     assert!(!anon_page.contains(&escaped(&format!("/mr/{MR_ID}"))), "{anon_page}");
 
     // Signed-in with unlinked project repository: lore-review also falls back to plain-text MR badge.
@@ -447,15 +448,74 @@ async fn lore_links_show_commit_subject_and_merge_request_title_the_caller_reads
     assert!(!page.contains(&format!("{REPO_ID}:{REV_SIG}</")), "{page}");
     // A review shows `!<number> <title>`, linked to its merge request page.
     assert_eq!(link_href(&page, "!1 Item links show titles"), format!("/r/{REPO_ID}/mr/{shown}"));
-    // A merge request the caller cannot read keeps its raw id: no title leaks.
-    assert!(page.contains(&hidden), "{page}");
+    // A merge request the caller cannot read shows neither its title nor its id.
+    assert!(!page.contains(&hidden), "{page}");
     assert!(!page.contains("Secret review title"), "{page}");
+    assert!(page.contains("merge request") && page.contains("not available to you"), "{page}");
 
-    // Anonymous: the private repository's commit and the merge requests stay raw.
+    // Anonymous: the private repository's commit and the merge requests show no title and no id.
     let anon = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
-    assert!(anon.contains(&format!("{REPO_ID}:{REV_SIG}")), "{anon}");
+    assert!(!anon.contains(REV_SIG) && !anon.contains(&shown) && !anon.contains(&hidden), "{anon}");
     assert!(!anon.contains("commit links show their subject"), "{anon}");
-    assert!(anon.contains(&shown) && !anon.contains("Item links show titles"), "{anon}");
+    assert!(!anon.contains("Item links show titles"), "{anon}");
+}
+
+/// Decision 5: an unresolved Lore link reads "commit" or "merge request" and carries no id anywhere in the HTML.
+#[tokio::test]
+async fn unresolved_lore_links_show_no_id_for_a_signed_out_viewer_and_a_late_read() {
+    let f = fixture(false).await;
+    let mr = "6f1c2a9e-0b7d-4c55-9a3e-5d2f8b1c7e44";
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.projects[0]["repository"] = json!(REPO_ID);
+        state.tracker.add_item("ASH", "Main item", "bug", "open");
+        let mut added = Vec::new();
+        for (to_kind, to) in [("lore-revision", format!("{REPO_ID}:{REV_SIG}")), ("lore-review", mr.to_string())] {
+            state.tracker.links.push(json!({
+                "from": "ASH-1", "kind": "implemented-by", "to_kind": to_kind, "to": to,
+                "source": "commit", "source_ref": "", "created_by": HANDLE, "on_behalf_of": "", "model": "", "created_at": "2026-12-10T10:00:00Z"
+            }));
+            added.push(json!({ "kind": "implemented-by", "to_kind": to_kind, "to": to }));
+        }
+        // The History panel names the same links: it prints no id either.
+        state.tracker.history.insert(
+            "ASH-1".to_string(),
+            vec![json!({
+                "version": 2, "actor": HANDLE, "on_behalf_of": "", "model": "", "at": "2026-12-10T13:00:00Z",
+                "reason": "link", "changes": { "links": [null, added] }
+            })],
+        );
+    }
+    // The whole page: links panel, History panel and project head.
+    let no_id = |page: &str| {
+        assert!(page.contains(">commit<") && page.contains(">merge request<"), "{page}");
+        assert!(page.contains("not available to you"), "{page}");
+        for id in [REPO_ID, REV_SIG, mr] {
+            assert!(!page.contains(id), "{id} reached the page: {page}");
+        }
+    };
+
+    let anon = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
+    assert!(anon.contains("linked implemented-by commit; linked implemented-by merge request"), "{anon}");
+    no_id(&anon);
+
+    // A signed-in reader whose revision read runs past the budget gets the same placeholders.
+    {
+        let mut lore = f.gateway.lore.state.lock().unwrap();
+        let signature = crate::pages_history::unhex(REV_SIG).unwrap();
+        let revision = lore_wire::lore::thin_client::v1::Revision {
+            signature: signature.clone().into(),
+            commit_message: "fix: too late".to_string(),
+            number: 3,
+            ..Default::default()
+        };
+        lore.revisions.insert(signature.clone(), revision);
+        lore.late_revisions.insert(signature, crate::browse_pages::COUNT_BUDGET * 5);
+    }
+    let late = body(f.get("/t/ASH/i/ASH-1").await).await;
+    assert!(!late.contains("fix: too late"), "{late}");
+    no_id(&late);
 }
 
 #[tokio::test]

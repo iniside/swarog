@@ -459,7 +459,7 @@ pub(crate) async fn render_item_with_forms(
     );
 
     let claim = claim_view(&detail, now);
-    let mut link_groups = build_link_groups(links, &detail.item.key, &project, &chrome, user.is_some());
+    let mut link_groups = build_link_groups(links, &detail.item.key, &chrome);
     link_titles::titled(portal, session, bearer.as_deref(), &mut link_groups).await;
     let comments: Vec<CommentView> = comments
         .into_iter()

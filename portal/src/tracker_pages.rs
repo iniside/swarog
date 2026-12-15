@@ -18,7 +18,6 @@ use crate::gateway::tracker_types::{ItemSummary, Project, DEFAULT_PAGE_LIMIT};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
-use crate::lore::RepositoryId;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::pages::{self, rfc3339_ms, RepoView};
@@ -232,8 +231,9 @@ impl ProjectChrome {
         } else {
             (None, "plain")
         };
-        let repo_href = (!project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some())
-            .then(|| format!("/r/{}", project.repository));
+        // The repository's id reaches a page only through a repository the viewer opened: `/t/{key}` pages, which
+        // read no repository, carry none (decision 5).
+        let repo_href = repo.as_ref().map(|repo| repo.href.clone());
         Self {
             key: project.key.clone(),
             name: project.name.clone(),

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{Areas, ItemDetail, ItemHistoryEntry, Link, Project, VocabularyValue};
+use crate::gateway::tracker_types::{Areas, ItemDetail, ItemHistoryEntry, Link, VocabularyValue};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
@@ -85,7 +85,13 @@ pub(crate) struct LinkRow {
     pub(crate) display_kind: String,
     pub(crate) raw_kind: String,
     pub(crate) to_kind: String,
+    /// The raw target; never serialized, so no template can print it. A Lore row is read from it.
+    #[serde(skip)]
     pub(crate) raw_to: String,
+    /// The target the Unlink form posts: empty for a Lore row whose target the caller has not read.
+    pub(crate) unlink_to: String,
+    /// A Lore row whose target is not read: it shows a placeholder and no id.
+    pub(crate) unresolved: bool,
     pub(crate) target_label: String,
     /// Dim text after the label: a resolved commit's revision number and short signature.
     pub(crate) secondary: String,
@@ -354,11 +360,7 @@ fn valid_slug(slug: &str) -> bool {
     !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-fn valid_mr_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-}
-
-fn revision_href(value: &str) -> Option<String> {
+pub(super) fn revision_href(value: &str) -> Option<String> {
     let (repo, sig) = value.split_once(':')?;
     if RepositoryId::parse(repo).is_none()
         || sig.is_empty()
@@ -385,16 +387,12 @@ fn inverse_kind(kind: &str) -> String {
 pub(crate) fn build_link_groups(
     links: Vec<Link>,
     item_key: &str,
-    project: &Project,
     chrome: &ProjectChrome,
-    signed_in: bool,
 ) -> Vec<LinkGroup> {
     let mut item_rows = Vec::new();
     let mut doc_rows = Vec::new();
     let mut lore_rows = Vec::new();
     let mut external_rows = Vec::new();
-
-    let repo_ok = signed_in && !project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some();
 
     for link in links {
         let is_outgoing = link.from == item_key;
@@ -417,8 +415,10 @@ pub(crate) fn build_link_groups(
                 display_kind,
                 raw_kind: link.kind,
                 to_kind: link.to_kind,
+                unlink_to: link.to.clone(),
                 raw_to: link.to,
                 target_label,
+                unresolved: false,
                 href,
                 secondary: String::new(),
                 mr_badge: false,
@@ -432,8 +432,10 @@ pub(crate) fn build_link_groups(
                 display_kind,
                 raw_kind: link.kind,
                 to_kind: link.to_kind,
+                unlink_to: link.to.clone(),
                 raw_to: link.to,
                 target_label,
+                unresolved: false,
                 href,
                 secondary: String::new(),
                 mr_badge: false,
@@ -441,32 +443,20 @@ pub(crate) fn build_link_groups(
                 source,
                 removable,
             });
-        } else if link.to_kind == "lore-revision" {
+        } else if link.to_kind == "lore-revision" || link.to_kind == "lore-review" {
+            // The id stays out of the page until a read the caller may make resolves it (`tracker_item_links`).
+            let review = link.to_kind == "lore-review";
             lore_rows.push(LinkRow {
                 display_kind,
                 raw_kind: link.kind,
                 to_kind: link.to_kind,
                 raw_to: link.to,
-                href: revision_href(&target_label),
-                target_label,
+                unlink_to: String::new(),
+                target_label: (if review { "merge request" } else { "commit" }).to_string(),
+                href: None,
                 secondary: String::new(),
-                mr_badge: false,
-                external: false,
-                source,
-                removable,
-            });
-        } else if link.to_kind == "lore-review" {
-            let href = (repo_ok && valid_mr_id(&target_label))
-                .then(|| format!("/r/{}/mr/{}", project.repository, encode_key(&target_label)));
-            lore_rows.push(LinkRow {
-                display_kind,
-                raw_kind: link.kind,
-                to_kind: link.to_kind,
-                raw_to: link.to,
-                target_label,
-                href,
-                secondary: String::new(),
-                mr_badge: true,
+                unresolved: true,
+                mr_badge: review,
                 external: false,
                 source,
                 removable,
@@ -476,8 +466,10 @@ pub(crate) fn build_link_groups(
                 display_kind,
                 raw_kind: link.kind,
                 to_kind: link.to_kind,
+                unlink_to: link.to.clone(),
                 raw_to: link.to,
                 target_label,
+                unresolved: false,
                 href: None,
                 secondary: String::new(),
                 mr_badge: false,
@@ -517,7 +509,12 @@ fn val_text(val: Option<&Value>) -> String {
 
 fn format_link_entry(entry: &Value) -> String {
     let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("");
-    let to = entry.get("to").and_then(Value::as_str).unwrap_or("");
+    // A Lore target's id is not shown to a viewer who has not read it (decision 5).
+    let to = match entry.get("to_kind").and_then(Value::as_str) {
+        Some("lore-revision") => "commit",
+        Some("lore-review") => "merge request",
+        _ => entry.get("to").and_then(Value::as_str).unwrap_or(""),
+    };
     match (kind.is_empty(), to.is_empty()) {
         (false, false) => format!("{kind} {to}"),
         (false, true) => kind.to_string(),

@@ -2,8 +2,9 @@
 //! revision number and short signature beside it, a `lore-review` link `!<number> <title>` of its merge request and
 //! links to that merge request's page. Each target is read with the caller's credentials (a revision through the
 //! repository token the revision page uses, a merge request through `review.get`, signed in only); a target the
-//! caller cannot read, a malformed one, or a read that fails or runs late keeps the raw text and the link it had, so
-//! no title the caller may not read is shown.
+//! caller cannot read, a malformed one, or a read that fails or runs late stays unresolved: the row reads "commit" or
+//! "merge request" and carries no id and no link (decision 5), so neither a title nor an id the caller may not read is
+//! shown.
 
 use std::fmt::Display;
 use std::future::Future;
@@ -23,13 +24,13 @@ use crate::session::Session;
 use crate::tracker_pages::encode_key;
 use crate::Portal;
 
-use super::view::{LinkGroup, LinkRow};
+use super::view::{revision_href, LinkGroup, LinkRow};
 
 /// How many link targets one page reads at once.
 const READS_AT_ONCE: usize = 8;
 
 /// Gives the Lore rows of `groups` the titles of their targets, each read with the caller's `session` and its
-/// `bearer`; a row whose target is not read keeps what it had.
+/// `bearer`; a row whose target is not read stays unresolved.
 pub(super) async fn titled(portal: &Portal, session: Option<&Session>, bearer: Option<&str>, groups: &mut [LinkGroup]) {
     let rows = groups
         .iter_mut()
@@ -45,10 +46,15 @@ async fn title(portal: &Portal, session: Option<&Session>, bearer: Option<&str>,
         if let Some((subject, secondary)) = revision_title(portal, session, &row.raw_to).await {
             row.target_label = subject;
             row.secondary = secondary;
+            row.href = revision_href(&row.raw_to);
+            row.unresolved = false;
+            row.unlink_to = row.raw_to.clone();
         }
     } else if let Some((label, href)) = review_title(portal, bearer, &row.raw_to).await {
         row.target_label = label;
         row.href = Some(href);
+        row.unresolved = false;
+        row.unlink_to = row.raw_to.clone();
     }
 }
 
