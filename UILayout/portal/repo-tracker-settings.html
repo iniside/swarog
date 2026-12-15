@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: ashfall-game settings</title>
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+    .md h2 { font-size: 16px; margin: 0 0 8px; }
+    .md h3 { font-size: 13px; margin: 16px 0 6px; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .clone { display: flex; align-items: center; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clone .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .quote { border-left: 3px solid var(--border); padding: 2px 10px; margin: 6px 0; color: var(--text-2); font-size: 13px; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko#1024</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><span class="cur">Settings</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1042</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge ok">admin</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <!-- A signed-in viewer without write access sees here: <span class="ro-chip">Read only</span> (states.html, readonly) -->
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab" href="repo-issues.html">Issues <span class="count">9</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+        <a class="tab on" href="repo-settings.html">Settings</a>
+      </div>
+
+      <!-- tracker sub-head: project ASH of this repository -->
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span><span class="badge info">Public</span><span class="badge ok">admin</span></h2>
+          <div class="muted">Ashfall game project: bugs, tasks and decisions for the studio and its agents.</div>
+        </div>
+        <a class="btn primary" href="repo-issue-new.html">New item</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-issues.html">Items <span class="count">9</span></a>
+        <a class="tab" href="repo-issue-new.html">New item</a>
+        <a class="tab" href="repo-tracker-settings.html">Settings</a>
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Members</div><div class="panel-meta">5</div></div><div class="panel-body flush"><table class="tbl">
+            <thead><tr><th>Handle</th><th>Role</th><th class="act"></th></tr></thead><tbody>
+            <tr><td><b class="mono">Jonas#4821</b></td><td><span class="badge ok">creator</span></td><td class="act"></td></tr><tr><td><b class="mono">Aiko#1024</b> <span class="badge plain">you</span></td><td><span class="badge ok">admin</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for Aiko#1024"><option>viewer</option><option>contributor</option><option>maintainer</option><option selected>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr><tr><td><b class="mono">Elena#3307</b></td><td><span class="badge accent">maintainer</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for Elena#3307"><option>viewer</option><option>contributor</option><option selected>maintainer</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr><tr><td><b class="mono">Diego#5590</b></td><td><span class="badge plain">contributor</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for Diego#5590"><option>viewer</option><option selected>contributor</option><option>maintainer</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr><tr><td><b class="mono">Tomasz#2048</b></td><td><span class="badge plain">viewer</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><select class="select" aria-label="New role for Tomasz#2048"><option selected>viewer</option><option>contributor</option><option>maintainer</option><option>admin</option></select><button class="btn sm" type="button">Change role</button><button class="btn sm danger-ghost" type="button">Remove</button></div></td></tr>
+          </tbody></table></div><div class="panel-foot"><span class="dim small">Only roles you may grant are listed in Change role: you need every action the role holds. The last admin cannot be removed or demoted.</span></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Add member</div></div><div class="panel-body"><form class="form">
+            <label class="fl" for="mh">Handle</label><div><input id="mh" class="input mono" style="width: 280px" placeholder="for example Elena#3307"></div>
+            <label class="fl" for="mr">Role</label><div><select id="mr" class="select"><option>viewer</option><option selected>contributor</option><option>maintainer</option><option>admin</option></select><div class="help">Grantable roles: viewer, contributor, maintainer, admin.</div></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Add member</button></div>
+          </form></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Areas</div><div class="panel-meta">4</div></div><div class="panel-body flush"><table class="tbl">
+            <thead><tr><th>Name</th><th>Status</th><th class="act"></th></tr></thead><tbody>
+            <tr><td>Audio</td><td><span class="badge ok">active</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><input class="input" style="width: 140px" placeholder="New name" aria-label="New name"><button class="btn sm" type="button">Rename</button><button class="btn sm danger-ghost" type="button">Archive</button></div></td></tr><tr><td>Lighting</td><td><span class="badge ok">active</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><input class="input" style="width: 140px" placeholder="New name" aria-label="New name"><button class="btn sm" type="button">Rename</button><button class="btn sm danger-ghost" type="button">Archive</button></div></td></tr><tr><td>Pipeline</td><td><span class="badge ok">active</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><input class="input" style="width: 140px" placeholder="New name" aria-label="New name"><button class="btn sm" type="button">Rename</button><button class="btn sm danger-ghost" type="button">Archive</button></div></td></tr><tr><td>Rendering</td><td><span class="badge ok">active</span></td><td class="act"><div class="row" style="gap: 6px; justify-content: flex-end"><input class="input" style="width: 140px" placeholder="New name" aria-label="New name"><button class="btn sm" type="button">Rename</button><button class="btn sm danger-ghost" type="button">Archive</button></div></td></tr><tr><td><span class="dim">Cinematics (old)</span></td><td><span class="badge plain">archived</span></td><td class="act"></td></tr>
+          </tbody></table></div>
+          <div class="panel-foot"><form class="row" style="gap: 6px"><input class="input" style="width: 220px" placeholder="New area name" aria-label="New area name"><button class="btn sm" type="submit">Add area</button></form></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="banner err"><div class="grow">No account has the handle <span class="mono">Elena#3308</span>.</div></div>
+            <div class="banner err"><div class="grow"><span class="mono">Tomasz#2048</span> already holds a role on this project.</div></div>
+            <div class="banner err"><div class="grow">You may not give <span class="mono">admin</span>: it holds actions you do not hold.</div></div>
+            <div class="banner err"><div class="grow">The last admin cannot be removed or demoted.</div></div>
+            <div class="banner err"><div class="grow">The member's role changed since you loaded this page. Reload and try again.</div></div>
+            <div class="banner err"><div class="grow">An area named <span class="mono">Audio</span> already exists.</div></div>
+            <div class="banner err"><div class="grow">The visibility changed since you loaded this page. Reload and try again.</div></div>
+            <div class="banner err"><div class="grow">Type the project key exactly to delete it.</div></div>
+          </div></div>
+        </div>
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Visibility</div><div class="panel-meta"><span class="badge info">Public</span></div></div><div class="panel-body"><form class="form">
+            <input type="hidden" name="shown_public" value="true">
+            <div class="stack" style="gap: 8px">
+              <label class="row" style="gap: 8px"><input type="radio" name="vis2"><span class="badge plain">Private</span><span class="dim small">Only members can read it.</span></label>
+              <label class="row" style="gap: 8px"><input type="radio" name="vis2" checked><span class="badge info">Public</span><span class="dim small">Anyone can read it, signed in or not. Only members write.</span></label>
+            </div>
+            <div class="form-actions"><button class="btn primary" type="submit">Save visibility</button></div>
+          </form></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title" style="color: var(--err)">Danger zone</div></div><div class="panel-body"><form class="form">
+            <div class="muted">Deleting a project removes its items, members and areas for everyone. This cannot be undone.</div>
+            <label class="fl" for="dn">Type <span class="mono">ASH</span> to confirm</label><div><input id="dn" class="input mono" style="width: 100%" placeholder="ASH"></div>
+            <div class="form-actions"><button class="btn danger" type="submit">Delete project</button></div>
+          </form></div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

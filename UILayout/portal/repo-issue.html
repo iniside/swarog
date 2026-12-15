@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lore Portal: ashfall-game issues</title>
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; background: var(--bg); color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
+    .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+    .small { font-size: 12px; }
+
+    .md h2 { font-size: 16px; margin: 0 0 8px; }
+    .md h3 { font-size: 13px; margin: 16px 0 6px; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .clone { display: flex; align-items: center; gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .clone .mono { padding: 6px 10px; font-size: 12px; flex-grow: 1; background: var(--bg-sunken); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .clone .btn { border: 0; border-left: 1px solid var(--border); border-radius: 0; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .quote { border-left: 3px solid var(--border); padding: 2px 10px; margin: 6px 0; color: var(--text-2); font-size: 13px; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">Lore Portal</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><span class="cur">Issues</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1042</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+<div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge accent">write</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <!-- A signed-in viewer without write access sees here: <span class="ro-chip">Read only</span> (states.html, readonly) -->
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab on" href="repo-issues.html">Issues <span class="count">9</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+      </div>
+
+      <!-- tracker sub-head: project ASH of this repository -->
+      <div class="page-head">
+        <div class="grow">
+          <h2>Frostreach night fog pops at the ridge <span class="mr-id mono dim" style="font-size: 16px">ASH-41</span></h2>
+          <div class="row" style="margin-top: 6px; gap: 10px; font-size: 12.5px; color: var(--text-2)"><span class="badge accent">in-progress</span><span class="badge plain">bug</span><span class="badge plain">P2</span><span class="badge plain">regression</span><span class="dim">· version 4 · opened 3 d ago · updated 6 min ago</span></div>
+        </div>
+        <a class="btn" href="#edit">Edit</a>
+        <a class="btn" href="#state">Change state</a>
+        <a class="btn primary" href="#decide">Decide</a>
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Description</div></div><div class="panel-body md">
+            <p>Fog density jumps where the ridge meets the valley in the night variant. It started after the sky light swap (<span class="mono">ASH-40</span>).</p>
+            <ul><li>Repro: load <code>Frostreach_Lighting.umap</code>, night variant, fly to the ridge.</li><li>Expected: a smooth falloff.</li></ul>
+          </div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">Decisions</div><div class="panel-meta">1</div></div><div class="panel-body">
+            <div><b>Keep the 0.18 fog density; do not add a height falloff volume.</b></div>
+            <div class="quote">"Keep 0.18. The ridge looks right and a falloff volume costs 0.4 ms on console."</div>
+            <div class="dim small">Decided by <span class="mono">Elena#3307</span> · recorded by <span class="mono">Aiko#1024</span> with model <span class="mono">claude-opus-5</span> · 1 d ago</div>
+          </div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">Links</div></div><div class="panel-body flush">
+            <table class="tbl"><thead><tr><th>Kind</th><th>Target</th></tr></thead><tbody>
+              <tr><td>blocks</td><td><a class="key" href="#">ASH-42</a> <span class="dim">Ship the night variant</span> <span class="badge info">open</span></td></tr>
+              <tr><td>duplicates</td><td><a class="key" href="#">ASH-35</a> <span class="dim">Night variant looks flat</span> <span class="badge plain">duplicate</span></td></tr>
+              <tr><td>mentions</td><td><a class="key" href="#">ASH-39</a> <span class="dim">Pick the shadow cascade count</span> <span class="badge warn">needs-decision</span></td></tr>
+              <tr><td>discovered-from</td><td><a class="key" href="#">ASH-40</a> <span class="dim">Rebake lighting after the sky light swap</span> <span class="badge info">open</span></td></tr>
+              <tr><td>originates-from</td><td><a class="key" href="#">ASH-30</a> <span class="dim">Replace the baked sky light</span> <span class="badge ok">done</span></td></tr>
+              <tr><td>lore-revision</td><td><a class="mono" href="revision.html">7d41c0e2:3fe88a1</a> <span class="dim">external ref</span></td></tr>
+              <tr><td>lore-review</td><td><a class="mono" href="merge-request.html">!42</a> <span class="dim">ashfall-game, external ref</span></td></tr>
+              <tr><td>git-commit</td><td><span class="mono">9c1d4e7a2b</span> <span class="dim">tools-pipeline, external ref</span></td></tr>
+            </tbody></table>
+          </div>
+          <div class="panel-foot"><form class="row" style="gap: 6px"><select class="select" aria-label="Link kind"><option>blocks</option><option>duplicates</option><option>mentions</option><option>discovered-from</option><option>originates-from</option><option>lore-revision</option><option>lore-review</option><option>git-commit</option></select><input class="input mono" style="width: 220px" placeholder="ASH-12 or an external ref" aria-label="Link target"><button class="btn sm" type="submit">Add link</button></form></div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">Comments</div><div class="panel-meta">3</div></div><div class="panel-body stack">
+            <div class="thread" style="max-width: none"><div class="cmt"><span class="avatar" style="background: #d9488a; width: 24px; height: 24px; font-size: 11px">AT</span><div><div class="h"><b class="mono">Aiko#1024</b> <span class="dim">· 2 d ago</span></div><div>Lowered the density to 0.18. Checking the ridge in the night variant.</div></div></div></div>
+            <div class="thread" style="max-width: none"><div class="cmt"><span class="avatar" style="background: #6b5bd6; width: 24px; height: 24px; font-size: 11px">C5</span><div><div class="h"><b class="mono">claude-opus-5</b> <span class="badge plain">agent</span> <span class="dim small">on behalf of Aiko#1024</span> <span class="dim">· 1 d ago</span></div><div>Compared the rebake output with the previous pass: the jump is gone below the ridge line.</div></div></div></div>
+            <div class="thread" style="max-width: none"><div class="cmt"><span class="avatar" style="background: #c2630f; width: 24px; height: 24px; font-size: 11px">DR</span><div><div class="h"><b class="mono">Diego#5590</b> <span class="dim">· today 14:10</span></div><div>I take the delegate slot and verify on the console build.</div></div></div></div>
+            <div class="thread" style="max-width: none"><div style="padding: 10px 12px" class="stack">
+              <textarea class="textarea" style="min-height: 70px" placeholder="Leave a comment" aria-label="Leave a comment"></textarea>
+              <div class="row"><span class="dim small">On behalf of and model are optional</span><span class="grow"></span><input class="input" style="width: 150px" placeholder="on behalf of" aria-label="On behalf of"><input class="input mono" style="width: 150px" placeholder="model" aria-label="Model"><button class="btn primary" type="button">Comment</button></div>
+            </div></div>
+          </div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">History</div></div><div class="panel-body">
+            <div class="ev"><span>v4 · <b class="mono">Diego#5590</b> set delegate to <span class="mono">Diego#5590</span> · today 14:10</span></div>
+            <div class="ev"><span>v3 · <b class="mono">Aiko#1024</b> changed state open to in-progress · 1 d ago</span></div>
+            <div class="ev"><span>v2 · <b class="mono">claude-opus-5</b> for <span class="mono">Aiko#1024</span> changed priority P3 to P2 · 2 d ago</span></div>
+            <div class="ev"><span>v1 · <b class="mono">Aiko#1024</b> created the item · 3 d ago</span></div>
+          </div></div>
+
+          <div class="panel" id="edit"><div class="panel-head"><div class="panel-title">Edit</div><div class="panel-meta">expected version 4</div></div><div class="panel-body"><form class="form">
+            <input type="hidden" name="expected_version" value="4">
+            <label class="fl" for="et">Title</label><div><input id="et" class="input" style="width: 100%" value="Frostreach night fog pops at the ridge"></div>
+            <label class="fl" for="eb">Body</label><div><textarea id="eb" class="textarea" style="min-height: 80px">Fog density jumps where the ridge meets the valley in the night variant.</textarea></div>
+            <label class="fl" for="ety">Type</label><div><select id="ety" class="select"><option selected>bug</option><option>task</option><option>decision</option></select></div>
+            <label class="fl" for="epr">Priority</label><div><select id="epr" class="select"><option>none</option><option>P1</option><option selected>P2</option><option>P3</option></select></div>
+            <label class="fl" for="efl">Flags</label><div><input id="efl" class="input" style="width: 280px" value="regression"></div>
+            <label class="fl" for="ear">Area</label><div><select id="ear" class="select"><option>none</option><option selected>Lighting</option><option>Audio</option><option>Rendering</option><option>Pipeline</option></select><div class="help">Archived areas are not offered.</div></div>
+            <label class="fl" for="eow">Owner</label><div><input id="eow" class="input mono" value="Aiko#1024"></div>
+            <label class="fl" for="ede">Delegate</label><div><input id="ede" class="input mono" value="Diego#5590"></div>
+            <label class="fl" for="eob">On behalf of</label><div><input id="eob" class="input mono" placeholder="handle, optional"></div>
+            <label class="fl" for="emo">Model</label><div><input id="emo" class="input mono" placeholder="optional, at most 64 bytes"></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Save changes</button></div>
+          </form></div></div>
+
+          <div class="panel" id="state"><div class="panel-head"><div class="panel-title">Change state</div><div class="panel-meta">expected version 4</div></div><div class="panel-body"><form class="form">
+            <input type="hidden" name="expected_version" value="4">
+            <label class="fl" for="ns">State</label><div><select id="ns" class="select"><option>open</option><option selected>in-progress</option><option>needs-decision</option><option>needs-check</option><option>blocked</option><option>done</option><option>obsolete</option><option>duplicate</option></select></div>
+            <label class="fl" for="nr">Reason</label><div><input id="nr" class="input" style="width: 100%" placeholder="optional"></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Change state</button></div>
+          </form></div></div>
+
+          <div class="panel" id="decide"><div class="panel-head"><div class="panel-title">Record a decision</div><div class="panel-meta">needs the decide action</div></div><div class="panel-body"><form class="form">
+            <input type="hidden" name="expected_version" value="4">
+            <label class="fl" for="dby">Decided by</label><div><input id="dby" class="input mono" placeholder="handle, for example Elena#3307"></div>
+            <label class="fl" for="dwh">What was decided</label><div><textarea id="dwh" class="textarea" style="min-height: 60px"></textarea></div>
+            <label class="fl" for="dqu">Verbatim quote</label><div><textarea id="dqu" class="textarea" style="min-height: 60px"></textarea><div class="help">The decider's own words. Recorded by you, with your model if you name one.</div></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Record decision</button></div>
+          </form></div></div>
+
+          <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="banner err"><div class="grow">Conflict: this item changed since you loaded it (you saw version 4, it is now version 5). Reload and try again.</div></div>
+            <div class="banner err"><div class="grow">Forbidden: you need the decide action on ASH to record a decision.</div></div>
+            <div class="banner err"><div class="grow">Invalid: priority <span class="mono">P9</span> is not live. Live priorities: P1, P2, P3.</div></div>
+            <div class="banner err"><div class="grow">Invalid: <span class="mono">Nobody#0000</span> is not a member of this project.</div></div>
+          </div></div>
+        </div>
+
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Fields</div></div><div class="panel-body flush"><table class="tbl"><tbody>
+            <tr><th style="width: 140px; text-align: left" class="dim">Key</th><td><span class="mono">ASH-41</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">State</th><td><span class="badge accent">in-progress</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Type</th><td>bug</td></tr><tr><th style="width: 140px; text-align: left" class="dim">Priority</th><td>P2</td></tr><tr><th style="width: 140px; text-align: left" class="dim">Flags</th><td><span class="badge plain">regression</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Area</th><td>Lighting</td></tr>
+            <tr><th style="width: 140px; text-align: left" class="dim">Owner</th><td><span class="mono">Aiko#1024</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Delegate</th><td><span class="mono">Diego#5590</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Version</th><td>4</td></tr>
+          </tbody></table></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Provenance</div></div><div class="panel-body flush"><table class="tbl"><tbody>
+            <tr><th style="width: 140px; text-align: left" class="dim">Created by</th><td><span class="mono">Aiko#1024</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">On behalf of</th><td><span class="mono">Elena#3307</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">claude-opus-5</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Created</th><td>2026-12-08 09:12 UTC</td></tr><tr><th style="width: 140px; text-align: left" class="dim">Updated</th><td>2026-12-11 14:10 UTC</td></tr>
+          </tbody></table></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Claim</div><div class="panel-meta"><span class="badge accent">claimed</span></div></div><div class="panel-body flush"><table class="tbl"><tbody>
+            <tr><th style="width: 140px; text-align: left" class="dim">Claimed by</th><td><span class="mono">Aiko#1024</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Claimed for</th><td><span class="mono">Aiko#1024</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Model</th><td><span class="mono">claude-opus-5</span></td></tr><tr><th style="width: 140px; text-align: left" class="dim">Lease expires</th><td>2026-12-11 16:40 UTC <span class="dim small">(in 1 h 52 min)</span></td></tr>
+          </tbody></table></div>
+          <div class="panel-foot"><form class="row" style="gap: 6px"><button class="btn sm" type="submit">Renew lease</button><button class="btn sm danger-ghost" type="submit">Release</button></form></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Claim, unclaimed</div></div><div class="panel-body"><form class="form"><label class="fl" for="cf">Claim for</label><div><input id="cf" class="input mono" placeholder="handle, default you"></div><label class="fl" for="cm">Model</label><div><input id="cm" class="input mono" placeholder="optional"></div><div class="form-actions"><button class="btn primary" type="submit">Claim</button></div></form>
+            <div class="banner err" style="margin-top: 10px"><div class="grow">Conflict: ASH-41 is claimed by <span class="mono">claude-opus-5</span> until 16:40 UTC.</div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

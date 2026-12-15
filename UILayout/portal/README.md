@@ -63,6 +63,8 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | My active agents (model, lease expiry, renew, release) | `tracker-my-agents.html` |
 | Tracker project settings: members, areas with archive, visibility, danger zone | `tracker-project-settings.html` |
 | Tracker items signed out (public project only; a private project is not found) | `tracker-items-anon.html` |
+| Repository pages gain Issues and Docs tabs (after Merge requests); the repository settings page gains an "Issues & Docs" panel drawn in both states (not linked: key + Create project; linked: key, name, visibility, Tracker settings link). Spec for the repository-layout tracker (plan 2026-12-15-1040, one repository = one project) | `repo-files.html`, `repo-files-anon.html`, `repo-folder.html`, `repo-locks.html`, `repo-merge-requests.html`, `branches.html`, `history.html`, `repo-settings.html` |
+| Repository-layout tracker (repo head and tabs, tracker sub-head under it; ashfall-game linked to ASH; served under `/r/{id}/issues`, `/issues/new`, `/issues/{n}`, `/docs`, `/docs/{slug}`, `/settings/tracker`). The `tracker-*.html` pages stay for the `/t` routes | `repo-issues.html`, `repo-issues-anon.html` (signed out), `repo-issue.html`, `repo-issue-new.html`, `repo-docs.html`, `repo-doc.html`, `repo-tracker-settings.html` (Settings tab on, admin view) |
 | Panel states (ok, loading, empty, stale, error, read-only, denied; plus not found for a signed-out visitor) | `states.html` |
 
 ## Fake data
