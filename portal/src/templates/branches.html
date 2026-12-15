@@ -38,7 +38,7 @@
           <span class="grow"></span>
           <span class="dim small">Behind / ahead of <span class="ref">{{ default_name }}</span>, since fork</span>
         </form>
-        <table class="tbl">
+        <div class="tbl-wrap"><table class="tbl">
           <thead><tr><th>Branch</th><th>Head</th><th>Pushed by</th><th>Updated</th><th>Behind · ahead</th>{% if merge_column %}<th>Merge request</th>{% endif %}<th></th></tr></thead>
           <tbody>
             {%- for row in rows %}
@@ -61,7 +61,7 @@
             <tr><td colspan="{{ 7 if merge_column else 6 }}" class="dim">No branches.</td></tr>
             {%- endfor %}
           </tbody>
-        </table>
+        </table></div>
         <div class="panel-foot"><span class="dim small">Showing {{ count }} of {{ total }} {{ "branch" if total == "1" else "branches" }}.</span><span class="grow"></span><div class="pager">{% if previous %}<a class="btn sm" href="{{ previous }}">Previous</a>{% else %}<button class="btn sm" type="button" disabled>Previous</button>{% endif %}{% if next %}<a class="btn sm" href="{{ next }}">Next</a>{% else %}<button class="btn sm" type="button" disabled>Next</button>{% endif %}</div></div>
       </div>
 {% endblock %}

@@ -156,6 +156,15 @@ async fn assets_are_served_with_their_content_type() {
     }
 }
 
+#[tokio::test]
+async fn bundle_css_scrolls_tables_and_diffs_inside_their_box() {
+    let response = get("/assets/bundle.css").await;
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let css = String::from_utf8(body.to_vec()).unwrap();
+    assert!(css.contains(".panel-body.flush { padding: 0; overflow-x: auto; }"));
+    assert!(css.contains("overflow-x: auto; container-type: inline-size;"));
+}
+
 #[test]
 fn the_shell_escapes_what_it_renders() {
     let user = User::new("<b>aiko</b>.tanaka", "csrf\"token");
