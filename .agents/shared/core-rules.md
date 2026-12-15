@@ -83,7 +83,8 @@ required: `lore-import` reads the newest Lore revision's `git-commit` trailer an
 later import can still check and resume. Stage only the paths the git commit changed; untracked local files stay out.
 When several git commits are copied at once from the final disk state, one Lore commit may cover them and carries the
 newest sha. A failed Lore copy is reported to the owner and does not undo the git commit. No amend or reset of a git
-commit after its Lore copy. Subagents do not touch Lore. Tool and limits: `docs/reference/lore-import.md`.
+commit after its Lore copy. Subagents do not touch Lore. How, step by step: the `lore-commit` skill. Tool and limits:
+`docs/reference/lore-import.md`.
 
 ## Comments
 
