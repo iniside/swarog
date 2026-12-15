@@ -783,11 +783,13 @@ rpc-arg module=trackerapi::items_rpc method=tracker.setState param=quote wire_ke
 rpc-arg module=trackerapi::items_rpc method=tracker.setState param=state wire_key=state source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.setState param=subject wire_key=subject source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.setState param=what wire_key=what source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=area wire_key=area source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=body wire_key=body source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=doc_type wire_key=doc_type source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=expected_version wire_key=expected_version source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=model wire_key=model source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=priority wire_key=priority source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=slug wire_key=slug source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=status wire_key=status source=body
@@ -1150,11 +1152,13 @@ rpc-body module=trackerapi::items_rpc method=tracker.setState body.quote:string
 rpc-body module=trackerapi::items_rpc method=tracker.setState body.state:string
 rpc-body module=trackerapi::items_rpc method=tracker.setState body.subject:string
 rpc-body module=trackerapi::items_rpc method=tracker.setState body.what:string
+rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.area:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.body:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.doc_type:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.expected_version:number
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.model:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.on_behalf_of:string
+rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.priority:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.slug:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.status:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.steps:array[]

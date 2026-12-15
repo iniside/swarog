@@ -97,7 +97,7 @@ claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
 unclaim [--claim <item>]
 renew [--claim <item>] [--ttl <secs>]
 mine [--cursor <cursor>] [--limit <n>]
-create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
+create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>]
        [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
 show <item>
 list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
@@ -114,7 +114,7 @@ commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item
         [--by <user-id>] [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
 set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
-           [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
+           [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>] [--clear <field>]...
 link <item> <kind> <to-kind> <to>
 unlink <item> <kind> <to-kind> <to>
 ```

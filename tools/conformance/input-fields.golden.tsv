@@ -468,10 +468,12 @@ tracker.setState	state	external
 tracker.setState	subject	external
 tracker.setState	what	external
 tracker.setVisibility	project	external
+tracker.syncDocument	area	external
 tracker.syncDocument	body	external
 tracker.syncDocument	doc_type	external
 tracker.syncDocument	model	external
 tracker.syncDocument	on_behalf_of	external
+tracker.syncDocument	priority	external
 tracker.syncDocument	project	external
 tracker.syncDocument	slug	external
 tracker.syncDocument	status	external
