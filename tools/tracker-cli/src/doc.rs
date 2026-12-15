@@ -84,6 +84,8 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "title": parsed.title,
         "body": parsed.body,
         "steps": steps,
+        "priority": parsed.priority,
+        "area": parsed.area,
         "expected_version": version,
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
         "model": model(ctx, args)?,

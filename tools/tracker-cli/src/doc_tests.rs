@@ -192,3 +192,29 @@ fn a_failed_rewrite_names_the_version_and_every_key() {
     assert!(err.contains("1 -> TRK-7") && err.contains("2 -> TRK-8"), "{err}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), TWO_NEW);
 }
+
+#[test]
+fn sync_sends_the_priority_and_area_lines_and_empty_when_absent() {
+    let (base, seen) = stub(vec![(200, SYNCED_TWO), (200, SYNCED_TWO)]);
+    let dir = caller(&base);
+    let with = TWO_NEW.replace("Status: draft\n", "Status: draft\nPriority: next\nArea: tracker\n");
+    let file = plan_file(&dir, &with);
+    assert_eq!(run(&dir.env(), &["doc", "sync", &file]).0, 0);
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!((&body["priority"], &body["area"]), (&json!("next"), &json!("tracker")));
+    let file = plan_file(&dir, TWO_NEW);
+    assert_eq!(run(&dir.env(), &["doc", "sync", &file]).0, 0);
+    let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+    assert_eq!((&body["priority"], &body["area"]), (&json!(""), &json!("")));
+}
+
+#[test]
+fn check_refuses_a_duplicate_area_line_before_any_call() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, &TWO_NEW.replace("Status: draft\n", "Status: draft\nArea: a\nArea: b\n"));
+    let (code, _, err) = run(&dir.env(), &["doc", "check", &file]);
+    assert_eq!(code, crate::EXIT_USAGE, "{err}");
+    assert!(err.contains("a second `Area:` line"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}

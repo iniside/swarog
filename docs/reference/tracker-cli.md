@@ -156,12 +156,21 @@ Both link kinds are written by sync only; `link` and `unlink` refuse them. A re-
 Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>`; offline errors exit 2 before any call):
 
 - title `# <title>`, a `Status:` line (`draft`, `waiting for approval`, `in progress` or `done`), an optional
-  `Version: N` line right under it, one `## Steps` section; the slug is the file name `YYYY-MM-DD-HHMM-<slug>-plan.md`
+  `Version: N` line right under it, optional `Priority: <p>` and `Area: <name>` lines anywhere in the header
+  before the first `##` heading (one value each, for every step of the plan; an empty or repeated one is an error),
+  one `## Steps` section; the slug is the file name `YYYY-MM-DD-HHMM-<slug>-plan.md`
   without date and suffix;
 - step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`; `<id>` is
   `\d+[a-z]?`, unique and ascending; tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
   `.agents/shared/plan-tags.toml` (found from the git root) only when that file exists;
 - limits: body 512 KiB, 200 steps, step text 64 KiB, `<id>: <title>` 255 bytes.
+
+`doc sync` sends `Priority:` and `Area:` as `priority` and `area` (empty when absent); the server applies them only to
+the step tasks it creates, so a value changed by hand later is not brought back.
+
+`create` and `set-fields` take `--area <name|id>`: a uuid is sent as is; any other value is the exact,
+case-sensitive name of a live (not archived) area of the project (for `set-fields` the project of the item's key),
+resolved through `tracker.areas`; an unknown name is a usage error listing the live areas.
 
 `doc check` then asks the server that every key in the file is a step of this document. `doc sync` refuses an invalid
 file and sends nothing; it sends the file's `Version:` as the expected version (absent is 0, a new document;

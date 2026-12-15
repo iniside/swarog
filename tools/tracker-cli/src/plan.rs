@@ -1,4 +1,4 @@
-//! The plan file format (owner decision 2 of tracker-f3-documents): a title, a `Status:` line, one
+//! The plan file format (owner decision 2 of tracker-f3-documents): a title, a `Status:` line, optional `Priority:` and `Area:` lines (one value each), one
 //! `## Steps` section of `### Step <id>: <title> [<tags>]` headings (`### Step <id> (<KEY>-<n>): ...` once
 //! synced). [`parse`] reports every error as `<file>:<line>: <message>`; nothing here touches the network.
 //!
@@ -46,6 +46,10 @@ pub struct Plan {
     /// The 1-based lines of `Status:` and of `Version:`, when the file has them.
     pub status_line: usize,
     pub version_line: Option<usize>,
+    /// The optional header `Priority:` and `Area:` values (the area by name), empty when absent; sync sends them for the
+    /// steps it creates.
+    pub priority: String,
+    pub area: String,
     pub slug: String,
     pub doc_type: &'static str,
     /// The file's text with CRLF as LF.
@@ -97,7 +101,7 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
     if body.len() > MAX_DOC_BODY_BYTES {
         errors.push((1, format!("the file is {} bytes, over {MAX_DOC_BODY_BYTES}", body.len())));
     }
-    let (headings, status_lines, version_lines, unclosed) = scan(&body);
+    let (headings, status_lines, version_lines, priority_lines, area_lines, unclosed) = scan(&body);
     if let Some(line) = unclosed {
         errors.push((line, "code fence not closed".into()));
     }
@@ -146,6 +150,8 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
             }
         }
     }
+    let priority = single_value("Priority", &priority_lines, &mut errors);
+    let area = single_value("Area", &area_lines, &mut errors);
     let sections: Vec<&Heading> = headings.iter().filter(|h| h.level == 2 && h.text == "Steps").collect();
     match sections.len() {
         0 => errors.push((1, "missing `## Steps` section".into())),
@@ -191,19 +197,38 @@ pub fn parse(file: &str, file_name: &str, text: &str, allowed: Option<&[String]>
         errors.push((sections.first().map_or(1, |h| h.line), format!("{} steps, over {MAX_DOC_STEPS}", steps.len())));
     }
     if errors.is_empty() {
-        return Ok(Plan { title, status, version, status_line, version_line, slug, doc_type: DOC_TYPE, body, steps });
+        return Ok(Plan { title, status, version, status_line, version_line, priority, area, slug, doc_type: DOC_TYPE, body, steps });
     }
     errors.sort_by_key(|(line, _)| *line);
     Err(errors.into_iter().map(|(line, message)| format!("{file}:{}: {message}", line.max(1))).collect())
 }
 
-/// What [`scan`] finds: headings, `Status:` lines, `Version:` lines (each with its line number) and an unclosed fence.
-type Scan<'a> = (Vec<Heading<'a>>, Vec<(usize, String)>, Vec<(usize, String)>, Option<usize>);
+/// The header lines [`scan`] finds, each with its line number.
+type Lines = Vec<(usize, String)>;
 
-/// Headings (outside code fences), the `Status:` and `Version:` lines before the first `##` heading and the line of a fence
+/// What [`scan`] finds: headings, `Status:`, `Version:`, `Priority:` and `Area:` lines and an unclosed fence.
+type Scan<'a> = (Vec<Heading<'a>>, Lines, Lines, Lines, Lines, Option<usize>);
+
+/// The value of an optional one-line header field `name`: empty when absent; a second line or an empty value is an error.
+fn single_value(name: &str, lines: &[(usize, String)], errors: &mut Vec<(usize, String)>) -> String {
+    for (line, _) in lines.iter().skip(1) {
+        errors.push((*line, format!("a second `{name}:` line")));
+    }
+    match lines.first() {
+        Some((line, value)) if value.is_empty() => {
+            errors.push((*line, format!("the `{name}:` line is empty")));
+            String::new()
+        }
+        Some((_, value)) => value.clone(),
+        None => String::new(),
+    }
+}
+
+/// Headings (outside code fences), the `Status:`, `Version:`, `Priority:` and `Area:` lines before the first `##` heading and the line of a fence
 /// left open at the end of the file. A fence closes on the same character at least as long as its opener.
 fn scan(body: &str) -> Scan<'_> {
     let (mut headings, mut statuses, mut versions) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut priorities, mut areas) = (Vec::new(), Vec::new());
     let (mut fenced, mut offset): (Option<(u8, usize, usize)>, usize) = (None, 0);
     for (n, raw) in body.split_inclusive('\n').enumerate() {
         let before = offset;
@@ -237,9 +262,17 @@ fn scan(body: &str) -> Scan<'_> {
             if !headings.iter().any(|h| h.level == 2) {
                 versions.push((n + 1, value.trim().to_string()));
             }
+        } else if let Some(value) = line.strip_prefix("Priority:") {
+            if !headings.iter().any(|h| h.level == 2) {
+                priorities.push((n + 1, value.trim().to_string()));
+            }
+        } else if let Some(value) = line.strip_prefix("Area:") {
+            if !headings.iter().any(|h| h.level == 2) {
+                areas.push((n + 1, value.trim().to_string()));
+            }
         }
     }
-    (headings, statuses, versions, fenced.map(|(_, _, line)| line))
+    (headings, statuses, versions, priorities, areas, fenced.map(|(_, _, line)| line))
 }
 
 fn looks_like_step(text: &str) -> bool {

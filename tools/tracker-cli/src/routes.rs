@@ -25,6 +25,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "tracker.renew", method: Method::Post, path: "/tracker/items/{key}/renew" },
     Route { wire: "tracker.unclaim", method: Method::Post, path: "/tracker/items/{key}/unclaim" },
     Route { wire: "tracker.createItem", method: Method::Post, path: "/tracker/projects/{id}/items" },
+    Route { wire: "tracker.areas", method: Method::Post, path: "/tracker/projects/{id}/areas/list" },
     Route { wire: "tracker.getItem", method: Method::Post, path: "/tracker/items/{key}/get" },
     Route { wire: "tracker.listItems", method: Method::Post, path: "/tracker/projects/{id}/items/list" },
     Route { wire: "tracker.comment", method: Method::Post, path: "/tracker/items/{key}/comment" },

@@ -12,6 +12,8 @@ const WAIT: Duration = Duration::from_secs(5);
 const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
 const TOKEN_A: &str = "11111111-1111-4111-8111-111111111111";
 const TOKEN_B: &str = "22222222-2222-4222-8222-222222222222";
+const AREA: &str = "3c3c3c3c-0000-4000-8000-000000000009";
+const AREAS: &str = r#"{"areas":[{"id":"3c3c3c3c-0000-4000-8000-000000000009","name":"tracker","archived":false},{"id":"4d4d4d4d-0000-4000-8000-000000000001","name":"old","archived":true},{"id":"5e5e5e5e-0000-4000-8000-000000000002","name":"portal","archived":false}]}"#;
 const CREATED: &str = r#"{"created":{"key":"TRK-7","title":"Fix it","state":"open","version":1},"candidates":[]}"#;
 const DUPLICATES: &str = r#"{"created":null,"candidates":[{"key":"TRK-3","title":"Fix the thing","state":"open","score":0.81}]}"#;
 const DETAIL: &str = r#"{"item":{"key":"TRK-7","title":"Fix it","body":"Details","state":"open","priority":"high","version":4,"owner":"Boss#0001"},"comments":[{"body":"first"}],"links":[],"more_comments":false,"more_links":false}"#;
@@ -63,14 +65,14 @@ fn create_sends_every_field_and_the_one_live_claims_token() {
     hold(&dir, "s-1", &[("TRK-5", TOKEN_A)]);
     let env = env(&dir, &[("TRACKER_SESSION_ID", "s-1"), ("TRACKER_MODEL", "opus")]);
     let argv = [
-        "create", "Fix it", "--type", "bug", "--priority", "high", "--flag", "a", "--flag", "b", "--area", "core", "--owner", "Own#1",
+        "create", "Fix it", "--type", "bug", "--priority", "high", "--flag", "a", "--flag", "b", "--area", AREA, "--owner", "Own#1",
         "--delegate", "Del#2", "--distinct-because", "other", "--body", "Details",
     ];
     let (code, out, err) = run(&env, &argv);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim(), "created TRK-7  Fix it");
     let expected = json!({
-        "title": "Fix it", "body": "Details", "item_type": "bug", "priority": "high", "flags": ["a", "b"], "area": "core",
+        "title": "Fix it", "body": "Details", "item_type": "bug", "priority": "high", "flags": ["a", "b"], "area": AREA,
         "owner": "Own#1", "delegate": "Del#2", "on_behalf_of": "Boss#0001", "model": "opus", "distinct_because": "other",
         "claim_token": TOKEN_A,
     });
@@ -415,4 +417,51 @@ fn decisions_shows_conflict_and_invalid() {
     assert_eq!(code, crate::EXIT_FAILED);
     assert_eq!(parsed(&out), json!({ "error": { "status": 400, "message": "tracker: unknown token" } }));
     assert_eq!(run(&dir.env(), &["decisions", "extra"]).0, crate::EXIT_USAGE);
+}
+
+#[test]
+fn an_area_name_resolves_to_its_uuid_for_create_and_set_fields() {
+    let (base, seen) = stub(vec![(200, AREAS), (200, CREATED), (200, AREAS), (200, ITEM)]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["create", "T", "--type", "bug", "--area", "tracker"]);
+    assert_eq!(code, 0, "{err}");
+    let (line, body) = next(&seen);
+    assert_eq!((line.as_str(), body), (format!("POST /tracker/projects/{PROJECT_ID}/areas/list HTTP/1.1").as_str(), json!({})));
+    assert_eq!(next(&seen).1["area"], AREA);
+    let (code, _, err) = run(&dir.env(), &["set-fields", "TRK-7", "--expected-version", "4", "--area", "tracker"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(next(&seen).0.ends_with("/areas/list HTTP/1.1"));
+    assert_eq!(next(&seen).1["area"], AREA);
+}
+
+#[test]
+fn a_uuid_area_is_passed_through_without_a_lookup() {
+    let (base, seen) = stub(vec![(200, ITEM)]);
+    let dir = caller(&base, None);
+    let (code, _, err) = run(&dir.env(), &["set-fields", "TRK-7", "--expected-version", "4", "--area", AREA]);
+    assert_eq!(code, 0, "{err}");
+    let (line, body) = next(&seen);
+    assert!(line.contains("/items/TRK-7/fields"), "{line}");
+    assert_eq!(body["area"], AREA);
+}
+
+#[test]
+fn an_unknown_or_archived_area_name_is_a_usage_error_listing_the_live_areas() {
+    let (base, seen) = stub(vec![(200, AREAS), (200, AREAS), (200, AREAS)]);
+    let dir = caller(&base, None);
+    for (argv, name) in [
+        (vec!["create", "T", "--type", "bug", "--area", "nope"], "nope"),
+        (vec!["create", "T", "--type", "bug", "--area", "old"], "old"),
+        (vec!["set-fields", "TRK-7", "--expected-version", "4", "--area", "Tracker"], "Tracker"),
+    ] {
+        let (code, out, err) = run(&dir.env(), &argv);
+        assert_eq!((code, out.as_str()), (crate::EXIT_USAGE, ""), "{argv:?}");
+        assert!(err.contains(&format!("--area {name}")), "{err}");
+        assert!(err.contains("live areas: tracker, portal"), "{err}");
+    }
+    // Only the area lookups were made: nothing was created or changed.
+    for _ in 0..3 {
+        assert!(next(&seen).0.ends_with("/areas/list HTTP/1.1"));
+    }
+    next_none(&seen);
 }

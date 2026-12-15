@@ -96,7 +96,7 @@ commands:
   unclaim [--claim <item>]
   renew [--claim <item>] [--ttl <secs>]
   mine [--cursor <cursor>] [--limit <n>]
-  create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>]
+  create <title> --type <t> [--project <key>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>]
          [--distinct-because <why>] [--body <text> | --body-file <path|->] [--claim <item> | --no-claim]
   doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
   doc sync <plan-file> [--project <key>] [--expected-version <n>] [--model <m>] [--on-behalf-of <u>]
@@ -114,7 +114,7 @@ commands:
          [--limit <n>] [--cursor <c>]   (pushed commits, newest push first)
   state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
   set-fields <item> (--expected-version <n> | --current) [--title <t>] [--body <text> | --body-file <path|->]
-         [--type <t>] [--priority <p>] [--flag <f>]... [--area <a>] [--owner <h>] [--delegate <h>] [--clear <field>]...
+         [--type <t>] [--priority <p>] [--flag <f>]... [--area <name|id>] [--owner <h>] [--delegate <h>] [--clear <field>]...
   link <item> <kind> <to-kind> <to>
   unlink <item> <kind> <to-kind> <to>
   lore [--profile <name>] [--task <item>] [--agent <type>] [--model <m>] -- <lore args...>   (runs LORE_BIN, else lore on PATH,

@@ -215,3 +215,24 @@ fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
         assert!(found.iter().any(|e| e.starts_with(&format!("f.md:{line}: ")) && e.contains(message)), "{found:?}");
     }
 }
+
+#[test]
+fn priority_and_area_lines_are_read_anywhere_in_the_header() {
+    let text = "# Demo plan\n\nArea: tracker\nStatus: draft\nVersion: 3\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n";
+    let plan = parse("f.md", FILE, text, None).unwrap();
+    assert_eq!((plan.priority.as_str(), plan.area.as_str(), plan.version), ("next", "tracker", 3));
+    let bare = parse("f.md", FILE, GOOD, None).unwrap();
+    assert_eq!((bare.priority.as_str(), bare.area.as_str()), ("", ""));
+}
+
+#[test]
+fn a_duplicate_or_empty_priority_or_area_line_is_an_error() {
+    let head = |lines: &str| format!("# Demo plan\n\nStatus: draft\n{lines}\n## Steps\n\n### Step 1: a [x]\n");
+    assert_eq!(errors(&head("Priority: now\nPriority: later\n")), ["f.md:5: a second `Priority:` line"]);
+    assert_eq!(errors(&head("Area: a\nArea: b\n")), ["f.md:5: a second `Area:` line"]);
+    assert_eq!(errors(&head("Priority:\n")), ["f.md:4: the `Priority:` line is empty"]);
+    assert_eq!(errors(&head("Area:   \n")), ["f.md:4: the `Area:` line is empty"]);
+    // After the first `##` heading they are body text, not header lines.
+    let body = "# Demo plan\n\nStatus: draft\n\n## Steps\n\n### Step 1: a [x]\n\nArea:\n";
+    assert_eq!(parse("f.md", FILE, body, None).unwrap().area, "");
+}

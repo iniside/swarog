@@ -83,6 +83,28 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
     })
 }
 
+/// Whether `value` is a uuid, the shape an area id has.
+fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(n, b)| if matches!(n, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// `--area` as the id the item ops take: empty stays empty, a uuid is passed through, any other value is the
+/// exact (case-sensitive) name of a live area of `project`; an unknown name is a usage error listing the live areas.
+fn area_id(session: &Session, project: &str, area: &str) -> Result<String, Fail> {
+    if area.is_empty() || is_uuid(area) {
+        return Ok(area.to_string());
+    }
+    let answer = projects::call(session, project, route("tracker.areas"), &json!({}))?;
+    let live: Vec<&Value> = answer["areas"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(|a| a["archived"] != true).collect();
+    if let Some(found) = live.iter().find(|a| a["name"].as_str() == Some(area)) {
+        return Ok(text_of(found, "id"));
+    }
+    let names: Vec<&str> = live.iter().filter_map(|a| a["name"].as_str()).collect();
+    let known = if names.is_empty() { "none".to_string() } else { names.join(", ") };
+    Err(Fail::usage(format!("--area {area}: no live area of {project} has that name (live areas: {known})")))
+}
+
 pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[
         "project", "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "claim",
@@ -93,13 +115,14 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let text = body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
+    let area = area_id(&session, &project, args.value("area")?.unwrap_or_default())?;
     let request = json!({
         "title": title,
         "body": text,
         "item_type": item_type,
         "priority": args.value("priority")?.unwrap_or_default(),
         "flags": args.values("flag"),
-        "area": args.value("area")?.unwrap_or_default(),
+        "area": area,
         "owner": args.value("owner")?.unwrap_or_default(),
         "delegate": args.value("delegate")?.unwrap_or_default(),
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
@@ -269,6 +292,8 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
     let given = expected_version(args)?;
     let text = body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
+    // An item key is `<PROJECT>-<n>`; its project names the areas a `--area` name is looked up in.
+    let area = area_id(&session, key.rsplit_once('-').map_or(key, |(project, _)| project), args.value("area")?.unwrap_or_default())?;
     let version = version(&session, key, given)?;
     let request = json!({
         "expected_version": version,
@@ -277,7 +302,7 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
         "item_type": args.value("type")?.unwrap_or_default(),
         "priority": args.value("priority")?.unwrap_or_default(),
         "flags": args.values("flag"),
-        "area": args.value("area")?.unwrap_or_default(),
+        "area": area,
         "owner": args.value("owner")?.unwrap_or_default(),
         "delegate": args.value("delegate")?.unwrap_or_default(),
         "clear": args.values("clear"),
