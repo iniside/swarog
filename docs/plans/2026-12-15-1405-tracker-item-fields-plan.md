@@ -1,7 +1,5 @@
 # Tracker items get priority, area, owner and delegate
-
-Status: done
-Version: 2
+Version: 3
 
 ## Context
 

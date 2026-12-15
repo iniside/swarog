@@ -1,7 +1,5 @@
 # Document status in the tracker, scrolling tables and diffs, merge request side panel
-
-Status: in progress
-Version: 1
+Version: 3
 
 ## Context
 
@@ -215,3 +213,5 @@ failures do not block); deploy to Hetzner with the owner's go, widening the host
 roles for the new ops. Then remove the `Status:` lines from the plans synced to SWG, re-sync, and set statuses with
 `tracker doc status` (tracker-repo-project and this plan to `done`). (b) Last. (c) Check: the owner sets a status on
 the host page; signed out, SWG-39 shows no ids; the SWG-46/48 pages scroll at the standard width; mr:14's panel shows head, branches and SWG-39.
+
+Done 2026-12-15: goldens blessed (routecheck, contract-golden, conformance pass; the full `--fast` run was stopped by the owner at split-proof; codegen-freshness fails only in the C# client generator, out of scope); deployed to Hetzner (server profile-lorehub and portal), lore-portal, tracker, agent-implementer and agent-reviewer key roles widened; the four SWG plans carry no `Status:` line and re-synced with their stored statuses kept. Signed out, SWG-39 shows no repository id or signature; its History still shows a merge request uuid in a `source_ref` field change (leftover).
