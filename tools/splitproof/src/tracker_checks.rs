@@ -55,7 +55,8 @@ review.list,review.openCounts,review.get,review.create,review.edit,review.ready,
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.close,review.reopen,review.rules,review.setRules,\
 review.overrideReview,review.byMergeRevisions,review.timeline,review.revisionComments,\
-review.commentRevision,notifications.list,notifications.markRead,notifications.markAllRead,\
+review.commentRevision,review.publicList,review.publicGet,review.publicTimeline,\
+notifications.list,notifications.markRead,notifications.markAllRead,\
 accounts.me,accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\
 accounts.createPat,accounts.listPats,accounts.revokePat,accounts.listAgents,\
 accounts.createAgent,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent,\

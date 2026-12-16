@@ -2,7 +2,7 @@
 //! itself reject this input at this many bytes (or this many entries)?".
 //!
 //! Every probe runs a `reviewapi::User` op on a `Service` whose pool cannot connect and
-//! whose authz answers every call Unavailable. Only the field under test varies and every other
+//! whose authz and lorehub answer every call Unavailable. Only the field under test varies and every other
 //! input is valid, so within the cap `create`, `list`, `open_counts`, `rules` and `set_rules` pass their checks and answer
 //! Unavailable from authz, a merge request id that is not one of ours answers NotFound, and the
 //! ops on a merge request fail Internal on their first store read; past the cap `Invalid` can
@@ -16,6 +16,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use bus::Bus;
+use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, Revisions};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{User as _, LORE_ID_LEN, MAX_CURSOR_BYTES, MAX_VIEWED_CURSOR_BYTES};
 use sqlx::PgPool;
@@ -77,6 +78,28 @@ impl AuthzQuery for DownAuthz {
 
     async fn audience_access(&self, _: Principal, _: String) -> Result<ResourceAccess, Error> {
         Err(Error::unavailable("conformance: authz down"))
+    }
+}
+
+/// A lorehub that answers every call Unavailable, as an unreachable lorehub-svc does.
+struct DownRevisions;
+
+#[async_trait]
+impl Revisions for DownRevisions {
+    async fn branch_head(&self, _: String, _: String) -> Result<BranchHead, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
+    }
+
+    async fn merged_heads(&self, _: String, _: String, _: String, _: Vec<String>) -> Result<MergedHeads, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
+    }
+
+    async fn default_branch(&self, _: String) -> Result<Option<DefaultBranch>, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
+    }
+
+    async fn public_read(&self, _: String) -> Result<bool, Error> {
+        Err(Error::unavailable("conformance: lorehub down"))
     }
 }
 
@@ -495,6 +518,46 @@ pub fn conformance_timeline_cursor_rejected(len: usize) -> bool {
     })
 }
 
+/// `public_list` with no identity; within the cap the repository passes its check and lorehub's
+/// `public_read` answers Unavailable.
+#[doc(hidden)]
+pub fn conformance_public_list_repository_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_list(hex(len), String::new(), String::new(), 0).await }, invalid)
+}
+
+/// The cap's own Invalid only, as for `list`.
+#[doc(hidden)]
+pub fn conformance_public_list_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_list(id(), String::new(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
+/// Within the cap an id that is not one of ours answers NotFound before any store read.
+#[doc(hidden)]
+pub fn conformance_public_get_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_get(hex(len), String::new(), 0).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_public_get_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_get(MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
+#[doc(hidden)]
+pub fn conformance_public_timeline_merge_request_id_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_timeline(hex(len), String::new(), 0).await }, invalid)
+}
+
+#[doc(hidden)]
+pub fn conformance_public_timeline_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.public_timeline(MERGE_REQUEST_ID.into(), hex(len), 0).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
 #[doc(hidden)]
 pub fn conformance_revision_comments_repository_rejected(len: usize) -> bool {
     outcome(|svc| async move { svc.revision_comments(user(), hex(len), revision(), String::new(), 0).await }, invalid)
@@ -600,6 +663,9 @@ fn service() -> Service {
     svc.query
         .set(Arc::new(DownAuthz) as Arc<dyn AuthzQuery>)
         .unwrap_or_else(|_| panic!("authz OnceLock set once"));
+    svc.revisions
+        .set(Arc::new(DownRevisions) as Arc<dyn Revisions>)
+        .unwrap_or_else(|_| panic!("revisions OnceLock set once"));
     svc
 }
 

@@ -125,6 +125,7 @@ review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.edit,review.openCounts,review.rules,review.setRules,review.overrideReview,\
 review.byMergeRevisions,review.timeline,review.revisionComments,review.commentRevision,\
+review.publicList,review.publicGet,review.publicTimeline,\
 lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lorehub.addMember,lorehub.changeMember,\
 lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
