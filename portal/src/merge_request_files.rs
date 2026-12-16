@@ -52,9 +52,13 @@ use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
 
+/// `GET /r/{id}/mr/{mr}/files`, which a visitor without a session may read.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/mr/{mr}/files", get(view))
+}
+
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/r/{id}/mr/{mr}/files", get(view))
         .route("/r/{id}/mr/{mr}/files/comment", post(comment))
         .route("/r/{id}/mr/{mr}/files/viewed", post(viewed))
 }
@@ -407,7 +411,7 @@ fn place(
 
 async fn view(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, mr)): Path<(String, String)>,
     params: Result<Query<FilesParams>, QueryRejection>,
 ) -> Response {
@@ -415,35 +419,38 @@ async fn view(
         let line = params.line.parse().ok()?;
         Some(Target { file: params.file, line, side: params.side, body: String::new() })
     });
-    render(&portal, &session, &id, &mr, target, None, StatusCode::OK).await
+    render(&portal, session.as_deref(), &id, &mr, target, None, StatusCode::OK).await
 }
 
 /// The page of merge request `mr` of repository `id` (as the URL wrote it) with the comment form `target` and
 /// `banner`, answering `status`.
 async fn render(
     portal: &Portal,
-    session: &Session,
+    session: Option<&Session>,
     id: &str,
     mr: &str,
     target: Option<Target>,
     banner: Option<Banner>,
     status: StatusCode,
 ) -> Response {
-    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(portal, Some(session), id, mr, "").await {
+    let Read { repository, bearer, view, repo_name, ends } = match read_merge_request(portal, session, id, mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
+    // Only a session whose repository opened with its own token writes: a visitor, or a user with no grant on a public
+    // repository, gets the read-only page with no forms and no viewed marks.
+    let writer = session.filter(|_| bearer.is_some());
+    let target = target.filter(|_| writer.is_some());
     let repo_href = format!("/r/{}", repository.hex());
     let mr = &view.merge_request;
     let now = now_ms();
-    let token = token(session).await;
-    let review = portal.gateway.review(&token);
+    let review = portal.gateway.review_as(bearer.as_deref());
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
     let ((compared, revisions), marks, locks) = tokio::join!(
         async {
             let deadline = tokio::time::Instant::now() + READS_TIME;
             let opened = async {
-                let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+                let repo = Repo::open(portal, session, repository, Instant::now()).await?;
                 Ok::<_, BrowseError>((repo, diff_pair(mr, &ends)?))
             };
             match opened.await {
@@ -456,17 +463,23 @@ async fn render(
                 Err(error) => (Err(error), None),
             }
         },
-        review.viewed_files(&mr.id, "", VIEWED_PAGE),
-        held(portal, Some(&session.user_id), Some(&token), &repository, source),
+        async {
+            match writer {
+                Some(_) => Some(review.viewed_files(&mr.id, "", VIEWED_PAGE).await),
+                None => None,
+            }
+        },
+        held(portal, writer.map(|writer| writer.user_id.as_str()), bearer.as_deref(), &repository, source),
     );
     let locks_failed = source.is_some() && locks.is_none();
     let locks_more = locks.as_ref().is_some_and(|held| held.more);
     let (marks, viewed_more) = match marks {
-        Ok(page) => {
+        None => (None, false),
+        Some(Ok(page)) => {
             let more = !page.next_cursor.is_empty();
             (Some(page.items.into_iter().map(|mark| (mark.file, mark.revision)).collect::<HashMap<_, _>>()), more)
         }
-        Err(error) => {
+        Some(Err(error)) => {
             read_budget::failed(&format!("the viewed marks on merge request {}", mr.id), &error);
             (None, false)
         }
@@ -480,7 +493,7 @@ async fn render(
     let threads = read_only_threads(&view.comments, &repo_href, now);
     let model = FilesPage {
         title: format!("Files changed · {}", mr.title),
-        user: signed_in(portal, Some(session)).await,
+        user: signed_in(portal, session).await,
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),
@@ -490,7 +503,7 @@ async fn render(
         revisions_count: revisions,
         binary,
         viewed_count: None,
-        may: may(mr, Some(session)),
+        may: may(mr, writer),
         cursor: "",
         open: "",
         edit_title: mr.title.clone(),
@@ -501,7 +514,7 @@ async fn render(
         repo_href,
         revision: mr.source_head.clone(),
         banner,
-        viewed_failed: marks.is_none(),
+        viewed_failed: writer.is_some() && marks.is_none(),
         viewed_more,
         failed: false,
         fork_unknown: false,
@@ -529,7 +542,7 @@ async fn render(
                 .map(|(mut diff, (path, from))| {
                     let (lock, lock_mine) = lock_on(locks.as_ref(), path, from, now);
                     diff.file = path.clone();
-                    diff.line_href = format!("{}/files?file={}", model.href, query_value(path));
+                    diff.line_href = if writer.is_some() { format!("{}/files?file={}", model.href, query_value(path)) } else { String::new() };
                     diff.viewed = viewed_state(marks.as_ref(), path, &mr.source_head);
                     diff.size_pair = true;
                     Section {
@@ -601,7 +614,7 @@ async fn answered(
         Err(error) => error,
     };
     match refusal(portal, session, error, doing, mr).await {
-        Ok((status, banner)) => render(portal, session, id, mr, target, Some(banner), status).await,
+        Ok((status, banner)) => render(portal, Some(session), id, mr, target, Some(banner), status).await,
         Err(page) => *page,
     }
 }
@@ -647,4 +660,4 @@ async fn viewed(
 
 #[cfg(test)]
 #[path = "merge_request_files_tests.rs"]
-mod tests;
+pub(crate) mod tests;

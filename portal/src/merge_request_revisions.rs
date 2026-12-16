@@ -22,7 +22,7 @@ use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
 use crate::lore::RepositoryId;
 use crate::browse_pages::COUNT_BUDGET;
 use crate::merge_request_files::{changed, diff_pair};
-use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, token, Head, Read};
+use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, Head, Read};
 use crate::pages::{ago, encode_path};
 use crate::pages_history::{first_line, hex, unhex};
 use crate::read_budget;
@@ -30,7 +30,8 @@ use crate::session::Session;
 use crate::views::{initials, Accounts, Names, User};
 use crate::Portal;
 
-pub(crate) fn routes() -> Router<Arc<Portal>> {
+/// `GET /r/{id}/mr/{mr}/revisions`, which a visitor without a session may read.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
     Router::new().route("/r/{id}/mr/{mr}/revisions", get(view))
 }
 
@@ -137,12 +138,12 @@ async fn walk(repo: &Repo<'_>, mr: &MergeRequest, ends: &Ends) -> Result<Walk, B
 /// page shows (one diff read, no content).
 async fn read(
     portal: &Portal,
-    session: &Session,
+    session: Option<&Session>,
     repository: RepositoryId,
     mr: &MergeRequest,
     ends: &Ends,
 ) -> Result<(Walk, Option<String>), BrowseError> {
-    let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+    let repo = Repo::open(portal, session, repository, Instant::now()).await?;
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let files = counted(deadline, "files", &mr.id, async { changed(&repo, diff_pair(mr, ends)?).await });
     let (walked, files) = tokio::join!(walk(&repo, mr, ends), files);
@@ -151,10 +152,11 @@ async fn read(
 
 async fn view(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, mr)): Path<(String, String)>,
 ) -> Response {
-    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(&portal, Some(&session), &id, &mr, "").await {
+    let session = session.as_deref();
+    let Read { repository, bearer, view, repo_name, ends } = match read_merge_request(&portal, session, &id, &mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -162,10 +164,10 @@ async fn view(
     let repo_href = format!("/r/{hex_id}");
     let mr = &view.merge_request;
     let now = now_ms();
-    let walked = read(&portal, &session, repository, mr, &ends).await;
+    let walked = read(&portal, session, repository, mr, &ends).await;
     let (rows, count, fork_unknown, failed, files_count) = match walked {
         Ok((Walk { history, forked }, files_count)) => {
-            let accounts = Accounts { gateway: &portal.gateway, bearer: Some(token(&session).await), repository };
+            let accounts = Accounts { gateway: &portal.gateway, bearer, repository };
             let rows = rows(&history, &repo_href, &authors(&accounts, &history).await, now);
             let count = Count { revisions: history.revisions.len(), more: history.more }.label();
             (rows, count, !forked, false, files_count)
@@ -179,7 +181,7 @@ async fn view(
     let revisions_count = (!fork_unknown && !failed).then(|| count.clone());
     let model = RevisionsPage {
         title: format!("Revisions · {}", mr.title),
-        user: signed_in(&portal, Some(&session)).await,
+        user: signed_in(&portal, session).await,
         repo_name,
         href: format!("{repo_href}/mr/{}", encode_path(&mr.id)),
         head: head(mr, &ends, &repo_href, now),

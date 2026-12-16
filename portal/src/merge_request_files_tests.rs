@@ -16,16 +16,16 @@ use crate::lore::history::DIFF_CAP;
 use crate::merge_request_pages::tests::{change, encoded, escaped, fixture, sig_hex, tabs, Fixture, BOB, BOB_HANDLE, OTHER, REPO};
 use crate::merge_request_files::VIEWED_PAGE;
 
-const OLD: u8 = 0xa1;
-const NEW: u8 = 0xb2;
+pub(crate) const OLD: u8 = 0xa1;
+pub(crate) const NEW: u8 = 0xb2;
 
 /// `l1`..`l20`, line 10 replaced by `L10 new` on the new side.
-fn text(new: bool) -> Vec<u8> {
+pub(crate) fn text(new: bool) -> Vec<u8> {
     (1..=20).map(|i| if new && i == 10 { "L10 new\n".to_string() } else { format!("l{i}\n") }).collect::<String>().into_bytes()
 }
 
 /// A modified text file at `path` whose sides read [`text`].
-fn modified(path: &str) -> RevisionDiffResponse {
+pub(crate) fn modified(path: &str) -> RevisionDiffResponse {
     let address = |n: u8| Some(Address { hash: Bytes::from(vec![n; 2]), context: Bytes::new() });
     let change = DiffChange {
         path: path.to_string(),

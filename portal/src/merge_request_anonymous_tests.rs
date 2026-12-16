@@ -6,19 +6,21 @@ use axum::body::{to_bytes, Body};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{header, Request, StatusCode};
 use axum::Router;
-use lore_wire::lore::model::v1::{Branch, Repository};
+use lore_wire::lore::model::v1::{Branch, BranchPoint, Fragment, Repository};
 use lore_wire::lore::thin_client::v1 as thin;
+use lore_wire::urc::model::Revision as ListedRevision;
 use serde_json::json;
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
-use super::tests::{branch_hex, branch_id, BOB, BOB_HANDLE};
+use super::tests::{branch_hex, branch_id, sig, sig_hex, BOB, BOB_HANDLE};
 use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::review::NOW;
 use crate::fake_gateway::FakeGateway;
 use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID};
 use crate::lore::fake_lore::FakeLore;
+use crate::merge_request_files::tests::{modified, text, NEW, OLD};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -52,8 +54,31 @@ fn lore() -> FakeLore {
     state.public = vec![repository(SHARED, "shared-game"), repository(REPO_DENIED, "public-demo")];
     state.branches = vec![
         Branch { id: branch_id("main"), name: "main".to_string(), latest: Bytes::from_static(&[1; 32]), ..Default::default() },
-        Branch { id: branch_id(SOURCE), name: SOURCE.to_string(), latest: Bytes::from_static(&[2; 32]), ..Default::default() },
+        Branch {
+            id: branch_id(SOURCE),
+            name: SOURCE.to_string(),
+            latest: Bytes::from_static(&[2; 32]),
+            stack: vec![BranchPoint { branch_id: branch_id("main"), revision_signature: sig(1) }],
+            ..Default::default()
+        },
     ];
+    for n in 1..=2u8 {
+        let revision = ListedRevision {
+            id: sig(n),
+            commit_message: format!("Change {n}"),
+            created_by: BOB_HANDLE.to_string(),
+            number: u64::from(n),
+            parent_self: (n > 1).then(|| sig(n - 1)),
+            ..Default::default()
+        };
+        state.graph.insert(sig(n).to_vec(), revision);
+    }
+    state.diff = vec![modified("a.txt")];
+    for (hash, new) in [(OLD, false), (NEW, true)] {
+        let bytes = text(new);
+        let size = bytes.len();
+        state.blobs.insert(vec![hash; 2], (Fragment { flags: 0, size_payload: size as _, size_content: size as _ }, bytes));
+    }
     state.revision = Some(thin::Revision { signature: Bytes::from_static(&[2; 32]), number: 7, ..Default::default() });
     drop(state);
     fake
@@ -73,6 +98,8 @@ async fn visit(anonymous: bool) -> Visit {
             let mut mr = reviews.add(repository, &branch_hex(SOURCE), &branch_hex("main"), "Fog of war", BOB, "open");
             let id = mr["id"].as_str().unwrap().to_string();
             mr["draft"] = json!(1);
+            mr["source_head"] = json!(sig_hex(2));
+            mr["base_head"] = json!(sig_hex(1));
             mr["description"] = json!("Thicker fog over the north pass");
             *reviews.merge_requests.iter_mut().find(|m| m["id"] == id.as_str()).unwrap() = mr;
             let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": true, "rounds": 1 });
@@ -228,5 +255,104 @@ async fn with_no_anonymous_client_the_page_sends_a_visitor_to_sign_in() {
     let (status, location, _) = v.respond(Request::get(format!("/r/{SHARED}/mr/{}", v.shared)), false).await;
     assert!(status.is_redirection(), "{status}");
     assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{location:?}");
+    assert_eq!(v.page_review_calls(), Vec::new());
+}
+
+fn assert_visitor_page(body: &str, signed_in: bool) {
+    assert!(body.contains("Fog of war"), "{body}");
+    if signed_in {
+        assert!(!body.contains("/files/comment") && !body.contains("/files/viewed") && !body.contains("/review\"") && !body.contains("/edit\""), "a form of the merge request: {body}");
+    } else {
+        assert!(!body.contains(r#"method="post""#) && !body.contains("csrf"), "a read-only page has no write form: {body}");
+    }
+    assert!(!body.contains(BOB) && !body.contains(USER_ID), "a user id on the page: {body}");
+    assert!(!body.contains("Mark viewed") && !body.contains("Comment on file"), "a write control: {body}");
+    assert!(!body.contains("&line=") && !body.contains("/files/comment"), "a line link or comment form: {body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a read of the whole page is not partial: {body}");
+}
+
+fn assert_diff_drawn(body: &str, tab: &str) {
+    assert!(body.contains("a.txt"), "{tab}: the diff section is missing: {body}");
+}
+
+fn is_viewed_read(path: &str) -> bool {
+    path.contains("viewed") || path.ends_with("/list")
+}
+
+#[tokio::test]
+async fn a_visitor_reads_the_revisions_and_files_pages_through_the_public_ops() {
+    let v = visit(true).await;
+    for tab in ["revisions", "files"] {
+        let (status, body) = v.page(&format!("/r/{SHARED}/mr/{}/{tab}", v.shared), false).await;
+        assert_eq!(status, StatusCode::OK, "{tab}: {body}");
+        assert_visitor_page(&body, false);
+        if tab == "files" {
+            assert_diff_drawn(&body, tab);
+        }
+        let calls = v.page_review_calls();
+        assert!(!calls.is_empty() && calls.iter().all(|(p, b)| p.starts_with("/review/public/") && b.is_none()), "{tab}: {calls:?}");
+        assert!(calls.iter().any(|(p, _)| *p == format!("/review/public/merge-requests/{}/get", v.shared)), "{tab}: {calls:?}");
+        assert!(!calls.iter().any(|(p, _)| is_viewed_read(p)), "{tab}: {calls:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_user_without_a_grant_gets_the_files_page_with_no_viewed_read_and_no_forms() {
+    let v = visit(true).await;
+    let (status, body) = v.page(&format!("/r/{REPO_DENIED}/mr/{}/files?file=a.txt&line=10&side=new", v.denied), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_visitor_page(&body, true);
+    assert_diff_drawn(&body, "files");
+    assert!(!body.contains("Which files you viewed"), "{body}");
+    let calls = v.page_review_calls();
+    assert!(calls.iter().all(|(p, b)| p.starts_with("/review/public/") && b.is_none()), "{calls:?}");
+    assert!(!calls.iter().any(|(p, _)| is_viewed_read(p)), "{calls:?}");
+    let (status, body) = v.page(&format!("/r/{REPO_DENIED}/mr/{}/revisions", v.denied), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_visitor_page(&body, true);
+}
+
+#[tokio::test]
+async fn a_user_with_a_grant_still_reads_the_viewed_marks_on_the_files_page() {
+    let v = visit(true).await;
+    let (status, body) = v.page(&format!("/r/{SHARED}/mr/{}/files", v.shared), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(v.page_review_calls().iter().any(|(p, b)| is_viewed_read(p) && b.is_some()), "{:?}", v.page_review_calls());
+}
+
+#[tokio::test]
+async fn private_and_unknown_are_the_not_found_page_on_the_revisions_and_files_pages() {
+    let v = visit(true).await;
+    for tab in ["revisions", "files"] {
+        let (status, private) = v.page(&format!("/r/{PRIVATE}/mr/{}/{tab}", v.private), false).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{private}");
+        let (status, unknown) = v.page(&format!("/r/{UNKNOWN}/mr/{}/{tab}", v.shared), false).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+        assert_eq!(private, unknown, "{tab}");
+        assert!(!private.contains("Fog of war"), "{private}");
+    }
+}
+
+#[tokio::test]
+async fn the_files_forms_send_a_visitor_to_sign_in() {
+    let v = visit(true).await;
+    for op in ["files/comment", "files/viewed"] {
+        let path = format!("/r/{SHARED}/mr/{}/{op}", v.shared);
+        let request = Request::post(&path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        let (status, location, _) = v.respond(request, false).await;
+        assert!(status.is_redirection(), "{op}: {status}");
+        assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{op}: {location:?}");
+    }
+    assert_eq!(v.page_review_calls(), Vec::new());
+}
+
+#[tokio::test]
+async fn with_no_anonymous_client_the_revisions_and_files_pages_send_a_visitor_to_sign_in() {
+    let v = visit(false).await;
+    for tab in ["revisions", "files"] {
+        let (status, location, _) = v.respond(Request::get(format!("/r/{SHARED}/mr/{}/{tab}", v.shared)), false).await;
+        assert!(status.is_redirection(), "{tab}: {status}");
+        assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{tab}: {location:?}");
+    }
     assert_eq!(v.page_review_calls(), Vec::new());
 }
