@@ -186,8 +186,7 @@ async fn create_key_stores_only_the_digest_once() {
 fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
-    let policy = shell_assignment(&lib, "SWAROG_PORTAL_API_POLICY");
-    let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
+    let mut wanted = shellassign::quoted_list(&lib, "SWAROG_PORTAL_API_POLICY").expect("the portal policy is one assignment");
     let mut ops: Vec<&str> = lorehubapi::user_rpc::wire_ops().iter().map(|op| op.method).collect();
     ops.extend(reviewapi::user_rpc::wire_ops().iter().map(|op| op.method));
     ops.extend(["notifications.list", "notifications.markRead", "notifications.markAllRead", "accounts.me"]);
@@ -227,21 +226,6 @@ fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_fiv
     }
 }
 
-/// The value of the one line of a shell script that assigns `name` (`=` or `+=`, `export`ed or not); a second
-/// assignment or an append fails, since the test would read only part of the value.
-fn shell_assignment<'a>(script: &'a str, name: &str) -> &'a str {
-    let assigned = |line: &&str| {
-        let line = line.trim_start();
-        let line = line.strip_prefix("export ").unwrap_or(line);
-        line.starts_with(&format!("{name}=")) || line.starts_with(&format!("{name}+="))
-    };
-    let lines: Vec<&str> = script.lines().filter(assigned).collect();
-    assert_eq!(lines.len(), 1, "the script assigns {name} on exactly one line: {lines:?}");
-    let line = lines[0].trim();
-    let at = line.find(&format!("{name}=")).unwrap_or_else(|| panic!("{name} is assigned with =, not appended: {line}"));
-    line[at + name.len() + 1..].trim()
-}
-
 /// The one agent op the portal neither calls nor is allowed.
 const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
 
@@ -257,8 +241,7 @@ const CLI_ONLY_TRACKER_OPS: [&str; 5] = ["tracker.claim", "tracker.renew", "trac
 fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
         .expect("scripts/lib/tracker.sh is readable");
-    let policy = shell_assignment(&lib, "SWAROG_TRACKER_API_POLICY");
-    let mut wanted: Vec<&str> = policy.trim_matches('"').split(',').collect();
+    let mut wanted = shellassign::quoted_list(&lib, "SWAROG_TRACKER_API_POLICY").expect("the tracker policy is one assignment");
     let tracker: Vec<opsapi::RouteBinding> =
         trackerapi::user_rpc::route_bindings().into_iter().chain(trackerapi::items_rpc::route_bindings()).collect();
     let agents = accountsapi::agent_accounts_rpc::route_bindings();
@@ -293,7 +276,7 @@ fn the_installer_tracker_policy_is_tracker_user_ops_and_the_agent_ops() {
 fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/tracker.sh"))
         .expect("scripts/lib/tracker.sh is readable");
-    let policy = |name: &str| -> Vec<&str> { shell_assignment(&lib, name).trim_matches('"').split(',').collect() };
+    let policy = |name: &str| -> Vec<&str> { shellassign::quoted_list(&lib, name).expect("the role policy is one assignment") };
     let implementer = policy("SWAROG_AGENT_IMPLEMENTER_API_POLICY");
     let reviewer = policy("SWAROG_AGENT_REVIEWER_API_POLICY");
 

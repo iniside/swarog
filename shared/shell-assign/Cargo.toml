@@ -1,0 +1,11 @@
+[package]
+name = "shellassign"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The value of one assignment in a shell script (the install scripts' API key policies), read by the
+# apikeysctl policy tests and by splitproof. A shared/ crate: no workspace crate, no tokio, tonic or sqlx
+# (archcheck rule 24).
+[dependencies]

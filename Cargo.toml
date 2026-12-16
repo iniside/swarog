@@ -216,6 +216,8 @@ members = [
     "shared/lore-fragment",
     # The plan file format (parser and renderer), used by the tracker CLI (the tracker module adopts it in a later step).
     "shared/plan-markdown",
+    # The value of one assignment in a shell script, read by the apikeysctl and splitproof policy checks.
+    "shared/shell-assign",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
     # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
@@ -477,6 +479,7 @@ lorehubrpc = { path = "api/lorehub/rpc" }
 lorehubevents = { path = "api/lorehub/events" }
 lorefragment = { path = "shared/lore-fragment" }
 planmarkdown = { path = "shared/plan-markdown" }
+shellassign = { path = "shared/shell-assign" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

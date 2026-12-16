@@ -35,44 +35,23 @@ use crate::{accounts_me, pass_nonce, register_capture, Ctx, Proof};
 
 pub(super) const WAIT: Duration = Duration::from_secs(45);
 
-/// Exact `SWAROG_TRACKER_API_POLICY` from `scripts/lib/tracker.sh`.
-const TRACKER_POLICY: &str = "tracker.create,tracker.delete,tracker.list,tracker.get,\
-tracker.projectByRepository,tracker.setVisibility,tracker.setRepository,tracker.members,\
-tracker.addMember,tracker.changeMember,tracker.removeMember,tracker.areas,tracker.addArea,\
-tracker.renameArea,tracker.archiveArea,tracker.vocabulary,tracker.createItem,tracker.getItem,\
-tracker.itemHistory,tracker.itemComments,tracker.itemLinks,tracker.listItems,tracker.comment,\
-tracker.recordDecision,tracker.documentDecision,tracker.decisions,tracker.link,tracker.unlink,\
-tracker.setFields,tracker.setState,tracker.ready,tracker.claim,tracker.renew,tracker.unclaim,\
-tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,\
-tracker.documentRevisions,accounts.createAgent,accounts.listAgents,accounts.disableAgent,\
-accounts.enableAgent,accounts.deleteAgent,accounts.issueAgentSession";
+const TRACKER_SCRIPT: &str = include_str!("../../../scripts/lib/tracker.sh");
+const PORTAL_SCRIPT: &str = include_str!("../../../scripts/lib/portal.sh");
 
-/// Exact `SWAROG_PORTAL_API_POLICY` from `scripts/lib/portal.sh`.
-const PORTAL_POLICY: &str = "lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,\
-lorehub.members,lorehub.addMember,lorehub.changeMember,lorehub.removeMember,lorehub.protect,\
-lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,\
-review.list,review.openCounts,review.get,review.create,review.edit,review.ready,\
-review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
-review.viewedFiles,review.close,review.reopen,review.rules,review.setRules,\
-review.overrideReview,review.byMergeRevisions,review.timeline,review.revisionComments,\
-review.commentRevision,review.publicList,review.publicGet,review.publicTimeline,\
-notifications.list,notifications.markRead,notifications.markAllRead,\
-accounts.me,accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\
-accounts.createPat,accounts.listPats,accounts.revokePat,accounts.listAgents,\
-accounts.createAgent,accounts.disableAgent,accounts.enableAgent,accounts.deleteAgent,\
-tracker.create,tracker.delete,tracker.list,tracker.get,tracker.projectByRepository,\
-tracker.publicProjects,tracker.publicProject,tracker.publicProjectByRepository,\
-tracker.setVisibility,tracker.setRepository,tracker.members,tracker.addMember,\
-tracker.changeMember,tracker.removeMember,tracker.areas,tracker.publicAreas,tracker.addArea,\
-tracker.renameArea,tracker.archiveArea,tracker.vocabulary,tracker.publicVocabulary,\
-tracker.createItem,tracker.getItem,tracker.publicItem,tracker.itemHistory,\
-tracker.publicItemHistory,tracker.itemComments,tracker.publicItemComments,tracker.itemLinks,\
-tracker.publicItemLinks,tracker.listItems,tracker.publicItems,tracker.comment,\
-tracker.recordDecision,tracker.documentDecision,tracker.decisions,tracker.publicDecisions,\
-tracker.link,tracker.unlink,tracker.setFields,tracker.setState,tracker.unclaim,\
-tracker.myClaims,tracker.commits,tracker.publicCommits,tracker.getDocument,\
-tracker.publicDocument,tracker.listDocuments,tracker.publicDocuments,\
-tracker.documentRevisions,tracker.publicDocumentRevisions";
+/// The key policy `scripts/lib/tracker.sh` gives the tracker CLI's role, as the comma-joined value the install script writes.
+fn tracker_policy() -> Result<String> {
+    policy(TRACKER_SCRIPT, "SWAROG_TRACKER_API_POLICY")
+}
+
+/// The key policy `scripts/lib/portal.sh` gives the portal's role.
+fn portal_policy() -> Result<String> {
+    policy(PORTAL_SCRIPT, "SWAROG_PORTAL_API_POLICY")
+}
+
+fn policy(script: &str, name: &str) -> Result<String> {
+    let ops = shellassign::quoted_list(script, name).map_err(anyhow::Error::msg)?;
+    Ok(ops.join(","))
+}
 
 pub(super) struct SeededUser {
     pub(super) user_id: String,
@@ -429,11 +408,11 @@ async fn checks(
     nonce: &str,
     state: &mut CleanupState,
 ) -> Result<()> {
-    let cli_key = seed_api_key(pool, "cli", nonce, TRACKER_POLICY).await?;
+    let cli_key = seed_api_key(pool, "cli", nonce, &tracker_policy()?).await?;
     let tracker_key = cli_key.secret.clone();
     state.keys.push(cli_key);
 
-    let prt_key = seed_api_key(pool, "prt", nonce, PORTAL_POLICY).await?;
+    let prt_key = seed_api_key(pool, "prt", nonce, &portal_policy()?).await?;
     let portal_key = prt_key.secret.clone();
     state.keys.push(prt_key);
 
@@ -837,4 +816,27 @@ async fn checks(
         ctx, pool, p, lore, front, tag, nonce, &tracker_key, &portal_key,
         &admin, &pub_id, &pub_key, &item_type, &plan_slug, &step_key, &step_item_id, &mut state.bridge,
     ).await
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::{portal_policy, tracker_policy};
+
+    #[test]
+    fn the_portal_policy_is_read_from_the_install_script_and_holds_an_op_of_each_prefix() {
+        let policy = portal_policy().expect("portal.sh assigns the policy once");
+        let ops: Vec<&str> = policy.split(',').collect();
+        for op in ["lorehub.list", "review.publicGet", "notifications.markAllRead", "accounts.me", "tracker.publicItem", "tracker.editPlan"] {
+            assert!(ops.contains(&op), "{op} is in the portal policy");
+        }
+    }
+
+    #[test]
+    fn the_tracker_policy_is_read_from_the_install_script_and_holds_an_op_of_each_prefix() {
+        let policy = tracker_policy().expect("tracker.sh assigns the policy once");
+        let ops: Vec<&str> = policy.split(',').collect();
+        for op in ["tracker.createItem", "accounts.createAgent"] {
+            assert!(ops.contains(&op), "{op} is in the tracker policy");
+        }
+    }
 }

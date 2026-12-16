@@ -286,6 +286,7 @@ dependencies = [
  "opsapi",
  "reviewapi",
  "sha2 0.10.9",
+ "shellassign",
  "sqlx",
  "testdb",
  "tokio",
@@ -5075,6 +5076,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "shellassign"
+version = "0.1.0"
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5217,6 +5222,7 @@ dependencies = [
  "rsa",
  "serde_json",
  "sha2 0.10.9",
+ "shellassign",
  "sqlx",
  "storageapi",
  "tokio",

@@ -27,6 +27,7 @@ notificationsapi = { workspace = true }
 trackerapi = { workspace = true }
 accountsapi = { workspace = true }
 opsapi = { workspace = true }
+shellassign = { workspace = true }
 lifecycle = { workspace = true }
 testdb = { workspace = true }
 sha2 = { workspace = true }
