@@ -16,8 +16,8 @@ fake rows in `assets/data.js`. The portal that renders it is `core/admin`.
 
 - Fidelity bar (owner, 2026-11-22). A styling-only mismatch (a muted or strong variant,
   an icon's side, wrapping, spacing) is not a contract gap and stops nothing: it takes
-  the nearest existing carrier, a `template choice` accept entry and one item in
-  `docs/todo/admin-second-pass.md`. `contract gap` is kept for an element whose data or
+  the nearest existing carrier, a `template choice` accept entry and a tracker issue
+  (`.claude/rules/status-docs.md` **Tracker issues**). `contract gap` is kept for an element whose data or
   place on the page the contract cannot carry. The primitive vocabulary of
   `core/controlplane` and `tools/admindiff/src` are frozen for the remaining ports.
 
@@ -32,11 +32,9 @@ fake rows in `assets/data.js`. The portal that renders it is `core/admin`.
   - data the backend has no source for is FAKE per the plan's R1, written in part
     `a`: a pure function of the entity id, explicit-width hash, no clock, no rand,
     marked `// FAKE: <why>`;
-  - every `// FAKE:` marker and every `implemented: false` action a port adds gets an
-    item in `docs/todo/admin-second-pass.md` in the same part `a` commit; part `a`
-    owns it;
-  - a port that writes a new `contract gap` accept entry adds its item under
-    **Accepted contract gaps** in the same file.
+  - every `// FAKE:` marker, every `implemented: false` action and every new
+    `contract gap` accept entry a port adds is listed under **Leftovers for owner** in
+    part `a`'s report; the lead files each as a tracker issue.
 - Standing data rules. The checklist (§1) applies each one to every cell, column and
   panel of the page, and part `a` obeys them:
   - Identifiers are shown in full, never cut to a prefix.

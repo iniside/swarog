@@ -57,8 +57,8 @@ per file; plans under `docs/plans/` are exempt.
   new document belongs (`docs/plans/`, `docs/<subdir>/`, `docs/reference/`,
   `docs/todo/`) and the mandatory `YYYY-MM-DD-HHMM-` prefix (not used in
   `docs/todo/`).
-- **TODO items.** Add `docs/todo/` items only when your dispatch names
-  them (a planned migration or docs step), never on your own initiative; items
+- **TODO items.** Never add `docs/todo/` items: new open work is a tracker
+  issue the lead files (`.claude/rules/status-docs.md` **Tracker issues**); items
   your change closed move to the done file in the same commit (core-rules
   close-on-commit). A
   document's limits/known-gaps section describes accepted behaviour only and

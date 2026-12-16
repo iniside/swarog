@@ -46,7 +46,7 @@ and models. Claude plans may write `[opus]` / `[fable]` for `[independent]` and
   top tier. A cheap-tier test that goes badly is fixed in the reference
   file, skill and tooling, never by moving it to a higher tier.
 - `[docs]` — `docs-writer`, for documentation prose written as a planned docs
-  step: root guidance, `docs/reference`, `docs/roadmap`, `docs/todo`, plan
+  step: root guidance, `docs/reference`, `docs/roadmap`, closing `docs/todo` items, plan
   errata, and Rust doc-comments. A standalone comment edit stays `[inline]`.
   It runs last, against landed code. Cheap default; escalate only when the
   doc must judge what a seam *means*. A plan's docs step names the exact

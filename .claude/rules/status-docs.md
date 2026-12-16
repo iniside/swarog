@@ -86,9 +86,9 @@ that took someone else's file): say those in the report.
 - The implementer lists leftovers under **Leftovers for owner**; the owner
   decides per item; the lead fixes the "fix now" items in the same task and
   files only the deferred ones as tracker issues (**Tracker issues** above).
-- Starting an item moves it to `In progress` (the lead, before dispatching the
-  step). Finishing it moves it to the done file with the date and the plan step
-  or commit (the step's implementer, in the step commit).
+- Finishing an item moves it to the done file with the date and the plan step
+  or commit (the step's implementer, in the step commit). Open items are not moved
+  to `In progress`; an item a plan takes up is moved to the tracker.
 - Before committing a plan step or named fix, re-check the open items of the
   TODO topic for the area you changed (Known limits included) and move every
   item the change fixed or made obsolete to the done file in the same commit;
