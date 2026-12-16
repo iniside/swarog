@@ -1,5 +1,5 @@
 # Agent step workflow: step and review commands, scope check, step log
-Version: 4
+Version: 5
 
 Priority: next
 Area: tracker
@@ -287,6 +287,19 @@ describe the step flow, `docs/reference/lorehub.md` if it lists the CLI flow. (b
 (c) The skill keeps only what the commands do not enforce; the rule "a non-zero code: do what `next` says, else
 stop and report"; an extension into another architectural area means stop and hand the step back (design
 decision 3).
+
+### Step 12b (SWG-91): step state survives a new session; project from the task key [core-implementer, sonnet, medium]
+
+(a) `tools/tracker-cli/src/step_start.rs`, `step_submit.rs`, `step_finish.rs`, `config.rs` and their tests,
+`.agents/skills/lore-merge-request/SKILL.md` and `docs/reference/tracker-cli.md` where they state the limits. (b) After 12, before 13.
+(c) Owner, 2026-12-16 (option A): when `step start` finds no step file for its own session, it adopts the step file of
+another session of the same profile for the same task (the newest when several), moves it to its own session key and
+continues as a re-run; a file for another task is never adopted. `submit` and `finish` keep requiring the caller's own live
+claim (114); a claim that lapsed is re-taken by `step start` as today. The project of `submit` comes from the task key's
+prefix when `--project` is absent. The 130 message stops telling the agent to resolve by hand (stop and report, as the skill
+says). The skill's part hand-off says the last part passes a full `--desc` and the next part continues at work, then
+submit. Tests: a new session adopts the other session's baseline and submits only the step's files; a file for another
+task is not adopted; submit without `--project` opens the request in the key's project; the 130 message.
 
 ### Step 13 (SWG-81): deploy, live test, goldens and verify [main]
 
