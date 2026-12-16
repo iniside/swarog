@@ -5,7 +5,8 @@
 //! configured. Only the field under test varies and every other input is valid, so within the
 //! cap the op passes its checks and answers Unavailable from the missing loreserver; past it
 //! `Invalid` can come only from that field's own check. Deleting the check sends the long value
-//! on to the loreserver call too, and the case goes red.
+//! on to the loreserver call too, and the case goes red. `public_read` reads no loreserver: within
+//! the cap it answers Unavailable because the probe's `LorehubRevisions` has no public access wired.
 //!
 //! Every `lorehubapi::User` probe runs the op on a `LorehubUser` with no bridge and an authz that
 //! answers Unavailable and an anonymous client configured, as a user: within the cap `create`,
@@ -97,6 +98,11 @@ pub fn conformance_branch_head_branch_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_default_branch_repository_rejected(len: usize) -> bool {
     rejected(|r| async move { r.default_branch(hex(len)).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_public_read_repository_rejected(len: usize) -> bool {
+    rejected(|r| async move { r.public_read(hex(len)).await })
 }
 
 #[doc(hidden)]

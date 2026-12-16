@@ -4,10 +4,12 @@
 use super::user::{as_user, assert_refused, insert_named, ops, Handles, Loreserver, NoAccounts, Ops, ANONYMOUS};
 use super::*;
 use crate::catalog::PUBLIC_ACTIONS;
+use crate::revisions::{LorehubRevisions, PublicAccess};
+use crate::store::Store;
 use crate::user::MALFORMED_BRANCH;
 use crate::service::READ;
 use std::sync::Arc;
-use lorehubapi::{Lock, LockPage, User, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
+use lorehubapi::{Lock, LockPage, Revisions, User, MAX_BRANCH_NAME_BYTES, STALE_LOCK_DAYS};
 
 /// `lorehub.branch_heads` rows of `repo`: branch id `[n; 16]` named `name`.
 async fn branches(pool: &PgPool, repo: &RepositoryId, named: &[(u8, &str)]) {
@@ -239,6 +241,63 @@ async fn public_locks_without_an_anonymous_client_is_not_found() {
     let page = t.user.public_locks(to_hex(&id), String::new(), String::new(), 10).await;
     assert_refused(page, Status::NotFound, UNKNOWN_REPOSITORY);
     assert_eq!(t.authz.actions_asked(), asked, "no caller: authz is never asked");
+}
+
+/// `Revisions::public_read` over `t`'s registry rows and authz, with `public` as the anonymous client.
+fn public_reads(t: &Ops, public: Option<&str>) -> LorehubRevisions {
+    let revisions = LorehubRevisions::default();
+    let access = PublicAccess {
+        store: Store::new(t.pool.clone()),
+        query: t.authz.clone(),
+        public_client: public.map(str::to_owned),
+    };
+    revisions.wire_access(access).unwrap();
+    revisions
+}
+
+/// With no bridge, `public_read` is true only for a granted repository the anonymous client reads:
+/// false for one only a user reads, a pending row and an id with no row, each held by that client.
+#[tokio::test]
+async fn public_read_is_true_only_for_a_granted_repository_the_anonymous_client_reads() {
+    let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
+    let anonymous = format!("client {ANONYMOUS}");
+    let public = readable(&t, "games/open").await;
+    t.authz.holds_on(&anonymous, &public, &PUBLIC_ACTIONS);
+    let private = readable(&t, "games/closed").await;
+    let (pending, unknown) = (fresh_id(&t.pool).await, fresh_id(&t.pool).await);
+    t.rows.insert(&pending, "games/pending", false).await;
+    for id in [&pending, &unknown] {
+        t.authz.holds_on(&anonymous, id, &PUBLIC_ACTIONS);
+    }
+    let revisions = public_reads(&t, Some(ANONYMOUS));
+
+    assert!(revisions.public_read(to_hex(&public)).await.unwrap(), "public");
+    for (what, id) in [("private", &private), ("pending", &pending), ("unknown", &unknown)] {
+        assert!(!revisions.public_read(to_hex(id)).await.unwrap(), "{what}");
+    }
+    let bad_id = revisions.public_read("xyz".into()).await;
+    assert_eq!(bad_id.expect_err("a malformed id").status, Status::Invalid);
+}
+
+/// With no anonymous client configured nothing is public, and authz is never asked.
+#[tokio::test]
+async fn public_read_without_an_anonymous_client_is_false() {
+    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let id = readable(&t, "games/unset").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
+    let asked = t.authz.actions_asked();
+    assert!(!public_reads(&t, None).public_read(to_hex(&id)).await.unwrap());
+    assert_eq!(t.authz.actions_asked(), asked, "no caller: authz is never asked");
+}
+
+/// An unreachable authz is Unavailable, never a public repository.
+#[tokio::test]
+async fn public_read_with_authz_down_is_unavailable() {
+    let Some(t) = ops(Loreserver::Absent, Some(ANONYMOUS)).await else { return };
+    let id = readable(&t, "games/down").await;
+    t.authz.holds_on(&format!("client {ANONYMOUS}"), &id, &PUBLIC_ACTIONS);
+    *t.authz.actions_fail.lock().unwrap() = Some(opsapi::Error::unavailable("authz down"));
+    assert_refused(public_reads(&t, Some(ANONYMOUS)).public_read(to_hex(&id)).await, Status::Unavailable, "authz down");
 }
 
 /// A failed accounts lookup costs only the handles: the page still answers, the owner id kept.

@@ -288,6 +288,8 @@ struct FakeLore {
     defaults: Mutex<HashMap<String, String>>,
     /// `default_branch` alone answers Unavailable.
     default_down: Mutex<bool>,
+    /// The repositories `public_read` answers true for.
+    public: Mutex<Vec<String>>,
     /// `(head, stop_at, candidates)` of each answered `merged_heads`.
     calls: Mutex<Vec<(String, String, usize)>>,
     /// `(entered, release)` pairs: each `merged_heads` call takes the first, signals `entered` and
@@ -330,6 +332,10 @@ impl Revisions for FakeLore {
         }
         let branch = self.defaults.lock().unwrap().get(&repository).cloned();
         Ok(branch.map(|branch| lorehubapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
+    }
+
+    async fn public_read(&self, repository: String) -> Result<bool, Error> {
+        Ok(self.public.lock().unwrap().contains(&repository))
     }
 
     async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)

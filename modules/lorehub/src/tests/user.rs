@@ -57,6 +57,8 @@ pub(super) struct UserAuthz {
     pub(super) resources_page: Mutex<Option<usize>>,
     /// `actions` calls answered.
     actions_asked: Mutex<usize>,
+    /// Set: `actions` answers it.
+    pub(super) actions_fail: Mutex<Option<Error>>,
 }
 
 impl UserAuthz {
@@ -167,6 +169,9 @@ impl AuthzQuery for UserAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
         assert_eq!(kind, KIND);
         *self.actions_asked.lock().unwrap() += 1;
+        if let Some(e) = self.actions_fail.lock().unwrap().clone() {
+            return Err(e);
+        }
         let global = self.global.lock().unwrap().get(&who(&principal)).cloned().unwrap_or_default();
         let on = match resource {
             Some(resource) => self.on.lock().unwrap().get(&(who(&principal), resource)).cloned().unwrap_or_default(),

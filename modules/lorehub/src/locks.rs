@@ -3,7 +3,7 @@
 //! user pages and the admin pages share one order, one cursor and one stale rule. Without the
 //! bridge `lorehub.locks` stays empty, so each answers Unavailable rather than an empty page.
 
-use authzapi::{Principal, Resources};
+use authzapi::{AuthzQuery, Principal, PrincipalKind, Resources};
 use lorehubapi::{Lock, LockPage, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES};
 use opsapi::Error;
 
@@ -16,7 +16,7 @@ use crate::service::{
     from_hex, holds, internal, to_hex, MALFORMED_CURSOR, MALFORMED_ID, MAX_PAGE_LIMIT, READ, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
 };
-use crate::store::RepositoryId;
+use crate::store::{RepositoryId, Store};
 
 /// A lock page's cursor: over [`MAX_CURSOR_BYTES`] or not a Locks table cursor is Invalid, an empty
 /// one starts at the first page.
@@ -36,6 +36,30 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
         return Err(Error::invalid(ZERO_LIMIT));
     }
     Ok(i64::from(limit.min(MAX_PAGE_LIMIT)))
+}
+
+/// The anonymous client `public_client` names, as an authz principal.
+pub(crate) fn anonymous(public_client: Option<&String>) -> Option<Principal> {
+    public_client.map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() })
+}
+
+/// Whether `caller` holds `read` on the granted repository `id` (`repository` in hex): `false` for no
+/// caller, before any read, and for no granted row; an authz error passes through.
+pub(crate) async fn reads_granted(
+    store: &Store,
+    query: &dyn AuthzQuery,
+    caller: Option<Principal>,
+    id: &RepositoryId,
+    repository: String,
+) -> Result<bool, Error> {
+    let Some(caller) = caller else {
+        return Ok(false);
+    };
+    if !store.registration(id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+        return Ok(false);
+    }
+    let held = query.actions(caller, KIND.to_string(), Some(repository)).await?;
+    Ok(holds(&held, READ))
 }
 
 impl LorehubUser {
@@ -59,14 +83,7 @@ impl LorehubUser {
         if self.bridge.is_none() {
             return Err(Error::unavailable(NO_LORESERVER));
         }
-        let Some(caller) = caller else {
-            return Err(Error::not_found(UNKNOWN_REPOSITORY));
-        };
-        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
-            return Err(Error::not_found(UNKNOWN_REPOSITORY));
-        }
-        let held = self.query.actions(caller, KIND.to_string(), Some(repository)).await?;
-        if !holds(&held, READ) {
+        if !reads_granted(&self.store, &*self.query, caller, &id, repository).await? {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
         let scope = LockScope {

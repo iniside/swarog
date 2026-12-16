@@ -233,8 +233,8 @@ pub struct MergedHeads {
 }
 
 /// A Lore repository's branches and history, read from loreserver with lorehub's service token.
-/// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method is
-/// Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
+/// Wire-only: no `Identity`, no `#[http]`. Without a configured loreserver every method but
+/// `public_read` is Unavailable, and so is a loreserver that cannot be reached or refuses lorehub's token.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait Revisions: Send + Sync {
@@ -267,6 +267,13 @@ pub trait Revisions: Send + Sync {
     /// malformed id is Invalid; a default branch id that is not 16 bytes is Internal.
     #[retry_safe]
     async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error>;
+
+    /// Whether lorehub's anonymous client (`LOREHUB_PUBLIC_CLIENT_ID`) holds `read` on the granted
+    /// repository `repository`: `false` with no anonymous client configured, for an id with no
+    /// granted row, or without that action. A malformed id is Invalid; an unreachable authz is
+    /// Unavailable, never `true`. Needs no loreserver.
+    #[retry_safe]
+    async fn public_read(&self, repository: String) -> Result<bool, Error>;
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,

@@ -1,23 +1,34 @@
 //! The `lorehubapi::Revisions` capability over the bridge's loreserver client: `branch_head` reads
 //! `BranchGet`; `merged_heads` walks `RevisionList` pages (`ancestry.rs`); `default_branch` reads
-//! `RepositoryGet`. Without a configured bridge every method answers Unavailable.
+//! `RepositoryGet`; `public_read` asks authz whether the anonymous client reads a granted repository.
+//! Without a configured bridge every method but `public_read` answers Unavailable.
 
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use authzapi::AuthzQuery;
 use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::Error;
 
 use crate::ancestry::{self, Budget, Signature, NONE};
 use crate::bridge::Bridge;
 use crate::client::{LazyClient, LoreClient};
+use crate::locks::{anonymous, reads_granted};
 use crate::service::{from_hex, hex_array, to_hex};
-use crate::store::RepositoryId;
+use crate::store::{RepositoryId, Store};
 
-/// Provided at `register`; `init` hands it the bridge.
+/// What `public_read` reads: the registry rows, authz and `LOREHUB_PUBLIC_CLIENT_ID`.
+pub(crate) struct PublicAccess {
+    pub(crate) store: Store,
+    pub(crate) query: Arc<dyn AuthzQuery>,
+    pub(crate) public_client: Option<String>,
+}
+
+/// Provided at `register`; `init` hands it the bridge and the public access.
 #[derive(Default)]
 pub(crate) struct LorehubRevisions {
     bridge: OnceLock<Option<Arc<Bridge>>>,
+    access: OnceLock<PublicAccess>,
     client: LazyClient,
 }
 
@@ -26,6 +37,13 @@ impl LorehubRevisions {
     pub(crate) fn wire(&self, bridge: Option<Arc<Bridge>>) -> anyhow::Result<()> {
         self.bridge
             .set(bridge)
+            .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
+    }
+
+    /// Sets what `public_read` reads.
+    pub(crate) fn wire_access(&self, access: PublicAccess) -> anyhow::Result<()> {
+        self.access
+            .set(access)
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))
     }
 
@@ -118,5 +136,12 @@ impl Revisions for LorehubRevisions {
                 to_hex(&repository)
             ))),
         }
+    }
+
+    async fn public_read(&self, repository: String) -> Result<bool, Error> {
+        let id = repository_id(&repository)?;
+        let access = self.access.get().ok_or_else(|| Error::unavailable("lorehub: init has not run"))?;
+        let caller = anonymous(access.public_client.as_ref());
+        reads_granted(&access.store, &*access.query, caller, &id, repository).await
     }
 }

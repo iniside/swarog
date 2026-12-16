@@ -367,6 +367,11 @@ impl Module for Lorehub {
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("lorehub.init ran twice"))?;
         self.revisions.wire(bridge.as_ref().map(|(bridge, _)| bridge.clone()))?;
+        self.revisions.wire_access(revisions::PublicAccess {
+            store: store::Store::new(pool.clone()),
+            query: query.clone(),
+            public_client: public_client.clone(),
+        })?;
         // Contributed unconditionally: `app::run` applies it iff this process serves an internal edge.
         let revisions = self.revisions.clone();
         ctx.contribute(
