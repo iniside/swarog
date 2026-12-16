@@ -87,6 +87,10 @@ pub struct Document {
     /// The newest status change; none while the document holds the status it was created with.
     #[serde(default)]
     pub status_change: Option<DocumentStatusChange>,
+    /// The plan is stored structured: `body` is composed from its parts, so a text edit of a step task shows in it
+    /// without a new `version`. False for a legacy plan and for any other document, whose `body` is the stored one.
+    #[serde(default)]
+    pub structured: bool,
 }
 
 /// A change of a document's status by [`crate::Items::set_document_status`]. Users are handles as at [`Document`].
@@ -112,6 +116,35 @@ pub struct DocumentStep {
     pub state: String,
     /// The handle the task is claimed for, if any.
     pub claimed_for: Option<String>,
+    /// The step's place in the plan, from 1; none for a step gone from the plan and for a legacy plan's steps.
+    #[serde(default)]
+    pub position: Option<i64>,
+    /// The tags of the step's heading; none for a step gone from the plan and for a legacy plan's steps.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The task's text was changed by `set_fields` after the plan last moved to `in progress`.
+    #[serde(default)]
+    pub edited_after_approval: bool,
+}
+
+/// What [`crate::ItemDetail::plan_step`] says of a plan step's task: where it sits in its plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemPlanStep {
+    /// The slug of the plan.
+    pub document: String,
+    /// The step id (`3`, `3a`).
+    pub step_id: String,
+    /// The plan's current version.
+    #[serde(default)]
+    pub version: i64,
+    /// As [`DocumentStep::position`].
+    #[serde(default)]
+    pub position: Option<i64>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// As [`DocumentStep::edited_after_approval`].
+    #[serde(default)]
+    pub edited_after_approval: bool,
 }
 
 /// An item addressed by a document (`addresses` link), as [`crate::Items::get_document`] answers it.

@@ -408,6 +408,7 @@ impl Projects {
             decision_store::of_item(&self.pipe, &item.id),
         )
         .map_err(internal)?;
+        let plan_step = self.plan_step_of(&item.id).await?;
         let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
             .into_iter()
             .cloned();
@@ -444,6 +445,7 @@ impl Projects {
             more_decisions,
             next_comments,
             next_links,
+            plan_step,
         })
     }
 

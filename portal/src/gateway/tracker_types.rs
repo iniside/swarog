@@ -342,6 +342,24 @@ pub(crate) struct ItemDetail {
     pub(crate) next_comments: String,
     #[serde(default)]
     pub(crate) next_links: String,
+    /// The item's place in its plan; present for a plan step's task only.
+    #[serde(default)]
+    pub(crate) plan_step: Option<ItemPlanStep>,
+}
+
+/// `trackerapi::ItemPlanStep`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct ItemPlanStep {
+    pub(crate) document: String,
+    pub(crate) step_id: String,
+    #[serde(default)]
+    pub(crate) version: i64,
+    #[serde(default)]
+    pub(crate) position: Option<i64>,
+    #[serde(default)]
+    pub(crate) tags: Vec<String>,
+    #[serde(default)]
+    pub(crate) edited_after_approval: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -393,6 +411,9 @@ pub(crate) struct Document {
     /// The newest status change; none while the document holds the status it was created with.
     #[serde(default)]
     pub(crate) status_change: Option<DocumentStatusChange>,
+    /// The body is composed from the plan's parts.
+    #[serde(default)]
+    pub(crate) structured: bool,
 }
 
 /// `trackerapi::DocumentStatusChange`.
@@ -416,6 +437,12 @@ pub(crate) struct DocumentStep {
     pub(crate) title: String,
     pub(crate) state: String,
     pub(crate) claimed_for: Option<String>,
+    #[serde(default)]
+    pub(crate) position: Option<i64>,
+    #[serde(default)]
+    pub(crate) tags: Vec<String>,
+    #[serde(default)]
+    pub(crate) edited_after_approval: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]

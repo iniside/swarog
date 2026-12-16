@@ -318,6 +318,9 @@ pub struct ItemDetail {
     /// [`Self::more_links`] is false.
     #[serde(default)]
     pub next_links: String,
+    /// The item's place in its plan; present for a plan step's task only.
+    #[serde(default)]
+    pub plan_step: Option<crate::ItemPlanStep>,
 }
 
 /// An open item (not in [`crate::CLOSED_STATES`]) of the project whose title is close to a new item's title

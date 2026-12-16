@@ -16,7 +16,7 @@ use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::documents::MALFORMED_SLUG;
 use crate::query::{encode_cursor, FOREIGN_CURSOR};
 use crate::service::{MALFORMED_CURSOR, UNKNOWN_PROJECT};
-use crate::test_support::{assert_refused, fixture, plan_body, who, FakeAuthz, Fixture, ALICE, BOB};
+use crate::test_support::{assert_refused, fixture, new_item, plan_body, who, FakeAuthz, Fixture, ALICE, BOB};
 
 const REPO: &str = "abcdef0123456789abcdef0123456789";
 const BRANCH: &str = "22222222222222222222222222222222";
@@ -315,4 +315,204 @@ async fn document_detail_includes_readable_addresses_and_paged_decisions() {
     assert!(bob_doc.more_decisions);
     assert_eq!(bob_doc.decisions[0].what, "d1");
     assert_eq!(bob_doc.decisions[trackerapi::MAX_SHOWN - 1].what, format!("d{}", trackerapi::MAX_SHOWN));
+}
+
+/// `key`'s text set to `text` by `set-fields` at `version`.
+async fn set_text(f: &Fixture, key: &str, version: i64, text: &str) {
+    let items: &dyn Items = &f.projects;
+    let none = String::new;
+    items
+        .set_fields(who(ALICE), key.into(), version, none(), text.into(), none(), none(), Vec::new(), none(), none(), none(), Vec::new(), none(), none())
+        .await
+        .unwrap();
+}
+
+/// `key`'s title set to `title` by `set-fields` at `version`.
+async fn set_title(f: &Fixture, key: &str, version: i64, title: &str) {
+    let items: &dyn Items = &f.projects;
+    let none = String::new;
+    items
+        .set_fields(who(ALICE), key.into(), version, title.into(), none(), none(), none(), Vec::new(), none(), none(), none(), Vec::new(), none(), none())
+        .await
+        .unwrap();
+}
+
+async fn move_to(f: &Fixture, project: &str, from: &str, to: &str) {
+    let items: &dyn Items = &f.projects;
+    items.set_document_status(who(ALICE), project.into(), "a-plan".into(), from.into(), to.into(), String::new(), String::new()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_text_edit_of_a_step_task_shows_in_the_composed_body_without_a_new_version() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2"], &[])).await;
+    let (one, two) = (synced.steps[0].key.clone(), synced.steps[1].key.clone());
+    let before = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(before.document.structured);
+    assert!(before.document.body.contains("do it"));
+    let places: Vec<(Option<i64>, &[String], bool)> =
+        before.steps.iter().map(|s| (s.position, s.tags.as_slice(), s.edited_after_approval)).collect();
+    assert_eq!(places, [(Some(1), ["t".to_string()].as_slice(), false), (Some(2), ["t".to_string()].as_slice(), false)]);
+
+    // Before approval: shown, version unchanged, not an edit after approval.
+    set_text(&f, &one, 1, "rewritten before approval").await;
+    let after = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(after.document.body.contains("rewritten before approval"), "{}", after.document.body);
+    assert_eq!(after.document.version, 1);
+    assert!(after.steps.iter().all(|s| !s.edited_after_approval));
+
+    // A sync change after a pass through approval is no edit after approval.
+    move_to(&f, &id, "draft", "in progress").await;
+    move_to(&f, &id, "in progress", "draft").await;
+    let (body, steps, sections) = plan_body("A plan", "", "", "A marmot plan.", &[("1", one.as_str(), "Step 1", "synced text"), ("2", two.as_str(), "Step 2", "do it")]);
+    let items: &dyn Items = &f.projects;
+    items
+        .sync_document(who(ALICE), id.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 1, String::new(), "m".into(), String::new(), String::new(), sections)
+        .await
+        .unwrap();
+    move_to(&f, &id, "draft", "in progress").await;
+    let synced_then = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert_eq!(synced_then.document.version, 2);
+    assert!(synced_then.steps.iter().all(|s| !s.edited_after_approval), "{:?}", synced_then.steps);
+
+    // A set-fields change after the move to in progress marks that step only.
+    set_text(&f, &two, 1, "rewritten after approval").await;
+    let edited = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert_eq!(edited.document.version, 2);
+    assert!(edited.document.body.contains("rewritten after approval"));
+    let flags: Vec<bool> = edited.steps.iter().map(|s| s.edited_after_approval).collect();
+    assert_eq!(flags, [false, true]);
+    assert!(f.projects.get_item(who(ALICE), two).await.unwrap().plan_step.unwrap().edited_after_approval);
+}
+
+#[tokio::test]
+async fn a_sync_change_after_the_latest_approval_is_no_edit_after_approval() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2"], &[])).await;
+    let (one, two) = (synced.steps[0].key.clone(), synced.steps[1].key.clone());
+    let pool = pool().await;
+    sqlx::query("DELETE FROM tracker.plan_steps WHERE document_id = (SELECT id FROM tracker.documents WHERE project_id = $1::uuid AND slug = 'a-plan')")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracker.plan_prose WHERE document_id = (SELECT id FROM tracker.documents WHERE project_id = $1::uuid AND slug = 'a-plan')")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    move_to(&f, &id, "draft", "in progress").await;
+    // The first structured sync of an approved legacy plan is allowed and writes body rows with reason 'sync'.
+    let (body, steps, sections) = plan_body("A plan", "", "", "A marmot plan.", &[("1", one.as_str(), "Step 1", "synced after approval"), ("2", two.as_str(), "Step 2", "do it")]);
+    let items: &dyn Items = &f.projects;
+    items
+        .sync_document(who(ALICE), id.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 1, String::new(), "m".into(), String::new(), String::new(), sections)
+        .await
+        .unwrap();
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(detail.document.structured);
+    assert!(detail.document.body.contains("synced after approval"), "{}", detail.document.body);
+    assert!(detail.steps.iter().all(|s| !s.edited_after_approval), "{:?}", detail.steps);
+}
+
+#[tokio::test]
+async fn a_retitle_after_approval_is_an_edit_after_approval() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2"], &[])).await;
+    move_to(&f, &id, "draft", "in progress").await;
+    set_title(&f, &synced.steps[1].key, 1, "2: Renamed").await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(detail.document.body.contains("Renamed"), "{}", detail.document.body);
+    let flags: Vec<bool> = detail.steps.iter().map(|s| s.edited_after_approval).collect();
+    assert_eq!(flags, [false, true]);
+}
+
+#[tokio::test]
+async fn the_composed_body_equals_the_stored_body_right_after_a_sync() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    // A keyless first sync, then a re-sync with the keys, each read back as composed.
+    let first = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2"], &[])).await;
+    let pool = pool().await;
+    let stored = |slug: &'static str| {
+        let (pool, id) = (pool.clone(), id.clone());
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT body FROM tracker.documents WHERE project_id = $1::uuid AND slug = $2")
+                .bind(id)
+                .bind(slug)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(detail.document.structured);
+    assert_eq!(detail.document.body, stored("a-plan").await);
+    let keys: Vec<&str> = first.steps.iter().map(|s| s.key.as_str()).collect();
+    let (_, steps) = plan(&["1", "2"], &keys);
+    sync(&f, &id, "a-plan", "plan", "A plan", 1, ("A changed intro.".into(), steps)).await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert_eq!(detail.document.version, 2);
+    assert_eq!(detail.document.body, stored("a-plan").await);
+}
+
+#[tokio::test]
+async fn a_removed_step_is_listed_last_without_position_and_not_rendered() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2", "3"], &[])).await;
+    let keys: Vec<&str> = vec![synced.steps[0].key.as_str(), synced.steps[2].key.as_str()];
+    sync(&f, &id, "a-plan", "plan", "A plan", 1, plan(&["1", "3"], &keys)).await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    let steps: Vec<(&str, Option<i64>)> = detail.steps.iter().map(|s| (s.id.as_str(), s.position)).collect();
+    assert_eq!(steps, [("1", Some(1)), ("3", Some(2)), ("2", None)]);
+    assert!(detail.steps[2].tags.is_empty());
+    assert!(!detail.document.body.contains("### Step 2"), "{}", detail.document.body);
+    assert!(detail.document.body.contains("### Step 3"));
+}
+
+#[tokio::test]
+async fn a_legacy_plan_returns_its_stored_body_and_its_steps_ordered_by_id() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["10", "2", "1"], &[])).await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM tracker.plan_steps WHERE document_id = (SELECT id FROM tracker.documents WHERE project_id = $1::uuid AND slug = 'a-plan')")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracker.plan_prose WHERE document_id = (SELECT id FROM tracker.documents WHERE project_id = $1::uuid AND slug = 'a-plan')")
+        .bind(&id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stored: String = sqlx::query_scalar("SELECT body FROM tracker.documents WHERE project_id = $1::uuid AND slug = 'a-plan'")
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    set_text(&f, &synced.steps[1].key, 1, "not in the stored body").await;
+    let detail = get(&f, ALICE, &id, "a-plan").await.unwrap();
+    assert!(!detail.document.structured);
+    assert_eq!(detail.document.body, stored);
+    let steps: Vec<(&str, Option<i64>)> = detail.steps.iter().map(|s| (s.id.as_str(), s.position)).collect();
+    assert_eq!(steps, [("1", None), ("2", None), ("10", None)]);
+}
+
+#[tokio::test]
+async fn an_items_plan_step_is_present_for_a_step_task_only() {
+    let f = fixture().await;
+    let id = project(&f).await;
+    let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2"], &[])).await;
+    let plain = f.create_item(ALICE, new_item(&id, "plain")).await.unwrap();
+    let items: &dyn Items = &f.projects;
+    let step = items.get_item(who(ALICE), synced.steps[1].key.clone()).await.unwrap().plan_step.unwrap();
+    assert_eq!((step.document.as_str(), step.step_id.as_str(), step.position, step.tags.as_slice()), ("a-plan", "2", Some(2), ["t".to_string()].as_slice()));
+    assert_eq!(step.version, 1);
+    assert!(!step.edited_after_approval);
+    assert_eq!(items.get_item(who(ALICE), plain.key).await.unwrap().plan_step, None);
 }

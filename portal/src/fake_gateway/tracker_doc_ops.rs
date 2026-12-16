@@ -57,7 +57,18 @@ impl Tracker {
             .find(|(p, d)| p == &pid && d["slug"] == slug.as_str())
             .map(|(_, d)| d.clone())
             .ok_or((NOT_FOUND, ""))?;
-        let steps = self.doc_steps.get(&(pid.clone(), slug.clone())).cloned().unwrap_or_default();
+        let mut doc = doc;
+        if doc.get("structured").is_none() {
+            doc["structured"] = json!(false);
+        }
+        let mut steps = self.doc_steps.get(&(pid.clone(), slug.clone())).cloned().unwrap_or_default();
+        for step in &mut steps {
+            for (field, value) in [("position", Value::Null), ("tags", json!([])), ("edited_after_approval", json!(false))] {
+                if step.get(field).is_none() {
+                    step[field] = value;
+                }
+            }
+        }
         let step_keys: Vec<String> = steps.iter().map(|s| text(s, "key")).collect();
         let all_commits: Vec<Value> = self
             .commits

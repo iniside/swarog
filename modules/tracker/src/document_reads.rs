@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
+use planmarkdown::{render, trim_blank, Plan, Section, Step};
 use trackerapi::{
-    Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange, DocumentStep, DocumentSummary,
-    RevisionPage, MAX_DOC_COMMITS, MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE, MAX_SHOWN,
+    DocSection, Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange, DocumentStep, DocumentSummary,
+    ItemPlanStep, RevisionPage, MAX_DOC_COMMITS, MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE, MAX_SHOWN,
 };
 
 use crate::commits::{commit_columns, commit_of, hydrate_commit_handles};
@@ -28,6 +29,33 @@ pub(crate) const UNKNOWN_DOCUMENT: &str = "tracker: unknown document";
 
 /// The tag of a [`trackerapi::Items::list_documents`] cursor, so another op's cursor is malformed there.
 const LIST_CURSOR_TAG: &str = "documents";
+
+/// The body of a structured plan, composed from its parts: the header and sections of `plan_prose`, and each step in its
+/// position with the title, key and text of its task, so a text edit of a task shows without a new version. A step
+/// gone from the plan (no position) is not rendered. `steps` are the rows of `STEPS_SQL`.
+fn composed_body(title: &str, version: i64, prose: &pgpipe::tokio_postgres::Row, steps: &[pgpipe::tokio_postgres::Row]) -> Result<String, Error> {
+    let sections: Vec<DocSection> =
+        serde_json::from_str(&prose.get::<_, String>(2)).map_err(|e| Error::internal(format!("tracker: stored plan sections: {e}")))?;
+    let steps = steps
+        .iter()
+        .filter(|s| s.get::<_, Option<i64>>(5).is_some())
+        .map(|s| {
+            let id: String = s.get(0);
+            let key: String = s.get(1);
+            let task_title: String = s.get(2);
+            let title = task_title.strip_prefix(&format!("{id}: ")).unwrap_or(&task_title).to_string();
+            Step { id, key: Some(key), title, tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(), body: trim_blank(&s.get::<_, String>(7)).to_string() }
+        })
+        .collect();
+    Ok(render(&Plan {
+        title: title.to_string(),
+        priority: prose.get(0),
+        area: prose.get(1),
+        version,
+        sections: sections.into_iter().map(|s| Section { title: s.title, body: s.body }).collect(),
+        steps,
+    }))
+}
 
 /// The arguments of [`trackerapi::Items::list_documents`] after the identity.
 pub(crate) struct ListDocuments {
@@ -48,13 +76,43 @@ const DOCUMENT_SQL: &str = "SELECT d.id::text, d.slug, d.doc_type, d.status, d.t
                           ORDER BY x.id DESC LIMIT 1) c ON true \
        WHERE d.project_id = $1::uuid AND d.slug = $2";
 
-/// The steps in step order: the number, then the letter (none first).
-const STEPS_SQL: &str = "SELECT s.step_id, p.key || '-' || i.n, i.title, i.state, i.claimed_for::text \
-       FROM tracker.document_steps s \
+/// Whether the step's task `i` (joined as `s` of its document) had its text or title changed by `set-fields` after the document
+/// last moved to `in progress`: false before that move (no row to compare with), and for a `sync` change.
+macro_rules! edited_after_approval {
+    () => {
+        "EXISTS (SELECT 1 FROM tracker.item_history h WHERE h.item_id = i.id AND h.reason = 'set-fields' \
+                   AND (h.changes ? 'body' OR h.changes ? 'title') \
+                   AND h.at > (SELECT max(c.at) FROM tracker.document_status_changes c \
+                               WHERE c.document_id = s.document_id AND c.to_status = 'in progress'))"
+    };
+}
+
+/// The steps in plan order (a step gone from a structured plan has no position and comes last, as a legacy plan's
+/// steps all do): then by the number, then the letter (none first).
+const STEPS_SQL: &str = concat!(
+    "SELECT s.step_id, p.key || '-' || i.n, i.title, i.state, i.claimed_for::text, ps.position::bigint, ps.tags, i.body, ",
+    edited_after_approval!(),
+    " FROM tracker.document_steps s \
        JOIN tracker.items i ON i.id = s.item_id \
        JOIN tracker.projects p ON p.id = i.project_id \
+       LEFT JOIN tracker.plan_steps ps ON ps.document_id = s.document_id AND ps.step_id = s.step_id \
        WHERE s.document_id = $1::uuid \
-       ORDER BY substring(s.step_id FROM '^[0-9]+')::bigint, s.step_id";
+       ORDER BY ps.position NULLS LAST, substring(s.step_id FROM '^[0-9]+')::bigint, s.step_id"
+);
+
+/// The header and sections of a structured plan; no row for any other document.
+const PLAN_PROSE_SQL: &str = "SELECT priority, area, sections::text FROM tracker.plan_prose WHERE document_id = $1::uuid";
+
+/// The plan place of the step task $1.
+const PLAN_STEP_SQL: &str = concat!(
+    "SELECT d.slug, s.step_id, d.version::bigint, ps.position::bigint, ps.tags, ",
+    edited_after_approval!(),
+    " FROM tracker.document_steps s \
+       JOIN tracker.documents d ON d.id = s.document_id \
+       JOIN tracker.items i ON i.id = s.item_id \
+       LEFT JOIN tracker.plan_steps ps ON ps.document_id = s.document_id AND ps.step_id = s.step_id \
+       WHERE s.item_id = $1::uuid"
+);
 
 const DOCUMENT_COMMITS_SQL: &str = concat!(commit_columns!(), "\
        FROM tracker.commits c \
@@ -155,8 +213,9 @@ impl Projects {
             (&scope.all, Type::BOOL),
             (&scope.readable, Type::TEXT_ARRAY),
         ];
-        let (steps, commits, addr_rows, (decision_rows, more_decisions)) = tokio::try_join!(
+        let (steps, prose, commits, addr_rows, (decision_rows, more_decisions)) = tokio::try_join!(
             self.pipe.query(STEPS_SQL, &step_args),
+            self.pipe.query_opt(PLAN_PROSE_SQL, &step_args),
             self.pipe.query(DOCUMENT_COMMITS_SQL, &commit_args),
             self.pipe.query(ADDRESSES_SQL, &addr_args),
             decision_store::of_document(&self.pipe, &id),
@@ -175,14 +234,20 @@ impl Projects {
             .chain(commits.iter().map(|c| c.pushed_by.clone()));
         let handles = self.handles(distinct(users)).await?;
         hydrate_commit_handles(&mut commits, &handles);
+        let title: String = d.get(4);
+        let version: i64 = d.get(6);
+        let body = match &prose {
+            Some(prose) => composed_body(&title, version, prose, &steps)?,
+            None => d.get(5),
+        };
         let document = Document {
             id,
             slug: d.get(1),
             doc_type: d.get(2),
             status: d.get(3),
-            title: d.get(4),
-            body: d.get(5),
-            version: d.get(6),
+            title,
+            body,
+            version,
             created_by: author(&handles, &d.get(7)),
             updated_by: author(&handles, &d.get(8)),
             on_behalf_of: for_whom(&handles, &d.get(9), d.get(10)),
@@ -197,6 +262,7 @@ impl Projects {
                 model: d.get(20),
                 changed_at: d.get(21),
             }),
+            structured: prose.is_some(),
         };
         let steps = steps
             .iter()
@@ -208,6 +274,9 @@ impl Projects {
                     title: s.get(2),
                     state: s.get(3),
                     claimed_for: claimed_for.is_some().then(|| shown(&handles, &claimed_for)),
+                    position: s.get(5),
+                    tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(),
+                    edited_after_approval: s.get(8),
                 }
             })
             .collect();
@@ -229,6 +298,19 @@ impl Projects {
             decisions,
             more_decisions,
         })
+    }
+
+    /// Where the task `item_id` sits in its plan; none for a task that is no plan step.
+    pub(crate) async fn plan_step_of(&self, item_id: &str) -> Result<Option<ItemPlanStep>, Error> {
+        let row = self.pipe.query_opt(PLAN_STEP_SQL, &[(&item_id, Type::TEXT)]).await.map_err(internal)?;
+        Ok(row.map(|r| ItemPlanStep {
+            document: r.get(0),
+            step_id: r.get(1),
+            version: r.get(2),
+            position: r.get(3),
+            tags: r.get::<_, Option<Vec<String>>>(4).unwrap_or_default(),
+            edited_after_approval: r.get(5),
+        }))
     }
 
     pub(crate) async fn document_list(&self, caller: Option<&Principal>, list: ListDocuments) -> Result<DocumentPage, Error> {
