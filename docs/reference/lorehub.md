@@ -250,6 +250,7 @@ default branch, last push with the pusher's handle, lock count), each with no ac
 for a repository the anonymous client reads, each lock with the owner's handle and no owner id (`owner_id` is empty:
 a signed-out reader gets the handle, never the user id); any other repository, and every one without
 `LOREHUB_PUBLIC_CLIENT_ID`, is NotFound (without a configured loreserver every repository is Unavailable first).
+`lorehubapi::Revisions::public_read` (wire-only) tells `review` whether the anonymous client reads a repository, by the same checks as `publicLocks`: review's `publicList`, `publicGet` and `publicTimeline` (`auth = "none"`) use it, so a signed-out visitor of a public repository reads its Locks, its merge requests (conversation, revisions, files) and the repository's merge request list in the portal, with handles and no user ids; a signed-in user with no grant on it reads the same public view. Every write, `/merge-requests` and `/locks` stay signed-in.
 
 The admin provider shares this token cache: a refusal either one meets holds for both until the sweep period has
 passed (`modules/lorehub/src/token.rs`).

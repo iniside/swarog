@@ -359,6 +359,9 @@ rpc module=reviewapi::user_rpc method=review.get verb=POST path=/review/merge-re
 rpc module=reviewapi::user_rpc method=review.list verb=POST path=/review/merge-requests/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.openCounts verb=POST path=/review/merge-requests/open-counts auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.overrideReview verb=POST path=/review/merge-requests/{id}/override auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.publicGet verb=POST path=/review/public/merge-requests/{id}/get auth=None success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::user_rpc method=review.publicList verb=POST path=/review/public/merge-requests/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=reviewapi::user_rpc method=review.publicTimeline verb=POST path=/review/public/merge-requests/{merge_request_id}/timeline auth=None success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.ready verb=POST path=/review/merge-requests/{id}/ready auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.reopen verb=POST path=/review/merge-requests/{id}/reopen auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.resolve verb=POST path=/review/merge-requests/{id}/resolve auth=User success=204 retry=Never
@@ -600,6 +603,16 @@ rpc-arg module=reviewapi::user_rpc method=review.openCounts param=repositories w
 rpc-arg module=reviewapi::user_rpc method=review.overrideReview param=head wire_key=head source=body
 rpc-arg module=reviewapi::user_rpc method=review.overrideReview param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.overrideReview param=reason wire_key=reason source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicGet param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicGet param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicGet param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.publicList param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicList param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicList param=repository wire_key=repository source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicList param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicTimeline param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicTimeline param=limit wire_key=limit source=body
+rpc-arg module=reviewapi::user_rpc method=review.publicTimeline param=merge_request_id wire_key=merge_request_id source=path:merge_request_id
 rpc-arg module=reviewapi::user_rpc method=review.ready param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.resolve param=comment_id wire_key=comment_id source=body
@@ -1042,6 +1055,14 @@ rpc-body module=reviewapi::user_rpc method=review.list body.state:string
 rpc-body module=reviewapi::user_rpc method=review.openCounts body.repositories:array[]
 rpc-body module=reviewapi::user_rpc method=review.overrideReview body.head:string
 rpc-body module=reviewapi::user_rpc method=review.overrideReview body.reason:string
+rpc-body module=reviewapi::user_rpc method=review.publicGet body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.publicGet body.limit:number
+rpc-body module=reviewapi::user_rpc method=review.publicList body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.publicList body.limit:number
+rpc-body module=reviewapi::user_rpc method=review.publicList body.repository:string
+rpc-body module=reviewapi::user_rpc method=review.publicList body.state:string
+rpc-body module=reviewapi::user_rpc method=review.publicTimeline body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.publicTimeline body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.ready body:object{}
 rpc-body module=reviewapi::user_rpc method=review.reopen body:object{}
 rpc-body module=reviewapi::user_rpc method=review.resolve body.comment_id:string
@@ -1367,6 +1388,7 @@ wire module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores retry=O
 wire module=lorehubapi::revisions_rpc method=lorehub.branchHead retry=OnceAfterReconnect
 wire module=lorehubapi::revisions_rpc method=lorehub.defaultBranch retry=OnceAfterReconnect
 wire module=lorehubapi::revisions_rpc method=lorehub.mergedHeads retry=OnceAfterReconnect
+wire module=lorehubapi::revisions_rpc method=lorehub.publicRead retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.addMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.changeMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.create retry=Never
@@ -1408,6 +1430,9 @@ wire module=reviewapi::user_rpc method=review.get retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.list retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.openCounts retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.overrideReview retry=Never
+wire module=reviewapi::user_rpc method=review.publicGet retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.publicList retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.publicTimeline retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.ready retry=Never
 wire module=reviewapi::user_rpc method=review.reopen retry=Never
 wire module=reviewapi::user_rpc method=review.resolve retry=Never

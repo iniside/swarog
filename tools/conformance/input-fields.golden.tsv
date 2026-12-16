@@ -210,6 +210,7 @@ lorehub.publicList	cursor	external
 lorehub.publicLocks	branch	external
 lorehub.publicLocks	cursor	external
 lorehub.publicLocks	repository	external
+lorehub.publicRead	repository	wire
 lorehub.removeMember	repository	external
 lorehub.removeMember	shown_role	external
 lorehub.removeMember	user	external
@@ -270,6 +271,13 @@ review.openCounts	repositories	external
 review.overrideReview	head	external
 review.overrideReview	merge_request_id	external
 review.overrideReview	reason	external
+review.publicGet	cursor	external
+review.publicGet	merge_request_id	external
+review.publicList	cursor	external
+review.publicList	repository	external
+review.publicList	state	external
+review.publicTimeline	cursor	external
+review.publicTimeline	merge_request_id	external
 review.ready	merge_request_id	external
 review.reopen	merge_request_id	external
 review.resolve	comment_id	external

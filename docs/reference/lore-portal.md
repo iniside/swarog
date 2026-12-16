@@ -45,8 +45,11 @@ also serve a visitor without a session, who sees only the public repositories (t
 menu; the repositories page lists the public repositories (`lorehub.publicList`, with the API key alone) with a Public
 badge (a signed-in list adds the Private ones the user may read); a repository that is private or unknown answers the same "Not found — sign in to see private
 repositories" page. A visitor is limited per client address (`anonymous_limiter`); over the limit the answer is a plain-text 429. A
-visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. Without
-the two variables, Lore repository browsing requires a session as before.
+visibility change can take up to 60 s to show, because the anonymous tokens are cached for at most 60 s. The same holds for a public repository's Locks page, its merge request list, a merge request page and its Revisions and Files pages
+(`GET /r/{id}/locks`, `/r/{id}/merge-requests`, `/r/{id}/mr/{mr}`, `/revisions`, `/files`): read-only, through `lorehub.publicLocks` and
+the `review.public*` ops with the API key alone, with no form, no CSRF token and a Sign in line where the comment box sits; people are named by
+handle, an unnamed one is "unknown user", never an id. A signed-in user with no grant on the repository reads the same public view. Their writes, `/merge-requests`, `/locks`, `/r/{id}/compare` and `/r/{id}/mr/new` stay
+signed-in. Without the two variables, Lore repository browsing and these pages require a session as before.
 
 Public tracker browsing (`GET /tracker`, `/t/{key}`, `/t/{key}/items`, `/t/{key}/i/{item}`, `/t/{key}/docs`,
 `/t/{key}/docs/{slug}`, and the `/r/{id}/issues` and `/r/{id}/docs` twins) is mounted unconditionally behind `optional_session` + `anonymous_limiter` (`portal/src/main.rs`),
@@ -229,7 +232,7 @@ expires.
 - Revision authors (history, revision, branches, folder and file pages, a merge request's Revisions tab, the compare
   page) and, on the locks page, a lock owner lorehub sent no handle for are shown by handle: one `lorehub.users` call per
   page for its distinct user ids, with the signed-in user's token. An id it does not name, a failed call, or a
-  page opened with the anonymous token (no call: the op takes a user's token) shows the id's first 8 characters;
+  page opened with the anonymous token (no call: the op takes a user's token) shows "unknown user";
   the page never fails on it.
 
 Open work: [docs/todo/lorehub.md](../todo/lorehub.md).

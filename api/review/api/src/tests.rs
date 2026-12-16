@@ -17,6 +17,8 @@ const READS: [&str; 8] = [
     "review.viewedFiles",
 ];
 
+const PUBLIC_READS: [&str; 3] = ["review.publicGet", "review.publicList", "review.publicTimeline"];
+
 const MUTATIONS: [&str; 13] = [
     "review.close",
     "review.comment",
@@ -35,12 +37,25 @@ const MUTATIONS: [&str; 13] = [
 
 #[test]
 fn describe_covers_exactly_the_user_ops() {
-    let described: BTreeSet<String> = user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
+    let described: BTreeSet<String> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .filter(|o| o.auth == AuthReq::User)
+        .map(|o| o.method)
+        .collect();
     let expected: BTreeSet<String> = READS.iter().chain(MUTATIONS.iter()).map(|m| m.to_string()).collect();
     assert_eq!(described, expected);
+    let public: BTreeSet<String> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .filter(|o| o.auth == AuthReq::None)
+        .map(|o| o.method)
+        .collect();
+    assert_eq!(public, PUBLIC_READS.iter().map(|m| m.to_string()).collect::<BTreeSet<_>>());
     let routed: BTreeSet<String> =
         user_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
-    assert_eq!(routed, expected);
+    let all: BTreeSet<String> = expected.union(&public).cloned().collect();
+    assert_eq!(routed, all);
 }
 
 #[test]
@@ -52,6 +67,7 @@ fn only_reads_are_retry_safe() {
         user_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
     let expected: BTreeMap<String, RetryMode> = READS
         .iter()
+        .chain(PUBLIC_READS.iter())
         .map(|m| (m.to_string(), RetryMode::OnceAfterReconnect))
         .chain(MUTATIONS.iter().map(|m| (m.to_string(), RetryMode::Never)))
         .collect();
@@ -61,6 +77,26 @@ fn only_reads_are_retry_safe() {
 #[test]
 fn every_op_is_a_user_post_and_ids_ride_the_path() {
     for op in user_rpc::describe().ops {
+        if op.auth == AuthReq::None {
+            assert!(PUBLIC_READS.contains(&op.method.as_str()), "{}", op.method);
+            assert_eq!(op.verb, "POST", "{}", op.method);
+            let path_args: Vec<_> = op
+                .args
+                .iter()
+                .filter(|a| matches!(a.source, ArgSource::Path { .. }))
+                .collect();
+            if op.method == "review.publicList" {
+                assert!(path_args.is_empty(), "{}", op.method);
+                assert_eq!(op.path, "/review/public/merge-requests/list");
+            } else {
+                assert_eq!(path_args.len(), 1, "{}", op.method);
+                assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
+                let wildcard = if op.method == "review.publicGet" { "id" } else { "merge_request_id" };
+                assert_eq!(path_args[0].source, ArgSource::Path { wildcard: wildcard.into() }, "{}", op.method);
+                assert!(op.path.starts_with("/review/public/merge-requests/{"), "{}", op.path);
+            }
+            continue;
+        }
         assert_eq!(op.auth, AuthReq::User, "{}", op.method);
         assert_eq!(op.verb, "POST", "{}", op.method);
         let path_args: Vec<_> = op
@@ -121,6 +157,9 @@ fn every_op_answers_its_success_code() {
         ("review.list", 200),
         ("review.openCounts", 200),
         ("review.overrideReview", 200),
+        ("review.publicGet", 200),
+        ("review.publicList", 200),
+        ("review.publicTimeline", 200),
         ("review.ready", 200),
         ("review.reopen", 200),
         ("review.resolve", 204),

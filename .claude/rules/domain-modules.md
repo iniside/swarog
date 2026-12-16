@@ -165,8 +165,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `docs/reference/lorehub.md`. Open limits: `docs/todo/lorehub.md`.
   `init` also serves `lorehubapi::Revisions` (wire-only, `modules/lorehub/src/revisions.rs`) on lorehub's internal edge face:
   `branch_head`, `merged_heads` (at most 100 candidates; the walk is `modules/lorehub/src/ancestry.rs`) and
-  `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch).
-  Without a configured loreserver each answers Unavailable. `lorehub.branch_created` carries `pushed_by` when the stream
+  `default_branch` (loreserver's `RepositoryGet`; `None` for an unknown repository or one naming no default branch) and `public_read` (true when the anonymous client holds `read` on the repository, false with no anonymous client or no granted row, Invalid for a malformed id, Unavailable when authz is unreachable).
+  Without a configured loreserver every method but `public_read` answers Unavailable. `lorehub.branch_created` carries `pushed_by` when the stream
   heard that branch's push before the reconcile that first saw it, and `seeded` when that reconcile is the
   repository's first committed one (`lorehub.reconciled_repositories`, written in its transaction; a first reconcile
   listing no branch counts, a branch after every branch was deleted is unseeded); a branch created unseeded with no pusher waits in
@@ -175,7 +175,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   its last paragraph when that is at most half the limit; none for a seeded branch), `revisions_truncated` and `on_default_branch`
   (`docs/reference/lorehub.md`).
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
-  schema `review`; contracts `reviewapi`, `reviewevents`). Seventeen `#[http]` user ops (`api/review/api/src/lib.rs`): under
+  schema `review`; contracts `reviewapi`, `reviewevents`). Twenty-one `#[http]` user ops (`api/review/api/src/lib.rs`) and three `auth = "none"` public twins: under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
   comment, resolve, review, viewed, viewed_files, close, reopen, override_review (author only, at the current source head,
   with the rules' `override_allowed`; posts the reason as a comment and passes the gate until the next push); under `/review/repositories/{id}/rules` rules (`read`)
@@ -183,8 +183,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   repository (defaults without one: review required, round limit 2, one approval, override allowed), which `get`
   turns into `merge_allowed` and `merge_blockers`; the repository purge deletes the row. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
   empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
-  `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. `list` with an empty `repository` reads every repository the caller may read, filtered by `author_id` and `reviewer_id` (user ids). `edit` (author only, open only) replaces the title and description and emits `review.updated`; a comment on a line names its `side` (`old` or `new`). Every op asks `AuthzQuery` for `read` on the repository (authz kind
-  `lorehub`); a merge request in a repository the caller cannot read is NotFound. `requires` authz, lorehub and accounts:
+  `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. `list` with an empty `repository` reads every repository the caller may read, filtered by `author_id` and `reviewer_id` (user ids). `edit` (author only, open only) replaces the title and description and emits `review.updated`; a comment on a line names its `side` (`old` or `new`). Every user op asks `AuthzQuery` for `read` on the repository (authz kind
+  `lorehub`); a merge request in a repository the caller cannot read is NotFound. The public twins `publicList`, `publicGet`, `publicTimeline` (`/review/public/merge-requests/...`, read only, no `AuthzQuery`) read a repository the anonymous client `LOREHUB_PUBLIC_CLIENT_ID` reads (`Revisions::public_read`, else NotFound), clear every user id and show an unknown user as "unknown user"; `publicList` takes one `repository` (an empty one is Invalid) and has no user filters. `requires` authz, lorehub and accounts:
   `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer handles through
   `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who lacks
   `read` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most
