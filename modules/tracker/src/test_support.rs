@@ -13,7 +13,7 @@ use authzapi::{
 };
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
-use trackerapi::{Items, User, ACTIONS, CREATE_PROJECT, DEFAULT_ROLES, PROJECT_CREATOR_ROLE};
+use trackerapi::{DocSection, DocStep, Items, User, ACTIONS, CREATE_PROJECT, DEFAULT_ROLES, PROJECT_CREATOR_ROLE};
 
 use crate::items::CreateItem;
 use crate::schema::migrate;
@@ -470,4 +470,44 @@ pub(crate) fn new_item(project: &str, title: &str) -> CreateItem {
 pub(crate) fn assert_refused(result: Result<impl std::fmt::Debug, Error>, status: Status, msg: &str) {
     let err = result.unwrap_err();
     assert_eq!((err.status, err.msg.as_str()), (status, msg));
+}
+
+/// A plan titled `title` in the layout `planmarkdown::render` writes: `Priority:` and `Area:` when set, one `Steps`
+/// section opening with `intro`, then each step (id, key, title, text) tagged `t`. The body, its steps as a sync
+/// takes them (each text's byte range) and its sections. A step text is not empty and does not end in whitespace.
+pub(crate) fn plan_body(
+    title: &str,
+    priority: &str,
+    area: &str,
+    intro: &str,
+    steps: &[(&str, &str, &str, &str)],
+) -> (String, Vec<DocStep>, Vec<DocSection>) {
+    let mut body = format!("# {title}\n\n");
+    if !priority.is_empty() {
+        body.push_str(&format!("Priority: {priority}\n"));
+    }
+    if !area.is_empty() {
+        body.push_str(&format!("Area: {area}\n"));
+    }
+    if !priority.is_empty() || !area.is_empty() {
+        body.push('\n');
+    }
+    body.push_str("## Steps\n\n");
+    if !intro.is_empty() {
+        body.push_str(intro);
+        body.push_str("\n\n");
+    }
+    let mut out = Vec::with_capacity(steps.len());
+    for (id, key, step_title, text) in steps {
+        let keyed = if key.is_empty() { String::new() } else { format!(" ({key})") };
+        body.push_str(&format!("### Step {id}{keyed}: {step_title} [t]\n\n"));
+        let start = body.len() as i64;
+        body.push_str(text);
+        let end = body.len() as i64;
+        body.push_str("\n\n");
+        out.push(DocStep { id: (*id).into(), key: (*key).into(), title: (*step_title).into(), start, end, tags: vec!["t".into()] });
+    }
+    body.truncate(body.trim_end().len());
+    body.push('\n');
+    (body, out, vec![DocSection { title: "Steps".into(), body: intro.into() }])
 }

@@ -48,6 +48,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 tracing = { workspace = true }
 # A commit row's trailer block is stored as jsonb (commit_links.rs).
 serde_json = { workspace = true }
+# The plan file format: a synced plan is rendered from its structure (documents.rs).
+planmarkdown = { workspace = true }
 
 [dev-dependencies]
 testdb = { workspace = true }

@@ -1,11 +1,14 @@
 //! The document sync (`trackerapi::Items::sync_document`): every input is checked before any I/O, the project
 //! is read by its id or key, and one statement (`tracker.sync_document`, `document_store.rs`) writes.
 
+use std::collections::HashSet;
+
 use authzapi::Principal;
 use opsapi::Error;
+use planmarkdown::{parse, render, trim_blank, Plan, Section, Step};
 use trackerapi::{
-    DocStep, DocumentSynced, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_STEPS, MAX_SLUG_BYTES,
-    MAX_TITLE_BYTES, WRITE,
+    DocSection, DocStep, DocumentSynced, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_SECTIONS,
+    MAX_DOC_STEPS, MAX_SLUG_BYTES, MAX_STEP_TAGS, MAX_TAG_BYTES, MAX_TITLE_BYTES, WRITE,
 };
 
 use crate::document_store::{self, Synced, SyncWrite};
@@ -18,6 +21,15 @@ pub(crate) const MALFORMED_SLUG: &str =
 pub(crate) const MALFORMED_STEP_ID: &str = "steps: a step id is digits without a leading zero and at most one lowercase letter";
 pub(crate) const TASK_TYPE_ARCHIVED: &str = "steps: the item type task is archived; a step without a key needs it for its new task";
 pub(crate) const NEGATIVE_VERSION: &str = "expected_version: 0 for a new document, else the version the file was synced at";
+pub(crate) const SECTIONS_MISSING: &str = "sections: a plan is synced with its sections; update the tracker CLI";
+pub(crate) const PLAN_UNREADABLE: &str = "sections, steps: the plan does not read back as sent (a `## ` or `### ` line in a \
+     section or step text, or a title or header value over one line)";
+pub(crate) const PLAN_FORMAT_DIFFERS: &str =
+    "body: client and server plan format differ; the body is not the render of its sections and steps";
+pub(crate) const PLAN_APPROVED: &str = "plan approved: change it with tracker plan, then tracker doc export";
+
+/// The document type whose sync stores the plan's structure.
+const PLAN: &str = "plan";
 
 /// The arguments of [`trackerapi::Items::sync_document`] after the identity, but the `status` it ignores.
 #[derive(Clone)]
@@ -34,6 +46,8 @@ pub(crate) struct SyncDocument {
     /// The priority and the area name the step tasks this sync creates get; empty for none.
     pub(crate) priority: String,
     pub(crate) area: String,
+    /// A plan's `##` sections in file order; ignored, but for their caps, for other types.
+    pub(crate) sections: Vec<DocSection>,
 }
 
 pub(crate) fn is_slug(slug: &str) -> bool {
@@ -44,17 +58,44 @@ pub(crate) fn is_slug(slug: &str) -> bool {
         && bytes.iter().all(|b| allowed(b) || *b == b'-')
 }
 
-/// A step id as its order: the number and the letter (0 for none); `None` for no step id. A leading zero is no step
-/// id, so one order has one spelling and a valid id is at most 11 bytes.
-fn step_order(id: &str) -> Option<(u32, u8)> {
-    let (digits, letter) = match id.as_bytes().last() {
-        Some(b) if b.is_ascii_lowercase() => (&id[..id.len() - 1], *b),
-        _ => (id, 0),
-    };
-    if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+/// Digits without a leading zero whose number fits a u32, then at most one lowercase letter: one id has one
+/// spelling and is at most 11 bytes.
+fn is_step_id(id: &str) -> bool {
+    let digits = id.strip_suffix(|c: char| c.is_ascii_lowercase()).unwrap_or(id);
+    !digits.is_empty() && !(digits.len() > 1 && digits.starts_with('0')) && digits.parse::<u32>().is_ok()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn check_tags(id: &str, tags: &[String]) -> Result<(), Error> {
+    if tags.len() > MAX_STEP_TAGS {
+        return Err(Error::invalid(format!("steps: step {id} has more than {MAX_STEP_TAGS} tags")));
     }
-    digits.parse().ok().map(|n| (n, letter))
+    let token = |tag: &String| tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
+    if tags.iter().any(|tag| tag.is_empty() || tag.len() > MAX_TAG_BYTES || !token(tag)) {
+        return Err(Error::invalid(format!(
+            "steps: a tag of step {id} is 1 to {MAX_TAG_BYTES} ASCII letters, digits, '.', '_' or '-'"
+        )));
+    }
+    Ok(())
+}
+
+fn check_sections(sections: &[DocSection]) -> Result<(), Error> {
+    if sections.len() > MAX_DOC_SECTIONS {
+        return Err(Error::invalid(format!("sections: at most {MAX_DOC_SECTIONS}")));
+    }
+    let mut titles = HashSet::with_capacity(sections.len());
+    for section in sections {
+        if section.title.is_empty() || section.title.len() > MAX_TITLE_BYTES {
+            return Err(Error::invalid(format!("sections: a title is 1 to {MAX_TITLE_BYTES} bytes")));
+        }
+        if !titles.insert(section.title.as_str()) {
+            return Err(Error::invalid("sections: section titles are unique"));
+        }
+    }
+    if sections.iter().map(|s| s.body.len()).sum::<usize>() > MAX_DOC_BODY_BYTES {
+        return Err(Error::invalid(format!("sections: at most {MAX_DOC_BODY_BYTES} bytes of bodies together")));
+    }
+    Ok(())
 }
 
 /// The byte range `step` gives, when it is one of `body` on character boundaries.
@@ -68,17 +109,17 @@ fn check_steps(body: &str, steps: &[DocStep]) -> Result<(), Error> {
     if steps.len() > MAX_DOC_STEPS {
         return Err(Error::invalid(format!("steps: at most {MAX_DOC_STEPS}")));
     }
-    let mut previous: Option<(&str, (u32, u8))> = None;
+    let mut ids = HashSet::with_capacity(steps.len());
     let mut ranges = Vec::with_capacity(steps.len());
     for step in steps {
         let id = step.id.as_str();
-        let order = step_order(id).ok_or_else(|| Error::invalid(MALFORMED_STEP_ID))?;
-        if let Some((before, before_order)) = previous {
-            if order <= before_order {
-                return Err(Error::invalid(format!("steps: step {id} follows step {before}; step ids are unique and ascending")));
-            }
+        if !is_step_id(id) {
+            return Err(Error::invalid(MALFORMED_STEP_ID));
         }
-        previous = Some((id, order));
+        if !ids.insert(id) {
+            return Err(Error::invalid(format!("steps: step {id} appears twice; step ids are unique")));
+        }
+        check_tags(id, &step.tags)?;
         if !step.key.is_empty() && parse_key(&step.key).is_none() {
             return Err(Error::invalid(format!("steps: the key of step {id} is not an item key")));
         }
@@ -128,7 +169,101 @@ fn check_sync(sync: &SyncDocument) -> Result<(), Error> {
             return Err(Error::invalid(format!("{field}: at most {cap} bytes")));
         }
     }
+    check_sections(&sync.sections)?;
     check_steps(&sync.body, &sync.steps)
+}
+
+/// A plan as a sync stores it: the render at the next version, the render at `expected_version` (the stored body
+/// when nothing changed), the sections, and per step the offset in `body` where a keyless step's heading takes the
+/// key `tracker.sync_document` gives its new task.
+pub(crate) struct Rendered {
+    pub(crate) body: String,
+    pub(crate) same: String,
+    pub(crate) sections: String,
+    pub(crate) key_at: Vec<Option<i32>>,
+}
+
+/// A plan file for comparing: LF lines without trailing whitespace, one blank line where there are several, no
+/// blank lines at either end, and no header `Version:` or `Status:` line.
+fn normalised(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut header = true;
+    for line in text.lines() {
+        let line = line.trim_end();
+        header &= !line.starts_with("## ");
+        if header && (line.starts_with("Version:") || line.starts_with("Status:")) {
+            continue;
+        }
+        if line.is_empty() && out.last().is_none_or(|last| last.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last() == Some(&"") {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// The plan `sync` stores, rendered from its header, sections and steps (each step's text its range of `body`); the
+/// checks of a plan sync that need the render, all before any I/O.
+fn render_plan(sync: &SyncDocument) -> Result<Rendered, Error> {
+    if sync.sections.is_empty() {
+        return Err(Error::invalid(SECTIONS_MISSING));
+    }
+    let mut steps = Vec::with_capacity(sync.steps.len());
+    for step in &sync.steps {
+        if step.tags.is_empty() {
+            return Err(Error::invalid(format!("steps: step {} has no tags", step.id)));
+        }
+        let Some((start, end)) = step_range(&sync.body, step) else {
+            return Err(Error::invalid(format!("steps: the text of step {} is not a range of the body", step.id)));
+        };
+        steps.push(Step {
+            id: step.id.clone(),
+            key: (!step.key.is_empty()).then(|| step.key.clone()),
+            title: step.title.clone(),
+            tags: step.tags.clone(),
+            body: trim_blank(&sync.body[start..end]).to_string(),
+        });
+    }
+    let sections = sync.sections.iter().map(|s| Section { title: s.title.clone(), body: trim_blank(&s.body).to_string() });
+    let mut plan = Plan {
+        title: sync.title.clone(),
+        priority: sync.priority.clone(),
+        area: sync.area.clone(),
+        version: sync.expected_version,
+        sections: sections.collect(),
+        steps,
+    };
+    let same = render(&plan);
+    if !parse(&same, None).is_ok_and(|parsed| parsed.plan == plan) {
+        return Err(Error::invalid(PLAN_UNREADABLE));
+    }
+    if normalised(&sync.body) != normalised(&same) {
+        return Err(Error::invalid(PLAN_FORMAT_DIFFERS));
+    }
+    plan.version = sync.expected_version.saturating_add(1);
+    let body = render(&plan);
+    if body.len() > MAX_DOC_BODY_BYTES {
+        return Err(Error::invalid(format!("body: the plan renders over {MAX_DOC_BODY_BYTES} bytes")));
+    }
+    let parsed = parse(&body, None).map_err(|_| Error::internal("tracker: a plan render does not parse"))?;
+    let line_starts: Vec<usize> = std::iter::once(0).chain(body.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    // A key goes right after `### Step <id>`, where the render puts ` (<key>)`.
+    let key_at = parsed
+        .steps()
+        .map(|(step, span)| match step.key {
+            Some(_) => Ok(None),
+            None => i32::try_from(line_starts[span.line - 1] + "### Step ".len() + step.id.len())
+                .map(Some)
+                .map_err(|_| Error::internal("tracker: a plan render over i32 bytes")),
+        })
+        .collect::<Result<_, _>>()?;
+    let sections: Vec<DocSection> =
+        plan.sections.into_iter().map(|Section { title, body }| DocSection { title, body }).collect();
+    let sections = serde_json::to_string(&sections).map_err(|e| Error::internal(format!("tracker: sections as json: {e}")))?;
+    Ok(Rendered { body, same, sections, key_at })
 }
 
 /// The body without its step heading lines, whose keys name the steps' own tasks.
@@ -139,6 +274,8 @@ fn mention_text(body: &str) -> String {
 impl Projects {
     pub(crate) async fn document_sync(&self, caller: Principal, sync: SyncDocument) -> Result<DocumentSynced, Error> {
         check_sync(&sync)?;
+        let rendered = if sync.doc_type == PLAN { Some(render_plan(&sync)?) } else { None };
+        let stored = rendered.as_ref().map_or(sync.body.as_str(), |r| r.body.as_str());
         let (row, held) = self.visible(&caller, &sync.project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
@@ -148,7 +285,7 @@ impl Projects {
         }
         let on_behalf_of = self.effective_member("on_behalf_of", &row.id, &caller, sync.on_behalf_of).await?;
         let on_behalf_of = id_of(&on_behalf_of);
-        let mentions = self.mentions(&caller, &held, &row.id, &mention_text(&sync.body), MAX_DOC_MENTIONS).await?;
+        let mentions = self.mentions(&caller, &held, &row.id, &mention_text(stored), MAX_DOC_MENTIONS).await?;
         let steps = serde_json::to_string(&sync.steps).map_err(|e| Error::internal(format!("tracker: steps as json: {e}")))?;
         let write = SyncWrite {
             project: &row.id,
@@ -156,6 +293,10 @@ impl Projects {
             doc_type: &sync.doc_type,
             title: &sync.title,
             body: &sync.body,
+            render: stored,
+            same: rendered.as_ref().map_or(sync.body.as_str(), |r| r.same.as_str()),
+            sections: rendered.as_ref().map(|r| r.sections.as_str()),
+            key_at: rendered.as_ref().map(|r| r.key_at.clone()),
             steps,
             expected: sync.expected_version,
             actor: &caller.id,
@@ -170,6 +311,10 @@ impl Projects {
             Synced::Purged(user) => return Err(purged(&user, &caller, &[("on_behalf_of", &on_behalf_of)])),
             Synced::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
             Synced::Pending => return Err(Error::unavailable(REGISTRATION_PENDING)),
+            Synced::Approved => return Err(Error::conflict(PLAN_APPROVED)),
+            Synced::TooBig => {
+                return Err(Error::invalid(format!("body: the plan with its new step keys is over {MAX_DOC_BODY_BYTES} bytes")))
+            }
             Synced::Stale(stored) => {
                 return Err(Error::conflict(format!("expected_version: the document is at version {stored}")))
             }

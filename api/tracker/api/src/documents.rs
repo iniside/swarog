@@ -21,7 +21,8 @@ pub const MAX_SLUG_BYTES: usize = 256;
 
 /// A step of a document as [`crate::Items::sync_document`] takes it. `id` is digits without a leading zero and at
 /// most one lowercase letter (`3`, `3a`); `key` is the item key the file names for the step's task, empty for none. `start` and
-/// `end` are the byte offsets of the step's text in the body.
+/// `end` are the byte offsets of the step's text in the body. `tags` are the tags of the step's heading, at most
+/// [`MAX_STEP_TAGS`], each 1 to [`MAX_TAG_BYTES`] ASCII letters, digits, `.`, `_` or `-`; a plan step has at least one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocStep {
     pub id: String,
@@ -29,6 +30,27 @@ pub struct DocStep {
     pub title: String,
     pub start: i64,
     pub end: i64,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// The most tags of one step.
+pub const MAX_STEP_TAGS: usize = 8;
+
+/// Bytes of one step tag.
+pub const MAX_TAG_BYTES: usize = 32;
+
+/// The most `##` sections one [`crate::Items::sync_document`] takes, the `Steps` section included.
+pub const MAX_DOC_SECTIONS: usize = 64;
+
+/// A `##` section of a plan as [`crate::Items::sync_document`] takes it: its title and its body without the blank
+/// lines around it. The section titled `Steps` holds the text before the first step and marks where the steps go.
+/// Titles are unique, 1 to [`crate::MAX_TITLE_BYTES`]; the bodies of a plan's sections are at most
+/// [`MAX_DOC_BODY_BYTES`] together (titles do not count).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocSection {
+    pub title: String,
+    pub body: String,
 }
 
 /// The most commits [`crate::Items::get_document`] answers.

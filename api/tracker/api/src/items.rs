@@ -11,7 +11,7 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 
 use crate::{
-    Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
+    Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep, DocumentDetail,
     DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage, LinkedItems,
     RevisionPage,
 };
@@ -659,7 +659,7 @@ pub trait Items: Send + Sync {
     ) -> Result<CommitPage, Error>;
 
     /// Stores a plan file as the document `slug` of `project` (its id or its key; one the caller cannot read is
-    /// NotFound): the next revision when `title`, `body` or `doc_type` changed, and one
+    /// NotFound): the next revision when `title`, the stored body or `doc_type` changed, and one
     /// [`crate::LINK_PART_OF`] `task` item per step. The caller needs [`crate::WRITE`] (else Forbidden), as at
     /// [`Self::create_item`]. `expected_version` is the version the file was synced at, 0 for a new document; any
     /// other is Conflict naming the stored one. A step naming no key gets a new task; a keyed step's task (the key
@@ -671,10 +671,21 @@ pub trait Items: Send + Sync {
     /// `status` is ignored, whatever it holds: a new document is `draft` and a sync never writes the status of a stored
     /// one, so a status alone makes no revision.
     ///
+    /// A `plan` is stored as its structure: the header (`title`, `priority`, `area`), `sections` ([`DocSection`]
+    /// in file order) and the steps in request order with their `tags`. The stored body is the plan rendered from that
+    /// structure with `Version: <the new version>` and every step's key; a sync whose render (but the `Version:` line)
+    /// is the stored body makes no revision. Invalid before any I/O: empty `sections` (an older CLI), more than
+    /// [`crate::MAX_DOC_SECTIONS`] sections, a section title empty, repeated or over [`MAX_TITLE_BYTES`], sections over
+    /// [`crate::MAX_DOC_BODY_BYTES`] together, a step without tags, a structure that does not read back as itself (a
+    /// heading line in a section or step text), and a `body` other than the render beyond whitespace and the header
+    /// `Version:` and `Status:` lines. A plan stored with its structure whose status is `in progress` or `done` is
+    /// Conflict (it changes through the plan ops after approval); a plan stored before structure is accepted in any
+    /// status and stored structured. Other types ignore `sections`, but their caps still apply, as do the step tag caps.
+    ///
     /// Invalid before any I/O: a `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]), a `title` empty or over
     /// [`MAX_TITLE_BYTES`], a `body` over
     /// [`crate::MAX_DOC_BODY_BYTES`], more than [`crate::MAX_DOC_STEPS`] steps, step ids malformed (a leading zero
-    /// included), repeated or not ascending, a step key that is no item
+    /// included) or repeated, a step key that is no item
     /// key, a step title empty or over [`MAX_TITLE_BYTES`] with its id prefix, a step range outside the body, off
     /// a character boundary, over [`MAX_BODY_BYTES`] or overlapping another, and `on_behalf_of` and `model` as
     /// at [`Self::create_item`]. A `doc_type` that is no live type is Invalid naming the live ones.
@@ -703,6 +714,7 @@ pub trait Items: Send + Sync {
         model: String,
         priority: String,
         area: String,
+        sections: Vec<DocSection>,
     ) -> Result<DocumentSynced, Error>;
 
     /// The document `slug` of `project` (its id or its key; one the caller cannot read, or no such document,

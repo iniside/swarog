@@ -17,7 +17,7 @@ use crate::query::{encode_cursor, FOREIGN_CURSOR};
 use crate::service::{MALFORMED_CURSOR, NEGATIVE_LIMIT, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::item_writes::MAY_NOT_DECIDE;
 use crate::purge::sweep_tx;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, plan_body, who, Fixture, AGENT, ALICE, BOB, CAROL};
 
 /// One stored decision: `(recorded_by, on_behalf_of, on_behalf_of_deleted, decided_by, what, quote)`.
 type Row = (Option<String>, Option<String>, bool, Option<String>, String, String);
@@ -467,8 +467,9 @@ async fn an_agents_decision_is_decided_by_and_on_behalf_of_its_owner() {
 /// The document `a-plan` of `project`, synced by ALICE with no steps.
 async fn document(f: &Fixture, project: &str) {
     let none = String::new;
+    let (body, steps, sections) = plan_body("A plan", "", "", "", &[]);
     items(f)
-        .sync_document(who(ALICE), project.into(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), none(), Vec::new(), 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), project.into(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
         .await
         .unwrap();
 }
@@ -570,9 +571,9 @@ async fn decisions_doc_filter_and_project_key_lookup() {
     let swg = project(&f).await;
     f.authz.grants(CAROL, &swg, CONTRIBUTOR_ROLE);
     document(&f, &swg).await;
-    let other_doc = "# Other\n";
+    let (other_doc, steps, sections) = plan_body("B", "", "", "", &[]);
     items(&f)
-        .sync_document(who(ALICE), "SWG".into(), "b-plan".into(), "plan".into(), "draft".into(), "B".into(), other_doc.into(), Vec::new(), 0, String::new(), String::new(), String::new(), String::new())
+        .sync_document(who(ALICE), "SWG".into(), "b-plan".into(), "plan".into(), "draft".into(), "B".into(), other_doc, steps, 0, String::new(), String::new(), String::new(), String::new(), sections)
         .await
         .unwrap();
     let item = waiting(&f, &swg, "t").await;

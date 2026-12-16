@@ -10,7 +10,7 @@ use crate::members::UNKNOWN_USER_NAME;
 use crate::purge::sweep_tx;
 use crate::query::{encode_cursor, encode_ts_cursor, FOREIGN_CURSOR};
 use crate::service::MALFORMED_CURSOR;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, plan_body, who, Fixture, ALICE, BOB, CAROL};
 use crate::vocabulary_store::{self, Kind};
 
 async fn pool() -> PgPool {
@@ -145,8 +145,7 @@ async fn item_history_hydrates_actors_operator_system_deleted_users_areas_and_li
         .link(who(ALICE), it.key.clone(), "originates-from".into(), OBJECT_GIT_COMMIT.into(), "deadbeef".into(), none(), none())
         .await
         .unwrap();
-    let doc_body = "# Plan\n\n### Step 1: Do [t]\n\nbody\n";
-    let start = doc_body.find("body").unwrap() as i64;
+    let (doc_body, doc_steps, sections) = plan_body("My plan", "", "", "", &[("1", "", "Do", "body")]);
     let synced = items(&f)
         .sync_document(
             who(ALICE),
@@ -155,13 +154,14 @@ async fn item_history_hydrates_actors_operator_system_deleted_users_areas_and_li
             "plan".into(),
             "draft".into(),
             "My plan".into(),
-            doc_body.into(),
-            vec![trackerapi::DocStep { id: "1".into(), key: String::new(), title: "Do".into(), start, end: start + 4 }],
+            doc_body,
+            doc_steps,
             0,
             none(),
             none(),
             none(),
             none(),
+            sections,
         )
         .await
         .unwrap();

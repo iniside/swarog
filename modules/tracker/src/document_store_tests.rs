@@ -51,7 +51,8 @@ impl Synced {
     }
 }
 
-/// The sync of `body` as ALICE with read on every project; its mentions are the keys outside the step headings.
+/// The sync of `body` as ALICE with read on every project, stored as sent (no sections, as a sync before structured
+/// plans); its mentions are the keys outside the step headings.
 async fn sync_on<'e>(
     e: impl sqlx::PgExecutor<'e>,
     project: &str,
@@ -60,13 +61,27 @@ async fn sync_on<'e>(
     steps: &Value,
     expected: i64,
 ) -> Result<Synced, sqlx::Error> {
+    sync_structured(e, project, slug, body, None, steps, expected).await
+}
+
+/// [`sync_on`] with `sections` (a jsonb array) making the plan structured; the body is its own render, so it needs
+/// no new keys spliced in (`p_key_at` NULL).
+async fn sync_structured<'e>(
+    e: impl sqlx::PgExecutor<'e>,
+    project: &str,
+    slug: &str,
+    body: &str,
+    sections: Option<&Value>,
+    steps: &Value,
+    expected: i64,
+) -> Result<Synced, sqlx::Error> {
     let text = body.lines().filter(|l| !l.starts_with("### Step ")).collect::<Vec<_>>().join("\n");
     let (keys, ns) = mentioned(&text, MAX_DOC_MENTIONS);
     type Row = (String, Option<String>, Option<i64>, Option<String>, Option<Vec<String>>, Option<Vec<String>>);
     let row: Row = sqlx::query_as(
         "SELECT out_status, out_detail, out_version, out_steps::text, out_obsoleted, out_kept FROM tracker.sync_document(\
-         $1::uuid, $2, 'plan', 'A plan', $3, $4::jsonb, $5, $6::uuid, NULL, 'test-model', NULL, NULL, \
-         $7::text[], $8::bigint[], true, '{}'::uuid[], $9::text[])",
+         $1::uuid, $2, 'plan', 'A plan', $3, $3, $3, $10::jsonb, NULL::integer[], $4::jsonb, $5, $6::uuid, NULL, \
+         'test-model', NULL, NULL, $7::text[], $8::bigint[], true, '{}'::uuid[], $9::text[])",
     )
     .bind(project)
     .bind(slug)
@@ -77,6 +92,7 @@ async fn sync_on<'e>(
     .bind(keys)
     .bind(ns)
     .bind(CLOSED_STATES.to_vec())
+    .bind(sections.map(Value::to_string))
     .fetch_one(e)
     .await?;
     Ok(Synced {
@@ -112,7 +128,14 @@ async fn snapshot(pool: &PgPool) -> Vec<i64> {
     .fetch_one(pool)
     .await
     .unwrap();
-    vec![row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7]
+    let plan: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM tracker.plan_prose), (SELECT count(*) FROM tracker.plan_steps), \
+         (SELECT count(*) FROM tracker.plan_revisions)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    vec![row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7, plan.0, plan.1, plan.2]
 }
 
 /// (title, body, state, version, claimed_by, type) of the item `key`.
@@ -443,7 +466,7 @@ async fn a_sync_and_a_project_delete_wait_for_each_other_without_deadlock() {
     lock_waiter("tracker.delete_project").await;
     syncer.commit().await.unwrap();
     assert_eq!(deleter.await.unwrap(), Ok(true));
-    assert_eq!(snapshot(&pool).await, vec![0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(snapshot(&pool).await, vec![0; 11]);
 
     let p = f.create(ALICE, "DOCB", false).await.unwrap().id;
     ok(&sync(&pool, &p, "a-plan", &plan("", &[Step("1", "", "A", "a")]), 0).await, 1);
@@ -460,4 +483,75 @@ async fn a_sync_and_a_project_delete_wait_for_each_other_without_deadlock() {
     lock_waiter("tracker.sync_document").await;
     deleting.commit().await.unwrap();
     assert_eq!(syncing.await.unwrap(), Ok("gone".to_owned()));
+}
+
+#[tokio::test]
+async fn an_approved_legacy_plan_takes_one_structured_sync_and_is_then_refused() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let p = f.create(ALICE, "SWG", false).await.unwrap().id;
+    // A plan synced before structured plans: no sections, no plan_prose row, then approved.
+    let legacy = plan("", &[Step("1", "", "A", "a")]);
+    ok(&sync(&pool, &p, "a-plan", &legacy, 0).await, 1);
+    sqlx::query("UPDATE tracker.documents SET status = 'in progress' WHERE slug = 'a-plan'").execute(&pool).await.unwrap();
+    let prose: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.plan_prose").fetch_one(&pool).await.unwrap();
+    assert_eq!(prose, 0);
+
+    // The same file with its sections is accepted once and stored structured, a new version even with the body
+    // unchanged.
+    let doc = plan("", &[Step("1", "SWG-1", "A", "a")]);
+    let sections = json!([{"title": "Steps", "body": ""}]);
+    ok(&sync_structured(&pool, &p, "a-plan", &doc.0, Some(&sections), &doc.1, 1).await.unwrap(), 2);
+    let stored: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT d.status, (SELECT count(*) FROM tracker.plan_prose pp WHERE pp.document_id = d.id), \
+                (SELECT count(*) FROM tracker.plan_steps ps WHERE ps.document_id = d.id), \
+                (SELECT count(*) FROM tracker.plan_revisions pr WHERE pr.document_id = d.id AND pr.version = 2) \
+         FROM tracker.documents d WHERE d.slug = 'a-plan'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, ("in progress".into(), 1, 1, 1));
+
+    // Now structured and approved: refused before the version check, nothing written.
+    let before = snapshot(&pool).await;
+    let refused_sync = sync_structured(&pool, &p, "a-plan", &doc.0, Some(&sections), &doc.1, 2).await.unwrap();
+    assert_eq!((refused_sync.status.as_str(), refused_sync.detail.as_deref()), ("approved", None), "{refused_sync:?}");
+    let stale = sync_structured(&pool, &p, "a-plan", &doc.0, Some(&sections), &doc.1, 1).await.unwrap();
+    assert_eq!(stale.status, "approved", "{stale:?}");
+    assert_eq!(snapshot(&pool).await, before);
+}
+
+#[tokio::test]
+async fn migrate_leaves_only_the_structured_sync_signature() {
+    fixture().await;
+    let pool = pool().await;
+    // A database migrated once already lacks the 17-argument overload: seed it, so migrate's DROP is what removes it.
+    sqlx::query(
+        "CREATE FUNCTION tracker.sync_document(uuid, text, text, text, text, jsonb, bigint, uuid, uuid, text, text, text, \
+                                               text[], bigint[], boolean, uuid[], text[]) \
+         RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    crate::schema::migrate(&pool).await.unwrap();
+    let (old, new): (bool, bool) = sqlx::query_as(
+        "SELECT to_regprocedure('tracker.sync_document(uuid,text,text,text,text,jsonb,bigint,uuid,uuid,text,text,text,\
+                                text[],bigint[],boolean,uuid[],text[])') IS NULL, \
+                to_regprocedure('tracker.sync_document(uuid,text,text,text,text,text,text,jsonb,integer[],jsonb,bigint,uuid,\
+                                uuid,text,text,text,text[],bigint[],boolean,uuid[],text[])') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((old, new), (true, true));
+    let overloads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+         WHERE n.nspname = 'tracker' AND p.proname = 'sync_document'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(overloads, 1);
 }

@@ -15,7 +15,7 @@
 mod parse;
 mod render;
 
-pub use parse::parse;
+pub use parse::{parse, trim_blank};
 pub use render::render;
 
 pub const MAX_DOC_BODY_BYTES: usize = 524_288;

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocStep, DocumentDetail,
+    check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep, DocumentDetail,
     DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, LinkedItems, AUTHZ_KIND,
     MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES,
     RevisionPage, STATE_OPEN, WRITE,
@@ -891,6 +891,7 @@ impl Items for Projects {
         model: String,
         priority: String,
         area: String,
+        sections: Vec<DocSection>,
     ) -> Result<DocumentSynced, Error> {
         let sync = SyncDocument {
             project,
@@ -904,6 +905,7 @@ impl Items for Projects {
             model,
             priority,
             area,
+            sections,
         };
         self.document_sync(user(&identity)?, sync).await
     }

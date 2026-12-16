@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 1
+Version: 3
 
 Priority: next
 Area: tracker
@@ -192,34 +192,53 @@ and it fails); empty sections 422; body differing from the render 422; tags, pos
 approved structured plan 409; an approved legacy plan accepted once and then structured; the old function signature
 is gone after migrate.
 
-### Step 3 (SWG-98): composed read, step fields, size and heading guards [core-implementer, sonnet, high]
+### Step 3 (SWG-98): composed read and the new step fields [core-implementer, sonnet, medium]
 
-(a) `document_reads.rs` (steps by position with tags and the edited flag; composed body), `documents.rs` types
-(`Document.structured`, `DocumentStep.position`, `.tags`, `.edited_after_approval`, `#[serde(default)]`),
-`item_types.rs` and the `getItem` read (`ItemDetail.plan_step`), the `set_fields` path (`items.rs:762`,
-`item_store.rs`, `item_write_schema.rs`: the composed-size and heading refusals for a step task of a structured plan),
-`portal/src/fake_gateway/tracker_doc_ops.rs` and `portal/src/gateway/tracker_types.rs` for the new fields. (b) After 2;
-before the CLI and portal read them. (c) Decision 4. Tests: a `set_fields` text edit shows in the body without a
-version change; `edited_after_approval` false for a sync change, true for a `set-fields` change after approval,
-false before; a removed step listed last without position and not rendered; a legacy plan returns its stored body
-ordered by id; `set_fields` refused past 512 KiB composed and for a `## ` line, accepted for the same text on an
-ordinary item; `plan_step` present for a step task only.
+(a) `modules/tracker/src/document_reads.rs` (`STEPS_SQL` by position with tags and the edited flag, removed steps last;
+the composed body via `planmarkdown::render` built at `:178` and `:205`), `api/tracker/api/src/documents.rs`
+(`Document.structured`, `DocumentStep.position`, `.tags`, `.edited_after_approval`, all `#[serde(default)]`),
+`api/tracker/api/src/item_types.rs` (`ItemDetail.plan_step`) and its one constructor `modules/tracker/src/items.rs:437`,
+`portal/src/gateway/tracker_types.rs` (`Document` `:379`, `DocumentStep` `:413`, `ItemDetail` `:333`: the new fields,
+defaulted), `portal/src/fake_gateway/tracker_doc_ops.rs` (fills them), tests in `document_reads_tests.rs`. No other struct
+literal of these types exists (grep 2026-12-16), so no other test file changes. (b) After 2; before the CLI and portal
+read them. (c) Decision 4, read side only. Tests: a `set_fields` text edit shows in the composed body without a version
+change; `edited_after_approval` false for a sync change, true for a `set-fields` change after the move to
+`in progress`, false before approval; a removed step listed last without position and not rendered; a legacy plan
+returns its stored body ordered by id; `plan_step` present for a step task only.
 
-### Step 4 (SWG-99): editPlan in the module [core-implementer, opus, high]
+### Step 3b (SWG-107): set_fields guards for plan step tasks [core-implementer, sonnet, medium]
 
-(a) `api/tracker/api/src/lib.rs` (`edit_plan` on `User`, `#[http]`), new `api/tracker/api/src/plan_edit.rs`
-(`PlanEdit`, `PlanEdited`), new `modules/tracker/src/plan_edit.rs` and `plan_edit_schema.rs`, `service.rs`, tests.
-(b) After 2-3. (c) Decision 5. Tests per edit kind (version +1, both revision rows, body re-rendered, `addresses`
-refreshed), stale version 409, legacy plan 409, `AddStep` with a used or removed id refused, `AddStep` takes the
-plan's priority and area, `MoveStep` order, `RemoveStep` makes the task obsolete, `RemoveSection Steps` 422, size
-cap 422, a reader without WRITE refused, a `set_fields` racing an edit (the lock: the edit's revision holds either
-the old or the new text, never a mix with the version unchanged).
+(a) The `set_fields` write path only: `modules/tracker/src/items.rs:762`, `item_store.rs:248`,
+`item_write_schema.rs` (`~20-80`), tests in `item_writes_tests.rs`. (b) After 3 (uses the composed size). (c) Decision 4,
+write side: for a step task of a structured plan, refuse (422) a body that would push the composed plan past
+`MAX_DOC_BODY_BYTES` and a body with a `## `/`### ` line outside a fence; an ordinary item is unchanged. The check
+runs under the document row lock so two edits cannot pass the cap together. Tests: each refusal on a step task, the
+same text accepted on an ordinary item, a legacy plan's step task not checked.
+
+### Step 4 (SWG-99): editPlan op: sections and tags [core-implementer, opus, high]
+
+(a) `api/tracker/api/src/lib.rs` (`edit_plan` on `User`, `#[http]`), new `api/tracker/api/src/plan_edit.rs` (the whole
+`PlanEdit` enum and `PlanEdited`), new `modules/tracker/src/plan_edit.rs` and `plan_edit_schema.rs`,
+`modules/tracker/src/service.rs`, new `plan_edit_tests.rs`. (b) After 3b. (c) Decision 5 for `SetSection`,
+`RemoveSection` and `SetTags`; `AddStep`, `RemoveStep`, `MoveStep` answer 422 "not yet" until 4b. The shared frame is
+built here: one transaction that locks project, document and step items (`FOR UPDATE`), renders, and calls the
+plpgsql function (`expected_version` check, structure write, version bump, `documents.body`, both revision rows,
+`addresses` refresh). Tests: each of the three kinds (version +1, both revision rows, body re-rendered), stale version
+409, legacy plan 409, `RemoveSection Steps` 422, size cap 422, a reader without WRITE refused.
+
+### Step 4b (SWG-108): editPlan: add, remove and move steps [core-implementer, opus, medium]
+
+(a) `modules/tracker/src/plan_edit.rs`, `plan_edit_schema.rs`, `plan_edit_tests.rs` only. (b) After 4. (c) Decision 5 for
+`AddStep` (a task as sync makes it, priority and area from `plan_prose`, history reason `plan-edit`), `RemoveStep`
+(task obsolete as sync does), `MoveStep` (positions renumbered under the deferrable key). Tests: `AddStep` with a used
+or removed id refused, `AddStep` takes the plan's priority and area, `MoveStep` order, `RemoveStep` makes the task
+obsolete, a `set_fields` racing an edit (the edit's revision holds either the old or the new text, never a mix).
 
 ### Step 5 (SWG-100): editPlan registration [core-implementer, sonnet, medium]
 
 (a) `conformance_reads.rs`, `tools/conformance/src/policy.rs`, `input_inventory.rs`, `opscatalog/src/generated.rs`,
 `modules/apikeys/src/lib.rs`, `tools/apikeysctl/src/tests.rs`, `scripts/lib/tracker.sh`, `scripts/lib/portal.sh`,
-`tools/tracker-cli/src/routes.rs` and `routes_tests.rs`. (b) After 4. (c) Decision 8, plan A's checklist. Tests: the
+`tools/tracker-cli/src/routes.rs` and `routes_tests.rs`. (b) After 4b. (c) Decision 8, plan A's checklist. Tests: the
 apikeysctl contract test (CLI and portal policies hold `editPlan`, implementer and reviewer do not); conformance cap
 probes for `editPlan` inputs.
 
@@ -232,8 +251,9 @@ writer and shows them for an admin; the fake refuses as the module does.
 
 ### Step 7 (SWG-102): CLI: export, plan edits, step show [core-implementer, sonnet, medium]
 
-(a) New `tools/tracker-cli/src/plan_cmd.rs` and `doc_export.rs`, `step.rs` (`step show`), `doc.rs` (the approved
-409 message), `main.rs` (USAGE and dispatch), `args.rs`, tests. (b) After 3-5. (c) Decision 7. `step show` prints
+(a) New `tools/tracker-cli/src/plan_cmd.rs` and `doc_export.rs`, `step.rs` (`step show`), `doc.rs` (sends sections and tags from `planmarkdown::parse`; the approved
+409 message), `tools/splitproof/src/tracker_checks.rs:723-750` (TR6 syncs a plan with no sections, tags or `# title`: give it a
+plan in the canonical layout so it passes against the step-2 server), `main.rs` (USAGE and dispatch), `args.rs`, tests. (b) After 3-5. (c) Decision 7. `step show` prints
 plan slug and version, step id, tags, area and its paths, task state, title and body; `--json` one object. Tests: the
 approved 409 message without the "behind the server" prefix; export writes the composed body; each `plan`
 subcommand builds its `PlanEdit`; `step show` on a step task and on an ordinary item (usage error naming

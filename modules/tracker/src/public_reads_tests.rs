@@ -9,13 +9,13 @@ use bus::{AnyTx, Delivery};
 use lorehubevents::PushedRevision;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
-use trackerapi::{DocStep, Item, Items, User, OBJECT_DOCUMENT, OBJECT_GIT_COMMIT, OBJECT_ITEM};
+use trackerapi::{DocSection, DocStep, Item, Items, User, OBJECT_DOCUMENT, OBJECT_GIT_COMMIT, OBJECT_ITEM};
 
 use crate::commit_links::on_branch_pushed;
 use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::items::UNKNOWN_ITEM;
 use crate::service::{MALFORMED_REPOSITORY_ID, UNKNOWN_PROJECT};
-use crate::test_support::{assert_refused, fixture, new_item, who, FakeAuthz, Fixture, ALICE};
+use crate::test_support::{assert_refused, fixture, new_item, plan_body, who, FakeAuthz, Fixture, ALICE};
 
 const REPO_PUB: &str = "0123456789abcdef0123456789abcdef";
 const REPO_PRV: &str = "fedcba9876543210fedcba9876543210";
@@ -39,23 +39,11 @@ async fn create(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
     f.create_item(ALICE, new).await.unwrap()
 }
 
-fn doc_plan(ids: &[&str], body_extra: &str) -> (String, Vec<DocStep>) {
-    let mut body = format!("# Plan\n\n{body_extra}\n\n");
-    let mut steps = Vec::new();
-    for id in ids {
-        body.push_str(&format!("### Step {id}: Step {id} [t]\n\n"));
-        let start = body.len() as i64;
-        body.push_str("work");
-        steps.push(DocStep {
-            id: (*id).into(),
-            key: String::new(),
-            title: format!("Step {id}"),
-            start,
-            end: body.len() as i64,
-        });
-        body.push_str("\n\n");
-    }
-    (body, steps)
+/// The plan `title` opening with `intro`, of keyless steps `ids`, each titled `Step <id>` with the text `work`.
+fn doc_plan(title: &str, ids: &[&str], intro: &str) -> (String, Vec<DocStep>, Vec<DocSection>) {
+    let titles: Vec<String> = ids.iter().map(|id| format!("Step {id}")).collect();
+    let steps: Vec<(&str, &str, &str, &str)> = ids.iter().zip(&titles).map(|(id, title)| (*id, "", title.as_str(), "work")).collect();
+    plan_body(title, "", "", intro, &steps)
 }
 
 #[tokio::test]
@@ -164,9 +152,9 @@ async fn public_decisions_and_public_commits_read_public_only() {
     items(&f).record_decision(who(ALICE), pub_item.key.clone(), none(), "Ship it".into(), none(), none(), none()).await.unwrap();
     items(&f).record_decision(who(ALICE), prv_item.key.clone(), none(), "Hide it".into(), none(), none(), none()).await.unwrap();
 
-    let (body, steps) = doc_plan(&["1"], "");
+    let (body, steps, sections) = doc_plan("Pub plan", &["1"], "");
     let synced = items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "pub-plan".into(), "plan".into(), "draft".into(), "Pub plan".into(), body, steps, 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "pub-plan".into(), "plan".into(), "draft".into(), "Pub plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
         .await
         .unwrap();
     let step_key = &synced.steps[0].key;
@@ -280,9 +268,9 @@ async fn public_item_history_comments_and_links_redact_private_targets_and_hide_
         .await
         .unwrap();
 
-    let (body, steps) = doc_plan(&["1"], "");
+    let (body, steps, sections) = doc_plan("Private plan", &["1"], "");
     let prv_doc = items(&f)
-        .sync_document(who(ALICE), "PRV".into(), "prv-plan".into(), "plan".into(), "draft".into(), "Private plan".into(), body, steps, 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PRV".into(), "prv-plan".into(), "plan".into(), "draft".into(), "Private plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
         .await
         .unwrap();
     // Link pub_item to a private document in PRV via direct row for redaction check in history & links.
@@ -353,25 +341,24 @@ async fn public_documents_document_and_revisions_read_public_only_and_redact_add
 
     let none = String::new;
     let mention_text = format!("Addresses {} and {}", pub_item.key, prv_item.key);
-    let (body1, steps1) = doc_plan(&["1"], &mention_text);
+    let (body1, steps1, sections1) = doc_plan("Alpha v1", &["1"], &mention_text);
     let v1 = items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "draft".into(), "Alpha v1".into(), body1, steps1, 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "draft".into(), "Alpha v1".into(), body1, steps1, 0, none(), none(), none(), none(), sections1)
         .await
         .unwrap();
-    let (body2, mut steps2) = doc_plan(&["1"], &mention_text);
-    steps2[0].key = v1.steps[0].key.clone();
+    let (body2, steps2, sections2) = plan_body("Alpha v2", "", "", &mention_text, &[("1", &v1.steps[0].key, "Step 1", "work")]);
     items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "in progress".into(), "Alpha v2".into(), body2, steps2, 1, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "alpha-plan".into(), "plan".into(), "in progress".into(), "Alpha v2".into(), body2, steps2, 1, none(), none(), none(), none(), sections2)
         .await
         .unwrap();
-    let (beta_body, beta_steps) = doc_plan(&[], "Beta reference");
+    let (beta_body, beta_steps, beta_sections) = doc_plan("Beta", &[], "Beta reference");
     items(&f)
-        .sync_document(who(ALICE), "PUB".into(), "beta-ref".into(), "reference".into(), "draft".into(), "Beta".into(), beta_body, beta_steps, 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PUB".into(), "beta-ref".into(), "reference".into(), "draft".into(), "Beta".into(), beta_body, beta_steps, 0, none(), none(), none(), none(), beta_sections)
         .await
         .unwrap();
-    let (prv_body, prv_steps) = doc_plan(&[], "Secret");
+    let (prv_body, prv_steps, prv_sections) = doc_plan("Secret", &[], "Secret");
     items(&f)
-        .sync_document(who(ALICE), "PRV".into(), "secret-doc".into(), "plan".into(), "draft".into(), "Secret".into(), prv_body, prv_steps, 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), "PRV".into(), "secret-doc".into(), "plan".into(), "draft".into(), "Secret".into(), prv_body, prv_steps, 0, none(), none(), none(), none(), prv_sections)
         .await
         .unwrap();
 
@@ -425,7 +412,8 @@ fn public_conformance_probes_refuse_only_outside_their_cap() {
     assert!(!conformance_public_project_by_repository_repository_rejected(ID_HEX_BYTES));
     assert!(conformance_public_project_by_repository_repository_rejected(ID_HEX_BYTES + 1));
 
-    let bounds: &[(&str, usize, fn(usize) -> bool)] = &[
+    type Bound = (&'static str, usize, fn(usize) -> bool);
+    let bounds: &[Bound] = &[
         ("publicDecisions.query", trackerapi::MAX_QUERY_BYTES, conformance_public_decisions_query_rejected),
         ("publicDecisions.cursor", trackerapi::MAX_CURSOR_BYTES, conformance_public_decisions_cursor_rejected),
         ("publicCommits.model", trackerapi::MAX_MODEL_BYTES, conformance_public_commits_model_rejected),

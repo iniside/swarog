@@ -139,8 +139,9 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
     Err(errors.into_iter().map(|(line, message)| ParseError { line: line.max(1), message }).collect())
 }
 
-/// `text` without the blank lines before its first and after its last non-blank line.
-fn trim_blank(text: &str) -> &str {
+/// `text` without the blank lines before its first and after its last non-blank line, as [`parse`] reads a section
+/// or step body.
+pub fn trim_blank(text: &str) -> &str {
     let start: usize = text.split_inclusive('\n').take_while(|line| line.trim().is_empty()).map(str::len).sum();
     text[start..].trim_end()
 }

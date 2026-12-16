@@ -8,7 +8,7 @@ use bus::{AnyTx, Delivery};
 use lorehubevents::PushedRevision;
 use opsapi::{Error, Status};
 use sqlx::PgPool;
-use trackerapi::{CommitPage, DocStep, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage, MAX_DOC_COMMITS, MAX_REVISION_PAGE};
+use trackerapi::{CommitPage, DocumentDetail, DocumentPage, DocumentSynced, Items, RevisionPage, MAX_DOC_COMMITS, MAX_REVISION_PAGE};
 
 use crate::commit_links::on_branch_pushed;
 use crate::commits::MALFORMED_PLAN_FILTER;
@@ -16,7 +16,7 @@ use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::documents::MALFORMED_SLUG;
 use crate::query::{encode_cursor, FOREIGN_CURSOR};
 use crate::service::{MALFORMED_CURSOR, UNKNOWN_PROJECT};
-use crate::test_support::{assert_refused, fixture, who, FakeAuthz, Fixture, ALICE, BOB};
+use crate::test_support::{assert_refused, fixture, plan_body, who, FakeAuthz, Fixture, ALICE, BOB};
 
 const REPO: &str = "abcdef0123456789abcdef0123456789";
 const BRANCH: &str = "22222222222222222222222222222222";
@@ -59,26 +59,23 @@ async fn push(revisions: Vec<PushedRevision>) {
     tx.commit().await.unwrap();
 }
 
-/// A body of one heading and text per step id, and the steps as the sync takes them.
-fn plan(ids: &[&str], keys: &[&str]) -> (String, Vec<DocStep>) {
-    let mut body = "# A plan\n\nA marmot plan.\n\n".to_string();
-    let mut steps = Vec::new();
-    for (n, id) in ids.iter().enumerate() {
-        let key = keys.get(n).copied().unwrap_or_default();
-        body.push_str(&format!("### Step {id}: Step {id} [t]\n\n"));
-        let start = body.len() as i64;
-        body.push_str("do it");
-        steps.push(DocStep { id: (*id).into(), key: key.into(), title: format!("Step {id}"), start, end: body.len() as i64 });
-        body.push_str("\n\n");
-    }
-    (body, steps)
+/// A plan's `Steps` intro and per step id its key ("" for none).
+type Spec = (String, Vec<(String, String)>);
+
+/// The plan of `ids` (keyed by `keys` in order), each step titled `Step <id>` with the text `do it`.
+fn plan(ids: &[&str], keys: &[&str]) -> Spec {
+    let steps = ids.iter().enumerate().map(|(n, id)| (id.to_string(), keys.get(n).copied().unwrap_or_default().to_string()));
+    ("A marmot plan.".into(), steps.collect())
 }
 
-async fn sync(f: &Fixture, project: &str, slug: &str, doc_type: &str, title: &str, version: i64, steps: (String, Vec<DocStep>)) -> DocumentSynced {
+async fn sync(f: &Fixture, project: &str, slug: &str, doc_type: &str, title: &str, version: i64, spec: Spec) -> DocumentSynced {
     let items: &dyn Items = &f.projects;
-    let (body, steps) = steps;
+    let titles: Vec<String> = spec.1.iter().map(|(id, _)| format!("Step {id}")).collect();
+    let steps: Vec<(&str, &str, &str, &str)> =
+        spec.1.iter().zip(&titles).map(|((id, key), title)| (id.as_str(), key.as_str(), title.as_str(), "do it")).collect();
+    let (body, steps, sections) = plan_body(title, "", "", &spec.0, &steps);
     items
-        .sync_document(who(ALICE), project.into(), slug.into(), doc_type.into(), "draft".into(), title.into(), body, steps, version, String::new(), "m".into(), String::new(), String::new())
+        .sync_document(who(ALICE), project.into(), slug.into(), doc_type.into(), "draft".into(), title.into(), body, steps, version, String::new(), "m".into(), String::new(), String::new(), sections)
         .await
         .unwrap()
 }
@@ -214,7 +211,7 @@ async fn revisions_page_newest_version_first() {
     let versions = |p: &RevisionPage| p.revisions.iter().map(|r| (r.version, r.title.clone())).collect::<Vec<_>>();
     assert_eq!(versions(&first), [(3, "Title three".to_string()), (2, "Title two".to_string())]);
     assert!(!first.next.is_empty());
-    assert!(first.revisions[0].body.starts_with("# A plan"));
+    assert!(first.revisions[0].body.starts_with("# Title three\nVersion: 3\n"), "{}", first.revisions[0].body);
     assert_eq!(first.revisions[0].model, "m");
     assert!(!first.revisions[0].author.is_empty());
     let second = revisions(&f, ALICE, "SWG", "a-plan", first.next.clone(), 2).await.unwrap();
@@ -257,7 +254,7 @@ async fn a_revisions_limit_over_the_cap_is_the_cap() {
 async fn document_summary_aggregates_steps_done_and_total_and_vocabulary_lists_doc_types() {
     let f = fixture().await;
     let id = project(&f).await;
-    let empty_doc = ("# Empty\n".to_string(), Vec::new());
+    let empty_doc = (String::new(), Vec::new());
     sync(&f, &id, "no-steps", "research", "Empty", 0, empty_doc).await;
     let synced = sync(&f, &id, "a-plan", "plan", "A plan", 0, plan(&["1", "2", "3"], &[])).await;
     let k1 = synced.steps[0].key.clone();
@@ -293,8 +290,8 @@ async fn document_detail_includes_readable_addresses_and_paged_decisions() {
     let priv_item = f.create_item(ALICE, new_priv).await.unwrap();
 
     // Sync document in `public` mentioning both `pub_item` and `priv_item`.
-    let body = format!("# Plan\n\nAddresses {} and {}.\n", pub_item.key, priv_item.key);
-    sync(&f, &public, "a-plan", "plan", "A plan", 0, (body, Vec::new())).await;
+    let intro = format!("Addresses {} and {}.", pub_item.key, priv_item.key);
+    sync(&f, &public, "a-plan", "plan", "A plan", 0, (intro, Vec::new())).await;
 
     // Record MAX_SHOWN + 1 decisions on the document.
     let items_cap: &dyn Items = &f.projects;

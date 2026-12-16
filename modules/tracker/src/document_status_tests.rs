@@ -9,7 +9,7 @@ use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::document_status::SAME_STATUS;
 use crate::items::MAY_NOT_WRITE;
 use crate::service::UNKNOWN_PROJECT;
-use crate::test_support::{assert_refused, fixture, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, plan_body, who, Fixture, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -25,8 +25,9 @@ async fn project(f: &Fixture, public: bool) -> String {
     let id = f.create(ALICE, "SWG", public).await.unwrap().id;
     f.authz.grants(BOB, &id, CONTRIBUTOR_ROLE);
     let none = String::new;
+    let (body, steps, sections) = plan_body("A plan", "", "", "body", &[]);
     items(f)
-        .sync_document(who(ALICE), id.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), "body".into(), Vec::new(), 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), id.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
         .await
         .unwrap();
     id

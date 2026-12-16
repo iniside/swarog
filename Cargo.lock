@@ -6020,6 +6020,7 @@ dependencies = [
  "lorehubevents",
  "opsapi",
  "pgpipe",
+ "planmarkdown",
  "reviewevents",
  "schedulerevents",
  "serde_json",

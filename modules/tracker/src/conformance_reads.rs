@@ -101,12 +101,13 @@ pub fn conformance_commits_cursor_rejected(len: usize) -> bool {
     commits_rejected(String::new(), String::new(), String::new(), filler(len))
 }
 
-/// `Items::sync_document` in `NO_PROJECT` with one field set by `set`; every other field passes its check.
+/// `Items::sync_document` in `NO_PROJECT` with one field set by `set`; every other field passes its check. The type is
+/// `research`, which is no plan, so no render is compared and a cap is the only check a field meets before any I/O.
 fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
     let mut d = SyncDocument {
         project: NO_PROJECT.into(),
         slug: "a-plan".into(),
-        doc_type: "plan".into(),
+        doc_type: "research".into(),
         title: "title".into(),
         body: String::new(),
         steps: Vec::new(),
@@ -115,14 +116,18 @@ fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
         model: String::new(),
         priority: String::new(),
         area: String::new(),
+        sections: Vec::new(),
     };
     set(&mut d);
     invalid(|svc, id| async move {
         let SyncDocument {
-            project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area,
+            project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area, sections,
         } = d;
-        svc.sync_document(id, project, slug, doc_type, String::new(), title, body, steps, expected_version, on_behalf_of, model, priority, area)
-            .await
+        svc.sync_document(
+            id, project, slug, doc_type, String::new(), title, body, steps, expected_version, on_behalf_of, model, priority,
+            area, sections,
+        )
+        .await
     })
 }
 
@@ -161,8 +166,28 @@ pub fn conformance_sync_document_on_behalf_of_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
     sync_document_rejected(|d| {
-        d.steps = vec![trackerapi::DocStep { id: "1".into(), key: String::new(), title: filler(len), start: 0, end: 0 }]
+        d.steps = vec![trackerapi::DocStep { id: "1".into(), title: filler(len), ..Default::default() }]
     })
+}
+
+/// `trackerapi::MAX_TAG_BYTES`, through `Items::sync_document` with one step `1` tagged once.
+#[doc(hidden)]
+pub fn conformance_sync_document_step_tag_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| {
+        d.steps = vec![trackerapi::DocStep { id: "1".into(), title: "t".into(), tags: vec![filler(len)], ..Default::default() }]
+    })
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `Items::sync_document`'s one section title.
+#[doc(hidden)]
+pub fn conformance_sync_document_section_title_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.sections = vec![trackerapi::DocSection { title: filler(len), body: String::new() }])
+}
+
+/// `trackerapi::MAX_DOC_BODY_BYTES`, through `Items::sync_document`'s one section body.
+#[doc(hidden)]
+pub fn conformance_sync_document_section_body_rejected(len: usize) -> bool {
+    sync_document_rejected(|d| d.sections = vec![trackerapi::DocSection { title: "Context".into(), body: filler(len) }])
 }
 
 /// `trackerapi::MAX_DOC_STEPS`, through `Items::sync_document` with `len` steps `1`, `2`…, each an empty text at the
@@ -171,7 +196,7 @@ pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
 pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
     sync_document_rejected(|d| {
         d.steps = (1..=len)
-            .map(|n| trackerapi::DocStep { id: n.to_string(), key: String::new(), title: "t".into(), start: 0, end: 0 })
+            .map(|n| trackerapi::DocStep { id: n.to_string(), title: "t".into(), ..Default::default() })
             .collect()
     })
 }

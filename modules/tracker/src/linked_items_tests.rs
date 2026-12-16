@@ -4,11 +4,11 @@
 
 use opsapi::{Error, Status};
 use sqlx::PgPool;
-use trackerapi::{DocStep, Item, Items, LinkedItem, LinkedItems, CONTRIBUTOR_ROLE, MAX_REF_BYTES, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION, SOURCE_COMMIT, SOURCE_REVIEW};
+use trackerapi::{Item, Items, LinkedItem, LinkedItems, CONTRIBUTOR_ROLE, MAX_REF_BYTES, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION, SOURCE_COMMIT, SOURCE_REVIEW};
 
 use crate::links::REVISION_REF;
 use crate::service::UNKNOWN_PROJECT;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{assert_refused, fixture, new_item, plan_body, who, Fixture, ALICE, BOB, CAROL};
 
 const MR: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_MR: &str = "fedcba9876543210fedcba9876543210";
@@ -114,13 +114,10 @@ async fn the_public_variant_answers_only_for_a_public_project_and_only_its_publi
 async fn a_step_task_answers_its_plan_slug_and_step_id() {
     let (f, pool) = (fixture().await, pool().await);
     let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
-    let mut body = "# A plan\n\n## Steps\n\n### Step 3a: Do it [t]\n\n".to_string();
-    let start = body.len() as i64;
-    body.push_str("the step");
-    let step = DocStep { id: "3a".into(), key: String::new(), title: "Do it".into(), start, end: body.len() as i64 };
+    let (body, steps, sections) = plan_body("A plan", "", "", "", &[("3a", "", "Do it", "the step")]);
     let none = String::new;
     let synced = items(&f)
-        .sync_document(who(ALICE), swg.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, vec![step], 0, none(), none(), none(), none())
+        .sync_document(who(ALICE), swg.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
         .await
         .unwrap();
     let key = synced.steps[0].key.clone();

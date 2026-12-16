@@ -1,9 +1,9 @@
-//! The documents schema against the local Postgres: its CHECKs repeat the contract caps, a decision names an item
-//! or a document, a project delete takes its documents with their revisions, steps and links, and the purge sweep
-//! and a project delete lock documents before items.
+//! The documents schema against the local Postgres: its CHECKs repeat the contract caps (the plan tables'
+//! included), a decision names an item or a document, a project delete takes its documents with their revisions,
+//! steps, plan rows and links, and the purge sweep and a project delete lock documents before items.
 
 use sqlx::PgPool;
-use trackerapi::{DOC_TYPES, MAX_DOC_BODY_BYTES};
+use trackerapi::{DOC_TYPES, MAX_DOC_BODY_BYTES, MAX_STEP_TAGS, MAX_TAG_BYTES};
 
 use crate::purge::sweep_tx;
 use crate::test_support::{fixture, ALICE};
@@ -198,6 +198,13 @@ async fn a_project_delete_takes_its_documents_revisions_steps_and_their_links() 
         .execute(&pool)
         .await
         .unwrap();
+    for sql in [
+        "INSERT INTO tracker.plan_prose (document_id, sections) VALUES ($1::uuid, '[]')",
+        "INSERT INTO tracker.plan_steps (document_id, step_id, position, tags) VALUES ($1::uuid, '1', 1, '{t}')",
+        "INSERT INTO tracker.plan_revisions (document_id, version, snapshot) VALUES ($1::uuid, 1, '{}')",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&doc).execute(&pool).await.unwrap();
+    }
     sqlx::query(
         "INSERT INTO tracker.decisions (id, project_id, document_id, decided_at, what) \
          VALUES (gen_random_uuid(), $1::uuid, $2::uuid, now(), 'w')",
@@ -232,6 +239,9 @@ async fn a_project_delete_takes_its_documents_revisions_steps_and_their_links() 
     assert_eq!(count(&pool, &format!("SELECT count(*) FROM tracker.document_revisions WHERE document_id = {named}")).await, 0);
     assert_eq!(count(&pool, &format!("SELECT count(*) FROM tracker.document_steps WHERE document_id = {named}")).await, 0);
     assert_eq!(count(&pool, &format!("SELECT count(*) FROM tracker.decisions WHERE document_id = {named}")).await, 0);
+    for table in ["plan_prose", "plan_steps", "plan_revisions"] {
+        assert_eq!(count(&pool, &format!("SELECT count(*) FROM tracker.{table} WHERE document_id = {named}")).await, 0, "{table}");
+    }
     assert_eq!(
         count(&pool, &format!("SELECT count(*) FROM tracker.links WHERE from_id IN ({named}, '{task}') OR to_id IN ({named}, '{task}')")).await,
         0,
@@ -309,4 +319,66 @@ async fn the_purge_sweep_and_a_project_delete_lock_documents_before_items() {
     holder.rollback().await.unwrap();
     assert_eq!(deleter.await.unwrap(), Ok(true));
     assert!(delete_free, "a project delete waiting for a document holds no item");
+}
+
+
+/// The constraint a statement on the plan tables of document `doc` breaks, "" when it inserts.
+async fn plan_row(pool: &PgPool, sql: &str, doc: &str) -> String {
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_owned())).bind(doc).execute(pool).await.map(|_| String::new()).unwrap_or_else(constraint)
+}
+
+#[tokio::test]
+async fn the_plan_tables_check_the_contract_caps_and_name_a_step_and_a_revision_of_their_document() {
+    let _f = fixture().await;
+    let pool = pool().await;
+    let p = project(&pool, "PLANS").await;
+    let doc = document(&pool, &p, "a-plan", "draft", "").await.unwrap();
+    for (n, step) in [(1, "1"), (2, "2"), (3, "3")] {
+        let task = item(&pool, &p, n).await;
+        sqlx::query("INSERT INTO tracker.document_steps (document_id, step_id, item_id) VALUES ($1::uuid, $2, $3::uuid)")
+            .bind(&doc)
+            .bind(step)
+            .bind(&task)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let prose = |sections: String| format!("INSERT INTO tracker.plan_prose (document_id, sections) VALUES ($1::uuid, '{sections}')");
+    assert_eq!(plan_row(&pool, &prose("{}".into()), &doc).await, "plan_prose_sections_check", "not an array");
+    let over = format!("[{{\"title\": \"a\", \"body\": \"{}\"}}]", "b".repeat(MAX_DOC_BODY_BYTES + 1));
+    assert_eq!(plan_row(&pool, &prose(over), &doc).await, "plan_prose_sections_check", "bodies over the cap");
+    let long = format!("INSERT INTO tracker.plan_prose (document_id, priority, sections) VALUES ($1::uuid, '{}', '[]')", "p".repeat(256));
+    assert_eq!(plan_row(&pool, &long, &doc).await, "plan_prose_priority_check");
+    let at_cap = format!("[{{\"title\": \"a\", \"body\": \"{}\"}}]", "b".repeat(MAX_DOC_BODY_BYTES));
+    assert_eq!(plan_row(&pool, &prose(at_cap), &doc).await, "");
+
+    let step = |id: &str, position: i32, tags: &str| {
+        format!("INSERT INTO tracker.plan_steps (document_id, step_id, position, tags) VALUES ($1::uuid, '{id}', {position}, '{tags}')")
+    };
+    let many = format!("{{{}}}", ["t"; MAX_STEP_TAGS + 1].join(","));
+    assert_eq!(plan_row(&pool, &step("1", 1, &many), &doc).await, "plan_steps_tags_check");
+    let long_tag = format!("{{{}}}", "t".repeat(MAX_TAG_BYTES + 1));
+    assert_eq!(plan_row(&pool, &step("1", 1, &long_tag), &doc).await, "plan_steps_tags_check");
+    assert_eq!(plan_row(&pool, &step("1", 1, "{\"\"}"), &doc).await, "plan_steps_tags_check", "an empty tag");
+    assert_eq!(plan_row(&pool, &step("1", 0, "{t}"), &doc).await, "plan_steps_position_check");
+    assert_eq!(plan_row(&pool, &step("9", 1, "{t}"), &doc).await, "plan_steps_step_fkey", "a step the document lacks");
+    let at_tag_cap = format!("{{{}}}", std::iter::repeat_n("t".repeat(MAX_TAG_BYTES), MAX_STEP_TAGS).collect::<Vec<_>>().join(","));
+    assert_eq!(plan_row(&pool, &step("1", 1, &at_tag_cap), &doc).await, "");
+    assert_eq!(plan_row(&pool, &step("2", 1, "{t}"), &doc).await, "plan_steps_position_key");
+    // The position key is deferred: a swap in one statement passes.
+    let swap = "UPDATE tracker.plan_steps SET position = CASE step_id WHEN '1' THEN 2 ELSE 1 END WHERE document_id = $1::uuid";
+    assert_eq!(plan_row(&pool, &step("2", 2, "{}"), &doc).await, "");
+    assert_eq!(plan_row(&pool, swap, &doc).await, "");
+
+    let revision = |version: i64| format!("INSERT INTO tracker.plan_revisions (document_id, version, snapshot) VALUES ($1::uuid, {version}, '{{}}')");
+    assert_eq!(plan_row(&pool, &revision(1), &doc).await, "plan_revisions_revision_fkey", "no document revision 1");
+    sqlx::query("INSERT INTO tracker.document_revisions (document_id, version, title, body) VALUES ($1::uuid, 1, 't', 'b')")
+        .bind(&doc)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let array = "INSERT INTO tracker.plan_revisions (document_id, version, snapshot) VALUES ($1::uuid, 1, '[]')";
+    assert_eq!(plan_row(&pool, array, &doc).await, "plan_revisions_snapshot_check");
+    assert_eq!(plan_row(&pool, &revision(1), &doc).await, "");
 }
