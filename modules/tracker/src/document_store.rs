@@ -10,6 +10,91 @@ use crate::item_store::{refusal, Refusal};
 use crate::link_store::Mentions;
 
 pub(crate) const DOCUMENT_STORE_DDL: &str = r#"
+-- Creates the task of the new step p_id of the plan p_document in p_project as sync and the plan edit make it: the next
+-- item number, a 'task' titled p_title holding p_text with p_priority, p_area (an area id) and p_owner, its 'part-of'
+-- link to the document (source 'sync', the one source a plan's own links have), the document_steps row and the first
+-- item_history row with p_reason. Precondition: the caller holds the project FOR NO KEY UPDATE (it numbers the item)
+-- and the document FOR UPDATE, and has checked the vocabulary. Answers the item number.
+CREATE OR REPLACE FUNCTION tracker.add_step_task(
+    p_project uuid, p_document uuid, p_id text, p_title text, p_text text, p_priority text, p_area uuid, p_owner uuid,
+    p_actor uuid, p_on_behalf_of uuid, p_model text, p_reason text)
+RETURNS bigint
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_n bigint;
+    v_item uuid := gen_random_uuid();
+    v_at timestamptz;
+BEGIN
+    -- No similar check and no mention links from the step text: the plan, not the step, names items.
+    UPDATE tracker.projects SET next_n = next_n + 1 WHERE id = p_project RETURNING next_n INTO v_n;
+    INSERT INTO tracker.items (id, project_id, n, title, body, type, priority, area_id, owner, created_by,
+                               on_behalf_of, model)
+    VALUES (v_item, p_project, v_n, p_title, p_text, 'task', p_priority, p_area, p_owner, p_actor,
+            p_on_behalf_of, p_model)
+    RETURNING created_at INTO v_at;
+    INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
+    VALUES (gen_random_uuid(), 'item', v_item::text, 'part-of', 'document', p_document::text, 'sync', p_actor,
+            p_on_behalf_of, p_model);
+    INSERT INTO tracker.document_steps (document_id, step_id, item_id) VALUES (p_document, p_id, v_item);
+    INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (v_item, 1, p_actor, p_on_behalf_of, p_model, v_at, p_reason, jsonb_build_object(
+        'title', jsonb_build_array(NULL::text, p_title),
+        'body', jsonb_build_array(NULL::text, p_text),
+        'type', jsonb_build_array(NULL::text, 'task'),
+        'priority', jsonb_build_array(NULL::text, p_priority),
+        'area', jsonb_build_array(NULL::text, p_area::text),
+        'state', jsonb_build_array(NULL::text, 'open'),
+        'owner', jsonb_build_array(NULL::text, p_owner::text),
+        'links', jsonb_build_array(NULL::jsonb,
+            jsonb_build_array(tracker.link_entry('part-of', 'document', p_document::text, 'sync', NULL)))));
+    RETURN v_n;
+END;
+$$;
+
+-- Retires the step tasks of p_document whose step id is not in p_live, as p_reason: an open one becomes obsolete
+-- (outside in-progress, so its claim ends with it); a closed one (p_closed) stays as it is, and so does one in
+-- needs-decision, kept: leaving that state takes a decision (set_item_state), which a sync or a plan edit cannot
+-- record. Precondition: the caller holds the document FOR UPDATE and its step items in id order. Answers the
+-- obsoleted and the kept keys (p_key, the project key, '-' the number), in number order.
+CREATE OR REPLACE FUNCTION tracker.retire_step_tasks(
+    p_document uuid, p_key text, p_live text[], p_closed text[], p_actor uuid, p_on_behalf_of uuid, p_model text,
+    p_reason text)
+RETURNS TABLE(out_obsoleted text[], out_kept text[])
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_old tracker.items;
+    v_new tracker.items;
+    v_at timestamptz;
+    v_obsoleted text[] := '{}';
+    v_kept text[] := '{}';
+BEGIN
+    FOR v_old IN
+        SELECT i.* FROM tracker.document_steps ds JOIN tracker.items i ON i.id = ds.item_id
+        WHERE ds.document_id = p_document
+          AND ds.step_id <> ALL (p_live)
+          AND i.state <> ALL (p_closed)
+        ORDER BY i.n
+    LOOP
+        IF v_old.state = 'needs-decision' THEN
+            v_kept := v_kept || (p_key || '-' || v_old.n);
+            CONTINUE;
+        END IF;
+        v_new := v_old;
+        v_new.state := 'obsolete';
+        v_new.claimed_by := NULL; v_new.claimed_for := NULL; v_new.claim_model := ''; v_new.claim_token := NULL;
+        v_new.claim_expires_at := NULL;
+        UPDATE tracker.items SET state = 'obsolete', claimed_by = NULL, claimed_for = NULL,
+            claim_model = '', claim_token = NULL, claim_expires_at = NULL, version = version + 1, updated_at = now()
+        WHERE id = v_old.id RETURNING version, updated_at INTO v_new.version, v_at;
+        INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
+        VALUES (v_old.id, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, p_reason,
+                tracker.item_changes(v_old, v_new));
+        v_obsoleted := v_obsoleted || (p_key || '-' || v_old.n);
+    END LOOP;
+    RETURN QUERY SELECT v_obsoleted, v_kept;
+END;
+$$;
+
 -- Syncs the document p_slug of p_project from its file as p_actor. p_steps is a jsonb array of
 -- {id, key, title, start, end, tags}: start and end are byte offsets of the step's text in p_body; key is '' for a step
 -- the file names no key for. p_render is the body to store at the next version and p_same the stored body when nothing
@@ -79,7 +164,6 @@ DECLARE
     v_has boolean;
     v_state text;
     v_n bigint;
-    v_item uuid;
     v_old tracker.items;
     v_new tracker.items;
     v_text text;
@@ -237,29 +321,8 @@ BEGIN
         v_text := convert_from(substring(v_bytes FROM v_start + 1 FOR v_end - v_start), 'UTF8');
         v_title := v_id || ': ' || (v_step->>'title');
         IF v_step_key IS NULL THEN
-            -- No similar check and no mention links from the step text: the plan, not the step, names items.
-            UPDATE tracker.projects SET next_n = next_n + 1 WHERE id = p_project RETURNING next_n INTO v_n;
-            v_item := gen_random_uuid();
-            INSERT INTO tracker.items (id, project_id, n, title, body, type, priority, area_id, owner, created_by,
-                                       on_behalf_of, model)
-            VALUES (v_item, p_project, v_n, v_title, v_text, 'task', p_priority, v_area, v_owner, p_actor,
-                    p_on_behalf_of, p_model)
-            RETURNING created_at INTO v_at;
-            INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
-            VALUES (gen_random_uuid(), 'item', v_item::text, 'part-of', 'document', v_doc.id::text, 'sync', p_actor,
-                    p_on_behalf_of, p_model);
-            INSERT INTO tracker.document_steps (document_id, step_id, item_id) VALUES (v_doc.id, v_id, v_item);
-            INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
-            VALUES (v_item, 1, p_actor, p_on_behalf_of, p_model, v_at, 'sync', jsonb_build_object(
-                'title', jsonb_build_array(NULL::text, v_title),
-                'body', jsonb_build_array(NULL::text, v_text),
-                'type', jsonb_build_array(NULL::text, 'task'),
-                'priority', jsonb_build_array(NULL::text, p_priority),
-                'area', jsonb_build_array(NULL::text, v_area::text),
-                'state', jsonb_build_array(NULL::text, 'open'),
-                'owner', jsonb_build_array(NULL::text, v_owner::text),
-                'links', jsonb_build_array(NULL::jsonb,
-                    jsonb_build_array(tracker.link_entry('part-of', 'document', v_doc.id::text, 'sync', NULL)))));
+            v_n := tracker.add_step_task(p_project, v_doc.id, v_id, v_title, v_text, p_priority, v_area, v_owner,
+                                         p_actor, p_on_behalf_of, p_model, 'sync');
             v_step_key := v_key || '-' || v_n;
         ELSE
             SELECT i.* INTO v_old
@@ -293,31 +356,10 @@ BEGIN
             'area', coalesce(p_area, ''), 'sections', p_sections, 'steps', v_snap));
     END IF;
 
-    -- A step gone from the file keeps its task, obsolete; a closed one stays as it is, and so does one in
-    -- needs-decision, kept: leaving that state takes a decision (set_item_state), which a sync cannot record.
-    -- Obsolete is outside in-progress, so the claim ends with it.
-    FOR v_old IN
-        SELECT i.* FROM tracker.document_steps ds JOIN tracker.items i ON i.id = ds.item_id
-        WHERE ds.document_id = v_doc.id
-          AND ds.step_id <> ALL (ARRAY(SELECT s->>'id' FROM jsonb_array_elements(v_steps_in) AS s))
-          AND i.state <> ALL (p_closed)
-        ORDER BY i.n
-    LOOP
-        IF v_old.state = 'needs-decision' THEN
-            v_kept := v_kept || (v_key || '-' || v_old.n);
-            CONTINUE;
-        END IF;
-        v_new := v_old;
-        v_new.state := 'obsolete';
-        v_new.claimed_by := NULL; v_new.claimed_for := NULL; v_new.claim_model := ''; v_new.claim_token := NULL;
-        v_new.claim_expires_at := NULL;
-        UPDATE tracker.items SET state = 'obsolete', claimed_by = NULL, claimed_for = NULL,
-            claim_model = '', claim_token = NULL, claim_expires_at = NULL, version = version + 1, updated_at = now()
-        WHERE id = v_old.id RETURNING version, updated_at INTO v_new.version, v_at;
-        INSERT INTO tracker.item_history (item_id, version, actor, on_behalf_of, model, at, reason, changes)
-        VALUES (v_old.id, v_new.version, p_actor, p_on_behalf_of, p_model, v_at, 'sync', tracker.item_changes(v_old, v_new));
-        v_obsoleted := v_obsoleted || (v_key || '-' || v_old.n);
-    END LOOP;
+    -- A step gone from the file keeps its task (tracker.retire_step_tasks).
+    SELECT r.out_obsoleted, r.out_kept INTO v_obsoleted, v_kept
+    FROM tracker.retire_step_tasks(v_doc.id, v_key, ARRAY(SELECT s->>'id' FROM jsonb_array_elements(v_steps_in) AS s),
+                                   p_closed, p_actor, p_on_behalf_of, p_model, 'sync') r;
 
     PERFORM tracker.add_doc_mentions(v_doc.id, p_keys, p_ns, p_all, p_readable, p_actor, p_on_behalf_of, p_model);
     RETURN QUERY SELECT 'ok'::text, NULL::text, v_doc.version, v_steps, v_obsoleted, v_kept;

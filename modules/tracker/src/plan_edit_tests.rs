@@ -1,14 +1,15 @@
 //! The plan edit (`plan_edit.rs`, `trackerapi::User::edit_plan`) against the local Postgres: each edit kind writes
 //! the next version with its `document_revisions` and `plan_revisions` rows and the stored body re-rendered; a stale
-//! version, a legacy plan, removing the `Steps` section, a step edit, a section that splits the plan, a render over the
-//! cap and a caller without write are refused and write nothing.
+//! version, a legacy plan, removing the `Steps` section, a section that splits the plan, a render over the cap and a
+//! caller without write are refused and write nothing. A step is added with a task as sync makes one, removed as sync
+//! removes one and moved; an edit waits for a step text write that holds the step task.
 
 use opsapi::{Error, Status};
-use trackerapi::{Items, PlanEdit, PlanEditOp, PlanEdited, User, MAX_DOC_BODY_BYTES};
+use trackerapi::{Items, PlanEdit, PlanEditOp, PlanEdited, User, CLOSED_STATES, MAX_DOC_BODY_BYTES};
 
 use crate::documents::MALFORMED_STEP_ID;
 use crate::items::MAY_NOT_WRITE;
-use crate::plan_edit::{EDIT_UNREADABLE, NOT_STRUCTURED, OP_REQUIRED, STEPS_SECTION_STAYS, STEP_EDITS_NOT_YET};
+use crate::plan_edit::{EDIT_UNREADABLE, NOT_STRUCTURED, OP_REQUIRED, STEPS_SECTION_STAYS};
 use crate::test_support::{assert_refused, fixture, plan_body, who, Fixture, ALICE, BOB};
 
 const SLUG: &str = "a-plan";
@@ -16,13 +17,18 @@ const SLUG: &str = "a-plan";
 /// A plan of two steps synced structured in a new project: the project id.
 async fn plan(f: &Fixture, public: bool) -> String {
     let project = f.create(ALICE, "SWG", public).await.unwrap().id;
-    let (body, steps, sections) = plan_body("A plan", "", "", "A marmot plan.", &[("1", "", "First", "do it"), ("2", "", "Second", "then this")]);
+    sync_plan(f, &project, "", "", &[("1", "", "First", "do it"), ("2", "", "Second", "then this")]).await;
+    project
+}
+
+/// The first sync of the plan into `project` with `priority`, `area` and `steps`.
+async fn sync_plan(f: &Fixture, project: &str, priority: &str, area: &str, steps: &[(&str, &str, &str, &str)]) {
+    let (body, steps, sections) = plan_body("A plan", priority, area, "A marmot plan.", steps);
     let items: &dyn Items = &f.projects;
     items
-        .sync_document(who(ALICE), project.clone(), SLUG.into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, String::new(), "m".into(), String::new(), String::new(), sections)
+        .sync_document(who(ALICE), project.into(), SLUG.into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, String::new(), "m".into(), priority.into(), area.into(), sections)
         .await
         .unwrap();
-    project
 }
 
 async fn edit_as(f: &Fixture, user: &str, project: &str, expected: i64, edit: PlanEdit) -> Result<PlanEdited, Error> {
@@ -43,6 +49,52 @@ fn remove_section(title: &str) -> PlanEdit {
 
 fn set_tags(id: &str, tags: Vec<String>) -> PlanEdit {
     PlanEdit { op: PlanEditOp::Tags, id: Some(id.into()), tags: Some(tags), ..Default::default() }
+}
+
+fn add_step(id: &str, title: &str, body: &str, after: Option<&str>) -> PlanEdit {
+    PlanEdit {
+        op: PlanEditOp::AddStep,
+        id: Some(id.into()),
+        title: Some(title.into()),
+        body: Some(body.into()),
+        tags: Some(vec!["t".into()]),
+        after: after.map(Into::into),
+    }
+}
+
+fn remove_step(id: &str) -> PlanEdit {
+    PlanEdit { op: PlanEditOp::RemoveStep, id: Some(id.into()), ..Default::default() }
+}
+
+fn move_step(id: &str, after: Option<&str>) -> PlanEdit {
+    PlanEdit { op: PlanEditOp::MoveStep, id: Some(id.into()), after: after.map(Into::into), ..Default::default() }
+}
+
+/// The step ids of the plan in plan order, as `getDocument` lists the steps it holds.
+async fn order(f: &Fixture, project: &str) -> Vec<String> {
+    let items: &dyn Items = &f.projects;
+    let read = items.get_document(who(ALICE), project.into(), SLUG.into()).await.unwrap();
+    read.steps.iter().filter(|s| s.position.is_some()).map(|s| s.id.clone()).collect()
+}
+
+/// The title, body, state, priority, area id and version-1 history reason of the task `SWG-<n>`.
+async fn task(n: i64) -> (String, String, String, Option<String>, Option<String>, String) {
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    sqlx::query_as(
+        "SELECT i.title, i.body, i.state, i.priority, i.area_id::text, h.reason FROM tracker.items i \
+         JOIN tracker.projects p ON p.id = i.project_id JOIN tracker.item_history h ON h.item_id = i.id AND h.version = 1 \
+         WHERE p.key = 'SWG' AND i.n = $1",
+    )
+    .bind(n)
+    .fetch_one(&pool)
+    .await
+    .unwrap()
+}
+
+/// The number of items of `project`.
+async fn item_count(project: &str) -> i64 {
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    sqlx::query_scalar("SELECT count(*) FROM tracker.items WHERE project_id = $1::uuid").bind(project).fetch_one(&pool).await.unwrap()
 }
 
 /// The stored body and version, and whether `version` has both revision rows.
@@ -157,16 +209,153 @@ async fn a_legacy_plan_is_a_conflict() {
 }
 
 #[tokio::test]
-async fn step_edits_are_not_available_yet() {
+async fn add_step_makes_a_task_as_sync_does_and_places_the_step() {
     let f = fixture().await;
     let project = plan(&f, false).await;
-    for step_edit in [
-        PlanEdit { op: PlanEditOp::AddStep, id: Some("3".into()), title: Some("Third".into()), body: Some("x".into()), tags: Some(vec!["t".into()]), ..Default::default() },
-        PlanEdit { op: PlanEditOp::RemoveStep, id: Some("1".into()), ..Default::default() },
-        PlanEdit { op: PlanEditOp::MoveStep, id: Some("1".into()), after: Some("2".into()), ..Default::default() },
-    ] {
-        assert_refused(edit(&f, &project, 1, step_edit).await, Status::Invalid, STEP_EDITS_NOT_YET);
+    let edited = edit(&f, &project, 1, add_step("3", "Third", "do the third\r\nthing", Some("1"))).await.unwrap();
+    assert_eq!(edited.version, 2);
+    let (body, _, both) = stored(&project, 2).await;
+    assert!(both);
+    assert!(body.contains("### Step 1 (SWG-1): First [t]\n\ndo it\n\n### Step 3 (SWG-3): Third [t]\n\ndo the third\nthing\n\n### Step 2"), "{body}");
+    assert_eq!(order(&f, &project).await, ["1", "3", "2"]);
+    let (title, text, state, priority, area, reason) = task(3).await;
+    assert_eq!((title.as_str(), state.as_str(), priority, area, reason.as_str()), ("3: Third", "open", None, None, "plan-edit"));
+    // The task holds the raw step range, as a synced step's task does.
+    assert_eq!(text, "\ndo the third\nthing\n\n");
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let source: String = sqlx::query_scalar(
+        "SELECT l.source FROM tracker.links l JOIN tracker.items i ON l.from_id = i.id::text \
+         JOIN tracker.projects p ON p.id = i.project_id WHERE p.key = 'SWG' AND i.n = 3 AND l.kind = 'part-of'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(source, "sync");
+
+    // No `after` is the first place.
+    edit(&f, &project, 2, add_step("4", "Fourth", "x", None)).await.unwrap();
+    assert_eq!(order(&f, &project).await, ["4", "1", "3", "2"]);
+    assert_refused(edit(&f, &project, 3, add_step("5", "Fifth", "x", Some("9"))).await, Status::Invalid, "edit: the plan has no step 9");
+    assert_refused(
+        edit(&f, &project, 3, add_step("5", "Fifth", "x\n### Step 6: Sneaky [t]\n\ny", None)).await,
+        Status::Invalid,
+        EDIT_UNREADABLE,
+    );
+    // The heading reads its title back trimmed, so this step would not read back as added.
+    assert_refused(edit(&f, &project, 3, add_step("5", "Fifth ", "x", None)).await, Status::Invalid, EDIT_UNREADABLE);
+    assert_eq!((stored(&project, 3).await.1, item_count(&project).await), (3, 4));
+}
+
+#[tokio::test]
+async fn add_step_refuses_a_used_or_removed_id() {
+    let f = fixture().await;
+    let project = plan(&f, false).await;
+    let used = |id: &str| format!("id: step {id} is or was a step of this plan; a step id is never reused");
+    assert_refused(edit(&f, &project, 1, add_step("1", "Again", "x", None)).await, Status::Invalid, &used("1"));
+    edit(&f, &project, 1, remove_step("2")).await.unwrap();
+    assert_refused(edit(&f, &project, 2, add_step("2", "Again", "x", None)).await, Status::Invalid, &used("2"));
+    assert_eq!((stored(&project, 2).await.1, item_count(&project).await), (2, 2));
+}
+
+#[tokio::test]
+async fn add_step_takes_the_plan_priority_and_area_and_refuses_an_archived_area() {
+    let f = fixture().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let core = f.projects.add_area(who(ALICE), project.clone(), "core".into()).await.unwrap();
+    sync_plan(&f, &project, "now", "core", &[("1", "", "First", "do it")]).await;
+    edit(&f, &project, 1, add_step("2", "Second", "x", Some("1"))).await.unwrap();
+    let (_, _, _, priority, area, reason) = task(2).await;
+    assert_eq!((priority.as_deref(), area, reason.as_str()), (Some("now"), Some(core.id.clone()), "plan-edit"));
+
+    f.projects.archive_area(who(ALICE), project.clone(), core.id.clone()).await.unwrap();
+    let err = edit(&f, &project, 2, add_step("3", "Third", "x", None)).await.unwrap_err();
+    assert_eq!(err.status, Status::Invalid, "{err:?}");
+    assert!(err.msg.starts_with("area: archived; one of "), "{}", err.msg);
+    assert_eq!((stored(&project, 3).await.2, stored(&project, 2).await.1, item_count(&project).await), (false, 2, 2));
+}
+
+#[tokio::test]
+async fn move_step_reorders_the_steps() {
+    let f = fixture().await;
+    let project = plan(&f, false).await;
+    edit(&f, &project, 1, add_step("3", "Third", "x", Some("2"))).await.unwrap();
+    assert_eq!(order(&f, &project).await, ["1", "2", "3"]);
+    assert_eq!(edit(&f, &project, 2, move_step("1", Some("3"))).await.unwrap().version, 3);
+    assert_eq!(order(&f, &project).await, ["2", "3", "1"]);
+    let (body, _, both) = stored(&project, 3).await;
+    assert!(both);
+    let at = |id: &str| body.find(&format!("### Step {id} ")).unwrap();
+    assert!(at("2") < at("3") && at("3") < at("1"), "{body}");
+    edit(&f, &project, 3, move_step("3", None)).await.unwrap();
+    assert_eq!(order(&f, &project).await, ["3", "2", "1"]);
+    // The place it holds is no change.
+    assert_eq!(edit(&f, &project, 4, move_step("2", Some("3"))).await.unwrap().version, 4);
+    assert_refused(edit(&f, &project, 4, move_step("9", None)).await, Status::Invalid, "edit: the plan has no step 9");
+    assert_refused(edit(&f, &project, 4, move_step("2", Some("9"))).await, Status::Invalid, "edit: the plan has no step 9");
+    assert_refused(edit(&f, &project, 4, move_step("2", Some("2"))).await, Status::Invalid, "after: step 2 cannot go after itself");
+}
+
+#[tokio::test]
+async fn remove_step_retires_an_open_task_and_keeps_a_closed_or_needs_decision_one() {
+    let f = fixture().await;
+    let project = f.create(ALICE, "SWG", false).await.unwrap().id;
+    sync_plan(&f, &project, "", "", &[("1", "", "First", "do it"), ("2", "", "Second", "then"), ("3", "", "Third", "last"), ("4", "", "Fourth", "stays")]).await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    let closed = CLOSED_STATES[0];
+    for (n, state) in [(2_i64, closed), (3, "needs-decision")] {
+        sqlx::query(
+            "UPDATE tracker.items SET state = $2, decision_subject = CASE WHEN $2 = 'needs-decision' THEN 'which way' END \
+             WHERE project_id = $1::uuid AND n = $3",
+        )
+            .bind(&project)
+            .bind(state)
+            .bind(n)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
+    for (v, id) in [(1, "1"), (2, "2"), (3, "3")] {
+        edit(&f, &project, v, remove_step(id)).await.unwrap();
+    }
+    assert_eq!(order(&f, &project).await, ["4"]);
+    let (body, version, both) = stored(&project, 4).await;
+    assert_eq!((version, both), (4, true));
+    assert!(!body.contains("### Step 1") && !body.contains("### Step 3") && body.contains("### Step 4"), "{body}");
+    assert_eq!([task(1).await.2, task(2).await.2, task(3).await.2, task(4).await.2], ["obsolete", closed, "needs-decision", "open"]);
+    let reasons: Vec<String> = sqlx::query_scalar(
+        "SELECT h.reason FROM tracker.item_history h JOIN tracker.items i ON i.id = h.item_id \
+         WHERE i.project_id = $1::uuid AND h.version > 1 ORDER BY i.n, h.version",
+    )
+    .bind(&project)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reasons, ["plan-edit"]);
+    assert_refused(edit(&f, &project, 4, remove_step("1")).await, Status::Invalid, "edit: the plan has no step 1");
+}
+
+#[tokio::test]
+async fn an_edit_waits_for_a_step_text_write_and_holds_the_new_text() {
+    let f = fixture().await;
+    let project = plan(&f, false).await;
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    // A step text write in flight (as set_fields holds it): the task row locked and its text changed, uncommitted.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE tracker.items SET body = '\nthe new text\n', version = version + 1 WHERE project_id = $1::uuid AND n = 1")
+        .bind(&project)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    // The write commits after the edit has started; an edit that did not wait would compose the old text.
+    let (edited, ()) = tokio::join!(edit(&f, &project, 1, set_section("Context", "Why.")), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!(edited.unwrap().version, 2);
+    let (body, _, both) = stored(&project, 2).await;
+    assert!(both);
+    assert!(body.contains("the new text") && !body.contains("do it"), "{body}");
+    assert_eq!(sqlx_snapshot_text(&project, 2).await, "\nthe new text\n\n");
 }
 
 #[tokio::test]
