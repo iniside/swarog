@@ -122,6 +122,7 @@ commands:
          request when review allows it, then git-commits the merge revision's files with its message plus Co-Authored-By;
          a request already merged is only copied, a copy already in git exits 0)
   step status <item>   (the step's state and its one next command)
+  step show <item> [--json]   (a plan step's task: plan slug and version, step id, tags, area and its paths, state, title, body)
   step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
@@ -274,6 +275,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
         ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
         ["step", "finish", rest @ ..] => step_finish::finish(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
+        ["step", "show", rest @ ..] => step::show(ctx, args, rest, out),
         ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),

@@ -296,6 +296,57 @@ pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, git: &
     emit(ctx, out, &rendered, &document)
 }
 
+/// `tracker step show <item>`: a plan step's task as the step's author needs it: the plan (slug, version), the step
+/// id and tags, the task's area with its path patterns (`tracker.stepScope`), its state, title and body. An item that
+/// is no plan step's task is a usage error pointing at `tracker show`.
+pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
+    args.only(&[])?;
+    let key = args::one_word(rest, "an item key")?;
+    let session = Session::open(ctx)?;
+    let detail = get_item(&session, key)?;
+    let key = item_key(&detail, key);
+    let plan = &detail["plan_step"];
+    if !plan.is_object() || text(plan, "document").is_empty() {
+        return Err(Fail::usage(format!("{key} is not a plan step's task: use `tracker show {key}`")));
+    }
+    let item = &detail["item"];
+    let area_id = text(item, "area");
+    let (area_name, patterns) = if area_id.is_empty() {
+        (String::new(), Vec::new())
+    } else {
+        let answer = session.call(route("tracker.stepScope"), &[("id", &text(item, "project"))], Some(&json!({})))?;
+        let held = answer["areas"].as_array().into_iter().flatten().find(|held| text(held, "area") == area_id);
+        let name = held.map(|held| text(held, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| area_id.clone());
+        let patterns: Vec<String> = held
+            .and_then(|held| held["patterns"].as_array())
+            .map(|patterns| patterns.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        (name, patterns)
+    };
+    let tags: Vec<&str> = plan["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let version = plan["version"].as_i64().unwrap_or(0);
+    let (title, body, state) = (text(item, "title"), text(item, "body"), text(item, "state"));
+    let area_line = if area_id.is_empty() { "-".to_string() } else { format!("{area_name}: {}", if patterns.is_empty() { "no paths".to_string() } else { patterns.join(", ") }) };
+    let rendered = format!(
+        "{key}  {title}\nplan  {} v{version}  step {}\ntags  {}\narea  {area_line}\nstate  {state}\n\n{body}",
+        text(plan, "document"),
+        text(plan, "step_id"),
+        if tags.is_empty() { "-".to_string() } else { tags.join(", ") },
+    );
+    let document = json!({
+        "task": key,
+        "plan": text(plan, "document"),
+        "plan_version": version,
+        "step": text(plan, "step_id"),
+        "tags": tags,
+        "area": if area_id.is_empty() { Value::Null } else { json!({ "id": area_id, "name": area_name, "paths": patterns }) },
+        "state": state,
+        "title": title,
+        "body": body,
+    });
+    emit(ctx, out, &rendered, &document)
+}
+
 /// `tracker step comments <item>`: the open threads of the task's merge request, every comment page read.
 pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, branches: &dyn Branches) -> Result<(), Fail> {
     args.only(&[])?;

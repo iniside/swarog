@@ -379,3 +379,71 @@ fn comments(dir: &TempDir, branches: &dyn Branches) -> (i32, String, String) {
     };
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
+
+fn show_on(answers: Vec<(u16, &'static str)>, key: &str, json: bool) -> (i32, String, String) {
+    let (base, _seen) = stub(answers);
+    let dir = caller(&base);
+    let mut argv: Vec<String> = vec!["step".into(), "show".into(), key.into()];
+    if json {
+        argv.insert(0, "--json".into());
+    }
+    let ctx_env = dir.env();
+    let ctx = crate::Ctx { env: &ctx_env, json, profile: None };
+    let args = crate::args::parse(&argv).unwrap();
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = match super::show(&ctx, &args, &words[2..], &mut out) {
+        Ok(()) => 0,
+        Err(fail) => report(&fail, json, &mut out, &mut err),
+    };
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+fn step_task() -> &'static str {
+    leak(json!({
+        "item": { "key": "SWG-7", "project": "p-1", "state": "in-progress", "title": "CLI: step show", "body": "Print the step.", "area": "a-cli" },
+        "plan_step": { "document": "structured-plans", "step_id": "7c", "version": 4, "tags": ["cli", "small"] },
+        "links": [],
+    }))
+}
+
+fn scope_answer() -> &'static str {
+    leak(json!({
+        "mode": { "mode": "warn" },
+        "areas": [
+            { "area": "a-docs", "name": "docs", "patterns": ["docs/**"] },
+            { "area": "a-cli", "name": "tracker-cli", "patterns": ["tools/tracker-cli/**", "api/tracker/**"] },
+        ],
+    }))
+}
+
+#[test]
+fn step_show_prints_the_plan_step_area_paths_and_task() {
+    let (code, out, err) = show_on(vec![(200, step_task()), (200, scope_answer())], "SWG-7", false);
+    assert_eq!(code, 0, "{out}{err}");
+    for held in ["structured-plans v4", "step 7c", "cli, small", "tracker-cli: tools/tracker-cli/**, api/tracker/**", "in-progress", "CLI: step show", "Print the step."] {
+        assert!(out.contains(held), "{held} missing in {out}");
+    }
+}
+
+#[test]
+fn step_show_json_is_one_object() {
+    let (code, out, err) = show_on(vec![(200, step_task()), (200, scope_answer())], "SWG-7", true);
+    assert_eq!(code, 0, "{out}{err}");
+    let document: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(document["plan"], "structured-plans");
+    assert_eq!(document["plan_version"], 4);
+    assert_eq!(document["step"], "7c");
+    assert_eq!(document["tags"], json!(["cli", "small"]));
+    assert_eq!(document["area"], json!({ "id": "a-cli", "name": "tracker-cli", "paths": ["tools/tracker-cli/**", "api/tracker/**"] }));
+    assert_eq!(document["state"], "in-progress");
+    assert_eq!(document["body"], "Print the step.");
+}
+
+#[test]
+fn step_show_of_an_ordinary_item_is_a_usage_error_naming_show_and_reads_no_scope() {
+    let plain = leak(json!({ "item": { "key": "SWG-7", "state": "open", "title": "t" }, "links": [] }));
+    let (code, out, err) = show_on(vec![(200, plain)], "SWG-7", false);
+    assert_eq!(code, EXIT_USAGE, "{out}{err}");
+    assert!(err.contains("tracker show SWG-7"), "{err}");
+}
