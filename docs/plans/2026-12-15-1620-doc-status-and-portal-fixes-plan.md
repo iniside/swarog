@@ -1,5 +1,5 @@
 # Document status in the tracker, scrolling tables and diffs, merge request side panel
-Version: 3
+Version: 4
 
 ## Context
 

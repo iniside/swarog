@@ -1,5 +1,5 @@
 # Agent step workflow: step and review commands, scope check, step log
-Version: 5
+Version: 6
 
 Priority: next
 Area: tracker

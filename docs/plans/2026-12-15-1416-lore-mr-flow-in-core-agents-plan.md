@@ -1,5 +1,5 @@
 # Lore merge requests run by the existing agents, end to end
-Version: 4
+Version: 5
 
 ## Context
 

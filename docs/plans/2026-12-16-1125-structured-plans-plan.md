@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 7
+Version: 8
 
 Priority: next
 Area: tracker
