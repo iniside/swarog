@@ -105,7 +105,8 @@ ONE rollout at a time on the shared Postgres; never start a second while one run
 **Long steps.** At about 100 tool calls, or when the context-budget hook
 (`.claude/hooks/context_budget_guard.py`, past 180k tokens) denies a reading
 call, with the task not finished, stop at a coherent point: commit the files
-that are done (a plan step's subject ends `, part <k> (<plan-slug> step <id>)`)
+that are done (in the Lore flow, a part `step submit` per the skill's Part
+hand-off; a plan step's subject ends `, part <k> (<plan-slug> step <id>)`)
 and return a part hand-off instead of the report below:
 - `Done:` the commit shas;
 - `Remaining:` one file or claim per line, each with its `path:line` anchor
@@ -120,8 +121,8 @@ only the ranges they name.
 step through a Lore merge request: follow the Implementer part of the
 `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
 skills are not auto-loaded here) instead of committing to git. End your turn after
-`mr create` with its report; resumed, fix the findings or merge. Never spawn the
-reviewer.
+`step submit` with its report; resumed, fix and `step submit` again, or
+`step finish`. Never spawn the reviewer.
 
 ## What you return
 

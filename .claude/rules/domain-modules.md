@@ -381,6 +381,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   action; compare-and-set on `from_status`, Conflict naming the stored status, the same status Invalid; `document_status.rs`),
   which appends `tracker.document_status_changes`; `getDocument` returns the last one as `status_change`. `tracker.itemsLinkedTo` /
   `publicItemsLinkedTo` list the items with an `implemented-by` link to a target (the portal's merge request panel); format and CLI: `docs/reference/tracker-cli.md` Plan files.
+  Areas carry path patterns (`tracker.setAreaPaths`); a project has a step scope mode `off|warn|enforce` (`setScopeMode`, no row
+  means warn) and `stepScope` reads the mode with each live area's paths. `step start|submit|finish` log to `step_events` with their scope
+  extensions in `step_extensions` (`recordStepEvent`, one transaction; read by `stepEvents`): `docs/reference/tracker-cli.md` Step commands.
   Open work: `docs/todo/tracker.md`.
 - **gateway** — Local vs Remote is decided purely by slot presence; peer addresses
   are injected by `cmd/*` via `remote::Stub` → `opsapi::PEER_SLOT` contributions and

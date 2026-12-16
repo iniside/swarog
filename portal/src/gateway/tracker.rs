@@ -1,7 +1,7 @@
 //! The tracker ops (`api/tracker/api/src/{lib.rs,items.rs}` `tracker.User` and `tracker.Items`) on
 //! [`Gateway`]'s call path: every op is `POST` and sent once, never retried. Read ops with a
 //! `public*` variant switch on whether `bearer` is `Some` (signed-in) or `None` (`auth = "none"`,
-//! the portal API key alone). Four CLI-only ops (`claim`, `renew`, `ready`, `syncDocument`) are omitted.
+//! the portal API key alone). Five CLI-only ops (`claim`, `renew`, `ready`, `syncDocument`, `recordStepEvent`) are omitted.
 
 use serde::de::DeserializeOwned;
 use serde_json::json;

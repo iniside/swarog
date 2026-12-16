@@ -85,8 +85,9 @@ those anchors and read only the ranges they name.
 step through a Lore merge request: follow the Implementer part of the
 `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read it,
 skills are not auto-loaded here) instead of committing to git. End your turn after
-`mr create` with its report; resumed, fix the findings or merge. Never spawn the
-reviewer.
+`step submit` with its report; resumed, fix and `step submit` again, or
+`step finish`. A part hand-off is a part `step submit` (skill: Part hand-off), not
+a commit. Never spawn the reviewer.
 
 ## What you return
 

@@ -160,7 +160,7 @@ fn on_merge(steps: &LoreSteps, key: &str, target: &str, info: &Revision) -> Resu
 
 /// Refuses to copy a revision that is not the merge of the request's source: its message must start with "Merge " and
 /// its second parent must be the reviewed source head. A revision recorded after a refused push and its recovery is
-/// the case this guards; that recovery is untested (lore-merge-request step 7).
+/// the case this guards; that recovery is untested (lore-merge-request, Implementer step 6).
 fn is_merge_of(key: &str, merge_request: &Value, revision: &str, info: &Revision) -> Result<(), Fail> {
     let head = text(merge_request, "source_head");
     let subject = info.message.lines().next().unwrap_or_default();

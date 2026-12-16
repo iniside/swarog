@@ -1,108 +1,119 @@
 ---
 name: lore-merge-request
-description: Take a plan step through a Lore merge request in G:/Projects/swarog - branch, signed commits, push, mr create, review, merge, git copy. Use when a brief names a task key SWG-<n> and the Lore flow (implementer), when a brief names a merge request to review (core-reviewer), and when the main session runs such a step.
+description: Take a plan step through a Lore merge request in G:/Projects/swarog with the tracker step and review commands - start, submit, finish, status, review start/pass/reject. Use when a brief names a task key SWG-<n> and the Lore flow (implementer), when a brief names a merge request to review (core-reviewer), and when the main session runs such a step.
 ---
 
 # Lore merge request
 
 `G:/Projects/swarog` is both the git checkout and the Lore working copy of
 `lore://swarog.arcx.dev/swarog` (branch `main`, tracker project `SWG`). A
-step runs as: the implementer branches, commits, pushes and opens a merge
-request, then ends its turn; the main session dispatches one `core-reviewer`;
-the implementer, resumed, fixes or merges and makes the git copy. Commands and
-flags: `tracker help`, `docs/reference/tracker-cli.md` ("Merge requests").
+step runs as: the implementer `step start`s, works, `step submit`s and ends its
+turn; the main session dispatches one `core-reviewer`; the implementer, resumed,
+fixes and resubmits or `step finish`es. What each command does, its flags, the
+state table, the scope modes and the exit codes: `docs/reference/tracker-cli.md`
+("Step commands"), `tracker help step` and `tracker help review`.
 
 **Binary:** `tracker` on PATH; if it is missing, `target/debug/tracker.exe` from
-the repo root. Every Lore and review call goes through `tracker --profile <role>`;
-never plain `lore` (the operator's credentials) and never another role's profile.
+the repo root, run from the repo root. Every call goes through
+`tracker --profile <role>`; never plain `lore` (the operator's credentials) and
+never another role's profile. The commands need a session key: with none of
+`TRACKER_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID` set, set
+`TRACKER_SESSION_ID`.
+
+**Every non-zero code: do what `next` says, else stop and report.** A step
+command exits with its state's code and prints the one command allowed next
+(`--json`: `state`, `next`); `tracker --profile <role> step status SWG-<n>`
+shows it any time. Do not get past a code with `mr` or `lore`
+commands. A closed merge request has no `next`: a person closed it, report to the
+owner; never reopen or resubmit it.
+
+**Git backup.** Every Lore merge has its git copy on `master`, and the owner
+keeps git as the backup. `step finish` makes the copy; a step whose `finish`
+did not exit 0 is not done. Never amend or recommit in Lore, and make no git
+commit of your own for the step.
 
 ## Implementer
 
-Profile `implementer`. Below, `lore -- <args>` means
-`tracker --profile implementer lore -- <args>`. The brief names the task key
-`SWG-<n>`, the plan step, your model and the files the step may touch. Your own
-lane rules (tests, Leftovers, the revert-test bar) still apply; only the commit
-and the hand-off change.
+Profile `implementer`. The brief names the task key `SWG-<n>`, the plan step,
+your agent type, your model, the files the step may touch and the files already
+dirty. Your lane rules (tests, Leftovers, the revert-test bar) still apply; only
+the commit and the hand-off change.
 
-1. **Start.** `lore -- status --scan` must show branch `main` and no modified or
-   added files except the ones the brief lists as already dirty; otherwise stop
-   and report (plain `status` misses files edited outside Lore). Then
-   `tracker --profile implementer claim SWG-<n> --model <model>`,
-   `lore -- branch create swg-<n>`, `lore -- branch switch swg-<n>`, and check
-   with `lore -- status`.
-2. **Commit.** Stage exact paths only: `lore -- stage <path>...`; never `stage .`,
-   `--scan`, `--force` or `--reset`. Commit with
-   `tracker --profile implementer lore --task SWG-<n> --agent <your agent type> --model <model> -- commit "<subject>"`.
-   The subject follows `.agents/shared/core-rules.md`
-   (`type(scope): summary (<plan-slug> step <id>)`). The `Task:`, `Agent:` and
-   `Model:` trailers come from the flags; a Lore commit carries no
-   `Co-Authored-By` (it would suppress `Model:`). A commit made for a review
-   round also ends with a `Kind: review-fix` trailer line. No closing keywords
-   (`fixes SWG-<n>` and the like) in branch commits. You make no git commits
-   before step 8; a part hand-off commits on the branch.
-3. **Push:** `lore -- push`. The first push of a branch opens a draft merge
-   request; plain `mr list` hides it, `mr create` adopts it.
-4. **Open the request:**
-   `tracker --profile implementer mr create --project SWG --source swg-<n> --target main --title "<t>" --reviewer "reviewer #7285" --description-file <file>`.
-   `--source`/`--target` take branch names, resolved in the repo root (the
-   working copy of the request's repository), or branch ids (32 lowercase hex,
-   from `lore -- --json branch list`) from anywhere. The profile has no default project;
-   the handle holds a space, so quote it; the description file goes in the
-   scratchpad. The title is in commit-subject format (it becomes the subject of
-   the merge revision and its git copy). The description says what changed, the
-   tests run with their results, deviations from the step, and the review
-   comments it addresses, and carries a line `Closes SWG-<n>`: the merge closes
-   the item, nobody runs `tracker state`.
-5. **End your turn** with the report: merge request id, source head (`mr show`),
-   tests run with results, deviations. Do not poll for the review and never
-   spawn a reviewer.
-6. **Resumed with REJECT:** fix the blocking findings, commit with
-   `Kind: review-fix`, push, and update the description with
-   `mr edit <id> --description-file <file>` when the scope changed (keep
-   `Closes SWG-<n>`). Comments and their ids are only in
-   `tracker --profile implementer --json mr show <id>` (`mr show` takes no
-   `--project`). `mr comment` cannot reply inside a thread, so a reply is a new
-   top-level comment; resolve a thread with `mr resolve <id> <comment-id>` once
-   it is fixed. Then end the turn with a new report as in 5. A push moves the
-   source head, so earlier verdicts show `older revision`.
-7. **Resumed with PASS:**
-   `tracker --profile implementer mr merge <id> --task SWG-<n> --agent <your agent type> [--model <model>]`;
-   the flags sign the merge revision. `--task` and `--agent` are required; without `--model` the model of
-   your own claim on the task signs (the one `claim --model` set in step 1), and a claim without a model is
-   refused. When only
-   non-blocking findings remain and `mr show` still blocks the merge, add
-   `--override "<reason>"` instead of another round; the repository rules
-   must allow it (`mr rules`), and it covers only the current source head.
-   `mr merge` merges in the working copy, pushes, and leaves it on `main`.
-   - **Push refused** because `main` moved: do not rerun `mr merge` (the merge
-     is committed locally, so it reports "merge has conflicts"). Run
-     `lore -- sync main@LATEST`, resolve any conflicts and commit, then
-     `lore -- push`. That recovery is untested; if `sync` does not keep the
-     local merge commit, stop and report instead of improvising.
-   - "merge has conflicts" also appears when the merge changed nothing or is
-     already committed locally; look at the working copy before resolving
-     anything.
-8. **Git copy.** Print the merge revision's message verbatim with
-   `lore -- --json revision info [<revision>]` (no argument: the current
-   revision, which after a plain `mr merge` is the merge; after a refused-push
-   recovery pass its number from `lore -- history 5 --oneline`): it is the
-   `data.value.data` of the `metadata` line whose key is `message`. The plain
-   `revision info` indents the message, so do not copy from it. The message is
-   `Merge swg-<n>: <title>`, a blank line, the description, a blank line, then
-   `Task:`/`Agent:`/`Model:`. Add your `Co-Authored-By` line (adapter format,
-   your own model) as the last line of that trailer paragraph, nothing else.
-   `git status` must list the paths your branch commits staged and nothing new
-   besides the brief's already-dirty files; `git add` exactly those paths, then
-   `git commit -m <message>` (from the REPL, one `${msg}` argument). Never amend
-   or recommit in Lore: the merge is already there, so no `lore-commit` copy.
-   Report the request id, the merge revision number, the git sha and any
-   override.
+1. **Start.** `tracker --profile implementer step start SWG-<n> --agent <type> --model <model>`.
+   It claims the task, creates and switches to `swg-<n>` and saves the files
+   already modified as the baseline; it refuses staged changes (110) and a wrong
+   branch (111). With `--json` it lists the `baseline`: any file in it that the
+   brief does not list as already dirty means stop and report.
+2. **Work** inside the step's files. Baseline files are left out of the commit; a
+   baseline file the step really edits is named with `--include <path>`.
+3. **Submit.** `step submit SWG-<n> --project SWG -m "<subject>" --desc "<description>" --reviewer "reviewer #7285"`
+   (the profile has no default project, so `--project SWG` is needed whenever
+   submit opens the request; the handle holds a space, so quote it). The subject follows
+   `.agents/shared/core-rules.md` (`type(scope): summary (<plan-slug> step <id>)`);
+   it is the commit subject, the request title and the merge revision's subject.
+   Leave trailers, `Closes` and closing keywords out: submit signs the commit
+   (`Task`, `Agent`, `Model`, and `Kind: review-fix` in a review round) and adds
+   `Closes SWG-<n>`. The description says what changed, the tests run with their
+   results, deviations from the step, and the review comments it addresses.
+   - **Out of scope** files are listed in the request by the command (warn) or
+     refused (112, enforce). Extend only inside the step's own architectural
+     area, with `--extend <path>` or `--extend-area <area>` and
+     `--why "<reason>"`. An extension into another architectural area means the
+     step is cut wrong: stop and hand the step back to the main session.
+   - 113 (a never path) means a file that must not be committed is in the changed
+     set: stop and report.
+4. **End your turn** with the report: merge request id, source head
+   (`mr show <id>`), tests run with results, deviations. Do not poll for the
+   review and never spawn a reviewer.
+5. **Resumed with REJECT:** `step comments SWG-<n>` lists the open threads; the
+   full text and comment ids are in `tracker --profile implementer --json mr show <id>`.
+   Fix the blocking findings and `step submit SWG-<n> --project SWG -m "<subject>"`
+   again (new `--desc` when the scope changed). With changed files `-m` is
+   required, and its first line replaces the request title, which becomes the
+   merge and git-copy subject: repeat the step's subject line. `mr comment` cannot reply inside a thread, so a reply is a new
+   top-level comment; `mr resolve <id> <comment-id>` once fixed. Then end the turn
+   with a new report as in 4. A push moves the source head, so earlier verdicts
+   show `older revision`.
+6. **Resumed with PASS:** `step finish SWG-<n> --co-author "<Name> <email>"`, your
+   own model identity as in the adapter's commit trailers. It merges (signed with
+   your claim's model and the agent type), pushes, and makes the git copy. When
+   only non-blocking findings remain and review still blocks the merge, add
+   `--override "<reason>"` instead of another round; the repository rules must
+   allow it (`mr rules`). Report the request id, the merge revision number and
+   the git sha from its output, and any override.
+   - **132** (push refused, the target moved): the merge is committed locally,
+     do not rerun it. Follow the printed `next` (`tracker lore -- sync main@LATEST`),
+     resolve conflicts and commit, `tracker lore -- push`, then `step finish`
+     again, which finds the merge and copies. That recovery is untested: if
+     `sync` does not keep the local merge commit, stop and report.
+   - **130** (conflicts): there is no `next`; stop and report, do not resolve by
+     hand. The code means the target did not move after `merge start`, so it
+     also appears when the merge changed nothing or is already committed
+     locally; look at the working copy before reporting.
+   - **140** (staged changes outside the merge): the message names the paths;
+     unstage them only if you staged them, else report.
 
-**Taking over an open request** (the main session gave you a request id instead
-of a fresh step): `lore -- status --scan` must show branch `swg-<n>` at the
-source head `mr show` prints with no modified files; otherwise stop and report.
-Read the verdict in your brief and the comments in `--json mr show`, then
-continue at 6 or 7 with your own agent type and model.
+**Taking over an open request** (the main session gave you a request id and the
+verdict instead of a fresh step): the claim and the baseline are keyed by the
+session key, and subagents inherit the main session's `CLAUDE_CODE_SESSION_ID`,
+so a fresh agent of the same lane and model in the same main session finds them.
+Start with `step start SWG-<n> --agent <type> --model <model>` (a re-run skips
+the finished stages); it must exit 0 and `step status SWG-<n>` must show the
+state your brief names, else stop and report. Pass `--agent <your type>` to
+`step submit` and `step finish`, otherwise the baseline's agent (the first
+agent's) signs; the model is the claim's, which is why the model must match.
+Then continue at 5 or 6. The limit: the baseline is tied to the harness session,
+so after a main-session restart (new session id) or in another harness (a Codex
+thread has its own key) `step start` cannot continue an open step: stop and
+report to the owner.
+
+**Part hand-off** (a context or tool-call limit with the step unfinished): there
+is no commit apart from `step submit`, and it opens the request. Submit with
+`-m "<subject>, part <k> (<plan-slug> step <id>)"` and a `--desc` that begins
+"Part <k> of <N>, not ready for review", then end the turn with `Done:` and
+`Remaining:` (the agent files describe them). The main session dispatches no
+reviewer until the last part; the next part takes over as above, and its submit
+`-m` carries the step's real subject, which replaces the title.
 
 ## Reviewer
 
@@ -112,9 +123,9 @@ plan step. Below, `lore -- <args>` means
 always pass `--repository`, because the shell starts in the repo root and a bare
 command would act on the implementer's working copy.
 
-1. `tracker --profile reviewer mr show <id>` prints the branches and the source
-   head you review; `tracker --profile reviewer --json mr show <id>` adds the
-   comments with their ids.
+1. `tracker --profile reviewer review start <id>` saves the source head you
+   review (`tracker --profile reviewer mr show <id>` prints it with the branches;
+   `--json mr show` adds the comments with their ids).
 2. **Clones.** `G:/References/swarog-review` for the source: the first time
    `tracker --profile reviewer lore -- clone lore://swarog.arcx.dev/swarog G:/References/swarog-review`,
    then reuse it; `lore -- branch switch <source>` and check with
@@ -133,11 +144,11 @@ command would act on the implementer's working copy.
    target directory.
 4. **Record in Lore.** One `mr comment <id> [--file <f> [--line <l> [--side old|new]]] "<body>"`
    per finding, saying whether it blocks and its origin. Then the verdict at the
-   head you read: PASS is `mr approve <id> --head <h> ["<body>"]`, REJECT is
-   `mr request-changes <id> --head <h> "<body>"`. If the head moved, the verdict
-   is refused with a Conflict and nothing is recorded: read the new head and
-   review again. Resolve your own threads with `mr resolve <id> <comment-id>`
-   once the fix you asked for is in.
+   saved head: PASS is `review pass <id> [--body-file <f>]`, REJECT is
+   `review reject <id> --body-file <f>` (the body is required). Exit 122 means the
+   head moved: run `review start <id>` again, read the new head and review again.
+   Resolve your own threads with `mr resolve <id> <comment-id>` once the fix you
+   asked for is in.
 5. **Report** the request id, the head, the tests run (or "not tested" and
    why), and the same binary verdict and punch list as any core review.
 
@@ -150,13 +161,15 @@ A punch-list check after a fix round checks only that list at the new head.
   One fresh `core-reviewer`, model >= the implementer's tier.
 - **Resume** the same implementer with the verdict (SendMessage) while its
   context is under 100k; above that, a fresh agent of the same lane and model
-  takes over the open request, so the merge is still signed by the implementing
-  model.
+  takes over the open request in this main session (see Implementer), so the
+  merge is still signed by the implementing model. After a restart of this
+  session the open step cannot be continued by the commands: take it to the
+  owner. A part hand-off gets no reviewer until its last part.
 - **Rounds** per `.agents/shared/planning-dispatch.md`: one review round; after
   its fixes a fresh reviewer checks only that punch list at the new head. Still
   red, or any structural finding: stop before the merge and take it to the
   owner.
 - While a step is out (the working copy is off `main` or its request is open),
-  make no git or Lore commits in this folder. The implementer closes the item
-  and makes the git copy; the main session does no git, Lore or tracker
-  bookkeeping for the step.
+  make no git or Lore commits in this folder. The implementer's `step finish`
+  merges, which closes the item, and makes the git copy; the main session does no git, Lore or
+  tracker bookkeeping for the step.

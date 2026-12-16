@@ -251,6 +251,118 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   Squash merges and cherry-picks are not detected as merges ([lorehub](lorehub.md#merge-detection)); `merge` always
   makes a parent-link merge. The gate is advisory: a developer can still push a merge to the target with plain `lore`.
 
+## Step commands
+
+`tracker step` and `tracker review` run one plan step through a Lore merge request, each command idempotent and resumable.
+They run in the repository's Lore working copy as the profile's agent (the `lore-merge-request` skill,
+`.agents/skills/lore-merge-request/SKILL.md`, says who runs what), need a session key (see Session key and claim files).
+
+```
+step start <item> --agent <type> --model <m>
+step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
+       [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id> | --project <key>]
+step finish <item> --co-author "<Name> <email>" [--override <reason>] [--agent <type>]
+step status <item>
+step comments <item>
+review start <mr>
+review pass|reject <mr> [--body-file <path|->]
+```
+
+`<item>` is the task key, `SWG-<n>`; its branch is `swg-<n>` (the key lowercased). The step's merge request is the
+`lore-review` linked `implemented-by` to the task whose source branch is that branch, else the newest whose
+description has the line `Closes <key>`; a closed request is never reopened or replaced.
+
+### Status and the next command
+
+`step status` computes the state from the task, its merge request (`review.get`) and, once merged, the git log of the
+current directory; nothing stores it. It prints the state and the one command allowed next (`--json`: `task`,
+`task_state`, `merge_request`, `state`, `code`, `next`, `message`). The checks run in the order of the table; a
+state with an exit code is printed as that failure.
+
+| State | Exit | Next |
+| --- | --- | --- |
+| `task-closed` (`obsolete` or `duplicate`) | 0 | none |
+| `merged`: request merged, task not yet `done` (`Closes` applies asynchronously) | 0 | `step finish` |
+| `not-copied`: merged, no git commit holds the merge message | 0 | `step finish` |
+| `done`: merged and copied, or the task is done | 0 | none |
+| `claimed-by-other`: someone else holds a live claim | 114 | none, report |
+| `closed`: a person closed the request | 123 | none, report to the owner; never reopen or resubmit |
+| `draft` | 123 | `step submit` (makes it ready) |
+| `merge-allowed` | 0 | `step finish` |
+| `changes-requested`: a reviewer's current verdict | 121 | `step comments` |
+| `waiting-for-review`: no verdict at the head | 120 | none, wait |
+| `unclaimed`: no merge request, task open or unclaimed | 0 | `step start` |
+| `in-progress`: claimed, no merge request | 0 | `step submit` |
+
+Exit codes 110 and above are outside every range Lore uses and mean one thing each (table under Output and exit
+codes). A failure carries `state` and `next` beside `error` in `--json`, and `next:` after the text otherwise.
+A failing Lore child is never passed through: the step command exits 1 with Lore's code in the message, unless the
+code maps to one below.
+
+`step comments` prints the open threads of the request (top-level, unresolved, every comment page read) as
+`<id> · <file>:<line> · <author> · <text>`; `mr resolve` takes the id.
+
+### Start, submit, finish
+
+- `start` reads `lore --json status --scan`: staged changes on `main` are 110 and a branch other than `main` or
+  `swg-<n>` is 111. It saves the files already modified or untracked as the session's **baseline** for the task
+  (`steps/<profile>/<session>.json` beside the claim files; kept when the same task re-runs; on the task branch with
+  uncommitted work and no baseline it is 110), claims the task with `--model` (114 when someone else holds a live
+  claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done.
+- `submit` needs the working copy on `swg-<n>` (else 111) and this session's baseline. The **changed set** is the
+  files `status --scan` lists (a move counts as its delete and its add) minus the baseline, plus each `--include`
+  (it must be a changed baseline file). A never path in it is 113; staged changes outside it are 110. It stages the set
+  by name, commits with `-m` and the `Task:`, `Agent:` and `Model:` trailers (the model of the caller's own claim,
+  the agent from `--agent`, else the baseline), adds `Kind: review-fix` while a reviewer's latest verdict is changes
+  requested, and pushes; with nothing to commit it pushes only what is not pushed. `-m` is required to commit or to
+  open the request, must not hold `Task:`, `Agent:`, `Model:`, `Kind:` or `Co-Authored-By:` lines, and its first
+  line is the request's title. Then it creates the request (or adopts the draft the first push opened) on `main`
+  with `--desc` as description, a `Closes <key>` line when absent, an `## Out of scope` section (below) and the
+  `--reviewer` handles, repository `--repo`, else the project's (`--project`); a later submit edits the title and
+  description of the request it finds and makes a draft ready. A step already merged or done, or a closed task, is
+  refused with exit 1; a closed request is 123, someone else's claim 114.
+- `finish` needs `--co-author`, the `Co-Authored-By` line of the git copy (the agent's own model identity). A
+  request already merged skips the merge; otherwise it needs the state `merge-allowed`, or with `--override
+  <reason>` the blocked states `waiting-for-review` and `changes-requested` when the repository rules allow an
+  override as `mr merge --override` does (`mr rules`). It merges as `mr merge` does, signed with the model of the
+  caller's own claim (114 when it holds none) and `--agent` (else the baseline's), then copies the merge into git: the files are those the merge
+  revision changes against its first parent (`lore --json revision diff`), the message is the merge revision's with the
+  `Co-Authored-By` line, committed as `git add -- <paths>` and `git commit --cleanup=verbatim -m <message> -- <paths>`
+  (only those paths; untracked files stay out). Staged changes outside the set are 140. A request merged by an
+  earlier run is copied only from a working copy on the target exactly at the merge revision (else 111). The copy is
+  **already made** when a git commit whose message holds `Task: <key>` equals the merge message once both lose their
+  `Co-Authored-By` lines and git's whitespace cleanup: `finish` then exits 0 with that sha, and `step status` reads
+  `done` by the same test. Git runs only `status`, `add`, `commit` and `log`.
+  - A merge with conflicts is 130. A push refused because the target moved is 132 with `next` naming
+    `tracker lore -- sync <target>@LATEST`; the merge is committed locally, so do not rerun the merge. Recovery
+    (sync, resolve, commit, `tracker lore -- push`, then `finish` again, which copies) is manual and untested.
+- `start`, `submit` and `finish` log a step event (`tracker.recordStepEvent`: command, exit code, state, a detail
+  record, the scope extensions, model and `--on-behalf-of`); a failure to record it prints a warning on stderr and never
+  changes the exit code. The reviewer commands write none.
+
+### Scope
+
+A task's scope is its area's path patterns (set in the portal: `tracker.setAreaPaths`, repository-relative globs
+matched with `globset`) under the project's mode (`tracker.stepScope`; `warn` when none is set):
+
+- **off**, also for a task with no area or an area without paths: only the never paths are checked.
+- **warn**: `submit` passes; the request's `## Out of scope` section lists the branch's files outside the area.
+- **enforce**: `submit` refuses the changed files outside the area (112) unless each is covered by `--extend <path
+  pattern>` or `--extend-area <area>` (a live area's name, its patterns apply), either with `--why <reason>`. The
+  extensions go in the `## Out of scope` section and the step event (`--extend`/`--extend-area` need `--why` and the
+  reverse is a usage error).
+
+Never paths, checked in every mode and not extendable: `*.pyc`, `__pycache__/`, `.claude/launch.json`,
+`.claude/settings.local.json`, `target/`, `.env*`, `*.pem`, `*.key`. Files in the baseline are never part of a
+step unless `--include` names them.
+
+### Review commands
+
+`review start <mr>` saves the request's source head in `reviews/<profile>/<session>.json` beside the claim files.
+`review pass` (approve) and `review reject` (request changes; `--body-file` is required) give the verdict at the
+saved head and drop it from the file; a head that moved since `start` is 122 with `next` `review start <mr>`, and a
+verdict without a saved head is a usage error.
+
 ## Agent roles
 
 Runbook for an implementer and a reviewer agent on one repository:
@@ -263,7 +375,7 @@ Runbook for an implementer and a reviewer agent on one repository:
    `agent-implementer` holds the tracker item ops and the review ops list, openCounts, get, create, edit, ready,
    setReviewers, comment, resolve, viewed, viewedFiles, close, reopen, rules and overrideReview; `agent-reviewer` holds
    tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
-   Neither holds `review.setRules`.
+   Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
    `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
@@ -299,6 +411,20 @@ Human text by default, one JSON document with `--json`.
 | 1 | refused or failed: the server's message verbatim on stderr; `--json`: `{"error":{"status":<http>,"message":"..."}}` on stdout |
 | 2 | usage error |
 | 3 | `create` found likely duplicates and created nothing (`--json`: the `CreateResult` as sent) |
+| 110 | `step start` or `submit`: staged changes (on `main`, or outside the step), or uncommitted work on the task branch with no baseline for this session |
+| 111 | working copy on the wrong branch (`step finish`: not on the target at the merge revision) |
+| 112 | `step submit` in enforce mode: changed files outside the task's area without an extension |
+| 113 | `step submit`: a never path in the changed set |
+| 114 | task claimed by someone else with a live lease (`submit`, `finish`: the caller holds no live claim on it) |
+| 120 | `step status`, `step finish`: merge request waiting for a verdict at its head |
+| 121 | `step status`, `step finish`: changes requested |
+| 122 | `review pass` and `review reject`: the source head moved since `review start` |
+| 123 | merge request draft or closed (`step status`, `step finish`; `submit` refuses a closed one) |
+| 130 | `step finish`: the merge has conflicts |
+| 132 | `step finish`: the push was refused because the target moved |
+| 140 | `step finish`: the git copy is blocked by staged changes outside the merge |
+
+Codes 110 and above belong to the `step` and `review` commands (Step commands); `--json` prints the usual `error` object plus `state` and `next`. Existing commands, `mr merge` included, keep their codes.
 
 `tracker lore` is the exception: its exit code is the Lore CLI's own, so a 2 or 3 there is Lore's, not tracker's; a child killed by a signal exits 1. Tracker's own refusals before the child starts (usage, no Lore session, inherited key) keep the codes above.
 

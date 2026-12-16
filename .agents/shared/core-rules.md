@@ -83,8 +83,8 @@ the first copy of the git history by `lore-import` (owner 2026-12-15). Either si
 
 - Main session work: git commit first, then a plain Lore commit: `lore stage <the commit's changed paths>`,
   `lore commit "<git message>"` and `lore push`. Stage only the paths the commit changed; untracked local files stay out.
-- Implementer steps of a synced plan go through the `lore-merge-request` skill: the implementer merges in Lore and
-  makes the git copy itself. While such a step is out (the working copy is off `main` or its merge request is
+- Implementer steps of a synced plan go through the `lore-merge-request` skill: `tracker step finish` merges in Lore and
+  makes the git copy, run by the implementer. While such a step is out (the working copy is off `main` or its merge request is
   open), the main session makes no git or Lore commits in this folder.
 - Only the main session, and implementers and reviewers following that skill (through their `tracker` profiles),
   run Lore; other subagents do not touch it.

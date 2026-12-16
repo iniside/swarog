@@ -144,7 +144,7 @@ shaders/**/*.glsl</textarea><div class="row" style="gap: 6px"><button class="btn
         </div>
         <div class="stack">
           <div class="panel"><div class="panel-head"><div class="panel-title">Step scope check</div><div class="panel-meta"><span class="badge warn">warn</span></div></div><div class="panel-body"><form class="form">
-            <div class="muted">When an agent submits a step, files changed outside the paths of the step's area are compared with the paths of the step's area. Off does nothing, warn lists them under Out of scope in the merge request description, enforce also requires an extension recorded on the task.</div>
+            <div class="muted">When an agent submits a step, files a step changes outside its area's paths are reported (warn) or refused unless extended (enforce); a task with no area, or an area without paths, is not checked. Off does nothing, warn lists them under Out of scope in the merge request description, enforce also requires an extension recorded on the task.</div>
             <div class="stack" style="gap: 8px">
               <label class="row" style="gap: 8px"><input type="radio" name="scope"><span class="badge plain">off</span><span class="dim small">No check.</span></label>
               <label class="row" style="gap: 8px"><input type="radio" name="scope" checked><span class="badge warn">warn</span><span class="dim small">Default. Outside files are listed, the submit goes through.</span></label>
