@@ -105,6 +105,18 @@ fn first_sync_writes_the_version_and_keys_into_the_file() {
     assert_eq!(body["status"], "");
     assert_eq!(body["steps"][0]["key"], "");
     assert_eq!(body["steps"][1]["key"], "TRK-9");
+    assert_eq!(body["steps"][0]["tags"], json!(["x"]));
+    assert_eq!(body["sections"][0], json!({ "title": "Steps", "body": "" }));
+}
+
+#[test]
+fn an_approved_plan_gets_its_own_refusal_not_the_behind_message() {
+    let (base, _seen) = stub(vec![(409, planmarkdown::PLAN_APPROVED)]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, PLAIN);
+    let (code, _, err) = run(&dir.env(), &["doc", "sync", &file]);
+    assert_eq!(code, crate::EXIT_FAILED);
+    assert!(err.contains(planmarkdown::PLAN_APPROVED) && !err.contains("behind the server"), "{err}");
 }
 
 #[test]

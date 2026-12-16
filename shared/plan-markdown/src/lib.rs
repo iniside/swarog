@@ -30,6 +30,9 @@ pub const MAX_STEP_TITLE_BYTES: usize = 255;
 pub const TAGS_FILE: &str = ".agents/shared/plan-tags.toml";
 /// The title of the section that holds the steps.
 pub const STEPS_SECTION: &str = "Steps";
+/// The server's refusal of a sync to an approved plan (a 409); the tracker module answers with it and the CLI
+/// tells it from a stale-version 409 by it.
+pub const PLAN_APPROVED: &str = "plan approved: change it with tracker plan, then tracker doc export";
 
 /// A plan as the file reads, without positions.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -78,9 +78,10 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let steps: Vec<serde_json::Value> = parsed
         .steps()
         .map(|(step, span)| {
-            json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end })
+            json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end, "tags": step.tags })
         })
         .collect();
+    let sections: Vec<serde_json::Value> = plan.sections.iter().map(|section| json!({ "title": section.title, "body": section.body })).collect();
     let request = json!({
         "slug": parsed.slug,
         "doc_type": parsed.doc_type,
@@ -89,6 +90,7 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "title": plan.title,
         "body": parsed.markdown.text,
         "steps": steps,
+        "sections": sections,
         "priority": plan.priority,
         "area": plan.area,
         "expected_version": version,
@@ -96,6 +98,9 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "model": model(ctx, args)?,
     });
     let answer = match projects::call(&session, &project, route("tracker.syncDocument"), &request) {
+        Err(Fail::Failed { status: Some(409), message }) if message.contains(planmarkdown::PLAN_APPROVED) => {
+            return Err(Fail::failed(format!("{file}: {message}")));
+        }
         Err(Fail::Failed { status: Some(409), message }) => {
             return Err(Fail::failed(format!(
                 "{file}: the file is behind the server (it was synced at version {version}); re-pull the plan and apply your edits to it: {message}"

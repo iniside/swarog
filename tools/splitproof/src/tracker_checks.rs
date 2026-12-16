@@ -386,6 +386,37 @@ fn state_body(
     })
 }
 
+/// The body, step list and section list of a one-step plan sync, rendered by `planmarkdown` as the CLI's sync
+/// is built; the step's offsets are the parser's, so the server's render check holds. `expected_version` is
+/// the version the sync names (the render's `Version:` line).
+fn plan_sync_parts(title: &str, expected_version: i64, key: Option<&str>, notes: &str) -> Result<(String, Value, Value)> {
+    let plan = planmarkdown::Plan {
+        title: title.to_string(),
+        priority: String::new(),
+        area: String::new(),
+        version: expected_version,
+        sections: vec![
+            planmarkdown::Section { title: planmarkdown::STEPS_SECTION.to_string(), body: String::new() },
+            planmarkdown::Section { title: "Notes".to_string(), body: notes.to_string() },
+        ],
+        steps: vec![planmarkdown::Step {
+            id: "1".to_string(),
+            key: key.map(str::to_string),
+            title: "Implement bridge".to_string(),
+            tags: vec!["feature".to_string()],
+            body: "Wire commit links.".to_string(),
+        }],
+    };
+    let body = planmarkdown::render(&plan);
+    let parsed = planmarkdown::parse(&body, None).map_err(|err| anyhow::anyhow!("TR6 plan render does not parse: {err:?}"))?;
+    let steps: Vec<Value> = parsed
+        .steps()
+        .map(|(step, span)| json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end, "tags": step.tags }))
+        .collect();
+    let sections: Vec<Value> = parsed.plan.sections.iter().map(|s| json!({ "title": s.title, "body": s.body })).collect();
+    Ok((body, Value::Array(steps), Value::Array(sections)))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn checks(
     ctx: &Ctx,
@@ -720,14 +751,14 @@ async fn checks(
 
     // ---- [TR6] F3 Documents & public doc reads ---------------------------------------
     let plan_slug = format!("tr-plan-{nonce}").to_ascii_lowercase();
-    let step1_text = "### Step 1: Implement bridge\nWire commit links.\n";
-    let body_v1 = format!("{step1_text}\nAddresses {key2} and {priv_item_key}.\n");
+    let addresses = format!("Addresses {key2} and {priv_item_key}.");
+    let plan_title = format!("Tracker Plan {nonce}");
+    let (body_v1, steps_v1, sections_v1) = plan_sync_parts(&plan_title, 0, None, &addresses)?;
     let (sync1_code, sync1_body) = tracker_call(
         ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents"),
         json!({
             "slug": plan_slug, "doc_type": "plan", "status": "draft",
-            "title": format!("Tracker Plan {nonce}"), "body": body_v1,
-            "steps": [{ "id": "1", "key": "", "title": "Implement bridge", "start": 0, "end": step1_text.len() as i64 }],
+            "title": plan_title, "body": body_v1, "steps": steps_v1, "sections": sections_v1,
             "expected_version": 0, "on_behalf_of": "", "model": "splitproof",
         }),
     ).await?;
@@ -736,14 +767,12 @@ async fn checks(
         bail!("syncDocument v1 failed: {sync1_code} {sync1_body}");
     }
 
-    let step2_text = format!("### Step 1 ({step_key}): Implement bridge\nWire commit links.\n");
-    let body_v2 = format!("{step2_text}\nAddresses {key2} and {priv_item_key}.\n");
+    let (body_v2, steps_v2, sections_v2) = plan_sync_parts(&plan_title, 1, Some(&step_key), &addresses)?;
     let (sync2_code, sync2_body) = tracker_call(
         ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents"),
         json!({
             "slug": plan_slug, "doc_type": "plan", "status": "in progress",
-            "title": format!("Tracker Plan {nonce}"), "body": body_v2,
-            "steps": [{ "id": "1", "key": step_key, "title": "Implement bridge", "start": 0, "end": step2_text.len() as i64 }],
+            "title": plan_title, "body": body_v2, "steps": steps_v2, "sections": sections_v2,
             "expected_version": 1, "on_behalf_of": "", "model": "splitproof",
         }),
     ).await?;

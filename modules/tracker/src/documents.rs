@@ -26,7 +26,7 @@ pub(crate) const PLAN_UNREADABLE: &str = "sections, steps: the plan does not rea
      section or step text, or a title or header value over one line)";
 pub(crate) const PLAN_FORMAT_DIFFERS: &str =
     "body: client and server plan format differ; the body is not the render of its sections and steps";
-pub(crate) const PLAN_APPROVED: &str = "plan approved: change it with tracker plan, then tracker doc export";
+pub(crate) use planmarkdown::PLAN_APPROVED;
 
 /// The document type whose sync stores the plan's structure.
 const PLAN: &str = "plan";
