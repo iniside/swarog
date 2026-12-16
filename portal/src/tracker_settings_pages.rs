@@ -2,7 +2,9 @@
 //! repository) and signed-in admin mutations:
 //! visibility (`tracker.setVisibility`), linked Lore repository (`tracker.setRepository`),
 //! members (`tracker.addMember`, `tracker.changeMember`, `tracker.removeMember`),
-//! areas (`tracker.addArea`, `tracker.renameArea`, `tracker.archiveArea`), and delete (`tracker.delete`).
+//! areas (`tracker.addArea`, `tracker.renameArea`, `tracker.archiveArea`) with their path patterns
+//! (`tracker.setAreaPaths`), the step scope mode (`tracker.setScopeMode`, compare-and-set on the mode the page showed)
+//! and delete (`tracker.delete`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, page, signed_in, COUNT_BUDGET};
 use crate::gateway::tracker::Tracker;
-use crate::gateway::tracker_types::{Areas, Members};
+use crate::gateway::tracker_types::{Areas, Members, StepScope, DEFAULT_SCOPE_MODE};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
@@ -49,6 +51,8 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
             .route(&format!("{base}/areas"), post(add_area))
             .route(&format!("{base}/areas/rename"), post(rename_area))
             .route(&format!("{base}/areas/archive"), post(archive_area))
+            .route(&format!("{base}/areas/paths"), post(set_area_paths))
+            .route(&format!("{base}/scope"), post(set_scope_mode))
             .route(&format!("{base}/delete"), post(delete));
     }
     router
@@ -108,6 +112,11 @@ struct SettingsPage {
     active_areas: usize,
     area_banner: Option<Banner>,
     add_area_name: String,
+    /// False when the step scope read failed: the panel and the Paths cells show "unavailable" and no form.
+    scope_known: bool,
+    scope_mode: String,
+    scope_selected: String,
+    scope_banner: Option<Banner>,
     public: bool,
     vis_selected_public: bool,
     visibility_banner: Option<Banner>,
@@ -137,6 +146,12 @@ struct AreaRow {
     name: String,
     archived: bool,
     draft_name: String,
+    /// The area's patterns, one per line: the textarea's text.
+    paths: String,
+    /// "2 patterns", "1 pattern" or "no patterns".
+    paths_count: String,
+    /// The step scope read failed: no textarea, so a save cannot replace patterns the page never showed.
+    paths_unavailable: bool,
 }
 
 #[derive(Serialize)]
@@ -175,6 +190,10 @@ struct KeptForms {
     area_banner: Option<Banner>,
     add_area_name: String,
     rename_area: Option<(String, String)>,
+    /// The area id and the textarea text of a refused paths save.
+    area_paths: Option<(String, String)>,
+    scope_banner: Option<Banner>,
+    scope_selected: Option<String>,
     visibility_banner: Option<Banner>,
     vis_selected_public: Option<bool>,
     repository_banner: Option<Banner>,
@@ -240,6 +259,22 @@ struct ArchiveAreaForm {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
+struct AreaPathsForm {
+    csrf: Option<String>,
+    area: String,
+    patterns: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ScopeForm {
+    csrf: Option<String>,
+    mode: String,
+    from_mode: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct DeleteForm {
     csrf: Option<String>,
     confirm_key: String,
@@ -289,7 +324,25 @@ fn member_rows(members: &Members, user_id: &str) -> Vec<MemberRow> {
         .collect()
 }
 
-fn area_rows(areas: &Areas, rename: Option<&(String, String)>) -> (Vec<AreaRow>, usize) {
+/// The patterns of the form's textarea: one per line, surrounding space and blank lines dropped.
+fn pattern_lines(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+fn paths_count(count: usize) -> String {
+    match count {
+        0 => "no patterns".to_string(),
+        1 => "1 pattern".to_string(),
+        n => format!("{n} patterns"),
+    }
+}
+
+fn area_rows(
+    areas: &Areas,
+    scope: Option<&StepScope>,
+    rename: Option<&(String, String)>,
+    kept_paths: Option<&(String, String)>,
+) -> (Vec<AreaRow>, usize) {
     let active_areas = areas.areas.iter().filter(|a| !a.archived).count();
     let rows = areas
         .areas
@@ -298,15 +351,43 @@ fn area_rows(areas: &Areas, rename: Option<&(String, String)>) -> (Vec<AreaRow>,
             let draft_name = rename
                 .filter(|(id, _)| id == &a.id)
                 .map_or_else(String::new, |(_, name)| name.clone());
+            let held: &[String] = scope
+                .and_then(|scope| scope.areas.iter().find(|s| s.area == a.id))
+                .map_or(&[], |s| &s.patterns);
+            let (paths, paths_count) = match kept_paths.filter(|(id, _)| id == &a.id) {
+                Some((_, text)) => (text.clone(), paths_count(pattern_lines(text).len())),
+                None => (held.join("\n"), paths_count(held.len())),
+            };
             AreaRow {
                 id: a.id.clone(),
                 name: a.name.clone(),
                 archived: a.archived,
                 draft_name,
+                paths,
+                paths_count,
+                paths_unavailable: scope.is_none(),
             }
         })
         .collect();
     (rows, active_areas)
+}
+
+/// The project's scope mode and live areas' patterns; none when the read failed or ran late, so the page shows
+/// "unavailable" and no paths or mode form (a paths save replaces the whole set, so an empty box must never be shown
+/// for patterns that are stored). An unknown project reads as the default scope.
+async fn read_scope(tracker: &Tracker<'_>, project: &str) -> Option<StepScope> {
+    let mut scope = read_budget::within(COUNT_BUDGET, "the project's step scope", async {
+        match tracker.step_scope(project).await {
+            Ok(scope) => Ok(scope),
+            Err(OpError::NotFound) => Ok(StepScope::default()),
+            Err(error) => Err(error),
+        }
+    })
+    .await?;
+    if scope.mode.mode.is_empty() {
+        scope.mode.mode = DEFAULT_SCOPE_MODE.to_string();
+    }
+    Some(scope)
 }
 
 async fn read_areas(tracker: &Tracker<'_>, project: &str) -> Areas {
@@ -340,10 +421,11 @@ async fn render_settings(
     let (known, repo_view) = split_place(repo);
     let bearer = token(session).await;
     let tracker = portal.gateway.tracker(Some(&bearer));
-    let (project, members, areas, repo_names, user) = tokio::join!(
+    let (project, members, areas, scope, repo_names, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         tracker.members(key),
         read_areas(&tracker, key),
+        read_scope(&tracker, key),
         read_repo_names(portal, &bearer),
         signed_in(portal, Some(session)),
     );
@@ -373,7 +455,10 @@ async fn render_settings(
     } else {
         members.grantable.first().cloned().unwrap_or_default()
     };
-    let (area_rows, active_areas) = area_rows(&areas, forms.rename_area.as_ref());
+    let (area_rows, active_areas) = area_rows(&areas, scope.as_ref(), forms.rename_area.as_ref(), forms.area_paths.as_ref());
+    let scope_selected = forms
+        .scope_selected
+        .unwrap_or_else(|| scope.as_ref().map_or_else(String::new, |scope| scope.mode.mode.clone()));
     let linked_repo = (!project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some()).then(|| {
         let label = repo_names
             .get(&project.repository)
@@ -408,6 +493,10 @@ async fn render_settings(
         active_areas,
         area_banner: forms.area_banner,
         add_area_name: forms.add_area_name,
+        scope_known: scope.is_some(),
+        scope_mode: scope.map_or_else(String::new, |scope| scope.mode.mode),
+        scope_selected,
+        scope_banner: forms.scope_banner,
         public: project.public,
         vis_selected_public,
         visibility_banner: forms.visibility_banner,
@@ -780,6 +869,73 @@ async fn archive_area(
                 "Archiving areas is unavailable right now. Try again later.",
                 true,
                 |banner| KeptForms { area_banner: Some(banner), ..KeptForms::default() },
+            )
+            .await
+        }
+    }
+}
+
+async fn set_area_paths(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(path): Path<SettingsPath>,
+    Form(form): Form<AreaPathsForm>,
+) -> Response {
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set area paths").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
+    let bearer = token(&session).await;
+    let patterns = pattern_lines(&form.patterns);
+    match portal.gateway.tracker(Some(&bearer)).set_area_paths(&key, &form.area, &patterns).await {
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
+        Err(error) => {
+            let area_paths = Some((form.area, form.patterns));
+            refuse_or_fail(
+                &portal,
+                &session,
+                at,
+                "set area paths",
+                error,
+                "Saving area paths is unavailable right now. Try again later.",
+                true,
+                |banner| KeptForms { area_banner: Some(banner), area_paths, ..KeptForms::default() },
+            )
+            .await
+        }
+    }
+}
+
+async fn set_scope_mode(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(path): Path<SettingsPath>,
+    Form(form): Form<ScopeForm>,
+) -> Response {
+    let at = match check_post(&portal, &session, form.csrf.as_deref(), &path, "set scope mode").await {
+        Ok(at) => at,
+        Err(response) => return response,
+    };
+    let key = at.key.clone();
+    let bearer = token(&session).await;
+    match portal.gateway.tracker(Some(&bearer)).set_scope_mode(&key, &form.mode, &form.from_mode).await {
+        Ok(_) => Redirect::to(&at.settings_href()).into_response(),
+        Err(error) => {
+            let scope_selected = form.mode;
+            refuse_or_fail(
+                &portal,
+                &session,
+                at,
+                "set scope mode",
+                error,
+                "Saving the scope mode is unavailable right now. Try again later.",
+                false,
+                |banner| KeptForms {
+                    scope_banner: Some(banner),
+                    scope_selected: Some(scope_selected),
+                    ..KeptForms::default()
+                },
             )
             .await
         }

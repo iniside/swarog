@@ -21,6 +21,9 @@ pub(crate) const STATES: [&str; 8] = [
     "duplicate",
 ];
 
+/// `trackerapi::DEFAULT_SCOPE_MODE`: the scope mode of a project that never set one.
+pub(crate) const DEFAULT_SCOPE_MODE: &str = "warn";
+
 pub(crate) const CLEARABLE: [&str; 5] = ["delegate", "area", "flags", "body", "priority"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -63,6 +66,37 @@ pub(crate) struct Area {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct Areas {
     pub(crate) areas: Vec<Area>,
+}
+
+/// `trackerapi::AreaPaths`: the path patterns one area holds, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct AreaPaths {
+    pub(crate) area: String,
+    pub(crate) patterns: Vec<String>,
+}
+
+/// `trackerapi::ScopeMode`: a project's scope mode (`off`, `warn`, `enforce`); `updated_by` and `updated_at` are
+/// empty while the project holds the default unset.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct ScopeMode {
+    pub(crate) mode: String,
+    pub(crate) updated_by: String,
+    pub(crate) updated_at: String,
+}
+
+/// `trackerapi::AreaScope`: one live area with its path patterns.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct AreaScope {
+    pub(crate) area: String,
+    pub(crate) name: String,
+    pub(crate) patterns: Vec<String>,
+}
+
+/// `trackerapi::StepScope`: the scope mode and the live areas with their patterns.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct StepScope {
+    pub(crate) mode: ScopeMode,
+    pub(crate) areas: Vec<AreaScope>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

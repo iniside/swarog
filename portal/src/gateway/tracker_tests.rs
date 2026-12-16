@@ -96,6 +96,13 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let area = user.add_area("NEW", "ui").await.unwrap();
     assert_eq!(user.areas("NEW").await.unwrap().areas.len(), 1);
     user.rename_area("NEW", &area.id, "hud").await.unwrap();
+    let paths = ["hud/".to_string(), "**/*.glsl".to_string()];
+    assert_eq!(user.set_area_paths("NEW", &area.id, &paths).await.unwrap().patterns, paths);
+    assert_eq!(user.set_scope_mode("NEW", "enforce", "warn").await.unwrap().mode, "enforce");
+    let scope = user.step_scope("NEW").await.unwrap();
+    assert_eq!(scope.mode.mode, "enforce");
+    assert_eq!((scope.areas[0].name.as_str(), scope.areas[0].patterns.clone()), ("hud", paths.to_vec()));
+    assert!(matches!(user.set_scope_mode("NEW", "off", "warn").await, Err(OpError::Conflict(_))));
     user.archive_area("NEW", &area.id).await.unwrap();
     assert!(!user.vocabulary().await.unwrap().doc_types.is_empty());
 
@@ -172,7 +179,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 54);
+    assert_eq!(ROUTES.len(), 57);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();

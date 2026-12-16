@@ -49,21 +49,23 @@
               <div class="banner {{ area_banner.class }}" style="margin: 12px"><div class="grow">{{ area_banner.lead }}{% if area_banner.name %}<span class="mono">{{ area_banner.name }}</span>{% endif %}{{ area_banner.tail }}</div></div>
               {%- endif %}
               <table class="tbl">
-                <thead><tr><th>Name</th><th>Status</th><th class="act"></th></tr></thead>
+                <thead><tr><th>Name</th><th>Status</th><th>Paths</th><th class="act"></th></tr></thead>
                 <tbody>
                   {%- for area in areas %}
                   <tr>
                     <td>{% if area.archived %}<span class="dim">{{ area.name }}</span>{% else %}{{ area.name }}{% endif %}</td>
                     <td>{% if area.archived %}<span class="badge plain">archived</span>{% else %}<span class="badge ok">active</span>{% endif %}</td>
+                    <td>{% if area.archived %}<span class="dim small">none</span>{% elif area.paths_unavailable %}<span class="dim small">unavailable</span>{% else %}<form class="stack" style="gap: 4px" method="post" action="{{ project.settings_href }}/areas/paths"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="area" value="{{ area.id }}"><textarea class="input mono small" rows="3" style="width: 220px" name="patterns" aria-label="Paths of {{ area.name }}" placeholder="glob, repository-relative, one per line">{{ area.paths }}</textarea><div class="row" style="gap: 6px"><button class="btn sm" type="submit">Save paths</button><span class="dim small">{{ area.paths_count }}</span></div></form>{% endif %}</td>
                     <td class="act">{% if not area.archived %}<form class="row" style="gap: 6px; justify-content: flex-end" method="post" action="{{ project.settings_href }}/areas/rename"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="area" value="{{ area.id }}"><input class="input" name="name" style="width: 140px" placeholder="New name" aria-label="New name for {{ area.name }}" value="{{ area.draft_name }}"><button class="btn sm" type="submit">Rename</button><button class="btn sm danger-ghost" type="submit" formaction="{{ project.settings_href }}/areas/archive">Archive</button></form>{% endif %}</td>
                   </tr>
                   {%- else %}
-                  <tr><td colspan="3" class="dim small">No areas yet.</td></tr>
+                  <tr><td colspan="4" class="dim small">No areas yet.</td></tr>
                   {%- endfor %}
                 </tbody>
               </table>
             </div>
             <div class="panel-foot">
+              <div class="dim small" style="margin-bottom: 6px">Paths decide which changed files belong to an area for the step scope check. One glob per line, relative to the repository root; * does not cross /, a trailing / means the whole directory, **/*.wav matches at any depth. There is no exclude. At most 64 patterns, each at most 256 bytes, no repeats, no .. segment, no control characters, no leading / or drive letter. A task with no area, or an area with no paths, is checked as off.</div>
               <form class="row" style="gap: 6px" method="post" action="{{ project.settings_href }}/areas">
                 <input type="hidden" name="csrf" value="{{ user.csrf }}">
                 <input class="input" name="name" style="width: 220px" placeholder="New area name" aria-label="New area name" value="{{ add_area_name }}">
@@ -74,6 +76,30 @@
         </div>
 
         <div class="stack">
+          <div class="panel">
+            <div class="panel-head"><div class="panel-title">Step scope check</div><div class="panel-meta">{% if scope_known %}<span class="badge {% if scope_mode == 'enforce' %}err{% elif scope_mode == 'warn' %}warn{% else %}plain{% endif %}">{{ scope_mode }}</span>{% else %}<span class="badge plain">unavailable</span>{% endif %}</div></div>
+            <div class="panel-body">
+              {%- if scope_banner %}
+              <div class="banner {{ scope_banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ scope_banner.lead }}{% if scope_banner.name %}<span class="mono">{{ scope_banner.name }}</span>{% endif %}{{ scope_banner.tail }}</div></div>
+              {%- endif %}
+              {%- if scope_known %}
+              <form class="form" method="post" action="{{ project.settings_href }}/scope">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="from_mode" value="{{ scope_mode }}">
+                <div class="muted">When an agent submits a step, files a step changes outside its area's paths are reported (warn) or refused unless extended (enforce); a task with no area, or an area without paths, is not checked. Off does nothing, warn lists them under Out of scope in the merge request description, enforce also requires an extension recorded on the task.</div>
+                <div class="stack" style="gap: 8px">
+                  <label class="row" style="gap: 8px"><input type="radio" name="mode" value="off"{% if scope_selected == 'off' %} checked{% endif %}><span class="badge plain">off</span><span class="dim small">No check.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="mode" value="warn"{% if scope_selected == 'warn' %} checked{% endif %}><span class="badge warn">warn</span><span class="dim small">Default. Outside files are listed, the submit goes through.</span></label>
+                  <label class="row" style="gap: 8px"><input type="radio" name="mode" value="enforce"{% if scope_selected == 'enforce' %} checked{% endif %}><span class="badge err">enforce</span><span class="dim small">Outside files without an extension (path or area, with a reason) refuse the submit.</span></label>
+                </div>
+                <div class="form-actions"><button class="btn primary" type="submit">Save scope mode</button></div>
+              </form>
+              {%- else %}
+              <div class="dim small">The step scope could not be read. Try again later.</div>
+              {%- endif %}
+            </div>
+          </div>
+
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Visibility</div><div class="panel-meta">{% if public %}<span class="badge info">Public</span>{% else %}<span class="badge plain">Private</span>{% endif %}</div></div>
             <div class="panel-body">

@@ -9,6 +9,36 @@ use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, STATES};
 
 const DEFAULT_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
 
+/// The checks of `modules/tracker/src/scope.rs` `check_patterns`, in the same order and messages (index included).
+fn check_patterns(patterns: &[String]) -> Result<(), String> {
+    if patterns.len() > 64 {
+        return Err("patterns: at most 64".to_string());
+    }
+    for (i, pattern) in patterns.iter().enumerate() {
+        if pattern.is_empty() || pattern.len() > 256 {
+            return Err(format!("patterns[{i}]: 1 to 256 bytes"));
+        }
+        let bytes = pattern.as_bytes();
+        let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        if pattern.starts_with(['/', '\\']) || drive {
+            return Err(format!("patterns[{i}]: a repository-relative path"));
+        }
+        if pattern.contains('\\') {
+            return Err(format!("patterns[{i}]: a backslash; paths are /-separated"));
+        }
+        if pattern.split('/').any(|segment| segment == "..") {
+            return Err(format!("patterns[{i}]: a .. segment"));
+        }
+        if pattern.chars().any(char::is_control) {
+            return Err(format!("patterns[{i}]: a control character"));
+        }
+        if patterns[..i].contains(pattern) {
+            return Err(format!("patterns[{i}]: a repeat"));
+        }
+    }
+    Ok(())
+}
+
 fn valid_key(key: &str) -> bool {
     (2..=10).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_uppercase())
 }
@@ -333,6 +363,81 @@ impl Tracker {
         }
         area["name"] = json!(name);
         Ok(Json(area.clone()).into_response())
+    }
+
+    /// `tracker.setAreaPaths`: [`check_patterns`], then the project and area.
+    pub(super) fn set_area_paths(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let patterns = texts(body, "patterns");
+        if let Err(message) = check_patterns(&patterns) {
+            // The fake lives for one test process: leaking the message keeps `Answer`'s static text.
+            return Err((INVALID, Box::leak(message.into_boxed_str())));
+        }
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        let area_id = text(body, "area");
+        let area = self
+            .areas
+            .get(&pid)
+            .and_then(|list| list.iter().find(|a| a["id"] == area_id.as_str()))
+            .ok_or((NOT_FOUND, ""))?;
+        if area["archived"] == true {
+            return Err((INVALID, "archived area cannot be changed"));
+        }
+        self.area_paths.insert(area_id.clone(), patterns.clone());
+        Ok(Json(json!({ "area": area_id, "patterns": patterns })).into_response())
+    }
+
+    /// The scope mode of project `pid`: `warn` until one is set.
+    fn scope_mode_of(&self, pid: &str) -> &str {
+        self.scope_modes.get(pid).map_or("warn", String::as_str)
+    }
+
+    /// `tracker.setScopeMode`: compare-and-set on `from_mode`, a stale one a Conflict naming the current mode.
+    pub(super) fn set_scope_mode(&mut self, id_or_key: &str, body: &Value) -> Answer {
+        let (mode, from_mode) = (text(body, "mode"), text(body, "from_mode"));
+        if !["off", "warn", "enforce"].contains(&from_mode.as_str()) {
+            return Err((INVALID, "from_mode: one of off, warn, enforce"));
+        }
+        if !["off", "warn", "enforce"].contains(&mode.as_str()) {
+            return Err((INVALID, "mode: one of off, warn, enforce"));
+        }
+        if mode == from_mode {
+            return Err((INVALID, "mode: the same as from_mode"));
+        }
+        let proj = self.admin_project(id_or_key)?;
+        let pid = text(&proj, "id");
+        match self.scope_mode_of(&pid) {
+            current if current == from_mode => {}
+            "off" => return Err((CONFLICT, "from_mode: the project is off")),
+            "enforce" => return Err((CONFLICT, "from_mode: the project is enforce")),
+            _ => return Err((CONFLICT, "from_mode: the project is warn")),
+        }
+        self.scope_modes.insert(pid, mode.clone());
+        let by = self.caller_handle.clone();
+        Ok(Json(json!({ "mode": mode, "updated_by": by, "updated_at": NOW })).into_response())
+    }
+
+    /// `tracker.stepScope`: the scope mode and each live area with its patterns.
+    pub(super) fn step_scope(&self, id_or_key: &str) -> Answer {
+        let proj = self.readable_project(id_or_key, false)?;
+        let pid = text(&proj, "id");
+        let areas: Vec<Value> = self
+            .areas
+            .get(&pid)
+            .into_iter()
+            .flatten()
+            .filter(|a| a["archived"] != true)
+            .map(|a| {
+                let id = text(a, "id");
+                let patterns = self.area_paths.get(&id).cloned().unwrap_or_default();
+                json!({ "area": id, "name": a["name"], "patterns": patterns })
+            })
+            .collect();
+        let mode = self.scope_mode_of(&pid);
+        let set = self.scope_modes.contains_key(&pid);
+        let by = if set { self.caller_handle.as_str() } else { "" };
+        let at = if set { NOW } else { "" };
+        Ok(Json(json!({ "mode": { "mode": mode, "updated_by": by, "updated_at": at }, "areas": areas })).into_response())
     }
 
     pub(super) fn archive_area(&mut self, id_or_key: &str, body: &Value) -> Answer {

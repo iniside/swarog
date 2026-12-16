@@ -37,6 +37,10 @@ pub(crate) struct Tracker {
     pub(crate) projects: Vec<Value>,
     pub(crate) members: BTreeMap<String, Vec<Value>>,
     pub(crate) areas: BTreeMap<String, Vec<Value>>,
+    /// Path patterns by area id.
+    pub(crate) area_paths: BTreeMap<String, Vec<String>>,
+    /// Scope mode by project id; a project without one holds `warn`.
+    pub(crate) scope_modes: BTreeMap<String, String>,
     pub(crate) vocabulary: Value,
     pub(crate) items: Vec<Value>,
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
@@ -72,6 +76,8 @@ impl Default for Tracker {
             projects: Vec::new(),
             members: BTreeMap::new(),
             areas: BTreeMap::new(),
+            area_paths: BTreeMap::new(),
+            scope_modes: BTreeMap::new(),
             vocabulary: json!({
                 "types": [
                     { "name": "bug", "description": "Bug", "position": 1, "archived": false },
@@ -275,6 +281,9 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/projects/{id}/areas", post(add_area))
         .route("/tracker/projects/{id}/areas/rename", post(rename_area))
         .route("/tracker/projects/{id}/areas/archive", post(archive_area))
+        .route("/tracker/projects/{id}/areas/paths", post(set_area_paths))
+        .route("/tracker/projects/{id}/scope/mode", post(set_scope_mode))
+        .route("/tracker/projects/{id}/scope", post(step_scope))
         .route("/tracker/vocabulary", post(vocabulary))
         .route("/tracker/public/projects/list", post(public_projects))
         .route("/tracker/public/projects/by-repository", post(public_project_by_repository))
@@ -411,6 +420,15 @@ async fn rename_area(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u
 }
 async fn archive_area(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_write(f, u, h, b.clone(), |t| t.archive_area(&id, &b)).await
+}
+async fn set_area_paths(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_write(f, u, h, b.clone(), |t| t.set_area_paths(&id, &b)).await
+}
+async fn set_scope_mode(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_write(f, u, h, b.clone(), |t| t.set_scope_mode(&id, &b)).await
+}
+async fn step_scope(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_read(f, u, h, b, |t| t.step_scope(&id)).await
 }
 async fn vocabulary(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b, |t| Ok(Json(t.vocabulary.clone()).into_response())).await

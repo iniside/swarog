@@ -192,6 +192,8 @@ async fn csrf_refusal_blocks_every_settings_post_before_gateway() {
         ("/t/ASH/settings/areas", "name=Audio"),
         ("/t/ASH/settings/areas/rename", "area=area-1&name=Sound"),
         ("/t/ASH/settings/areas/archive", "area=area-1"),
+        ("/t/ASH/settings/areas/paths", "area=area-1&patterns=audio%2F"),
+        ("/t/ASH/settings/scope", "mode=enforce&from_mode=warn"),
         ("/t/ASH/settings/delete", "confirm_key=ASH"),
     ];
 
@@ -491,6 +493,152 @@ async fn areas_add_rename_archive_and_project_delete_flow() {
 }
 
 #[tokio::test]
+async fn area_paths_and_scope_mode_round_trip_and_a_stale_mode_shows_the_conflict() {
+    let f = fixture(false).await;
+    let area_id = {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        let id = state.tracker.add_area("ASH", "Audio")["id"].as_str().unwrap().to_string();
+        state.tracker.add_area("ASH", "Old");
+        id
+    };
+
+    // The admin sees both forms with the CSRF field; the unset mode is the default, warn.
+    let page = body(f.get("/t/ASH/settings").await).await;
+    assert!(page.contains(r#"action="&#x2f;t&#x2f;ASH&#x2f;settings/areas/paths""#), "{page}");
+    assert!(page.contains(r#"action="&#x2f;t&#x2f;ASH&#x2f;settings/scope""#), "{page}");
+    assert!(page.contains(r#"name="from_mode" value="warn""#), "{page}");
+    assert!(page.contains(r#"value="warn" checked"#), "{page}");
+    assert!(page.contains("no patterns"), "{page}");
+    let csrf_fields = page.matches(&format!(r#"name="csrf" value="{}""#, f.session.csrf)).count();
+    assert!(csrf_fields >= 4, "{csrf_fields}: {page}");
+
+    // A refused save keeps the textarea and names the reason; nothing is stored.
+    let refused = f
+        .post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns={}", encoded("audio\\x\n**/*.wav"))))
+        .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refused = body(refused).await;
+    assert!(refused.contains("a backslash; paths are"), "{refused}");
+    assert!(refused.contains("audio\\x"), "{refused}");
+    let unchanged = body(f.get("/t/ASH/settings").await).await;
+    assert!(unchanged.contains("no patterns"), "{unchanged}");
+
+    // A save round-trips: blank lines dropped, order kept, the count shown.
+    let saved = f
+        .post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns={}", encoded("audio/\r\n\r\n **/*.wav "))))
+        .await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&saved), "/t/ASH/settings");
+    let page = body(f.get("/t/ASH/settings").await).await;
+    assert!(page.contains(">audio&#x2f;\n**&#x2f;*.wav</textarea>"), "{page}");
+    assert!(page.contains("2 patterns"), "{page}");
+    let sent = f.tracker_calls().into_iter().filter(|c| c.path.ends_with("/areas/paths")).count();
+    assert_eq!(sent, 2);
+
+    // Clearing the textarea clears the patterns.
+    let cleared = f.post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns="))).await;
+    assert_eq!(cleared.status(), StatusCode::SEE_OTHER);
+    assert!(body(f.get("/t/ASH/settings").await).await.contains("no patterns"));
+
+    // The mode round-trips; the same mode is refused.
+    let saved = f.post("/t/ASH/settings/scope", &f.signed("mode=enforce&from_mode=warn")).await;
+    assert_eq!(saved.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&saved), "/t/ASH/settings");
+    let page = body(f.get("/t/ASH/settings").await).await;
+    assert!(page.contains(r#"name="from_mode" value="enforce""#), "{page}");
+    assert!(page.contains(r#"value="enforce" checked"#), "{page}");
+    let same = f.post("/t/ASH/settings/scope", &f.signed("mode=enforce&from_mode=enforce")).await;
+    assert_eq!(same.status(), StatusCode::BAD_REQUEST);
+
+    // A form that showed warn is stale now: 409 naming the stored mode, the chosen radio kept, nothing written.
+    let stale = f.post("/t/ASH/settings/scope", &f.signed("mode=off&from_mode=warn")).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let stale = body(stale).await;
+    assert!(stale.contains("from_mode: the project is enforce"), "{stale}");
+    assert!(stale.contains(r#"value="off" checked"#), "{stale}");
+    assert!(stale.contains(r#"name="from_mode" value="enforce""#), "{stale}");
+
+    // An area the project lacks, and an archived one, are refused.
+    let missing = f.post("/t/ASH/settings/areas/paths", &f.signed("area=nope&patterns=a%2F")).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert!(body(missing).await.contains("That area was not found."));
+    let old_id = {
+        let state = f.gateway.state.lock().unwrap();
+        let id = state.tracker.areas.values().flatten().find(|a| a["name"] == "Old").unwrap()["id"].as_str().unwrap().to_string();
+        id
+    };
+    assert_eq!(f.post("/t/ASH/settings/areas/archive", &f.signed(&format!("area={old_id}"))).await.status(), StatusCode::SEE_OTHER);
+    let archived = f.post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={old_id}&patterns=a%2F"))).await;
+    assert_eq!(archived.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_failed_step_scope_read_shows_unavailable_and_no_paths_or_mode_form() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        let id = state.tracker.add_area("ASH", "Audio")["id"].as_str().unwrap().to_string();
+        state.tracker.area_paths.insert(id, vec!["audio/".to_string(), "**/*.wav".to_string()]);
+        state.tracker.status = Some((StatusCode::INTERNAL_SERVER_ERROR, "boom".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/scope"));
+    }
+    let page = f.get("/t/ASH/settings").await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = body(page).await;
+    assert!(page.contains("Audio"), "the areas still render: {page}");
+    assert!(page.contains("unavailable"), "{page}");
+    for needle in ["Save paths", "Save scope mode", "areas/paths", "settings/scope", "from_mode", "no patterns"] {
+        assert!(!page.contains(needle), "{needle}: {page}");
+    }
+
+    // Once the read answers, the stored patterns are shown again.
+    f.gateway.state.lock().unwrap().tracker.status = None;
+    let page = body(f.get("/t/ASH/settings").await).await;
+    assert!(page.contains("2 patterns") && page.contains("Save paths") && page.contains("Save scope mode"), "{page}");
+}
+
+#[tokio::test]
+async fn the_fake_refuses_a_drive_letter_and_a_control_character_with_the_index() {
+    let f = fixture(false).await;
+    let area_id = {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        state.tracker.add_area("ASH", "Audio")["id"].as_str().unwrap().to_string()
+    };
+    let drive = f.post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns={}", encoded("ok/\nC:foo")))).await;
+    assert_eq!(drive.status(), StatusCode::BAD_REQUEST);
+    assert!(body(drive).await.contains("patterns[1]: a repository-relative path"));
+    let control = f.post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns=a%07b"))).await;
+    assert_eq!(control.status(), StatusCode::BAD_REQUEST);
+    assert!(body(control).await.contains("patterns[0]: a control character"));
+}
+
+#[tokio::test]
+async fn a_non_admin_sees_no_paths_or_scope_forms_and_cannot_post_them() {
+    let f = fixture(false).await;
+    let area_id = {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", false);
+        state.tracker.projects[0]["actions"] = json!(["read", "write", "decide"]);
+        state.tracker.add_area("ASH", "Audio")["id"].as_str().unwrap().to_string()
+    };
+    let page = f.get("/t/ASH/settings").await;
+    assert_eq!(page.status(), StatusCode::FORBIDDEN);
+    let page = body(page).await;
+    for needle in ["Save paths", "Save scope mode", "areas/paths", "settings/scope"] {
+        assert!(!page.contains(needle), "{needle}: {page}");
+    }
+    let paths = f.post("/t/ASH/settings/areas/paths", &f.signed(&format!("area={area_id}&patterns=a%2F"))).await;
+    assert_eq!(paths.status(), StatusCode::FORBIDDEN);
+    let mode = f.post("/t/ASH/settings/scope", &f.signed("mode=off&from_mode=warn")).await;
+    assert_eq!(mode.status(), StatusCode::FORBIDDEN);
+    let state = f.gateway.state.lock().unwrap();
+    assert!(state.tracker.area_paths.is_empty() && state.tracker.scope_modes.is_empty());
+}
+
+#[tokio::test]
 async fn tracker_settings_under_the_repository_need_tracker_admin_and_stay_under_the_repository() {
     let f = fixture(true).await;
     let settings_url = format!("/r/{REPO_ID}/settings/tracker");
@@ -524,7 +672,7 @@ async fn tracker_settings_under_the_repository_need_tracker_admin_and_stay_under
     let page = body(page).await;
     let base = escaped(&settings_url);
     assert!(page.contains("ashfall-game") && page.contains("Ashfall"), "{page}");
-    for action in ["members", "areas", "visibility", "repository", "delete"] {
+    for action in ["members", "areas", "scope", "visibility", "repository", "delete"] {
         assert!(page.contains(&format!(r#"action="{base}/{action}""#)), "{action}: {page}");
     }
     assert!(!page.contains(&escaped("/t/ASH")), "no /t/ASH links under the repository: {page}");

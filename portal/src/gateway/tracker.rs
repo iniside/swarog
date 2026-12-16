@@ -32,6 +32,9 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.addArea", method: Method::Post, path: "/tracker/projects/{id}/areas" },
     Route { wire: "tracker.renameArea", method: Method::Post, path: "/tracker/projects/{id}/areas/rename" },
     Route { wire: "tracker.archiveArea", method: Method::Post, path: "/tracker/projects/{id}/areas/archive" },
+    Route { wire: "tracker.setAreaPaths", method: Method::Post, path: "/tracker/projects/{id}/areas/paths" },
+    Route { wire: "tracker.setScopeMode", method: Method::Post, path: "/tracker/projects/{id}/scope/mode" },
+    Route { wire: "tracker.stepScope", method: Method::Post, path: "/tracker/projects/{id}/scope" },
     Route { wire: "tracker.vocabulary", method: Method::Post, path: "/tracker/vocabulary" },
     Route { wire: "tracker.publicVocabulary", method: Method::Post, path: "/tracker/public/vocabulary" },
     Route { wire: "tracker.createItem", method: Method::Post, path: "/tracker/projects/{id}/items" },
@@ -235,6 +238,24 @@ impl Tracker<'_> {
 
     pub(crate) async fn archive_area(&self, project: &str, area: &str) -> Result<(), OpError> {
         self.send_user_at("tracker.archiveArea", "{id}", project, &json!({ "area": area })).await
+    }
+
+    /// Replaces the path patterns of `area` of `project` with `patterns`, in order; an empty list clears them.
+    pub(crate) async fn set_area_paths(&self, project: &str, area: &str, patterns: &[String]) -> Result<AreaPaths, OpError> {
+        let body = json!({ "area": area, "patterns": patterns });
+        self.call_user_at("tracker.setAreaPaths", "{id}", project, &body).await
+    }
+
+    /// Sets the scope mode of `project` to `mode` while it is `from_mode`; a stale `from_mode` is a Conflict naming
+    /// the current mode.
+    pub(crate) async fn set_scope_mode(&self, project: &str, mode: &str, from_mode: &str) -> Result<ScopeMode, OpError> {
+        let body = json!({ "mode": mode, "from_mode": from_mode });
+        self.call_user_at("tracker.setScopeMode", "{id}", project, &body).await
+    }
+
+    /// The scope mode of `project` and each live area with its path patterns.
+    pub(crate) async fn step_scope(&self, project: &str) -> Result<StepScope, OpError> {
+        self.call_user_at("tracker.stepScope", "{id}", project, &json!({})).await
     }
 
     pub(crate) async fn vocabulary(&self) -> Result<Vocabulary, OpError> {
