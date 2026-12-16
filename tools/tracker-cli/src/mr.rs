@@ -11,7 +11,7 @@ use crate::args::{self, Args};
 use crate::config::require_own_key;
 use crate::http::Session;
 use crate::lore::{self, Runner};
-use crate::lore_steps::{is_lore_id, without_escapes, LoreSteps};
+use crate::lore_steps::{is_lore_id, stopped, without_escapes, LoreSteps};
 use crate::projects;
 use crate::routes::route;
 use crate::{emit, Ctx, Fail};
@@ -581,19 +581,75 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
         Some(model) => model.to_string(),
         None => lore::claim_model(&session, task)?,
     };
-    let model = model.as_str();
-    let mut view = get(&session, id, "", 1)?;
+    let view = allowed(&session, id, get(&session, id, "", 1)?, reason)?;
+    let merged = merge_view(ctx, runner, &view, &Signature { task, agent, model: &model }).map_err(MergeStop::into_fail)?;
+    let rendered = format!(
+        "merged {} into {} at {} and pushed; review marks !{} merged when the push arrives",
+        merged.source,
+        merged.target,
+        merged.revision,
+        view["merge_request"]["number"].as_i64().unwrap_or(0)
+    );
+    emit(ctx, out, &rendered, &json!({ "id": id, "source": merged.source, "target": merged.target, "source_head": merged.head, "merged": merged.revision }))
+}
+
+/// The `review.get` view of request `id` once it may merge: with `reason`, a blocked view is overridden at the head
+/// it shows and read again; a view still blocked is refused with its blockers.
+pub(crate) fn allowed(session: &Session, id: &str, mut view: Value, reason: Option<&str>) -> Result<Value, Fail> {
     let blocked = !view["merge_allowed"].as_bool().unwrap_or(false);
     if let (Some(reason), true) = (reason, blocked) {
         let head = text(&view["merge_request"], "source_head");
         let request = json!({ "head": head, "reason": reason });
         session.call(route("review.overrideReview"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;
-        view = get(&session, id, "", 1)?;
+        view = get(session, id, "", 1)?;
     }
     if !view["merge_allowed"].as_bool().unwrap_or(false) {
         let blockers: Vec<&str> = view["merge_blockers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         return Err(Fail::failed(format!("merge not allowed: {}", blockers.join("; "))));
     }
+    Ok(view)
+}
+
+/// A merge committed on the target and pushed.
+pub(crate) struct Merged {
+    pub(crate) source: String,
+    pub(crate) target: String,
+    pub(crate) head: String,
+    /// The target's Latest after the merge: the merge revision.
+    pub(crate) revision: String,
+    pub(crate) message: String,
+}
+
+/// Why [`merge_view`] stopped.
+pub(crate) enum MergeStop {
+    Failed(Fail),
+    /// The merge left the target at `before`.
+    Conflict { target: String, before: String },
+    /// `lore push` exited `code` after the merge was committed.
+    Push { code: i32 },
+}
+
+impl From<Fail> for MergeStop {
+    fn from(fail: Fail) -> Self {
+        MergeStop::Failed(fail)
+    }
+}
+
+impl MergeStop {
+    /// The failure `mr merge` reports.
+    pub(crate) fn into_fail(self) -> Fail {
+        match self {
+            MergeStop::Failed(fail) => fail,
+            MergeStop::Conflict { target, before } => {
+                Fail::failed(format!("merge has conflicts: resolve, commit, then tracker lore -- push ({target} is still at {before})"))
+            }
+            MergeStop::Push { code } => stopped(&["push"], code),
+        }
+    }
+}
+
+/// Merges the source of the allowed request `view` into its target in the working copy, signed with `signature`, and pushes.
+pub(crate) fn merge_view(ctx: &Ctx, runner: &dyn Runner, view: &Value, signature: &Signature) -> Result<Merged, MergeStop> {
     let merge_request = &view["merge_request"];
     let (source, target, head) = (text(merge_request, "source_branch"), text(merge_request, "target_branch"), text(merge_request, "source_head"));
     let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
@@ -601,25 +657,21 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     if local != head {
         return Err(Fail::failed(format!(
             "local source has unreviewed revisions: {source} is at {local}, the reviewed head is {head}"
-        )));
+        ))
+        .into());
     }
     steps.run(&["branch", "switch", &target])?;
     let before = steps.latest(&target)?;
-    let signature = Signature { task, agent, model };
-    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"), &text(merge_request, "description"), &signature);
+    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"), &text(merge_request, "description"), signature);
     steps.run(&["branch", "merge", "start", &source, "--message", &message])?;
     let after = steps.latest(&target)?;
     if after == before {
-        return Err(Fail::failed(format!(
-            "merge has conflicts: resolve, commit, then tracker lore -- push ({target} is still at {before})"
-        )));
+        return Err(MergeStop::Conflict { target, before });
     }
-    steps.run(&["push"])?;
-    let rendered = format!(
-        "merged {source} into {target} at {after} and pushed; review marks !{} merged when the push arrives",
-        merge_request["number"].as_i64().unwrap_or(0)
-    );
-    emit(ctx, out, &rendered, &json!({ "id": id, "source": source, "target": target, "source_head": head, "merged": after }))
+    match steps.run_code(&["push"])? {
+        0 => Ok(Merged { source, target, head, revision: after, message }),
+        code => Err(MergeStop::Push { code }),
+    }
 }
 
 /// The id of branch `name` in the Lore working copy of the current directory; none when it has no such branch.
@@ -637,10 +689,10 @@ fn repository_line(output: &str) -> Option<String> {
 }
 
 /// The trailers the merging agent signs the merge revision with.
-struct Signature<'a> {
-    task: &'a str,
-    agent: &'a str,
-    model: &'a str,
+pub(crate) struct Signature<'a> {
+    pub(crate) task: &'a str,
+    pub(crate) agent: &'a str,
+    pub(crate) model: &'a str,
 }
 
 /// The merge revision's message for merging branch `source`: the subject "Merge <source>: <title>" (the whole

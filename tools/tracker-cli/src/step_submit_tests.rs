@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::{commit_and_push, never, submit, Submitted};
+use super::{branch_files, commit_and_push, never, submit, Submitted};
+use crate::lore_steps::LoreSteps;
 use crate::auth::{self, Tokens};
 use crate::config::{write_json, Env, Settings};
 use crate::step::GitLog;
@@ -733,4 +734,34 @@ fn a_staged_directory_move_with_an_unstaged_edit_below_it_is_refused() {
     assert_eq!(ran.code, 110, "{}", ran.out);
     assert!(ran.out.contains("e/"), "{}", ran.out);
     assert_eq!(ran.commands, ["--json status --scan"]);
+}
+
+
+/// Recorded with `lore --json branch diff swg-16 --source swg-6`: swg-16 changed other files (tools/tracker-cli, docs)
+/// after the common base, as main does when it moves ahead of a step branch.
+#[test]
+fn branch_diff_lists_only_the_source_files_when_the_target_moved_ahead() {
+    let runner = Scripted::new(vec![(0, include_str!("../tests/data/lore_branch_diff_target_ahead.jsonl").to_string())]);
+    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    let files = branch_files(&steps, "swg-6").unwrap();
+    assert_eq!(
+        files,
+        [
+            "portal/src/tracker_chrome_tests.rs",
+            "portal/src/tracker_docs_pages.rs",
+            "portal/src/tracker_docs_pages_tests.rs",
+            "portal/src/tracker_docs_view.rs",
+            "portal/src/tracker_item_detail.rs",
+            "portal/src/tracker_items_pages_tests.rs",
+            "portal/src/tracker_pages.rs",
+        ]
+    );
+}
+
+/// Recorded with `lore --json branch diff main --source swg-74` after swg-74 was merged: nothing is listed.
+#[test]
+fn branch_diff_of_a_merged_branch_lists_nothing() {
+    let runner = Scripted::new(vec![(0, include_str!("../tests/data/lore_branch_diff_merged.jsonl").to_string())]);
+    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    assert!(branch_files(&steps, "swg-74").unwrap().is_empty());
 }

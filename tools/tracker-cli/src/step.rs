@@ -3,7 +3,6 @@
 //! `review.get`) and, once merged, the git log; nothing stores it.
 
 use std::io::Write;
-use std::process::Command;
 
 use serde_json::{json, Value};
 
@@ -11,7 +10,9 @@ use crate::args::{self, Args};
 use crate::auth::now_secs;
 use crate::claims::{items, rfc3339_secs};
 use crate::http::Session;
-use crate::lore::{my_claims, Runner};
+use crate::git::is_copy;
+use crate::lore::{self, my_claims, Runner};
+use crate::lore_steps::LoreSteps;
 use crate::routes::route;
 use crate::{emit, mr, Ctx, Fail};
 
@@ -23,6 +24,9 @@ pub const EXIT_CLAIMED: i32 = 114;
 pub const EXIT_WAITING: i32 = 120;
 pub const EXIT_CHANGES_REQUESTED: i32 = 121;
 pub const EXIT_NOT_OPEN: i32 = 123;
+pub const EXIT_CONFLICT: i32 = 130;
+pub const EXIT_PUSH_REFUSED: i32 = 132;
+pub const EXIT_COPY_BLOCKED: i32 = 140;
 
 const PAGE_LIMIT: i64 = 100;
 
@@ -32,31 +36,12 @@ pub trait GitLog {
     fn messages(&self, key: &str) -> Result<Vec<String>, Fail>;
 }
 
-/// `git log` in `dir`, the current directory when none.
-pub struct Git<'a>(pub Option<&'a std::path::Path>);
-
-impl GitLog for Git<'_> {
-    fn messages(&self, key: &str) -> Result<Vec<String>, Fail> {
-        let mut command = Command::new("git");
-        if let Some(dir) = self.0 {
-            command.current_dir(dir);
-        }
-        let output = command
-            .args(["log", "--fixed-strings", "--regexp-ignore-case", &format!("--grep=Task: {key}"), "--format=%B%x00"])
-            .output()
-            .map_err(|err| Fail::failed(format!("git log: {err}")))?;
-        if !output.status.success() {
-            return Err(Fail::failed(format!("git log exited {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim())));
-        }
-        let text = String::from_utf8_lossy(&output.stdout);
-        Ok(text.split('\0').map(str::trim).filter(|message| !message.is_empty()).map(str::to_string).collect())
-    }
-}
-
-/// Branch ids by name.
+/// What the step state reads from Lore: branch ids by name and revision messages.
 pub trait Branches {
     /// The id of branch `name`; none when there is no such branch.
     fn id(&self, name: &str) -> Result<Option<String>, Fail>;
+    /// The message of revision `revision`, as Lore keeps it.
+    fn message(&self, revision: &str) -> Result<String, Fail>;
 }
 
 /// `lore branch info` in the Lore working copy of the current directory.
@@ -68,6 +53,11 @@ pub struct LoreBranches<'a> {
 impl Branches for LoreBranches<'_> {
     fn id(&self, name: &str) -> Result<Option<String>, Fail> {
         mr::branch_id(self.ctx, self.runner, name)
+    }
+
+    fn message(&self, revision: &str) -> Result<String, Fail> {
+        let steps = LoreSteps { runner: self.runner, program: lore::program(self.ctx), token: lore::token(self.ctx)? };
+        Ok(crate::step_finish::revision_info(&steps, revision)?.message)
     }
 }
 
@@ -233,18 +223,6 @@ fn claimed_by_other(session: &Session, item: &Value) -> Result<bool, Fail> {
     Ok(!items(&mine).iter().any(|claim| text(claim, "key").eq_ignore_ascii_case(&key)))
 }
 
-/// Whether one of the messages is the merge of the request `title` signed for task `key`.
-pub fn copied(messages: &[String], key: &str, title: &str) -> bool {
-    let task = format!("Task: {key}");
-    let ending = format!(": {title}");
-    messages.iter().any(|message| {
-        let subject = message.lines().next().unwrap_or_default().trim_end();
-        subject.starts_with("Merge ")
-            && subject.ends_with(&ending)
-            && message.lines().any(|line| line.trim().eq_ignore_ascii_case(&task))
-    })
-}
-
 /// The task's step state.
 pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Branches) -> Result<Step, Fail> {
     let detail = get_item(session, key)?;
@@ -259,8 +237,15 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
     } else if merged && task_state != "done" {
         StepState::Merged
     } else if merged {
-        let title = merge_request.map(|merge_request| text(merge_request, "title")).unwrap_or_default();
-        if copied(&git.messages(&key)?, &key, &title) { StepState::Done } else { StepState::NotCopied }
+        let revision = merge_request.map(|merge_request| text(merge_request, "merge_revision")).filter(|revision| !revision.is_empty());
+        let copied = match revision {
+            Some(revision) => {
+                let merge = branches.message(&revision)?;
+                git.messages(&key)?.iter().any(|held| is_copy(held, &merge))
+            }
+            None => false,
+        };
+        if copied { StepState::Done } else { StepState::NotCopied }
     } else if task_state == "done" {
         StepState::Done
     } else if claimed_by_other(session, &item)? {

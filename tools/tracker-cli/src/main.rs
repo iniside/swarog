@@ -9,6 +9,7 @@ mod commits;
 mod config;
 mod doc;
 mod doc_read;
+mod git;
 mod http;
 mod items;
 mod login;
@@ -20,6 +21,7 @@ mod projects;
 mod routes;
 mod session;
 mod step;
+mod step_finish;
 mod step_start;
 mod step_submit;
 
@@ -111,6 +113,9 @@ commands:
          (stages the changed files outside the baseline, checks them against the task's area, commits them with the step's
          trailers on swg-<n>, pushes, then opens the merge request (title: first line of -m; description: --desc, a Closes line,
          an Out of scope section) or updates the one it has, makes a draft ready, and logs the step event; 123 for a closed request)
+  step finish <item> --co-author <who> [--override <reason>] [--agent <type>]   (the last command of a step: merges the
+         request when review allows it, then git-commits the merge revision's files with its message plus Co-Authored-By;
+         a request already merged is only copied, a copy already in git exits 0)
   step status <item>   (the step's state and its one next command)
   step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
   ready [--project <key>] [--limit <n>]
@@ -152,8 +157,9 @@ model with --model, else TRACKER_MODEL. set-fields leaves a field not given unch
 step commands exit 0 or with their state's code: 110 staged changes at start, or uncommitted work on the task branch
 without the session's baseline, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),
-114 task claimed by someone else (for submit: you hold no live claim on it), 120 waiting for review,
-121 changes requested, 123 merge request draft or closed; with --json that is the error document with `state`
+114 task claimed by someone else (for submit and a finish that merges: you hold no live claim on it), 120 waiting for review,
+121 changes requested, 123 merge request draft or closed, 130 merge conflict, 132 push refused because main moved,
+140 git copy blocked by staged changes outside the merge; with --json that is the error document with `state`
 and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
 merge-request state. The step's merge request is, among the requests linked to the task, the one whose source branch
 is swg-<n> (`lore branch info` in the current directory), else the newest whose description has the line
@@ -245,9 +251,10 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "close", rest @ ..] => mr::close(ctx, args, rest, out),
         ["mr", "reopen", rest @ ..] => mr::reopen(ctx, args, rest, out),
         ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
-        ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &step::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
+        ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &git::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
-        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &step::Git(None)),
+        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
+        ["step", "finish", rest @ ..] => step_finish::finish(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
         ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),

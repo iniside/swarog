@@ -97,7 +97,7 @@ pub struct Submitted {
     pub desc: Option<String>,
 }
 
-fn one_line(args: &Args, name: &str) -> Result<Option<String>, Fail> {
+pub(crate) fn one_line(args: &Args, name: &str) -> Result<Option<String>, Fail> {
     match args.value(name)? {
         None => Ok(None),
         Some(value) if value.trim().is_empty() || value.contains(['\n', '\r']) => Err(Fail::usage(format!("`--{name}` must be one non-empty line"))),
@@ -151,7 +151,8 @@ fn text(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_string()
 }
 
-fn own_claim_model(session: &Session, key: &str) -> Result<String, Fail> {
+/// The model of the caller's own live claim on `key`; none is 114.
+pub(crate) fn own_claim_model(session: &Session, key: &str) -> Result<String, Fail> {
     let answer = my_claims(session)?;
     let now = now_secs();
     let claim = items(&answer).iter().find(|claim| {
@@ -228,11 +229,15 @@ fn changes_requested(step: &Step) -> bool {
     reviewers.is_some_and(|reviewers| reviewers.iter().any(|reviewer| reviewer["state"].as_str() == Some("changes_requested")))
 }
 
-struct StepBranches<'a>(&'a LoreSteps<'a>);
+pub(crate) struct StepBranches<'a>(pub(crate) &'a LoreSteps<'a>);
 
 impl Branches for StepBranches<'_> {
     fn id(&self, name: &str) -> Result<Option<String>, Fail> {
         self.0.find(name)
+    }
+
+    fn message(&self, revision: &str) -> Result<String, Fail> {
+        Ok(crate::step_finish::revision_info(self.0, revision)?.message)
     }
 }
 
@@ -245,6 +250,22 @@ fn added_parent(scan: &Scan, path: &str, changed: &[String]) -> bool {
                 && format!("{}/", file.path.trim_end_matches('/')) == path
         })
         && changed.iter().any(|file| file.starts_with(path))
+}
+
+/// The baseline `step start` saved for task `key` in the session file `stem`.
+pub(crate) fn saved_baseline(session: &Session, stem: &str, key: &str) -> Result<Baseline, Fail> {
+    read_json::<Baseline>(&session.store().step_path(session.name(), stem))?
+        .filter(|saved| saved.task.eq_ignore_ascii_case(key))
+        .ok_or_else(|| Fail::failed(format!("{key}: this session holds no baseline for it: run `tracker step start {key}` first")))
+}
+
+/// The agent that signs the step: `--agent`, else the one the baseline names.
+pub(crate) fn signing_agent(args: &Args, baseline: &Baseline, key: &str) -> Result<String, Fail> {
+    match one_line(args, "agent")? {
+        Some(agent) => Ok(agent),
+        None if !baseline.agent.trim().is_empty() => Ok(baseline.agent.trim().to_string()),
+        None => Err(Fail::usage(format!("{key}: the session's baseline names no agent: pass `--agent <type>`"))),
+    }
 }
 
 /// The commit half of `step submit`; the merge request half continues from what it returns.
@@ -276,9 +297,7 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
             message: format!("{key}: the working copy is on branch {}, not {branch}: switch with `tracker lore -- branch switch {branch}`", scan.branch),
         });
     }
-    let baseline = read_json::<Baseline>(&session.store().step_path(session.name(), &session_key.stem()))?
-        .filter(|saved| saved.task.eq_ignore_ascii_case(key))
-        .ok_or_else(|| Fail::failed(format!("{key}: this session holds no baseline for it: run `tracker step start {key}` first")))?;
+    let baseline = saved_baseline(&session, &session_key.stem(), key)?;
 
     let step = step::compute(&session, key, git, &StepBranches(&steps))?;
     match step.state {
@@ -291,11 +310,7 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
     }
     let key = step.key.clone();
     let model = own_claim_model(&session, &key)?;
-    let agent = match one_line(args, "agent")? {
-        Some(agent) => agent,
-        None if !baseline.agent.trim().is_empty() => baseline.agent.trim().to_string(),
-        None => return Err(Fail::usage(format!("{key}: the session's baseline names no agent: pass `--agent <type>`"))),
-    };
+    let agent = signing_agent(args, &baseline, &key)?;
 
     let changed = changed_set(&scan, &baseline.baseline, &include)?;
     let refused: Vec<&str> = changed.iter().filter(|path| never(path)).map(String::as_str).collect();

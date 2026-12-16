@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::{copied, Branches, Git, GitLog, Step, StepState};
+use super::{Branches, GitLog, Step, StepState};
+use crate::git::{is_copy, Git};
 use crate::auth::{self, Tokens};
 use crate::config::Settings;
 use crate::test_support::{profile, stub, TempDir};
@@ -13,6 +14,12 @@ const OTHER_BRANCH: &str = "841d8dc0fb89edd5855665968a8ed2a4";
 const LIVE: &str = "2999-01-01T00:00:00Z";
 const LAPSED: &str = "2000-01-01T00:00:00Z";
 const TITLE: &str = "feat(x): add x (plan step 3)";
+const MERGE_REVISION: &str = "cda913a7bec59809c7f2ab2d6a2382a2785340a05583efabc0d7293e26f0b436";
+
+/// The message Lore keeps for the merge revision of the step's request.
+fn merge_message() -> String {
+    format!("Merge swg-7: {TITLE}\n\nWhat changed.\n\nCloses SWG-7\n\nTask: SWG-7\nAgent: a\nModel: m")
+}
 
 fn caller(base: &str) -> TempDir {
     let dir = TempDir::new();
@@ -72,6 +79,7 @@ fn request(
     leak(json!({
         "merge_request": {
             "id": id, "number": 9, "title": title, "description": description, "source_branch": source, "state": state, "draft": draft,
+            "merge_revision": if state == "merged" { MERGE_REVISION } else { "" },
         },
         "reviewers": reviewers,
         "merge_allowed": merge_allowed,
@@ -104,6 +112,11 @@ impl Branches for StepBranch {
     fn id(&self, name: &str) -> Result<Option<String>, Fail> {
         assert_eq!(name, "swg-7");
         Ok(self.0.map(str::to_string))
+    }
+
+    fn message(&self, revision: &str) -> Result<String, Fail> {
+        assert_eq!(revision, MERGE_REVISION);
+        Ok(merge_message())
     }
 }
 
@@ -200,14 +213,15 @@ fn merged_with_the_task_not_done_finishes_without_reading_git() {
 
 #[test]
 fn merged_and_done_without_the_git_copy_finishes() {
-    let other = FakeGit(vec![format!("Merge swg-6: {TITLE}\n\nCloses SWG-6\n\nTask: SWG-6"), "feat(x): add x".into()]);
+    let hand_copy = format!("Merge swg-7: {TITLE}\n\nTask: SWG-7\nCo-Authored-By: X <x@x>");
+    let other = FakeGit(vec![format!("Merge swg-6: {TITLE}\n\nCloses SWG-6\n\nTask: SWG-6"), "feat(x): add x".into(), hand_copy]);
     let answers = vec![(200, item("done", "", "", true)), (200, view("merged", 0, false, None))];
     expect(answers, &other, 0, "not-copied", Some("tracker step finish SWG-7"));
 }
 
 #[test]
 fn done_and_copied_has_no_next_command() {
-    let git = FakeGit(vec!["chore: later".into(), format!("Merge swg-7: {TITLE}\n\nWhat changed.\n\nTask: SWG-7\nAgent: a\nModel: m")]);
+    let git = FakeGit(vec!["chore: later".into(), format!("{}\nCo-Authored-By: X <x@x>", merge_message())]);
     let answers = vec![(200, item("done", "", "", true)), (200, view("merged", 0, false, None))];
     expect(answers, &git, 0, "done", None);
     expect(vec![(200, item("done", "", "", false))], &NoGit, 0, "done", None);
@@ -215,7 +229,7 @@ fn done_and_copied_has_no_next_command() {
 
 #[test]
 fn a_newer_request_that_only_mentions_the_task_is_not_its_own() {
-    let git = FakeGit(vec![format!("Merge swg-7: {TITLE}\n\nCloses SWG-7\n\nTask: SWG-7")]);
+    let git = FakeGit(vec![merge_message()]);
     let mention = request(MENTION, OTHER_BRANCH, "feat(y): add y (plan step 4)", "Follows SWG-7.\n\nCloses SWG-70\n", "merged", 0, false, None);
     let answers = vec![(200, item_linking("done", "", "", &[MR, MENTION])), (200, mention), (200, view("merged", 0, false, None))];
     expect(answers, &git, 0, "done", None);
@@ -242,6 +256,7 @@ fn git_finds_a_copy_older_than_fifty_commits() {
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir.path).args(args).output().unwrap();
     assert!(git(&["init", "-q"]).status.success());
     let copy = format!("Merge swg-7: {TITLE}\n\nCloses SWG-7\n\nTask: SWG-7\n");
+    let copy_message = copy.clone();
     let mut stream = String::new();
     for message in std::iter::once(copy).chain((0..60).map(|n| format!("chore: later {n}\n\nTask: SWG-70\n"))) {
         stream.push_str(&format!("commit refs/heads/main\ncommitter t <t@t> 0 +0000\ndata {}\n{message}\n", message.len()));
@@ -258,16 +273,7 @@ fn git_finds_a_copy_older_than_fifty_commits() {
     assert!(git(&["symbolic-ref", "HEAD", "refs/heads/main"]).status.success());
     let messages = Git(Some(&dir.path)).messages("SWG-7").unwrap();
     assert_eq!(messages.len(), 61);
-    assert!(copied(&messages, "SWG-7", TITLE));
-}
-
-#[test]
-fn the_copy_check_needs_the_merge_subject_and_the_task_trailer() {
-    let messages = |message: &str| vec![message.to_string()];
-    assert!(copied(&messages(&format!("Merge swg-7: {TITLE}\n\nTask: SWG-7")), "SWG-7", TITLE));
-    assert!(!copied(&messages(&format!("Merge swg-7: {TITLE}\n\nTask: SWG-70")), "SWG-7", TITLE));
-    assert!(!copied(&messages(&format!("{TITLE}\n\nTask: SWG-7")), "SWG-7", TITLE));
-    assert!(!copied(&messages("Merge swg-7: other\n\nTask: SWG-7"), "SWG-7", TITLE));
+    assert!(messages.iter().any(|message| is_copy(message, &copy_message)));
 }
 
 #[test]
