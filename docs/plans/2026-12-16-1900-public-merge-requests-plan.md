@@ -1,5 +1,6 @@
 # Public merge requests and locks for signed-out visitors
-Version: 1
+Version: 2
+
 Priority: next
 Area: portal
 
@@ -62,6 +63,9 @@ admindiff and admincheck.
   degrades through `viewed_failed`) and `held`. The repository list reads `review.list` with `Who::All`
   (`review_pages.rs:576-613`). The revision page reads `review.revisionComments` only with a session
   (`revision_comments.rs:64`). Each takes `&Session` today.
+
+Owner, 2026-12-16, after step 3's review: add steps 3b and 3c; no splitproof run at the end (step 9 dropped);
+verifyctl only at its basic level (`--fast`).
 
 ### Why not extend X
 
@@ -152,6 +156,23 @@ gateway refuses an op no key policy names; conformance is red for an unlisted fi
 user twin in every list. Goldens and baselines are not blessed here (final step). Verification:
 `cargo test -p apikeys -p review`, `cargo run -p conformancecheck` reading only the new rows' outcome.
 
+### Step 3b (SWG-125): apikeysctl CLI-routes test covers signed-in ops only [core-implementer, sonnet, medium]
+
+(a) `tools/apikeysctl/src/tests.rs` (`the_tracker_cli_routes_match_the_contract_bindings`, ~:454). (b) Red since step 2: the
+test requires `tools/tracker-cli/src/routes.rs` to route every `reviewapi::User` op, and the three public twins are not
+routed (owner, 2026-12-16: the CLI always signs in and has no use for them). (c) The test compares only the ops bound
+with `auth != "none"`; the public ops stay out of the CLI. The test must still fail when a user op is missing from the CLI
+routes. Verification: `cargo test -p apikeysctl`.
+
+### Step 3c (SWG-126): splitproof reads the portal policy from portal.sh [core-implementer, sonnet, medium]
+
+(a) `tools/splitproof/src/tracker_checks.rs` (`PORTAL_POLICY`, ~:51-58), its use at ~:436. (b) The hand copy of
+`SWAROG_PORTAL_API_POLICY` (`scripts/lib/portal.sh:150`) has drifted (8 tracker ops missing) and nothing checks it
+(owner, 2026-12-16). (c) splitproof reads the value from `scripts/lib/portal.sh` at build time (`include_str!` plus the
+one-line shell-assignment parse the apikeysctl test uses; one shared parser, not a second copy), and the hand list is
+deleted. A unit test pins that the parsed list is non-empty and holds a known op from each module prefix. No splitproof run
+(owner: no splitproof at the end of this plan). Verification: `cargo test -p splitproof` (unit tests only), `cargo build -p splitproof`.
+
 ### Step 4 (SWG-117): portal Locks page for visitors [core-implementer, sonnet, medium]
 
 (a) `portal/src/locks_pages.rs` (split `public_routes()` with GET `/r/{id}/locks`; `routes()` keeps the two POSTs and
@@ -208,16 +229,6 @@ rendering without `me`), `portal/src/main.rs`, the `review_pages` tests. (b) Las
 stays behind the session. (c) The list reads `review.publicList` when the repository opened publicly. Tests: a visitor
 gets the open and merged lists through `review.publicList` with no bearer and no New merge request button; private and
 unknown give the not-found page; `/merge-requests` still redirects. Verification: `cargo test -p portal review_pages`.
-
-### Step 9 (SWG-123): split proof of a public merge request read [test-author, opus, medium]
-
-(a) `tools/splitproof/src/review_checks.rs` (or `lorehub_http_checks.rs` beside LP6). (b) After the code is final
-(steps 1-8b landed and reviewed). (c) Fixture: a repository registered as review's checks do (RV1), made public by granting `public-viewer` to the
-anonymous client in authz as `lorehub_http_checks.rs:135` does, with lorehub-svc started with that client id. Through
-gateway-svc with the portal key and no bearer: `review.publicGet` and `review.publicList` on a repository the anonymous client holds `public-viewer` on answer the merge request with
-empty user ids; the same on a private repository is 404; review-svc reaches lorehub-svc's `Revisions::public_read`
-over the internal edge. Revert step 2's access check to allow-all and the private-repository assertion must fail.
-Verification: one splitproof run per the `safe-verification` skill.
 
 ### Step 10 (SWG-124): goldens, docs and gates [core-implementer, sonnet, medium]
 
