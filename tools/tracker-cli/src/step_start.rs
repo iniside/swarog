@@ -1,5 +1,5 @@
 //! `tracker step start <item> --agent <type> --model <m>`: the first command of a step. It refuses staged
-//! changes (110, also uncommitted work on the task branch without this session's baseline) and a working copy on neither `main` nor the task's branch (111), saves the files already
+//! changes (110, also uncommitted work outside the never paths on the task branch without this session's baseline) and a working copy on neither `main` nor the task's branch (111), saves the files already
 //! modified or untracked as the session's baseline for the task (kept when the same task re-runs), claims the task with the model
 //! (114 when someone else holds a live claim), creates and switches to branch `swg-<n>` and logs the event.
 //! Every stage is skipped when it is already done, so a re-run after a partial success continues.
@@ -18,6 +18,7 @@ use crate::lore::{self, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::routes::route;
 use crate::step::{StepState, EXIT_CLAIMED, EXIT_STAGED, EXIT_WRONG_BRANCH};
+use crate::step_submit::never;
 use crate::{emit, session, Ctx, Fail};
 
 const MAIN: &str = "main";
@@ -28,14 +29,29 @@ pub struct Baseline {
     #[serde(default)]
     pub task: String,
     pub baseline: Vec<String>,
+    #[serde(default)]
+    pub agent: String,
 }
 
-/// What `lore --json status --scan` reports: the branch and the changed paths (a directory ends in `/`).
+/// What `lore --json status --scan` reports: the branch, the changed paths (a directory ends in `/`), each changed
+/// node and whether the branch has revisions the remote lacks.
 #[derive(Debug)]
-struct Scan {
-    branch: String,
-    staged: Vec<String>,
-    changed: Vec<String>,
+pub(crate) struct Scan {
+    pub(crate) branch: String,
+    pub(crate) staged: Vec<String>,
+    pub(crate) changed: Vec<String>,
+    pub(crate) files: Vec<ScanFile>,
+    pub(crate) local_ahead: bool,
+    pub(crate) remote_branch: bool,
+}
+
+/// One `repositoryStatusFile` event: `from` is the old path of a move or copy, empty otherwise.
+#[derive(Debug)]
+pub(crate) struct ScanFile {
+    pub(crate) path: String,
+    pub(crate) from: String,
+    pub(crate) action: String,
+    pub(crate) directory: bool,
 }
 
 fn unreadable(why: &str) -> Fail {
@@ -44,21 +60,33 @@ fn unreadable(why: &str) -> Fail {
 
 /// One JSON event per line: `repositoryStatusRevision` (`branchName`), `repositoryStatusFile` (`path`, `type`,
 /// `flagStaged`) and a closing `complete` with `status` 0; any other line shape or a missing part is refused.
-fn parse_scan(output: &str) -> Result<Scan, Fail> {
+pub(crate) fn parse_scan(output: &str) -> Result<Scan, Fail> {
     let (mut branch, mut complete) = (None, false);
-    let (mut staged, mut changed) = (Vec::new(), Vec::new());
+    let (mut staged, mut changed, mut files) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut local_ahead, mut remote_branch) = (false, false);
     for line in output.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let event: Value = serde_json::from_str(line).map_err(|err| unreadable(&format!("{err} in {line:.80}")))?;
         let data = &event["data"];
         match event["tagName"].as_str().ok_or_else(|| unreadable("an event without tagName"))? {
             "repositoryStatusRevision" => {
                 let name = data["branchName"].as_str().filter(|name| !name.is_empty()).ok_or_else(|| unreadable("no branchName"))?;
+                if branch.is_none() {
+                    local_ahead = data["isLocalAhead"].as_i64().unwrap_or(0) != 0;
+                    remote_branch = data["remoteBranchExist"].as_i64().unwrap_or(0) != 0;
+                }
                 branch.get_or_insert_with(|| name.to_string());
             }
             "repositoryStatusFile" => {
                 let path = data["path"].as_str().filter(|path| !path.is_empty()).ok_or_else(|| unreadable("a file without path"))?;
                 let flag = data["flagStaged"].as_bool().ok_or_else(|| unreadable("a file without flagStaged"))?;
-                let path = if data["type"].as_str() == Some("directory") && !path.ends_with('/') { format!("{path}/") } else { path.to_string() };
+                let directory = data["type"].as_str() == Some("directory");
+                files.push(ScanFile {
+                    path: path.trim_end_matches('/').to_string(),
+                    from: data["fromPath"].as_str().unwrap_or_default().to_string(),
+                    action: data["action"].as_str().unwrap_or_default().to_string(),
+                    directory,
+                });
+                let path = if directory && !path.ends_with('/') { format!("{path}/") } else { path.to_string() };
                 if flag {
                     staged.push(path.clone());
                 }
@@ -77,7 +105,7 @@ fn parse_scan(output: &str) -> Result<Scan, Fail> {
     if !complete {
         return Err(unreadable("no complete event"));
     }
-    Ok(Scan { branch, staged, changed })
+    Ok(Scan { branch, staged, changed, files, local_ahead, remote_branch })
 }
 
 fn flag(args: &Args, name: &str) -> Result<String, Fail> {
@@ -88,7 +116,7 @@ fn flag(args: &Args, name: &str) -> Result<String, Fail> {
 }
 
 /// A Lore command that must exit 0; a failing one is exit 1 with Lore's code in the message.
-fn lore_ok(steps: &LoreSteps, words: &[&str]) -> Result<(), Fail> {
+pub(crate) fn lore_ok(steps: &LoreSteps, words: &[&str]) -> Result<(), Fail> {
     match steps.run_code(words)? {
         0 => Ok(()),
         code => Err(Fail::failed(format!("`lore {}` exited {code}", words.join(" ")))),
@@ -132,7 +160,7 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
     let baseline = match read_json::<Baseline>(&baseline_path)?.filter(|saved| saved.task.eq_ignore_ascii_case(key)) {
         Some(first) => first,
         None => {
-            if !on_main && !scan.changed.is_empty() {
+            if !on_main && scan.changed.iter().any(|path| !never(path)) {
                 return Err(Fail::Step {
                     code: EXIT_STAGED,
                     state: "uncommitted-work".to_string(),
@@ -140,7 +168,7 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
                     message: format!("{key}: the task branch {task_branch} has uncommitted work and this session holds no baseline for it: commit or discard that work, or continue from the session that started the step"),
                 });
             }
-            let first = Baseline { task: key.to_string(), baseline: scan.changed };
+            let first = Baseline { task: key.to_string(), baseline: scan.changed, agent: agent.clone() };
             write_json(&baseline_path, &first)?;
             first
         }

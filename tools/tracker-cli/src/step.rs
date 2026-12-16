@@ -17,6 +17,8 @@ use crate::{emit, mr, Ctx, Fail};
 
 pub const EXIT_STAGED: i32 = 110;
 pub const EXIT_WRONG_BRANCH: i32 = 111;
+pub const EXIT_OUT_OF_SCOPE: i32 = 112;
+pub const EXIT_NEVER: i32 = 113;
 pub const EXIT_CLAIMED: i32 = 114;
 pub const EXIT_WAITING: i32 = 120;
 pub const EXIT_CHANGES_REQUESTED: i32 = 121;

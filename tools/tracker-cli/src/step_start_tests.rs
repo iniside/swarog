@@ -1,49 +1,15 @@
-use std::cell::RefCell;
-use std::collections::VecDeque;
-
 use serde_json::Value;
 
 use super::start;
 use crate::auth::{self, Tokens};
 use crate::config::{Env, Settings};
-use crate::lore::Runner;
-use crate::test_support::{profile, stub, Seen, TempDir};
-use crate::{args, report, Ctx, Fail};
+use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
+use crate::{args, report, Ctx};
 
 const SCAN: &str = include_str!("../tests/data/lore_status_scan.jsonl");
 const BRANCH_ID: &str = "01a27bcc1e8f764995b33c17f20004a2";
 const CLAIM: &str = r#"{"token":"tok-1","item":{"key":"SWG-7","claim_expires_at":"2999-01-01T00:00:00Z","claimed_for":""}}"#;
 const EVENT: &str = r#"{"id":1}"#;
-
-struct Scripted {
-    answers: RefCell<VecDeque<(i32, String)>>,
-    calls: RefCell<Vec<String>>,
-}
-
-impl Scripted {
-    fn new(answers: Vec<(i32, String)>) -> Self {
-        Scripted { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
-    }
-
-    fn answer(&self, args: &[String]) -> (i32, String) {
-        self.calls.borrow_mut().push(args.join(" "));
-        self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
-    }
-
-    fn commands(&self) -> Vec<String> {
-        self.calls.borrow().clone()
-    }
-}
-
-impl Runner for Scripted {
-    fn run(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<i32, Fail> {
-        Ok(self.answer(args).0)
-    }
-
-    fn capture(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<(i32, String), Fail> {
-        Ok(self.answer(args))
-    }
-}
 
 /// The recorded scan of this working copy (branch main, six untracked paths), moved to `branch`.
 fn scan_on(branch: &str) -> (i32, String) {
@@ -316,6 +282,19 @@ fn the_task_branch_with_uncommitted_work_and_no_baseline_of_this_task_is_refused
     assert_eq!(ran.commands, ["--json status --scan"]);
     assert!(ran.seen.is_empty());
     assert_eq!(baseline_text(&dir), "");
+}
+
+#[test]
+fn never_paths_on_the_task_branch_are_no_uncommitted_work() {
+    let dir = caller("http://unused");
+    let (_, text) = scan_on("swg-7");
+    let only_never: String =
+        text.lines().filter(|line| !line.contains("repositoryStatusFile") || line.contains(".pyc") || line.contains("launch.json")).collect::<Vec<_>>().join("\n");
+    let ran = run(&dir, vec![(200, CLAIM), (200, EVENT)], vec![(0, only_never), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.commands, ["--json status --scan", "branch info swg-7"]);
+    let saved = baseline_text(&dir);
+    assert!(saved.contains("launch.json") && saved.contains("core-implementer"), "{saved}");
 }
 
 #[test]

@@ -21,6 +21,7 @@ mod routes;
 mod session;
 mod step;
 mod step_start;
+mod step_submit;
 
 #[cfg(test)]
 mod test_support;
@@ -105,6 +106,9 @@ commands:
   mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   step start <item> --agent <type> --model <m>   (the first command of a step: claims the task, creates and switches to branch swg-<n>;
          saves the files already modified or untracked as the session's baseline; refuses staged changes and a wrong branch)
+  step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
+         [--desc <text>] [--agent <type>]   (stages the changed files outside the baseline, checks them against the task's
+         area, commits them with the step's trailers on swg-<n> and pushes)
   step status <item>   (the step's state and its one next command)
   step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
   ready [--project <key>] [--limit <n>]
@@ -143,8 +147,10 @@ commands:
 Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF, else the profile's, and the
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
 --flag values are the whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
-step commands exit 0 or with their state's code: 110 staged changes at start, 111 working copy on the wrong branch,
-114 task claimed by someone else, 120 waiting for review,
+step commands exit 0 or with their state's code: 110 staged changes at start, or uncommitted work on the task branch
+without the session's baseline, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
+113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),
+114 task claimed by someone else (for submit: you hold no live claim on it), 120 waiting for review,
 121 changes requested, 123 merge request draft or closed; with --json that is the error document with `state`
 and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
 merge-request state. The step's merge request is, among the requests linked to the task, the one whose source branch
@@ -239,6 +245,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
         ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &step::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
+        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, &lore::Process, &step::Git(None)),
         ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),

@@ -196,7 +196,7 @@ fn trailer_paragraph(body: &str) -> Option<&str> {
 }
 
 /// The message's own value for a trailer, case-insensitively by name, from its trailer paragraph.
-fn trailer_value<'a>(message: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn trailer_value<'a>(message: &'a str, name: &str) -> Option<&'a str> {
     trailer_paragraph(message)?.lines().filter_map(|line| line.split_once(": ")).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim())
 }
 
@@ -275,25 +275,36 @@ fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
             }
         }
     };
+    let mut trailers = Vec::new();
+    if let Some(task) = task.as_deref() {
+        trailers.push(("Task", task));
+    }
+    if let Some(agent) = agent {
+        trailers.push(("Agent", agent));
+    }
+    if let Some(model) = model {
+        trailers.push(("Model", model));
+    }
+    Ok(with_trailers(message, &trailers))
+}
+
+/// The message with each `(name, value)` trailer it lacks (`Model` also left out when it holds `Co-Authored-By`),
+/// joined to its last paragraph when that holds only trailers, else in a new paragraph.
+pub(crate) fn with_trailers(message: &str, trailers: &[(&str, &str)]) -> String {
     let has = |name: &str| trailer_value(message, name).is_some();
-    let mut lines = Vec::new();
-    if let Some(task) = task {
-        lines.push(format!("Task: {task}"));
-    }
-    if let Some(agent) = agent.filter(|_| !has("Agent")) {
-        lines.push(format!("Agent: {agent}"));
-    }
-    if let Some(model) = model.filter(|_| !has("Model") && !has("Co-Authored-By")) {
-        lines.push(format!("Model: {model}"));
-    }
+    let lines: Vec<String> = trailers
+        .iter()
+        .filter(|(name, _)| !has(name) && !(*name == "Model" && has("Co-Authored-By")))
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
     if lines.is_empty() {
-        return Ok(message.to_string());
+        return message.to_string();
     }
     let body = message.trim_end();
-    Ok(match trailer_paragraph(body) {
+    match trailer_paragraph(body) {
         Some(_) => format!("{body}\n{}", lines.join("\n")),
         None => format!("{body}\n\n{}", lines.join("\n")),
-    })
+    }
 }
 
 #[cfg(test)]

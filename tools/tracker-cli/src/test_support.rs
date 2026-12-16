@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -8,6 +9,8 @@ use std::sync::mpsc;
 use std::thread;
 
 use crate::config::{Env, Profile, Store, DEFAULT_CLIENT_ID};
+use crate::lore::Runner;
+use crate::Fail;
 
 /// One request the stub read.
 #[derive(Debug)]
@@ -119,6 +122,37 @@ pub fn profile(gateway: &str) -> Profile {
         on_behalf_of: None,
         lore_client_id: String::new(),
         api_key_inherited: false,
+    }
+}
+
+/// A Lore runner answering each command with the next scripted (exit code, stdout), recording the commands.
+pub struct Scripted {
+    answers: RefCell<VecDeque<(i32, String)>>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl Scripted {
+    pub fn new(answers: Vec<(i32, String)>) -> Self {
+        Scripted { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
+    }
+
+    fn answer(&self, args: &[String]) -> (i32, String) {
+        self.calls.borrow_mut().push(args.join(" "));
+        self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
+    }
+
+    pub fn commands(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Runner for Scripted {
+    fn run(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<i32, Fail> {
+        Ok(self.answer(args).0)
+    }
+
+    fn capture(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<(i32, String), Fail> {
+        Ok(self.answer(args))
     }
 }
 

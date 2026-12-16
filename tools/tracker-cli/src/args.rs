@@ -1,5 +1,5 @@
 //! Hand-rolled argument parsing: command words, `--flag value` / `--flag=value`, bool flags,
-//! `--help`/`-h`, and `--` ending the flags.
+//! `--help`/`-h`, `-m <message>` for `--message`, and `--` ending the flags.
 
 use crate::Fail;
 
@@ -8,7 +8,7 @@ const VALUE_FLAGS: &[&str] =
     "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
     "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
     "repo", "state", "review", "round-limit", "approvals", "override", "source", "target", "description-file", "reviewer", "file", "line",
-    "side", "head", "agent", "task", "kind", "plan",
+    "side", "head", "agent", "task", "kind", "plan", "message", "include", "extend", "extend-area", "why", "desc",
 ];
 const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft"];
 /// Flags every command accepts.
@@ -42,6 +42,13 @@ pub fn parse(argv: &[String]) -> Result<Args, Fail> {
         }
         if arg == "--help" || arg == "-h" {
             args.help = true;
+            continue;
+        }
+        if arg == "-m" {
+            match rest.next() {
+                Some(value) if !value.starts_with("--") => args.flags.push(("message".to_string(), Some(value.clone()))),
+                _ => return Err(Fail::usage("`-m` needs a value")),
+            }
             continue;
         }
         let Some(flag) = arg.strip_prefix("--") else {

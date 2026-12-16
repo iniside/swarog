@@ -63,6 +63,12 @@ fn help_on_unknown_words_prints_the_command_list_and_exits_2() {
 }
 
 #[test]
+fn the_never_paths_in_the_help_are_step_submits_own() {
+    let listed = format!("113 a never path ({}),", step_submit::NEVER_PATHS.join(", "));
+    assert!(USAGE.contains(&listed), "USAGE lacks {listed}");
+}
+
+#[test]
 fn bare_help_prints_the_whole_usage() {
     for argv in [&[][..], &["help"], &["--help"]] {
         assert_eq!(run_cli(argv), (0, USAGE.to_string(), String::new()), "{argv:?}");

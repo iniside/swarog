@@ -1,0 +1,414 @@
+use serde_json::{json, Value};
+
+use super::{commit_and_push, never, submit};
+use crate::auth::{self, Tokens};
+use crate::config::{write_json, Env, Settings};
+use crate::step::GitLog;
+use crate::step_start::Baseline;
+use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
+use crate::{args, report, session, Ctx, Fail};
+
+const LIVE: &str = "2999-01-01T00:00:00Z";
+const AREA: &str = "a-portal";
+const OTHER_AREA: &str = "a-docs";
+const MR: &str = "7da470ed-6c6e-4c4a-a4fe-198dd6d5e39f";
+const BRANCH_ID: &str = "01a27bcc1e8f764995b33c17f20004a2";
+
+struct NoGit;
+
+impl GitLog for NoGit {
+    fn messages(&self, _: &str) -> Result<Vec<String>, Fail> {
+        panic!("submit never reads the git log of an unmerged step")
+    }
+}
+
+fn leak(value: Value) -> &'static str {
+    Box::leak(value.to_string().into_boxed_str())
+}
+
+fn caller() -> TempDir {
+    let dir = TempDir::new();
+    let store = dir.store();
+    let mut me = profile("http://unused");
+    me.lore_client_id = "lore-cli".into();
+    store.save_profile("me", &me).unwrap();
+    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
+    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
+    let lore = Tokens { access_token: "lore-access".into(), refresh_token: None, expires_at: auth::now_secs() + 900 };
+    auth::save(&store, "me", auth::Slot::Lore, &lore).unwrap();
+    let baseline = Baseline { task: "SWG-7".into(), baseline: vec!["notes.md".into(), "scratch/".into(), "x.pyc".into()], agent: "core-implementer".into() };
+    let stem = session::key(&env(&dir)).unwrap().stem();
+    write_json(&store.step_path("me", &stem), &baseline).unwrap();
+    dir
+}
+
+fn env(dir: &TempDir) -> Env {
+    Env::from_pairs(&[("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()), ("TRACKER_SESSION_ID", "s1")])
+}
+
+/// A file event of the scan: (path, action, from).
+fn scan(branch: &str, files: &[(&str, &str, &str)], local_ahead: bool, remote_branch: bool) -> (i32, String) {
+    let mut lines = vec![json!({ "tagName": "repositoryStatusRevision", "data": {
+        "branchName": branch, "isLocalAhead": i64::from(local_ahead), "remoteBranchExist": i64::from(remote_branch),
+    }})];
+    for (path, action, from) in files {
+        lines.push(json!({ "tagName": "repositoryStatusFile", "data": {
+            "path": path, "action": action, "type": "file", "flagStaged": false, "fromPath": from,
+        }}));
+    }
+    lines.push(json!({ "tagName": "complete", "data": { "status": 0 } }));
+    (0, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))
+}
+
+fn changed(files: &[(&str, &str, &str)]) -> (i32, String) {
+    scan("swg-7", files, false, false)
+}
+
+const WORK: &[(&str, &str, &str)] = &[("portal/app.js", "modify", ""), ("docs/guide.md", "add", ""), ("notes.md", "add", ""), ("x.pyc", "add", "")];
+
+fn item(area: &str, requests: &[&str]) -> &'static str {
+    let links: Vec<Value> = requests.iter().map(|id| json!({ "kind": "implemented-by", "to_kind": "lore-review", "to": id })).collect();
+    leak(json!({
+        "item": { "key": "SWG-7", "project": "p-1", "state": "in-progress", "claimed_by": "u-1", "claim_expires_at": LIVE, "area": area },
+        "links": links,
+    }))
+}
+
+fn claims() -> &'static str {
+    leak(json!({ "items": [{ "key": "SWG-7", "claim_expires_at": LIVE, "claim_model": "claude-x" }], "next": "" }))
+}
+
+fn scope(mode: &str, portal: &[&str]) -> &'static str {
+    leak(json!({
+        "mode": { "mode": mode, "updated_by": "", "updated_at": "" },
+        "areas": [
+            { "area": OTHER_AREA, "name": "docs", "patterns": ["docs/**"] },
+            { "area": AREA, "name": "portal", "patterns": portal },
+        ],
+    }))
+}
+
+fn changes_requested(current: bool) -> &'static str {
+    leak(json!({
+        "merge_request": { "id": MR, "number": 9, "title": "t", "description": "Closes SWG-7", "source_branch": BRANCH_ID, "state": "open", "draft": 0 },
+        "reviewers": [{ "handle": "reviewer #1", "state": "changes_requested", "reviewed_head": "aaaa", "current": current }],
+        "merge_allowed": false,
+        "comments": [],
+        "next_cursor": "",
+    }))
+}
+
+/// The answers before the scope read: the task, the claim check of `compute` and the caller's own claim.
+fn task(area: &str) -> Vec<(u16, &'static str)> {
+    vec![(200, item(area, &[])), (200, claims()), (200, claims())]
+}
+
+fn in_mode(mode: &str) -> Vec<(u16, &'static str)> {
+    let mut http = task(AREA);
+    http.push((200, scope(mode, &["portal/**"])));
+    http
+}
+
+fn ok() -> (i32, String) {
+    (0, String::new())
+}
+
+struct Ran {
+    code: i32,
+    out: String,
+    seen: Vec<Seen>,
+    commands: Vec<String>,
+}
+
+impl Ran {
+    fn document(&self) -> Value {
+        serde_json::from_str(&self.out).unwrap_or_else(|err| panic!("{err}: {}", self.out))
+    }
+
+    fn commit_message(&self) -> &str {
+        let commit = self.commands.iter().find(|command| command.starts_with("commit ")).expect("a commit");
+        &commit["commit ".len()..]
+    }
+}
+
+fn run(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<(i32, String)>) -> Ran {
+    let (base, seen) = stub(http);
+    let mut me = dir.store().profile("me").unwrap().unwrap();
+    me.gateway = base;
+    dir.store().save_profile("me", &me).unwrap();
+    let mut argv: Vec<String> = vec!["--json".into(), "step".into(), "submit".into(), "SWG-7".into()];
+    argv.extend(flags.iter().map(|flag| flag.to_string()));
+    let runner = Scripted::new(lore);
+    let env = env(dir);
+    let ctx = Ctx { env: &env, json: true, profile: None };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = match args::parse(&argv) {
+        Err(fail) => report(&fail, true, &mut out, &mut err),
+        Ok(parsed) => {
+            let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+            match submit(&ctx, &parsed, &words[2..], &mut out, &runner, &NoGit) {
+                Ok(()) => 0,
+                Err(fail) => report(&fail, true, &mut out, &mut err),
+            }
+        }
+    };
+    Ran { code, out: String::from_utf8(out).unwrap(), seen: seen.try_iter().collect(), commands: runner.commands() }
+}
+
+const M: [&str; 2] = ["-m", "feat(x): add x (plan step 5)"];
+
+fn committed(lore: (i32, String)) -> Vec<(i32, String)> {
+    vec![lore, ok(), ok(), ok()]
+}
+
+#[test]
+fn off_mode_commits_the_changed_files_outside_the_baseline_and_lists_nothing() {
+    let dir = caller();
+    let ran = run(&dir, &M, in_mode("off"), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
+    assert_eq!(ran.commit_message(), "feat(x): add x (plan step 5)\n\nTask: SWG-7\nAgent: core-implementer\nModel: claude-x");
+    assert_eq!(ran.commands[3], "push");
+    let document = ran.document();
+    assert_eq!(document["mode"], "off");
+    assert_eq!(document["outside"], json!([]));
+    assert_eq!(document["committed"], true);
+    assert!(ran.seen[3].line.contains("/tracker/projects/p-1/scope"), "{}", ran.seen[3].line);
+}
+
+#[test]
+fn warn_mode_commits_and_keeps_the_files_outside_the_area() {
+    let dir = caller();
+    let ran = run(&dir, &M, in_mode("warn"), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.document()["outside"], json!(["docs/guide.md"]));
+    assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
+}
+
+#[test]
+fn enforce_mode_refuses_a_file_outside_the_area_with_112() {
+    let dir = caller();
+    let ran = run(&dir, &M, in_mode("enforce"), vec![changed(WORK)]);
+    assert_eq!(ran.code, 112, "{}", ran.out);
+    let document = ran.document();
+    assert_eq!(document["state"], "out-of-scope");
+    assert!(document["error"]["message"].as_str().unwrap().contains("docs/guide.md"), "{document}");
+    assert_eq!(ran.commands, ["--json status --scan"]);
+}
+
+#[test]
+fn enforce_mode_passes_a_file_an_extension_covers() {
+    let dir = caller();
+    let by_path = run(&dir, &[M[0], M[1], "--extend", "docs/guide.md", "--why", "the guide names the flag"], in_mode("enforce"), committed(changed(WORK)));
+    assert_eq!(by_path.code, 0, "{}", by_path.out);
+    assert_eq!(by_path.document()["extensions"], json!([{ "kind": "path", "value": "docs/guide.md", "why": "the guide names the flag" }]));
+    let by_area = run(&dir, &[M[0], M[1], "--extend-area", "docs", "--why", "the guide"], in_mode("enforce"), committed(changed(WORK)));
+    assert_eq!(by_area.code, 0, "{}", by_area.out);
+    assert_eq!(by_area.document()["outside"], json!(["docs/guide.md"]));
+    let elsewhere = run(&dir, &[M[0], M[1], "--extend", "docs/other.md", "--why", "no"], in_mode("enforce"), vec![changed(WORK)]);
+    assert_eq!(elsewhere.code, 112, "{}", elsewhere.out);
+}
+
+#[test]
+fn a_task_without_an_area_is_checked_as_off_without_reading_the_scope() {
+    let dir = caller();
+    let ran = run(&dir, &M, task(""), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.document()["mode"], "off");
+    assert_eq!(ran.document()["outside"], json!([]));
+    assert_eq!(ran.seen.len(), 3);
+}
+
+#[test]
+fn a_pathless_area_in_warn_lists_nothing() {
+    let dir = caller();
+    let mut http = task(AREA);
+    http.push((200, scope("warn", &[])));
+    let ran = run(&dir, &M, http, committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.document()["mode"], "off");
+    assert_eq!(ran.document()["outside"], json!([]));
+}
+
+#[test]
+fn a_never_path_is_refused_with_113_in_every_mode() {
+    let dir = caller();
+    let files = [("portal/app.js", "modify", ""), (".env.local", "add", ""), ("tools/__pycache__/a.cpython-314.pyc", "add", "")];
+    let ran = run(&dir, &M, task(""), vec![changed(&files)]);
+    assert_eq!(ran.code, 113, "{}", ran.out);
+    let document = ran.document();
+    assert_eq!(document["state"], "never-path");
+    let message = document["error"]["message"].as_str().unwrap();
+    assert!(message.contains(".env.local") && message.contains("a.cpython-314.pyc") && !message.contains("portal"), "{message}");
+}
+
+#[test]
+fn never_paths_match_as_gitignore_reads_them() {
+    for path in ["x.pyc", "a/b/c.pyc", "a/__pycache__/", "a/__pycache__/b", ".claude/launch.json", ".claude/settings.local.json", "target/", "tools/x/target/debug/a", ".env", "cfg/.env.prod", "tls/k.pem", "k.key"] {
+        assert!(never(path), "{path}");
+    }
+    for path in ["src/launch.json", "docs/target.md", "environment.md", "a.keys", "pyc/x.rs", ".claude/settings.json"] {
+        assert!(!never(path), "{path}");
+    }
+}
+
+#[test]
+fn a_baseline_file_is_left_out_unless_include_names_it() {
+    let dir = caller();
+    let files = [("portal/app.js", "modify", ""), ("notes.md", "modify", ""), ("scratch/a.txt", "add", "")];
+    let left = run(&dir, &M, task(""), committed(changed(&files)));
+    assert_eq!(left.code, 0, "{}", left.out);
+    assert_eq!(left.commands[1], "stage portal/app.js");
+    let taken = run(&dir, &[M[0], M[1], "--include", "notes.md"], task(""), committed(changed(&files)));
+    assert_eq!(taken.code, 0, "{}", taken.out);
+    assert_eq!(taken.commands[1], "stage notes.md portal/app.js");
+    let unknown = run(&dir, &[M[0], M[1], "--include", "portal/app.js"], task(""), vec![changed(&files)]);
+    assert_eq!(unknown.code, 2, "{}", unknown.out);
+}
+
+#[test]
+fn a_move_is_staged_as_its_delete_and_its_add() {
+    let dir = caller();
+    let ran = run(&dir, &M, task(""), committed(changed(&[("portal/new.js", "move", "portal/old.js")])));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage portal/new.js portal/old.js");
+}
+
+#[test]
+fn an_extension_without_why_and_why_without_an_extension_are_usage_errors() {
+    let dir = caller();
+    for flags in [&["--extend", "docs/guide.md"][..], &["--extend-area", "docs"], &["--why", "because"]] {
+        let ran = run(&dir, flags, vec![], vec![]);
+        assert_eq!(ran.code, 2, "{flags:?}: {}", ran.out);
+        assert!(ran.commands.is_empty() && ran.seen.is_empty());
+    }
+}
+
+#[test]
+fn a_commit_while_changes_are_requested_carries_kind_review_fix() {
+    let dir = caller();
+    let http = vec![(200, item("", &[MR])), (200, changes_requested(true)), (200, claims()), (200, claims())];
+    let branch = (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"));
+    let ran = run(&dir, &M, http, vec![changed(WORK), branch, ok(), ok(), ok()]);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "branch info swg-7");
+    assert!(ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"), "{}", ran.commit_message());
+    assert_eq!(ran.document()["state"], "changes-requested");
+}
+
+#[test]
+fn a_second_fix_commit_after_the_head_moved_still_carries_kind_review_fix() {
+    let dir = caller();
+    let http = vec![(200, item("", &[MR])), (200, changes_requested(false)), (200, claims()), (200, claims())];
+    let branch = (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"));
+    let ran = run(&dir, &M, http, vec![changed(WORK), branch, ok(), ok(), ok()]);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.document()["state"], "waiting-for-review");
+    assert!(ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"), "{}", ran.commit_message());
+}
+
+#[test]
+fn a_message_holding_a_signing_trailer_is_a_usage_error() {
+    let dir = caller();
+    for trailer in ["Task: SWG-1", "Agent: other", "Model: other", "Kind: review-fix", "Co-Authored-By: X <x@y>"] {
+        let message = format!("feat(x): y\n\n{trailer}");
+        let ran = run(&dir, &["-m", &message], task(""), vec![changed(WORK)]);
+        assert_eq!(ran.code, 2, "{trailer}: {}", ran.out);
+        assert!(ran.commands.is_empty(), "{trailer}: {:?}", ran.commands);
+    }
+    // A colon line in the body is not a trailer paragraph.
+    let ran = run(&dir, &["-m", "feat(x): y\n\nTask: rename\nwhy it moved"], task(""), committed(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+}
+
+/// A scan event: (path, type, staged).
+fn node(path: &str, kind: &str, staged: bool) -> Value {
+    json!({ "tagName": "repositoryStatusFile", "data": { "path": path, "action": "add", "type": kind, "flagStaged": staged, "fromPath": "" } })
+}
+
+fn scan_of(nodes: &[Value]) -> (i32, String) {
+    let mut lines = vec![json!({ "tagName": "repositoryStatusRevision", "data": { "branchName": "swg-7", "isLocalAhead": 0, "remoteBranchExist": 0 } })];
+    lines.extend(nodes.iter().cloned());
+    lines.push(json!({ "tagName": "complete", "data": { "status": 0 } }));
+    (0, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))
+}
+
+#[test]
+fn a_rerun_after_a_failed_commit_takes_the_staged_parent_directories_as_its_own() {
+    let dir = caller();
+    let staged = [node("new", "directory", true), node("new/dir", "directory", true), node("new/dir/x.rs", "file", true)];
+    let ran = run(&dir, &M, task(""), committed(scan_of(&staged)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage new/dir/x.rs");
+    assert_eq!(ran.document()["changed"], json!(["new/dir/x.rs"]));
+    // A staged directory with no changed file of the step below it is still outside the step.
+    let foreign = [node("other", "directory", true), node("new/dir/x.rs", "file", false)];
+    let ran = run(&dir, &M, task(""), vec![scan_of(&foreign)]);
+    assert_eq!(ran.code, 110, "{}", ran.out);
+    assert!(ran.out.contains("other/"), "{}", ran.out);
+}
+
+#[test]
+fn a_staged_directory_move_without_file_events_is_refused_not_dropped() {
+    // `lore file stage move d e` leaves one staged directory entry standing for the files below it; an unstaged
+    // (dirty) directory move also lists each file's move, which the changed set takes.
+    let dir = caller();
+    let moved = json!({ "tagName": "repositoryStatusFile", "data": { "path": "e", "action": "move", "type": "directory", "flagStaged": true, "fromPath": "d" } });
+    let ran = run(&dir, &M, task(""), vec![scan_of(&[moved])]);
+    assert_eq!(ran.code, 110, "{}", ran.out);
+    assert_eq!(ran.commands, ["--json status --scan"]);
+}
+
+#[test]
+fn a_rerun_with_nothing_to_commit_pushes_only_what_is_not_pushed() {
+    let dir = caller();
+    let only_baseline = [("notes.md", "add", "")];
+    let pushed = run(&dir, &[], task(""), vec![scan("swg-7", &only_baseline, false, true)]);
+    assert_eq!(pushed.code, 0, "{}", pushed.out);
+    assert_eq!(pushed.commands, ["--json status --scan"]);
+    assert_eq!(pushed.document()["pushed"], false);
+    let ahead = run(&dir, &[], task(""), vec![scan("swg-7", &only_baseline, true, true), ok()]);
+    assert_eq!(ahead.code, 0, "{}", ahead.out);
+    assert_eq!(ahead.commands, ["--json status --scan", "push"]);
+    assert_eq!(ahead.document()["committed"], false);
+}
+
+#[test]
+fn a_commit_needs_a_message() {
+    let dir = caller();
+    let ran = run(&dir, &[], task(""), vec![changed(WORK)]);
+    assert_eq!(ran.code, 2, "{}", ran.out);
+    assert_eq!(ran.commands, ["--json status --scan"]);
+}
+
+#[test]
+fn the_wrong_branch_is_111_and_no_live_claim_is_114() {
+    let dir = caller();
+    let wrong = run(&dir, &M, vec![], vec![scan("main", WORK, false, true)]);
+    assert_eq!(wrong.code, 111, "{}", wrong.out);
+    let unclaimed = leak(json!({ "items": [], "next": "" }));
+    let lapsed = item("", &[]).replace(LIVE, "2000-01-01T00:00:00Z");
+    let http = vec![(200, &*Box::leak(lapsed.into_boxed_str())), (200, unclaimed)];
+    let ran = run(&dir, &M, http, vec![changed(WORK)]);
+    assert_eq!(ran.code, 114, "{}", ran.out);
+    assert_eq!(ran.document()["state"], "not-claimed");
+}
+
+#[test]
+fn the_commit_half_returns_what_the_merge_request_half_needs() {
+    let dir = caller();
+    let (base, _seen) = stub(in_mode("warn"));
+    let mut me = dir.store().profile("me").unwrap().unwrap();
+    me.gateway = base;
+    dir.store().save_profile("me", &me).unwrap();
+    let argv: Vec<String> = ["-m", "feat(x): y", "--desc", "What changed."].iter().map(|word| word.to_string()).collect();
+    let parsed = args::parse(&argv).unwrap();
+    let env = env(&dir);
+    let ctx = Ctx { env: &env, json: true, profile: None };
+    let done = commit_and_push(&ctx, &parsed, &["SWG-7"], &Scripted::new(committed(changed(WORK))), &NoGit).unwrap();
+    assert_eq!(done.outside, ["docs/guide.md"]);
+    assert_eq!(done.desc.as_deref(), Some("What changed."));
+    assert_eq!(done.message.as_deref(), Some("feat(x): y"));
+    assert!(done.committed && done.pushed);
+}
