@@ -127,7 +127,8 @@ plus its merge request state). Also out: admindiff/admincheck, the C# client.
    | claimed by someone else, lease live (114) | none, report |
    | in progress, someone else's lease lapsed | `step start` (re-claims, as `claim` allows a lapsed lease) |
    | in progress, no merge request | `step submit` |
-   | merge request draft or closed (123) | `step submit` (makes it ready or reports closed) |
+   | merge request draft (123) | `step submit` (makes it ready) |
+   | merge request closed, not merged (123) | none: a person closed it; report to the owner, never reopen or resubmit (owner, 2026-12-16) |
    | merge request open, no verdict at the head | wait (120) |
    | changes requested (121) | `step comments`, fix, `step submit` |
    | merge allowed | `step finish` |
@@ -234,14 +235,14 @@ an extension without `--why` (usage), the review-fix trailer, the re-run.
 adopt the merge request through `mr create`'s logic with the title from `-m`, the description from `--desc` followed
 by an "## Out of scope" section (the warn files, or the extensions with their reasons) and a `Closes SWG-<n>` line
 when absent, reviewers from `--reviewer`; a later submit updates the description; the event carries the changed
-and outside files in `detail` and the extensions as rows. A draft is made ready; a closed request is reported (123). Tests: first submit creates, second updates without a second request,
+and outside files in `detail` and the extensions as rows. A draft is made ready; a closed request is refused (123, no next command) before anything is staged, committed or pushed. Tests: first submit creates, second updates without a second request,
 the Out of scope section in both modes, `Closes` not duplicated.
 
 ### Step 7 (SWG-75): `step finish` with the git copy [core-implementer, opus, medium]
 
 (a) New `tools/tracker-cli/src/step_finish.rs` and tests, `mr.rs` (the merge sequence exposed as a function that
 returns the message it built; `mr merge`'s own codes and output unchanged), a small git runner beside `Runner`
-(`git status --porcelain`, `git add`, `git commit`, `git log` only), a recorded `lore branch diff` fixture. (b) Last implementer command. (c) Decision 7. Sequence: list the branch's files, skip the merge
+(`git status --porcelain`, `git add`, `git commit`, `git log` only), a recorded `lore branch diff` fixture, recorded after `main` has moved ahead of the branch, to show whether it lists files changed only on `main` (`step submit` reads the same command for its Out of scope list, !36 comment 191bdb0b). (b) Last implementer command. (c) Decision 7. Sequence: list the branch's files, skip the merge
 when `review.get` says merged, else merge (`--override` passed through; a conflict is 130; push refused because
 `main` moved is 132 with `next` naming the recovery and no automatic `sync`, the recovery being untested,
 `lore-merge-request` step 7), git copy, log the event with the revision and the sha. Tests: the copy commits exactly
