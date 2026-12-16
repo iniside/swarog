@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 5
+Version: 6
 
 Priority: next
 Area: tracker
@@ -306,7 +306,9 @@ artifact after the commit.
 (a) `portal/src/gateway/tracker.rs` (`edit_plan`, `ROUTES` `:15-77`), `gateway/tracker_types.rs` (the `PlanEdit` request
 type), `gateway/tracker_tests.rs` (`ROUTES.len()` `:199` and the exercise call), `fake_gateway/tracker_doc_ops.rs` (the
 fake op mirrors the module's rules: version check, legacy 409, per-op fields; it renders with `planmarkdown`, added to
-`portal/Cargo.toml` if absent), `fake_gateway/tracker.rs:314` (route). (b) After 5. (c) The wire half of the portal edit.
+`portal/Cargo.toml` if absent), `fake_gateway/tracker.rs:314` (route), `scripts/lib/portal.sh` (`tracker.editPlan` into the portal policy) and
+`tools/apikeysctl/src/tests.rs` (`CLI_ONLY_TRACKER_OPS` back to five), `portal/src/gateway/tracker.rs:4` comment (step 5 kept
+`editPlan` CLI-only until the portal calls it, review of !50). (b) After 5. (c) The wire half of the portal edit.
 Tests: the gateway call per op, the fake's refusals.
 
 ### Step 9b (SWG-113): portal: plan page structure and edit forms [core-implementer, sonnet, medium]
