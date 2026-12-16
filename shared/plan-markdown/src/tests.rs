@@ -158,3 +158,30 @@ fn spans_locate_the_title_version_and_step_text() {
     let spans: Vec<(usize, &str)> = parsed.steps().map(|(_, s)| (s.line, &parsed.text[s.start..s.end])).collect();
     assert_eq!(spans, [(6, "\nbody\n\n"), (10, "last\n")]);
 }
+
+#[test]
+fn a_render_is_in_the_server_format_and_every_fixture_is_too() {
+    assert_eq!(format_difference(&render(&generated()), &generated()), None);
+    for (name, text) in FIXTURES {
+        let parsed = parse(text, None).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(format_difference(text, &parsed.plan), None, "{name}");
+    }
+}
+
+#[test]
+fn a_missing_blank_line_after_the_title_names_where_the_formats_part() {
+    let text = "# T\nVersion: 1\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n";
+    let plan = parse(text, None).unwrap().plan;
+    assert_eq!(
+        format_difference(text, &plan).as_deref(),
+        Some("after `# T`: the file has `Priority: next`, the server's format has a blank line")
+    );
+    let fixed = text.replace("Version: 1\n", "Version: 1\n\n");
+    assert_eq!(format_difference(&fixed, &parse(&fixed, None).unwrap().plan), None);
+}
+
+#[test]
+fn trailing_spaces_extra_blank_lines_and_the_version_line_are_not_differences() {
+    let text = "# T\nVersion: 3\n\n\n## Steps   \n\n\n### Step 1: a [x]\n\nbody  \n\n\n";
+    assert_eq!(format_difference(text, &parse(text, None).unwrap().plan), None);
+}

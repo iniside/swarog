@@ -45,6 +45,49 @@ pub fn render(plan: &Plan) -> String {
     out
 }
 
+/// A plan file for comparing: LF lines without trailing whitespace, one blank line where there are several, no
+/// blank lines at either end, and no header `Version:` or `Status:` line.
+pub fn normalised(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut header = true;
+    for line in text.lines() {
+        let line = line.trim_end();
+        header &= !line.starts_with("## ");
+        if header && (line.starts_with("Version:") || line.starts_with("Status:")) {
+            continue;
+        }
+        if line.is_empty() && out.last().is_none_or(|last| last.is_empty()) {
+            continue;
+        }
+        out.push(line);
+    }
+    while out.last() == Some(&"") {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// Where `text` leaves the layout [`render`] gives `plan` (both [`normalised`]), as `after <line>: the file has
+/// <line>, the server's format has <line>`; `None` when they agree. A plan sync is refused while they differ.
+pub fn format_difference(text: &str, plan: &Plan) -> Option<String> {
+    let (file, server) = (normalised(text), normalised(&render(plan)));
+    if file == server {
+        return None;
+    }
+    let (file, server): (Vec<&str>, Vec<&str>) = (file.split('\n').collect(), server.split('\n').collect());
+    let at = file.iter().zip(&server).position(|(a, b)| a != b).unwrap_or(file.len().min(server.len()));
+    let shown = |line: Option<&&str>| match line {
+        None => "the end of the plan".to_string(),
+        Some(&"") => "a blank line".to_string(),
+        Some(line) => format!("`{line}`"),
+    };
+    let after = match at {
+        0 => "at the start".to_string(),
+        _ => format!("after {}", shown(file.get(at - 1))),
+    };
+    Some(format!("{after}: the file has {}, the server's format has {}", shown(file.get(at)), shown(server.get(at))))
+}
+
 /// A body and the blank line after it; nothing for an empty body.
 fn block(out: &mut String, body: &str) {
     if !body.is_empty() {

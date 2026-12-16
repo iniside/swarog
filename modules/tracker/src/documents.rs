@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use authzapi::Principal;
 use opsapi::Error;
-use planmarkdown::{parse, render, trim_blank, Plan, Section, Step};
+use planmarkdown::{normalised, parse, render, trim_blank, Plan, Section, Step};
 use trackerapi::{
     DocSection, DocStep, DocumentSynced, MAX_AREA_NAME_BYTES, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_SECTIONS,
     MAX_DOC_STEPS, MAX_SLUG_BYTES, MAX_STEP_TAGS, MAX_TAG_BYTES, MAX_TITLE_BYTES, WRITE,
@@ -181,28 +181,6 @@ pub(crate) struct Rendered {
     pub(crate) same: String,
     pub(crate) sections: String,
     pub(crate) key_at: Vec<Option<i32>>,
-}
-
-/// A plan file for comparing: LF lines without trailing whitespace, one blank line where there are several, no
-/// blank lines at either end, and no header `Version:` or `Status:` line.
-fn normalised(text: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut header = true;
-    for line in text.lines() {
-        let line = line.trim_end();
-        header &= !line.starts_with("## ");
-        if header && (line.starts_with("Version:") || line.starts_with("Status:")) {
-            continue;
-        }
-        if line.is_empty() && out.last().is_none_or(|last| last.is_empty()) {
-            continue;
-        }
-        out.push(line);
-    }
-    while out.last() == Some(&"") {
-        out.pop();
-    }
-    out.join("\n")
 }
 
 /// The plan `sync` stores, rendered from its header, sections and steps (each step's text its range of `body`); the

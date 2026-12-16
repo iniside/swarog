@@ -21,10 +21,20 @@ pub fn load(file: &str) -> Result<Plan, Fail> {
     plan::parse(file, name, &text, allowed.as_deref()).map_err(|errors| Fail::usage(errors.join("\n")))
 }
 
+/// Refuses, as a usage error, a plan file outside the layout the server renders; the server refuses its sync with
+/// "client and server plan format differ", which names no line.
+fn in_server_format(file: &str, parsed: &Plan) -> Result<(), Fail> {
+    match planmarkdown::format_difference(&parsed.markdown.text, &parsed.markdown.plan) {
+        None => Ok(()),
+        Some(difference) => Err(Fail::usage(format!("{file}: not in the server's plan format, {difference}"))),
+    }
+}
+
 pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["project"])?;
     let file = args::one_word(rest, "a plan file")?;
     let parsed = load(file)?;
+    in_server_format(file, &parsed)?;
     let keyed: Vec<(&Step, &StepSpan)> = parsed.steps().filter(|(step, _)| step.key.is_some()).collect();
     if !keyed.is_empty() {
         let session = Session::open(ctx)?;
@@ -71,6 +81,7 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     args.only(&["project", "expected-version", "on-behalf-of", "model"])?;
     let file = args::one_word(rest, "a plan file")?;
     let parsed = load(file)?;
+    in_server_format(file, &parsed)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let plan = &parsed.markdown.plan;

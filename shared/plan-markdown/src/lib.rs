@@ -16,7 +16,7 @@ mod parse;
 mod render;
 
 pub use parse::{parse, trim_blank};
-pub use render::render;
+pub use render::{format_difference, normalised, render};
 
 pub const MAX_DOC_BODY_BYTES: usize = 524_288;
 pub const MAX_DOC_STEPS: usize = 200;

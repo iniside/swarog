@@ -162,7 +162,7 @@ when title or body changed, each step becomes a `task` item linked `part-of` the
 the file moves its task to `obsolete`, and item keys named in the body outside step headings are linked `addresses`.
 Both link kinds are written by sync only; `link` and `unlink` refuse them. A re-sync of an unchanged file changes nothing.
 
-Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>`; offline errors exit 2 before any call):
+Format, checked by `tracker doc check` (a parse error is `<file>:<line>: <message>`; offline errors exit 2 before any call):
 
 - title `# <title>`, an optional `Version: N` line right under it (the old position, under a `Status:` line, still parses),
   optional `Priority: <p>` and `Area: <name>` lines anywhere in the header
@@ -173,7 +173,11 @@ Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>
 - step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`; `<id>` is
   `\d+[a-z]?` and unique, the file's order being the step order (ids need not ascend); tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
   `.agents/shared/plan-tags.toml` (found from the git root) only when that file exists;
-- limits: body 512 KiB, 200 steps, step text 64 KiB, `<id>: <title>` 255 bytes.
+- limits: body 512 KiB, 200 steps, step text 64 KiB, `<id>: <title>` 255 bytes;
+- the layout the server renders (`planmarkdown::render`): a blank line after the title and `Version:` lines, `Priority:`
+  before `Area:` and a blank line after them, one blank line around every heading. Trailing spaces, extra blank lines and
+  the `Version:` line are not compared. A file outside it is refused by `doc check` and by `doc sync` before any call:
+  `<file>: not in the server's plan format, after <line>: the file has <line>, the server's format has <line>`.
 
 `doc sync` sends `Priority:` and `Area:` as `priority` and `area` (empty when absent); the server applies them only to
 the step tasks it creates, so a value changed by hand later is not brought back.

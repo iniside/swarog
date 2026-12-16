@@ -245,7 +245,7 @@ fn a_failed_rewrite_names_the_version_and_every_key() {
 fn sync_sends_the_priority_and_area_lines_and_empty_when_absent() {
     let (base, seen) = stub(vec![(200, SYNCED_TWO), (200, SYNCED_TWO)]);
     let dir = caller(&base);
-    let with = TWO_NEW.replace("# Demo\n", "# Demo\nPriority: next\nArea: tracker\n");
+    let with = TWO_NEW.replace("# Demo\n", "# Demo\n\nPriority: next\nArea: tracker\n");
     let file = plan_file(&dir, &with);
     assert_eq!(run(&dir.env(), &["doc", "sync", &file]).0, 0);
     let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
@@ -264,5 +264,19 @@ fn check_refuses_a_duplicate_area_line_before_any_call() {
     let (code, _, err) = run(&dir.env(), &["doc", "check", &file]);
     assert_eq!(code, crate::EXIT_USAGE, "{err}");
     assert!(err.contains("a second `Area:` line"), "{err}");
+    assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+#[test]
+fn check_and_sync_name_where_the_file_leaves_the_server_format_before_any_call() {
+    let (base, seen) = stub(vec![]);
+    let dir = caller(&base);
+    let file = plan_file(&dir, "# Demo\nVersion: 1\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n");
+    for verb in ["check", "sync"] {
+        let (code, _, err) = run(&dir.env(), &["doc", verb, &file]);
+        assert_eq!(code, crate::EXIT_USAGE, "{verb}: {err}");
+        let wanted = format!("{file}: not in the server's plan format, after `# Demo`: the file has `Priority: next`, the server's format has a blank line");
+        assert!(err.contains(&wanted), "{verb}: {err}");
+    }
     assert!(seen.recv_timeout(Duration::from_millis(200)).is_err());
 }
