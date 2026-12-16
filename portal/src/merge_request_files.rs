@@ -429,13 +429,14 @@ async fn render(
     banner: Option<Banner>,
     status: StatusCode,
 ) -> Response {
-    let Read { repository, token, view, repo_name, ends } = match read_merge_request(portal, session, id, mr, "").await {
+    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(portal, Some(session), id, mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
     let repo_href = format!("/r/{}", repository.hex());
     let mr = &view.merge_request;
     let now = now_ms();
+    let token = token(session).await;
     let review = portal.gateway.review(&token);
     let source = ends.source.as_ref().map(|branch| branch.name.as_str());
     let ((compared, revisions), marks, locks) = tokio::join!(
@@ -456,7 +457,7 @@ async fn render(
             }
         },
         review.viewed_files(&mr.id, "", VIEWED_PAGE),
-        held(portal, session, &token, &repository, source),
+        held(portal, Some(&session.user_id), Some(&token), &repository, source),
     );
     let locks_failed = source.is_some() && locks.is_none();
     let locks_more = locks.as_ref().is_some_and(|held| held.more);
@@ -489,7 +490,7 @@ async fn render(
         revisions_count: revisions,
         binary,
         viewed_count: None,
-        may: may(mr, session),
+        may: may(mr, Some(session)),
         cursor: "",
         open: "",
         edit_title: mr.title.clone(),

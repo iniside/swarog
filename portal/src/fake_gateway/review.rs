@@ -16,6 +16,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 
 use super::{record, FakeGateway, Head};
+use crate::views::UNKNOWN_USER;
 
 #[path = "review_revisions.rs"]
 mod revisions;
@@ -173,7 +174,7 @@ impl Reviews {
         merge_request
     }
 
-    fn push_timeline(&mut self, id: &str, kind: &str, actor_id: &str, actor_handle: &str, detail: &str) {
+    pub(crate) fn push_timeline(&mut self, id: &str, kind: &str, actor_id: &str, actor_handle: &str, detail: &str) {
         let event = json!({
             "id": self.next_uuid(),
             "kind": kind,
@@ -844,9 +845,12 @@ async fn timeline(
 fn clear_user_ids(value: &mut Value) {
     match value {
         Value::Object(map) => {
+            let reviewers = map.get("kind").and_then(Value::as_str) == Some("reviewers");
             for (key, entry) in map.iter_mut() {
                 if matches!(key.as_str(), "author_id" | "user_id" | "actor_id" | "override_by") {
                     *entry = json!("");
+                } else if let (true, "detail", Some(detail)) = (reviewers, key.as_str(), entry.as_str()) {
+                    *entry = json!(reviewers_detail_without_ids(detail));
                 } else {
                     clear_user_ids(entry);
                 }
@@ -855,6 +859,16 @@ fn clear_user_ids(value: &mut Value) {
         Value::Array(items) => items.iter_mut().for_each(clear_user_ids),
         _ => {}
     }
+}
+
+/// A reviewers timeline row's `detail` with each removed reviewer named by user id named "unknown user", as
+/// review's public reads rewrite it.
+fn reviewers_detail_without_ids(detail: &str) -> String {
+    let token = |token: &str| {
+        let label = token.trim_start_matches(['+', '-']);
+        if is_uuid_text(label) { format!("{}{UNKNOWN_USER}", &token[..token.len() - label.len()]) } else { token.to_string() }
+    };
+    detail.split(',').map(token).collect::<Vec<_>>().join(",")
 }
 
 /// `response` with every user id of its JSON body empty, as the public ops answer.

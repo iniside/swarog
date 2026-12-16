@@ -276,7 +276,6 @@ impl Gateway {
 
     /// The review ops as the signed-in user (`Some(bearer)`) or anonymously (`None`: only the `auth = "none"` reads of
     /// one repository, every other op Unauthorized before any call).
-    #[allow(dead_code)]
     pub(crate) fn review_as<'a>(&'a self, bearer: Option<&'a str>) -> Review<'a> {
         Review { gateway: self, bearer }
     }

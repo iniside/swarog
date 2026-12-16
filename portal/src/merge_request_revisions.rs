@@ -154,7 +154,7 @@ async fn view(
     Extension(session): Extension<Arc<Session>>,
     Path((id, mr)): Path<(String, String)>,
 ) -> Response {
-    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(&portal, &session, &id, &mr, "").await {
+    let Read { repository, view, repo_name, ends, .. } = match read_merge_request(&portal, Some(&session), &id, &mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };

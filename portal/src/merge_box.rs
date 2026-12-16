@@ -133,12 +133,12 @@ async fn kinds(repo: &Repo<'_>, diff: &Diff, paths: &[String]) -> Vec<String> {
     kinds
 }
 
-/// The diff from the target branch's head to the merge request's source head, as `session`'s user reads
+/// The diff from the target branch's head to the merge request's source head, as `session`'s user (none: a visitor) reads
 /// `repository`: its mergeability, the kinds of its conflicting paths ([`kinds`]) and the paths it changes, `None`
 /// when they are not all known.
 async fn mergeability(
     portal: &Portal,
-    session: &Session,
+    session: Option<&Session>,
     repository: RepositoryId,
     mr: &MergeRequest,
     ends: &Ends,
@@ -146,7 +146,7 @@ async fn mergeability(
     let read = async {
         let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
         let target = ends.target.as_ref().ok_or_else(|| not_found("the target branch was not read"))?;
-        let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+        let repo = Repo::open(portal, session, repository, Instant::now()).await?;
         let diff = merge_diff(&repo, target.latest.clone(), Bytes::from(source)).await?;
         let mergeability = Mergeability::of(&diff);
         let kinds = match &mergeability {
@@ -173,11 +173,12 @@ pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) ->
 }
 
 /// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;
-/// `None` for a merge request that is not open, which reads nothing.
+/// `None` for a merge request that is not open, which reads nothing. The locks are read with `bearer` (none:
+/// `lorehub.publicLocks`).
 pub(crate) async fn read(
     portal: &Portal,
-    session: &Session,
-    token: &str,
+    session: Option<&Session>,
+    bearer: Option<&str>,
     repository: RepositoryId,
     mr: &MergeRequest,
     ends: &Ends,
@@ -188,7 +189,7 @@ pub(crate) async fn read(
     let ((mergeability, kinds, changed), locks) =
         tokio::join!(
         mergeability(portal, session, repository, mr, ends),
-        held(portal, session, token, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
+        held(portal, session.map(|session| session.user_id.as_str()), bearer, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
     );
     Some(Reads { mergeability, kinds, locks: locks.map(|held| held.on(changed.as_ref())) })
 }

@@ -1,4 +1,5 @@
-//! A merge request's Conversation page, `GET /r/{id}/mr/{mr}`, and its forms: `POST /r/{id}/mr/{mr}/comment` (a
+//! A merge request's Conversation page, `GET /r/{id}/mr/{mr}` (open to a visitor without a session on a public repository,
+//! who sees no form), and its forms: `POST /r/{id}/mr/{mr}/comment` (a
 //! comment or, with `thread_root`, a reply), `resolve`, `review`, `close`, `reopen`, `ready`, `reviewers` and `edit`. A form
 //! checks the session's CSRF token before any call and sends its op once. An op that took it answers 303 to the page (its
 //! cursor kept), so a reload reads the page and never sends the op again; a refusal is the page read again with the
@@ -22,7 +23,6 @@ use crate::branch_names::Ends;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::review::{MergeRequest, MergeRequestView, NewComment, ReviewComment, Reviewer, TimelineEvent};
 use crate::gateway::OpError;
-use crate::history_pages::READS_TIME;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::Count;
 use crate::lore::RepositoryId;
@@ -31,22 +31,24 @@ use crate::merge_box::{self, MergeBox, Reads};
 use crate::merge_request_files::{compare, diff_pair};
 use crate::merge_request_panel::{head_revision, read_implements, HeadRevision, Implements};
 use crate::merge_request_revisions::source_history;
+use crate::merge_request_timeline::{read_timeline, timeline_row, TimelineRow};
 use crate::pages::{ago, encode_path, rfc3339_ms};
-use crate::pages_history::{binary_view, unhex, BinaryView, DIFF_CAP_LABEL};
+use crate::pages_history::{binary_view, BinaryView, DIFF_CAP_LABEL};
 use crate::read_budget;
-use crate::repository_names::{Names, UNKNOWN_REPOSITORY};
+use crate::repository_names::{self, Names, UNKNOWN_REPOSITORY};
 use crate::session::Session;
-use crate::views::{initials, User};
+use crate::views::{initials, User, UNKNOWN_USER};
 use crate::{markdown, Portal};
 
 /// Comments per page.
 const PAGE: u32 = 50;
-/// Timeline events per page.
-const TIMELINE_LIMIT: i64 = 100;
+/// `GET /r/{id}/mr/{mr}`, which a visitor without a session may read.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/mr/{mr}", get(view))
+}
 
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/r/{id}/mr/{mr}", get(view))
         .route("/r/{id}/mr/{mr}/comment", post(comment))
         .route("/r/{id}/mr/{mr}/resolve", post(resolve))
         .route("/r/{id}/mr/{mr}/review", post(review))
@@ -181,21 +183,6 @@ struct ReviewerRow {
 }
 
 #[derive(Serialize)]
-struct TimelineRow {
-    tone: &'static str,
-    icon: &'static str,
-    actor: String,
-    lead: &'static str,
-    handles: Vec<String>,
-    removed: Vec<String>,
-    file: String,
-    rev_short: String,
-    rev_href: Option<String>,
-    extra: String,
-    when: String,
-}
-
-#[derive(Serialize)]
 struct Person {
     handle: String,
     initials: String,
@@ -288,7 +275,7 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
         title: mr.title.clone(),
         badge,
         state,
-        author: mr.author_handle.clone(),
+        author: named(&mr.author_handle),
         initials: initials(&mr.author_handle),
         source: ends.source_name(),
         target: ends.target_name(),
@@ -297,6 +284,11 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
         labels: mr.labels.clone(),
         comments: mr.comment_count,
     }
+}
+
+/// `handle`, or [`UNKNOWN_USER`] for the empty handle of an account review no longer names.
+fn named(handle: &str) -> String {
+    if handle.is_empty() { UNKNOWN_USER.to_string() } else { handle.to_string() }
 }
 
 fn badge(mr: &MergeRequest) -> (&'static str, String) {
@@ -311,7 +303,7 @@ fn badge(mr: &MergeRequest) -> (&'static str, String) {
 
 fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment {
     Comment {
-        author: comment.author_handle.clone(),
+        author: named(&comment.author_handle),
         initials: initials(&comment.author_handle),
         when: when(&comment.created_at, now),
         file: comment.file.clone(),
@@ -373,142 +365,7 @@ fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
         "changes_requested" => ("changes", "Changes requested"),
         _ => ("pending", "Pending"),
     };
-    ReviewerRow { handle: reviewer.handle.clone(), initials: initials(&reviewer.handle), class, label, stale: reviewer.state == "approved" && !reviewer.current, rounds: reviewer.rounds }
-}
-
-fn is_uuid(text: &str) -> bool {
-    text.len() == 36
-        && text.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
-}
-
-fn timeline_rev(detail: &str, repo_href: &str) -> (String, Option<String>) {
-    if detail.is_empty() {
-        return (String::new(), None);
-    }
-    let short: String = detail.chars().take(7).collect();
-    let href = unhex(detail).map(|_| format!("{repo_href}/rev/{}", encode_path(detail)));
-    (short, href)
-}
-
-fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> TimelineRow {
-    let actor = event.actor_handle.trim().to_string();
-    let empty = actor.is_empty();
-    let when = when(&event.created_at, now);
-    let mut row = TimelineRow {
-        tone: "",
-        icon: "branch",
-        actor,
-        lead: "",
-        handles: Vec::new(),
-        removed: Vec::new(),
-        file: String::new(),
-        rev_short: String::new(),
-        rev_href: None,
-        extra: String::new(),
-        when,
-    };
-    match event.kind.as_str() {
-        "opened" => {
-            row.lead = if empty { "Opened" } else { "opened" };
-        }
-        "ready" => {
-            row.icon = "ok";
-            row.lead = if empty { "Marked ready for review" } else { "marked ready for review" };
-        }
-        "edited" => {
-            row.icon = "edit";
-            row.lead = if empty { "Edited title or description" } else { "edited title or description" };
-        }
-        "reviewers" => {
-            row.icon = "user";
-            let mut added = Vec::new();
-            let mut removed = Vec::new();
-            for part in event.detail.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-                if let Some(handle) = part.strip_prefix('+') {
-                    if !handle.is_empty() {
-                        added.push(handle.to_string());
-                    }
-                } else if let Some(handle) = part.strip_prefix('-') {
-                    if !handle.is_empty() {
-                        removed.push(handle.to_string());
-                    }
-                }
-            }
-            if !added.is_empty() {
-                row.lead = if empty { "Requested review from" } else { "requested review from" };
-                row.handles = added;
-                row.removed = removed;
-            } else if !removed.is_empty() {
-                row.lead = if empty { "Removed reviewer" } else { "removed reviewer" };
-                row.handles = removed;
-            } else {
-                row.lead = if empty { "Updated reviewers" } else { "updated reviewers" };
-            }
-        }
-        "pushed" => {
-            row.icon = "commit";
-            row.lead = if empty { "Pushed" } else { "pushed" };
-            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
-        }
-        "reviewed" => match event.detail.as_str() {
-            "approve" => {
-                row.tone = " ok";
-                row.icon = "ok";
-                row.lead = if empty { "Approved" } else { "approved" };
-            }
-            "request_changes" => {
-                row.tone = " err";
-                row.icon = "err";
-                row.lead = if empty { "Requested changes" } else { "requested changes" };
-            }
-            _ => {
-                row.icon = "user";
-                row.lead = if empty { "Reviewed" } else { "reviewed" };
-            }
-        },
-        "resolved" => {
-            row.tone = " ok";
-            row.icon = "ok";
-            row.lead = if empty { "Resolved a thread" } else { "resolved a thread" };
-            if !event.detail.is_empty() && !is_uuid(&event.detail) {
-                row.file = event.detail.clone();
-            }
-        }
-        "closed" => {
-            row.tone = " err";
-            row.icon = "err";
-            row.lead = if empty { "Closed" } else { "closed" };
-        }
-        "reopened" => {
-            row.lead = if empty { "Reopened" } else { "reopened" };
-        }
-        "merged" => {
-            row.tone = " ok";
-            row.icon = "merged";
-            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
-            row.lead = match (empty, row.rev_short.is_empty()) {
-                (true, true) => "Merged",
-                (true, false) => "Merged as",
-                (false, true) => "merged",
-                (false, false) => "merged as",
-            };
-        }
-        "overridden" => {
-            row.tone = " warn";
-            row.icon = "warn";
-            (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
-            row.lead = match (empty, row.rev_short.is_empty()) {
-                (true, true) => "Overrode review blockers",
-                (true, false) => "Overrode review blockers at",
-                (false, true) => "overrode review blockers",
-                (false, false) => "overrode review blockers at",
-            };
-        }
-        other => {
-            row.extra = other.to_string();
-        }
-    }
-    row
+    ReviewerRow { handle: named(&reviewer.handle), initials: initials(&reviewer.handle), class, label, stale: reviewer.state == "approved" && !reviewer.current, rounds: reviewer.rounds }
 }
 
 /// The author, then each other comment author of this page, each once.
@@ -528,7 +385,8 @@ pub(crate) fn query_value(text: &str) -> String {
 
 /// What one read of the page holds.
 struct Input<'a> {
-    session: &'a Session,
+    /// The session that may write here: none for a visitor, or a user who reads the repository publicly.
+    session: Option<&'a Session>,
     user: Option<User>,
     repo_name: String,
     repo_href: String,
@@ -548,10 +406,9 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, implements, timeline, kept, banner, now } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
-    let open = mr.state == "open";
     let may = may(mr, session);
     let head = head(mr, &ends, &repo_href, now);
-    let threads = threads(&view.comments, open, &kept, &repo_href, now);
+    let threads = threads(&view.comments, may.comment, &kept, &repo_href, now);
     let timeline = timeline.iter().map(|ev| timeline_row(ev, &repo_href, now)).collect();
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
@@ -602,8 +459,11 @@ fn conversation(input: Input<'_>) -> ConversationPage {
 }
 
 /// The forms the caller of `session` may use on merge request `mr`: the author edits an open one and marks a draft
-/// ready, anyone else reviews it.
-pub(crate) fn may(mr: &MergeRequest, session: &Session) -> May {
+/// ready, anyone else reviews it; without a session that may write, none.
+pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
+    let Some(session) = session else {
+        return May { edit: false, ready: false, review: false, close: false, reopen: false, comment: false };
+    };
     let open = mr.state == "open";
     let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
     May {
@@ -655,65 +515,86 @@ pub(crate) async fn revision_count(
 /// Merge request `mr` with comment page `cursor` as a page of repository `id` (as the URL wrote it) reads it.
 pub(crate) struct Read {
     pub(crate) repository: RepositoryId,
-    pub(crate) token: String,
+    /// The user's token, or none when the repository was opened publicly: the review reads are the public ops.
+    pub(crate) bearer: Option<String>,
     pub(crate) view: MergeRequestView,
     pub(crate) repo_name: String,
     pub(crate) ends: Ends,
 }
 
 /// Reads what [`Read`] holds; the page to answer instead (boxed: a response is large) when there is none. A repository id that is not one, or a
-/// merge request of another repository, is the not-found page.
+/// merge request of another repository, is the not-found page. The repository opens first: opened with the anonymous
+/// client's token (no session, or one with no grant there) the merge request is read with the public ops, and for a
+/// visitor a repository that does not open is the page of that failure.
 pub(crate) async fn read_merge_request(
     portal: &Portal,
-    session: &Session,
+    session: Option<&Session>,
     id: &str,
     mr: &str,
     cursor: &str,
 ) -> Result<Read, Box<Response>> {
     let Some(repository) = RepositoryId::parse(id) else {
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
-        return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
+        return Err(Box::new(failed(portal, session, &BrowseError::NotFound).await));
     };
     let hex = repository.hex();
-    let token = session.login.lock().await.access_token.clone();
-    let review = portal.gateway.review(&token);
-    let (view, names) = tokio::join!(review.get(mr, cursor, PAGE), portal.gateway.repository_names(&token));
+    let opened = Repo::open(portal, session, repository, Instant::now()).await;
+    let bearer = match (session, &opened) {
+        (None, Err(error)) => return Err(Box::new(failed(portal, None, error).await)),
+        (Some(_), Ok(repo)) if repo.opened_publicly() => None,
+        (Some(session), _) => Some(token(session).await),
+        (None, Ok(_)) => None,
+    };
+    let review = portal.gateway.review_as(bearer.as_deref());
+    let name = async {
+        match (bearer.as_deref(), session, &opened) {
+            (Some(token), Some(session), _) => match portal.gateway.repository_names(token).await {
+                Ok((by_id, more)) => {
+                    let mut names = Names { by_id, more };
+                    names.complete(portal, session, [hex.as_str()]).await;
+                    names.name_of(&hex)
+                }
+                Err(error) => {
+                    read_budget::failed("the repository name", &error);
+                    UNKNOWN_REPOSITORY.to_string()
+                }
+            },
+            (_, _, Ok(repo)) => match repo.record().await {
+                Ok(record) => repository_names::shown(&record.name),
+                Err(error) => {
+                    read_budget::failed("the repository name", &error);
+                    UNKNOWN_REPOSITORY.to_string()
+                }
+            },
+            _ => UNKNOWN_REPOSITORY.to_string(),
+        }
+    };
+    let (view, repo_name) = tokio::join!(review.get(mr, cursor, PAGE), name);
     let view = match view {
         Ok(view) if view.merge_request.repository.eq_ignore_ascii_case(&hex) => view,
         Ok(view) => {
             tracing::warn!("merge request {mr} is in repository {}, not {hex}", view.merge_request.repository);
-            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
+            return Err(Box::new(failed(portal, session, &BrowseError::NotFound).await));
         }
         // A cursor the URL carries that review.get refuses names no page.
         Err(OpError::Invalid(reason)) => {
             tracing::warn!("review.get of {mr} refused: {reason}");
-            return Err(Box::new(failed(portal, Some(session), &BrowseError::NotFound).await));
+            return Err(Box::new(failed(portal, session, &BrowseError::NotFound).await));
         }
-        Err(error) => return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
-    };
-    let repo_name = match names {
-        Ok((by_id, more)) => {
-            let mut names = Names { by_id, more };
-            names.complete(portal, session, [hex.as_str()]).await;
-            names.name_of(&hex)
-        }
-        Err(error) => {
-            read_budget::failed("the repository name", &error);
-            UNKNOWN_REPOSITORY.to_string()
-        }
+        Err(error) => return Err(Box::new(failed(portal, session, &BrowseError::from(error)).await)),
     };
     let ends = Ends::read(portal, session, repository, &view.merge_request).await;
-    Ok(Read { repository, token, view, repo_name, ends })
+    Ok(Read { repository, bearer, view, repo_name, ends })
 }
 
 /// The counts of `mr` with its branches `ends`, read together within [`COUNT_BUDGET`]: one history read from the
 /// source head back to the fork point, and the files diff the Files changed tab shows (the same [`diff_pair`]) with the
 /// content of its first files, whose sizes alone make the binary totals.
-async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Counts {
+async fn counts(portal: &Portal, session: Option<&Session>, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Counts {
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let read = async {
         let pair = diff_pair(mr, ends)?;
-        let repo = Repo::open(portal, Some(session), repository, Instant::now()).await?;
+        let repo = Repo::open(portal, session, repository, Instant::now()).await?;
         let fork = pair.forked.then(|| pair.base.clone());
         let source = pair.source.clone();
         let revisions = revision_count(&repo, ends, fork, source, deadline, &mr.id);
@@ -732,34 +613,24 @@ async fn counts(portal: &Portal, session: &Session, repository: RepositoryId, mr
     read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read).await.unwrap_or_default()
 }
 
-async fn read_timeline(portal: &Portal, token: &str, mr: &str) -> Vec<TimelineEvent> {
-    let review = portal.gateway.review(token);
-    let what = format!("the timeline of merge request {mr}");
-    read_budget::within(READS_TIME, &what, review.timeline(mr, "", TIMELINE_LIMIT))
-        .await
-        .map(|page| page.items)
-        .unwrap_or_default()
-}
-
 /// The page `at` names, read again, with `status`.
-async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
-    let Read { repository, token, view, repo_name, ends } =
+async fn render(portal: &Portal, session: Option<&Session>, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
+    let Read { repository, bearer, view, repo_name, ends } =
         match read_merge_request(portal, session, at.id, at.mr, at.cursor).await {
             Ok(read) => read,
             Err(response) => return *response,
         };
     let hex = repository.hex();
     let repo_href = format!("/r/{hex}");
-    let bearer = Some(token.as_str()).filter(|token| !token.is_empty());
     let (reads, counts, timeline, implements) = tokio::join!(
-        merge_box::read(portal, session, &token, repository, &view.merge_request, &ends),
+        merge_box::read(portal, session, bearer.as_deref(), repository, &view.merge_request, &ends),
         counts(portal, session, repository, &view.merge_request, &ends),
-        read_timeline(portal, &token, &view.merge_request.id),
-        read_implements(portal, bearer, &hex, &repo_href, &view.merge_request.id),
+        read_timeline(portal, bearer.as_deref(), &view.merge_request.id),
+        read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
     );
     let model = conversation(Input {
-        session,
-        user: signed_in(portal, Some(session)).await,
+        session: session.filter(|_| bearer.is_some()),
+        user: signed_in(portal, session).await,
         repo_name,
         repo_href: format!("/r/{hex}"),
         cursor: at.cursor,
@@ -782,12 +653,12 @@ async fn render(portal: &Portal, session: &Session, at: &Shown<'_>, kept: Kept, 
 
 async fn view(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path((id, mr)): Path<(String, String)>,
     params: Result<Query<PageParams>, QueryRejection>,
 ) -> Response {
     let cursor = params.map(|Query(params)| params.cursor).unwrap_or_default();
-    render(&portal, &session, &Shown { id: &id, mr: &mr, cursor: &cursor }, Kept::default(), None, StatusCode::OK).await
+    render(&portal, session.as_deref(), &Shown { id: &id, mr: &mr, cursor: &cursor }, Kept::default(), None, StatusCode::OK).await
 }
 
 /// `reason` as a sentence: its first letter upper case, a full stop at its end.
@@ -842,7 +713,7 @@ async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Resul
         Err(error) => error,
     };
     match refusal(portal, session, error, doing, at.mr).await {
-        Ok((status, banner)) => render(portal, session, &at, kept, Some(banner), status).await,
+        Ok((status, banner)) => render(portal, Some(session), &at, kept, Some(banner), status).await,
         Err(page) => *page,
     }
 }
@@ -990,3 +861,7 @@ async fn edit(
 #[cfg(test)]
 #[path = "merge_request_pages_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "merge_request_anonymous_tests.rs"]
+mod anonymous_tests;

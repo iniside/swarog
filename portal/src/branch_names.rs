@@ -48,10 +48,10 @@ pub(crate) struct Ends {
 }
 
 impl Ends {
-    /// `mr`'s two branches as `session`'s user reads `repository`, one read by id each; a read that fails other
-    /// than not found marks the page partial.
-    pub(crate) async fn read(portal: &Portal, session: &Session, repository: RepositoryId, mr: &MergeRequest) -> Ends {
-        let repo = match Repo::open(portal, Some(session), repository, Instant::now()).await {
+    /// `mr`'s two branches as `session`'s user (none: a visitor) reads `repository`, one read by id each; a read that
+    /// fails other than not found marks the page partial.
+    pub(crate) async fn read(portal: &Portal, session: Option<&Session>, repository: RepositoryId, mr: &MergeRequest) -> Ends {
+        let repo = match Repo::open(portal, session, repository, Instant::now()).await {
             Ok(repo) => repo,
             Err(BrowseError::NotFound) => {
                 tracing::warn!("the repository of merge request {} is not found", mr.id);

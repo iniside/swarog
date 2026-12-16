@@ -79,18 +79,25 @@ pub(crate) fn changed(diff: &Diff) -> Option<HashSet<String>> {
     Some(paths.map(|path| path.trim_start_matches('/')).filter(|path| !path.is_empty()).map(str::to_string).collect())
 }
 
-/// The first page of the locks on branch `branch` of `repository`, those `session`'s user holds apart; none when the
+/// The first page of the locks on branch `branch` of `repository` read with `bearer` (none: `lorehub.publicLocks`),
+/// those the user `viewer` holds apart (none: a visitor, who holds none); none when the
 /// branch was not read, since `lorehub.locks` names a branch by name, or when the page could not be read, which marks the
 /// page partial ([`read_budget::failed`]; a branch not read was the miss of the read that named it).
-pub(crate) async fn held(portal: &Portal, session: &Session, token: &str, repository: &RepositoryId, branch: Option<&str>) -> Option<Held> {
+pub(crate) async fn held(
+    portal: &Portal,
+    viewer: Option<&str>,
+    bearer: Option<&str>,
+    repository: &RepositoryId,
+    branch: Option<&str>,
+) -> Option<Held> {
     let Some(branch) = branch else {
         tracing::warn!("the locks on a branch could not be read: the branch was not read");
         return None;
     };
-    let page: Result<LockPage, OpError> = portal.gateway.locks(Some(token), repository, branch, "").await;
+    let page: Result<LockPage, OpError> = portal.gateway.locks(bearer, repository, branch, "").await;
     match page {
         Ok(page) => {
-            let (mine, others): (Vec<Lock>, Vec<Lock>) = page.locks.into_iter().partition(|lock| is_mine(lock, &session.user_id));
+            let (mine, others): (Vec<Lock>, Vec<Lock>) = page.locks.into_iter().partition(|lock| viewer.is_some_and(|viewer| is_mine(lock, viewer)));
             Some(Held { others, mine, more: !page.next.is_empty(), whole_branch: false })
         }
         Err(error) => {
@@ -105,7 +112,7 @@ pub(crate) async fn held(portal: &Portal, session: &Session, token: &str, reposi
 /// is marked partial.
 pub(crate) async fn held_within(portal: &Portal, session: &Session, repository: &RepositoryId, branch: &str) -> Option<Held> {
     let token = token(session).await;
-    let read = held(portal, session, &token, repository, Some(branch));
+    let read = held(portal, Some(&session.user_id), Some(&token), repository, Some(branch));
     read_budget::in_time(COUNT_BUDGET, &format!("the locks on {branch:?}"), read).await.flatten()
 }
 
