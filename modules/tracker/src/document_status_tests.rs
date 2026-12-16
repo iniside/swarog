@@ -8,7 +8,7 @@ use trackerapi::{DocumentStatusChange, Items, CONTRIBUTOR_ROLE, DOC_STATUSES, VI
 use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::document_status::SAME_STATUS;
 use crate::items::MAY_NOT_WRITE;
-use crate::service::UNKNOWN_PROJECT;
+use crate::service::{MAY_NOT_ADMINISTER, UNKNOWN_PROJECT};
 use crate::test_support::{assert_refused, fixture, plan_body, who, Fixture, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
@@ -89,7 +89,7 @@ async fn a_different_from_status_is_a_conflict_naming_the_stored_status_with_no_
     let pool = pool().await;
     let swg = project(&f, false).await;
     let before = stored(&pool, &swg).await;
-    assert_refused(set(&f, BOB, "SWG", "a-plan", "in progress", "done").await, Status::Conflict, "from_status: the document is draft");
+    assert_refused(set(&f, ALICE, "SWG", "a-plan", "in progress", "done").await, Status::Conflict, "from_status: the document is draft");
     assert_eq!(stored(&pool, &swg).await, before, "nothing is written");
 }
 
@@ -119,4 +119,48 @@ async fn an_unknown_or_unchanged_status_is_invalid_before_any_io() {
         &format!("from_status: one of {}", DOC_STATUSES.join(", ")),
     );
     assert_refused(set(&f, BOB, "NOPE", "a-plan", "done", "done").await, Status::Invalid, SAME_STATUS);
+}
+
+/// Moves `a-plan` to `status` as ALICE (the admin) unless it is there.
+async fn put(f: &Fixture, pool: &PgPool, project: &str, status: &str) {
+    let now = stored(pool, project).await.0;
+    if now != status {
+        set(f, ALICE, "SWG", "a-plan", &now, status).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn approval_needs_a_project_admin_and_a_writer_moves_only_between_draft_and_waiting_or_to_done_from_them() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let swg = project(&f, false).await;
+    // BOB writes (contributor) without admin; ALICE admins. Each refused move leaves the stored status alone.
+    let refused = [("draft", "in progress"), ("waiting for approval", "in progress")];
+    for (from, to) in refused {
+        put(&f, &pool, &swg, from).await;
+        let before = stored(&pool, &swg).await;
+        assert_refused(set(&f, BOB, "SWG", "a-plan", from, to).await, Status::Forbidden, MAY_NOT_ADMINISTER);
+        assert_eq!(stored(&pool, &swg).await, before, "{from} -> {to}: nothing is written");
+    }
+    for (from, to) in [("in progress", "waiting for approval"), ("in progress", "done"), ("in progress", "draft")] {
+        put(&f, &pool, &swg, from).await;
+        let before = stored(&pool, &swg).await;
+        assert_refused(set(&f, BOB, "SWG", "a-plan", from, to).await, Status::Forbidden, MAY_NOT_ADMINISTER);
+        assert_eq!(stored(&pool, &swg).await, before, "{from} -> {to}: nothing is written");
+    }
+    for to in ["draft", "waiting for approval", "in progress"] {
+        put(&f, &pool, &swg, "done").await;
+        let before = stored(&pool, &swg).await;
+        assert_refused(set(&f, BOB, "SWG", "a-plan", "done", to).await, Status::Forbidden, MAY_NOT_ADMINISTER);
+        assert_eq!(stored(&pool, &swg).await, before, "done -> {to}: nothing is written");
+    }
+
+    // The writer's own moves: between draft and waiting for approval, and from either to done.
+    put(&f, &pool, &swg, "draft").await;
+    set(&f, BOB, "SWG", "a-plan", "draft", "waiting for approval").await.unwrap();
+    set(&f, BOB, "SWG", "a-plan", "waiting for approval", "draft").await.unwrap();
+    set(&f, BOB, "SWG", "a-plan", "draft", "done").await.unwrap();
+    // The admin makes every move.
+    set(&f, ALICE, "SWG", "a-plan", "done", "in progress").await.unwrap();
+    set(&f, ALICE, "SWG", "a-plan", "in progress", "waiting for approval").await.unwrap();
 }

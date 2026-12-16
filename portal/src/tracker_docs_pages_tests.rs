@@ -776,3 +776,6 @@ async fn a_status_conflict_rerenders_with_the_current_status_named() {
     assert!(page.contains("<option selected>draft</option>"), "the chosen status is kept: {page}");
     assert_eq!(f.gateway.state.lock().unwrap().tracker.documents[0].1["status"], "done");
 }
+
+#[path = "tracker_doc_status_tests.rs"]
+mod status_tests;

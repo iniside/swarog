@@ -424,7 +424,9 @@ pub trait Items: Send + Sync {
     /// [`Self::record_decision`]. `from_status` and `status` are each one of [`crate::DOC_STATUSES`] and differ, else
     /// Invalid before any I/O. A document whose status is not `from_status` is a Conflict naming its status, and
     /// nothing is written. The document's version and revisions are unchanged. The caller needs [`crate::WRITE`] on
-    /// the project (else Forbidden). A `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
+    /// the project (else Forbidden), and [`crate::ADMIN`] for a move to `in progress` or from `in progress` or `done` (else
+    /// Forbidden): approval is the project admin's. A `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid
+    /// before any I/O.
     #[http(verb = "POST", path = "/tracker/projects/{id}/documents/status", auth = "user", success = 200,
            path_args(project = "id"))]
     async fn set_document_status(

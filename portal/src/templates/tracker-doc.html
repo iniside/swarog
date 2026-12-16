@@ -27,12 +27,14 @@
         <a class="btn" href="{{ revisions_show_href }}#revisions">Revisions</a>
         {%- endif %}
         {%- if user and project.can_write %}
+        {%- if status_form %}
         <form class="row" style="gap: 6px" method="post" action="{{ doc.href }}/status" aria-label="Set status">
           <input type="hidden" name="csrf" value="{{ user.csrf }}">
           <input type="hidden" name="from_status" value="{{ doc.status }}">
           <select class="select" name="status" aria-label="Status">{% for o in status_options %}<option{% if o.selected %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
           <button class="btn" type="submit">Set</button>
         </form>
+        {%- endif %}
         <a class="btn primary" href="#decide">Record decision</a>
         {%- endif %}
       </div>

@@ -5,13 +5,16 @@
 use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
-use trackerapi::{DocumentStatusChange, DOC_STATUSES, WRITE};
+use trackerapi::{DocumentStatusChange, ADMIN, DOC_STATUSES, WRITE};
 
 use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::documents::{is_slug, MALFORMED_SLUG};
 use crate::items::{check_handles, check_model, id_of, purged, MAY_NOT_WRITE};
 use crate::members::UNKNOWN_USER_NAME;
-use crate::service::{holds, internal, Projects, REGISTRATION_PENDING};
+use crate::service::{holds, internal, Projects, MAY_NOT_ADMINISTER, REGISTRATION_PENDING};
+
+const IN_PROGRESS: &str = "in progress";
+const DONE: &str = "done";
 
 pub(crate) const SAME_STATUS: &str = "status: the same as from_status";
 
@@ -51,6 +54,11 @@ impl Projects {
         }
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
+        }
+        // Approval is the project admin's: moving a plan into `in progress`, or out of `in progress` or `done`. The
+        // compare-and-set below makes `from_status` the stored status, so checking it here checks the stored one.
+        if !holds(&held, ADMIN) && (write.status == IN_PROGRESS || write.from_status == IN_PROGRESS || write.from_status == DONE) {
+            return Err(Error::forbidden(MAY_NOT_ADMINISTER));
         }
         let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
         let obo = id_of(&on_behalf_of);

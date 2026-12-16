@@ -138,6 +138,8 @@ pub(crate) struct DocDetailPage {
     pub(crate) banner: Option<Banner>,
     pub(crate) decision_form: DocDecisionForm,
     pub(crate) status_options: Vec<StatusOption>,
+    /// Whether the caller may move this document's status at all (`false` for a writer on an `in progress` or `done` one).
+    pub(crate) status_form: bool,
 }
 
 #[derive(Serialize)]

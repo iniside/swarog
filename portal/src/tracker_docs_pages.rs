@@ -526,7 +526,15 @@ async fn render_doc(
         }),
     };
     let chosen = kept_status.unwrap_or_else(|| doc_view.status.clone());
-    let status_options = DOC_STATUSES.iter().map(|&name| StatusOption { name, selected: name == chosen }).collect();
+    // Approval is the project admin's (`trackerapi::Items::set_document_status`): a writer is offered no move into
+    // `in progress`, and no form at all on a plan that is `in progress` or `done`.
+    let can_admin = chrome.can_admin;
+    let status_form = can_admin || !matches!(doc_view.status.as_str(), "in progress" | "done");
+    let status_options = DOC_STATUSES
+        .iter()
+        .filter(|&&name| can_admin || name != "in progress")
+        .map(|&name| StatusOption { name, selected: name == chosen })
+        .collect();
 
     let model = DocDetailPage {
         title: detail.document.slug,
@@ -553,6 +561,7 @@ async fn render_doc(
         banner,
         decision_form: kept_decision.unwrap_or_default(),
         status_options,
+        status_form,
     };
     let mut response = page(portal, "tracker-doc.html", &model);
     if response.status() == StatusCode::OK {

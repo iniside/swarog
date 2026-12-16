@@ -158,7 +158,7 @@ impl Tracker {
         Ok(Json(json!({ "revisions": revisions, "next": next })).into_response())
     }
 
-    /// `trackerapi::Items::set_document_status`: needs the write action, compares `from_status` with the stored status
+    /// `trackerapi::Items::set_document_status`: needs the write action (and admin for a move to `in progress` or from `in progress` or `done`), compares `from_status` with the stored status
     /// (a Conflict naming it), records the change as the document's newest.
     pub(super) fn set_document_status(&mut self, id_or_key: &str, body: &Value) -> Answer {
         let proj = self.readable_project(id_or_key, false)?;
@@ -171,6 +171,10 @@ impl Tracker {
         let (from, to) = (text(body, "from_status"), text(body, "status"));
         if !DOC_STATUSES.contains(&from.as_str()) || !DOC_STATUSES.contains(&to.as_str()) || from == to {
             return Err((INVALID, "from_status and status must be two different document statuses"));
+        }
+        let approves = to == "in progress" || from == "in progress" || from == "done";
+        if approves && !proj["actions"].as_array().into_iter().flatten().any(|a| a == "admin") {
+            return Err((FORBIDDEN, "admin action required"));
         }
         let stored = text(&self.documents[index].1, "status");
         if stored != from {
