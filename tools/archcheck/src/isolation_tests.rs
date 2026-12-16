@@ -316,7 +316,7 @@ fn lore_wire_depending_on_a_workspace_crate_is_a_violation_but_tonic_is_not() {
     assert!(v[0].contains("portal reaches `lorehubapi` through `lore-wire`"), "{v:?}");
 }
 
-// --- Rule 24: the tracker CLI shares no crate with Swarog -------------------------
+// --- Rule 24: the tracker CLI shares only shared/ crates with Swarog --------------
 
 #[test]
 fn classifies_the_tracker_cli_manifest() {
@@ -359,10 +359,19 @@ fn a_tracker_cli_depending_on_external_crates_passes() {
 }
 
 #[test]
-fn a_tracker_cli_depending_on_a_workspace_crate_is_a_violation_at_every_kind() {
-    // `lore-wire` and the shared/ crates are the portal's allowance, not the CLI's; `app` core,
-    // `tool` a tool.
-    for dep in ["lore-wire", "lorefragment", "app", "tool"] {
+fn a_tracker_cli_depending_on_a_shared_crate_passes_at_every_kind() {
+    for kind in [None, Some("build"), Some("dev")] {
+        let pkgs = cli_workspace(&[("reqwest", None), ("lorefragment", kind), ("othershared", kind)]);
+        let v = isolation_violations("/repo", &pkgs, Some(&lock()));
+        assert!(v.is_empty(), "{kind:?}: {v:?}");
+    }
+}
+
+#[test]
+fn a_tracker_cli_depending_on_a_non_shared_workspace_crate_is_a_violation_at_every_kind() {
+    // `lore-wire` is the portal's allowance, not the CLI's; `app` is core, `tool` a tool, `alpha` a
+    // module crate, `lorehubapi` a contract crate.
+    for dep in ["lore-wire", "app", "tool", "alpha", "lorehubapi"] {
         for kind in [None, Some("build"), Some("dev")] {
             let pkgs = cli_workspace(&[("reqwest", None), (dep, kind)]);
             let v = isolation_violations("/repo", &pkgs, Some(&lock()));

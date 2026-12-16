@@ -214,6 +214,8 @@ members = [
     # crate through Cargo.lock.
     # Lore's fragment leaf decoder, used by the lore module and the portal.
     "shared/lore-fragment",
+    # The plan file format (parser and renderer), used by the tracker CLI (the tracker module adopts it in a later step).
+    "shared/plan-markdown",
     # The Lore portal: a standalone web binary outside the fleets (archcheck rule 24: no
     # workspace dependency but lore-wire and shared/ crates, and nothing depends on it).
     "portal",
@@ -474,6 +476,7 @@ lorehubapi = { path = "api/lorehub/api" }
 lorehubrpc = { path = "api/lorehub/rpc" }
 lorehubevents = { path = "api/lorehub/events" }
 lorefragment = { path = "shared/lore-fragment" }
+planmarkdown = { path = "shared/plan-markdown" }
 reviewapi = { path = "api/review/api" }
 reviewrpc = { path = "api/review/rpc" }
 reviewevents = { path = "api/review/events" }

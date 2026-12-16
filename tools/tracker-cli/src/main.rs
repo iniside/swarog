@@ -1,5 +1,5 @@
 //! `tracker`: the agent tracker's command-line client. It speaks plain JSON over HTTP to the
-//! gateway and depends on no workspace crate.
+//! gateway and depends on no workspace crate but the shared `planmarkdown` plan format.
 
 mod agent;
 mod args;

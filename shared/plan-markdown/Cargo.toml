@@ -1,0 +1,11 @@
+[package]
+name = "planmarkdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The plan file format: the parser and the renderer the tracker CLI and the tracker module share.
+# Std only: archcheck rule 24's shared rule holds every shared/ crate to no workspace crate but
+# another shared/ crate and no tokio, tonic or sqlx.
+[dependencies]

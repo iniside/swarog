@@ -1,4 +1,5 @@
 use super::*;
+use planmarkdown::{MAX_DOC_BODY_BYTES, MAX_DOC_STEPS, MAX_STEP_TEXT_BYTES, MAX_STEP_TITLE_BYTES, MAX_TITLE_BYTES};
 
 const FILE: &str = "2026-12-13-2100-demo-plan.md";
 
@@ -16,14 +17,17 @@ fn with_steps(steps: &str) -> String {
 #[test]
 fn good_plan_parses_into_title_status_slug_and_steps() {
     let plan = parse("f.md", FILE, GOOD, None).unwrap();
-    assert_eq!((plan.title.as_str(), plan.slug.as_str(), plan.doc_type), ("Demo plan", "demo", "plan"));
-    let ids: Vec<_> = plan.steps.iter().map(|s| (s.id.as_str(), s.key.as_deref(), s.title.as_str())).collect();
+    let (md, steps) = (&plan.markdown, &plan.markdown.plan.steps);
+    assert_eq!((md.plan.title.as_str(), plan.slug.as_str(), plan.doc_type), ("Demo plan", "demo", "plan"));
+    let ids: Vec<_> = steps.iter().map(|s| (s.id.as_str(), s.key.as_deref(), s.title.as_str())).collect();
     assert_eq!(ids, [("1", None, "first"), ("2", Some("TRK-7"), "second"), ("2a", None, "third")]);
-    assert_eq!(plan.steps[0].tags, ["core-implementer", "opus", "medium"]);
-    assert_eq!(plan.steps[0].line, 11);
-    assert_eq!(plan.steps[0].text, "\nDo one.\n\n");
-    assert_eq!(plan.steps[1].text, "\nDo two.\n\n#### Notes\n\nkept in step two\n\n");
-    assert_eq!(&plan.body[plan.steps[2].start..plan.steps[2].end], "\nDo three.\n\n");
+    assert_eq!(steps[0].tags, ["core-implementer", "opus", "medium"]);
+    let text = |n: usize| &md.text[md.spans.steps[n].start..md.spans.steps[n].end];
+    assert_eq!(md.spans.steps[0].line, 11);
+    assert_eq!(text(0), "\nDo one.\n\n");
+    assert_eq!(text(1), "\nDo two.\n\n#### Notes\n\nkept in step two\n\n");
+    assert_eq!(text(2), "\nDo three.\n\n");
+    assert_eq!(steps[1].body, "Do two.\n\n#### Notes\n\nkept in step two");
 }
 
 #[test]
@@ -31,7 +35,7 @@ fn crlf_parses_like_lf() {
     let crlf = GOOD.replace('\n', "\r\n");
     let plan = parse("f.md", FILE, &crlf, None).unwrap();
     assert_eq!(plan, parse("f.md", FILE, GOOD, None).unwrap());
-    assert!(!plan.body.contains('\r'));
+    assert!(!plan.markdown.text.contains('\r'));
 }
 
 #[test]
@@ -74,13 +78,13 @@ fn a_step_heading_outside_steps_and_a_missing_steps_section_are_errors() {
 }
 
 #[test]
-fn duplicate_descending_and_repeated_key_ids_are_errors() {
+fn duplicate_and_repeated_key_ids_are_errors_and_order_is_free() {
     let dup = errors(&with_steps("### Step 1: a [t]\n### Step 1: b [t]\n"));
     assert_eq!(dup, ["f.md:8: step id 1 repeats line 7"]);
+    // Position is the order: non-ascending unique ids parse, a repeat is the only error.
     let down = errors(&with_steps("### Step 2: a [t]\n### Step 1: b [t]\n### Step 2a: c [t]\n### Step 2: d [t]\n"));
-    assert_eq!(down, ["f.md:8: step id 1 comes after 2: ids ascend", "f.md:10: step id 2 repeats line 7"]);
-    let letters = errors(&with_steps("### Step 3b: a [t]\n### Step 3a: b [t]\n"));
-    assert_eq!(letters, ["f.md:8: step id 3a comes after 3b: ids ascend"]);
+    assert_eq!(down, ["f.md:10: step id 2 repeats line 7"]);
+    assert!(parse("f.md", FILE, &with_steps("### Step 3b: a [t]\n### Step 3a: b [t]\n"), None).is_ok());
     let keys = errors(&with_steps("### Step 1 (TRK-1): a [t]\n### Step 2 (TRK-1): b [t]\n"));
     assert_eq!(keys, ["f.md:8: key TRK-1 repeats line 7"]);
     assert!(parse("f.md", FILE, &with_steps("### Step 9: a [t]\n### Step 10: b [t]\n"), None).is_ok());
@@ -114,9 +118,9 @@ fn the_document_title_is_capped_at_255_bytes() {
 #[test]
 fn a_fence_closes_on_its_own_character_and_length_and_an_open_one_is_an_error() {
     let mixed = with_steps("### Step 1: a [t]\n\n```\n~~~\n### Krok 2\n```\n");
-    assert_eq!(parse("f.md", FILE, &mixed, None).unwrap().steps.len(), 1);
+    assert_eq!(parse("f.md", FILE, &mixed, None).unwrap().markdown.plan.steps.len(), 1);
     let longer = with_steps("### Step 1: a [t]\n\n````\n```\n### Krok 2\n````\n");
-    assert_eq!(parse("f.md", FILE, &longer, None).unwrap().steps.len(), 1);
+    assert_eq!(parse("f.md", FILE, &longer, None).unwrap().markdown.plan.steps.len(), 1);
     let open = with_steps("### Step 1: a [t]\n\n```\n### Step 2: b [t]\n");
     assert_eq!(errors(&open), ["f.md:9: code fence not closed"]);
     let wrong = with_steps("### Step 1: a [t]\n\n```\n~~~\n");
@@ -127,8 +131,8 @@ fn a_fence_closes_on_its_own_character_and_length_and_an_open_one_is_an_error() 
 fn headings_inside_code_fences_are_text() {
     let text = with_steps("### Step 1: a [t]\n\n```\n### Krok 2\n## Step 9\n```\n");
     let plan = parse("f.md", FILE, &text, None).unwrap();
-    assert_eq!(plan.steps.len(), 1);
-    assert!(plan.steps[0].text.contains("### Krok 2"));
+    assert_eq!(plan.markdown.plan.steps.len(), 1);
+    assert!(plan.markdown.plan.steps[0].body.contains("### Krok 2"));
 }
 
 #[test]
@@ -193,26 +197,27 @@ fn load_allowed_reads_the_git_roots_file_only_when_present() {
 fn version_line_under_status_parses_and_absent_is_zero() {
     let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
     let plan = parse("f.md", FILE, &with, None).unwrap();
-    assert_eq!((plan.version, plan.status_line, plan.version_line), (12, 3, Some(4)));
+    assert_eq!((plan.markdown.plan.version, &plan.markdown.spans.status_lines[..], plan.markdown.spans.version_line), (12, &[3][..], Some(4)));
     let plan = parse("f.md", FILE, GOOD, None).unwrap();
-    assert_eq!((plan.version, plan.status_line, plan.version_line), (0, 3, None));
+    assert_eq!((plan.markdown.plan.version, &plan.markdown.spans.status_lines[..], plan.markdown.spans.version_line), (0, &[3][..], None));
 }
 
 #[test]
 fn a_file_without_status_parses_with_version_under_the_title() {
     let text = "# Demo plan\nVersion: 7\n\n## Steps\n\n### Step 1: a [x]\n";
     let plan = parse("f.md", FILE, text, None).unwrap();
-    assert_eq!((plan.version, plan.title_line, plan.status_line, plan.version_line), (7, 1, 0, Some(2)));
+    let spans = &plan.markdown.spans;
+    assert_eq!((plan.markdown.plan.version, spans.title_line, spans.status_lines.len(), spans.version_line), (7, 1, 0, Some(2)));
     assert!(plan.warnings.is_empty());
     let bare = parse("f.md", FILE, "# Demo plan\n\n## Steps\n\n### Step 1: a [x]\n", None).unwrap();
-    assert_eq!((bare.version, bare.version_line), (0, None));
+    assert_eq!((bare.markdown.plan.version, bare.markdown.spans.version_line), (0, None));
 }
 
 #[test]
 fn a_status_line_is_a_warning_and_the_old_version_position_still_parses() {
     let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
     let plan = parse("f.md", FILE, &with, None).unwrap();
-    assert_eq!(plan.version, 12);
+    assert_eq!(plan.markdown.plan.version, 12);
     assert_eq!(plan.warnings.len(), 1);
     assert!(plan.warnings[0].starts_with("f.md:3: ") && plan.warnings[0].contains("tracker doc status"), "{:?}", plan.warnings);
     // Any status value is accepted: it is not read.
@@ -239,8 +244,9 @@ fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
 fn priority_and_area_lines_are_read_anywhere_in_the_header() {
     let text = "# Demo plan\n\nArea: tracker\nStatus: draft\nVersion: 3\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n";
     let plan = parse("f.md", FILE, text, None).unwrap();
-    assert_eq!((plan.priority.as_str(), plan.area.as_str(), plan.version), ("next", "tracker", 3));
-    let bare = parse("f.md", FILE, GOOD, None).unwrap();
+    let md = &plan.markdown.plan;
+    assert_eq!((md.priority.as_str(), md.area.as_str(), md.version), ("next", "tracker", 3));
+    let bare = parse("f.md", FILE, GOOD, None).unwrap().markdown.plan;
     assert_eq!((bare.priority.as_str(), bare.area.as_str()), ("", ""));
 }
 
@@ -253,5 +259,5 @@ fn a_duplicate_or_empty_priority_or_area_line_is_an_error() {
     assert_eq!(errors(&head("Area:   \n")), ["f.md:4: the `Area:` line is empty"]);
     // After the first `##` heading they are body text, not header lines.
     let body = "# Demo plan\n\nStatus: draft\n\n## Steps\n\n### Step 1: a [x]\n\nArea:\n";
-    assert_eq!(parse("f.md", FILE, body, None).unwrap().area, "");
+    assert_eq!(parse("f.md", FILE, body, None).unwrap().markdown.plan.area, "");
 }

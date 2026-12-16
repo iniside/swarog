@@ -211,7 +211,7 @@ fn insert_keys_refuses_a_heading_that_moved() {
     let file = plan_file(&dir, text);
     let plan = crate::doc::load(&file).unwrap();
     let changed = text.replace("### Step 1: a", "### Step 1 a");
-    let err = super::insert_keys(&changed, &plan, &[(&plan.steps[0], "TRK-7")], 1).unwrap_err();
+    let err = super::insert_keys(&changed, &plan, &[(&plan.markdown.spans.steps[0], &plan.markdown.plan.steps[0], "TRK-7")], 1).unwrap_err();
     assert!(err.contains("line 5 is no longer the heading of step 1"), "{err}");
 }
 

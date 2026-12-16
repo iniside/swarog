@@ -132,15 +132,16 @@ pub(crate) const PORTAL: Isolation = Isolation {
           reaches Swarog over the public OIDC endpoints and loreserver over gRPC",
 };
 
-/// The tracker CLI: it shares no crate with Swarog, so a contract drift shows up only
-/// through its route-table check, never as a silent shared type.
+/// The tracker CLI: it shares no Swarog crate but the shared/ ones (the plan format, owner
+/// 2026-12-16), so a contract drift shows up through its route-table check, never as a silent
+/// module or core type.
 pub(crate) const TRACKER_CLI: Isolation = Isolation {
     label: "tracker CLI",
     manifest: "tools/tracker-cli/Cargo.toml",
     allowed: &[],
-    shared: false,
-    why: "the tracker CLI depends on no workspace crate; it reaches Swarog only over the \
-          gateway's HTTP API",
+    shared: true,
+    why: "the tracker CLI's only workspace dependencies are shared/ crates; it reaches Swarog \
+          only over the gateway's HTTP API",
 };
 
 /// Every member rule 24 isolates, each checked to exist.

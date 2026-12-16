@@ -1,4 +1,4 @@
-//! `tracker doc check <file>`: the plan parser ([`crate::plan`]), then the server's say on the file's step keys.
+//! `tracker doc check <file>`: the plan parser ([`crate::plan`], on the shared `planmarkdown` crate), then the server's say on the file's step keys.
 
 use std::io::Write;
 use std::path::Path;
@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::args::{self, Args};
 use crate::http::Session;
-use crate::plan::{self, Plan};
+use crate::plan::{self, Plan, Step, StepSpan};
 use crate::routes::route;
 use crate::items::{model, on_behalf_of};
 use crate::{emit, projects, Ctx, Fail};
@@ -25,7 +25,7 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     args.only(&["project"])?;
     let file = args::one_word(rest, "a plan file")?;
     let parsed = load(file)?;
-    let keyed: Vec<&plan::Step> = parsed.steps.iter().filter(|step| step.key.is_some()).collect();
+    let keyed: Vec<(&Step, &StepSpan)> = parsed.steps().filter(|(step, _)| step.key.is_some()).collect();
     if !keyed.is_empty() {
         let session = Session::open(ctx)?;
         let project = projects::key(args, &session)?;
@@ -39,14 +39,14 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
             .collect();
         let errors: Vec<String> = keyed
             .iter()
-            .filter_map(|step| {
+            .filter_map(|(step, span)| {
                 let key = step.key.as_deref().unwrap_or_default();
                 if known.contains(&(step.id.as_str(), key)) {
                     return None;
                 }
                 Some(match known.iter().find(|(_, k)| *k == key) {
-                    Some((id, _)) => format!("{file}:{}: {key} is on step {id} of document {} in {project}, not step {}", step.line, parsed.slug, step.id),
-                    None => format!("{file}:{}: {key} is not a step of document {} in {project}", step.line, parsed.slug),
+                    Some((id, _)) => format!("{file}:{}: {key} is on step {id} of document {} in {project}, not step {}", span.line, parsed.slug, step.id),
+                    None => format!("{file}:{}: {key} is not a step of document {} in {project}", span.line, parsed.slug),
                 })
             })
             .collect();
@@ -54,11 +54,12 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
             return Err(Fail::failed(errors.join("\n")));
         }
     }
-    let mut text = format!("{file}: ok ({} steps, {} with a key)", parsed.steps.len(), keyed.len());
+    let steps = parsed.markdown.plan.steps.len();
+    let mut text = format!("{file}: ok ({steps} steps, {} with a key)", keyed.len());
     for warning in &parsed.warnings {
         text.push_str(&format!("\nwarning: {warning}"));
     }
-    let document = json!({ "file": file, "slug": parsed.slug, "steps": parsed.steps.len(), "keyed": keyed.len(), "warnings": parsed.warnings });
+    let document = json!({ "file": file, "slug": parsed.slug, "steps": steps, "keyed": keyed.len(), "warnings": parsed.warnings });
     emit(ctx, out, &text, &document)
 }
 
@@ -72,12 +73,12 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let parsed = load(file)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
-    let version = args::int(args, "expected-version")?.unwrap_or(parsed.version);
+    let plan = &parsed.markdown.plan;
+    let version = args::int(args, "expected-version")?.unwrap_or(plan.version);
     let steps: Vec<serde_json::Value> = parsed
-        .steps
-        .iter()
-        .map(|step| {
-            json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": step.start, "end": step.end })
+        .steps()
+        .map(|(step, span)| {
+            json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end })
         })
         .collect();
     let request = json!({
@@ -85,11 +86,11 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "doc_type": parsed.doc_type,
         // The server ignores a synced status (it lives in `tracker doc status`).
         "status": "",
-        "title": parsed.title,
-        "body": parsed.body,
+        "title": plan.title,
+        "body": parsed.markdown.text,
         "steps": steps,
-        "priority": parsed.priority,
-        "area": parsed.area,
+        "priority": plan.priority,
+        "area": plan.area,
         "expected_version": version,
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
         "model": model(ctx, args)?,
@@ -109,11 +110,10 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         .iter()
         .filter_map(|step| Some((step["id"].as_str()?, step["key"].as_str()?)))
         .collect();
-    let new_keys: Vec<(&plan::Step, &str)> = parsed
-        .steps
-        .iter()
-        .filter(|step| step.key.is_none())
-        .filter_map(|step| given.iter().find(|(id, _)| *id == step.id).map(|(_, key)| (step, *key)))
+    let new_keys: Vec<(&StepSpan, &Step, &str)> = parsed
+        .steps()
+        .filter(|(step, _)| step.key.is_none())
+        .filter_map(|(step, span)| given.iter().find(|(id, _)| *id == step.id).map(|(_, key)| (span, step, *key)))
         .collect();
     let new_version = answer["version"].as_i64();
     let wrote = match new_version {
@@ -148,21 +148,21 @@ fn split_ending(line: &str) -> (&str, &str) {
 
 /// `text` with ` (<KEY>)` after the id of each named step's heading and `Version: <version>` directly under the title
 /// (replacing the file's `Version:` line in place, wherever the parser accepted it); every other byte stays, CRLF too.
-fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i64) -> Result<String, String> {
+fn insert_keys(text: &str, plan: &Plan, keys: &[(&StepSpan, &Step, &str)], version: i64) -> Result<String, String> {
     let mut lines: Vec<std::borrow::Cow<str>> = text.split_inclusive('\n').map(std::borrow::Cow::Borrowed).collect();
-    for (step, key) in keys {
-        let line = lines.get(step.line - 1).ok_or_else(|| format!("line {} is gone", step.line))?;
+    for (span, step, key) in keys {
+        let line = lines.get(span.line - 1).ok_or_else(|| format!("line {} is gone", span.line))?;
         let marker = format!("Step {}", step.id);
         let at = line.find(&marker).filter(|_| line.starts_with("###")).map(|at| at + marker.len());
         match at {
             Some(at) if line[at..].starts_with(':') => {
                 let new = format!("{} ({key}){}", &line[..at], &line[at..]);
-                lines[step.line - 1] = new.into();
+                lines[span.line - 1] = new.into();
             }
-            _ => return Err(format!("line {} is no longer the heading of step {}", step.line, step.id)),
+            _ => return Err(format!("line {} is no longer the heading of step {}", span.line, step.id)),
         }
     }
-    match plan.version_line {
+    match plan.markdown.spans.version_line {
         Some(line) => {
             let old = lines.get(line - 1).filter(|old| old.starts_with("Version:")).ok_or("the Version: line is gone")?;
             let (_, old_ending) = split_ending(old);
@@ -170,17 +170,18 @@ fn insert_keys(text: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i
             lines[line - 1] = new.into();
         }
         None => {
-            let title = lines.get(plan.title_line.wrapping_sub(1)).filter(|line| line.starts_with("# ")).ok_or("the title line is gone")?;
+            let title_line = plan.markdown.spans.title_line;
+            let title = lines.get(title_line.wrapping_sub(1)).filter(|line| line.starts_with("# ")).ok_or("the title line is gone")?;
             // The title line always has a newline: the `## Steps` section follows it.
             let ending = split_ending(title).1.to_string();
-            lines.insert(plan.title_line, format!("Version: {version}{ending}").into());
+            lines.insert(title_line, format!("Version: {version}{ending}").into());
         }
     }
     Ok(lines.concat())
 }
 
 /// Rewrites `file` through a temp file in its directory and a rename; the temp file never outlives a failure.
-fn rewrite(file: &str, plan: &Plan, keys: &[(&plan::Step, &str)], version: i64) -> Result<(), String> {
+fn rewrite(file: &str, plan: &Plan, keys: &[(&StepSpan, &Step, &str)], version: i64) -> Result<(), String> {
     let path = Path::new(file);
     let text = std::fs::read_to_string(path).map_err(|err| format!("{file}: {err}"))?;
     let text = insert_keys(&text, plan, keys, version)?;
