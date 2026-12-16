@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 4
+Version: 5
 
 Priority: next
 Area: tracker
@@ -136,11 +136,12 @@ plan (not requested): gating `step start` on the plan's status.
    `AddStep` refuses the same. `documents.body` keeps the render
    of the current version (search, mentions); a later step-text edit is searchable through the task.
 5. **Edits: one op** `tracker.editPlan(project, slug, expected_version, edit)` on `User`, WRITE, any status,
-   structured plans only (else 409). `PlanEdit` = `SetSection { title, body }` (added at the end when absent; on `Steps` it sets
-   the intro text) | `RemoveSection { title }` (`Steps` refused, 422) |
-   `AddStep { id, title, body, tags, after: Option<id> }` (a task as sync makes it, priority and area from
-   `plan_prose`, history reason `plan-edit`) | `RemoveStep { id }` (task obsolete as sync does, reason
-   `plan-edit`) | `MoveStep { id, after: Option<id> }` | `SetTags { id, tags }`. In one transaction the module locks
+   structured plans only (else 409). `PlanEdit` is a struct with named fields (the conformance input inventory refuses an enum with data, review of
+   !48): `op` (`section` | `remove_section` | `add_step` | `remove_step` | `move_step` | `tags`; a missing op is refused by name)
+   and the optional `title`, `body`, `id`, `tags`, `after`; each op refuses a missing field it needs and a field it does
+   not use. `section` sets a section (added at the end when absent; on `Steps` it sets the intro text);
+   `remove_section` (`Steps` refused, 422); `add_step` (a task as sync makes it, priority and area from `plan_prose`,
+   history reason `plan-edit`); `remove_step` (as sync does); `move_step`; `tags`. In one transaction the module locks
    in sync's order (project, document, step items, `FOR UPDATE`), renders, and calls one plpgsql function that
    checks `expected_version` (stale is 409), writes the structure, bumps the version and writes `documents.body` and
    both revision rows, so no concurrent `set-fields` lands between render and write. Step title and text edits stay
@@ -230,70 +231,116 @@ plpgsql function (`expected_version` check, structure write, version bump, `docu
 
 ### Step 4b (SWG-108): editPlan: add, remove and move steps [core-implementer, opus, medium]
 
-(a) `modules/tracker/src/plan_edit.rs`, `plan_edit_schema.rs`, `plan_edit_tests.rs` only. (b) After 4. (c) Decision 5 for
-`AddStep` (a task as sync makes it, priority and area from `plan_prose`, history reason `plan-edit`), `RemoveStep`
-(task obsolete as sync does), `MoveStep` (positions renumbered under the deferrable key). Tests: `AddStep` with a used
-or removed id refused, `AddStep` takes the plan's priority and area, `MoveStep` order, `RemoveStep` makes the task
-obsolete, a `set_fields` racing an edit (the edit's revision holds either the old or the new text, never a mix).
+(a) `modules/tracker/src/plan_edit.rs`, `plan_edit_schema.rs`, `plan_edit_tests.rs`, `document_store.rs` (448 lines) and
+`document_store_tests.rs`. (b) After 4. (c) Decision 5 for `AddStep`, `RemoveStep`, `MoveStep` (op fields per step 4's
+struct shape). Move sync's "new step task" block (`document_store.rs:238-262`: next number, item, `part-of` link,
+`document_steps`, history) and its "removed step" block (`:296-320`) into plpgsql helpers that both `sync_document` and
+`edit_plan` call; no second copy. `AddStep` takes priority and area from `plan_prose`, writes history reason
+`plan-edit`; its `part-of` link keeps source `sync` (`links.source` CHECK, `link_schema.rs:35`, has no `plan-edit`).
+`RemoveStep` behaves as sync: open task obsolete, a closed task keeps its state, a `needs-decision` task is kept.
+`MoveStep` renumbers positions under the deferrable key. Tests: `AddStep` with a used or removed id refused, takes the
+plan's priority and area, an archived plan area refused 422; `MoveStep` order; `RemoveStep` on open, closed and
+needs-decision tasks; sync's existing tests stay green on the shared helpers; a `set_fields` racing an edit (the
+edit's revision holds either the old or the new text, never a mix).
 
 ### Step 5 (SWG-100): editPlan registration [core-implementer, sonnet, medium]
 
-(a) `conformance_reads.rs`, `tools/conformance/src/policy.rs`, `input_inventory.rs`, `opscatalog/src/generated.rs`,
-`modules/apikeys/src/lib.rs`, `tools/apikeysctl/src/tests.rs`, `scripts/lib/tracker.sh`, `scripts/lib/portal.sh`,
-`tools/tracker-cli/src/routes.rs` and `routes_tests.rs`. (b) After 4b. (c) Decision 8, plan A's checklist. Tests: the
-apikeysctl contract test (CLI and portal policies hold `editPlan`, implementer and reviewer do not); conformance cap
-probes for `editPlan` inputs.
+(a) `modules/tracker/src/conformance_reads.rs` (a probe harness for a `User` op beside the `Items::sync_document` one at
+`:106-126`), `tools/conformance/src/policy.rs`, `input_inventory.rs`, `opscatalog/src/generated.rs` regenerated with
+`cargo run -p opscatalog-gen` (never edited), `modules/apikeys/src/lib.rs` (`DEV_CLIENT_POLICY` `:138-140`),
+`tools/apikeysctl/src/tests.rs` (`tracker.editPlan` in `deny_implementer` and `deny_reviewer`), `scripts/lib/tracker.sh`
+(CLI policy only), `scripts/lib/portal.sh`, `tools/tracker-cli/src/routes.rs` and `routes_tests.rs` (POST
+`/tracker/projects/{id}/documents/plan-edit` or the path the op declares). (b) After 4b. (c) Decision 8, plan A's checklist.
+Tests: `cargo test -p apikeys -p apikeysctl -p conformancecheck -p tracker-cli` (the conformance input golden stays
+stale until step 11, nothing else may fail); conformance cap probes for each `editPlan` input.
 
 ### Step 6 (SWG-101): approval needs a project admin [core-implementer, sonnet, low]
 
-(a) `document_status.rs`, `portal/src/fake_gateway/tracker_doc_ops.rs`, `portal/src/tracker_docs_view.rs` (status
-options), tests. (b) Independent of 4-5. (c) Decision 6 plus the Q2 answer. Tests: WRITE without ADMIN setting
-`in progress` is 403 `MAY_NOT_ADMINISTER`; the other moves per Q2; the portal select hides the refused options for a
-writer and shows them for an admin; the fake refuses as the module does.
+(a) `modules/tracker/src/document_status.rs` (after `holds(&held, WRITE)` at `:51-53`), `document_status_tests.rs` (the
+BOB `in progress`->`done` case at `:92` runs as ALICE), `api/tracker/api/src/items.rs:422-427` (doc comment),
+`portal/src/fake_gateway/tracker_doc_ops.rs` (`:163-170`, check `admin` in the project's actions),
+`portal/src/tracker_docs_pages.rs:529` (status options from `DOC_STATUSES` filtered by `can_admin`, `tracker_pages.rs:169`),
+a new `portal/src/tracker_doc_status_tests.rs`. (b) Independent of 4-5. (c) Decision 6 and Q2: refuse 403
+`MAY_NOT_ADMINISTER` when `status == "in progress"` or `from_status` is `in progress` or `done` and the caller lacks
+ADMIN (the compare-and-set makes `from_status` the stored one). A writer on an `in progress` or `done` plan sees no
+status form. Tests: each refused move for a writer, the allowed ones; the select for a writer and for an admin; the
+fake refuses as the module does (a writer-only project).
 
-### Step 7 (SWG-102): CLI: export, plan edits, step show [core-implementer, sonnet, medium]
+### Step 7 (SWG-102): CLI: structured sync [core-implementer, sonnet, medium]
 
-(a) New `tools/tracker-cli/src/plan_cmd.rs` and `doc_export.rs`, `step.rs` (`step show`), `doc.rs` (sends sections and tags from `planmarkdown::parse`; the approved
-409 message), `tools/splitproof/src/tracker_checks.rs:723-750` (TR6 syncs a plan with no sections, tags or `# title`: give it a
-plan in the canonical layout so it passes against the step-2 server), `main.rs` (USAGE and dispatch), `args.rs`, tests. (b) After 3-5. (c) Decision 7. `step show` prints
-plan slug and version, step id, tags, area and its paths, task state, title and body; `--json` one object. Tests: the
-approved 409 message without the "behind the server" prefix; export writes the composed body; each `plan`
-subcommand builds its `PlanEdit`; `step show` on a step task and on an ordinary item (usage error naming
-`tracker show`).
+(a) `tools/tracker-cli/src/doc.rs` (`:82-96`: send `sections` and per-step `tags` from `planmarkdown::parse`; the approved
+409 gets its own message, not the "file is behind the server" wording of `:93-98`), `doc_tests.rs`,
+`tools/splitproof/src/tracker_checks.rs:723-750` (TR6 builds both syncs with `planmarkdown::render`; `planmarkdown` added
+to `tools/splitproof/Cargo.toml`), `shared/plan-markdown/src/lib.rs` (one `PLAN_APPROVED` message prefix constant the
+module and the CLI both use, so the CLI tells the approved 409 from a stale 409). (b) Next after 4b: the step-2 server
+refuses the current CLI's plan syncs. (c) Decision 7, sync part. Tests: the request carries sections and tags; the
+approved 409 message without the "behind the server" prefix; a stale 409 still says behind; archcheck still green with
+splitproof on the shared crate.
+
+### Step 7b (SWG-111): CLI: doc export and plan edits [core-implementer, sonnet, medium]
+
+(a) New `tools/tracker-cli/src/plan_cmd.rs` and `doc_export.rs`, `main.rs` (USAGE and dispatch), `main_tests.rs` (`:58-70`
+help text), `args.rs`, tests. (b) After 5 and 7. (c) Decision 7: `doc export <slug> --out <file>` writes the composed
+body atomically; `tracker plan section|remove-section|add-step|remove-step|move-step|tags <slug> ...` with
+`--expected-version N` (default: the current version, read first); `plan tags` and `plan add-step` check tags against
+`.agents/shared/plan-tags.toml` at the git root of the current directory. Tests: each `plan` subcommand builds its
+`PlanEdit`; export then `doc check` on the file passes and keeps the `(KEY)` in step headings.
+
+### Step 7c (SWG-112): CLI: step show [core-implementer, sonnet, low]
+
+(a) `tools/tracker-cli/src/step.rs`, `step_tests.rs`, `main.rs` (USAGE), `main_tests.rs`. (b) After 3 and 7b (`main.rs`).
+(c) Decision 7: `tracker step show SWG-n [--json]` reads `getItem` (`plan_step`) and `stepScope`; prints plan slug and
+version, step id, tags, area and its paths, task state, title and body; `--json` one object. Tests: a step task, an
+ordinary item (usage error naming `tracker show`).
 
 ### Step 8 (SWG-103): mockups [mockup-implementer, sonnet, low]
 
 (a) `UILayout/portal/tracker-doc.html` and `repo-doc.html` (Steps table: order, Tags column, an "edited after
-approval" badge, removed steps last; status select without the admin-only options for a writer; an "Edit plan"
-panel: set or remove a section, add a step after, remove, move up/down, tags), `UILayout/portal/README.md`. (b) Before
-9. (c) Ugly is fine; the main session republishes the Lore Portal mockups artifact after the commit.
+approval" badge, removed steps last; status select without the admin-only options for a writer, no form for a writer on
+an approved plan; an "Edit plan" panel: set or remove a section, add a step after, remove, move up/down, tags),
+`UILayout/portal/README.md`. (b) Before 9. (c) Ugly is fine; the main session republishes the Lore Portal mockups
+artifact after the commit.
 
-### Step 9 (SWG-104): portal: plan page structure and edits [core-implementer, sonnet, medium]
+### Step 9 (SWG-104): portal gateway: editPlan [core-implementer, sonnet, medium]
 
-(a) New `portal/src/tracker_plan_edit_pages.rs` (`tracker_docs_pages.rs` is at 654 lines), `tracker_docs_view.rs`,
-`templates/tracker-doc.html`, `portal/src/gateway/tracker.rs` (`edit_plan`), `fake_gateway/tracker_doc_ops.rs`
-(mirrors the module's rules), the router, tests. (b) After 3-6 and 8. (c) Forms post with `expected_version`; a 409
-shows the conflict banner as the status form does; the edit panel shows only for a structured plan and `can_write`.
-Tests: each form reaches `editPlan` with the right edit; the badge and tags render; a stale version shows the banner.
+(a) `portal/src/gateway/tracker.rs` (`edit_plan`, `ROUTES` `:15-77`), `gateway/tracker_types.rs` (the `PlanEdit` request
+type), `gateway/tracker_tests.rs` (`ROUTES.len()` `:199` and the exercise call), `fake_gateway/tracker_doc_ops.rs` (the
+fake op mirrors the module's rules: version check, legacy 409, per-op fields; it renders with `planmarkdown`, added to
+`portal/Cargo.toml` if absent), `fake_gateway/tracker.rs:314` (route). (b) After 5. (c) The wire half of the portal edit.
+Tests: the gateway call per op, the fake's refusals.
+
+### Step 9b (SWG-113): portal: plan page structure and edit forms [core-implementer, sonnet, medium]
+
+(a) New `portal/src/tracker_plan_edit_pages.rs` and `tracker_plan_edit_pages_tests.rs`, `tracker_docs_view.rs`,
+`templates/tracker-doc.html`, `portal/src/main.rs:179-183` (register the module). `tracker_docs_pages.rs` (654) and its
+tests (778) do not grow. (b) After 6, 8, 9. (c) Forms post with `expected_version`; a 409 shows the conflict banner as
+the status form does; the edit panel shows only for a structured plan and `can_write`; Steps table with order, tags,
+the edited badge. Tests: each form reaches `editPlan` with the right fields; the badge and tags render; a stale version
+shows the banner.
 
 ### Step 10 (SWG-105): docs, skills and rules [docs-writer, sonnet, medium]
 
-(a) `docs/reference/tracker-cli.md` (Plan files: sections, tags, ids unique not ascending, approval, refusal after
-approval, `plan` commands, `doc export`, `step show`; fix the stale "revision when status, title or body changed"),
-`.agents/skills/research-plan-present/SKILL.md` step 6 (after approval: `tracker plan` / `set-fields`, then
-`doc export` and commit the file), `.agents/skills/implementation-dispatch/SKILL.md` (the brief names the task key;
-the implementer runs `tracker step show`; the prompt no longer copies the step text),
+(a) `docs/reference/tracker-cli.md` (Plan files: sections, tags, ids unique not ascending, approval by an admin and the
+moves out of `in progress`/`done`, refusal after approval, `plan` commands, `doc export`, `step show`; Agent roles
+`:376-381`: the implementer holds neither `editPlan` nor approval; fix the stale "revision when status, title or body
+changed" at `:152-153`), `.agents/skills/research-plan-present/SKILL.md` step 6 (after approval: `tracker plan` /
+`set-fields`, then `doc export` and commit the file), `.agents/skills/implementation-dispatch/SKILL.md` (the brief names
+the task key; the implementer runs `tracker step show`; the prompt no longer copies the step text),
 `.agents/skills/lore-merge-request/SKILL.md` (`step show` first), `.claude/rules/status-docs.md` Plans,
-`.claude/rules/domain-modules.md` tracker entry, the design summary's Status line. (b) After 7. (c) Against the landed
-code.
+`.claude/rules/domain-modules.md` tracker entry (`setDocumentStatus` rights, plan tables, `editPlan`), the design
+summary's Status line. (b) After 6, 7c and 9b. (c) Against the landed code.
 
 ### Step 11 (SWG-106): goldens, verify, deploy and structure the live plans [main, opus, high]
 
 (a) `docs/reference/contract-golden/contracts.txt`, `docs/reference/public-api-baseline/trackerapi.txt`,
-`tools/conformance/input-fields.golden.tsv`. (b) Last. (c) Bless once: additions, plus the expected replacement of
-the `sync_document` signature line in the public-api baseline; any other removal stops the step. `verifyctl`
-without the Weles and C# client stages. With the owner's go: read-only `tracker doc show` of the 5 live plans to
-confirm their versions equal the git files' `Version:` lines, host DB backup, deploy as plan A step 13, re-apply
-the key policies, `tracker doc sync` of the 5 live plan files and this plan (the first structured sync, allowed in
+`tools/conformance/input-fields.golden.tsv`. (b) Last. (c) Bless once: additions, plus the expected replacement of the
+`sync_document` signature line in the public-api baseline; any other removal in any of the three stops the step.
+`verifyctl` without the Weles and C# client stages; the stages already red on master (clippy portal lints SWG-85; tests
+admindiff, asyncevents, csharp-client-gen, demoseed, edge; split-proof game admin 404; audit lettre SWG-27) are listed by
+failing test name and any new name stops the step; `cargo clippy -p tracker -p trackerapi -p tracker-cli -p portal -p
+planmarkdown --all-targets --no-deps -- -D warnings` for new lints the red stage would hide. With the owner's go:
+read-only `tracker doc show` of the 5 live plans to confirm their versions equal the git files' `Version:` lines, host
+DB backup, deploy as plan A step 13, re-apply the key policies, install the step-7 CLI on the main session's machine
+before any live sync, `tracker doc sync` of the 5 live plan files and this plan (the first structured sync, allowed in
 any status), `tracker doc export` of each and a diff against the git file (only whitespace may differ), a portal
 click-through by the owner. Measure on the next plan: the main session dispatches with `step show` only.
