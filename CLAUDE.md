@@ -5,3 +5,8 @@
 `.agents/adapters/claude.md`.
 
 @AGENTS.md
+
+## Memory
+
+Do not create new memory entries (files in the auto-memory directory or lines in
+`MEMORY.md`). Existing entries may be updated or deleted when the owner asks.
