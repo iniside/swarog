@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 6
+Version: 7
 
 Priority: next
 Area: tracker
@@ -337,9 +337,9 @@ summary's Status line. (b) After 6, 7c and 9b. (c) Against the landed code.
 (a) `docs/reference/contract-golden/contracts.txt`, `docs/reference/public-api-baseline/trackerapi.txt`,
 `tools/conformance/input-fields.golden.tsv`. (b) Last. (c) Bless once: additions, plus the expected replacement of the
 `sync_document` signature line in the public-api baseline; any other removal in any of the three stops the step.
-`verifyctl` without the Weles and C# client stages; the stages already red on master (clippy portal lints SWG-85; tests
-admindiff, asyncevents, csharp-client-gen, demoseed, edge; split-proof game admin 404; audit lettre SWG-27) are listed by
-failing test name and any new name stops the step; `cargo clippy -p tracker -p trackerapi -p tracker-cli -p portal -p
+No `verifyctl` and no split-proof (owner, 2026-12-16: it must work on the monolith; the split TR6 run waits
+for a later test): `cargo test -p tracker -p trackerapi -p tracker-cli -p portal -p planmarkdown -p apikeysctl`,
+`cargo run -p archcheck`, and `cargo clippy -p tracker -p trackerapi -p tracker-cli -p portal -p
 planmarkdown --all-targets --no-deps -- -D warnings` for new lints the red stage would hide. With the owner's go:
 read-only `tracker doc show` of the 5 live plans to confirm their versions equal the git files' `Version:` lines, host
 DB backup, deploy as plan A step 13, re-apply the key policies, install the step-7 CLI on the main session's machine
