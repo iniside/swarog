@@ -190,15 +190,7 @@ fn rewrite(file: &str, plan: &Plan, keys: &[(&StepSpan, &Step, &str)], version: 
     let path = Path::new(file);
     let text = std::fs::read_to_string(path).map_err(|err| format!("{file}: {err}"))?;
     let text = insert_keys(&text, plan, keys, version)?;
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("plan");
-    let temp = path.with_file_name(format!(".{name}.sync"));
-    let done = std::fs::write(&temp, text).map_err(|err| format!("{}: {err}", temp.display())).and_then(|()| {
-        std::fs::rename(&temp, path).map_err(|err| format!("{file}: {err}"))
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    done
+    crate::doc_export::write_atomic(path, "sync", &text)
 }
 
 #[cfg(test)]

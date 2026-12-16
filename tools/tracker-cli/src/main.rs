@@ -8,6 +8,7 @@ mod claims;
 mod commits;
 mod config;
 mod doc;
+mod doc_export;
 mod doc_read;
 mod git;
 mod http;
@@ -17,6 +18,7 @@ mod lore;
 mod lore_steps;
 mod mr;
 mod plan;
+mod plan_cmd;
 mod projects;
 mod review_cmd;
 mod routes;
@@ -131,6 +133,7 @@ commands:
   doc check <plan-file> [--project <key>]   (the plan file's format, then its step keys against the server)
   doc sync <plan-file> [--project <key>] [--expected-version <n>] [--model <m>] [--on-behalf-of <u>]
          (syncs at the file's `Version:`, 0 when absent; writes new step keys and the new `Version:` into the file)
+  doc export <slug> --out <file> [--project <key>]   (writes the document's composed body to the file in one atomic write)
   doc show <slug> [--project <key>]
   doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n>]
   doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
@@ -138,6 +141,16 @@ commands:
   doc status <slug> <status> [--from <status>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
          (sets the document's status: draft, waiting for approval, in progress or done; without --from the current status
          is read first and sent as the expected one, with --from a stale value is a Conflict naming the stored status)
+  plan section <slug> <title> (--body <text> | --body-file <path|->) [--project <key>] [--expected-version <n>]
+  plan remove-section <slug> <title> [--project <key>] [--expected-version <n>]
+  plan add-step <slug> <id> <title> [--body <text> | --body-file <path|->] --tag <t> [--tag <t>]... [--after <id>] [--project <key>]
+         [--expected-version <n>]
+  plan remove-step <slug> <id> [--project <key>] [--expected-version <n>]
+  plan move-step <slug> <id> [--after <id>] [--project <key>] [--expected-version <n>]
+  plan tags <slug> <id> --tag <t> [--tag <t>]... [--project <key>] [--expected-version <n>]
+         (edit a structured plan on the server; without --expected-version the current version is read first; the tags are
+         checked against .agents/shared/plan-tags.toml at the git root of the current directory; move-step without --after
+         places the step first)
   show <item>
   list [--project <key>] [--query <q>] [--fields <a,b>] [--cursor <c>] [--limit <n>]
   comment <item> (--body <text> | --body-file <path|->)
@@ -274,11 +287,18 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["unlink", rest @ ..] => items::unlink(ctx, args, rest, out),
         ["doc", "check", rest @ ..] => doc::check(ctx, args, rest, out),
         ["doc", "sync", rest @ ..] => doc::sync(ctx, args, rest, out),
+        ["doc", "export", rest @ ..] => doc_export::export(ctx, args, rest, out),
         ["doc", "show", rest @ ..] => doc_read::show(ctx, args, rest, out),
         ["doc", "list", rest @ ..] => doc_read::list(ctx, args, rest, out),
         ["doc", "history", rest @ ..] => doc_read::history(ctx, args, rest, out),
         ["doc", "decide", rest @ ..] => doc_read::decide(ctx, args, rest, out),
         ["doc", "status", rest @ ..] => doc_read::status(ctx, args, rest, out),
+        ["plan", "section", rest @ ..] => plan_cmd::run(plan_cmd::Kind::Section, ctx, args, rest, out),
+        ["plan", "remove-section", rest @ ..] => plan_cmd::run(plan_cmd::Kind::RemoveSection, ctx, args, rest, out),
+        ["plan", "add-step", rest @ ..] => plan_cmd::run(plan_cmd::Kind::AddStep, ctx, args, rest, out),
+        ["plan", "remove-step", rest @ ..] => plan_cmd::run(plan_cmd::Kind::RemoveStep, ctx, args, rest, out),
+        ["plan", "move-step", rest @ ..] => plan_cmd::run(plan_cmd::Kind::MoveStep, ctx, args, rest, out),
+        ["plan", "tags", rest @ ..] => plan_cmd::run(plan_cmd::Kind::Tags, ctx, args, rest, out),
         ["commits", rest @ ..] => commits::commits(ctx, args, rest, out),
         ["ready", rest @ ..] => claims::ready(ctx, args, rest, out),
         ["claim", rest @ ..] => claims::claim(ctx, args, rest, out),

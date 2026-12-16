@@ -8,7 +8,7 @@ const VALUE_FLAGS: &[&str] =
     "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
     "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
     "repo", "state", "review", "round-limit", "approvals", "override", "source", "target", "description-file", "reviewer", "file", "line",
-    "side", "head", "agent", "task", "kind", "plan", "message", "include", "extend", "extend-area", "why", "desc", "co-author",
+    "side", "head", "agent", "task", "kind", "plan", "message", "include", "extend", "extend-area", "why", "desc", "co-author", "tag", "after", "out",
 ];
 const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft"];
 /// Flags every command accepts.

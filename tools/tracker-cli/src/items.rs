@@ -38,7 +38,7 @@ pub(crate) fn model(ctx: &Ctx, args: &Args) -> Result<String, Fail> {
 }
 
 /// `--body`, else the file of `--body-file` (`-` is stdin).
-fn body(args: &Args) -> Result<Option<String>, Fail> {
+pub(crate) fn body(args: &Args) -> Result<Option<String>, Fail> {
     match (args.value("body")?, args.value("body-file")?) {
         (Some(_), Some(_)) => Err(Fail::usage("give --body or --body-file, not both")),
         (Some(text), None) => Ok(Some(text.to_string())),
