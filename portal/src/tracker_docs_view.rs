@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{CommitSummary, DocumentStep, DocumentSummary, Vocabulary, VocabularyValue, STATES};
+use crate::gateway::tracker_types::{CommitSummary, Document, DocumentStep, DocumentSummary, Vocabulary, VocabularyValue, STATES};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
@@ -124,6 +124,8 @@ pub(crate) struct DocDetailPage {
     pub(crate) steps_done: usize,
     pub(crate) step_state_counts: Vec<StepStateCount>,
     pub(crate) steps: Vec<DocStepRow>,
+    /// The Edit plan panel: only for a structured plan and a signed-in caller who can write the project.
+    pub(crate) plan_edit: Option<PlanEditPanel>,
     pub(crate) addresses: Vec<DocAddressRow>,
     pub(crate) decisions: Vec<DocDecisionView>,
     pub(crate) decisions_all_href: Option<String>,
@@ -178,6 +180,23 @@ pub(crate) struct DocStepRow {
     pub(crate) state: String,
     pub(crate) state_tone: &'static str,
     pub(crate) claimed_for: String,
+    /// The 1-based place in a structured plan; none for a removed step and for a plan not stored with its structure.
+    pub(crate) position: Option<i64>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) edited_after_approval: bool,
+    /// A step the plan no longer has (a structured plan's step without a position); its task is kept.
+    pub(crate) removed: bool,
+}
+
+/// The Edit plan panel's data: the version every form carries and the choices its selects offer.
+#[derive(Serialize)]
+pub(crate) struct PlanEditPanel {
+    pub(crate) action: String,
+    pub(crate) version: i64,
+    /// The plan's sections other than the Steps section, which cannot be removed.
+    pub(crate) sections: Vec<String>,
+    /// The ids of the steps the plan has, in order.
+    pub(crate) step_ids: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -457,6 +476,40 @@ pub(crate) fn doc_row(docs_base: &str, doc: DocumentSummary, now: u64) -> DocRow
         version: doc.version,
         updated: format_ago(&doc.updated_at, now),
     }
+}
+
+/// The rows of the Steps table: the plan's own steps in its order, then the removed ones.
+pub(crate) fn step_rows(chrome: &ProjectChrome, structured: bool, steps: Vec<DocumentStep>) -> Vec<DocStepRow> {
+    let mut rows: Vec<DocStepRow> = steps
+        .into_iter()
+        .map(|s| DocStepRow {
+            href: item_href(chrome, &s.key),
+            removed: structured && s.position.is_none(),
+            position: s.position,
+            tags: s.tags,
+            edited_after_approval: s.edited_after_approval,
+            id: s.id,
+            key: s.key,
+            title: s.title,
+            state_tone: state_tone(&s.state),
+            state: s.state,
+            claimed_for: s.claimed_for.unwrap_or_default(),
+        })
+        .collect();
+    rows.sort_by_key(|r| r.removed);
+    rows
+}
+
+/// The Edit plan panel of document `doc` at `href`, none unless the plan is structured and the caller can write.
+pub(crate) fn plan_edit_panel(structured: bool, can_write: bool, href: &str, doc: &Document, rows: &[DocStepRow]) -> Option<PlanEditPanel> {
+    if !structured || !can_write {
+        return None;
+    }
+    let sections = planmarkdown::parse(&doc.body, None)
+        .map(|parsed| parsed.plan.sections.into_iter().map(|s| s.title).filter(|t| t.as_str() != planmarkdown::STEPS_SECTION).collect())
+        .unwrap_or_default();
+    let step_ids = rows.iter().filter(|r| !r.removed).map(|r| r.id.clone()).collect();
+    Some(PlanEditPanel { action: format!("{href}/plan"), version: doc.version, sections, step_ids })
 }
 
 pub(crate) fn step_state_counts(steps: &[DocumentStep]) -> Vec<StepStateCount> {

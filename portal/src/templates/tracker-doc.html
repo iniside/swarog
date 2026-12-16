@@ -60,12 +60,14 @@
             <div class="panel-body flush">
               {%- if steps %}
               <table class="tbl">
-                <thead><tr><th>Step</th><th>Task</th><th>State</th><th>Claimed for</th></tr></thead>
+                <thead><tr><th>#</th><th>Step</th><th>Task</th><th>Tags</th><th>State</th><th>Claimed for</th></tr></thead>
                 <tbody>
                   {%- for s in steps %}
-                  <tr>
-                    <td class="mono">{{ s.id }}</td>
-                    <td class="wrap">{% if s.key %}{% if s.href %}<a class="key" href="{{ s.href }}">{{ s.key }}</a>{% else %}<span class="key">{{ s.key }}</span>{% endif %} {% endif %}<span class="dim">{{ s.title }}</span></td>
+                  <tr{% if s.removed %} style="opacity: .55"{% endif %}>
+                    <td class="mono">{% if s.position %}{{ s.position }}{% else %}—{% endif %}</td>
+                    <td class="mono">{{ s.id }}{% if s.removed %} <span class="badge plain">removed</span>{% endif %}</td>
+                    <td class="wrap">{% if s.key %}{% if s.href %}<a class="key" href="{{ s.href }}">{{ s.key }}</a>{% else %}<span class="key">{{ s.key }}</span>{% endif %} {% endif %}<span class="dim">{% if s.removed %}<s>{{ s.title }}</s> (removed from the plan){% else %}{{ s.title }}{% endif %}</span>{% if s.edited_after_approval %} <span class="badge warn">edited after approval</span>{% endif %}</td>
+                    <td>{% for t in s.tags %}<span class="badge plain mono">{{ t }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>
                     <td><span class="badge {{ s.state_tone }}">{{ s.state }}</span></td>
                     <td>{% if s.claimed_for %}<span class="mono">{{ s.claimed_for }}</span>{% else %}<span class="dim">—</span>{% endif %}</td>
                   </tr>
@@ -77,6 +79,54 @@
               {%- endif %}
             </div>
           </div>
+
+          {%- if plan_edit %}
+          <div class="panel" id="edit-plan">
+            <div class="panel-head"><div class="panel-title">Edit plan</div><div class="panel-meta">each form carries the expected version <span class="mono">v{{ plan_edit.version }}</span></div></div>
+            <div class="panel-body stack">
+              <form class="form" method="post" action="{{ plan_edit.action }}" aria-label="Set section">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ plan_edit.version }}">
+                <input type="hidden" name="op" value="section">
+                <div class="fl">Set a section</div><div class="dim small">Replaces the section with that title, or appends it.</div>
+                <label class="fl" for="ss-t">Section title</label><div><input id="ss-t" class="input" name="section"></div>
+                <label class="fl" for="ss-b">Body</label><div><textarea id="ss-b" class="textarea" name="body"></textarea></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Set section</button></div>
+              </form>
+              <form class="form" method="post" action="{{ plan_edit.action }}" aria-label="Remove section" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ plan_edit.version }}">
+                <input type="hidden" name="op" value="remove_section">
+                <label class="fl" for="rs-t">Remove a section</label><div><select id="rs-t" class="select" name="section">{% for t in plan_edit.sections %}<option>{{ t }}</option>{% endfor %}</select></div>
+                <div class="form-actions"><button class="btn" type="submit">Remove section</button></div>
+              </form>
+              <form class="form" method="post" action="{{ plan_edit.action }}" aria-label="Add step" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ plan_edit.version }}">
+                <input type="hidden" name="op" value="add_step">
+                <label class="fl" for="as-i">Step id</label><div><input id="as-i" class="input mono" name="id" required placeholder="s11"><div class="help">ids are never reused, removed ones included</div></div>
+                <label class="fl" for="as-a">Add a step after</label><div><select id="as-a" class="select" name="after"><option value="">(first)</option>{% for id in plan_edit.step_ids %}<option>{{ id }}</option>{% endfor %}</select></div>
+                <label class="fl" for="as-t">Title</label><div><input id="as-t" class="input" name="title"></div>
+                <label class="fl" for="as-b">Body</label><div><textarea id="as-b" class="textarea" name="body"></textarea></div>
+                <label class="fl" for="as-g">Tags</label><div><input id="as-g" class="input mono" name="tags" placeholder="comma separated, for example fog, qa"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Add step</button></div>
+              </form>
+              <form class="form" method="post" action="{{ plan_edit.action }}" aria-label="Set step tags" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ plan_edit.version }}">
+                <label class="fl" for="so-s">Step</label><div><select id="so-s" class="select" name="step">{% for id in plan_edit.step_ids %}<option>{{ id }}</option>{% endfor %}</select></div>
+                <label class="fl" for="so-g">Tags</label><div><input id="so-g" class="input mono" name="tags"><div class="help">Set tags replaces the step's tags.</div></div>
+                <div class="form-actions"><button class="btn" type="submit" name="op" value="tags">Set tags</button></div>
+              </form>
+              <form class="form" method="post" action="{{ plan_edit.action }}" aria-label="Move or remove step" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="csrf" value="{{ user.csrf }}">
+                <input type="hidden" name="expected_version" value="{{ plan_edit.version }}">
+                <label class="fl" for="mo-s">Step</label><div><select id="mo-s" class="select" name="step">{% for id in plan_edit.step_ids %}<option>{{ id }}</option>{% endfor %}</select></div>
+                <div class="form-actions row" style="gap: 6px"><button class="btn" type="submit" name="op" value="up">Move up</button><button class="btn" type="submit" name="op" value="down">Move down</button><button class="btn" type="submit" name="op" value="remove">Remove step</button></div>
+              </form>
+            </div>
+          </div>
+          {%- endif %}
 
           <div class="panel">
             <div class="panel-head"><div class="panel-title">Decisions</div><div class="panel-meta">{{ decisions | length }}</div></div>

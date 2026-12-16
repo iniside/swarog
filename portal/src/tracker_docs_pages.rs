@@ -4,7 +4,7 @@
 //! repository (`/r/{id}/docs`, `/r/{id}/docs/{slug}`, `POST /r/{id}/docs/{slug}/decision` and `.../status`).
 
 #[path = "tracker_docs_view.rs"]
-mod view;
+pub(crate) mod view;
 
 use std::sync::Arc;
 
@@ -38,8 +38,8 @@ use crate::{markdown, Portal};
 use view::{
     build_type_chips, commit_row, doc_href, doc_row, doc_status_tone, docs_href, docs_pager, format_ago, format_utc,
     item_href, section_pager, step_state_counts, valid_slug, DocAddressRow, DocCommitRow, DocDecisionForm, DocDecisionView,
-    DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStatusChangeView, DocStatusForm, DocStepRow, DocView, DocsPage,
-    DocsParams, StatusOption,
+    DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStatusChangeView, DocStatusForm, DocView, DocsPage,
+    DocsParams, StatusOption, plan_edit_panel, step_rows,
 };
 
 pub(crate) const TEMPLATES: [(&str, &str); 2] = [
@@ -68,22 +68,22 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 /// The path of a docs page: `/t/{key}/docs[/{slug}]`, or `/r/{id}/docs[/{slug}]` under the project's repository.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct DocsPath {
-    key: Option<String>,
-    id: Option<String>,
-    slug: String,
+pub(crate) struct DocsPath {
+    pub(crate) key: Option<String>,
+    pub(crate) id: Option<String>,
+    pub(crate) slug: String,
 }
 
 /// A docs page's project key and, under the repository, the repository with its project.
-struct DocsAt {
-    key: String,
-    repo: Option<InRepository>,
+pub(crate) struct DocsAt {
+    pub(crate) key: String,
+    pub(crate) repo: Option<InRepository>,
 }
 
 impl DocsAt {
     /// Resolves `path`: under `/r/{id}` the repository opens with its project ([`InRepository::open`]). Answers the
     /// page a failure shows.
-    async fn find(portal: &Portal, session: Option<&Session>, path: &DocsPath) -> Result<Self, Response> {
+    pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: &DocsPath) -> Result<Self, Response> {
         match path {
             DocsPath { key: Some(key), .. } => Ok(Self { key: key.clone(), repo: None }),
             DocsPath { id: Some(id), .. } => {
@@ -95,7 +95,7 @@ impl DocsAt {
     }
 
     /// The project's docs list this page belongs to: `/t/{key}/docs` or `/r/{id}/docs`.
-    fn docs_base(&self) -> String {
+    pub(crate) fn docs_base(&self) -> String {
         format!("{}/docs", project_base(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str())))
     }
 }
@@ -290,14 +290,14 @@ async fn doc_detail(
 
 /// What a refused POST hands back to the page: the forms as posted, the banner and the status code.
 #[derive(Default)]
-struct Page {
-    kept_decision: Option<DocDecisionForm>,
+pub(crate) struct Page {
+    pub(crate) kept_decision: Option<DocDecisionForm>,
     /// The status the refused status form asked for.
-    kept_status: Option<String>,
-    refusal: Option<(StatusCode, Banner)>,
+    pub(crate) kept_status: Option<String>,
+    pub(crate) refusal: Option<(StatusCode, Banner)>,
 }
 
-async fn render_doc(
+pub(crate) async fn render_doc(
     portal: &Portal,
     session: Option<&Session>,
     at: DocsAt,
@@ -450,22 +450,8 @@ async fn render_doc(
     let steps_total = detail.steps.len();
     let steps_done = detail.steps.iter().filter(|s| s.state == "done").count();
     let counts = step_state_counts(&detail.steps);
-    let steps: Vec<DocStepRow> = detail
-        .steps
-        .into_iter()
-        .map(|s| {
-            let step_href = item_href(&chrome, &s.key);
-            DocStepRow {
-                id: s.id,
-                key: s.key,
-                href: step_href,
-                title: s.title,
-                state_tone: state_tone(&s.state),
-                state: s.state,
-                claimed_for: s.claimed_for.unwrap_or_default(),
-            }
-        })
-        .collect();
+    let steps = step_rows(&chrome, detail.document.structured, detail.steps);
+    let plan_edit = plan_edit_panel(detail.document.structured, user.is_some() && chrome.can_write, &href, &detail.document, &steps);
     let addresses: Vec<DocAddressRow> = detail
         .addresses
         .into_iter()
@@ -547,6 +533,7 @@ async fn render_doc(
         steps_done,
         step_state_counts: counts,
         steps,
+        plan_edit,
         addresses,
         decisions,
         decisions_all_href,
@@ -660,4 +647,4 @@ async fn set_status(
 
 #[cfg(test)]
 #[path = "tracker_docs_pages_tests.rs"]
-mod tests;
+pub(crate) mod tests;

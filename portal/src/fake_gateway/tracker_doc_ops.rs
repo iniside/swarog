@@ -308,11 +308,13 @@ impl Tracker {
         if op == "remove_step" {
             let key = self.doc_steps.get(&slot).and_then(|rows| rows.iter().find(|r| r["id"] == step_id.as_str())).map(|r| text(r, "key"));
             if let Some(key) = key {
-                for task in self.items.iter_mut().filter(|i| i["key"] == key.as_str()) {
+                // `tracker.retire_step_tasks`: a closed task and one in needs-decision stay as they are.
+                let stays = |state: &Value| matches!(state.as_str(), Some("done" | "obsolete" | "needs-decision"));
+                for task in self.items.iter_mut().filter(|i| i["key"] == key.as_str() && !stays(&i["state"])) {
                     task["state"] = json!("obsolete");
                     task["claimed_for"] = json!("");
                 }
-                if let Some(row) = self.doc_steps.get_mut(&slot).and_then(|rows| rows.iter_mut().find(|r| r["id"] == step_id.as_str())) {
+                if let Some(row) = self.doc_steps.get_mut(&slot).and_then(|rows| rows.iter_mut().find(|r| r["id"] == step_id.as_str() && !stays(&r["state"]))) {
                     row["state"] = json!("obsolete");
                     row["claimed_for"] = Value::Null;
                 }

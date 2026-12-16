@@ -27,15 +27,15 @@ const REPO_ID: &str = "0123456789abcdef0123456789abcdef";
 const REV_SIG_1: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const REV_SIG_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
-struct Fixture {
+pub(crate) struct Fixture {
     app: Router,
     cookie: String,
     session: Arc<Session>,
-    gateway: FakeGateway,
+    pub(crate) gateway: FakeGateway,
     _issuer: FakeIssuer,
 }
 
-async fn fixture(with_public_client: bool) -> Fixture {
+pub(crate) async fn fixture(with_public_client: bool) -> Fixture {
     let issuer = FakeIssuer::start().await;
     let fake_lore = FakeLore::default();
     {
@@ -89,37 +89,37 @@ impl Fixture {
         self.app.clone().oneshot(request).await.unwrap()
     }
 
-    async fn get(&self, path: &str) -> Response {
+    pub(crate) async fn get(&self, path: &str) -> Response {
         let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         self.send(request.body(Body::empty()).unwrap()).await
     }
 
-    async fn get_anon(&self, path: &str) -> Response {
+    pub(crate) async fn get_anon(&self, path: &str) -> Response {
         self.send(Request::get(path).body(Body::empty()).unwrap()).await
     }
 
-    async fn post(&self, path: &str, form: &str) -> Response {
+    pub(crate) async fn post(&self, path: &str, form: &str) -> Response {
         let request = Request::post(path)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         self.send(request.body(Body::from(form.to_string())).unwrap()).await
     }
 
-    async fn post_anon(&self, path: &str, form: &str) -> Response {
+    pub(crate) async fn post_anon(&self, path: &str, form: &str) -> Response {
         let request = Request::post(path).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         self.send(request.body(Body::from(form.to_string())).unwrap()).await
     }
 
-    fn signed(&self, form: &str) -> String {
+    pub(crate) fn signed(&self, form: &str) -> String {
         format!("csrf={}&{form}", self.session.csrf)
     }
 
-    fn tracker_calls(&self) -> Vec<Call> {
+    pub(crate) fn tracker_calls(&self) -> Vec<Call> {
         self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/tracker/")).collect()
     }
 }
 
-async fn body(response: Response) -> String {
+pub(crate) async fn body(response: Response) -> String {
     let bytes = to_bytes(response.into_body(), 1 << 22).await.unwrap();
     String::from_utf8(bytes.to_vec()).unwrap()
 }
