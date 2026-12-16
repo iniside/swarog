@@ -418,6 +418,7 @@ rpc module=trackerapi::user_rpc method=tracker.areas verb=POST path=/tracker/pro
 rpc module=trackerapi::user_rpc method=tracker.changeMember verb=POST path=/tracker/projects/{id}/members/change auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.create verb=POST path=/tracker/projects auth=User success=201 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.delete verb=POST path=/tracker/projects/{id}/delete auth=User success=204 retry=Never
+rpc module=trackerapi::user_rpc method=tracker.editPlan verb=POST path=/tracker/projects/{id}/documents/plan-edit auth=User success=200 retry=Never
 rpc module=trackerapi::user_rpc method=tracker.get verb=POST path=/tracker/projects/{id}/get auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.list verb=POST path=/tracker/projects/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=trackerapi::user_rpc method=tracker.members verb=POST path=/tracker/projects/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
@@ -811,6 +812,7 @@ rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=model wir
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=on_behalf_of wire_key=on_behalf_of source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=priority wire_key=priority source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=sections wire_key=sections source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=slug wire_key=slug source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=status wire_key=status source=body
 rpc-arg module=trackerapi::items_rpc method=tracker.syncDocument param=steps wire_key=steps source=body
@@ -842,6 +844,12 @@ rpc-arg module=trackerapi::user_rpc method=tracker.create param=public wire_key=
 rpc-arg module=trackerapi::user_rpc method=tracker.create param=repository wire_key=repository source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=confirm_key wire_key=confirm_key source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.delete param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=edit wire_key=edit source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=expected_version wire_key=expected_version source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=model wire_key=model source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=on_behalf_of wire_key=on_behalf_of source=body
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=project wire_key=project source=path:id
+rpc-arg module=trackerapi::user_rpc method=tracker.editPlan param=slug wire_key=slug source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.get param=project wire_key=project source=path:id
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=cursor wire_key=cursor source=body
 rpc-arg module=trackerapi::user_rpc method=tracker.list param=limit wire_key=limit source=body
@@ -1206,6 +1214,7 @@ rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.expected_
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.model:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.on_behalf_of:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.priority:string
+rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.sections:array[]
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.slug:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.status:string
 rpc-body module=trackerapi::items_rpc method=tracker.syncDocument body.steps:array[]
@@ -1230,6 +1239,16 @@ rpc-body module=trackerapi::user_rpc method=tracker.create body.name:string
 rpc-body module=trackerapi::user_rpc method=tracker.create body.public:bool
 rpc-body module=trackerapi::user_rpc method=tracker.create body.repository:string
 rpc-body module=trackerapi::user_rpc method=tracker.delete body.confirm_key:string
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.after:null
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.body:null
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.id:null
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.op:string
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.tags:null
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.edit.title:null
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.expected_version:number
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.model:string
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.on_behalf_of:string
+rpc-body module=trackerapi::user_rpc method=tracker.editPlan body.slug:string
 rpc-body module=trackerapi::user_rpc method=tracker.get body:object{}
 rpc-body module=trackerapi::user_rpc method=tracker.list body.cursor:string
 rpc-body module=trackerapi::user_rpc method=tracker.list body.limit:number
@@ -1448,6 +1467,7 @@ wire module=trackerapi::user_rpc method=tracker.areas retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.changeMember retry=Never
 wire module=trackerapi::user_rpc method=tracker.create retry=Never
 wire module=trackerapi::user_rpc method=tracker.delete retry=Never
+wire module=trackerapi::user_rpc method=tracker.editPlan retry=Never
 wire module=trackerapi::user_rpc method=tracker.get retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.list retry=OnceAfterReconnect
 wire module=trackerapi::user_rpc method=tracker.members retry=OnceAfterReconnect

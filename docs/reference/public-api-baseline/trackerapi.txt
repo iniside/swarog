@@ -1227,6 +1227,7 @@ pub trackerapi::items_rpc::SyncDocumentRequest::model: alloc::string::String
 pub trackerapi::items_rpc::SyncDocumentRequest::on_behalf_of: alloc::string::String
 pub trackerapi::items_rpc::SyncDocumentRequest::priority: alloc::string::String
 pub trackerapi::items_rpc::SyncDocumentRequest::project: alloc::string::String
+pub trackerapi::items_rpc::SyncDocumentRequest::sections: alloc::vec::Vec<trackerapi::DocSection>
 pub trackerapi::items_rpc::SyncDocumentRequest::slug: alloc::string::String
 pub trackerapi::items_rpc::SyncDocumentRequest::status: alloc::string::String
 pub trackerapi::items_rpc::SyncDocumentRequest::steps: alloc::vec::Vec<trackerapi::DocStep>
@@ -1607,6 +1608,43 @@ impl core::marker::Unpin for trackerapi::user_rpc::DeleteResponse
 impl core::marker::UnsafeUnpin for trackerapi::user_rpc::DeleteResponse
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::DeleteResponse
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::DeleteResponse
+pub struct trackerapi::user_rpc::EditPlanRequest
+pub trackerapi::user_rpc::EditPlanRequest::edit: trackerapi::PlanEdit
+pub trackerapi::user_rpc::EditPlanRequest::expected_version: i64
+pub trackerapi::user_rpc::EditPlanRequest::model: alloc::string::String
+pub trackerapi::user_rpc::EditPlanRequest::on_behalf_of: alloc::string::String
+pub trackerapi::user_rpc::EditPlanRequest::project: alloc::string::String
+pub trackerapi::user_rpc::EditPlanRequest::slug: alloc::string::String
+impl core::default::Default for trackerapi::user_rpc::EditPlanRequest
+pub fn trackerapi::user_rpc::EditPlanRequest::default() -> Self
+impl serde_core::ser::Serialize for trackerapi::user_rpc::EditPlanRequest
+pub fn trackerapi::user_rpc::EditPlanRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::EditPlanRequest where trackerapi::user_rpc::EditPlanRequest: core::default::Default
+pub fn trackerapi::user_rpc::EditPlanRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::EditPlanRequest
+impl core::marker::Freeze for trackerapi::user_rpc::EditPlanRequest
+impl core::marker::Send for trackerapi::user_rpc::EditPlanRequest
+impl core::marker::Sync for trackerapi::user_rpc::EditPlanRequest
+impl core::marker::Unpin for trackerapi::user_rpc::EditPlanRequest
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::EditPlanRequest
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::EditPlanRequest
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::EditPlanRequest
+pub struct trackerapi::user_rpc::EditPlanResponse
+pub trackerapi::user_rpc::EditPlanResponse::err: alloc::string::String
+pub trackerapi::user_rpc::EditPlanResponse::status: opsapi::Status
+pub trackerapi::user_rpc::EditPlanResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for trackerapi::user_rpc::EditPlanResponse
+pub fn trackerapi::user_rpc::EditPlanResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::user_rpc::EditPlanResponse
+pub fn trackerapi::user_rpc::EditPlanResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::user_rpc::EditPlanResponse
+impl core::marker::Freeze for trackerapi::user_rpc::EditPlanResponse
+impl core::marker::Send for trackerapi::user_rpc::EditPlanResponse
+impl core::marker::Sync for trackerapi::user_rpc::EditPlanResponse
+impl core::marker::Unpin for trackerapi::user_rpc::EditPlanResponse
+impl core::marker::UnsafeUnpin for trackerapi::user_rpc::EditPlanResponse
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::user_rpc::EditPlanResponse
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::user_rpc::EditPlanResponse
 pub struct trackerapi::user_rpc::GetRequest
 pub trackerapi::user_rpc::GetRequest::project: alloc::string::String
 impl core::default::Default for trackerapi::user_rpc::GetRequest
@@ -2240,6 +2278,7 @@ pub const trackerapi::user_rpc::METHOD_AREAS: &str
 pub const trackerapi::user_rpc::METHOD_CHANGE_MEMBER: &str
 pub const trackerapi::user_rpc::METHOD_CREATE: &str
 pub const trackerapi::user_rpc::METHOD_DELETE: &str
+pub const trackerapi::user_rpc::METHOD_EDIT_PLAN: &str
 pub const trackerapi::user_rpc::METHOD_GET: &str
 pub const trackerapi::user_rpc::METHOD_LIST: &str
 pub const trackerapi::user_rpc::METHOD_MEMBERS: &str
@@ -2264,6 +2303,37 @@ pub fn trackerapi::user_rpc::describe() -> opsapi::DescribeManifest
 pub fn trackerapi::user_rpc::operations(alloc::rcs::arc::Arc<(dyn trackerapi::User + core::marker::Send + core::marker::Sync)>) -> alloc::vec::Vec<opsapi::OpSet>
 pub fn trackerapi::user_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn trackerapi::user_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
+pub enum trackerapi::PlanEditOp
+pub trackerapi::PlanEditOp::AddStep
+pub trackerapi::PlanEditOp::Missing
+pub trackerapi::PlanEditOp::MoveStep
+pub trackerapi::PlanEditOp::RemoveSection
+pub trackerapi::PlanEditOp::RemoveStep
+pub trackerapi::PlanEditOp::Section
+pub trackerapi::PlanEditOp::Tags
+impl core::clone::Clone for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::PlanEditOp
+impl core::cmp::PartialEq for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::default() -> Self
+impl core::fmt::Debug for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for trackerapi::PlanEditOp
+impl core::marker::StructuralPartialEq for trackerapi::PlanEditOp
+impl serde_core::ser::Serialize for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::PlanEditOp
+pub fn trackerapi::PlanEditOp::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::PlanEditOp
+impl core::marker::Freeze for trackerapi::PlanEditOp
+impl core::marker::Send for trackerapi::PlanEditOp
+impl core::marker::Sync for trackerapi::PlanEditOp
+impl core::marker::Unpin for trackerapi::PlanEditOp
+impl core::marker::UnsafeUnpin for trackerapi::PlanEditOp
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::PlanEditOp
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::PlanEditOp
 pub struct trackerapi::Area
 pub trackerapi::Area::archived: bool
 pub trackerapi::Area::id: alloc::string::String
@@ -2606,11 +2676,37 @@ impl core::marker::Unpin for trackerapi::DecisionPage
 impl core::marker::UnsafeUnpin for trackerapi::DecisionPage
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::DecisionPage
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::DecisionPage
+pub struct trackerapi::DocSection
+pub trackerapi::DocSection::body: alloc::string::String
+pub trackerapi::DocSection::title: alloc::string::String
+impl core::clone::Clone for trackerapi::DocSection
+pub fn trackerapi::DocSection::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::DocSection
+impl core::cmp::PartialEq for trackerapi::DocSection
+pub fn trackerapi::DocSection::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::DocSection
+pub fn trackerapi::DocSection::default() -> Self
+impl core::fmt::Debug for trackerapi::DocSection
+pub fn trackerapi::DocSection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::DocSection
+impl serde_core::ser::Serialize for trackerapi::DocSection
+pub fn trackerapi::DocSection::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::DocSection
+pub fn trackerapi::DocSection::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::DocSection
+impl core::marker::Freeze for trackerapi::DocSection
+impl core::marker::Send for trackerapi::DocSection
+impl core::marker::Sync for trackerapi::DocSection
+impl core::marker::Unpin for trackerapi::DocSection
+impl core::marker::UnsafeUnpin for trackerapi::DocSection
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::DocSection
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::DocSection
 pub struct trackerapi::DocStep
 pub trackerapi::DocStep::end: i64
 pub trackerapi::DocStep::id: alloc::string::String
 pub trackerapi::DocStep::key: alloc::string::String
 pub trackerapi::DocStep::start: i64
+pub trackerapi::DocStep::tags: alloc::vec::Vec<alloc::string::String>
 pub trackerapi::DocStep::title: alloc::string::String
 impl core::clone::Clone for trackerapi::DocStep
 pub fn trackerapi::DocStep::clone(&self) -> Self
@@ -2645,6 +2741,7 @@ pub trackerapi::Document::on_behalf_of: alloc::string::String
 pub trackerapi::Document::slug: alloc::string::String
 pub trackerapi::Document::status: alloc::string::String
 pub trackerapi::Document::status_change: core::option::Option<trackerapi::DocumentStatusChange>
+pub trackerapi::Document::structured: bool
 pub trackerapi::Document::title: alloc::string::String
 pub trackerapi::Document::updated_at: alloc::string::String
 pub trackerapi::Document::updated_by: alloc::string::String
@@ -2811,9 +2908,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::DocumentStatusChang
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::DocumentStatusChange
 pub struct trackerapi::DocumentStep
 pub trackerapi::DocumentStep::claimed_for: core::option::Option<alloc::string::String>
+pub trackerapi::DocumentStep::edited_after_approval: bool
 pub trackerapi::DocumentStep::id: alloc::string::String
 pub trackerapi::DocumentStep::key: alloc::string::String
+pub trackerapi::DocumentStep::position: core::option::Option<i64>
 pub trackerapi::DocumentStep::state: alloc::string::String
+pub trackerapi::DocumentStep::tags: alloc::vec::Vec<alloc::string::String>
 pub trackerapi::DocumentStep::title: alloc::string::String
 impl core::clone::Clone for trackerapi::DocumentStep
 pub fn trackerapi::DocumentStep::clone(&self) -> Self
@@ -2949,6 +3049,7 @@ pub trackerapi::ItemDetail::more_decisions: bool
 pub trackerapi::ItemDetail::more_links: bool
 pub trackerapi::ItemDetail::next_comments: alloc::string::String
 pub trackerapi::ItemDetail::next_links: alloc::string::String
+pub trackerapi::ItemDetail::plan_step: core::option::Option<trackerapi::ItemPlanStep>
 impl core::clone::Clone for trackerapi::ItemDetail
 pub fn trackerapi::ItemDetail::clone(&self) -> Self
 impl core::cmp::Eq for trackerapi::ItemDetail
@@ -3049,6 +3150,35 @@ impl core::marker::Unpin for trackerapi::ItemPage
 impl core::marker::UnsafeUnpin for trackerapi::ItemPage
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::ItemPage
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::ItemPage
+pub struct trackerapi::ItemPlanStep
+pub trackerapi::ItemPlanStep::document: alloc::string::String
+pub trackerapi::ItemPlanStep::edited_after_approval: bool
+pub trackerapi::ItemPlanStep::position: core::option::Option<i64>
+pub trackerapi::ItemPlanStep::step_id: alloc::string::String
+pub trackerapi::ItemPlanStep::tags: alloc::vec::Vec<alloc::string::String>
+pub trackerapi::ItemPlanStep::version: i64
+impl core::clone::Clone for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::ItemPlanStep
+impl core::cmp::PartialEq for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::default() -> Self
+impl core::fmt::Debug for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::ItemPlanStep
+impl serde_core::ser::Serialize for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::ItemPlanStep
+pub fn trackerapi::ItemPlanStep::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::ItemPlanStep
+impl core::marker::Freeze for trackerapi::ItemPlanStep
+impl core::marker::Send for trackerapi::ItemPlanStep
+impl core::marker::Sync for trackerapi::ItemPlanStep
+impl core::marker::Unpin for trackerapi::ItemPlanStep
+impl core::marker::UnsafeUnpin for trackerapi::ItemPlanStep
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::ItemPlanStep
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::ItemPlanStep
 pub struct trackerapi::ItemSummary
 pub trackerapi::ItemSummary::area: core::option::Option<alloc::string::String>
 pub trackerapi::ItemSummary::body: core::option::Option<alloc::string::String>
@@ -3252,6 +3382,59 @@ impl core::marker::Unpin for trackerapi::Members
 impl core::marker::UnsafeUnpin for trackerapi::Members
 impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::Members
 impl core::panic::unwind_safe::UnwindSafe for trackerapi::Members
+pub struct trackerapi::PlanEdit
+pub trackerapi::PlanEdit::after: core::option::Option<alloc::string::String>
+pub trackerapi::PlanEdit::body: core::option::Option<alloc::string::String>
+pub trackerapi::PlanEdit::id: core::option::Option<alloc::string::String>
+pub trackerapi::PlanEdit::op: trackerapi::PlanEditOp
+pub trackerapi::PlanEdit::tags: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub trackerapi::PlanEdit::title: core::option::Option<alloc::string::String>
+impl core::clone::Clone for trackerapi::PlanEdit
+pub fn trackerapi::PlanEdit::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::PlanEdit
+impl core::cmp::PartialEq for trackerapi::PlanEdit
+pub fn trackerapi::PlanEdit::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::PlanEdit
+pub fn trackerapi::PlanEdit::default() -> Self
+impl core::fmt::Debug for trackerapi::PlanEdit
+pub fn trackerapi::PlanEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::PlanEdit
+impl serde_core::ser::Serialize for trackerapi::PlanEdit
+pub fn trackerapi::PlanEdit::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::PlanEdit where trackerapi::PlanEdit: core::default::Default
+pub fn trackerapi::PlanEdit::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::PlanEdit
+impl core::marker::Freeze for trackerapi::PlanEdit
+impl core::marker::Send for trackerapi::PlanEdit
+impl core::marker::Sync for trackerapi::PlanEdit
+impl core::marker::Unpin for trackerapi::PlanEdit
+impl core::marker::UnsafeUnpin for trackerapi::PlanEdit
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::PlanEdit
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::PlanEdit
+pub struct trackerapi::PlanEdited
+pub trackerapi::PlanEdited::version: i64
+impl core::clone::Clone for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::clone(&self) -> Self
+impl core::cmp::Eq for trackerapi::PlanEdited
+impl core::cmp::PartialEq for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::eq(&self, &Self) -> bool
+impl core::default::Default for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::default() -> Self
+impl core::fmt::Debug for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for trackerapi::PlanEdited
+impl serde_core::ser::Serialize for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for trackerapi::PlanEdited
+pub fn trackerapi::PlanEdited::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for trackerapi::PlanEdited
+impl core::marker::Freeze for trackerapi::PlanEdited
+impl core::marker::Send for trackerapi::PlanEdited
+impl core::marker::Sync for trackerapi::PlanEdited
+impl core::marker::Unpin for trackerapi::PlanEdited
+impl core::marker::UnsafeUnpin for trackerapi::PlanEdited
+impl core::panic::unwind_safe::RefUnwindSafe for trackerapi::PlanEdited
+impl core::panic::unwind_safe::UnwindSafe for trackerapi::PlanEdited
 pub struct trackerapi::Project
 pub trackerapi::Project::actions: alloc::vec::Vec<alloc::string::String>
 pub trackerapi::Project::description: alloc::string::String
@@ -3586,6 +3769,7 @@ pub const trackerapi::MAX_DESCRIPTION_BYTES: usize
 pub const trackerapi::MAX_DOC_BODY_BYTES: usize
 pub const trackerapi::MAX_DOC_COMMITS: usize
 pub const trackerapi::MAX_DOC_MENTIONS: usize
+pub const trackerapi::MAX_DOC_SECTIONS: usize
 pub const trackerapi::MAX_DOC_STEPS: usize
 pub const trackerapi::MAX_DOC_TYPE_BYTES: usize
 pub const trackerapi::MAX_FLAGS: usize
@@ -3607,9 +3791,11 @@ pub const trackerapi::MAX_STEP_DETAIL_BYTES: usize
 pub const trackerapi::MAX_STEP_EXIT_CODE: i32
 pub const trackerapi::MAX_STEP_EXTENSIONS: usize
 pub const trackerapi::MAX_STEP_STATE_BYTES: usize
+pub const trackerapi::MAX_STEP_TAGS: usize
 pub const trackerapi::MAX_STEP_VALUE_BYTES: usize
 pub const trackerapi::MAX_STEP_WHY_BYTES: usize
 pub const trackerapi::MAX_SUBJECT_BYTES: usize
+pub const trackerapi::MAX_TAG_BYTES: usize
 pub const trackerapi::MAX_TITLE_BYTES: usize
 pub const trackerapi::MAX_TRAILER_VALUE_BYTES: usize
 pub const trackerapi::MAX_USER_ID_BYTES: usize
@@ -3682,7 +3868,7 @@ pub fn trackerapi::Items::renew<'life0, 'async_trait>(&'life0 self, opsapi::Iden
 pub fn trackerapi::Items::set_document_status<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::DocumentStatusChange, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::Items::set_fields<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Item, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::Items::set_state<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Item, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
-pub fn trackerapi::Items::sync_document<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<trackerapi::DocStep>, i64, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::DocumentSynced, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::Items::sync_document<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<trackerapi::DocStep>, i64, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<trackerapi::DocSection>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::DocumentSynced, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::Items::unclaim<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Item, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::Items::unlink<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait trackerapi::User: core::marker::Send + core::marker::Sync
@@ -3693,6 +3879,7 @@ pub fn trackerapi::User::areas<'life0, 'async_trait>(&'life0 self, opsapi::Ident
 pub fn trackerapi::User::change_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, bool, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::delete<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn trackerapi::User::edit_plan<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, i64, trackerapi::PlanEdit, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::PlanEdited, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::get<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Project, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::list<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, i64) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::ProjectPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn trackerapi::User::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<trackerapi::Members, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
