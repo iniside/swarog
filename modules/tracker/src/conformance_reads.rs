@@ -201,6 +201,108 @@ pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
     })
 }
 
+/// The arguments of `User::edit_plan` that a probe sets one of; the rest pass their checks.
+struct PlanEditProbe {
+    slug: String,
+    edit: trackerapi::PlanEdit,
+    on_behalf_of: String,
+    model: String,
+}
+
+/// `User::edit_plan` in `NO_PROJECT` with one field set by `set`: a `Section` edit of the section `Context` unless
+/// `set` changes it. A cap is the only check a field meets before any I/O.
+fn edit_plan_rejected(set: impl FnOnce(&mut PlanEditProbe)) -> bool {
+    let mut p = PlanEditProbe {
+        slug: "a-plan".into(),
+        edit: trackerapi::PlanEdit {
+            op: trackerapi::PlanEditOp::Section,
+            title: Some("Context".into()),
+            body: Some(String::new()),
+            ..Default::default()
+        },
+        on_behalf_of: String::new(),
+        model: String::new(),
+    };
+    set(&mut p);
+    invalid(|svc, id| async move {
+        let PlanEditProbe { slug, edit, on_behalf_of, model } = p;
+        svc.edit_plan(id, NO_PROJECT.into(), slug, 0, edit, on_behalf_of, model).await
+    })
+}
+
+/// `trackerapi::MAX_SLUG_BYTES`, through `User::edit_plan`.
+#[doc(hidden)]
+pub fn conformance_edit_plan_slug_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| p.slug = filler(len))
+}
+
+/// `trackerapi::MAX_MODEL_BYTES`, through `User::edit_plan`.
+#[doc(hidden)]
+pub fn conformance_edit_plan_model_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| p.model = filler(len))
+}
+
+/// `trackerapi::MAX_HANDLE_BYTES`, through `User::edit_plan`'s `on_behalf_of`.
+#[doc(hidden)]
+pub fn conformance_edit_plan_on_behalf_of_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| p.on_behalf_of = filler(len))
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `User::edit_plan`'s section title.
+#[doc(hidden)]
+pub fn conformance_edit_plan_section_title_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| p.edit.title = Some(filler(len)))
+}
+
+/// `trackerapi::MAX_DOC_BODY_BYTES`, through `User::edit_plan`'s section body.
+#[doc(hidden)]
+pub fn conformance_edit_plan_section_body_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| p.edit.body = Some(filler(len)))
+}
+
+/// `trackerapi::MAX_DOC_BODY_BYTES`, through `User::edit_plan` adding the step `1`.
+#[doc(hidden)]
+pub fn conformance_edit_plan_step_body_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| {
+        p.edit = trackerapi::PlanEdit {
+            op: trackerapi::PlanEditOp::AddStep,
+            id: Some("1".into()),
+            title: Some("t".into()),
+            body: Some(filler(len)),
+            tags: Some(vec!["t".into()]),
+            after: None,
+        }
+    })
+}
+
+/// `trackerapi::MAX_TITLE_BYTES`, through `User::edit_plan` adding the step `1`: the task title `1: <title>` is `len` bytes.
+#[doc(hidden)]
+pub fn conformance_edit_plan_step_title_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| {
+        p.edit = trackerapi::PlanEdit {
+            op: trackerapi::PlanEditOp::AddStep,
+            id: Some("1".into()),
+            title: Some(filler(len.saturating_sub(3))),
+            body: Some(String::new()),
+            tags: Some(vec!["t".into()]),
+            after: None,
+        }
+    })
+}
+
+/// `trackerapi::MAX_TAG_BYTES`, through `User::edit_plan` replacing the tags of the step `1` with one tag.
+#[doc(hidden)]
+pub fn conformance_edit_plan_tag_rejected(len: usize) -> bool {
+    edit_plan_rejected(|p| {
+        p.edit = trackerapi::PlanEdit {
+            op: trackerapi::PlanEditOp::Tags,
+            id: Some("1".into()),
+            tags: Some(vec![filler(len)]),
+            ..Default::default()
+        }
+    })
+}
+
 /// `Items::document_decision` on `NO_PROJECT` with one field set by `set`; every other field passes its cap.
 fn document_decision_rejected(set: impl FnOnce(&mut DocumentDecision)) -> bool {
     let mut write = DocumentDecision {

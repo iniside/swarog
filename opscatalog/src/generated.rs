@@ -114,6 +114,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "tracker.delete", verb: "POST", path: "/tracker/projects/{id}/delete", auth: "user", success: 204, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.documentDecision", verb: "POST", path: "/tracker/projects/{id}/documents/decision", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.documentRevisions", verb: "POST", path: "/tracker/projects/{id}/documents/revisions", auth: "user", success: 200, path_args: &[("project", "id")] },
+    OpInfo { method: "tracker.editPlan", verb: "POST", path: "/tracker/projects/{id}/documents/plan-edit", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.get", verb: "POST", path: "/tracker/projects/{id}/get", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.getDocument", verb: "POST", path: "/tracker/projects/{id}/documents/get", auth: "user", success: 200, path_args: &[("project", "id")] },
     OpInfo { method: "tracker.getItem", verb: "POST", path: "/tracker/items/{key}/get", auth: "user", success: 200, path_args: &[("key", "key")] },

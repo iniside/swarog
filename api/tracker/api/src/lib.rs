@@ -408,7 +408,11 @@ pub trait User: Send + Sync {
     /// all before any I/O; then a section or step the plan lacks, removing the `Steps` section, more than
     /// [`crate::MAX_DOC_SECTIONS`] sections, a plan that would render over [`crate::MAX_DOC_BODY_BYTES`], and a
     /// section text that changes how the plan reads back (a `## ` or `### ` line outside a code fence, an open fence).
-    /// `AddStep`, `RemoveStep` and `MoveStep` are Invalid, not yet available.
+    /// `AddStep` adds a step and its task, `RemoveStep` takes a step out and obsoletes its task, `MoveStep` reorders;
+    /// each is Invalid for a step id used before or removed (an id is never reused), an `after` that names the step
+    /// itself or a step the plan lacks, a plan that would hold more than [`crate::MAX_DOC_STEPS`] steps, a step that
+    /// does not read back from the rendered plan, and a task type, priority or area of the new task that the
+    /// vocabulary no longer holds.
     #[http(verb = "POST", path = "/tracker/projects/{id}/documents/plan-edit", auth = "user", success = 200,
            path_args(project = "id"))]
     #[allow(clippy::too_many_arguments)]

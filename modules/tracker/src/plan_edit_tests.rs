@@ -247,6 +247,17 @@ async fn add_step_makes_a_task_as_sync_does_and_places_the_step() {
 }
 
 #[tokio::test]
+async fn add_step_refuses_a_task_title_over_the_cap() {
+    let f = fixture().await;
+    let project = plan(&f, false).await;
+    let max = trackerapi::MAX_TITLE_BYTES;
+    let msg = format!("title: a step title is one line, with `5: ` at most {max} bytes");
+    // `5: <title>` is the task title: three bytes of prefix, so MAX - 2 title bytes is one over.
+    assert_refused(edit(&f, &project, 1, add_step("5", &"x".repeat(max - 2), "x", None)).await, Status::Invalid, &msg);
+    edit(&f, &project, 1, add_step("5", &"x".repeat(max - 3), "x", None)).await.unwrap();
+}
+
+#[tokio::test]
 async fn add_step_refuses_a_used_or_removed_id() {
     let f = fixture().await;
     let project = plan(&f, false).await;
@@ -339,18 +350,28 @@ async fn an_edit_waits_for_a_step_text_write_and_holds_the_new_text() {
     let f = fixture().await;
     let project = plan(&f, false).await;
     let pool = testdb::test_pool().await.expect("live Postgres required");
-    // A step text write in flight (as set_fields holds it): the task row locked and its text changed, uncommitted.
+    // A step text write in flight (as set_fields holds it, plan_step_guard.rs): the plan document row locked first, then
+    // the task row locked and its text changed, uncommitted.
     let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "SELECT d.id FROM tracker.documents d JOIN tracker.document_steps s ON s.document_id = d.id \
+         JOIN tracker.items i ON i.id = s.item_id WHERE i.project_id = $1::uuid AND i.n = 1 FOR UPDATE OF d",
+    )
+    .bind(&project)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
     sqlx::query("UPDATE tracker.items SET body = '\nthe new text\n', version = version + 1 WHERE project_id = $1::uuid AND n = 1")
         .bind(&project)
         .execute(&mut *tx)
         .await
         .unwrap();
     // The write commits after the edit has started; an edit that did not wait would compose the old text.
-    let (edited, ()) = tokio::join!(edit(&f, &project, 1, set_section("Context", "Why.")), async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        tx.commit().await.unwrap();
-    });
+    let mut pending = std::pin::pin!(edit(&f, &project, 1, set_section("Context", "Why.")));
+    let waiting = tokio::time::timeout(std::time::Duration::from_millis(300), pending.as_mut()).await;
+    assert!(waiting.is_err(), "the edit finished while the plan was locked: {waiting:?}");
+    tx.commit().await.unwrap();
+    let edited = pending.await;
     assert_eq!(edited.unwrap().version, 2);
     let (body, _, both) = stored(&project, 2).await;
     assert!(both);
@@ -438,4 +459,40 @@ async fn sqlx_snapshot_text(project: &str, version: i64) -> String {
     .fetch_one(&pool)
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn migrate_leaves_only_the_current_edit_plan_signature() {
+    let f = fixture().await;
+    drop(f);
+    let pool = testdb::test_pool().await.expect("live Postgres required");
+    // A database migrated before the add, remove and move ops has the 13-argument overload: seed it, so migrate's
+    // DROP is what removes it.
+    sqlx::query(
+        "CREATE FUNCTION tracker.edit_plan(uuid, bigint, text, jsonb, jsonb, jsonb, uuid, uuid, text, text[], bigint[], \
+                                           boolean, uuid[]) \
+         RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    crate::schema::migrate(&pool).await.unwrap();
+    let (old, new): (bool, bool) = sqlx::query_as(
+        "SELECT to_regprocedure('tracker.edit_plan(uuid,bigint,text,jsonb,jsonb,jsonb,uuid,uuid,text,text[],bigint[],\
+                                boolean,uuid[])') IS NULL, \
+                to_regprocedure('tracker.edit_plan(uuid,bigint,text,jsonb,jsonb,jsonb,jsonb,boolean,text[],uuid,uuid,text,\
+                                text[],bigint[],boolean,uuid[])') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((old, new), (true, true));
+    let overloads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+         WHERE n.nspname = 'tracker' AND p.proname = 'edit_plan'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(overloads, 1);
 }

@@ -42,6 +42,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "tracker.unlink", method: Method::Post, path: "/tracker/items/{key}/unlink" },
     Route { wire: "tracker.getDocument", method: Method::Post, path: "/tracker/projects/{id}/documents/get" },
     Route { wire: "tracker.syncDocument", method: Method::Post, path: "/tracker/projects/{id}/documents" },
+    Route { wire: "tracker.editPlan", method: Method::Post, path: "/tracker/projects/{id}/documents/plan-edit" },
     Route { wire: "tracker.listDocuments", method: Method::Post, path: "/tracker/projects/{id}/documents/list" },
     Route { wire: "tracker.documentRevisions", method: Method::Post, path: "/tracker/projects/{id}/documents/revisions" },
     Route { wire: "tracker.documentDecision", method: Method::Post, path: "/tracker/projects/{id}/documents/decision" },

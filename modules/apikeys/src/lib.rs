@@ -135,7 +135,7 @@ tracker.create,tracker.list,tracker.get,tracker.projectByRepository,tracker.dele
 tracker.members,tracker.addMember,tracker.changeMember,tracker.removeMember,\
 tracker.areas,tracker.addArea,tracker.renameArea,tracker.archiveArea,tracker.setAreaPaths,tracker.setScopeMode,tracker.stepScope,tracker.recordStepEvent,tracker.stepEvents,\
 tracker.createItem,tracker.listItems,tracker.getItem,tracker.itemComments,tracker.itemHistory,tracker.itemLinks,tracker.itemsLinkedTo,\
-tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
+tracker.ready,tracker.myClaims,tracker.commits,tracker.syncDocument,tracker.editPlan,tracker.getDocument,tracker.listDocuments,tracker.documentRevisions,\
 tracker.claim,tracker.renew,tracker.unclaim,tracker.setState,tracker.setFields,\
 tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.documentDecision,tracker.setDocumentStatus,tracker.decisions,\
 tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicProjectByRepository,\

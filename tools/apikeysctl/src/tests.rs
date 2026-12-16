@@ -179,8 +179,8 @@ async fn create_key_stores_only_the_digest_once() {
 /// `scripts/lib/portal.sh`) names every lorehub and review user op, exactly the notifications `list`,
 /// `markRead` and `markAllRead` (never `delete`), `accounts.me`, every `accountsapi::Profile` op,
 /// every `accountsapi::AgentAccounts` op but `issueAgentSession`, and every `trackerapi` op (both
-/// `auth = "user"` and `auth = "none"` `public*`) except the five CLI-only ops (`claim`, `renew`,
-/// `ready`, `syncDocument`, `recordStepEvent`), so an op added to any of these contracts fails here instead of on a
+/// `auth = "user"` and `auth = "none"` `public*`) except the six CLI-only ops (`claim`, `renew`,
+/// `ready`, `syncDocument`, `recordStepEvent`, `editPlan`), so an op added to any of these contracts fails here instead of on a
 /// deployed portal.
 #[test]
 fn the_installer_portal_policy_is_lorehub_ops_review_ops_three_inbox_ops_and_five_agent_ops() {
@@ -245,9 +245,9 @@ fn shell_assignment<'a>(script: &'a str, name: &str) -> &'a str {
 /// The one agent op the portal neither calls nor is allowed.
 const ISSUE_AGENT_SESSION: &str = "accounts.issueAgentSession";
 
-/// The five CLI-only tracker ops the portal neither calls nor is allowed.
-const CLI_ONLY_TRACKER_OPS: [&str; 5] =
-    ["tracker.claim", "tracker.renew", "tracker.ready", "tracker.syncDocument", "tracker.recordStepEvent"];
+/// The six CLI-only tracker ops the portal neither calls nor is allowed.
+const CLI_ONLY_TRACKER_OPS: [&str; 6] =
+    ["tracker.claim", "tracker.renew", "tracker.ready", "tracker.syncDocument", "tracker.editPlan", "tracker.recordStepEvent"];
 
 /// The policy `scripts/lore-install.sh` gives the tracker CLI's role (`SWAROG_TRACKER_API_POLICY` in
 /// `scripts/lib/tracker.sh`) names every `auth = "user"` op of `trackerapi::User` and
@@ -322,8 +322,8 @@ fn the_agent_role_policies_name_only_the_ops_each_role_may_call() {
         review.review review.viewed review.viewedFiles review.rules \
         review.byMergeRevisions review.timeline review.revisionComments review.commentRevision";
     // The ops each role is refused: one explicit deny list per role.
-    let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "review.setRules", "review.review"];
-    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "tracker.recordStepEvent", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims", "tracker.syncDocument", "tracker.documentDecision", "tracker.setDocumentStatus"];
+    let deny_implementer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "tracker.editPlan", "review.setRules", "review.review"];
+    let deny_reviewer = ["tracker.create", "tracker.delete", "tracker.setVisibility", "tracker.setRepository", "tracker.members", "tracker.addMember", "tracker.changeMember", "tracker.removeMember", "tracker.addArea", "tracker.renameArea", "tracker.archiveArea", "tracker.setAreaPaths", "tracker.setScopeMode", "tracker.recordStepEvent", "review.setRules", "review.create", "review.edit", "review.ready", "review.setReviewers", "review.close", "review.reopen", "review.overrideReview", "tracker.createItem", "tracker.recordDecision", "tracker.link", "tracker.unlink", "tracker.setFields", "tracker.setState", "tracker.ready", "tracker.claim", "tracker.renew", "tracker.unclaim", "tracker.myClaims", "tracker.syncDocument", "tracker.editPlan", "tracker.documentDecision", "tracker.setDocumentStatus"];
     let sorted = |ops: &[&str]| -> Vec<String> {
         let mut v: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
         v.sort();
@@ -508,7 +508,7 @@ fn the_portal_agent_routes_and_limit_match_the_contract() {
 }
 
 /// The portal's tracker route table (`portal/src/gateway/tracker.rs`, read as text: the portal shares no
-/// workspace crate with tracker) names every `trackerapi` op except the five CLI-only ops, each with
+/// workspace crate with tracker) names every `trackerapi` op except the six CLI-only ops, each with
 /// the HTTP method and path the contract binds.
 #[test]
 fn the_portal_tracker_routes_match_the_contract() {

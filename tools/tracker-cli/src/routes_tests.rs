@@ -9,6 +9,13 @@ fn set_document_status_is_a_post_to_the_documents_status_path() {
 }
 
 #[test]
+fn edit_plan_is_a_post_to_the_documents_plan_edit_path() {
+    let found = route("tracker.editPlan");
+    assert_eq!(found.method, Method::Post);
+    assert_eq!(found.path, "/tracker/projects/{id}/documents/plan-edit");
+}
+
+#[test]
 fn set_area_paths_is_a_post_to_the_areas_paths_path() {
     let found = route("tracker.setAreaPaths");
     assert_eq!(found.method, Method::Post);
