@@ -442,6 +442,15 @@ tracker.recordDecision	model	external
 tracker.recordDecision	on_behalf_of	external
 tracker.recordDecision	quote	external
 tracker.recordDecision	what	external
+tracker.recordStepEvent	command	external
+tracker.recordStepEvent	detail	external
+tracker.recordStepEvent	extensions.kind	external
+tracker.recordStepEvent	extensions.value	external
+tracker.recordStepEvent	extensions.why	external
+tracker.recordStepEvent	key	external
+tracker.recordStepEvent	model	external
+tracker.recordStepEvent	on_behalf_of	external
+tracker.recordStepEvent	state	external
 tracker.removeMember	project	external
 tracker.removeMember	shown_role	external
 tracker.removeMember	user	external
@@ -450,6 +459,9 @@ tracker.renameArea	name	external
 tracker.renameArea	project	external
 tracker.renew	key	external
 tracker.renew	token	external
+tracker.setAreaPaths	area	external
+tracker.setAreaPaths	patterns	external
+tracker.setAreaPaths	project	external
 tracker.setDocumentStatus	from_status	external
 tracker.setDocumentStatus	model	external
 tracker.setDocumentStatus	on_behalf_of	external
@@ -471,6 +483,9 @@ tracker.setFields	title	external
 tracker.setRepository	project	external
 tracker.setRepository	repository	external
 tracker.setRepository	shown_repository	external
+tracker.setScopeMode	from_mode	external
+tracker.setScopeMode	mode	external
+tracker.setScopeMode	project	external
 tracker.setState	decided_by	external
 tracker.setState	key	external
 tracker.setState	model	external
@@ -480,6 +495,9 @@ tracker.setState	state	external
 tracker.setState	subject	external
 tracker.setState	what	external
 tracker.setVisibility	project	external
+tracker.stepEvents	cursor	external
+tracker.stepEvents	key	external
+tracker.stepScope	project	external
 tracker.syncDocument	area	external
 tracker.syncDocument	body	external
 tracker.syncDocument	doc_type	external
