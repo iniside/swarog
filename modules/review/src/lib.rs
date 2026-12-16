@@ -2,6 +2,7 @@
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
 //! repository (authz kind `lorehub`), and `list` without one for every repository the caller reads; a
 //! merge request in a repository the caller cannot read is NotFound and absent from every list.
+//! The `public_*` reads ask `lorehubapi::Revisions::public_read` instead and answer no user id.
 //! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
 //! re-check in it; `reopen` makes no remote call. `lorehub.branch_pushed` keeps the source heads of
@@ -25,6 +26,7 @@ mod auto_open;
 mod checks;
 pub mod conformance;
 mod merge_checks;
+mod public_reads;
 mod purge;
 mod revision_comments_store;
 mod rules;

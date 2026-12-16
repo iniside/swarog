@@ -75,6 +75,19 @@ pub(crate) fn approvals_at_head(reviewers: &[Reviewer]) -> i64 {
     reviewers.iter().filter(|r| r.current && r.state == REVIEWER_APPROVED).count() as i64
 }
 
+/// How an answer names a user whose handle is empty: a purged user keeps only an id, and an id is not
+/// shown in place of a name.
+pub(crate) const UNKNOWN_USER: &str = "unknown user";
+
+/// The name shown for `handle`, [`UNKNOWN_USER`] when it is empty.
+pub(crate) fn user_label(handle: &str) -> &str {
+    if handle.is_empty() {
+        UNKNOWN_USER
+    } else {
+        handle
+    }
+}
+
 /// Why the author may not merge yet under `rules`; empty when the merge is allowed. Review blocks
 /// only while `review_required` is on, no reviewer's rounds have reached the round limit and the
 /// author's `override_head` is not the current source head.
@@ -96,8 +109,7 @@ pub(crate) fn merge_blockers(
         return blockers;
     }
     for reviewer in reviewers.iter().filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED) {
-        let who = if reviewer.handle.is_empty() { &reviewer.user_id } else { &reviewer.handle };
-        blockers.push(format!("{who} requested changes at the current head"));
+        blockers.push(format!("{} requested changes at the current head", user_label(&reviewer.handle)));
     }
     let approvals = approvals_at_head(reviewers);
     if approvals < rules.approvals_required {

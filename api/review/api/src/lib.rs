@@ -3,8 +3,8 @@
 //! generates the transport-free surface into the child `user_rpc` module; the
 //! edge-dependent glue lives in the sibling `reviewrpc`.
 //!
-//! Every op takes its caller `Identity` as the leading param and needs `read` on the
-//! repository (authz kind `lorehub`). A merge request in a repository the caller cannot read
+//! Every op but the `public_*` reads takes its caller `Identity` as the leading param and needs
+//! `read` on the repository (authz kind `lorehub`). A merge request in a repository the caller cannot read
 //! is [`opsapi::Status::NotFound`], never `Forbidden`; authz unreachable is
 //! [`opsapi::Status::Unavailable`].
 //!
@@ -286,7 +286,8 @@ pub struct MergeRequestView {
     /// reviewer requested changes at the current head while no reviewer's `rounds` reached
     /// [`RepositoryRules::round_limit`], or (with `review_required`) fewer current approvals than
     /// [`RepositoryRules::approvals_required`] while no reviewer's `rounds` reached the limit.
-    /// Only the first two remain while `override_head` is the current source head.
+    /// Only the first two remain while `override_head` is the current source head. A reviewer is
+    /// named by handle, `unknown user` when the handle was cleared, never by user id.
     #[serde(default)]
     pub merge_blockers: Vec<String>,
     /// The source head the author last overrode the review at ([`User::override_review`]),
@@ -674,6 +675,37 @@ pub trait User: Send + Sync {
         cursor: String,
         limit: i64,
     ) -> Result<TimelinePage, Error>;
+
+    /// [`User::list`] of one `repository` for anyone who may read it without signing in: lorehub's
+    /// anonymous client must hold `read` there (`lorehubapi::Revisions::public_read`), else NotFound,
+    /// as for an unknown repository. An empty `repository` is Invalid. Needs no identity, only the
+    /// gateway's API key. Every user id in the answer is empty; handles stay.
+    #[http(verb = "POST", path = "/review/public/merge-requests/list", auth = "none", success = 200)]
+    #[retry_safe]
+    async fn public_list(
+        &self,
+        repository: String,
+        state: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<MergeRequestPage, Error>;
+
+    /// [`User::get`] for anyone who may read the merge request's repository without signing in, as
+    /// in [`User::public_list`]; else NotFound, as for an unknown merge request. Every user id in the
+    /// answer is empty (`author_id`, each reviewer's `user_id`, each comment's `author_id`,
+    /// `override_by`); handles, bodies, verdicts and the merge gate stay.
+    #[http(verb = "POST", path = "/review/public/merge-requests/{id}/get", auth = "none", success = 200,
+           path_args(merge_request_id = "id"))]
+    #[retry_safe]
+    async fn public_get(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<MergeRequestView, Error>;
+
+    /// [`User::timeline`] for anyone who may read the merge request's repository without signing in,
+    /// as in [`User::public_get`]. Each event's `actor_id` is empty, and a [`TIMELINE_REVIEWERS`]
+    /// `detail` names a removed reviewer whose handle was cleared "unknown user", never by user id.
+    #[http(verb = "POST", path = "/review/public/merge-requests/{merge_request_id}/timeline", auth = "none",
+           success = 200, path_args(merge_request_id = "merge_request_id"))]
+    #[retry_safe]
+    async fn public_timeline(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<TimelinePage, Error>;
 
     /// One page of comments on `revision` in `repository`, oldest first and keyset-paged by
     /// `cursor`. `limit == 0` uses [`DEFAULT_PAGE_LIMIT`] and values over

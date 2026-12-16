@@ -15,6 +15,12 @@ use crate::internal;
 use crate::service::Service;
 use crate::store::{is_open_pair_violation, NewMergeRequest};
 
+#[derive(Clone, Copy)]
+pub(crate) enum Reader<'a> {
+    User(&'a str),
+    Public,
+}
+
 impl Service {
     pub(crate) fn caller(identity: &Identity) -> Result<String, Error> {
         identity
@@ -37,6 +43,14 @@ impl Service {
     /// Whether `caller` holds `read` on `repository`, globally or on the repository.
     pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
         Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == READ_ACTION))
+    }
+
+    /// Whether `reader` may read `repository`: a user's `read`, else lorehub's anonymous client's.
+    pub(crate) async fn reader_may_read(&self, reader: Reader<'_>, repository: &str) -> Result<bool, Error> {
+        match reader {
+            Reader::User(caller) => self.may_read(caller, repository).await,
+            Reader::Public => self.revisions().public_read(repository.to_string()).await,
+        }
     }
 
     /// The repositories `caller` may read: `None` when its global role holds `read`, else every one
@@ -124,13 +138,13 @@ impl Service {
         Ok(users.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
     }
 
-    /// The merge request when it exists and `caller` may read its repository; the same NotFound
+    /// The merge request when it exists and `reader` may read its repository; the same NotFound
     /// otherwise.
-    pub(crate) async fn readable(&self, caller: &str, id: &str) -> Result<MergeRequest, Error> {
+    pub(crate) async fn readable(&self, reader: Reader<'_>, id: &str) -> Result<MergeRequest, Error> {
         let Some(merge_request) = self.store.merge_request(id).await.map_err(internal)? else {
             return Err(Error::not_found(NO_MERGE_REQUEST));
         };
-        if !self.may_read(caller, &merge_request.repository).await? {
+        if !self.reader_may_read(reader, &merge_request.repository).await? {
             return Err(Error::not_found(NO_MERGE_REQUEST));
         }
         Ok(merge_request)

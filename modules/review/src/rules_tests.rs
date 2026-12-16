@@ -229,7 +229,7 @@ async fn the_purges_delete_the_rules_and_clear_their_writer() {
 }
 
 #[test]
-fn a_reviewer_without_a_handle_is_named_by_user_id_in_the_blockers() {
+fn a_reviewer_without_a_handle_is_named_unknown_user_in_the_blockers() {
     let mr = reviewapi::MergeRequest { state: "open".into(), ..Default::default() };
     let reviewer = reviewapi::Reviewer {
         user_id: "u-1".into(),
@@ -239,7 +239,7 @@ fn a_reviewer_without_a_handle_is_named_by_user_id_in_the_blockers() {
         ..Default::default()
     };
     let blockers = crate::rules::merge_blockers(&mr, &[reviewer], &rules_of(true, 2, 0), "");
-    assert_eq!(blockers, vec!["u-1 requested changes at the current head".to_string()]);
+    assert_eq!(blockers, vec!["unknown user requested changes at the current head".to_string()]);
 }
 
 #[test]

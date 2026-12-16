@@ -64,6 +64,8 @@ mod override_review;
 mod revision_comments;
 #[path = "timeline_tests.rs"]
 mod timeline;
+#[path = "public_reads_tests.rs"]
+mod public_reads;
 
 /// Held by every test that plants a repository or user tombstone, since a sweep drains every
 /// pending one. A test that also holds `PASSES` takes it first.
@@ -335,6 +337,9 @@ impl Revisions for FakeLore {
     }
 
     async fn public_read(&self, repository: String) -> Result<bool, Error> {
+        if *self.unavailable.lock().unwrap() {
+            return Err(Error::unavailable("fake lorehub down"));
+        }
         Ok(self.public.lock().unwrap().contains(&repository))
     }
 
