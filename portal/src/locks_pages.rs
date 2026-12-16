@@ -1,4 +1,5 @@
-//! The repository locks page `/r/{id}/locks`, behind a signed-in session: one `lorehub.locks` page over every branch,
+//! The repository locks page `/r/{id}/locks`, open to a visitor without a session on a public repository (no Mine
+//! filter, no release control, no owner ids): one `lorehub.locks` page over every branch,
 //! oldest first, filtered to all, the user's own or the stale locks of that page, and to one holder. A read that fails,
 //! other than a repository the user may not read, leaves the page saying the locks are unknown, never that there are
 //! none. The rows are kept to the locks loreserver's `Query` answers, which also gives the All and Mine counts and
@@ -38,10 +39,14 @@ use crate::Portal;
 /// The filters, in the order drawn.
 const FILTERS: [(&str, &str); 3] = [("all", "All"), ("mine", "Mine"), ("stale", "Stale only")];
 
-/// `GET /r/{id}/locks`, `POST /r/{id}/locks/release`, `POST /r/{id}/locks/lock` and `GET /locks`.
+/// `GET /r/{id}/locks`, which a visitor without a session may read.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/locks", get(locks))
+}
+
+/// `POST /r/{id}/locks/release`, `POST /r/{id}/locks/lock` and `GET /locks`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/r/{id}/locks", get(locks))
         .route("/r/{id}/locks/release", post(lock_release::release))
         .route("/r/{id}/locks/lock", post(lock_release::lock))
         .route("/locks", get(my_locks))
@@ -152,10 +157,10 @@ fn href(base: &str, filter: &str, holder: &str, cursor: &str) -> String {
     format!("{base}?{}", query.finish())
 }
 
-/// The row of `lock` for the user `user_id` at `now` (Unix milliseconds); an owner lorehub sent no handle for is
-/// named by `names`.
-fn row(lock: Lock, user_id: &str, names: &Names, now: u64) -> Row {
-    let mine = is_mine(&lock, user_id);
+/// The row of `lock` for the viewer `user_id` (none: a visitor, who holds no lock) at `now` (Unix milliseconds); an
+/// owner lorehub sent no handle for is named by `names`.
+fn row(lock: Lock, user_id: Option<&str>, names: &Names, now: u64) -> Row {
+    let mine = user_id.is_some_and(|user_id| is_mine(&lock, user_id));
     let owner = if lock.owner_handle.is_empty() { names.of(&lock.owner_id) } else { lock.owner_handle };
     let since = lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)).unwrap_or_default();
     Row {
@@ -172,15 +177,17 @@ fn row(lock: Lock, user_id: &str, names: &Names, now: u64) -> Row {
 
 async fn locks(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
     params: Result<Query<Params>, QueryRejection>,
 ) -> Response {
+    let session = session.as_deref();
     let Asked { filter, cursor, holder, release } = asked(params);
+    let filter = if session.is_none() && filter == "mine" { "all" } else { filter };
     let built = async {
-        let opened = open_counting(&portal, Some(&session), &id, true).await?;
+        let opened = open_counting(&portal, session, &id, true).await?;
         let repository = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?;
-        let token = opened.bearer(Some(session.as_ref())).await;
+        let token = opened.bearer(session).await;
         let ids = opened.branches.entries.iter().map(|branch| (branch.name.clone(), branch.id.clone())).collect();
         // An empty branch reads the locks of every branch.
         let (listed, current) = tokio::join!(
@@ -208,25 +215,26 @@ async fn locks(
         let unnamed = listed.iter().flat_map(|page| &page.locks).filter(|lock| lock.owner_handle.is_empty()).map(|lock| lock.owner_id.as_str());
         let holders = current.iter().flat_map(|current| &current.locks).map(|held| held.owner.as_str());
         let unnamed: Vec<&str> = unnamed.chain(holders.filter(|owner| !handles.contains_key(&owner.to_ascii_lowercase()))).collect();
-        let names = opened.accounts(&portal, Some(session.as_ref())).await.names(unnamed).await;
+        let names = opened.accounts(&portal, session).await.names(unnamed).await;
         let mut repo = opened.view(&portal);
         if let Some(current) = &current {
             repo.locks = Some(u32::try_from(current.locks.len()).unwrap_or(u32::MAX));
         }
         let base = format!("{}/locks", repo.href);
         let counts = current.as_ref().map(|current| {
-            let mine = current.locks.iter().filter(|held| holds(held, &session.user_id)).count();
+            let mine = session.map(|session| current.locks.iter().filter(|held| holds(held, &session.user_id)).count());
             (current.locks.len(), mine)
         });
         let filters = FILTERS
             .iter()
+            .filter(|(key, _)| session.is_some() || *key != "mine")
             .map(|(key, label)| FilterTab {
                 label,
                 href: href(&base, key, &holder, ""),
                 on: *key == filter,
                 count: counts.and_then(|(all, mine)| match *key {
                     "all" => Some(all),
-                    "mine" => Some(mine),
+                    "mine" => mine,
                     _ => None,
                 }),
             })
@@ -246,7 +254,7 @@ async fn locks(
                     .locks
                     .into_iter()
                     .map(|lock| {
-                        let mut row = row(lock, &session.user_id, &names, now);
+                        let mut row = row(lock, session.map(|session| session.user_id.as_str()), &names, now);
                         row.release = writes && !row.branch.is_empty() && (row.mine || manages);
                         row
                     })
@@ -263,7 +271,7 @@ async fn locks(
         };
         Ok::<_, BrowseError>(LocksPage {
             title: format!("{} locks", repo.name),
-            user: signed_in(&portal, Some(&session)).await,
+            user: signed_in(&portal, session).await,
             back: href(&base, filter, &holder, &cursor),
             repo,
             tab: "locks",
@@ -281,7 +289,7 @@ async fn locks(
     .await;
     match built {
         Ok(model) => page(&portal, "repo-locks.html", &model),
-        Err(error) => failed(&portal, Some(&session), &error).await,
+        Err(error) => failed(&portal, session, &error).await,
     }
 }
 
@@ -490,7 +498,7 @@ async fn my_locks(
                 repository,
                 repository_href,
                 // Every lock here is the viewer's own: one lorehub sent no handle for shows as "unknown user", with no names read.
-                lock: Row { release: !lock.branch.is_empty(), ..row(lock, &session.user_id, &Names::default(), now) },
+                lock: Row { release: !lock.branch.is_empty(), ..row(lock, Some(&session.user_id), &Names::default(), now) },
             }
         })
         .collect();

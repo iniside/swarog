@@ -514,3 +514,66 @@ async fn a_visitor_at_home_goes_to_the_repositories_list_and_a_signed_in_user_st
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<h1>Home</h1>"), "{body}");
 }
+
+#[tokio::test]
+async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_bearer_or_a_control() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
+    fake.state.lock().unwrap().locks = vec![lore_wire::urc::lock::Lock { resource: Some(resource), owner: "user-9".to_string(), locked_at: None }];
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let mut held = hero_lock(SHARED);
+    held["owner_id"] = serde_json::json!("");
+    gateway.state.lock().unwrap().locks = vec![held];
+    let (status, body) = page(&app, &format!("/r/{SHARED}/locks"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("hero.psd") && body.contains("marta.k"), "{body}");
+    assert!(!body.contains("/locks/release") && !body.contains("/locks/lock"), "{body}");
+    assert!(!body.contains("(you)") && !body.contains("user-9") && !body.contains("filter=mine"), "{body}");
+    let reads = lock_reads(&gateway);
+    assert!(!reads.is_empty(), "{reads:?}");
+    assert!(reads.iter().all(|(path, bearer)| path == &format!("/lorehub/public/repositories/{SHARED}/locks/list") && bearer.is_none()), "{reads:?}");
+    // The Mine filter asked for by a visitor is the All page.
+    let (status, mine) = page(&app, &format!("/r/{SHARED}/locks?filter=mine"), None).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert!(mine.contains("hero.psd") && !mine.contains("(you)"), "{mine}");
+}
+
+#[tokio::test]
+async fn an_anonymous_visitor_gets_one_not_found_page_for_the_locks_of_a_private_and_an_unknown_repository() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (private_status, private) = page(&app, &format!("/r/{PRIVATE}/locks"), None).await;
+    let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}/locks"), None).await;
+    assert_eq!((private_status, unknown_status), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert!(private.contains("Not found"), "{private}");
+    assert_eq!(private, unknown);
+    assert!(lock_reads(&gateway).is_empty());
+}
+
+#[tokio::test]
+async fn the_my_locks_page_and_both_lock_writes_still_redirect_a_visitor_to_login() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    let response = get(&app, "/locks", None).await;
+    assert!(response.status().is_redirection(), "{}", response.status());
+    assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"));
+    for path in [format!("/r/{SHARED}/locks/release"), format!("/r/{SHARED}/locks/lock")] {
+        let request = Request::post(&path).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert!(response.status().is_redirection(), "{path}: {}", response.status());
+        assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn without_an_anonymous_client_the_locks_page_redirects_a_visitor_to_login() {
+    let issuer = FakeIssuer::start().await;
+    let fake = lore();
+    let (app, _, _, _) = portal(&issuer, &fake, false).await;
+    let response = get(&app, &format!("/r/{SHARED}/locks"), None).await;
+    assert!(response.status().is_redirection(), "{}", response.status());
+    assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"));
+}

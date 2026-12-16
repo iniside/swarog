@@ -186,13 +186,14 @@ impl Current {
     }
 
     /// Whether loreserver still holds `lock`: a lock of its holder on its path, on its branch when the branch's id is
-    /// known, else on any branch.
+    /// known, else on any branch. A lock with no owner id (`lorehub.publicLocks` clears it) matches on path and branch
+    /// alone: a Lore lock is exclusive per path on a branch.
     pub(crate) fn holds(&self, lock: &Lock) -> bool {
         let path = lock_path(&lock.path);
         let branch = self.ids.get(&lock.branch);
         self.locks.iter().any(|held| {
             held.resource.as_ref().is_some_and(|resource| {
-                owned_by(&held.owner, &lock.owner_id)
+                (lock.owner_id.is_empty() || owned_by(&held.owner, &lock.owner_id))
                     && lock_path(&resource.description) == path
                     && branch.is_none_or(|id| *id == resource.branch)
             })
@@ -214,4 +215,42 @@ pub(crate) async fn current_of(portal: &Portal, session: &Session, locks: &[Lock
         Current::read(query, HashMap::new()).await.map(|current| (hex.to_string(), current))
     });
     futures::future::join_all(reads).await.into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lock(owner_id: &str) -> Lock {
+        serde_json::from_value(serde_json::json!({
+            "repository": "r", "branch": "main", "path": "hero.psd", "owner_id": owner_id, "owner_handle": "marta.k",
+            "locked_at": null, "stale": false,
+        }))
+        .unwrap()
+    }
+
+    fn current(owner: &str) -> Current {
+        let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
+        let held = Held { resource: Some(resource), owner: owner.to_string(), locked_at: None };
+        Current { locks: vec![held], ids: HashMap::from([("main".to_string(), Bytes::from_static(b"main-id"))]) }
+    }
+
+    #[test]
+    fn a_lock_with_no_owner_id_is_held_on_its_path_and_branch_whoever_holds_it() {
+        assert!(current("user-9").holds(&lock("")));
+        let mut other = lock("");
+        other.path = "other.psd".to_string();
+        assert!(!current("user-9").holds(&other));
+        let mut elsewhere = lock("");
+        elsewhere.branch = "main".to_string();
+        let mut moved = current("user-9");
+        moved.ids.insert("main".to_string(), Bytes::from_static(b"other-id"));
+        assert!(!moved.holds(&elsewhere));
+    }
+
+    #[test]
+    fn a_lock_with_an_owner_id_is_held_only_by_that_owner() {
+        assert!(current("user-9").holds(&lock("user-9")));
+        assert!(!current("user-9").holds(&lock("user-8")));
+    }
 }

@@ -145,6 +145,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         None => counted(browse_pages::routes(), &portal)
             .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
     };
+    let locks_public = match portal.config.public_client {
+        Some(_) => counted(locks_pages::public_routes(), &portal)
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
+        None => counted(locks_pages::public_routes(), &portal)
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+    };
     Router::new()
         .route("/healthz", get(healthz))
         .merge(browse)
@@ -220,6 +226,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
             counted(merge_request_new::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
+        .merge(locks_public)
         .merge(
             counted(locks_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
