@@ -46,9 +46,8 @@ the commit and the hand-off change.
    brief does not list as already dirty means stop and report.
 2. **Work** inside the step's files. Baseline files are left out of the commit; a
    baseline file the step really edits is named with `--include <path>`.
-3. **Submit.** `step submit SWG-<n> --project SWG -m "<subject>" --desc "<description>" --reviewer "reviewer #7285"`
-   (the profile has no default project, so `--project SWG` is needed whenever
-   submit opens the request; the handle holds a space, so quote it). The subject follows
+3. **Submit.** `step submit SWG-<n> -m "<subject>" --desc "<description>" --reviewer "reviewer #7285"`
+   (the request opens in the project named by the task key's prefix, `--project` overrides it; the handle holds a space, so quote it). The subject follows
    `.agents/shared/core-rules.md` (`type(scope): summary (<plan-slug> step <id>)`);
    it is the commit subject, the request title and the merge revision's subject.
    Leave trailers, `Closes` and closing keywords out: submit signs the commit
@@ -67,7 +66,7 @@ the commit and the hand-off change.
    review and never spawn a reviewer.
 5. **Resumed with REJECT:** `step comments SWG-<n>` lists the open threads; the
    full text and comment ids are in `tracker --profile implementer --json mr show <id>`.
-   Fix the blocking findings and `step submit SWG-<n> --project SWG -m "<subject>"`
+   Fix the blocking findings and `step submit SWG-<n> -m "<subject>"`
    again (new `--desc` when the scope changed). With changed files `-m` is
    required, and its first line replaces the request title, which becomes the
    merge and git-copy subject: repeat the step's subject line. `mr comment` cannot reply inside a thread, so a reply is a new
@@ -87,7 +86,7 @@ the commit and the hand-off change.
      again, which finds the merge and copies. That recovery is untested: if
      `sync` does not keep the local merge commit, stop and report.
    - **130** (conflicts): there is no `next`; stop and report, do not resolve by
-     hand. The code means the target did not move after `merge start`, so it
+     hand (the message says the same). The code means the target did not move after `merge start`, so it
      also appears when the merge changed nothing or is already committed
      locally; look at the working copy before reporting.
    - **140** (staged changes outside the merge): the message names the paths;
@@ -102,18 +101,21 @@ the finished stages); it must exit 0 and `step status SWG-<n>` must show the
 state your brief names, else stop and report. Pass `--agent <your type>` to
 `step submit` and `step finish`, otherwise the baseline's agent (the first
 agent's) signs; the model is the claim's, which is why the model must match.
-Then continue at 5 or 6. The limit: the baseline is tied to the harness session,
-so after a main-session restart (new session id) or in another harness (a Codex
-thread has its own key) `step start` cannot continue an open step: stop and
-report to the owner.
+Then continue at 5 or 6. After a main-session restart (new session id) `step start`
+adopts the step file and the lease of another session of the same profile for
+the same task (the newest when several; a file for another task is never
+adopted) and continues as a re-run. Submit and finish still need your own live
+claim (114); a lapsed claim is re-taken by `step start`. Adoption happens only with the working copy on the task branch; on `main` an old file is an abandoned attempt and `step start` takes a fresh baseline. Another harness (a
+Codex thread has its own key) uses the same profile only when the owner says so.
 
 **Part hand-off** (a context or tool-call limit with the step unfinished): there
 is no commit apart from `step submit`, and it opens the request. Submit with
 `-m "<subject>, part <k> (<plan-slug> step <id>)"` and a `--desc` that begins
 "Part <k> of <N>, not ready for review", then end the turn with `Done:` and
 `Remaining:` (the agent files describe them). The main session dispatches no
-reviewer until the last part; the next part takes over as above, and its submit
-`-m` carries the step's real subject, which replaces the title.
+reviewer until the last part; the next part takes over as above (its `step start` continues at work, then
+submit). The last part passes a full `--desc` and its submit `-m` carries the
+step's real subject, which replaces the title.
 
 ## Reviewer
 
@@ -163,8 +165,8 @@ A punch-list check after a fix round checks only that list at the new head.
   context is under 100k; above that, a fresh agent of the same lane and model
   takes over the open request in this main session (see Implementer), so the
   merge is still signed by the implementing model. After a restart of this
-  session the open step cannot be continued by the commands: take it to the
-  owner. A part hand-off gets no reviewer until its last part.
+  session `step start` adopts the open step (Implementer, taking over), only
+  while the working copy is on the task branch. A part hand-off gets no reviewer until its last part.
 - **Rounds** per `.agents/shared/planning-dispatch.md`: one review round; after
   its fixes a fresh reviewer checks only that punch list at the new head. Still
   red, or any structural finding: stop before the merge and take it to the

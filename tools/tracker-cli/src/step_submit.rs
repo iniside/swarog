@@ -508,7 +508,11 @@ fn merge_request_half(
     let lines = out_of_scope_lines(ctx, runner, done, &earlier)?;
     let description = compose_description(&base, key, &lines);
     let Some(existing) = existing else {
-        let repository = mr::repository(args, session)?;
+        // Without --repo and --project the task key's prefix names the project (SWG-91 is in SWG), not the profile's default.
+        let repository = match (args.value("repo")?, args.value("project")?, key.rsplit_once('-')) {
+            (None, None, Some((prefix, _))) if !prefix.is_empty() => mr::project_repository(session, prefix)?,
+            _ => mr::repository(args, session)?,
+        };
         let wanted = Open {
             source: &done.branch,
             target: "main",

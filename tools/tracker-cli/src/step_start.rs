@@ -1,17 +1,18 @@
 //! `tracker step start <item> --agent <type> --model <m>`: the first command of a step. It refuses staged
 //! changes (110, also uncommitted work outside the never paths on the task branch without this session's baseline) and a working copy on neither `main` nor the task's branch (111), saves the files already
-//! modified or untracked as the session's baseline for the task (kept when the same task re-runs), claims the task with the model
+//! modified or untracked as the session's baseline for the task (kept when the same task re-runs; a session with none adopts the newest step file another session of the profile saved for the task, with that session's lease), claims the task with the model
 //! (114 when someone else holds a live claim), creates and switches to branch `swg-<n>` and logs the event.
 //! Every stage is skipped when it is already done, so a re-run after a partial success continues.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::args::{self, Args};
 use crate::claims;
-use crate::config::{read_json, write_json};
+use crate::config::{read_json, write_json, Store};
 use crate::http::Session;
 use crate::items::on_behalf_of;
 use crate::lore::{self, Runner};
@@ -123,6 +124,28 @@ pub(crate) fn lore_ok(steps: &LoreSteps, words: &[&str]) -> Result<(), Fail> {
     }
 }
 
+/// The step file another session of the profile saved for `task` (the newest when several), moved to session `own` together with
+/// that session's lease on the task: a step continues in a new session of the same profile. A file for another task is left alone.
+fn adopt(store: &Store, profile: &str, own: &str, task: &str) -> Result<Option<Baseline>, Fail> {
+    let mut found: Vec<(std::time::SystemTime, PathBuf, Baseline)> = Vec::new();
+    for path in store.step_files(profile)? {
+        if path.file_stem().and_then(|stem| stem.to_str()) == Some(own) {
+            continue;
+        }
+        let Some(saved) = read_json::<Baseline>(&path).ok().flatten().filter(|saved| saved.task.eq_ignore_ascii_case(task)) else { continue };
+        let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        found.push((modified, path, saved));
+    }
+    let Some((_, path, saved)) = found.into_iter().max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))) else { return Ok(None) };
+    let from = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
+    // The lease moves first, then the own file is written, then the old one goes: a failure after any step leaves a state a re-run
+    // finishes (no lease in the old file and no own file adopts again, the move being a no-op; own file and a lease elsewhere never arises).
+    claims::move_claim(store, profile, &from, own, task)?;
+    write_json(&store.step_path(profile, own), &saved)?;
+    std::fs::remove_file(&path).map_err(|err| Fail::failed(format!("{}: {err}", path.display())))?;
+    Ok(Some(saved))
+}
+
 pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&["agent", "model", "on-behalf-of"])?;
     let key = args::one_word(rest, "an item key")?;
@@ -157,7 +180,17 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
     }
 
     let baseline_path = session.store().step_path(session.name(), &session_key.stem());
-    let baseline = match read_json::<Baseline>(&baseline_path)?.filter(|saved| saved.task.eq_ignore_ascii_case(key)) {
+    let own = read_json::<Baseline>(&baseline_path)?.filter(|saved| saved.task.eq_ignore_ascii_case(key));
+    let (own, adopted) = match own {
+        Some(own) => (Some(own), false),
+        // A step continues only on its own branch: on main an old file is an abandoned attempt, never a step in progress.
+        None if on_main => (None, false),
+        None => match adopt(session.store(), session.name(), &session_key.stem(), key)? {
+            Some(adopted) => (Some(adopted), true),
+            None => (None, false),
+        },
+    };
+    let baseline = match own {
         Some(first) => first,
         None => {
             if !on_main && scan.changed.iter().any(|path| !never(path)) {
@@ -198,7 +231,7 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
         "command": "start",
         "exit_code": 0,
         "state": StepState::InProgress.name(),
-        "detail": { "agent": agent, "branch": task_branch, "baseline": baseline.baseline.len(), "claimed": claimed },
+        "detail": { "agent": agent, "branch": task_branch, "baseline": baseline.baseline.len(), "claimed": claimed, "adopted": adopted },
         "extensions": [],
         "model": model,
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
@@ -219,6 +252,7 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
         "state": StepState::InProgress.name(),
         "branch": task_branch,
         "claimed": claimed,
+        "adopted": adopted,
         "baseline": baseline.baseline,
         "next": next,
     });

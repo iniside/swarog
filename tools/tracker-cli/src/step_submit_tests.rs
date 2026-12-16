@@ -299,6 +299,42 @@ fn a_baseline_file_is_left_out_unless_include_names_it() {
     assert_eq!(unknown.code, 2, "{}", unknown.out);
 }
 
+/// A new session (s1) adopts the step file and lease another session (s0) saved, then submits: only the files outside the adopted baseline are staged.
+#[test]
+fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
+    let dir = caller();
+    let store = dir.store();
+    std::fs::remove_file(store.step_path("me", "s1")).unwrap();
+    let baseline = Baseline { task: "SWG-7".into(), baseline: vec!["notes.md".into()], agent: "core-implementer".into() };
+    write_json(&store.step_path("me", "s0"), &baseline).unwrap();
+    let held = crate::claims::Held { key: "SWG-7".into(), token: "tok-s0".into(), expires_at: 32_503_680_000 };
+    write_json(&store.claim_path("me", "s0"), &crate::claims::ClaimFile { claims: vec![held] }).unwrap();
+    let files = [("portal/app.js", "modify", ""), ("docs/guide.md", "add", ""), ("notes.md", "add", "")];
+
+    // step start in the new session: adopts, claims nothing, switches nothing.
+    let (base, _seen) = stub(vec![(200, r#"{"id":1}"#)]);
+    let mut me = store.profile("me").unwrap().unwrap();
+    me.gateway = base;
+    store.save_profile("me", &me).unwrap();
+    let argv: Vec<String> = ["--json", "step", "start", "SWG-7", "--agent", "core-implementer", "--model", "claude-x"].iter().map(|word| word.to_string()).collect();
+    let parsed = args::parse(&argv).unwrap();
+    let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+    let runner = Scripted::new(vec![scan("swg-7", &files, false, true), (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"))]);
+    let env = env(&dir);
+    let ctx = Ctx { env: &env, json: true, profile: None };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner).unwrap_or_else(|fail| panic!("{}", fail.message()));
+    let started: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(started["adopted"], true);
+    assert_eq!(started["baseline"], json!(["notes.md"]));
+
+    // step submit in the same session: the baseline file stays out of the commit.
+    let ran = run(&dir, &M, task(""), committed(changed(&files)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
+    assert!(ran.commit_message().contains("Task: SWG-7"));
+}
+
 #[test]
 fn a_move_is_staged_as_its_delete_and_its_add() {
     let dir = caller();
@@ -556,6 +592,25 @@ fn branch_diff(files: &[&str]) -> (i32, String) {
 fn with_diff(mut answers: Vec<(i32, String)>, at: usize, files: &[&str]) -> Vec<(i32, String)> {
     answers.insert(at, branch_diff(files));
     answers
+}
+
+#[test]
+fn without_project_or_repo_the_request_opens_in_the_task_keys_project() {
+    let dir = caller();
+    let mut flags = vec!["-m", "feat(x): add x (plan step 6)", "--reviewer", "reviewer #7285"];
+    flags.extend(["--desc", "What changed."]);
+    let mut http = task("");
+    http.extend([
+        (200, r#"{"projects":[{"id":"p-swg","key":"SWG"}],"next":""}"#),
+        (200, leak(json!({ "repository": REPO }))),
+        (200, NO_DRAFTS),
+        (201, CREATED),
+        (200, EVENT),
+    ]);
+    let ran = run_full(&dir, &flags, http, first_submit(changed(WORK)));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(ran.seen.iter().any(|seen| seen.line == "POST /tracker/projects/p-swg/get HTTP/1.1"), "{:?}", ran.seen.iter().map(|seen| &seen.line).collect::<Vec<_>>());
+    assert_eq!(ran.document()["action"], "created");
 }
 
 #[test]

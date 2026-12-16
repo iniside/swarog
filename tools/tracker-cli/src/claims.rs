@@ -264,6 +264,18 @@ pub(crate) fn acquire(ctx: &Ctx, key: &str, model: &str, ttl_secs: i64, claimed_
     Ok(answer)
 }
 
+/// Moves the lease on `key` from the claim file of session `from` to the one of session `to` (a session that adopted the step);
+/// nothing moves when `from` holds none.
+pub(crate) fn move_claim(store: &Store, profile: &str, from: &str, to: &str, key: &str) -> Result<(), Fail> {
+    let source = store.claim_path(profile, from);
+    let Some(held) = load(&source)?.claims.into_iter().find(|held| held.key.eq_ignore_ascii_case(key)) else { return Ok(()) };
+    change(&store.claim_path(profile, to), |claims| {
+        claims.retain(|known| !known.key.eq_ignore_ascii_case(key));
+        claims.push(held);
+    })?;
+    change(&source, |claims| claims.retain(|known| !known.key.eq_ignore_ascii_case(key)))
+}
+
 /// The live lease on `key` in this session's claim file, if any.
 pub(crate) fn held_here(ctx: &Ctx, store: &Store, profile: &str, key: &str) -> Result<Option<Held>, Fail> {
     let Some(session_key) = session::key(ctx.env) else { return Ok(None) };

@@ -306,8 +306,10 @@ code maps to one below.
 
 - `start` reads `lore --json status --scan`: staged changes on `main` are 110 and a branch other than `main` or
   `swg-<n>` is 111. It saves the files already modified or untracked as the session's **baseline** for the task
-  (`steps/<profile>/<session>.json` beside the claim files; kept when the same task re-runs; on the task branch with
-  uncommitted work and no baseline it is 110), claims the task with `--model` (114 when someone else holds a live
+  (`steps/<profile>/<session>.json` beside the claim files; kept when the same task re-runs; a session with no file of its own adopts the newest
+  file another session of the profile saved for the same task, moves it and that session's lease to its own session key and
+  continues as a re-run, and a file for another task is never adopted; on the task branch with uncommitted work and no
+  baseline it is 110), claims the task with `--model` (114 when someone else holds a live
   claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done.
 - `submit` needs the working copy on `swg-<n>` (else 111) and this session's baseline. The **changed set** is the
   files `status --scan` lists (a move counts as its delete and its add) minus the baseline, plus each `--include`
@@ -318,7 +320,7 @@ code maps to one below.
   open the request, must not hold `Task:`, `Agent:`, `Model:`, `Kind:` or `Co-Authored-By:` lines, and its first
   line is the request's title. Then it creates the request (or adopts the draft the first push opened) on `main`
   with `--desc` as description, a `Closes <key>` line when absent, an `## Out of scope` section (below) and the
-  `--reviewer` handles, repository `--repo`, else the project's (`--project`); a later submit edits the title and
+  `--reviewer` handles, repository `--repo`, else the project's (`--project`, else the project named by the task key's prefix); a later submit edits the title and
   description of the request it finds and makes a draft ready. A step already merged or done, or a closed task, is
   refused with exit 1; a closed request is 123, someone else's claim 114.
 - `finish` needs `--co-author`, the `Co-Authored-By` line of the git copy (the agent's own model identity). A
@@ -333,7 +335,7 @@ code maps to one below.
   **already made** when a git commit whose message holds `Task: <key>` equals the merge message once both lose their
   `Co-Authored-By` lines and git's whitespace cleanup: `finish` then exits 0 with that sha, and `step status` reads
   `done` by the same test. Git runs only `status`, `add`, `commit` and `log`.
-  - A merge with conflicts is 130. A push refused because the target moved is 132 with `next` naming
+  - A merge with conflicts is 130, with no `next`: stop and report, do not resolve it by hand. A push refused because the target moved is 132 with `next` naming
     `tracker lore -- sync <target>@LATEST`; the merge is committed locally, so do not rerun the merge. Recovery
     (sync, resolve, commit, `tracker lore -- push`, then `finish` again, which copies) is manual and untested.
 - `start`, `submit` and `finish` log a step event (`tracker.recordStepEvent`: command, exit code, state, a detail

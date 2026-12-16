@@ -182,7 +182,7 @@ fn merge_stopped(stop: MergeStop, key: &str, steps: &LoreSteps, target: &str) ->
             state: "merge-conflict".to_string(),
             next: None,
             message: format!(
-                "{key}: the merge has conflicts ({target} is still at {before}): resolve them, commit, `tracker lore -- push`, then `tracker step finish {key}`"
+                "{key}: the merge has conflicts ({target} is still at {before}): nothing was pushed: stop and report, do not resolve it by hand"
             ),
         },
         MergeStop::Push { code } if PUSH_MOVED.contains(&code) => {

@@ -438,6 +438,8 @@ fn a_merge_leaving_main_unchanged_is_130() {
     let ran = run(&dir, &FLAGS, http, lore, &FakeGit::new(vec![]));
     assert_eq!(ran.code, 130, "{}", ran.out);
     assert_eq!(ran.document()["state"], "merge-conflict");
+    let message = ran.document()["error"]["message"].as_str().unwrap().to_string();
+    assert!(message.contains("stop and report") && !message.contains("resolve them"), "{message}");
     assert!(!ran.lore.contains(&"push".to_string()), "{:?}", ran.lore);
 }
 

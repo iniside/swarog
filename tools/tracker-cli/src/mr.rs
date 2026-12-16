@@ -27,8 +27,12 @@ pub fn repository(args: &Args, session: &Session) -> Result<String, Fail> {
         }
         return Ok(repo.to_string());
     }
-    let key = projects::key(args, session)?;
-    let project = projects::call(session, &key, route("tracker.get"), &json!({}))?;
+    project_repository(session, &projects::key(args, session)?)
+}
+
+/// The repository the project `key` links; a project with no link is a usage error.
+pub fn project_repository(session: &Session, key: &str) -> Result<String, Fail> {
+    let project = projects::call(session, key, route("tracker.get"), &json!({}))?;
     match project["repository"].as_str().unwrap_or_default() {
         "" => Err(Fail::usage(format!("project {key} links no repository: pass --repo <id>"))),
         repository => Ok(repository.to_string()),

@@ -2,7 +2,9 @@ use serde_json::Value;
 
 use super::start;
 use crate::auth::{self, Tokens};
-use crate::config::{Env, Settings};
+use crate::claims::{ClaimFile, Held};
+use crate::config::{write_json, Env, Settings};
+use crate::step_start::Baseline;
 use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
 use crate::{args, report, Ctx};
 
@@ -302,4 +304,69 @@ fn a_failed_event_record_warns_and_keeps_the_exit_code() {
     let (_dir, ran) = fresh(vec![(200, CLAIM), (500, "boom")], vec![scan(), missing(), ok(), ok()]);
     assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
     assert!(ran.err.contains("warning") && ran.err.contains("boom"), "{}", ran.err);
+}
+
+/// Another session's step file for `task` and, when `lease`, its live lease on it.
+fn other_session(dir: &TempDir, session: &str, task: &str, paths: &[&str], lease: bool) {
+    let baseline = Baseline { task: task.into(), baseline: paths.iter().map(|path| path.to_string()).collect(), agent: "core-implementer".into() };
+    write_json(&dir.store().step_path("me", session), &baseline).unwrap();
+    if lease {
+        let held = Held { key: task.into(), token: format!("tok-{session}"), expires_at: 32_503_680_000 };
+        write_json(&dir.store().claim_path("me", session), &ClaimFile { claims: vec![held] }).unwrap();
+    }
+}
+
+#[test]
+fn a_new_session_adopts_the_other_sessions_baseline_and_lease_and_continues_as_a_rerun() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-7", &["only-this.md"], true);
+    // On the task branch with uncommitted work: without the adopted baseline this is the 110 refusal.
+    let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(requests(&ran), ["POST /tracker/items/SWG-7/step-events HTTP/1.1"], "no second claim");
+    assert_eq!(ran.commands, ["--json status --scan", "branch info swg-7"]);
+    let document = document(&ran);
+    assert_eq!(document["adopted"], true);
+    assert_eq!(document["claimed"], false);
+    assert_eq!(document["baseline"], serde_json::json!(["only-this.md"]));
+    assert_eq!(paths_of(&baseline_text(&dir)), ["only-this.md"]);
+    assert!(!dir.store().step_path("me", "s0").exists(), "the file moved");
+    let moved = crate::claims::load(&dir.store().claim_path("me", "s1")).unwrap();
+    assert_eq!(moved.claims.len(), 1);
+    assert_eq!(moved.claims[0].token, "tok-s0");
+    assert!(crate::claims::load(&dir.store().claim_path("me", "s0")).unwrap().claims.is_empty());
+}
+
+#[test]
+fn on_main_another_sessions_file_is_not_adopted_and_a_fresh_baseline_is_saved() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-7", &["stale.md"], true);
+    let ran = run(&dir, vec![(200, CLAIM), (200, EVENT)], vec![scan(), missing(), ok(), ok()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["adopted"], false);
+    assert!(baseline_text(&dir).contains("launch.json") && !baseline_text(&dir).contains("stale.md"));
+    assert!(dir.store().step_path("me", "s0").exists(), "the old file stays");
+}
+
+#[test]
+fn the_newest_of_several_other_sessions_files_is_adopted() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s2", "SWG-7", &["older.md"], false);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    other_session(&dir, "s0", "SWG-7", &["newer.md"], true);
+    let ran = run(&dir, vec![(200, EVENT)], vec![scan_on("swg-7"), exists()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(paths_of(&baseline_text(&dir)), ["newer.md"]);
+    assert!(dir.store().step_path("me", "s2").exists(), "the older file stays");
+}
+
+#[test]
+fn a_step_file_for_another_task_is_not_adopted() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-8", &["other-task.md"], true);
+    let ran = run(&dir, vec![(200, CLAIM), (200, EVENT)], vec![scan(), missing(), ok(), ok()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["adopted"], false);
+    assert!(baseline_text(&dir).contains("launch.json") && !baseline_text(&dir).contains("other-task.md"));
+    assert!(dir.store().step_path("me", "s0").exists());
 }

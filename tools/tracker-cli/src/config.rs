@@ -126,6 +126,11 @@ impl Store {
         self.root.join("steps").join(name).join(format!("{session}.json"))
     }
 
+    /// The profile's step baseline files (one per session), sorted by name.
+    pub fn step_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
+        json_files(&self.root.join("steps").join(name))
+    }
+
     /// The profile's claim files.
     pub fn claim_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
         json_files(&self.root.join("claims").join(name))
