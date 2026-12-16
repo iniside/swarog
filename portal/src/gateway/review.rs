@@ -262,15 +262,22 @@ pub(crate) struct NewRevisionComment<'a> {
     pub(crate) thread_root: &'a str,
 }
 
-/// The review ops as the user whose access token is `bearer`.
+/// The review ops; `bearer` is `Some` for a signed-in user and `None` for anonymous public reads.
 pub(crate) struct Review<'a> {
     gateway: &'a Gateway,
-    bearer: &'a str,
+    bearer: Option<&'a str>,
 }
 
 impl Gateway {
     /// The review ops as the user whose access token is `bearer`.
     pub(crate) fn review<'a>(&'a self, bearer: &'a str) -> Review<'a> {
+        Review { gateway: self, bearer: Some(bearer) }
+    }
+
+    /// The review ops as the signed-in user (`Some(bearer)`) or anonymously (`None`: only the `auth = "none"` reads of
+    /// one repository, every other op Unauthorized before any call).
+    #[allow(dead_code)]
+    pub(crate) fn review_as<'a>(&'a self, bearer: Option<&'a str>) -> Review<'a> {
         Review { gateway: self, bearer }
     }
 }
@@ -281,17 +288,40 @@ fn merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
     Ok(format!("review/merge-requests/{}/{op}", super::encode_segment(id)?))
 }
 
+/// The public path of op `op` of merge request `id`, as [`merge_request_path`] builds the user one.
+fn public_merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
+    Ok(format!("review/public/merge-requests/{}/{op}", super::encode_segment(id)?))
+}
+
 impl Review<'_> {
+    fn require_bearer(&self) -> Result<&str, OpError> {
+        self.bearer.ok_or(OpError::Unauthorized)
+    }
+
     async fn call<T: serde::de::DeserializeOwned>(&self, path: &str, body: &serde_json::Value) -> Result<T, OpError> {
-        self.gateway.call(path, Some(self.bearer), body).await
+        self.gateway.call(path, Some(self.require_bearer()?), body).await
     }
 
     async fn send(&self, path: &str, body: &serde_json::Value) -> Result<(), OpError> {
-        self.gateway.send(path, Some(self.bearer), body).await.map(drop)
+        self.gateway.send(path, Some(self.require_bearer()?), body).await.map(drop)
     }
 
     /// The page after `cursor` (empty: the first) of the merge requests `filter` keeps (`review.list`).
+    /// Anonymous, it reads one repository (`review.publicList`) and refuses an author or reviewer filter, or no
+    /// repository, as Unauthorized before any call.
     pub(crate) async fn list(&self, filter: &ListFilter<'_>, cursor: &str, limit: u32) -> Result<MergeRequestPage, OpError> {
+        if self.bearer.is_none() {
+            if filter.repository.is_empty() || !filter.author_id.is_empty() || !filter.reviewer_id.is_empty() {
+                return Err(OpError::Unauthorized);
+            }
+            let body = serde_json::json!({
+                "repository": filter.repository,
+                "state": filter.state,
+                "cursor": cursor,
+                "limit": limit,
+            });
+            return self.gateway.call("review/public/merge-requests/list", None, &body).await;
+        }
         let body = serde_json::json!({
             "repository": filter.repository,
             "state": filter.state,
@@ -309,10 +339,14 @@ impl Review<'_> {
         self.call("review/merge-requests/open-counts", &serde_json::json!({ "repositories": ids })).await
     }
 
-    /// Merge request `id` with its reviewers and the page of its comments after `cursor` (`review.get`).
+    /// Merge request `id` with its reviewers and the page of its comments after `cursor` (`review.get`, anonymous:
+    /// `review.publicGet`).
     pub(crate) async fn get(&self, id: &str, cursor: &str, limit: u32) -> Result<MergeRequestView, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
-        self.call(&merge_request_path(id, "get")?, &body).await
+        match self.bearer {
+            Some(_) => self.call(&merge_request_path(id, "get")?, &body).await,
+            None => self.gateway.call(&public_merge_request_path(id, "get")?, None, &body).await,
+        }
     }
 
     /// Opens `new` (`review.create`).
@@ -426,10 +460,14 @@ impl Review<'_> {
         self.call(&path, &serde_json::json!({ "revisions": revisions })).await
     }
 
-    /// The page after `cursor` of lifecycle events on merge request `id`, oldest first (`review.timeline`).
+    /// The page after `cursor` of lifecycle events on merge request `id`, oldest first (`review.timeline`, anonymous:
+    /// `review.publicTimeline`).
     pub(crate) async fn timeline(&self, id: &str, cursor: &str, limit: i64) -> Result<TimelinePage, OpError> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
-        self.call(&merge_request_path(id, "timeline")?, &body).await
+        match self.bearer {
+            Some(_) => self.call(&merge_request_path(id, "timeline")?, &body).await,
+            None => self.gateway.call(&public_merge_request_path(id, "timeline")?, None, &body).await,
+        }
     }
 
     pub(crate) async fn revision_comments(

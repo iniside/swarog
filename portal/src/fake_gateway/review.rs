@@ -710,6 +710,9 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/repositories/{id}/merge-revisions", post(by_merge_revisions))
+        .route("/review/public/merge-requests/list", post(public_list))
+        .route("/review/public/merge-requests/{id}/get", post(public_get))
+        .route("/review/public/merge-requests/{id}/timeline", post(public_timeline))
         .route("/review/merge-requests/{id}/{op}", post(on))
         .route("/review/merge-requests/{id}/timeline", post(timeline))
         .route("/review/merge-requests/{id}/viewed/list", post(viewed_files))
@@ -836,6 +839,62 @@ async fn timeline(
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.timeline(&id, &body))
+}
+
+fn clear_user_ids(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                if matches!(key.as_str(), "author_id" | "user_id" | "actor_id" | "override_by") {
+                    *entry = json!("");
+                } else {
+                    clear_user_ids(entry);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(clear_user_ids),
+        _ => {}
+    }
+}
+
+/// `response` with every user id of its JSON body empty, as the public ops answer.
+async fn without_user_ids(response: Response) -> Response {
+    if !response.status().is_success() {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+    clear_user_ids(&mut value);
+    (parts.status, Json(value)).into_response()
+}
+
+async fn public_list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    if text(&body, "repository").is_empty() {
+        record(&fake, uri.path().to_string(), &head, &body);
+        return (INVALID, "repository must not be empty").into_response();
+    }
+    without_user_ids(list(Extract(fake), uri, head, Json(body)).await).await
+}
+
+async fn public_get(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    without_user_ids(on(Extract(fake), Path((id, "get".to_string())), uri, head, Json(body)).await).await
+}
+
+async fn public_timeline(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    without_user_ids(timeline(Extract(fake), Path(id), uri, head, Json(body)).await).await
 }
 
 async fn by_merge_revisions(

@@ -544,6 +544,76 @@ async fn revision_comments_round_trip_paginate_reply_and_reject_invalid_or_unrea
 }
 
 #[tokio::test]
+async fn an_anonymous_review_reads_the_public_ops_without_a_bearer_and_the_signed_in_one_the_user_ops() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let (branch_a, branch_b) = (FEATURE, MAIN);
+    let id = {
+        let mut state = fake.state.lock().unwrap();
+        let id = state.reviews.add("r1", branch_a, branch_b, "Add trees", ANN, "open")["id"].as_str().unwrap().to_string();
+        id
+    };
+    let anonymous = gateway.review_as(None);
+    let filter = ListFilter { repository: "r1", ..ListFilter::default() };
+
+    let page = anonymous.list(&filter, "", 10).await.unwrap();
+    assert_eq!((page.items.len(), page.items[0].author_id.as_str(), page.items[0].author_handle.as_str()), (1, "", "Ann#1234"));
+    let view = anonymous.get(&id, "", 10).await.unwrap();
+    assert_eq!(view.merge_request.author_id, "");
+    let timeline = anonymous.timeline(&id, "", 10).await.unwrap();
+    assert_eq!(timeline.items.len(), 1);
+    let calls = fake.calls();
+    let paths: Vec<_> = calls.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/review/public/merge-requests/list",
+            format!("/review/public/merge-requests/{id}/get").as_str(),
+            format!("/review/public/merge-requests/{id}/timeline").as_str(),
+        ]
+    );
+    for call in &calls {
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY));
+        assert_eq!(call.bearer, None, "{call:?}");
+    }
+    assert_eq!(calls[0].body, json!({ "repository": "r1", "state": "", "cursor": "", "limit": 10 }));
+
+    let signed_in = gateway.review_as(Some(BEARER));
+    signed_in.list(&filter, "", 10).await.unwrap();
+    signed_in.get(&id, "", 10).await.unwrap();
+    signed_in.timeline(&id, "", 10).await.unwrap();
+    let calls = fake.calls();
+    let paths: Vec<_> = calls[3..].iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/review/merge-requests/list",
+            format!("/review/merge-requests/{id}/get").as_str(),
+            format!("/review/merge-requests/{id}/timeline").as_str(),
+        ]
+    );
+    for call in &calls[3..] {
+        assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
+    }
+}
+
+#[tokio::test]
+async fn an_anonymous_review_makes_no_call_for_a_write_or_a_user_filtered_list() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let anonymous = gateway.review_as(None);
+    let mine = ListFilter { repository: "r1", author_id: ANN, ..ListFilter::default() };
+    let assigned = ListFilter { repository: "r1", reviewer_id: ANN, ..ListFilter::default() };
+    for filter in [mine, assigned, ListFilter::default()] {
+        let error = anonymous.list(&filter, "", 10).await.unwrap_err();
+        assert!(matches!(error, OpError::Unauthorized), "{filter:?}: {error:?}");
+    }
+    assert!(matches!(anonymous.open_counts(&["r1".to_string()]).await, Err(OpError::Unauthorized)));
+    assert!(matches!(anonymous.close("mr").await, Err(OpError::Unauthorized)));
+    assert!(matches!(anonymous.resolve("mr", "c").await, Err(OpError::Unauthorized)));
+    assert!(matches!(anonymous.rules("r1").await, Err(OpError::Unauthorized)));
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+#[tokio::test]
 async fn a_merge_request_id_stays_one_path_segment() {
     let (gateway, fake) = client(Vec::new()).await;
     let error = gateway.review(BEARER).get("a/../../lore b?", "", 0).await.unwrap_err();
