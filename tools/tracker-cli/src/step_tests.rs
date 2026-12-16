@@ -160,11 +160,15 @@ fn an_own_claim_without_a_merge_request_submits() {
 }
 
 #[test]
-fn a_draft_or_closed_request_is_123_and_submits() {
-    for (state, draft, name) in [("open", 1, "draft"), ("closed", 0, "closed")] {
-        let answers = vec![(200, item("in-progress", "me #1", LIVE, true)), (200, view(state, draft, false, None)), (200, claims(&["SWG-7"]))];
-        expect(answers, &NoGit, 123, name, Some("tracker step submit SWG-7"));
-    }
+fn a_draft_request_is_123_and_submits() {
+    let answers = vec![(200, item("in-progress", "me #1", LIVE, true)), (200, view("open", 1, false, None)), (200, claims(&["SWG-7"]))];
+    expect(answers, &NoGit, 123, "draft", Some("tracker step submit SWG-7"));
+}
+
+#[test]
+fn a_closed_request_is_123_with_no_next_command() {
+    let answers = vec![(200, item("in-progress", "me #1", LIVE, true)), (200, view("closed", 0, false, None)), (200, claims(&["SWG-7"]))];
+    expect(answers, &NoGit, 123, "closed", None);
 }
 
 #[test]

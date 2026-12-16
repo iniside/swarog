@@ -107,8 +107,10 @@ commands:
   step start <item> --agent <type> --model <m>   (the first command of a step: claims the task, creates and switches to branch swg-<n>;
          saves the files already modified or untracked as the session's baseline; refuses staged changes and a wrong branch)
   step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
-         [--desc <text>] [--agent <type>]   (stages the changed files outside the baseline, checks them against the task's
-         area, commits them with the step's trailers on swg-<n> and pushes)
+         [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id>]
+         (stages the changed files outside the baseline, checks them against the task's area, commits them with the step's
+         trailers on swg-<n>, pushes, then opens the merge request (title: first line of -m; description: --desc, a Closes line,
+         an Out of scope section) or updates the one it has, makes a draft ready, and logs the step event; 123 for a closed request)
   step status <item>   (the step's state and its one next command)
   step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
   ready [--project <key>] [--limit <n>]
@@ -245,7 +247,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
         ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &step::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
-        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, &lore::Process, &step::Git(None)),
+        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &step::Git(None)),
         ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),

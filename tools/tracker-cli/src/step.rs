@@ -119,10 +119,11 @@ impl StepState {
     pub fn next(self, key: &str) -> Option<String> {
         let verb = match self {
             StepState::Unclaimed => "start",
-            StepState::InProgress | StepState::Draft | StepState::Closed => "submit",
+            StepState::InProgress | StepState::Draft => "submit",
             StepState::ChangesRequested => "comments",
             StepState::MergeAllowed | StepState::Merged | StepState::NotCopied => "finish",
-            StepState::ClaimedByOther | StepState::WaitingForReview | StepState::Done | StepState::TaskClosed => return None,
+            // A closed request ends the step for the agent: a person closed it, the owner decides.
+            StepState::ClaimedByOther | StepState::Closed | StepState::WaitingForReview | StepState::Done | StepState::TaskClosed => return None,
         };
         Some(format!("tracker step {verb} {key}"))
     }
@@ -150,7 +151,7 @@ impl Step {
             StepState::ClaimedByOther => format!("claimed by {}", text(&self.item, "claimed_by")),
             StepState::InProgress => "in progress, no merge request".to_string(),
             StepState::Draft => format!("merge request !{number} is a draft"),
-            StepState::Closed => format!("merge request !{number} is closed"),
+            StepState::Closed => format!("merge request !{number} was closed by a person: report to the owner, do not reopen or resubmit"),
             StepState::WaitingForReview => format!("merge request !{number} has no verdict at its head"),
             StepState::ChangesRequested => format!("changes requested on merge request !{number}"),
             StepState::MergeAllowed => format!("merge request !{number} may merge"),
@@ -190,7 +191,7 @@ fn review_page(session: &Session, id: &str, cursor: &str, limit: i64) -> Result<
 }
 
 /// Whether `description` holds the line `Closes <key>`.
-fn closes(description: &str, key: &str) -> bool {
+pub(crate) fn closes(description: &str, key: &str) -> bool {
     let line = format!("Closes {key}");
     description.lines().any(|held| held.trim().eq_ignore_ascii_case(&line))
 }

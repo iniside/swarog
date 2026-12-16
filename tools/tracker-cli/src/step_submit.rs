@@ -5,6 +5,13 @@
 //! unless `--extend` or `--extend-area` with `--why` covers each. The paths are staged by name, committed with the
 //! step's `Task`/`Agent`/`Model` trailers (and `Kind: review-fix` while changes are requested) and pushed; a re-run
 //! with nothing to commit pushes only what is not pushed yet.
+//!
+//! The merge request half then creates the step's request (or adopts the draft the first push opened) with `-m`'s first
+//! line as its title, `--desc` as its description followed by a `Closes <key>` line when absent and an `## Out of scope`
+//! section (the files outside the area in warn, the extensions with their reasons in enforce), and `--reviewer`s; a later
+//! submit edits the title and description of the request it finds, a draft is made ready and a closed request is
+//! reported (123). The step event records the command with the changed and outside files in `detail` and the
+//! extensions as rows; a failure to record it is a warning.
 
 use std::io::Write;
 use std::sync::LazyLock;
@@ -18,8 +25,10 @@ use crate::auth::now_secs;
 use crate::claims::{items, rfc3339_secs};
 use crate::config::read_json;
 use crate::http::Session;
+use crate::items::on_behalf_of;
 use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
+use crate::mr::{self, Open};
 use crate::routes::route;
 use crate::step::{self, Branches, GitLog, Step, StepState, EXIT_CLAIMED, EXIT_NEVER, EXIT_OUT_OF_SCOPE, EXIT_STAGED, EXIT_WRONG_BRANCH};
 use crate::step_start::{lore_ok, parse_scan, Baseline, Scan};
@@ -72,9 +81,12 @@ pub struct Extension {
 #[derive(Debug)]
 pub struct Submitted {
     pub step: Step,
+    pub model: String,
     pub branch: String,
     /// The scope mode the check ran in: `off` for a task without an area or with a pathless one.
     pub mode: String,
+    /// The task's area patterns (empty in off mode).
+    pub patterns: Vec<String>,
     pub changed: Vec<String>,
     /// The changed files outside the task's area (warn and enforce).
     pub outside: Vec<String>,
@@ -224,9 +236,20 @@ impl Branches for StepBranches<'_> {
     }
 }
 
+/// Whether staged `path` is a directory whose scan entry is an add with a changed file below it.
+fn added_parent(scan: &Scan, path: &str, changed: &[String]) -> bool {
+    path.ends_with('/')
+        && scan.files.iter().any(|file| {
+            file.directory
+                && file.action == "add"
+                && format!("{}/", file.path.trim_end_matches('/')) == path
+        })
+        && changed.iter().any(|file| file.starts_with(path))
+}
+
 /// The commit half of `step submit`; the merge request half continues from what it returns.
 pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner, git: &dyn GitLog) -> Result<Submitted, Fail> {
-    args.only(&["message", "include", "extend", "extend-area", "why", "desc", "agent"])?;
+    args.only(&["message", "include", "extend", "extend-area", "why", "desc", "agent", "reviewer", "repo", "project", "on-behalf-of"])?;
     let key = args::one_word(rest, "an item key")?;
     let message = args.value("message")?.map(|message| message.replace("\r\n", "\n").trim().to_string()).filter(|message| !message.is_empty());
     if let Some(held) = message.as_deref().and_then(|message| SIGNED_TRAILERS.iter().find(|name| lore::trailer_value(message, name).is_some())) {
@@ -259,7 +282,8 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
 
     let step = step::compute(&session, key, git, &StepBranches(&steps))?;
     match step.state {
-        StepState::ClaimedByOther => return Err(step.refusal().unwrap_or_else(|| Fail::failed(step.message()))),
+        // A closed request is refused before anything is staged, committed or pushed.
+        StepState::ClaimedByOther | StepState::Closed => return Err(step.refusal().unwrap_or_else(|| Fail::failed(step.message()))),
         StepState::Merged | StepState::NotCopied | StepState::Done | StepState::TaskClosed => {
             return Err(Fail::failed(format!("{}: nothing to submit; next {}", step.message(), step.next().as_deref().unwrap_or("none"))));
         }
@@ -295,11 +319,12 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
         check_extensions(&outside, &extensions, &scope_answer, &key)?;
     }
 
-    // Lore stages each new parent directory with a file below it, so a staged directory with a changed file below it is the step's.
+    // Lore stages each new parent directory of an added file, so a staged directory added with a changed file below it is the step's;
+    // a staged directory move stands for the files below it and stays outside the step.
     let foreign: Vec<&str> = scan
         .staged
         .iter()
-        .filter(|path| !changed.contains(path) && !(path.ends_with('/') && changed.iter().any(|file| file.starts_with(path.as_str()))))
+        .filter(|path| !changed.contains(path) && !added_parent(&scan, path, &changed))
         .map(String::as_str)
         .collect();
     if !foreign.is_empty() {
@@ -328,13 +353,203 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
     if pushed {
         lore_ok(&steps, &["push"])?;
     }
-    Ok(Submitted { step, branch, mode, changed, outside, extensions, committed, pushed, message, desc })
+    Ok(Submitted { step, model, branch, mode, patterns, changed, outside, extensions, committed, pushed, message, desc })
+}
+
+const OUT_OF_SCOPE: &str = "## Out of scope";
+
+/// `description` without its `## Out of scope` section (the heading to the next `## ` heading or the end).
+fn without_out_of_scope(description: &str) -> String {
+    let mut kept = Vec::new();
+    let mut skipping = false;
+    for line in description.lines() {
+        if line.trim_end() == OUT_OF_SCOPE {
+            skipping = true;
+        } else if skipping && line.starts_with("## ") {
+            skipping = false;
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
+}
+
+/// The list lines of `description`'s `## Out of scope` section.
+fn section_lines(description: &str) -> Vec<String> {
+    let mut inside = false;
+    let mut lines = Vec::new();
+    for line in description.lines() {
+        if line.trim_end() == OUT_OF_SCOPE {
+            inside = true;
+        } else if inside && line.starts_with("## ") {
+            inside = false;
+        } else if inside && line.starts_with("- ") {
+            lines.push(line.trim_end().to_string());
+        }
+    }
+    lines
+}
+
+/// The files of the branch's whole change set against `main` (`lore branch diff main --source <branch>`), directories left out.
+fn branch_files(steps: &LoreSteps, branch: &str) -> Result<Vec<String>, Fail> {
+    let words = ["--json", "branch", "diff", "main", "--source", branch];
+    let (code, stdout) = steps.capture(&words)?;
+    if code != 0 {
+        return Err(Fail::failed(format!("`lore branch diff main --source {branch}` exited {code}")));
+    }
+    let mut paths: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["tagName"] == "branchDiffChange")
+        .filter_map(|event| event["data"]["change"]["path"].as_str().map(str::to_string))
+        .collect();
+    let all = paths.clone();
+    paths.retain(|path| {
+        let dir = format!("{}/", path.trim_end_matches('/'));
+        !all.iter().any(|other| other.starts_with(&dir))
+    });
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+/// The `## Out of scope` list lines of the whole request, not of this run: warn lists the branch's files outside the area,
+/// enforce keeps the extensions the request's section already holds and adds this run's.
+fn out_of_scope_lines(ctx: &Ctx, runner: &dyn Runner, done: &Submitted, earlier: &str) -> Result<Vec<String>, Fail> {
+    match done.mode.as_str() {
+        "warn" => {
+            let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+            let area = pattern_set(&done.patterns)?;
+            let files = branch_files(&steps, &done.branch)?;
+            Ok(files.iter().filter(|path| !area.is_match(path.as_str())).map(|path| format!("- `{path}`")).collect())
+        }
+        "enforce" => {
+            let mut lines = section_lines(earlier);
+            for ext in &done.extensions {
+                let line = format!("- {} `{}`: {}", ext.kind, ext.value, ext.why);
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
+            Ok(lines)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// The merge request description: `base`, a `Closes <key>` line when it holds none, and the `## Out of scope` section
+/// of `lines` (none when nothing is outside).
+fn compose_description(base: &str, key: &str, lines: &[String]) -> String {
+    let mut text = without_out_of_scope(base);
+    if !step::closes(&text, key) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&format!("Closes {key}"));
+    }
+    if !lines.is_empty() {
+        text.push_str(&format!("\n\n{OUT_OF_SCOPE}\n\n{}", lines.join("\n")));
+    }
+    text
+}
+
+fn trim_list(paths: &[String]) -> Value {
+    json!(paths.iter().take(MAX_LISTED).collect::<Vec<_>>())
+}
+
+/// Paths a step event's `detail` lists; the event holds at most 16 KiB.
+const MAX_LISTED: usize = 100;
+
+/// The merge request half: creates or adopts the request, or edits the one the step has. Returns it and what was done.
+fn merge_request_half(
+    ctx: &Ctx,
+    args: &Args,
+    runner: &dyn Runner,
+    session: &Session,
+    done: &Submitted,
+) -> Result<(Value, &'static str), Fail> {
+    let key = &done.step.key;
+    let existing = done.step.view.as_ref().map(|view| &view["merge_request"]);
+    let reviewers = args.values("reviewer");
+    let subject = done
+        .message
+        .as_deref()
+        .and_then(|message| message.lines().next())
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let current_title = existing.map(|held| text(held, "title"));
+    let title = match (subject, current_title.as_deref()) {
+        (Some(subject), _) => subject,
+        (None, Some(title)) if !title.is_empty() => title,
+        _ => return Err(Fail::usage(format!("{key}: `-m <message>` is required to open the merge request: its first line is the title"))),
+    };
+    let base = match (&done.desc, existing) {
+        (Some(desc), _) => desc.clone(),
+        (None, Some(held)) => text(held, "description"),
+        (None, None) => String::new(),
+    };
+    let earlier = existing.map(|held| text(held, "description")).unwrap_or_default();
+    let lines = out_of_scope_lines(ctx, runner, done, &earlier)?;
+    let description = compose_description(&base, key, &lines);
+    let Some(existing) = existing else {
+        let repository = mr::repository(args, session)?;
+        let wanted = Open {
+            source: &done.branch,
+            target: "main",
+            title,
+            description: &description,
+            reviewers: &reviewers,
+            draft: false,
+        };
+        let (opened, adopted) = mr::open(ctx, runner, session, &repository, &wanted)?;
+        return Ok((opened, if adopted { "adopted" } else { "created" }));
+    };
+    // One edit, reviewers and ready sequence with its 403 message: `adopt` makes a draft ready and leaves a ready request be.
+    let still_ready = existing["draft"].as_i64().unwrap_or(0) == 0;
+    let updated = mr::adopt(session, existing, title, &description, &reviewers, still_ready)?;
+    Ok((updated, "updated"))
 }
 
 /// `tracker step submit <item>`.
-pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner, git: &dyn GitLog) -> Result<(), Fail> {
+pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write, runner: &dyn Runner, git: &dyn GitLog) -> Result<(), Fail> {
     let done = commit_and_push(ctx, args, rest, runner, git)?;
-    let next = done.step.next();
+    let key = done.step.key.clone();
+    let session = mr::own_session(ctx)?;
+    let (merge_request, action) = merge_request_half(ctx, args, runner, &session, &done)?;
+    let state = StepState::WaitingForReview;
+    let number = merge_request["number"].as_i64().unwrap_or(0);
+    let event = json!({
+        "command": "submit",
+        "exit_code": 0,
+        "state": state.name(),
+        "detail": {
+            "branch": done.branch,
+            "mode": done.mode,
+            "merge_request": { "id": text(&merge_request, "id"), "number": number, "action": action },
+            "committed": done.committed,
+            "pushed": done.pushed,
+            "changed": trim_list(&done.changed),
+            "changed_total": done.changed.len(),
+            "outside": trim_list(&done.outside),
+            "outside_total": done.outside.len(),
+        },
+        "extensions": done.extensions,
+        "model": done.model,
+        "on_behalf_of": on_behalf_of(ctx, args, &session)?,
+    });
+    if let Err(fail) = session.call(
+        route("tracker.recordStepEvent"),
+        &[("key", &key)],
+        Some(&event),
+    ) {
+        let _ = writeln!(
+            err,
+            "tracker: warning: the submit event of {key} was not recorded: {}",
+            fail.message()
+        );
+    }
+    let next = state.next(&key);
     let what = match (done.committed, done.pushed) {
         (true, _) => format!("committed and pushed {} files", done.changed.len()),
         (false, true) => "nothing to commit; pushed".to_string(),
@@ -344,10 +559,14 @@ pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
     if !done.outside.is_empty() {
         rendered.push_str(&format!("\noutside the area: {}", done.outside.join(", ")));
     }
-    rendered.push_str(&format!("\nstate  {}\nnext  {}", done.step.state.name(), next.as_deref().unwrap_or("none")));
+    rendered.push_str(&format!("\nmerge request !{number} {action}"));
+    rendered.push_str(&format!("\nstate  {}\nnext  {}", state.name(), next.as_deref().unwrap_or("none")));
     let document = json!({
         "task": done.step.key,
-        "state": done.step.state.name(),
+        "state": state.name(),
+        "merge_request": text(&merge_request, "id"),
+        "number": number,
+        "action": action,
         "branch": done.branch,
         "mode": done.mode,
         "changed": done.changed,

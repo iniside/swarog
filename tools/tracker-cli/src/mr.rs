@@ -252,7 +252,7 @@ fn merge_request_line(merge_request: &Value) -> String {
 
 /// The selected profile's session, refused before any request when its key was inherited: a review
 /// write acts as the profile's own identity.
-fn own_session(ctx: &Ctx) -> Result<Session, Fail> {
+pub(crate) fn own_session(ctx: &Ctx) -> Result<Session, Fail> {
     let session = Session::open(ctx)?;
     require_own_key(session.profile())?;
     Ok(session)
@@ -295,7 +295,8 @@ fn open_draft(session: &Session, repository: &str, source: &str, target: &str) -
 /// Takes over an open draft (the worker's auto-open, or one made earlier): its title and description, the
 /// reviewers when any are given (none leaves the draft's own), and ready unless `draft`. `edit` is author
 /// only; a refusal is passed through with the draft and its author as facts, before anything changes.
-fn adopt(session: &Session, found: &Value, title: &str, description: &str, reviewers: &[&str], draft: bool) -> Result<Value, Fail> {
+/// `draft` true leaves the request as it is (a draft stays one, a ready request is not made ready again).
+pub(crate) fn adopt(session: &Session, found: &Value, title: &str, description: &str, reviewers: &[&str], draft: bool) -> Result<Value, Fail> {
     let id = text(found, "id");
     let edited = session.call(route("review.edit"), &[("id", &id)], Some(&json!({ "title": title, "description": description })));
     let edited = match edited {
@@ -317,6 +318,16 @@ fn adopt(session: &Session, found: &Value, title: &str, description: &str, revie
     session.call(route("review.ready"), &[("id", &id)], Some(&json!({})))
 }
 
+/// What `open` opens: the branches (names or ids), the title and description, the reviewers and whether it stays a draft.
+pub struct Open<'a> {
+    pub source: &'a str,
+    pub target: &'a str,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub reviewers: &'a [&'a str],
+    pub draft: bool,
+}
+
 /// `tracker mr create`: opens a merge request, or adopts the open draft of the same source and target (the
 /// first push of a branch opens one) so the create does not hit `OPEN_EXISTS`. A create that still
 /// meets it (the auto-open landed in between) adopts once more.
@@ -331,10 +342,48 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
     let draft = args.has("draft");
     let session = own_session(ctx)?;
     let repository = repository(args, &session)?;
-    let [source, target] = branch_ids(ctx, runner, &repository, [source, target])?;
+    let wanted = Open {
+        source,
+        target,
+        title,
+        description: &description,
+        reviewers: &reviewers,
+        draft,
+    };
+    let (merge_request, adopted) = open(ctx, runner, &session, &repository, &wanted)?;
+    let line = merge_request_line(&merge_request);
+    let rendered = if adopted {
+        format!("{line}  (adopted the open draft)")
+    } else {
+        line
+    };
+    emit(
+        ctx,
+        out,
+        &rendered,
+        &json!({ "merge_request": merge_request, "adopted": adopted }),
+    )
+}
+
+/// The body of `create`: the merge request and whether it adopted an open draft.
+pub fn open(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    session: &Session,
+    repository: &str,
+    wanted: &Open,
+) -> Result<(Value, bool), Fail> {
+    let Open {
+        title,
+        description,
+        reviewers,
+        draft,
+        ..
+    } = *wanted;
+    let [source, target] = branch_ids(ctx, runner, repository, [wanted.source, wanted.target])?;
     let (source, target) = (source.as_str(), target.as_str());
-    let adopt_found = |found: Value| -> Result<Value, Fail> { adopt(&session, &found, title, &description, &reviewers, draft) };
-    let (merge_request, adopted) = match open_draft(&session, &repository, source, target)? {
+    let adopt_found = |found: Value| -> Result<Value, Fail> { adopt(session, &found, title, description, reviewers, draft) };
+    let opened = match open_draft(session, repository, source, target)? {
         Some(found) => (adopt_found(found)?, true),
         None => {
             let body = json!({
@@ -344,7 +393,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
             match session.call(route("review.create"), &[], Some(&body)) {
                 Ok(created) => (created, false),
                 // create's only Conflict is OPEN_EXISTS (`reviewapi::User::create`).
-                Err(conflict @ Fail::Failed { status: Some(409), .. }) => match open_draft(&session, &repository, source, target)? {
+                Err(conflict @ Fail::Failed { status: Some(409), .. }) => match open_draft(session, repository, source, target)? {
                     Some(found) => (adopt_found(found)?, true),
                     None => return Err(conflict),
                 },
@@ -352,9 +401,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
             }
         }
     };
-    let line = merge_request_line(&merge_request);
-    let rendered = if adopted { format!("{line}  (adopted the open draft)") } else { line };
-    emit(ctx, out, &rendered, &json!({ "merge_request": merge_request, "adopted": adopted }))
+    Ok(opened)
 }
 
 /// `--source` and `--target` as branch ids: an id passes as given, a name is resolved with `lore branch info`
