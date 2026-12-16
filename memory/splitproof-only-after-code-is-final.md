@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: feedback
   originSessionId: ba09ec16-ad8e-4eff-b973-d5b805fe010b
-  modified: 2026-12-10T23:03:34.819Z
+  modified: 2026-12-16T22:12:53.357Z
 ---
 
 Do not start a splitproof run (or a split-proof plan step) while earlier code steps still have open review-fixes or owner-decided follow-ups. Finish and review the code first, then run splitproof once against the final tree.
@@ -14,4 +14,4 @@ Do not start a splitproof run (or a split-proof plan step) while earlier code st
 
 **How to apply:** before dispatching any splitproof step, check that every earlier step in the batch is landed, reviewed, and has no pending fix or owner decision; queue the splitproof steps after.
 
-**Live test first (2026-12-11):** for a user-facing feature plan, deploy to the Hetzner host and let the owner click through it before the workspace suite, splitproof, goldens and verifyctl. The 2026-12-11 live test found no MR entry points, an API-key policy gap and raw account ids as authors, none of which the automated tests could see. Owner: "dlatego najpierw robimy live test a potem dopiero te ciezkie automatyczne testy". Plans should order it that way from the start. Related: [[hetzner-test-host]], [[pgrep-check-must-gate-not-decorate]], [[verify-the-at-risk-path-not-the-safe-one]].
+**Live test first (2026-12-11):** for a user-facing feature plan, deploy to the Hetzner host and let the owner click through it before the workspace suite, splitproof, goldens and verifyctl. The 2026-12-11 live test found no MR entry points, an API-key policy gap and raw account ids as authors, none of which the automated tests could see. Owner: "dlatego najpierw robimy live test a potem dopiero te ciezkie automatyczne testy". Plans should order it that way from the start. Related: [[hetzner-test-host]].

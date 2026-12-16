@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: feedback
   originSessionId: 3dcd09ee-8844-4095-a44d-a83c5ff1a9f8
-  modified: 2026-09-06T16:15:14.025Z
+  modified: 2026-12-16T22:12:53.634Z
 ---
 
 On 2026-09-06 I resumed a rollout from context that ended at Step 10 of seq #3b and
@@ -21,6 +21,5 @@ rest") — an instruction is evidence about their mental model, never about the 
 **How to apply:** before the first action of a resumed session, run `git log --oneline`
 (and check the tracker/plan status when a rollout is involved). If the head is not where
 my context left it, say so before doing anything else. Cheap, one command, and it is the
-same discipline as [[prose-about-code-is-not-evidence]] applied to my own memory: a
-summary describing the repo is a lead, not a citation. Related:
-[[scope-claims-to-what-was-verified]].
+same discipline as core-rules **Evidence** applied to my own memory: a
+summary describing the repo is a lead, not a citation.

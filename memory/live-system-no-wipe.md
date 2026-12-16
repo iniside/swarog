@@ -1,11 +1,11 @@
 ---
 name: live-system-no-wipe
-description: 2026-12-15 owner - no more wipes of the live Lore/tracker on Hetzner; schema changes migrate data; plans and issues for this work live in the tracker
+description: "2026-12-15 owner - no more wipes on Hetzner; open consequence: sweep Step 23a host DROP of asyncevents must become a forward migration"
 metadata:
   node_type: memory
   type: project
   originSessionId: f80029a2-1578-438b-b394-768fb5c7c628
-  modified: 2026-12-15T09:20:18.251Z
+  modified: 2026-12-16T22:12:52.243Z
 ---
 
 2026-12-15, the owner, while we were planning the "repository = project 1:1" change: "nie bedzie wipe. bedziesz operowac na zywym organizmie. Tzn. ze ten plan, issues trafia do trackera."
@@ -17,6 +17,6 @@ This replaces the earlier rule (2026-12-12) that a schema break means DROP + boo
 **How to apply:**
 - A schema change to a live module (tracker, lorehub, review, accounts and the others on the host) needs a forward migration that keeps the existing rows. Never use DROP SCHEMA on the host.
 - Write the plan for such work as a tracker doc (`tracker doc sync`) and the work items as tracker items in the live project. This needs a logged-in tracker profile.
-- AGENTS.md still states the DROP rule. Fix the docs as part of the first migration plan.
+- The sqlx→tokio-postgres sweep plan (docs/plans/2026-12-06-1215-…) Step 23a still plans a local and host DROP of `asyncevents` for the widened `events_scan` index (decided 2026-12-13, before this rule). On the host that now needs a forward migration instead; raise it with the owner before Step 23a.
 
-Related: [[lore-commits-manual-for-now]], [[hetzner-test-host]].
+Rule text: core-rules **No Dual-Write, No Topology Branch, Wipe**. Related: [[hetzner-test-host]].
