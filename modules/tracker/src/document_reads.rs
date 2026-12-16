@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
+use pgpipe::tokio_postgres::Transaction;
 use planmarkdown::{render, trim_blank, Plan, Section, Step};
 use trackerapi::{
     DocSection, Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange, DocumentStep, DocumentSummary,
@@ -32,8 +33,15 @@ const LIST_CURSOR_TAG: &str = "documents";
 
 /// The body of a structured plan, composed from its parts: the header and sections of `plan_prose`, and each step in its
 /// position with the title, key and text of its task, so a text edit of a task shows without a new version. A step
-/// gone from the plan (no position) is not rendered. `steps` are the rows of `STEPS_SQL`.
-fn composed_body(title: &str, version: i64, prose: &pgpipe::tokio_postgres::Row, steps: &[pgpipe::tokio_postgres::Row]) -> Result<String, Error> {
+/// gone from the plan (no position) is not rendered. `steps` are the rows of `STEPS_SQL`; `edit` renders one step task
+/// with the title and text a write is about to store.
+fn composed_plan(
+    title: &str,
+    version: i64,
+    prose: &pgpipe::tokio_postgres::Row,
+    steps: &[pgpipe::tokio_postgres::Row],
+    edit: Option<&StepEdit<'_>>,
+) -> Result<Plan, Error> {
     let sections: Vec<DocSection> =
         serde_json::from_str(&prose.get::<_, String>(2)).map_err(|e| Error::internal(format!("tracker: stored plan sections: {e}")))?;
     let steps = steps
@@ -43,18 +51,61 @@ fn composed_body(title: &str, version: i64, prose: &pgpipe::tokio_postgres::Row,
             let id: String = s.get(0);
             let key: String = s.get(1);
             let task_title: String = s.get(2);
+            let (task_title, task_body) = match edit.filter(|e| e.key == key) {
+                Some(e) => (e.title.map_or(task_title, str::to_string), e.body.map_or_else(|| s.get::<_, String>(7), str::to_string)),
+                None => (task_title, s.get::<_, String>(7)),
+            };
             let title = task_title.strip_prefix(&format!("{id}: ")).unwrap_or(&task_title).to_string();
-            Step { id, key: Some(key), title, tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(), body: trim_blank(&s.get::<_, String>(7)).to_string() }
+            Step { id, key: Some(key), title, tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(), body: trim_blank(&task_body).to_string() }
         })
         .collect();
-    Ok(render(&Plan {
+    Ok(Plan {
         title: title.to_string(),
         priority: prose.get(0),
         area: prose.get(1),
         version,
         sections: sections.into_iter().map(|s| Section { title: s.title, body: s.body }).collect(),
         steps,
-    }))
+    })
+}
+
+fn composed_body(
+    title: &str,
+    version: i64,
+    prose: &pgpipe::tokio_postgres::Row,
+    steps: &[pgpipe::tokio_postgres::Row],
+    edit: Option<&StepEdit<'_>>,
+) -> Result<String, Error> {
+    Ok(render(&composed_plan(title, version, prose, steps, edit)?))
+}
+
+/// The title and text a write is about to store for the step task `key`; none keeps the stored one.
+pub(crate) struct StepEdit<'a> {
+    pub(crate) key: &'a str,
+    pub(crate) title: Option<&'a str>,
+    pub(crate) body: Option<&'a str>,
+}
+
+/// The structured plan `document` composed with `edit` applied, read on `tx` (which holds the document's
+/// lock); none for a plan whose step `edit.key` is not in the plan, or a document that is no structured plan.
+pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &StepEdit<'_>) -> Result<Option<Plan>, Error> {
+    let db = |e| internal(pgpipe::Error::Db(e));
+    let one = [Type::TEXT];
+    let args: [&(dyn pgpipe::tokio_postgres::types::ToSql + Sync); 1] = [&document];
+    let head = tx
+        .prepare_typed("SELECT title, version::bigint FROM tracker.documents WHERE id = $1::uuid", &one)
+        .await
+        .map_err(db)?;
+    let Some(head) = tx.query_opt(&head, &args).await.map_err(db)? else { return Ok(None) };
+    let prose = tx.prepare_typed(PLAN_PROSE_SQL, &one).await.map_err(db)?;
+    let Some(prose) = tx.query_opt(&prose, &args).await.map_err(db)? else { return Ok(None) };
+    let steps = tx.prepare_typed(STEPS_SQL, &one).await.map_err(db)?;
+    let steps = tx.query(&steps, &args).await.map_err(db)?;
+    if !steps.iter().any(|s| s.get::<_, String>(1) == edit.key && s.get::<_, Option<i64>>(5).is_some()) {
+        return Ok(None);
+    }
+    let (title, version): (String, i64) = (head.get(0), head.get(1));
+    Ok(Some(composed_plan(&title, version, &prose, &steps, Some(edit))?))
 }
 
 /// The arguments of [`trackerapi::Items::list_documents`] after the identity.
@@ -237,7 +288,7 @@ impl Projects {
         let title: String = d.get(4);
         let version: i64 = d.get(6);
         let body = match &prose {
-            Some(prose) => composed_body(&title, version, prose, &steps)?,
+            Some(prose) => composed_body(&title, version, prose, &steps, None)?,
             None => d.get(5),
         };
         let document = Document {

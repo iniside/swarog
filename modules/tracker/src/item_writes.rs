@@ -186,7 +186,16 @@ impl Projects {
             model: write.model,
             mentions,
         };
-        let written = item_store::set_fields(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?;
+        // A step task is checked under its document's lock, which decides whether the plan is structured and the step
+        // positioned (`plan_step_guard.rs`).
+        let step = match stored.body.is_empty() && stored.title.is_empty() && !stored.clear.iter().any(|f| f == "body") {
+            true => None,
+            false => self.plan_step_of(&stored.item).await?,
+        };
+        let written = match step {
+            Some(_) => self.set_step_fields(&stored, &item.key, &project.id).await?,
+            None => item_store::set_fields(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?,
+        };
         let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
         let row = landed(written, &caller, &named)?;
         tracing::info!(item = %row.key, by = %caller.id, version = row.version, "tracker: item fields set");

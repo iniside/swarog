@@ -58,6 +58,7 @@ mod linked_items;
 mod list_schema;
 mod members;
 mod plan_schema;
+mod plan_step_guard;
 mod purge;
 mod purge_schema;
 mod query;
@@ -134,6 +135,8 @@ mod document_store_tests;
 mod documents_tests;
 #[cfg(test)]
 mod document_reads_tests;
+#[cfg(test)]
+mod plan_step_guard_tests;
 #[cfg(test)]
 mod purge_columns_tests;
 #[cfg(test)]

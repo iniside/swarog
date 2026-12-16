@@ -1,9 +1,9 @@
 //! The item rows, one statement per function on the pgpipe handle. Every project, area and user id
 //! is a canonical uuid.
 
-use pgpipe::tokio_postgres::types::Type;
-use pgpipe::tokio_postgres::Row;
-use pgpipe::{Error, Pipe};
+use pgpipe::tokio_postgres::types::{ToSql, Type};
+use pgpipe::tokio_postgres::{Row, Transaction};
+use pgpipe::{Error, Param, Pipe};
 
 use trackerapi::{Candidate, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
 
@@ -243,39 +243,50 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
     }
 }
 
-/// Changes the fields of the item `key` of `project` in `tracker.set_item_fields`'s one
-/// transaction (`item_write_schema.rs`).
-pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
+/// `tracker.set_item_fields`'s call (`item_write_schema.rs`).
+const SET_FIELDS_SQL: &str = "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
                NULLIF($6, ''), NULLIF($7, ''), NULLIF($8::text[], '{}'), NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, \
                NULLIF($11, '')::uuid, $12::text[], $13::uuid, NULLIF($14, '')::uuid, $15, $16::text[], $17::bigint[], \
                $18, $19::text[]::uuid[])";
-    let row = pipe
-        .query_one(
-            sql,
-            &[
-                (&write.item, Type::TEXT),
-                (&write.project, Type::TEXT),
-                (&write.expected_version, Type::INT8),
-                (&write.title, Type::TEXT),
-                (&write.body, Type::TEXT),
-                (&write.item_type, Type::TEXT),
-                (&write.priority, Type::TEXT),
-                (&write.flags, Type::TEXT_ARRAY),
-                (&write.area, Type::TEXT),
-                (&write.owner, Type::TEXT),
-                (&write.delegate, Type::TEXT),
-                (&write.clear, Type::TEXT_ARRAY),
-                (&write.actor, Type::TEXT),
-                (&write.on_behalf_of, Type::TEXT),
-                (&write.model, Type::TEXT),
-                (&write.mentions.keys, Type::TEXT_ARRAY),
-                (&write.mentions.ns, Type::INT8_ARRAY),
-                (&write.mentions.scope.all, Type::BOOL),
-                (&write.mentions.scope.readable, Type::TEXT_ARRAY),
-            ],
-        )
-        .await?;
+
+fn fields_params(write: &FieldsWrite) -> [Param<'_>; 19] {
+    [
+        (&write.item, Type::TEXT),
+        (&write.project, Type::TEXT),
+        (&write.expected_version, Type::INT8),
+        (&write.title, Type::TEXT),
+        (&write.body, Type::TEXT),
+        (&write.item_type, Type::TEXT),
+        (&write.priority, Type::TEXT),
+        (&write.flags, Type::TEXT_ARRAY),
+        (&write.area, Type::TEXT),
+        (&write.owner, Type::TEXT),
+        (&write.delegate, Type::TEXT),
+        (&write.clear, Type::TEXT_ARRAY),
+        (&write.actor, Type::TEXT),
+        (&write.on_behalf_of, Type::TEXT),
+        (&write.model, Type::TEXT),
+        (&write.mentions.keys, Type::TEXT_ARRAY),
+        (&write.mentions.ns, Type::INT8_ARRAY),
+        (&write.mentions.scope.all, Type::BOOL),
+        (&write.mentions.scope.readable, Type::TEXT_ARRAY),
+    ]
+}
+
+/// Changes the fields of the item `key` of `project` in `tracker.set_item_fields`'s one
+/// transaction (`item_write_schema.rs`).
+pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
+    let row = pipe.query_one(SET_FIELDS_SQL, &fields_params(write)).await?;
+    Ok(written(&row, key, project))
+}
+
+/// [`set_fields`] inside the caller's transaction, after the locks it took (`plan_step_guard.rs`).
+pub(crate) async fn set_fields_in(tx: &Transaction<'_>, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
+    let params = fields_params(write);
+    let types: Vec<Type> = params.iter().map(|(_, ty)| ty.clone()).collect();
+    let statement = tx.prepare_typed(SET_FIELDS_SQL, &types).await.map_err(Error::Db)?;
+    let values: Vec<&(dyn ToSql + Sync)> = params.iter().map(|(value, _)| *value).collect();
+    let row = tx.query_one(&statement, &values).await.map_err(Error::Db)?;
     Ok(written(&row, key, project))
 }
 
