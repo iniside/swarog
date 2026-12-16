@@ -142,23 +142,77 @@ lore rev show ashfall-game:3fe88a1</pre>
           </div>
 
           <div class="panel">
-            <div class="panel-head"><div class="panel-title">Steps</div><div class="panel-meta">4/10 done</div></div>
+            <div class="panel-head"><div class="panel-title">Steps</div><div class="panel-meta">4/10 done · 1 removed</div></div>
             <div class="panel-body flush">
               <table class="tbl">
-                <thead><tr><th>Step</th><th>Task</th><th>State</th><th>Claimed for / Model</th></tr></thead>
+                <thead><tr><th>#</th><th>Step</th><th>Task</th><th>Tags</th><th>State</th><th>Claimed for / Model</th></tr></thead>
                 <tbody>
-                  <tr><td class="mono">1</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-36</a> <span class="dim">Lower the fog density at the ridge</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">2</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-38</a> <span class="dim">Check the PP volume on Frostreach after the rebake</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">3</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-39</a> <span class="dim">Pick the shadow cascade count for consoles</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">4</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-40</a> <span class="dim">Rebake lighting after the sky light swap</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">5</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-41</a> <span class="dim">Frostreach night fog pops at the ridge</span></td><td><span class="badge accent">in-progress</span></td><td class="mono">Aiko#1024 <span class="dim">· claude-opus-5</span></td></tr>
-                  <tr><td class="mono">6</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-42</a> <span class="dim">Ship the night variant</span></td><td><span class="badge info">open</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">7</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-43</a> <span class="dim">Validate console frame budget on Frostreach night</span></td><td><span class="badge warn">needs-check</span></td><td class="mono">Diego#5590 <span class="dim">· claude-sonnet-5-5</span></td></tr>
-                  <tr><td class="mono">8</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-44</a> <span class="dim">Decide volumetric fog fallback for low preset</span></td><td><span class="badge warn">needs-decision</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">9</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-45</a> <span class="dim">Capture night screenshots for QA baseline</span></td><td><span class="badge err">blocked</span></td><td class="dim">—</td></tr>
-                  <tr><td class="mono">10</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-46</a> <span class="dim">Archive legacy sky light LUTs</span></td><td><span class="badge info">open</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">1</td><td class="mono">s1</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-36</a> <span class="dim">Lower the fog density at the ridge</span></td><td><span class="badge plain mono">fog</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">2</td><td class="mono">s2</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-38</a> <span class="dim">Check the PP volume on Frostreach after the rebake</span></td><td><span class="badge plain mono">pp</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">3</td><td class="mono">s3</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-39</a> <span class="dim">Pick the shadow cascade count for consoles</span> <span class="badge warn">edited after approval</span></td><td><span class="badge plain mono">shadow</span> <span class="badge plain mono">console</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">4</td><td class="mono">s4</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-40</a> <span class="dim">Rebake lighting after the sky light swap</span></td><td><span class="badge plain mono">bake</span></td><td><span class="badge ok">done</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">5</td><td class="mono">s5</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-41</a> <span class="dim">Frostreach night fog pops at the ridge</span> <span class="badge warn">edited after approval</span></td><td><span class="badge plain mono">fog</span></td><td><span class="badge accent">in-progress</span></td><td class="mono">Aiko#1024 <span class="dim">· claude-opus-5</span></td></tr>
+                  <tr><td class="mono">6</td><td class="mono">s6</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-42</a> <span class="dim">Ship the night variant</span></td><td><span class="dim">—</span></td><td><span class="badge info">open</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">7</td><td class="mono">s7</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-43</a> <span class="dim">Validate console frame budget on Frostreach night</span></td><td><span class="badge plain mono">console</span> <span class="badge plain mono">qa</span></td><td><span class="badge warn">needs-check</span></td><td class="mono">Diego#5590 <span class="dim">· claude-sonnet-5-5</span></td></tr>
+                  <tr><td class="mono">8</td><td class="mono">s8</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-44</a> <span class="dim">Decide volumetric fog fallback for low preset</span></td><td><span class="badge plain mono">fog</span></td><td><span class="badge warn">needs-decision</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">9</td><td class="mono">s9</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-45</a> <span class="dim">Capture night screenshots for QA baseline</span></td><td><span class="badge plain mono">qa</span></td><td><span class="badge err">blocked</span></td><td class="dim">—</td></tr>
+                  <tr><td class="mono">10</td><td class="mono">s10</td><td class="wrap"><a class="key" href="repo-issue.html">ASH-46</a> <span class="dim">Archive legacy sky light LUTs</span></td><td><span class="dim">—</span></td><td><span class="badge info">open</span></td><td class="dim">—</td></tr>
+                  <tr style="opacity: .55"><td class="mono">—</td><td class="mono">s11 <span class="badge plain">removed</span></td><td class="wrap"><a class="key" href="repo-issue.html">ASH-47</a> <span class="dim"><s>Tune ridge fog colour (removed from the plan)</s></span></td><td><span class="badge plain mono">fog</span></td><td><span class="badge plain">obsolete</span></td><td class="dim">—</td></tr>
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          <div class="panel" id="edit-plan">
+            <div class="panel-head"><div class="panel-title">Edit plan</div><div class="panel-meta">admin and writers · each form carries the expected version <span class="mono">v4</span></div></div>
+            <div class="panel-body stack">
+              <div class="dim small">Shown only to users who can write the project; hidden when signed out or read-only.</div>
+              <div class="banner err"><div class="grow">The plan changed since version <span class="mono">4</span>; reload and retry.</div></div>
+              <form class="form" aria-label="Set section">
+                <input type="hidden" name="expected_version" value="4">
+                <div class="fl">Set a section</div><div class="dim small">Replaces the section with that title, or appends it.</div>
+                <label class="fl" for="ss-t">Section title</label><div><input id="ss-t" class="input" name="section" value="Constraints"></div>
+                <label class="fl" for="ss-b">Body</label><div><textarea id="ss-b" class="textarea" name="body">- Keep density at 0.18.</textarea></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Set section</button></div>
+              </form>
+              <form class="form" aria-label="Remove section" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="expected_version" value="4">
+                <label class="fl" for="rs-t">Remove a section</label><div><select id="rs-t" class="select" name="section"><option>Overview</option><option>Constraints</option><option>Bake verification</option></select></div>
+                <div class="form-actions"><button class="btn" type="submit">Remove section</button></div>
+              </form>
+              <form class="form" aria-label="Add step" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="expected_version" value="4">
+                <label class="fl" for="as-i">Step id</label><div><input id="as-i" class="input mono" name="id" required placeholder="s11"><div class="help">ids are never reused, removed ones included</div></div>
+                <label class="fl" for="as-a">Add a step after</label><div><select id="as-a" class="select" name="after"><option value="">(first)</option><option>s1</option><option>s2</option><option>s3</option><option>s4</option><option selected>s5</option><option>s6</option><option>s7</option><option>s8</option><option>s9</option><option>s10</option></select></div>
+                <label class="fl" for="as-t">Title</label><div><input id="as-t" class="input" name="title"></div>
+                <label class="fl" for="as-b">Body</label><div><textarea id="as-b" class="textarea" name="body"></textarea></div>
+                <label class="fl" for="as-g">Tags</label><div><input id="as-g" class="input mono" name="tags" placeholder="comma separated, for example fog, qa"></div>
+                <div class="form-actions"><button class="btn primary" type="submit">Add step</button></div>
+              </form>
+              <form class="form" aria-label="Set step tags" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="expected_version" value="4">
+                <label class="fl" for="so-s">Step</label><div><select id="so-s" class="select" name="step"><option>s1</option><option>s2</option><option>s3</option><option>s4</option><option selected>s5</option><option>s6</option><option>s7</option><option>s8</option><option>s9</option><option>s10</option></select></div>
+                <label class="fl" for="so-g">Tags</label><div><input id="so-g" class="input mono" name="tags" value="fog"><div class="help">Set tags replaces the step's tags.</div></div>
+                <div class="form-actions"><button class="btn" type="submit" name="op" value="tags">Set tags</button></div>
+              </form>
+              <form class="form" aria-label="Move or remove step" style="border-top: 1px solid var(--border); padding-top: 10px">
+                <input type="hidden" name="expected_version" value="4">
+                <label class="fl" for="mo-s">Step</label><div><select id="mo-s" class="select" name="step"><option>s1</option><option>s2</option><option>s3</option><option>s4</option><option selected>s5</option><option>s6</option><option>s7</option><option>s8</option><option>s9</option><option>s10</option></select><div class="help">These forms carry only the step id, the expected version and the op. Move up or down is sent as move_step with "after" = the step two above, or the next step; none when it lands first.</div></div>
+                <div class="form-actions row" style="gap: 6px"><button class="btn" type="submit" name="op" value="up">Move up</button><button class="btn" type="submit" name="op" value="down">Move down</button><button class="btn" type="submit" name="op" value="remove">Remove step</button></div>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel" id="status-writer">
+            <div class="panel-head"><div class="panel-title">Status, writer view</div><div class="panel-meta">not admin</div></div>
+            <div class="panel-body stack">
+              <form class="row" style="gap: 6px" aria-label="Set status (writer, draft plan)">
+                <input type="hidden" name="from_status" value="draft">
+                <select class="select" name="status" aria-label="Status"><option selected>draft</option><option>waiting for approval</option><option>done</option></select>
+                <button class="btn" type="submit">Set</button>
+                <span class="dim small">on a draft plan: draft, waiting for approval and done only (approval and in progress are admin-only)</span>
+              </form>
+              <div class="dim small">On an approved, in progress or done plan a writer sees no status form. An admin sees all four options (page header).</div>
             </div>
           </div>
 
