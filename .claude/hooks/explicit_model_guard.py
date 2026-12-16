@@ -69,8 +69,9 @@ PROMPT_REASON = (
     "its context for every later turn. Rewrite the prompt and retry."
 )
 WHOLE_PLAN_WHAT = (
-    "this prompt tells the implementer to read the whole plan. Paste the step text and the plan sections it "
-    "depends on (invariants, step preamble), or name them by heading."
+    "this prompt tells the implementer to read the whole plan. For a synced step name the task key and have the "
+    "implementer run `tracker --profile implementer step show SWG-<n>`; name the plan sections it depends on "
+    "(invariants, step preamble) by heading. Paste the step text only for a step without a key."
 )
 PRECEDENT_WHAT = (
     "this prompt names precedent commits without saying what to copy from them. For each, name the file and "

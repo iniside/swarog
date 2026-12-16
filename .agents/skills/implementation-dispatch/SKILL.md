@@ -80,11 +80,15 @@ split topology). Keep the brief short and the task small: a step that will not
 fit one implementer's context is cut into parts, each its own commit. A prompt states the goal, authority, owned
 files, verification and commit boundary, plus, for code-touching work, the
 path `.agents/skills/code-navigation/SKILL.md` (subagents do not inherit it).
-An implementation prompt for a synced step names the task key `SWG-<n>`: the
-implementer runs `tracker step show SWG-<n>` for the step text and tags, so the
-prompt does not copy it; the plan sections it depends on (invariants, step
-preamble) are pasted or named by heading; never "read the whole plan". A step
-without a key (an unsynced plan) still carries its text pasted. A precedent commit is named with what to copy from it
+An implementation prompt for a synced step names the task key `SWG-<n>` and
+opens with: Do Step <id> of <plan> (task SWG-<n>, Lore flow); read it with
+`tracker --profile implementer step show SWG-<n>`. It does not paste the step
+text: the server holds the approved plan, and a pasted copy goes stale after a
+`tracker plan` or `set-fields` edit. The prompt adds only what the step text lacks
+(owner rulings from the conversation, anchors verified since, a fix round's
+`Done:`/`Remaining:`); the plan sections the step depends on (invariants, step
+preamble) are named by heading; never "read the whole plan". A step without a
+key (an unsynced plan) still carries its text pasted. A precedent commit is named with what to copy from it
 (file and function), so the subagent reads `git show --stat` and those hunks,
 not the whole commit.
 A review-fix or follow-up goes to a fresh agent of the same lane, given the
@@ -119,7 +123,7 @@ rollout, audit the trailers against each step's lane.
 (`.claude/agents/core-implementer.md` **Long steps**; test-author,
 docs-writer and mockup-implementer have the same paragraph) is followed by a
 fresh one of the same lane. Its brief repeats the step line (`Do Step <id> of
-<plan>, part <k>`) with the step text (for a synced step, the task key) and pastes the hand-off's `Done:` and
+<plan>, part <k>`) with the step text pasted (for a synced step, the task key and `step show` instead) and pastes the hand-off's `Done:` and
 `Remaining:` (`path:line` anchors and `Change:` lines), never only a
 pointer to the earlier agent's output; `.claude/hooks/fix_brief_guard.py`
 denies a continuation brief without them. A part gets no review of its own;
