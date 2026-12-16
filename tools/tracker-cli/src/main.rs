@@ -18,6 +18,7 @@ mod lore_steps;
 mod mr;
 mod plan;
 mod projects;
+mod review_cmd;
 mod routes;
 mod session;
 mod step;
@@ -106,6 +107,8 @@ commands:
   mr approve <id> --head <h> [body]
   mr request-changes <id> --head <h> <body>
   mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
+  review start <mr>   (the reviewer's first command: saves the merge request's source head for this session)
+  review pass|reject <mr> [--body-file <path|->]   (the verdict at the saved head; 122 when the head moved; reject needs a body)
   step start <item> --agent <type> --model <m>   (the first command of a step: claims the task, creates and switches to branch swg-<n>;
          saves the files already modified or untracked as the session's baseline; refuses staged changes and a wrong branch)
   step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
@@ -251,6 +254,9 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["mr", "close", rest @ ..] => mr::close(ctx, args, rest, out),
         ["mr", "reopen", rest @ ..] => mr::reopen(ctx, args, rest, out),
         ["mr", "merge", rest @ ..] => mr::merge(ctx, args, rest, out, &lore::Process),
+        ["review", "start", rest @ ..] => review_cmd::start(ctx, args, rest, out),
+        ["review", "pass", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "approve"),
+        ["review", "reject", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "request_changes"),
         ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &git::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
         ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),

@@ -23,6 +23,7 @@ pub const EXIT_NEVER: i32 = 113;
 pub const EXIT_CLAIMED: i32 = 114;
 pub const EXIT_WAITING: i32 = 120;
 pub const EXIT_CHANGES_REQUESTED: i32 = 121;
+pub const EXIT_HEAD_MOVED: i32 = 122;
 pub const EXIT_NOT_OPEN: i32 = 123;
 pub const EXIT_CONFLICT: i32 = 130;
 pub const EXIT_PUSH_REFUSED: i32 = 132;

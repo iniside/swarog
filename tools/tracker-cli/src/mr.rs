@@ -73,7 +73,7 @@ fn list_all(session: &Session, repository: &str, state: &str) -> Result<Vec<Valu
     }
 }
 
-fn get(session: &Session, id: &str, cursor: &str, limit: i64) -> Result<Value, Fail> {
+pub(crate) fn get(session: &Session, id: &str, cursor: &str, limit: i64) -> Result<Value, Fail> {
     session.call(route("review.get"), &[("id", id)], Some(&json!({ "cursor": cursor, "limit": limit })))
 }
 
@@ -260,7 +260,12 @@ pub(crate) fn own_session(ctx: &Ctx) -> Result<Session, Fail> {
 
 /// The file of `--description-file` (`-` is stdin), else none.
 fn description(args: &Args) -> Result<Option<String>, Fail> {
-    match args.value("description-file")? {
+    file_arg(args, "description-file")
+}
+
+/// The text of the file named by flag `name` (`-` is stdin), else none.
+pub(crate) fn file_arg(args: &Args, name: &str) -> Result<Option<String>, Fail> {
+    match args.value(name)? {
         None => Ok(None),
         Some("-") => {
             let mut text = String::new();
@@ -544,6 +549,17 @@ pub fn request_changes(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
 fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["head"])?;
     let head = args.require("head")?;
+    give_verdict(ctx, id, verdict, body, head, out)
+}
+
+/// True for the Conflict `give_verdict` answers when the source head moved on.
+pub(crate) fn head_moved(fail: &Fail) -> bool {
+    matches!(fail, Fail::Failed { status: Some(409), message } if message.contains(HEAD_MOVED))
+}
+
+/// The verdict (`approve` or `request_changes`) at `head`; `review pass|reject` calls it with the head its
+/// session saved.
+pub(crate) fn give_verdict(ctx: &Ctx, id: &str, verdict: &str, body: &str, head: &str, out: &mut dyn Write) -> Result<(), Fail> {
     let session = own_session(ctx)?;
     let request = json!({ "verdict": verdict, "body": body, "head": head });
     let reviewer = session.call(route("review.review"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;

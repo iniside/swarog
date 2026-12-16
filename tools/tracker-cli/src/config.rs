@@ -117,6 +117,11 @@ impl Store {
         self.root.join("claims").join(name).join(format!("{session}.json"))
     }
 
+    /// The reviewer session's saved source heads (`review start`).
+    pub fn review_path(&self, name: &str, session: &str) -> PathBuf {
+        self.root.join("reviews").join(name).join(format!("{session}.json"))
+    }
+
     pub fn step_path(&self, name: &str, session: &str) -> PathBuf {
         self.root.join("steps").join(name).join(format!("{session}.json"))
     }
