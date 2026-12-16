@@ -2,7 +2,7 @@
 //! stored structured (one row makes the plan structured), `plan_steps` the position and tags of each step the plan
 //! holds (a removed step keeps its `document_steps` row, so its id is never reused, and loses this one), and
 //! `plan_revisions` the structure of each plan version beside its `document_revisions` row. All are written by
-//! `tracker.sync_document` (`document_store.rs`). The CHECKs repeat `trackerapi`'s caps.
+//! `tracker.sync_document` (`document_store.rs`) and `tracker.edit_plan` (`plan_edit_schema.rs`). The CHECKs repeat `trackerapi`'s caps.
 
 pub(crate) const PLAN_DDL: &str = r#"
 -- A jsonb array whose section bodies are at most 524288 bytes together.

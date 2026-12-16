@@ -60,13 +60,13 @@ pub(crate) fn is_slug(slug: &str) -> bool {
 
 /// Digits without a leading zero whose number fits a u32, then at most one lowercase letter: one id has one
 /// spelling and is at most 11 bytes.
-fn is_step_id(id: &str) -> bool {
+pub(crate) fn is_step_id(id: &str) -> bool {
     let digits = id.strip_suffix(|c: char| c.is_ascii_lowercase()).unwrap_or(id);
     !digits.is_empty() && !(digits.len() > 1 && digits.starts_with('0')) && digits.parse::<u32>().is_ok()
         && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn check_tags(id: &str, tags: &[String]) -> Result<(), Error> {
+pub(crate) fn check_tags(id: &str, tags: &[String]) -> Result<(), Error> {
     if tags.len() > MAX_STEP_TAGS {
         return Err(Error::invalid(format!("steps: step {id} has more than {MAX_STEP_TAGS} tags")));
     }
@@ -267,7 +267,7 @@ fn render_plan(sync: &SyncDocument) -> Result<Rendered, Error> {
 }
 
 /// The body without its step heading lines, whose keys name the steps' own tasks.
-fn mention_text(body: &str) -> String {
+pub(crate) fn mention_text(body: &str) -> String {
     body.lines().filter(|line| !line.starts_with("### Step ")).collect::<Vec<_>>().join("\n")
 }
 

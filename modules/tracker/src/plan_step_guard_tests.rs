@@ -89,6 +89,14 @@ async fn a_text_or_title_that_makes_the_plan_read_back_differently_is_refused() 
 }
 
 #[tokio::test]
+async fn a_crlf_text_is_stored_with_lf_lines() {
+    let f = fixture().await;
+    let (_, keys) = plan(&f).await;
+    let written = set_text(&f, &keys[0], "line one\r\nline two\r\n\r\nline three").await.unwrap();
+    assert_eq!(written.body, "line one\nline two\n\nline three");
+}
+
+#[tokio::test]
 async fn a_text_that_pushes_the_composed_plan_over_the_cap_is_refused_on_a_step_task() {
     let f = fixture().await;
     let (project, keys) = plan(&f).await;

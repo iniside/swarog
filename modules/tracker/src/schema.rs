@@ -7,6 +7,7 @@ use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
 use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL, DOCUMENT_STATUS_DDL};
 use crate::document_store::DOCUMENT_STORE_DDL;
+use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
@@ -334,6 +335,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(CLAIM_DDL)
         .sql(CLOSE_DDL)
         .sql(DOCUMENT_STORE_DDL)
+        .sql(PLAN_EDIT_DDL)
         .sql(COMMIT_DDL)
         .sql(PURGE_DDL)
         .sql(VOCABULARY_DDL)

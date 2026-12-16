@@ -24,6 +24,8 @@ impl Projects {
     /// the composed plan over `MAX_DOC_BODY_BYTES` or make it read back as another plan. A task that is not in a
     /// structured plan under the lock is written unchecked.
     pub(crate) async fn set_step_fields(&self, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
+        // A browser textarea sends CRLF lines, which the plan reads back as LF.
+        let write = &FieldsWrite { title: write.title.replace("\r\n", "\n"), body: write.body.replace("\r\n", "\n"), ..write.clone() };
         let db = |e: pgpipe::tokio_postgres::Error| internal(pgpipe::Error::Db(e));
         let mut conn = self.pipe.transaction().await.map_err(internal)?;
         let tx = conn.transaction().await.map_err(db)?;

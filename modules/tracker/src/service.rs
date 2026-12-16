@@ -10,10 +10,11 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, AreaPaths, Areas, Member, Members, Project, ProjectPage, ScopeMode, StepEvent, StepEventPage, StepExtension, StepScope,
+    check_key, Area, AreaPaths, Areas, Member, Members, PlanEdit, PlanEdited, Project, ProjectPage, ScopeMode, StepEvent, StepEventPage, StepExtension, StepScope,
     Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
+use crate::plan_edit::EditPlan;
 use crate::query::page_limit;
 use crate::step_events::RecordStepEvent;
 use crate::store::{self, Inserted, NewProject, PendingLinked, ProjectRow, Relinked};
@@ -571,6 +572,21 @@ impl trackerapi::User for Projects {
         from_mode: String,
     ) -> Result<ScopeMode, Error> {
         self.scope_set_mode(user(&identity)?, project, mode, from_mode).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_plan(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        expected_version: i64,
+        edit: PlanEdit,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<PlanEdited, Error> {
+        let edit = EditPlan { project, slug, expected_version, edit, on_behalf_of, model };
+        self.plan_edit(user(&identity)?, edit).await
     }
 
     async fn step_scope(&self, identity: Identity, project: String) -> Result<StepScope, Error> {

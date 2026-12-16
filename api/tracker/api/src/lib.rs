@@ -17,11 +17,13 @@ use serde::{Deserialize, Serialize};
 mod documents;
 mod item_types;
 mod items;
+mod plan_edit;
 mod scope;
 mod step_events;
 pub use documents::*;
 pub use item_types::*;
 pub use items::*;
+pub use plan_edit::*;
 pub use scope::*;
 pub use step_events::*;
 
@@ -393,6 +395,33 @@ pub trait User: Send + Sync {
         mode: String,
         from_mode: String,
     ) -> Result<ScopeMode, Error>;
+
+    /// Applies `edit` to the plan `slug` of `project`, stored with its structure, as its next version: the plan
+    /// at `expected_version` is rendered with the edit, and the render, the structure and both revision rows are
+    /// written in one transaction with the version bump, whatever the plan's status. An edit that changes nothing
+    /// answers the stored version and writes nothing. The caller needs [`WRITE`] on the project (else Forbidden), and
+    /// a project the caller cannot read is NotFound, as is a document the project lacks. A document stored without
+    /// structure (a legacy plan or another type) is Conflict, and so is a stale `expected_version`, naming the
+    /// stored one. Invalid: a `slug` outside its grammar, a negative `expected_version`, `on_behalf_of` and `model` as
+    /// at [`crate::Items::create_item`], a section title empty, over [`MAX_TITLE_BYTES`] or holding a line break, a
+    /// body over [`crate::MAX_DOC_BODY_BYTES`], tags as [`crate::Items::sync_document`] takes them (at least one),
+    /// all before any I/O; then a section or step the plan lacks, removing the `Steps` section, more than
+    /// [`crate::MAX_DOC_SECTIONS`] sections, a plan that would render over [`crate::MAX_DOC_BODY_BYTES`], and a
+    /// section text that changes how the plan reads back (a `## ` or `### ` line outside a code fence, an open fence).
+    /// `AddStep`, `RemoveStep` and `MoveStep` are Invalid, not yet available.
+    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/plan-edit", auth = "user", success = 200,
+           path_args(project = "id"))]
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_plan(
+        &self,
+        identity: Identity,
+        project: String,
+        slug: String,
+        expected_version: i64,
+        edit: PlanEdit,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<PlanEdited, Error>;
 
     /// The scope mode of `project` and each live area with its path patterns, for any caller who reads the
     /// project; a project the caller cannot read is NotFound.

@@ -86,9 +86,9 @@ pub(crate) struct StepEdit<'a> {
     pub(crate) body: Option<&'a str>,
 }
 
-/// The structured plan `document` composed with `edit` applied, read on `tx` (which holds the document's
-/// lock); none for a plan whose step `edit.key` is not in the plan, or a document that is no structured plan.
-pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &StepEdit<'_>) -> Result<Option<Plan>, Error> {
+/// The title, version, `PLAN_PROSE_SQL` row and `STEPS_SQL` rows of the structured plan `document`, read on `tx`
+/// (which holds the document's lock); none for a document that is no structured plan.
+async fn plan_parts(tx: &Transaction<'_>, document: &str) -> Result<Option<(String, i64, pgpipe::tokio_postgres::Row, Vec<pgpipe::tokio_postgres::Row>)>, Error> {
     let db = |e| internal(pgpipe::Error::Db(e));
     let one = [Type::TEXT];
     let args: [&(dyn pgpipe::tokio_postgres::types::ToSql + Sync); 1] = [&document];
@@ -101,11 +101,24 @@ pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &S
     let Some(prose) = tx.query_opt(&prose, &args).await.map_err(db)? else { return Ok(None) };
     let steps = tx.prepare_typed(STEPS_SQL, &one).await.map_err(db)?;
     let steps = tx.query(&steps, &args).await.map_err(db)?;
+    Ok(Some((head.get(0), head.get(1), prose, steps)))
+}
+
+/// The structured plan `document` composed with `edit` applied, read on `tx` (which holds the document's
+/// lock); none for a plan whose step `edit.key` is not in the plan, or a document that is no structured plan.
+pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &StepEdit<'_>) -> Result<Option<Plan>, Error> {
+    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else { return Ok(None) };
     if !steps.iter().any(|s| s.get::<_, String>(1) == edit.key && s.get::<_, Option<i64>>(5).is_some()) {
         return Ok(None);
     }
-    let (title, version): (String, i64) = (head.get(0), head.get(1));
     Ok(Some(composed_plan(&title, version, &prose, &steps, Some(edit))?))
+}
+
+/// The structured plan `document` as it reads now, on `tx` (which holds the document's lock); none for a document
+/// that is no structured plan.
+pub(crate) async fn composed(tx: &Transaction<'_>, document: &str) -> Result<Option<Plan>, Error> {
+    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else { return Ok(None) };
+    Ok(Some(composed_plan(&title, version, &prose, &steps, None)?))
 }
 
 /// The arguments of [`trackerapi::Items::list_documents`] after the identity.
