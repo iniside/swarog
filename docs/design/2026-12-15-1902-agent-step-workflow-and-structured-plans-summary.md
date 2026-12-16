@@ -1,6 +1,6 @@
 # Agent step workflow and structured plans — design decisions
 
-Status: decisions recorded, no plan yet
+Status: decisions recorded; plans: `docs/plans/2026-12-15-2003-agent-step-workflow-plan.md`, `docs/plans/2026-12-16-1125-structured-plans-plan.md`
 
 Owner discussion of 2026-12-15. Records the decisions so far; the plan comes after research.
 

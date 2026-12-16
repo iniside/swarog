@@ -95,7 +95,7 @@ signed in with a linked repository, else plain text), paged comments/links/decis
 and deletion. Docs (`/t/{key}/docs` and `/t/{key}/docs/{slug}`, `portal/src/tracker_docs_pages.rs`) render read-only
 document lists (`steps_done`/`steps_total`) and details (markdown via `markdown::render_plain`, steps, addressed items,
 decisions, commits, revision history) plus signed-in `POST /t/{key}/docs/{slug}/decision` (`tracker.documentDecision`);
-document authoring stays file-first (`tracker doc sync`). A signed-in caller with project write sees a status select with a
+document authoring is file-first (`tracker doc sync`) until approval, then `tracker plan`, `set-fields` or the portal Edit plan panel, then `doc export`. A signed-in caller with project write sees a status select with a
 Set button (`POST /t/{key}/docs/{slug}/status`, `tracker.setDocumentStatus` with the shown status as `from_status`, so a
 change made meanwhile is a Conflict banner), and Provenance shows "Status set by" for the last status change; a plan file has no
 status, so this page or `tracker doc status` is where it is set.

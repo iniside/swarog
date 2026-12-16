@@ -111,6 +111,14 @@ doc list [--project <key>] [--type <t>] [--query <q>] [--cursor <c>] [--limit <n
 doc history <slug> [--project <key>] [--cursor <c>] [--limit <n>]
 doc decide <slug> --what <text> --quote <text> [--by <handle>] [--project <key>]
 doc status <slug> <status> [--from <status>] [--project <key>] [--model <m>] [--on-behalf-of <u>]
+doc export <slug> --out <file> [--project <key>]
+plan section <slug> <title> (--body <text> | --body-file <path|->) [--project <key>] [--expected-version <n>]
+plan remove-section <slug> <title> [--project <key>] [--expected-version <n>]
+plan add-step <slug> <id> <title> [--body <text> | --body-file <path|->] --tag <t> [--tag <t>]... [--after <id>] [--project <key>]
+         [--expected-version <n>]
+plan remove-step <slug> <id> [--project <key>] [--expected-version <n>]
+plan move-step <slug> <id> [--after <id>] [--project <key>] [--expected-version <n>]
+plan tags <slug> <id> --tag <t> [--tag <t>]... [--project <key>] [--expected-version <n>]
 commits [--project <key>] [--model <m>] [--agent <a>] [--kind <k>] [--task <item>] [--item <item>] [--plan <slug>]
         [--by <user-id>] [--limit <n>] [--cursor <c>]
 state <item> <state> (--expected-version <n> | --current) [--subject <q>] [--what <t> --quote <t> [--by <h>]]
@@ -150,7 +158,7 @@ unlink <item> <kind> <to-kind> <to>
 
 A document is a project's plan, research or reference text; the markdown file stays the text and the tracker holds
 its revisions, status and steps. `doc sync` sends the file (`tracker.syncDocument`): the document gets a revision
-when status, title or body changed, each step becomes a `task` item linked `part-of` the document, a step removed from
+when title or body changed, each step becomes a `task` item linked `part-of` the document, a step removed from
 the file moves its task to `obsolete`, and item keys named in the body outside step headings are linked `addresses`.
 Both link kinds are written by sync only; `link` and `unlink` refuse them. A re-sync of an unchanged file changes nothing.
 
@@ -163,7 +171,7 @@ Format, checked by `tracker doc check` (every error is `<file>:<line>: <message>
   without date and suffix. A `Status:` line is not read: `doc check` prints a warning (exit 0), `doc sync` prints it too
   and sends no status; status lives in the tracker and is set with `doc status`;
 - step heading `### Step <id>: <title> [<tags>]`, after sync `### Step <id> (<KEY>-<n>): <title> [<tags>]`; `<id>` is
-  `\d+[a-z]?`, unique and ascending; tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
+  `\d+[a-z]?` and unique, the file's order being the step order (ids need not ascend); tags are non-empty comma-separated `[A-Za-z0-9._-]+` tokens, checked against
   `.agents/shared/plan-tags.toml` (found from the git root) only when that file exists;
 - limits: body 512 KiB, 200 steps, step text 64 KiB, `<id>: <title>` 255 bytes.
 
@@ -187,6 +195,23 @@ approval`, `in progress` or `done`). `--from` is the status the caller expects; 
 same status is Invalid. `doc show` prints the steps with key, state and claim, the last status change when there is one and the recent commits (`--json` for the whole answer);
 `doc list` and `doc history` page with a `more:` line; `doc decide` records a decision on the document, as `decide` does for an item.
 Commits reach a plan through `commits --plan <slug>` and through a `Task:` naming one of its steps.
+
+Approval is the project admin's: moving a plan into `in progress`, or out of `in progress` or `done`, needs project admin
+(`tracker.setDocumentStatus` answers Forbidden to anyone else); every other move needs write. A plan stored with its
+structure (one synced by this CLI) in `in progress` or `done` is approved, and `doc sync` of it is a 409 (`plan approved:
+change it with tracker plan, then tracker doc export`), printed with the file name and without the behind-the-server hint.
+
+`plan` edits a stored plan on the server (`tracker.editPlan`, write on the project, any status, approved included):
+`section` sets the body of a section by title, adding it when absent; `remove-section` removes one (never `Steps`);
+`add-step` needs at least one `--tag` and puts the step after `--after <id>`, else first; `remove-step`; `move-step`
+(without `--after` first); `tags` replaces a step's tags. An added step gets its task and a removed step's task is
+retired; a step id the plan ever had is never reused. Each edit writes a new version and revision. Without
+`--expected-version` the CLI reads the current version first; the tags of `add-step` and `tags` are checked against
+`plan-tags.toml` like `doc check` does. `doc export <slug> --out <file>` writes the stored body (`getDocument`'s) to the
+file in one atomic write; after a `plan` edit it brings the committed plan file back in line. `set-fields` on a step's
+task changes the step's title or text in the plan the same way (the plan must read back as the same plan). It writes
+only the task item: no new plan version and no `plan_revisions` row, unlike a `plan` edit; the step then reads as edited
+after approval when the plan has moved to `in progress` since (derived from the task's history, not stored).
 
 ## Merge requests
 
@@ -262,6 +287,7 @@ step start <item> --agent <type> --model <m>
 step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
        [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id> | --project <key>]
 step finish <item> --co-author "<Name> <email>" [--override <reason>] [--agent <type>]
+step show <item>
 step status <item>
 step comments <item>
 review start <mr>
@@ -298,6 +324,10 @@ Exit codes 110 and above are outside every range Lore uses and mean one thing ea
 codes). A failure carries `state` and `next` beside `error` in `--json`, and `next:` after the text otherwise.
 A failing Lore child is never passed through: the step command exits 1 with Lore's code in the message, unless the
 code maps to one below.
+
+`step show` prints a plan step's task as its author needs it: the plan's slug and version, the step id and tags, the
+area with its path patterns, the state, title and body (`--json` for the whole answer); an item that is no plan step's
+task is a usage error. It needs no claim and writes nothing.
 
 `step comments` prints the open threads of the request (top-level, unresolved, every comment page read) as
 `<id> · <file>:<line> · <author> · <text>`; `mr resolve` takes the id.
@@ -377,7 +407,7 @@ Runbook for an implementer and a reviewer agent on one repository:
    `agent-implementer` holds the tracker item ops and the review ops list, openCounts, get, create, edit, ready,
    setReviewers, comment, resolve, viewed, viewedFiles, close, reopen, rules and overrideReview; `agent-reviewer` holds
    tracker reads and `tracker.comment`, and the review ops list, openCounts, get, comment, resolve, review, viewed, viewedFiles and rules.
-   Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`.
+   Both hold `tracker.stepScope` and `tracker.stepEvents` and the implementer also `tracker.recordStepEvent`; neither holds `tracker.setAreaPaths`, `tracker.setScopeMode` or `review.setRules`. The implementer holds `tracker.syncDocument`, `tracker.setDocumentStatus` and `tracker.setFields` (so it can change a step task's title and text; after approval the step reads as edited after approval) but not `tracker.editPlan`, and approval needs project admin besides, so it neither edits the plan with `plan` nor approves it.
 4. `tracker agent session <agent> --profile <p> --lore-client <id>` as the human writes both token slots of profile `<p>`
    (`--lore-client` is the Lore login client id). A profile it creates carries the human's API key, marked inherited;
    `tracker --profile <p> profile set-key < <file>` replaces it with the role's key and clears the mark. Until then `mr`
@@ -471,4 +501,4 @@ sources or a `close_intents` key with `branch`, or a `links` table without `link
 - Antigravity sets no session variable, so there the CLI has no session key; claims need `TRACKER_SESSION_ID`.
 - Subagents of one harness session share its claim file; every change to it is made under the file's lock.
 - Nothing in the CLI reads item history.
-- The file wins over the stored document body on every sync; the CLI has no document edit command.
+- The file wins over the stored document body on every sync of a plan that is not approved; an approved plan changes only with `plan`.

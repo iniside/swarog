@@ -10,8 +10,11 @@ mechanism needs a stated requirement or a blocking question.
 
 A plan file follows the tracker's plan format (`docs/reference/tracker-cli.md`
 **Plan files**): `tracker doc check <file>` passes before the plan is presented,
-`tracker doc sync <file>` runs after approval and after every plan edit, and the
-file is committed with the step keys and `Version:` line sync wrote.
+`tracker doc sync <file>` runs after writing and until approval, and the file is
+committed with the step keys and `Version:` line sync wrote. After approval the
+plan changes through `tracker plan ...` or `tracker set-fields` on a step's task,
+then `tracker doc export <slug> --out <file>` and the file is committed (sync of
+an approved plan is refused).
 
 A plan step states decisions, invariants and the tests that pin them; field
 names, SQL and wiring are left to the implementer and the diff review, since

@@ -36,7 +36,9 @@ commit of your own for the step.
 
 Profile `implementer`. The brief names the task key `SWG-<n>`, the plan step,
 your agent type, your model, the files the step may touch and the files already
-dirty. Your lane rules (tests, Leftovers, the revert-test bar) still apply; only
+dirty. Read the step first with `tracker --profile implementer step show SWG-<n>`
+(plan slug and version, step id, tags, area paths, state, title and text); the
+brief need not copy it. Your lane rules (tests, Leftovers, the revert-test bar) still apply; only
 the commit and the hand-off change.
 
 1. **Start.** `tracker --profile implementer step start SWG-<n> --agent <type> --model <model>`.

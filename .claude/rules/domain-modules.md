@@ -376,10 +376,10 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`commits.rs`, project read; CLI `tracker commits`); item type `task` is seeded; `tracker lore --` signs commits with `Task:`,
   `Agent:` and `Model:`. Documents (`tracker.documents`, `document_schema.rs`, doc types `plan`, `research`, `reference`) are
   written by `tracker.syncDocument` (`document_store.rs`, one transaction; a new document is `draft`, the status field is ignored): each plan step becomes a `task` item linked
-  `part-of`, body item keys are linked `addresses`, both written only by sync; reads `tracker.getDocument`, `listDocuments`,
+  `part-of`, body item keys are linked `addresses`, both written only by sync; a plan is also stored with its structure (`tracker.plan_prose`, `plan_steps`, `plan_revisions`, `plan_schema.rs`) and `getDocument` composes its body from them and the step tasks; `tracker.editPlan` (write action, `plan_edit.rs`) edits it in one transaction (section, remove_section, add_step, remove_step, move_step, tags) and makes or retires the step tasks as sync does; reads `tracker.getDocument`, `listDocuments`,
   `documentRevisions`, decisions `tracker.documentDecision`. The only status writer is `tracker.setDocumentStatus` (write
-  action; compare-and-set on `from_status`, Conflict naming the stored status, the same status Invalid; `document_status.rs`),
-  which appends `tracker.document_status_changes`; `getDocument` returns the last one as `status_change`. `tracker.itemsLinkedTo` /
+  action, and project admin to move a plan into `in progress` or out of `in progress` or `done`; compare-and-set on `from_status`, Conflict naming the stored status, the same status Invalid; `document_status.rs`),
+  which appends `tracker.document_status_changes`; `getDocument` returns the last one as `status_change`. Sync of a structured plan in `in progress` or `done` is a Conflict (`planmarkdown::PLAN_APPROVED`). `tracker.itemsLinkedTo` /
   `publicItemsLinkedTo` list the items with an `implemented-by` link to a target (the portal's merge request panel); format and CLI: `docs/reference/tracker-cli.md` Plan files.
   Areas carry path patterns (`tracker.setAreaPaths`); a project has a step scope mode `off|warn|enforce` (`setScopeMode`, no row
   means warn) and `stepScope` reads the mode with each live area's paths. `step start|submit|finish` log to `step_events` with their scope

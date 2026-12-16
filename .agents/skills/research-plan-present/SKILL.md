@@ -65,8 +65,8 @@ Run these in order for any plan (plan mode / "write me a plan" / a
    `Area:` lines (every tracker item carries both; sync applies them to the step
    tasks), no `Status:` line (the status is set in the tracker: after approval
    `tracker doc status <slug> "in progress"`, when finished `... done`), one `## Steps` section and step headings
-   `### Step <id>: <title> [<tags>]` (`<id>` is `\d+[a-z]?`, unique and
-   ascending; tags are comma-separated tokens, checked against
+   `### Step <id>: <title> [<tags>]` (`<id>` is `\d+[a-z]?` and unique, the
+   file's order is the step order; tags are comma-separated tokens, checked against
    `.agents/shared/plan-tags.toml`). Full rules: `docs/reference/tracker-cli.md`
    **Plan files**. Run `tracker doc check <file>` before step 5's review and
    before presenting.
@@ -99,8 +99,11 @@ Run these in order for any plan (plan mode / "write me a plan" / a
    rewrite. Address it before showing the user, or note deferrals with
    rationale.
 6. Present the plan and wait for explicit approval before editing. After
-   approval run `tracker doc sync <file>` (again after every plan edit) and
-   commit the file with the keys and `Version:` line it wrote. Then use the
+   approval run `tracker doc sync <file>` and commit the file with the keys and
+   `Version:` line it wrote. Once the plan is `in progress` (set by a project
+   admin) sync of it is refused: change it with `tracker plan ...` or
+   `tracker set-fields` on a step's task, then `tracker doc export <slug> --out
+   <file>` and commit the file. Then use the
    chosen lane for each whole step. Do not reopen an
    approved lane unless scope or constraints changed; ask the owner first if
    it must.

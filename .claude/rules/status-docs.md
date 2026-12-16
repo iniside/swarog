@@ -107,3 +107,9 @@ The title is followed by a `Version:` line that sync writes, never by hand.
 Every tracker item carries a priority and an area (owner, 2026-12-15), so the
 header also carries `Priority:` and `Area:` lines; sync applies them to the
 step tasks it creates (`docs/reference/tracker-cli.md` Plan files).
+
+Moving a plan into `in progress`, or out of `in progress` or `done`, needs project
+admin (approval). An approved plan is not synced again: change it with
+`tracker plan ...` (or `tracker set-fields` on a step's task), then
+`tracker doc export <slug> --out <file>` and commit the file; `doc sync` of it is
+refused.
