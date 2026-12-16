@@ -1,5 +1,5 @@
 # Structured plans: plan structure on the server, approval, edits after approval, step show
-Version: 3
+Version: 4
 
 Priority: next
 Area: tracker
@@ -130,8 +130,10 @@ plan (not requested): gating `step start` on the plan's status.
    `body` change after the latest `document_status_changes` to `in progress`; false when never approved).
    The composed plan stays under `MAX_DOC_BODY_BYTES` (512 KiB) always, so the frame budget is today's: `set_fields`
    on a step task of a structured plan refuses (422) a body that would push the composed size past it, and so do
-   `editPlan` and sync. `set_fields` also refuses, for a step task, a body with a `## `/`### ` line outside a fence
-   (it would re-parse into a different plan); sync and `AddStep` refuse the same. `documents.body` keeps the render
+   `editPlan` and sync. `set_fields` also refuses, for a step task, a title or text after which the composed plan
+   no longer re-parses (`planmarkdown::parse`) to the same plan: same step ids, section titles and the edited step's
+   title and text (review of !47, 2026-12-16; covers `#`/`##`/`###` lines, unclosed fences, newlines in a title);
+   `AddStep` refuses the same. `documents.body` keeps the render
    of the current version (search, mentions); a later step-text edit is searchable through the task.
 5. **Edits: one op** `tracker.editPlan(project, slug, expected_version, edit)` on `User`, WRITE, any status,
    structured plans only (else 409). `PlanEdit` = `SetSection { title, body }` (added at the end when absent; on `Steps` it sets
