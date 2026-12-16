@@ -53,7 +53,7 @@ a diagnosis:
 The commit-msg hook requires a step subject to end with
 `(<plan-slug> step <id>)`, so name the part before it:
 `<subject>, part <k> (<plan-slug> step <id>)`. The main session pastes
-`Done:` and `Remaining:` into a fresh implementer's brief with the step text
+`Done:` and `Remaining:` into a fresh implementer's brief with the step text (for a synced step, the task key)
 (`.claude/hooks/fix_brief_guard.py` denies a continuation brief without
 them). When your brief carries them, or a `Diagnosis:` section, start at
 those anchors and read only the ranges they name; do not re-diagnose the

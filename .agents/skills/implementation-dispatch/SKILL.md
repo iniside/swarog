@@ -81,7 +81,7 @@ fit one implementer's context is cut into parts, each its own commit. A prompt s
 files, verification and commit boundary, plus, for code-touching work, the
 path `.agents/skills/code-navigation/SKILL.md` (subagents do not inherit it).
 An implementation prompt for a synced step names the task key `SWG-<n>` and
-opens with: Do Step <id> of <plan> (task SWG-<n>, Lore flow); read it with
+opens with: Do Step <id> of <plan path> (task SWG-<n>, Lore flow); read it with
 `tracker --profile implementer step show SWG-<n>`. It does not paste the step
 text: the server holds the approved plan, and a pasted copy goes stale after a
 `tracker plan` or `set-fields` edit. The prompt adds only what the step text lacks
@@ -123,7 +123,7 @@ rollout, audit the trailers against each step's lane.
 (`.claude/agents/core-implementer.md` **Long steps**; test-author,
 docs-writer and mockup-implementer have the same paragraph) is followed by a
 fresh one of the same lane. Its brief repeats the step line (`Do Step <id> of
-<plan>, part <k>`) with the step text pasted (for a synced step, the task key and `step show` instead) and pastes the hand-off's `Done:` and
+<plan path>, part <k>`) with the step text pasted (for a synced step, the task key and `step show` instead) and pastes the hand-off's `Done:` and
 `Remaining:` (`path:line` anchors and `Change:` lines), never only a
 pointer to the earlier agent's output; `.claude/hooks/fix_brief_guard.py`
 denies a continuation brief without them. A part gets no review of its own;

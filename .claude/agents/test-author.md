@@ -81,7 +81,7 @@ below:
   `path:line` anchor and a `Change:` line saying what to write there.
 
 The main session pastes `Done:` and `Remaining:` into a fresh test-author's
-brief with the step text (`.claude/hooks/fix_brief_guard.py` denies a
+brief with the step text or, for a synced step, the task key (`.claude/hooks/fix_brief_guard.py` denies a
 continuation brief without them). When your brief carries them, or a
 `Diagnosis:` section, start at those anchors and read only the ranges they
 name.
