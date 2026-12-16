@@ -173,7 +173,7 @@ fn the_shell_escapes_what_it_renders() {
         title => "<script>x</script>", user => user, kind => "denied", heading => "h", detail => "d", retry => false,
     };
     let page = Views::new(Some("<i>prod</i>")).unwrap().render("state.html", &model).unwrap();
-    assert!(page.contains("<title>Lore Portal: &lt;script&gt;x"), "{page}");
+    assert!(page.contains("<title>LoreHub: &lt;script&gt;x"), "{page}");
     assert!(!page.contains("<script>x</script>"));
     assert!(page.contains(r#"href="/assets/bundle.css""#));
     assert!(page.contains("&lt;b&gt;aiko&lt;&#x2f;b&gt;.tanaka"), "{page}");

@@ -1,4 +1,4 @@
-// Theme preference for the Lore Portal pages and the mockups: ?theme=light|dark, else the saved choice, else the OS
+// Theme preference for the LoreHub pages and the mockups: ?theme=light|dark, else the saved choice, else the OS
 // setting. The portal serves this file as /assets/boot.js.
 (function () {
   var KEY = "lore.theme";

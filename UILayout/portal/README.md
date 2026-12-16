@@ -1,6 +1,6 @@
-# Lore Portal mockups
+# LoreHub mockups
 
-Static mockups of Lore Portal, the studio web app for Lore repositories and code
+Static mockups of LoreHub, the studio web app for Lore repositories and code
 review. It is a sibling of Swarog Admin: the same design system and dense
 layout, signed in through Swarog, with no tenant switcher. The portal shows
 read-only facts about locks; operator actions such as force-unlock stay in
