@@ -535,6 +535,53 @@ pub(crate) struct SetFields<'a> {
     pub(crate) model: &'a str,
 }
 
+/// `trackerapi::PlanEditOp`: the kind of a [`PlanEdit`]; each kind names the fields it reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PlanEditOp {
+    /// A request that names no op; the module refuses it.
+    #[default]
+    Missing,
+    Section,
+    RemoveSection,
+    AddStep,
+    RemoveStep,
+    MoveStep,
+    Tags,
+}
+
+impl PlanEditOp {
+    /// The wire name (snake case); none for [`PlanEditOp::Missing`], which the wire never carries.
+    pub(crate) fn wire(self) -> Option<&'static str> {
+        match self {
+            Self::Missing => None,
+            Self::Section => Some("section"),
+            Self::RemoveSection => Some("remove_section"),
+            Self::AddStep => Some("add_step"),
+            Self::RemoveStep => Some("remove_step"),
+            Self::MoveStep => Some("move_step"),
+            Self::Tags => Some("tags"),
+        }
+    }
+}
+
+/// `trackerapi::PlanEdit`: the `op` and the fields it reads; a field the op does not read, or a missing one it
+/// needs, is refused by the module.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlanEdit<'a> {
+    pub(crate) op: PlanEditOp,
+    pub(crate) title: Option<&'a str>,
+    pub(crate) body: Option<&'a str>,
+    pub(crate) id: Option<&'a str>,
+    pub(crate) tags: Option<&'a [String]>,
+    pub(crate) after: Option<&'a str>,
+}
+
+/// `trackerapi::PlanEdited`: the plan's version after the edit.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct PlanEdited {
+    pub(crate) version: i64,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SetState<'a> {
     pub(crate) expected_version: i64,

@@ -55,6 +55,7 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.recordDecision", method: Method::Post, path: "/tracker/items/{key}/decision" },
     Route { wire: "tracker.documentDecision", method: Method::Post, path: "/tracker/projects/{id}/documents/decision" },
     Route { wire: "tracker.setDocumentStatus", method: Method::Post, path: "/tracker/projects/{id}/documents/status" },
+    Route { wire: "tracker.editPlan", method: Method::Post, path: "/tracker/projects/{id}/documents/plan-edit" },
     Route { wire: "tracker.decisions", method: Method::Post, path: "/tracker/projects/{id}/decisions" },
     Route { wire: "tracker.publicDecisions", method: Method::Post, path: "/tracker/public/projects/{id}/decisions" },
     Route { wire: "tracker.link", method: Method::Post, path: "/tracker/items/{key}/link" },
@@ -382,6 +383,36 @@ impl Tracker<'_> {
             "model": "",
         });
         self.call_user_at("tracker.setDocumentStatus", "{id}", project, &body).await
+    }
+
+    /// Applies `edit` to the structured plan `slug` of `project` read at `expected_version`; a plan at another version, or
+    /// one not stored with its structure, is a Conflict, a field the op does not read or lacks Invalid.
+    pub(crate) async fn edit_plan(
+        &self,
+        project: &str,
+        slug: &str,
+        expected_version: i64,
+        edit: &PlanEdit<'_>,
+    ) -> Result<PlanEdited, OpError> {
+        let mut wire_edit = json!({
+            "title": edit.title,
+            "body": edit.body,
+            "id": edit.id,
+            "tags": edit.tags,
+            "after": edit.after,
+        });
+        // A missing op is left out, not sent as null: the module maps only a missing key to "op: the edit needs one".
+        if let Some(op) = edit.op.wire() {
+            wire_edit["op"] = json!(op);
+        }
+        let body = json!({
+            "slug": slug,
+            "expected_version": expected_version,
+            "edit": wire_edit,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.call_user_at("tracker.editPlan", "{id}", project, &body).await
     }
 
     pub(crate) async fn decisions(

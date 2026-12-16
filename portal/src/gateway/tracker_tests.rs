@@ -3,7 +3,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::json;
 
-use super::{CommitFilter, LinkChange, NewItem, RecordDecision, SetFields, SetState, ROUTES};
+use super::{CommitFilter, LinkChange, NewItem, PlanEdit, PlanEditOp, RecordDecision, SetFields, SetState, ROUTES};
 use crate::gateway::tests::{client, Case, API_KEY, BEARER};
 use crate::gateway::OpError;
 
@@ -141,6 +141,15 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let change = user.set_document_status("PUB", "plan-one", &stored, target).await.unwrap();
     assert_eq!((change.from_status.as_str(), change.status.as_str()), (stored.as_str(), target));
     assert_eq!(user.decisions("PUB", "doc:plan-one", "", 10).await.unwrap().decisions.len(), 1);
+    let items_before = fake.state.lock().unwrap().tracker.items.len();
+    fake.state.lock().unwrap().tracker.add_structured_plan("PUB", "plan-edit");
+    let section = PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("Because."), ..Default::default() };
+    assert_eq!(user.edit_plan("PUB", "plan-edit", 1, &section).await.unwrap().version, 2);
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.tracker.documents.pop();
+        s.tracker.items.truncate(items_before);
+    }
     let lnk = LinkChange { kind: "blocks", to_kind: "item", to: "PUB-1", ..Default::default() };
     user.link("NEW-1", &lnk).await.unwrap();
     user.unlink("NEW-1", &lnk).await.unwrap();
@@ -196,7 +205,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 58);
+    assert_eq!(ROUTES.len(), 59);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();
@@ -205,6 +214,69 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         });
         assert!(matched, "route not called in test: {}", r.wire);
     }
+}
+
+#[tokio::test]
+async fn edit_plan_runs_each_op_and_the_fake_refuses_what_the_module_refuses() {
+    let (gateway, fake) = client(Vec::new()).await;
+    seed_public_and_private(&fake);
+    fake.state.lock().unwrap().tracker.add_structured_plan("PUB", "plan-edit");
+    fake.state.lock().unwrap().tracker.add_document("PUB", "plan-old", "plan", "draft", "Old", "text");
+    let user = gateway.tracker(Some(BEARER));
+    let tags = ["core".to_string()];
+    let edits = [
+        PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("New."), ..Default::default() },
+        PlanEdit { op: PlanEditOp::RemoveSection, title: Some("Why"), ..Default::default() },
+        PlanEdit { op: PlanEditOp::AddStep, id: Some("3"), title: Some("Third"), body: Some("C text."), tags: Some(&tags), after: Some("1") },
+        PlanEdit { op: PlanEditOp::MoveStep, id: Some("3"), ..Default::default() },
+        PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&["core".to_string(), "x".to_string()]), ..Default::default() },
+        PlanEdit { op: PlanEditOp::RemoveStep, id: Some("2"), ..Default::default() },
+    ];
+    for (i, edit) in edits.iter().enumerate() {
+        let version = user.edit_plan("PUB", "plan-edit", i as i64 + 1, edit).await.unwrap().version;
+        assert_eq!(version, i as i64 + 2, "{edit:?}");
+    }
+    let detail = user.get_document("PUB", "plan-edit").await.unwrap();
+    assert_eq!(detail.document.version, 7);
+    assert!(!detail.document.body.contains("## Why"), "{}", detail.document.body);
+    let ids: Vec<&str> = detail.steps.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["3", "1", "2"], "live steps in plan order, the removed one last");
+    let positions: Vec<Option<i64>> = detail.steps.iter().map(|s| s.position).collect();
+    assert_eq!(positions, [Some(1), Some(2), None]);
+    assert_eq!(detail.steps[2].state, "obsolete");
+    assert!(detail.steps[0].key != detail.steps[1].key && detail.steps[0].key != detail.steps[2].key);
+    for step in &detail.steps {
+        assert_eq!(user.get_item(&step.key).await.unwrap().item.key, step.key);
+    }
+    let reused = PlanEdit { op: PlanEditOp::AddStep, id: Some("2"), title: Some("Again"), body: Some("b"), tags: Some(&tags), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &reused).await, Err(OpError::Invalid(m)) if m.contains("never reused")));
+    let bad_title = PlanEdit { op: PlanEditOp::Section, title: Some("a\nb"), body: Some("x"), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &bad_title).await, Err(OpError::Invalid(m)) if m.starts_with("edit: a section title is 1 to 255 bytes")));
+    let unreadable = PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("x\n## Sneaky"), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &unreadable).await, Err(OpError::Invalid(m)) if m.starts_with("edit: the plan would not read back")));
+    let same = PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&["core".to_string(), "x".to_string()]), ..Default::default() };
+    assert_eq!(user.edit_plan("PUB", "plan-edit", 7, &same).await.unwrap().version, 7, "an edit that changes nothing keeps the version");
+    let body = &detail.document.body;
+    assert!(body.find("Step 3").unwrap() < body.find("Step 1").unwrap(), "step 3 was moved first: {body}");
+    assert!(body.contains("[core, x]"), "{body}");
+
+    let stale = user.edit_plan("PUB", "plan-edit", 1, &edits[0]).await.unwrap_err();
+    assert!(matches!(&stale, OpError::Conflict(m) if m.starts_with("expected_version:")), "{stale:?}");
+    let legacy = user.edit_plan("PUB", "plan-old", 1, &edits[0]).await.unwrap_err();
+    assert!(matches!(&legacy, OpError::Conflict(m) if m.starts_with("slug: the document is not a plan")), "{legacy:?}");
+    let unused = PlanEdit { op: PlanEditOp::RemoveStep, id: Some("1"), title: Some("t"), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &unused).await, Err(OpError::Invalid(m)) if m.starts_with("title: the remove_step edit does not use")));
+    let needs = PlanEdit { op: PlanEditOp::AddStep, id: Some("4"), title: Some("t"), body: Some("b"), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &needs).await, Err(OpError::Invalid(m)) if m.starts_with("tags: the add_step edit needs")));
+    let no_tags = PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&[]), ..Default::default() };
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &no_tags).await, Err(OpError::Invalid(_))));
+    let none = PlanEdit::default();
+    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &none).await, Err(OpError::Invalid(m)) if m.starts_with("op:")));
+    let sent = fake.calls().last().unwrap().body["edit"].clone();
+    assert!(sent.get("op").is_none(), "a missing op is left out of the body, not sent as null: {sent}");
+    assert!(matches!(user.edit_plan("PUB", "nope", 7, &edits[0]).await, Err(OpError::NotFound)));
+    assert!(user.edit_plan("PUB", "plan-edit", -1, &edits[0]).await.is_err());
+    assert!(gateway.tracker(None).edit_plan("PUB", "plan-edit", 7, &edits[0]).await.is_err(), "no public twin: no bearer, no call");
 }
 
 #[tokio::test]

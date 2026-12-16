@@ -256,6 +256,35 @@ impl Tracker {
         self.doc_steps.entry((pid, slug.to_string())).or_default().push(step);
     }
 
+    /// A structured plan `slug` (planmarkdown's own render, version 1, section `Why`, steps `1` and `2` tagged `core`)
+    /// with a task item and a document step row for each step, as the module stores a synced plan.
+    pub(crate) fn add_structured_plan(&mut self, project: &str, slug: &str) -> Value {
+        use planmarkdown::{Plan, Section, Step};
+        let mut steps = Vec::new();
+        for (id, title) in [("1", "First"), ("2", "Second")] {
+            let item = self.add_item(project, &format!("{id}: {title}"), "task", "open");
+            let key = text(&item, "key");
+            steps.push((Step { id: id.into(), key: Some(key), title: title.into(), tags: vec!["core".into()], body: format!("{id} text.") }, item));
+        }
+        let body = planmarkdown::render(&Plan {
+            title: "Plan".into(),
+            priority: String::new(),
+            area: String::new(),
+            version: 1,
+            sections: vec![Section { title: "Why".into(), body: "Old.".into() }, Section { title: "Steps".into(), body: String::new() }],
+            steps: steps.iter().map(|(s, _)| s.clone()).collect(),
+        });
+        let doc = self.add_document(project, slug, "plan", "draft", "Plan", &body);
+        self.documents.last_mut().expect("the document just added").1["structured"] = json!(true);
+        for (i, (step, item)) in steps.iter().enumerate() {
+            self.add_doc_step(project, slug, json!({
+                "id": step.id, "key": step.key, "title": item["title"], "state": "open", "claimed_for": null,
+                "position": i + 1, "tags": step.tags,
+            }));
+        }
+        doc
+    }
+
     pub(crate) fn add_doc_revision(&mut self, project: &str, slug: &str, rev: Value) {
         let pid = self.project_id(project).expect("project exists");
         self.doc_revisions.entry((pid, slug.to_string())).or_default().push(rev);
@@ -312,6 +341,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/my-claims", post(my_claims))
         .route("/tracker/commits", post(commits))
         .route("/tracker/projects/{id}/documents/status", post(set_document_status))
+        .route("/tracker/projects/{id}/documents/plan-edit", post(edit_plan))
         .route("/tracker/projects/{id}/documents/get", post(get_document))
         .route("/tracker/projects/{id}/documents/list", post(list_documents))
         .route("/tracker/projects/{id}/documents/revisions", post(document_revisions))
@@ -493,6 +523,9 @@ async fn document_decision(Extract(f): Extract<FakeGateway>, Path(id): Path<Stri
 }
 async fn set_document_status(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_document_status(&id, &b)).await
+}
+async fn edit_plan(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_write(f, u, h, b.clone(), |t| t.edit_plan(&id, &b)).await
 }
 async fn decisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.decisions(&id, &b, false)).await

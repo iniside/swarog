@@ -3863,6 +3863,7 @@ dependencies = [
  "lorefragment",
  "lz4_flex",
  "minijinja",
+ "planmarkdown",
  "pulldown-cmark",
  "rand 0.8.6",
  "rcgen",
