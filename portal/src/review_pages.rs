@@ -1,7 +1,8 @@
 //! The merge request lists, behind a signed-in session: `/merge-requests` over every repository the user reads,
 //! filtered to the merge requests they are asked to review, their own or all, and `/r/{id}/merge-requests` in one
 //! repository. Each is a `review.list` page of one state tab with the counts of every tab; a failed list becomes the
-//! D6 page. The cross-repository list's New merge request opens `/merge-requests/new`, a pick of the repositories
+//! D6 page; `/r/{id}/merge-requests` alone also answers a visitor without a session, as `review.publicList` (no
+//! Author or Reviewer filter, no user ids). The cross-repository list's New merge request opens `/merge-requests/new`, a pick of the repositories
 //! `lorehub.list` names with `write` (review.create needs it), each linking its new merge request form.
 
 use std::collections::HashMap;
@@ -33,12 +34,14 @@ const RECENT: u32 = 5;
 /// The state tabs, in the order drawn.
 const TABS: [(&str, &str); 4] = [("open", "Open"), ("draft", "Drafts"), ("merged", "Merged"), ("closed", "Closed")];
 
-/// `GET /merge-requests`, `GET /merge-requests/new` and `GET /r/{id}/merge-requests`.
+/// `GET /merge-requests` and `GET /merge-requests/new`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new()
-        .route("/merge-requests", get(across))
-        .route("/merge-requests/new", get(pick))
-        .route("/r/{id}/merge-requests", get(in_repository))
+    Router::new().route("/merge-requests", get(across)).route("/merge-requests/new", get(pick))
+}
+
+/// `GET /r/{id}/merge-requests`, which a visitor without a session may read.
+pub(crate) fn public_routes() -> Router<Arc<Portal>> {
+    Router::new().route("/r/{id}/merge-requests", get(in_repository))
 }
 
 /// A repository the user may open a merge request in.
@@ -315,18 +318,20 @@ struct Hidden {
 /// What a picked user no row of the page names shows: the page holds no handle for them.
 const CHOSEN_USER: &str = "the chosen user";
 
-/// The people a user filter offers: the caller `me` (id, handle) first, then the authors of `rows` by handle; the
+/// The people a user filter offers: the caller `me` (id, handle) first (none when the read is public: no user ids), then the authors of `rows` by handle; the
 /// picked one, `picked`, drawn selected (review.list rows carry no reviewers, so the authors stand for them too).
-fn people<'a>(me: (&str, &str), rows: impl Iterator<Item = &'a MergeRequest>, picked: &str) -> Vec<Choice> {
+fn people<'a>(me: Option<(&str, &str)>, rows: impl Iterator<Item = &'a MergeRequest>, picked: &str) -> Vec<Choice> {
     let mut people: Vec<(String, String)> = Vec::new();
     for mr in rows {
-        let known = mr.author_id == me.0 || people.iter().any(|(id, _)| *id == mr.author_id);
+        let known = me.is_some_and(|me| mr.author_id == me.0) || people.iter().any(|(id, _)| *id == mr.author_id);
         if !mr.author_id.is_empty() && !mr.author_handle.is_empty() && !known {
             people.push((mr.author_id.clone(), mr.author_handle.clone()));
         }
     }
     people.sort_by(|a, b| a.1.cmp(&b.1));
-    people.insert(0, (me.0.to_string(), me.1.to_string()));
+    if let Some(me) = me {
+        people.insert(0, (me.0.to_string(), me.1.to_string()));
+    }
     if !picked.is_empty() && !people.iter().any(|(id, _)| id == picked) {
         people.push((picked.to_string(), CHOSEN_USER.to_string()));
     }
@@ -398,8 +403,9 @@ struct Input<'a> {
     elsewhere: Option<i64>,
     /// The Repository filter's names, none on a repository's own list.
     names: Option<&'a HashMap<String, String>>,
-    /// The caller's user id and handle, the first choice of the user filters.
-    me: (&'a str, &'a str),
+    /// The caller's user id and handle, the first choice of the user filters; none on a public read, which has no
+    /// user filters.
+    me: Option<(&'a str, &'a str)>,
     /// A cross row's repository name, none on a repository's own list.
     name: &'a dyn Fn(&str) -> Option<String>,
     /// A row's branch name by its repository and branch id.
@@ -422,10 +428,10 @@ fn selects(input: &Input<'_>) -> Vec<Select> {
         selects.push(Select { name: "repo", label: "Repository", choices: repositories(names, &asked.picked.repository) });
     }
     let cross = !input.who.is_empty();
-    if !(cross && asked.who == Who::Mine) {
+    if me.is_some() && !(cross && asked.who == Who::Mine) {
         selects.push(Select { name: "author", label: "Author", choices: people(*me, shown(), &asked.picked.author) });
     }
-    if !(cross && asked.who == Who::Review) {
+    if me.is_some() && !(cross && asked.who == Who::Review) {
         selects.push(Select { name: "reviewer", label: "Reviewer", choices: people(*me, shown(), &asked.picked.reviewer) });
     }
     selects
@@ -564,7 +570,7 @@ async fn across(
         place,
         elsewhere,
         names: Some(&names.by_id),
-        me: (me, &session.handle),
+        me: Some((me, &session.handle)),
         name: &name,
         branch: &branch,
         now: now_ms(),
@@ -575,19 +581,28 @@ async fn across(
 
 async fn in_repository(
     State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
+    Extension(session): Extension<Option<Arc<Session>>>,
     Path(id): Path<String>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
     let mut asked = asked(params);
     // A repository's own list has no Repository filter: its links never carry one.
     asked.picked.repository.clear();
+    let session = session.as_deref();
+    // The page's own list counts the open merge requests, drafts included, the tab shows.
+    let opened = match open_counting(&portal, session, &id, false).await {
+        Ok(opened) => opened,
+        Err(error) => return failed(&portal, session, &error).await,
+    };
+    let bearer = opened.bearer(session).await;
+    if bearer.is_none() {
+        // review.publicList refuses a user filter.
+        asked.picked.author.clear();
+        asked.picked.reviewer.clear();
+    }
     let built = async {
-        // The page's own list counts the open merge requests, drafts included, the tab shows.
-        let opened = open_counting(&portal, Some(&session), &id, false).await?;
         let hex = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?.hex();
-        let token = session.login.lock().await.access_token.clone();
-        let review = portal.gateway.review(&token);
+        let review = portal.gateway.review_as(bearer.as_deref());
         let picked = Picked { repository: hex.clone(), ..asked.picked.clone() };
         let filter = Who::All.filter("", asked.tab, &picked);
         let merged = Who::All.filter("", "merged", &picked);
@@ -610,14 +625,14 @@ async fn in_repository(
             place: Some(repo.name.clone()),
             elsewhere: None,
             names: None,
-            me: (&session.user_id, &session.handle),
+            me: session.filter(|_| bearer.is_some()).map(|session| (session.user_id.as_str(), session.handle.as_str())),
             name: &|_| None,
             branch: &|_, id| name_in(Some(&branches), id),
             now: now_ms(),
         });
         Ok::<_, BrowseError>(RepoPage {
             title: format!("{} merge requests", repo.name),
-            user: signed_in(&portal, Some(&session)).await,
+            user: signed_in(&portal, session).await,
             repo,
             tab: "merge-requests",
             lists,
@@ -626,7 +641,7 @@ async fn in_repository(
     .await;
     match built {
         Ok(model) => page(&portal, "repo-merge-requests.html", &model),
-        Err(error) => failed(&portal, Some(&session), &error).await,
+        Err(error) => failed(&portal, session, &error).await,
     }
 }
 

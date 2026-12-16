@@ -356,3 +356,98 @@ async fn with_no_anonymous_client_the_revisions_and_files_pages_send_a_visitor_t
     }
     assert_eq!(v.page_review_calls(), Vec::new());
 }
+
+fn seed_lists(v: &Visit, repository: &str) {
+    let mut state = v.gateway.state.lock().unwrap();
+    let reviews = &mut state.reviews;
+    reviews.add(repository, &branch_hex(SOURCE), &branch_hex("main"), "Clear skies", BOB, "open");
+    reviews.add(repository, &branch_hex(SOURCE), &branch_hex("main"), "Merged fog", BOB, "merged");
+}
+
+fn assert_visitor_list(body: &str, repository: &str) {
+    assert!(body.contains("Clear skies"), "{body}");
+    assert!(body.contains("Merged fog"), "the recently merged panel: {body}");
+    assert!(body.contains(&super::tests::escaped(&format!("/r/{repository}/merge-requests"))), "{body}");
+    assert!(!body.contains("New merge request"), "a visitor opens no merge request: {body}");
+    assert!(!body.contains(r#"method="post""#) && !body.contains("csrf"), "a read-only page has no write form: {body}");
+    assert!(!body.contains(r#"name="author""#) && !body.contains(r#"name="reviewer""#), "no user filter: {body}");
+    assert!(!body.contains(BOB) && !body.contains(USER_ID), "a user id on the page: {body}");
+    assert!(!body.contains(crate::browse_pages::tests::STALE), "a public read is a whole answer: {body}");
+}
+
+fn assert_public_lists(calls: &[(String, Option<String>)]) {
+    assert!(!calls.is_empty(), "the page read the list");
+    for (path, bearer) in calls {
+        assert_eq!(path, "/review/public/merge-requests/list", "only the public list: {calls:?}");
+        assert_eq!(*bearer, None, "a public read carries no bearer: {calls:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_visitor_reads_the_open_and_merged_lists_of_a_public_repository_through_the_public_op() {
+    let v = visit(true).await;
+    seed_lists(&v, SHARED);
+    let (status, body) = v.page(&format!("/r/{SHARED}/merge-requests?author={BOB}&reviewer={BOB}"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_visitor_list(&body, SHARED);
+    assert_public_lists(&v.page_review_calls());
+    let (status, merged) = v.page(&format!("/r/{SHARED}/merge-requests?tab=merged"), false).await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert!(merged.contains("Merged fog") && !merged.contains("Clear skies"), "{merged}");
+    assert_public_lists(&v.page_review_calls());
+}
+
+#[tokio::test]
+async fn a_signed_in_user_without_a_grant_gets_the_repository_list_through_the_public_op() {
+    let v = visit(true).await;
+    seed_lists(&v, REPO_DENIED);
+    let (status, body) = v.page(&format!("/r/{REPO_DENIED}/merge-requests"), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Clear skies") && body.contains("Merged fog"), "{body}");
+    assert!(!body.contains(r#"name="author""#) && !body.contains(BOB), "{body}");
+    assert_public_lists(&v.page_review_calls());
+}
+
+#[tokio::test]
+async fn a_user_with_a_grant_still_lists_through_review_list_with_the_user_filters() {
+    let v = visit(true).await;
+    seed_lists(&v, SHARED);
+    let (status, body) = v.page(&format!("/r/{SHARED}/merge-requests"), true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("New merge request") && body.contains(r#"name="author""#), "{body}");
+    let calls = v.page_review_calls();
+    assert!(!calls.is_empty() && calls.iter().all(|(p, b)| p == "/review/merge-requests/list" && b.is_some()), "{calls:?}");
+}
+
+#[tokio::test]
+async fn private_and_unknown_are_the_one_not_found_page_on_the_repository_list() {
+    let v = visit(true).await;
+    seed_lists(&v, PRIVATE);
+    let (status, private) = v.page(&format!("/r/{PRIVATE}/merge-requests"), false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{private}");
+    let (status, unknown) = v.page(&format!("/r/{UNKNOWN}/merge-requests"), false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    assert_eq!(private, unknown, "a private repository is told apart from an unknown one");
+    assert!(!private.contains("Clear skies"), "{private}");
+    assert_eq!(v.page_review_calls(), Vec::new(), "nothing of a private repository is listed");
+}
+
+#[tokio::test]
+async fn the_cross_repository_lists_still_send_a_visitor_to_sign_in() {
+    let v = visit(true).await;
+    for path in ["/merge-requests", "/merge-requests/new"] {
+        let (status, location, _) = v.respond(Request::get(path), false).await;
+        assert!(status.is_redirection(), "{path}: {status}");
+        assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{path}: {location:?}");
+    }
+    assert_eq!(v.page_review_calls(), Vec::new());
+}
+
+#[tokio::test]
+async fn with_no_anonymous_client_the_repository_list_sends_a_visitor_to_sign_in() {
+    let v = visit(false).await;
+    let (status, location, _) = v.respond(Request::get(format!("/r/{SHARED}/merge-requests")), false).await;
+    assert!(status.is_redirection(), "{status}");
+    assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{location:?}");
+    assert_eq!(v.page_review_calls(), Vec::new());
+}

@@ -158,6 +158,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         None => counted(merge_request_pages::public_routes(), &portal)
             .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
     };
+    let review_public = match portal.config.public_client {
+        Some(_) => counted(review_pages::public_routes(), &portal)
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
+        None => counted(review_pages::public_routes(), &portal)
+            .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+    };
     let merge_request_subpages_public = match portal.config.public_client {
         Some(_) => counted(merge_request_revisions::public_routes().merge(merge_request_files::public_routes()), &portal)
             .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::optional_session)),
@@ -220,6 +226,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(merge_request_public)
+        .merge(review_public)
         .merge(
             counted(merge_request_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
