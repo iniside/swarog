@@ -47,6 +47,7 @@ switches it and the choice is saved; the first visit follows the OS setting.
 | Merge requests | `merge-requests.html` |
 | New merge request | `new-merge-request.html` |
 | Merge request, conversation (the description ends with a Closes line and an `## Out of scope` bullet list as `step submit` writes it: warn lists "- `path`", enforce lists "- path `X`: why" and "- area `Name`: why") | `merge-request.html` |
+| Merge request, conversation signed out (public repository only; no forms, no "(you)" marks, "Sign in to comment or review" where the comment box was, unknown users shown as "unknown user"; spec for public-merge-requests step 7) | `merge-request-anon.html` |
 | Merge request, files | `merge-request-files.html` |
 | Merge box states (MergeBox: the portal shows merge status and Lore client commands and never merges) | `merge-box-states.html` |
 | My locks | `my-locks.html` |

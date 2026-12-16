@@ -372,6 +372,7 @@ template `portal/src/templates/merge-request-new.html`.
 | Details: Revisions and Binary rows | 169-170 | `merge-request.html` Details, Binary left out with no asset or an unread size (lore-portal-portal-only step 6a) | ok |
 | Details: Participants | 171 | 192 | ok |
 | Error banners | none | 77-79 | extra |
+| Signed out (public repository): `merge-request-anon.html`, the conversation with the Sign in header, no Edit/Review buttons, no reply, resolve or comment forms, no "(you)" marks, "Sign in to comment or review" link in place of the comment box, "unknown user" for unresolved authors | `merge-request-anon.html` | not ported yet (public-merge-requests step 7) | planned |
 
 ## Merge request files
 
