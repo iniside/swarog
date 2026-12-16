@@ -128,6 +128,34 @@
             </div>
           </div>
 
+          {%- if step_log %}
+          <div class="panel" id="step-log">
+            <div class="panel-head"><div class="panel-title">Step log</div><div class="panel-meta">{{ step_log | length }}</div></div>
+            <div class="panel-body flush"><table class="tbl">
+              <thead><tr><th>Time</th><th>Command</th><th>Actor</th><th>Model</th><th>Exit</th><th>State</th><th>Detail</th></tr></thead>
+              <tbody>
+              {%- for s in step_log %}
+              <tr><td class="mono small">{{ s.when }}</td><td><span class="mono">{{ s.command }}</span></td><td><b class="mono">{{ s.actor }}</b>{% if s.on_behalf_of %} <span class="dim small">on behalf of <span class="mono">{{ s.on_behalf_of }}</span></span>{% endif %}</td><td class="mono small">{{ s.model }}</td><td class="mono">{{ s.exit_code }}</td><td>{% if s.state %}<span class="badge plain">{{ s.state }}</span>{% endif %}</td><td><details><summary class="small">detail</summary><pre class="mono small" style="margin: 6px 0; white-space: pre-wrap">{{ s.detail }}</pre></details>
+                {%- if s.extensions %}
+                <div class="small" style="margin-top: 4px"><b>Extensions</b> <span class="dim">(kind, value, why, at)</span><ul style="margin: 4px 0; padding-left: 18px">
+                  {%- for x in s.extensions %}
+                  <li><span class="mono">{{ x.kind }}</span> <span class="mono">{{ x.value }}</span>: {{ x.why }} <span class="dim">· {{ s.when }}</span></li>
+                  {%- endfor %}
+                </ul></div>
+                {%- endif %}
+              </td></tr>
+              {%- endfor %}
+              </tbody>
+            </table></div>
+            <div class="panel-foot row" style="gap: 8px">
+              <span class="dim small">Newest first. Only commands that succeeded are logged (exit 0). Extensions are written with the submit event and listed under it.</span>
+              {%- if step_log_pager.latest %}<a class="btn sm" href="{{ step_log_pager.latest }}">Latest step log</a>{% endif %}
+              {%- if step_log_pager.prev %}<a class="btn sm" href="{{ step_log_pager.prev }}">Newer step log</a>{% endif %}
+              {%- if step_log_pager.next %}<a class="btn sm" href="{{ step_log_pager.next }}">Older step log</a>{% endif %}
+            </div>
+          </div>
+          {%- endif %}
+
           <div class="panel">
             <div class="panel-head"><div class="panel-title">History</div></div>
             <div class="panel-body">

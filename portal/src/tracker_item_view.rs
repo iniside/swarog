@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{Areas, ItemDetail, ItemHistoryEntry, Link, VocabularyValue};
+use crate::gateway::tracker_types::{Areas, ItemDetail, ItemHistoryEntry, Link, StepEvent, VocabularyValue};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
@@ -17,6 +17,8 @@ use crate::views::User;
 pub(crate) struct PageParams {
     pub(crate) history_cursor: Option<String>,
     pub(crate) history_trail: Option<String>,
+    pub(crate) steps_cursor: Option<String>,
+    pub(crate) steps_trail: Option<String>,
     pub(crate) comments_cursor: Option<String>,
     pub(crate) comments_trail: Option<String>,
     pub(crate) links_cursor: Option<String>,
@@ -128,6 +130,28 @@ pub(crate) struct HistoryRow {
     pub(crate) when: String,
 }
 
+/// A scope extension listed under its submit row.
+#[derive(Serialize)]
+pub(crate) struct StepExtensionRow {
+    pub(crate) kind: String,
+    pub(crate) value: String,
+    pub(crate) why: String,
+}
+
+/// One row of the step log panel.
+#[derive(Serialize)]
+pub(crate) struct StepLogRow {
+    pub(crate) when: String,
+    pub(crate) command: String,
+    pub(crate) actor: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+    pub(crate) exit_code: i32,
+    pub(crate) state: String,
+    pub(crate) detail: String,
+    pub(crate) extensions: Vec<StepExtensionRow>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct PagerLinks {
     pub(crate) prev: Option<String>,
@@ -151,6 +175,8 @@ pub(crate) struct ItemDetailPage {
     pub(crate) links_pager: PagerLinks,
     pub(crate) comments: Vec<CommentView>,
     pub(crate) comments_pager: PagerLinks,
+    pub(crate) step_log: Vec<StepLogRow>,
+    pub(crate) step_log_pager: PagerLinks,
     pub(crate) history: Vec<HistoryRow>,
     pub(crate) history_pager: PagerLinks,
     pub(crate) banner: Option<Banner>,
@@ -172,6 +198,8 @@ pub(crate) struct ItemDetailPage {
 pub(crate) struct QueryState {
     pub(crate) history_cursor: String,
     pub(crate) history_trail: Vec<String>,
+    pub(crate) steps_cursor: String,
+    pub(crate) steps_trail: Vec<String>,
     pub(crate) comments_cursor: String,
     pub(crate) comments_trail: Vec<String>,
     pub(crate) links_cursor: String,
@@ -188,6 +216,8 @@ impl QueryState {
         Self {
             history_cursor: p.history_cursor.clone().unwrap_or_default(),
             history_trail: trail_of(p.history_trail.as_deref().unwrap_or_default()),
+            steps_cursor: p.steps_cursor.clone().unwrap_or_default(),
+            steps_trail: trail_of(p.steps_trail.as_deref().unwrap_or_default()),
             comments_cursor: p.comments_cursor.clone().unwrap_or_default(),
             comments_trail: trail_of(p.comments_trail.as_deref().unwrap_or_default()),
             links_cursor: p.links_cursor.clone().unwrap_or_default(),
@@ -210,6 +240,10 @@ impl QueryState {
         push("history_cursor", &self.history_cursor);
         if !self.history_trail.is_empty() {
             push("history_trail", &trail_text(&self.history_trail));
+        }
+        push("steps_cursor", &self.steps_cursor);
+        if !self.steps_trail.is_empty() {
+            push("steps_trail", &trail_text(&self.steps_trail));
         }
         push("comments_cursor", &self.comments_cursor);
         if !self.comments_trail.is_empty() {
@@ -520,6 +554,26 @@ fn format_link_entry(entry: &Value) -> String {
         (false, true) => kind.to_string(),
         (true, false) => to.to_string(),
         (true, true) => "link".to_string(),
+    }
+}
+
+/// The step log row of `event`: its time as for history rows, the detail as indented JSON.
+pub(crate) fn step_log_row(event: StepEvent, now: u64) -> StepLogRow {
+    let when = format_ago(&event.at, now);
+    StepLogRow {
+        extensions: event
+            .extensions
+            .into_iter()
+            .map(|e| StepExtensionRow { kind: e.kind, value: e.value, why: e.why })
+            .collect(),
+        when,
+        command: event.command,
+        actor: if event.recorded_by.is_empty() { "a deleted user".to_string() } else { event.recorded_by },
+        on_behalf_of: event.on_behalf_of,
+        model: event.model,
+        exit_code: event.exit_code,
+        state: event.state,
+        detail: serde_json::to_string_pretty(&event.detail).unwrap_or_default(),
     }
 }
 

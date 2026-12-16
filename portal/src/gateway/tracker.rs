@@ -42,6 +42,7 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.publicItem", method: Method::Post, path: "/tracker/public/items/{key}/get" },
     Route { wire: "tracker.itemHistory", method: Method::Post, path: "/tracker/items/{key}/history" },
     Route { wire: "tracker.publicItemHistory", method: Method::Post, path: "/tracker/public/items/{key}/history" },
+    Route { wire: "tracker.stepEvents", method: Method::Post, path: "/tracker/items/{key}/step-events/list" },
     Route { wire: "tracker.itemComments", method: Method::Post, path: "/tracker/items/{key}/comments/list" },
     Route { wire: "tracker.publicItemComments", method: Method::Post, path: "/tracker/public/items/{key}/comments/list" },
     Route { wire: "tracker.itemLinks", method: Method::Post, path: "/tracker/items/{key}/links/list" },
@@ -287,6 +288,13 @@ impl Tracker<'_> {
     pub(crate) async fn item_history(&self, key: &str, cursor: &str, limit: i64) -> Result<ItemHistoryPage, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
         self.call_dual_at("tracker.itemHistory", "tracker.publicItemHistory", "{key}", key, &body).await
+    }
+
+    /// The step events logged on item `key`, newest first. The op is for signed-in callers only (no public
+    /// variant): a call without a bearer is refused before any request.
+    pub(crate) async fn step_events(&self, key: &str, cursor: &str, limit: i64) -> Result<StepEventPage, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_user_at("tracker.stepEvents", "{key}", key, &body).await
     }
 
     pub(crate) async fn item_comments(&self, key: &str, cursor: &str, limit: i64) -> Result<CommentPage, OpError> {

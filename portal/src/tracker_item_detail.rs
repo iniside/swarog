@@ -22,7 +22,7 @@ use serde::Deserialize;
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
-    Areas, CommentPage, DecisionPage, ItemHistoryPage, LinkPage, Vocabulary, DEFAULT_PAGE_LIMIT, STATES,
+    Areas, CommentPage, DecisionPage, ItemHistoryPage, LinkPage, StepEventPage, Vocabulary, DEFAULT_PAGE_LIMIT, STATES,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -41,7 +41,7 @@ use mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 pub(crate) use view::PageParams;
 use view::{
     area_options, build_link_groups, claim_view, format_ago, format_history_entry, format_utc, live_vocab_names,
-    section_pager, select_options, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView, QueryState,
+    section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView, QueryState, StepLogRow,
 };
 
 pub(crate) const TEMPLATES: [(&str, &str); 1] =
@@ -178,6 +178,24 @@ async fn read_history(tracker: &Tracker<'_>, item: &str, cursor: &str) -> Option
     .await
 }
 
+/// The step log page at `cursor`. The op answers signed-in callers only, so a visitor reads nothing (no request, the
+/// panel stays hidden). A failed or late read is none and marks the page partial ([`read_budget::within`]): the
+/// stale banner shows, so a panel left out is never taken for "no events".
+async fn read_step_log(tracker: &Tracker<'_>, signed_in: bool, item: &str, cursor: &str) -> Option<ReadPage<StepEventPage>> {
+    if !signed_in {
+        return None;
+    }
+    read_budget::within(COUNT_BUDGET, "the item's step log", async {
+        match tracker.step_events(item, cursor, DEFAULT_PAGE_LIMIT).await {
+            Ok(page) => Ok(ReadPage::Ok(page)),
+            Err(OpError::Invalid(msg)) => Ok(ReadPage::Invalid(msg)),
+            Err(OpError::NotFound) => Ok(ReadPage::NotFound),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+}
+
 async fn read_comments(tracker: &Tracker<'_>, item: &str, cursor: &str) -> Option<ReadPage<CommentPage>> {
     if cursor.is_empty() {
         return None;
@@ -264,12 +282,13 @@ pub(crate) async fn render_item_with_forms(
         None => None,
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
-    let (project, detail, areas, vocabulary, history_res, comments_res, links_res, decisions_res, user) = tokio::join!(
+    let (project, detail, areas, vocabulary, history_res, step_log_res, comments_res, links_res, decisions_res, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         tracker.get_item(item),
         read_areas(&tracker, key),
         read_vocabulary(&tracker),
         read_history(&tracker, item, &qstate.history_cursor),
+        read_step_log(&tracker, bearer.is_some(), item, &qstate.steps_cursor),
         read_comments(&tracker, item, &qstate.comments_cursor),
         read_links(&tracker, item, &qstate.links_cursor),
         read_decisions(&tracker, key, item, qstate.decisions_all, &qstate.decisions_cursor),
@@ -304,6 +323,15 @@ pub(crate) async fn render_item_with_forms(
 
     let (history_entries, history_next) = match history_res {
         Some(ReadPage::Ok(page)) => (page.entries, page.next),
+        Some(ReadPage::Invalid(msg)) => {
+            invalid_cursor(msg);
+            (Vec::new(), String::new())
+        }
+        Some(ReadPage::NotFound) | None => (Vec::new(), String::new()),
+    };
+
+    let (step_events, step_log_next) = match step_log_res {
+        Some(ReadPage::Ok(page)) => (page.events, page.next),
         Some(ReadPage::Invalid(msg)) => {
             invalid_cursor(msg);
             (Vec::new(), String::new())
@@ -424,6 +452,17 @@ pub(crate) async fn render_item_with_forms(
             s.history_trail = t;
         },
     );
+    let step_log_pager = section_pager(
+        &item_href,
+        &qstate,
+        &qstate.steps_cursor,
+        &qstate.steps_trail,
+        &step_log_next,
+        |s, c, t| {
+            s.steps_cursor = c;
+            s.steps_trail = t;
+        },
+    );
     let comments_pager = section_pager(
         &item_href,
         &qstate,
@@ -491,6 +530,7 @@ pub(crate) async fn render_item_with_forms(
             decided_ago: format_ago(&d.decided_at, now),
         })
         .collect();
+    let step_log: Vec<StepLogRow> = step_events.into_iter().map(|e| step_log_row(e, now)).collect();
     let history: Vec<HistoryRow> = history_entries
         .into_iter()
         .filter_map(|e| format_history_entry(e, now))
@@ -535,6 +575,8 @@ pub(crate) async fn render_item_with_forms(
         links_pager,
         comments,
         comments_pager,
+        step_log,
+        step_log_pager,
         history,
         history_pager,
         banner,

@@ -732,3 +732,126 @@ async fn mutations_enforce_csrf_surface_400_and_409_with_kept_inputs_and_redirec
     assert_eq!(item_after["state"], json!("open"));
     assert_eq!(item_after["claimed_by"], json!(""));
 }
+
+fn step_event(id: i64, command: &str, state: &str, at: &str, extensions: serde_json::Value) -> serde_json::Value {
+    json!({
+        "id": id, "item": "ASH-1", "command": command, "exit_code": 0, "state": state,
+        "detail": { "branch": "swg-12", "n": id },
+        "extensions": extensions,
+        "recorded_by": "implementer #6669", "on_behalf_of": "", "model": "sonnet", "at": at,
+    })
+}
+
+#[tokio::test]
+async fn step_log_lists_events_newest_first_with_extensions_under_the_submit_row_before_history() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_item("ASH", "Task item", "task", "open");
+        state.tracker.step_events.insert(
+            "ASH-1".to_string(),
+            vec![
+                step_event(1, "start", "in-progress", "2026-12-10T10:00:00Z", json!([])),
+                step_event(
+                    2,
+                    "submit",
+                    "waiting-for-review",
+                    "2026-12-10T11:00:00Z",
+                    json!([{ "kind": "path", "value": "render/fog.glsl", "why": "shared fog constant" }]),
+                ),
+                step_event(3, "finish", "merged", "2026-12-10T12:00:00Z", json!([])),
+            ],
+        );
+    }
+    let page = body(f.get("/t/ASH/i/ASH-1").await).await;
+    let (finish, submit, start) = (
+        page.find(">finish<").expect(&page),
+        page.find(">submit<").expect(&page),
+        page.find(">start<").expect(&page),
+    );
+    assert!(finish < submit && submit < start, "newest first: {page}");
+    let ext = page.find(&escaped("render/fog.glsl")).expect(&page);
+    assert!(submit < ext && ext < start, "the extension is listed under its submit row: {page}");
+    assert!(page.contains("shared fog constant") && page.contains("waiting-for-review"), "{page}");
+    assert!(page.contains("implementer #6669") && page.contains(">sonnet<"), "{page}");
+    assert!(page.contains("&quot;branch&quot;: &quot;swg-12&quot;"), "the detail JSON is shown: {page}");
+    assert!(page.find("Step log").unwrap() < page.find(">History<").unwrap(), "the panel sits before History: {page}");
+    let calls = f.tracker_calls();
+    assert!(calls.iter().any(|c| c.path == "/tracker/items/ASH-1/step-events/list"), "{calls:?}");
+}
+
+#[tokio::test]
+async fn step_log_pages_older_events_by_cursor() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_item("ASH", "Task item", "task", "open");
+        let events = (1..=52)
+            .map(|i| step_event(i, "status", &format!("state-{i:02}"), "2026-12-10T10:00:00Z", json!([])))
+            .collect();
+        state.tracker.step_events.insert("ASH-1".to_string(), events);
+    }
+    let first = body(f.get("/t/ASH/i/ASH-1").await).await;
+    assert!(first.contains("state-52") && first.contains("state-03"), "{first}");
+    assert!(!first.contains("state-02") && !first.contains("state-01"), "{first}");
+    assert!(!first.contains("Newer step log"), "{first}");
+    let older = link_href(&first, "Older step log");
+    assert!(older.contains("steps_cursor="), "{older}");
+    let second = body(f.get(&older).await).await;
+    assert!(second.contains("state-02") && second.contains("state-01"), "{second}");
+    assert!(!second.contains("state-52"), "{second}");
+    assert!(!second.contains("Older step log"), "{second}");
+    let newer = link_href(&second, "Newer step log");
+    assert!(!newer.contains("steps_cursor="), "back on the first page: {newer}");
+}
+
+#[tokio::test]
+async fn a_task_without_events_and_a_visitor_show_no_step_log_panel() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_item("ASH", "Plain item", "task", "open");
+        state.tracker.add_item("ASH", "Logged item", "task", "open");
+        state.tracker.step_events.insert(
+            "ASH-2".to_string(),
+            vec![step_event(1, "start", "in-progress", "2026-12-10T10:00:00Z", json!([]))],
+        );
+    }
+    let plain = body(f.get("/t/ASH/i/ASH-1").await).await;
+    assert!(!plain.contains("Step log"), "{plain}");
+    assert!(plain.contains(">History<"), "{plain}");
+    assert!(!plain.contains("could not be read"), "no events is an answer, not a miss: {plain}");
+
+    let visitor = body(f.get_anon("/t/ASH/i/ASH-2").await).await;
+    assert!(!visitor.contains("Step log"), "{visitor}");
+    assert!(!visitor.contains("could not be read"), "{visitor}");
+    assert!(
+        f.tracker_calls().iter().all(|c| c.path != "/tracker/items/ASH-2/step-events/list"),
+        "a visitor makes no step log call"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_step_log_read_leaves_the_panel_out_and_marks_the_page_partial() {
+    let f = fixture(false).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.tracker.add_project("ASH", "Ashfall", true);
+        state.tracker.add_item("ASH", "Logged item", "task", "open");
+        state.tracker.step_events.insert(
+            "ASH-1".to_string(),
+            vec![step_event(1, "start", "in-progress", "2026-12-10T10:00:00Z", json!([]))],
+        );
+        state.tracker.status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.tracker.status_when = Some(|path, _| path.ends_with("/step-events/list"));
+    }
+    let res = f.get("/t/ASH/i/ASH-1").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let page = body(res).await;
+    assert!(!page.contains("Step log"), "{page}");
+    assert!(page.contains("Some of this page could not be read"), "a failed read shows the stale banner: {page}");
+    assert!(page.contains("Logged item"), "the rest of the page renders: {page}");
+}

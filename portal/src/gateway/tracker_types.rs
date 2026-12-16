@@ -300,6 +300,35 @@ pub(crate) struct ItemHistoryPage {
     pub(crate) next: String,
 }
 
+/// A scope extension a step command recorded (`trackerapi::StepExtension`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct StepExtension {
+    pub(crate) kind: String,
+    pub(crate) value: String,
+    pub(crate) why: String,
+}
+
+/// One logged `tracker step` command (`trackerapi::StepEvent`); `recorded_by` and `on_behalf_of` are handles.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct StepEvent {
+    pub(crate) id: i64,
+    pub(crate) command: String,
+    pub(crate) exit_code: i32,
+    pub(crate) state: String,
+    pub(crate) detail: serde_json::Value,
+    pub(crate) extensions: Vec<StepExtension>,
+    pub(crate) recorded_by: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+    pub(crate) at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct StepEventPage {
+    pub(crate) events: Vec<StepEvent>,
+    pub(crate) next: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct ItemDetail {
     pub(crate) item: Item,

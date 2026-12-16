@@ -113,6 +113,23 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     assert_eq!(user.get_item("PUB-1").await.unwrap().item.key, "PUB-1");
     assert_eq!(user.item_history("PUB-1", "", 10).await.unwrap().entries.len(), 1);
     assert_eq!(user.item_comments("PUB-1", "", 10).await.unwrap().comments.len(), 2);
+    fake.state.lock().unwrap().tracker.step_events.insert(
+        "PUB-1".to_string(),
+        vec![
+            json!({ "id": 1, "command": "start", "exit_code": 0, "state": "in-progress", "detail": {}, "extensions": [],
+                    "recorded_by": "Ann#1234", "on_behalf_of": "", "model": "", "at": "2026-12-15T10:00:00Z" }),
+            json!({ "id": 2, "command": "submit", "exit_code": 0, "state": "waiting-for-review", "detail": { "a": 1 },
+                    "extensions": [{ "kind": "path", "value": "a/b", "why": "w" }],
+                    "recorded_by": "Ann#1234", "on_behalf_of": "", "model": "sonnet", "at": "2026-12-15T11:00:00Z" }),
+        ],
+    );
+    let steps = user.step_events("PUB-1", "", 1).await.unwrap();
+    assert_eq!((steps.events.len(), steps.events[0].command.as_str(), steps.events[0].extensions.len()), (1, "submit", 1));
+    assert!(!steps.next.is_empty());
+    let older = user.step_events("PUB-1", &steps.next, 1).await.unwrap();
+    assert_eq!((older.events[0].command.as_str(), older.next.as_str()), ("start", ""));
+    assert!(matches!(user.step_events("NOPE-1", "", 10).await, Err(OpError::NotFound)));
+    assert!(anon.step_events("PUB-1", "", 10).await.is_err(), "the op has no public twin: no bearer, no call");
     assert_eq!(user.item_links("PUB-1", "", 10).await.unwrap().links.len(), 1);
     assert_eq!(user.list_items("PUB", "", &[], "", 10).await.unwrap().items.len(), 1);
     assert_eq!(user.comment("NEW-1", "hi", "", "").await.unwrap().body, "hi");
@@ -179,7 +196,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 57);
+    assert_eq!(ROUTES.len(), 58);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();

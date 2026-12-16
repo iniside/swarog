@@ -573,6 +573,17 @@ impl Tracker {
         Ok(Json(json!({ "entries": entries, "next": next })).into_response())
     }
 
+    /// `modules/tracker/src/step_events.rs` `item_step_events`: signed-in callers only (the route has no public
+    /// twin), an item the caller cannot read is NotFound, newest event first, a page of `limit` with the next cursor.
+    pub(super) fn step_events(&self, key: &str, body: &Value) -> Answer {
+        self.readable_item(key, false)?;
+        let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
+        let mut events = self.step_events.get(key).cloned().unwrap_or_default();
+        events.reverse();
+        let (events, next) = page_vec(events, &text(body, "cursor"), limit)?;
+        Ok(Json(json!({ "events": events, "next": next })).into_response())
+    }
+
     pub(super) fn item_comments(&self, key: &str, body: &Value, public: bool) -> Answer {
         self.readable_item(key, public)?;
         let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;

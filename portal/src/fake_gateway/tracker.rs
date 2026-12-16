@@ -45,6 +45,8 @@ pub(crate) struct Tracker {
     pub(crate) items: Vec<Value>,
     pub(crate) comments: BTreeMap<String, Vec<Value>>,
     pub(crate) history: BTreeMap<String, Vec<Value>>,
+    /// Step events by item key, oldest first (`tracker.stepEvents` answers them newest first).
+    pub(crate) step_events: BTreeMap<String, Vec<Value>>,
     pub(crate) links: Vec<Value>,
     pub(crate) decisions: Vec<(String, Value)>,
     pub(crate) documents: Vec<(String, Value)>,
@@ -102,6 +104,7 @@ impl Default for Tracker {
             items: Vec::new(),
             comments: BTreeMap::new(),
             history: BTreeMap::new(),
+            step_events: BTreeMap::new(),
             links: Vec::new(),
             decisions: Vec::new(),
             documents: Vec::new(),
@@ -294,6 +297,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/projects/{id}/items/list", post(list_items))
         .route("/tracker/items/{key}/get", post(get_item))
         .route("/tracker/items/{key}/history", post(item_history))
+        .route("/tracker/items/{key}/step-events/list", post(step_events))
         .route("/tracker/items/{key}/comments/list", post(item_comments))
         .route("/tracker/items/{key}/links/list", post(item_links))
         .route("/tracker/items/{key}/comment", post(comment))
@@ -456,6 +460,9 @@ async fn item_history(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u
 }
 async fn public_item_history(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_history(&k, &b, true)).await
+}
+async fn step_events(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+    run_read(f, u, h, b.clone(), |t| t.step_events(&k, &b)).await
 }
 async fn item_comments(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_comments(&k, &b, false)).await
