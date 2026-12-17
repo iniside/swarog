@@ -85,6 +85,7 @@ radius (cheapest that actually exercises the change):
 |---|---|
 | Single-crate logic edit | `cargo test -p <crate>` (+ `cargo clippy -p <crate> --all-targets -- -D warnings`) |
 | Touches a contract crate (`api/*`) | build workspace + tests of producer AND consumers; expect the `public-api` stage to need a bless if intentional |
+| Adds, removes or renames an op in `api/*` | also `cargo test -p apikeysctl`: it checks the portal and agent role policies and the tracker CLI routes against every op (owner, 2026-12-17: home-activity-and-pins left it red unnoticed) |
 | New/changed event or subscription | `cargo run -p topiccheck` + the consumer's tests |
 | New require/capability wiring | `cargo run -p requirecheck` + `cargo run -p archcheck` (both cheap, no test DB contention) |
 | Cross-process behavior, new module, gateway/edge change | Targeted/static checks now; reserve the live split-proof for the single terminal `verifyctl` manifest in Step 4 |
