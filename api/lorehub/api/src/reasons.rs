@@ -78,6 +78,8 @@ pub const MEMBER_CHANGED: &str =
 /// Conflict: the change or remove would leave the repository with no user holding owner.
 pub const LAST_OWNER: &str = "lorehub: that member is the repository's last owner; give another member a role \
      holding owner first, or delete the repository";
+/// Invalid: the caller already pins [`crate::MAX_PINS`] repositories it reads.
+pub const PIN_LIMIT: &str = "lorehub: at most 20 repositories can be pinned; unpin one first";
 
 // The portal may depend on no workspace crate (archcheck rule 24), so it keeps copies of the
 // reasons it renders in a plain constants file; this test pins each copy to the contract.

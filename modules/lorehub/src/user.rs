@@ -140,7 +140,7 @@ impl LorehubUser {
 
     /// `page` as the list ops answer it: each row with what lorehub's own tables keep of it, read in
     /// one query, and the last pusher's handle from one accounts lookup per page.
-    async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
+    pub(crate) async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
         let mut rows: HashMap<_, _> =
             self.store.listing(&ids).await.map_err(internal)?.into_iter().map(|row| (row.id, row)).collect();
@@ -411,6 +411,18 @@ impl lorehubapi::User for LorehubUser {
             lock.owner_id.clear();
         }
         Ok(page)
+    }
+
+    async fn pin(&self, identity: Identity, repository: String) -> Result<(), Error> {
+        self.pin_for(user(&identity)?, repository).await
+    }
+
+    async fn unpin(&self, identity: Identity, repository: String) -> Result<(), Error> {
+        self.unpin_for(user(&identity)?, repository).await
+    }
+
+    async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error> {
+        self.pinned_for(user(&identity)?).await
     }
 
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error> {

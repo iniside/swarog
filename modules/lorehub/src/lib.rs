@@ -100,6 +100,7 @@ mod leader;
 mod locks;
 mod members;
 mod metadata;
+mod pins;
 mod prune;
 mod reconcile;
 mod revisions;
@@ -197,7 +198,57 @@ CREATE TABLE IF NOT EXISTS lorehub.events (
 CREATE TABLE IF NOT EXISTS lorehub.billing_snapshots (
 	at    timestamptz CONSTRAINT billing_snapshots_pkey PRIMARY KEY DEFAULT now(),
 	seats integer     NOT NULL CONSTRAINT billing_snapshots_seats_check CHECK (seats >= 0)
-);"#;
+);
+
+CREATE TABLE IF NOT EXISTS lorehub.pinned_repositories (
+	user_id    text        NOT NULL,
+	repository bytea       NOT NULL REFERENCES lorehub.repositories (id) ON DELETE CASCADE,
+	pinned_at  timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT pinned_repositories_pkey PRIMARY KEY (user_id, repository)
+);
+
+-- Never deleted: an access token issued before the deletion can still call pin after the purge.
+CREATE TABLE IF NOT EXISTS lorehub.purged_users (
+	user_id text CONSTRAINT purged_users_pkey PRIMARY KEY
+);
+
+-- One key per user id, taken by pin and by the user.deleted purge.
+CREATE OR REPLACE FUNCTION lorehub.lock_pins(p_user text) RETURNS void
+LANGUAGE sql VOLATILE AS $$
+    SELECT pg_advisory_xact_lock(hashtextextended('lorehub.pins/' || p_user, 0))
+$$;
+
+CREATE OR REPLACE FUNCTION lorehub.pin(p_user text, p_repository bytea, p_max integer, p_unreadable bytea[])
+RETURNS text LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    PERFORM lorehub.lock_pins(p_user);
+    IF EXISTS (SELECT 1 FROM lorehub.purged_users WHERE user_id = p_user) THEN
+        RETURN 'purged';
+    END IF;
+    PERFORM 1 FROM lorehub.repositories WHERE id = p_repository AND granted FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RETURN 'unknown';
+    END IF;
+    IF EXISTS (SELECT 1 FROM lorehub.pinned_repositories WHERE user_id = p_user AND repository = p_repository) THEN
+        RETURN 'pinned';
+    END IF;
+    DELETE FROM lorehub.pinned_repositories WHERE user_id = p_user AND repository = ANY(p_unreadable);
+    IF (SELECT count(*) FROM lorehub.pinned_repositories WHERE user_id = p_user) >= p_max THEN
+        RETURN 'full';
+    END IF;
+    INSERT INTO lorehub.pinned_repositories (user_id, repository) VALUES (p_user, p_repository);
+    RETURN 'pinned';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION lorehub.purge_pins(p_user text) RETURNS void
+LANGUAGE plpgsql VOLATILE AS $$
+BEGIN
+    PERFORM lorehub.lock_pins(p_user);
+    INSERT INTO lorehub.purged_users (user_id) VALUES (p_user) ON CONFLICT DO NOTHING;
+    DELETE FROM lorehub.pinned_repositories WHERE user_id = p_user;
+END;
+$$;"#;
 
 /// The audience of the Lore CLI login client's tokens.
 const LOGIN_AUDIENCE_VAR: &str = "LORE_LOGIN_AUDIENCE";
@@ -452,6 +503,16 @@ impl Module for Lorehub {
             move |_, e: accountsevents::UserPromoted| {
                 let granter = granter.clone();
                 Box::pin(async move { granter.promoted(&e).await.map_err(bus::Error::transport) })
+            },
+        );
+        ctx.bus().on_tx(
+            pins::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            move |mut delivery, e: accountsevents::UserDeleted| {
+                Box::pin(async move {
+                    let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
+                    pins::purge_user_tx(conn, &e.user_id).await.map_err(bus::Error::transport)
+                })
             },
         );
         if default_role.is_some() {

@@ -2358,6 +2358,7 @@ mod locks;
 mod lore_client;
 mod members;
 mod metadata;
+mod pins;
 mod prune;
 mod reconcile;
 mod revisions;

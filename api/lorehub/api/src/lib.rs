@@ -67,6 +67,9 @@ pub const STALE_LOCK_DAYS: u32 = 14;
 /// The most ids one [`User::users`] call takes; more is Invalid [`reasons::TOO_MANY_IDS`].
 pub const MAX_USER_IDS: usize = 256;
 
+/// The most repositories one user pins; a further [`User::pin`] is Invalid [`reasons::PIN_LIMIT`].
+pub const MAX_PINS: usize = 20;
+
 /// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
 /// empty or longer one is Invalid.
 pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
@@ -432,6 +435,28 @@ pub trait User: Send + Sync {
            path_args(repository = "id"))]
     #[retry_safe]
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error>;
+
+    /// Pins `repository` for the caller, who must read it, else NotFound; a deleted user is
+    /// NotFound too. Pinning a pinned repository is Ok. A pin beyond [`MAX_PINS`] is Invalid
+    /// [`reasons::PIN_LIMIT`]; pins on repositories the caller no longer reads do not count. Needs
+    /// no loreserver.
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/pin", auth = "user", success = 204,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn pin(&self, identity: Identity, repository: String) -> Result<(), Error>;
+
+    /// Unpins `repository` for the caller; Ok when it was not pinned. Needs no loreserver.
+    #[http(verb = "POST", path = "/lorehub/repositories/{id}/unpin", auth = "user", success = 204,
+           path_args(repository = "id"))]
+    #[retry_safe]
+    async fn unpin(&self, identity: Identity, repository: String) -> Result<(), Error>;
+
+    /// The caller's pinned repositories that it still reads, newest pin first, at most
+    /// [`MAX_PINS`], with the fields of [`User::list`] but `actions` empty; `next` is always
+    /// empty. Needs no loreserver.
+    #[http(verb = "POST", path = "/lorehub/pins/list", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error>;
 }
 
 #[cfg(test)]
@@ -457,6 +482,8 @@ mod tests {
         assert_eq!(MAX_BRANCH_NAME_BYTES, 1000);
         assert_eq!(STALE_LOCK_DAYS, 14);
         assert_eq!(MAX_USER_IDS, 256);
+        assert_eq!(MAX_PINS, 20);
+        assert!(reasons::PIN_LIMIT.contains(&MAX_PINS.to_string()));
     }
 
     #[test]

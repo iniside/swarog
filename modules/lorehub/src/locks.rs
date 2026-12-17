@@ -117,7 +117,7 @@ impl LorehubUser {
     /// The repositories `caller` may read: `None` when its global role holds `read`, else every
     /// one it holds `read` on, paged to the end. A resource that is not a repository id (the
     /// resource server's wildcard) is skipped.
-    async fn readable_repositories(&self, caller: &Principal) -> Result<Option<Vec<RepositoryId>>, Error> {
+    pub(crate) async fn readable_repositories(&self, caller: &Principal) -> Result<Option<Vec<RepositoryId>>, Error> {
         let principal = caller.clone();
         let mut repositories = Vec::new();
         let mut cursor = None;
