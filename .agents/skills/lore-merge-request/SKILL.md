@@ -163,7 +163,8 @@ A punch-list check after a fix round checks only that list at the new head.
 ## Main session
 
 - **Brief the reviewer** from the plan and the step text, never from the
-  implementer's report: request id, task key, plan step, the step's tests.
+  implementer's report: request id, task key, plan step, the step's tests, and the reviewer's model
+  slug for `review start --agent core-reviewer --model <slug>`.
   One fresh `core-reviewer`, model >= the implementer's tier.
 - **Resume** the same implementer with the verdict (SendMessage) while its
   context is under 100k; above that, a fresh agent of the same lane and model

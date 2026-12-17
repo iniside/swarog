@@ -308,6 +308,8 @@ a draft; and, only with `review_required` on, a reviewer requested changes at th
 current approvals than required (with it off only not-open and draft block). Those two stop blocking once any counted reviewer's
 `rounds` reaches `round_limit`; an author's override at the current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
 
+`review.review` and `review.comment` take an optional `model` (at most `reviewapi::MAX_MODEL_BYTES` = 64 bytes) and `agent_type` (at most `MAX_AGENT_TYPE_BYTES` = 256); a control character or an over-long value is Invalid. They are declared by the caller, not verified. They are stored create-only in `review.verdict_provenance` (one row per reviewed timeline row) and `review.comment_provenance` (one row per comment), both cascading, written in the op's transaction. `ReviewComment`, `TimelineEvent` (reviewed rows only) and `Reviewer` (the latest reviewed row, while the state is a verdict) return them, the public twins too; the portal shows them as `agent_type · model` chips on comment author lines, the Reviewers panel and reviewed timeline rows.
+
 ## Activity and pins
 
 `lorehub.activity` (`POST /lorehub/activity`, `lorehubapi::User::activity`) pages the `lorehub.events` rows of
