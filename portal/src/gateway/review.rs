@@ -49,7 +49,61 @@ pub(crate) struct MergeRequestPage {
     pub(crate) items: Vec<MergeRequest>,
     pub(crate) next_cursor: String,
     pub(crate) counts: StateCounts,
+    /// One per item, in item order, when the list was asked [`ListFilter::with_review_state`]; else empty.
+    #[serde(default)]
+    #[allow(dead_code)] // the home page's reviewer columns (home-activity-and-pins step 7) read it
+    pub(crate) review_states: Vec<ListReviewState>,
 }
+
+/// The review state of one [`MergeRequestPage`] item for the caller now (`reviewapi::ListReviewState`), as
+/// `review.get` answers it: its reviewers, approvals and whether the author may merge.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[allow(dead_code)] // as `MergeRequestPage::review_states`
+pub(crate) struct ListReviewState {
+    pub(crate) merge_request_id: String,
+    pub(crate) reviewers: Vec<Reviewer>,
+    pub(crate) approvals: i64,
+    pub(crate) merge_allowed: bool,
+}
+
+/// One lifecycle event of `review.activity` (`reviewapi::ReviewActivityEvent`): its merge request, what happened and
+/// who did it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[allow(dead_code)] // the home page's activity panel (home-activity-and-pins step 6b) reads it
+pub(crate) struct ReviewActivityEvent {
+    pub(crate) merge_request_id: String,
+    pub(crate) number: i64,
+    pub(crate) title: String,
+    pub(crate) repository: String,
+    /// `opened`, `ready`, `reviewed`, `merged`, `closed`, `reopened` or `overridden`.
+    pub(crate) kind: String,
+    /// The reviewer's verdict on a `reviewed` event, else empty.
+    pub(crate) verdict: String,
+    /// Empty once the actor's account is purged.
+    pub(crate) actor_id: String,
+    /// Empty when neither the event nor accounts name the actor.
+    pub(crate) actor_handle: String,
+    /// `super::ACTOR_AGENT`, `super::ACTOR_PERSON` or `super::ACTOR_UNKNOWN`.
+    pub(crate) actor_kind: String,
+    /// The owner's handle of an agent.
+    #[serde(default)]
+    pub(crate) agent_of_handle: Option<String>,
+    /// RFC3339.
+    pub(crate) at: String,
+}
+
+/// One page of `review.activity` (`reviewapi::ReviewActivityPage`), newest first; `next_cursor` is empty on the last
+/// page.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[allow(dead_code)] // as `ReviewActivityEvent`
+pub(crate) struct ReviewActivityPage {
+    pub(crate) items: Vec<ReviewActivityEvent>,
+    pub(crate) next_cursor: String,
+}
+
+/// `reviewapi::MAX_ACTIVITY_LIMIT`: the most events one `review.activity` page carries.
+#[allow(dead_code)] // as `ReviewActivityEvent`
+pub(crate) const MAX_ACTIVITY_LIMIT: i64 = 50;
 
 /// `open` counts the open merge requests that are not drafts, `draft` the open drafts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -225,6 +279,9 @@ pub(crate) struct ListFilter<'a> {
     pub(crate) state: &'a str,
     pub(crate) author_id: &'a str,
     pub(crate) reviewer_id: &'a str,
+    /// Also answer each item's [`ListReviewState`] (`with_review_state`), at the cost of the reviewer reads and authz
+    /// checks `review.get` makes; sent only when set, and never by an anonymous list.
+    pub(crate) with_review_state: bool,
 }
 
 /// What `review.create` opens.
@@ -321,7 +378,7 @@ impl Review<'_> {
             });
             return self.gateway.call("review/public/merge-requests/list", None, &body).await;
         }
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "repository": filter.repository,
             "state": filter.state,
             "author_id": filter.author_id,
@@ -329,7 +386,17 @@ impl Review<'_> {
             "cursor": cursor,
             "limit": limit,
         });
+        if filter.with_review_state {
+            body["with_review_state"] = serde_json::Value::Bool(true);
+        }
         self.call("review/merge-requests/list", &body).await
+    }
+
+    /// The page after `cursor` (empty: the first) of the merge request lifecycle events in the repositories the user
+    /// reads, newest first, `limit` at most ([`MAX_ACTIVITY_LIMIT`] clamps a larger one; `review.activity`).
+    #[allow(dead_code)] // as `ReviewActivityEvent`
+    pub(crate) async fn activity(&self, cursor: &str, limit: i64) -> Result<ReviewActivityPage, OpError> {
+        self.call("review/activity", &serde_json::json!({ "cursor": cursor, "limit": limit })).await
     }
 
     /// The open merge requests of each repository of `ids` the bearer's user may read; the answer leaves out the

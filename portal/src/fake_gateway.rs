@@ -6,7 +6,9 @@
 //! writes `POST /lorehub/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), `.../protect` (`lorehub.protect`),
 //! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
-//! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
+//! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`), `POST /lorehub/activity`
+//! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
+//! `lorehub.unpin`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::convert::Infallible;
@@ -98,6 +100,18 @@ pub(crate) struct State {
     pub(crate) users: Vec<serde_json::Value>,
     /// `lorehub.users` answers this status, with `body` as its text.
     pub(crate) users_status: Option<(StatusCode, String)>,
+    /// The rows `lorehub.activity` pages (`lorehubapi::ActivityEvent` objects), newest first.
+    pub(crate) activity: Vec<serde_json::Value>,
+    /// `lorehub.activity` answers this status, with `body` as its text.
+    pub(crate) activity_status: Option<(StatusCode, String)>,
+    /// The 32-hex ids of the caller's pinned repositories, newest pin first.
+    pub(crate) pins: Vec<String>,
+    /// `lorehub.pinned` answers this status, with `body` as its text.
+    pub(crate) pinned_status: Option<(StatusCode, String)>,
+    /// `lorehub.pin` and `lorehub.unpin` answer this status, with `body` as its text.
+    pub(crate) pin_status: Option<(StatusCode, String)>,
+    /// `review.activity` answers this status, with `body` as its text; `review_status` leaves it alone.
+    pub(crate) review_activity_status: Option<(StatusCode, String)>,
     /// `notifications.list` answers this status, with `body` as its text.
     pub(crate) inbox_list_status: Option<(StatusCode, String)>,
     /// `review.list` and `review.openCounts` answer this status, with `body` as its text.
@@ -157,6 +171,10 @@ impl FakeGateway {
             .route("/lorehub/repositories/{id}/users", post(users))
             .route("/lorehub/public/repositories/{id}/locks/list", post(public_locks))
             .route("/lorehub/my-locks/list", post(my_locks))
+            .route("/lorehub/activity", post(activity))
+            .route("/lorehub/pins/list", post(pinned))
+            .route("/lorehub/repositories/{id}/pin", post(pin))
+            .route("/lorehub/repositories/{id}/unpin", post(pin))
             .merge(review::routes())
             .merge(inbox::routes())
             .merge(accounts::routes())
@@ -409,6 +427,73 @@ async fn public_list(
         })
         .collect();
     page(&fake, rows, &body, "repositories")
+}
+
+/// `lorehub.activity`: the page of `activity` after the offset `cursor`, `limit` clamped to 50, or `activity_status`.
+async fn activity(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
+    let status = record(&fake, "/lorehub/activity".to_string(), &head, &body);
+    let (activity_status, rows) = {
+        let state = fake.state.lock().unwrap();
+        (state.activity_status.clone(), state.activity.clone())
+    };
+    if let Some((status, text)) = status.or(activity_status) {
+        return (status, text).into_response();
+    }
+    let start: usize = body["cursor"].as_str().unwrap_or_default().parse().unwrap_or(0);
+    let limit = body["limit"].as_u64().unwrap_or(0).min(50) as usize;
+    let end = (start + limit).min(rows.len());
+    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    Json(serde_json::json!({ "items": rows[start.min(end)..end].to_vec(), "next": next })).into_response()
+}
+
+/// `lorehub.pinned`: the fake loreserver's repositories `pins` names, in `pins` order, each with no action and the
+/// fake's added fields, or `pinned_status`.
+async fn pinned(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
+    let status = record(&fake, "/lorehub/pins/list".to_string(), &head, &body);
+    let (pinned_status, pins, extra) = {
+        let state = fake.state.lock().unwrap();
+        (state.pinned_status.clone(), state.pins.clone(), state.row.clone())
+    };
+    if let Some((status, text)) = status.or(pinned_status) {
+        return (status, text).into_response();
+    }
+    let repositories = fake.lore.state.lock().unwrap().repositories.clone();
+    let rows: Vec<serde_json::Value> = pins
+        .iter()
+        .filter_map(|pin| repositories.iter().find(|r| hex(r).as_deref() == Some(pin.as_str())))
+        .map(|r| {
+            let mut row = serde_json::json!({ "id": hex(r), "name": r.name, "actions": [] });
+            row.as_object_mut().unwrap().extend(extra.clone());
+            row
+        })
+        .collect();
+    Json(serde_json::json!({ "repositories": rows, "next": "" })).into_response()
+}
+
+/// `lorehub.pin` and `lorehub.unpin`: a pin puts a repository of the fake loreserver first in `pins` (NotFound for
+/// one it lacks), an unpin takes it out; or `pin_status`.
+async fn pin(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, uri.path().to_string(), &head, &body);
+    let pin_status = fake.state.lock().unwrap().pin_status.clone();
+    if let Some((status, text)) = status.or(pin_status) {
+        return (status, text).into_response();
+    }
+    let known = fake.lore.state.lock().unwrap().repositories.iter().any(|r| hex(r).as_deref() == Some(id.as_str()));
+    let mut state = fake.state.lock().unwrap();
+    state.pins.retain(|pin| *pin != id);
+    if uri.path().ends_with("/pin") {
+        if !known {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        state.pins.insert(0, id);
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 /// `r`'s id as 32 hex digits; `None` for an id that is not 16 bytes.

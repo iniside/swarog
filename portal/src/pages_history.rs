@@ -103,6 +103,27 @@ pub(crate) fn day_label(ms: u64, now_ms: u64) -> String {
     }
 }
 
+/// The rows of one day, newest first, under its [`day_label`].
+#[derive(Serialize)]
+pub(crate) struct Day<R> {
+    /// "Today · 23 Nov 2026"; empty for rows with no time.
+    pub(crate) label: String,
+    pub(crate) rows: Vec<R>,
+}
+
+/// `rows`, each with the label of its day, in order, folded into days: a row joins the day before it when the
+/// labels match, else starts a new one.
+pub(crate) fn days<R>(rows: impl IntoIterator<Item = (String, R)>) -> Vec<Day<R>> {
+    let mut days: Vec<Day<R>> = Vec::new();
+    for (label, row) in rows {
+        match days.last_mut() {
+            Some(day) if day.label == label => day.rows.push(row),
+            _ => days.push(Day { label, rows: vec![row] }),
+        }
+    }
+    days
+}
+
 /// When `ms` was, for "committed ...": "today at 13:58", "yesterday at 16:04" or "on 21 Nov 2026 at 17:30".
 fn day_and_time(ms: u64, now_ms: u64) -> String {
     let day = match days_before(ms, now_ms) {
@@ -143,12 +164,6 @@ struct HistoryRow {
 }
 
 #[derive(Serialize)]
-struct Day {
-    label: String,
-    rows: Vec<HistoryRow>,
-}
-
-#[derive(Serialize)]
 pub(crate) struct HistoryPage {
     title: &'static str,
     tab: &'static str,
@@ -156,7 +171,7 @@ pub(crate) struct HistoryPage {
     repo: RepoView,
     /// Set when the page was asked for one path: the revision list has no path filter.
     path: Option<String>,
-    days: Vec<Day>,
+    days: Vec<Day<HistoryRow>>,
     count: usize,
     older: Option<String>,
     /// The page before this one: none on the first page.
@@ -186,7 +201,7 @@ pub(crate) struct HistoryInput<'a> {
 pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
     let HistoryInput { user, repo, revisions, more, from, trail, path, names, merges, now_ms } = input;
     let first = from.is_none();
-    let mut days: Vec<Day> = Vec::new();
+    let mut days: Vec<Day<HistoryRow>> = Vec::new();
     for (index, revision) in revisions.iter().enumerate() {
         let label = day_label(revision.timestamp, now_ms);
         if days.last().is_none_or(|day| day.label != label) {

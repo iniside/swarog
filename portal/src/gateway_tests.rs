@@ -655,6 +655,119 @@ async fn my_locks_sends_the_bearer_once_with_its_cursor_and_limit_and_pages_the_
     }
 }
 
+fn activity_event(message: &str) -> serde_json::Value {
+    json!({
+        "repository": RepositoryId([1; 16]).hex(), "repository_name": "one", "kind": "pushed", "branch_name": "main",
+        "at": "2026-12-17T10:00:00.000001Z", "actor_id": "user-agent", "actor_handle": "Bot#0001",
+        "actor_kind": "agent", "agent_of_handle": "Ann#1234", "revision_number": 7, "revision_count": 2,
+        "revisions_truncated": false, "message": message,
+    })
+}
+
+#[tokio::test]
+async fn activity_pins_and_the_pinned_list_send_their_paths_and_bodies_as_the_user_once() {
+    let (gateway, fake) = client(vec![repository(1, "one"), repository(2, "two")]).await;
+    fake.state.lock().unwrap().activity = vec![activity_event("Add trees"), activity_event("Add rocks")];
+    let (one, two) = (RepositoryId([1; 16]), RepositoryId([2; 16]));
+
+    let first = gateway.activity(BEARER, "", 1).await.unwrap();
+    gateway.pin(BEARER, &one).await.unwrap();
+    gateway.pin(BEARER, &two).await.unwrap();
+    gateway.unpin(BEARER, &one).await.unwrap();
+    let pinned = gateway.pinned(BEARER).await.unwrap();
+
+    assert_eq!((first.items.len(), first.next.as_str()), (1, "1"));
+    let event = &first.items[0];
+    assert_eq!((event.actor_kind.as_str(), event.agent_of_handle.as_deref()), ("agent", Some("Ann#1234")));
+    assert_eq!((event.revision_number, event.message.as_deref()), (Some(7), Some("Add trees")));
+    let names: Vec<_> = pinned.iter().map(|r| (r.id, r.name.as_str(), r.actions.len())).collect();
+    assert_eq!(names, [(two, "two", 0)]);
+    let calls = fake.calls();
+    for call in &calls {
+        assert_eq!(call.api_key.as_deref(), Some(API_KEY), "{call:?}");
+        assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()), "{call:?}");
+    }
+    let taken: Vec<_> = calls.iter().map(|c| (c.path.clone(), c.body.clone())).collect();
+    let expected = [
+        ("/lorehub/activity".to_string(), json!({ "cursor": "", "limit": 1 })),
+        (format!("/lorehub/repositories/{}/pin", one.hex()), json!({})),
+        (format!("/lorehub/repositories/{}/pin", two.hex()), json!({})),
+        (format!("/lorehub/repositories/{}/unpin", one.hex()), json!({})),
+        ("/lorehub/pins/list".to_string(), json!({})),
+    ];
+    assert_eq!(taken, expected);
+}
+
+#[tokio::test]
+async fn each_refusing_status_of_activity_and_the_pin_ops_is_its_error() {
+    let (gateway, fake) = client(vec![repository(1, "one")]).await;
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
+        state.pinned_status = Some((StatusCode::UNAUTHORIZED, String::new()));
+        state.pin_status = Some((StatusCode::BAD_REQUEST, "pin limit reached".to_string()));
+        state.review_activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
+    }
+    let one = RepositoryId([1; 16]);
+
+    assert!(matches!(gateway.activity(BEARER, "", 30).await, Err(OpError::Unavailable(_))));
+    assert!(matches!(gateway.pinned(BEARER).await, Err(OpError::Unauthorized)));
+    assert!(matches!(gateway.pin(BEARER, &one).await, Err(OpError::Invalid(reason)) if reason == "pin limit reached"));
+    assert!(matches!(gateway.unpin(BEARER, &one).await, Err(OpError::Invalid(_))));
+    assert!(matches!(gateway.review(BEARER).activity("", 30).await, Err(OpError::Unavailable(_))));
+    assert_eq!(fake.calls().len(), 5);
+    fake.state.lock().unwrap().pin_status = None;
+    let unknown = RepositoryId([9; 16]);
+    assert!(matches!(gateway.pin(BEARER, &unknown).await, Err(OpError::NotFound)));
+}
+
+#[tokio::test]
+async fn review_activity_and_a_list_with_review_state_send_their_bodies_and_read_the_answers() {
+    let (gateway, fake) = client(Vec::new()).await;
+    let id = {
+        let mut state = fake.state.lock().unwrap();
+        let reviews = &mut state.reviews;
+        let id = reviews.add("r1", A, MAIN, "one", ANN, "open")["id"].as_str().unwrap().to_string();
+        let approved = json!({ "user_id": BOB, "handle": "Bob#5678", "state": "approved", "current": true });
+        reviews.reviewers.insert(id.clone(), vec![approved]);
+        reviews.activity = vec![json!({
+            "merge_request_id": id, "number": 1, "title": "one", "repository": "r1", "kind": "reviewed",
+            "verdict": "approve", "actor_id": "user-agent", "actor_handle": "Bot#0001", "actor_kind": "agent",
+            "agent_of_handle": "Bob#5678", "at": "2026-12-17T10:00:00Z",
+        })];
+        id
+    };
+    let review = gateway.review(BEARER);
+    let plain = ListFilter { repository: "r1", ..ListFilter::default() };
+    let stated = ListFilter { with_review_state: true, ..plain };
+
+    let activity = review.activity("", 30).await.unwrap();
+    let without = review.list(&plain, "", 10).await.unwrap();
+    let with = review.list(&stated, "", 10).await.unwrap();
+    let view = review.get(&id, "", 10).await.unwrap();
+
+    assert_eq!((activity.items.len(), activity.next_cursor.as_str()), (1, ""));
+    let event = &activity.items[0];
+    assert_eq!((event.kind.as_str(), event.verdict.as_str(), event.number), ("reviewed", "approve", 1));
+    assert_eq!((event.actor_kind.as_str(), event.agent_of_handle.as_deref()), ("agent", Some("Bob#5678")));
+    assert!(without.review_states.is_empty());
+    assert_eq!(with.review_states.len(), 1);
+    let state = &with.review_states[0];
+    assert_eq!((state.merge_request_id.as_str(), state.approvals), (id.as_str(), 1));
+    assert_eq!((state.reviewers.clone(), state.merge_allowed), (view.reviewers, view.merge_allowed));
+    let bodies: Vec<_> = fake.calls().iter().take(3).map(|c| (c.path.clone(), c.body.clone())).collect();
+    let list = |flag: Option<bool>| {
+        let mut body = json!({
+            "repository": "r1", "state": "", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 10,
+        });
+        if let Some(flag) = flag {
+            body["with_review_state"] = json!(flag);
+        }
+        ("/review/merge-requests/list".to_string(), body)
+    };
+    assert_eq!(bodies, [("/review/activity".to_string(), json!({ "cursor": "", "limit": 30 })), list(None), list(Some(true))]);
+}
+
 /// Ann's inbox: r1 requested (unread), r2 commented (unread), r1 commented (unread), r1 merged (read); Bob's one row.
 fn fill_inbox(fake: &FakeGateway) {
     let mut state = fake.state.lock().unwrap();

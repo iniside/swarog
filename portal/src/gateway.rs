@@ -100,6 +100,60 @@ struct Repository {
     locks: Option<u32>,
 }
 
+/// [`ActivityEvent::actor_kind`] and `review::ReviewActivityEvent::actor_kind` of an agent account
+/// (`lorehubapi::ACTOR_AGENT`, `reviewapi::ACTOR_AGENT`).
+#[allow(dead_code)] // the home page's activity panel (home-activity-and-pins step 6b) reads it
+pub(crate) const ACTOR_AGENT: &str = "agent";
+/// The actor kind of a person, set only after the accounts lookups answered (`ACTOR_PERSON` of both contracts).
+#[allow(dead_code)] // as `ACTOR_AGENT`
+pub(crate) const ACTOR_PERSON: &str = "person";
+/// The actor kind when accounts did not answer or the actor is no longer a user (`ACTOR_UNKNOWN` of both contracts).
+#[allow(dead_code)] // as `ACTOR_AGENT`
+pub(crate) const ACTOR_UNKNOWN: &str = "unknown";
+
+/// The `limit` of one `lorehub.activity` page: the op's own clamp (`lorehubapi::MAX_ACTIVITY_LIMIT`).
+#[allow(dead_code)] // as `ACTOR_AGENT`
+pub(crate) const ACTIVITY_PAGE: u32 = 50;
+
+/// One branch event of `lorehub.activity` (`lorehubapi::ActivityEvent`): a push, a created or a deleted branch.
+#[derive(Clone, Debug, Deserialize)]
+#[allow(dead_code)] // as `ACTOR_AGENT`
+pub(crate) struct ActivityEvent {
+    /// 32 lowercase hex digits.
+    pub(crate) repository: String,
+    pub(crate) repository_name: String,
+    /// `pushed`, `branch_created` or `branch_deleted`.
+    pub(crate) kind: String,
+    pub(crate) branch_name: String,
+    /// RFC3339 in UTC, to the microsecond.
+    pub(crate) at: String,
+    /// The verified pusher's user id, or `client:<id>`; none for a deleted branch and a branch first seen without
+    /// a pusher.
+    pub(crate) actor_id: Option<String>,
+    /// None without an actor, for a client, a user accounts no longer knows, and when the lookup failed.
+    pub(crate) actor_handle: Option<String>,
+    /// [`ACTOR_AGENT`], [`ACTOR_PERSON`] or [`ACTOR_UNKNOWN`].
+    pub(crate) actor_kind: String,
+    /// The handle of the agent's owner; none unless `actor_kind` is [`ACTOR_AGENT`].
+    pub(crate) agent_of_handle: Option<String>,
+    /// Lore's number of the new head; none when the push hint did not name it, and for a created or deleted branch.
+    pub(crate) revision_number: Option<u64>,
+    /// The revisions the event carries; 0 for a deleted branch.
+    pub(crate) revision_count: u32,
+    /// Those revisions may not be all the event put on the branch.
+    pub(crate) revisions_truncated: bool,
+    /// The first line of the newest revision's message; none without revisions.
+    pub(crate) message: Option<String>,
+}
+
+/// One page of `lorehub.activity` (`lorehubapi::ActivityPage`), newest first; `next` is empty on the last page.
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)] // as `ACTOR_AGENT`
+pub(crate) struct ActivityPage {
+    pub(crate) items: Vec<ActivityEvent>,
+    pub(crate) next: String,
+}
+
 /// The answer of `lorehub.create`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Created {
@@ -345,20 +399,8 @@ impl Gateway {
             let body = serde_json::json!({ "cursor": cursor, "limit": LIST_PAGE });
             let page: RepositoryPage = self.call(path, bearer, &body).await?;
             for repository in page.repositories {
-                let Some(id) = RepositoryId::parse(&repository.id) else {
-                    tracing::warn!("{path} answered a repository id that is not 32 hex digits; skipped");
+                let Some(entry) = listed(path, repository) else {
                     continue;
-                };
-                let entry = ListedRepository {
-                    id,
-                    name: repository.name,
-                    description: repository.description.unwrap_or_default(),
-                    default_branch: repository.default_branch.unwrap_or_default(),
-                    public: false,
-                    actions: repository.actions,
-                    last_push_at: repository.last_push_at,
-                    last_push_handle: repository.last_push_handle,
-                    locks: repository.locks,
                 };
                 if !listing.keep(entry) {
                     return Ok(listing);
@@ -371,6 +413,38 @@ impl Gateway {
         }
         listing.cut = true;
         Ok(listing)
+    }
+
+    /// The pinned repositories of the user whose access token is `bearer` that the user still reads, newest pin
+    /// first, at most `lorehubapi::MAX_PINS` (`lorehub.pinned`, one call); each row has no actions. An id that is not
+    /// 32 lowercase hex digits is skipped.
+    #[allow(dead_code)] // the home page's pinned panel (home-activity-and-pins step 6b) reads it
+    pub(crate) async fn pinned(&self, bearer: &str) -> Result<Vec<ListedRepository>, OpError> {
+        const PATH: &str = "lorehub/pins/list";
+        let page: RepositoryPage = self.call(PATH, Some(bearer), &serde_json::json!({})).await?;
+        Ok(page.repositories.into_iter().filter_map(|r| listed(PATH, r)).collect())
+    }
+
+    /// Pins repository `id` for the user whose access token is `bearer` (`lorehub.pin`); pinning a pinned one is Ok.
+    #[allow(dead_code)] // the Pin form (home-activity-and-pins step 7) sends it
+    pub(crate) async fn pin(&self, bearer: &str, id: &RepositoryId) -> Result<(), OpError> {
+        let path = format!("lorehub/repositories/{}/pin", id.hex());
+        self.send(&path, Some(bearer), &serde_json::json!({})).await.map(drop)
+    }
+
+    /// Unpins repository `id` for the user whose access token is `bearer` (`lorehub.unpin`); Ok when it was not pinned.
+    #[allow(dead_code)] // the Unpin form (home-activity-and-pins step 7) sends it
+    pub(crate) async fn unpin(&self, bearer: &str, id: &RepositoryId) -> Result<(), OpError> {
+        let path = format!("lorehub/repositories/{}/unpin", id.hex());
+        self.send(&path, Some(bearer), &serde_json::json!({})).await.map(drop)
+    }
+
+    /// The page after `cursor` (empty: the first) of the branch events of the repositories the user whose access token
+    /// is `bearer` reads, newest first, `limit` rows at most (1 to [`ACTIVITY_PAGE`]; `lorehub.activity`).
+    #[allow(dead_code)] // the home page's activity panel (home-activity-and-pins step 6b) reads it
+    pub(crate) async fn activity(&self, bearer: &str, cursor: &str, limit: u32) -> Result<ActivityPage, OpError> {
+        let body = serde_json::json!({ "cursor": cursor, "limit": limit });
+        self.call("lorehub/activity", Some(bearer), &body).await
     }
 
     /// Creates the repository `name` (`lorehub.create`) as the user whose access token is `bearer`;
@@ -492,6 +566,25 @@ impl Gateway {
         let body = serde_json::json!({ "public": public, "shown_public": shown_public });
         self.send(&path, Some(bearer), &body).await.map(drop)
     }
+}
+
+/// The listed row of `repository`, a row of the op at `path`; none, with a warning, for an id that is not 32 hex digits.
+fn listed(path: &str, repository: Repository) -> Option<ListedRepository> {
+    let Some(id) = RepositoryId::parse(&repository.id) else {
+        tracing::warn!("{path} answered a repository id that is not 32 hex digits; skipped");
+        return None;
+    };
+    Some(ListedRepository {
+        id,
+        name: repository.name,
+        description: repository.description.unwrap_or_default(),
+        default_branch: repository.default_branch.unwrap_or_default(),
+        public: false,
+        actions: repository.actions,
+        last_push_at: repository.last_push_at,
+        last_push_handle: repository.last_push_handle,
+        locks: repository.locks,
+    })
 }
 
 /// The answer of the op at `path` decoded as `T`.

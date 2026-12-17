@@ -28,7 +28,7 @@ use crate::lore::browse::BrowseError;
 use crate::manage_pages::{csrf_ok, Banner};
 use crate::merge_request_pages::token;
 use crate::pages::{ago, rfc3339_ms};
-use crate::pages_history::day_label;
+use crate::pages_history::{day_label, days, Day};
 use crate::repository_names::Names;
 use crate::review_pages::segment;
 use crate::session::Session;
@@ -170,14 +170,6 @@ struct Row {
     when: String,
 }
 
-/// The rows of one day, newest first.
-#[derive(Serialize)]
-struct Day {
-    /// "Today · 23 Nov 2026"; empty for rows the module sent no time for.
-    label: String,
-    rows: Vec<Row>,
-}
-
 #[derive(Serialize)]
 struct NotificationsPage {
     title: &'static str,
@@ -191,7 +183,7 @@ struct NotificationsPage {
     kind: String,
     banner: Option<Banner>,
     /// None when the inbox could not be read.
-    days: Option<Vec<Day>>,
+    days: Option<Vec<Day<Row>>>,
     /// The page's newest position, the `up_to` of Mark all as read; empty when the page holds none.
     newest: String,
     /// The inbox's whole unread count, whatever the chips filter.
@@ -275,19 +267,6 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     })
 }
 
-/// The rows of `items`, newest first, grouped by the day they fall on.
-fn days(items: Vec<Notification>, names: &Names, now: u64) -> Vec<Day> {
-    let mut days: Vec<Day> = Vec::new();
-    for n in items {
-        let (label, row) = row(n, names, now);
-        match days.last_mut() {
-            Some(day) if day.label == label => day.rows.push(row),
-            _ => days.push(Day { label, rows: vec![row] }),
-        }
-    }
-    days
-}
-
 /// The shell bell's line for `n`: its kind's icon and tone, the actor and what happened (a review's `!number`, else
 /// the notification's title), and when.
 pub(crate) fn bell(n: Notification, now: u64) -> BellRow {
@@ -354,7 +333,8 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
         Ok(listed) => {
             let now = now_ms();
             let next = (!listed.next_cursor.is_empty()).then(|| href(scope, &listed.next_cursor));
-            (Some(days(listed.items, &names, now)), listed.newest, Some(listed.unread), next)
+            let rows = listed.items.into_iter().map(|n| row(n, &names, now));
+            (Some(days(rows)), listed.newest, Some(listed.unread), next)
         }
         Err(error) => {
             crate::read_budget::failed(&format!("the notifications of {}", session.user_id), &error);

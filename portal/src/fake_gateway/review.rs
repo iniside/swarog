@@ -1,7 +1,8 @@
 //! The review user ops on the fake gateway, served from in-memory merge requests (`Reviews`): `POST
 //! /review/merge-requests/list` (`review.list`), `POST /review/merge-requests/open-counts` (`review.openCounts`, the
 //! caller reading the repositories of `lorehub.list`), `POST /review/merge-requests` (`review.create`) and `POST
-//! /review/merge-requests/{id}/...` for the eleven ops on one merge request. Every caller is `Reviews::caller_id`, named by its handle in `users`.
+//! /review/merge-requests/{id}/...` for the eleven ops on one merge request, and `POST /review/activity` (`review.activity`).
+//! `review.list` asked `with_review_state` answers each item's review state as `get` computes it. Every caller is `Reviews::caller_id`, named by its handle in `users`.
 //! It keeps the rules a page shows (author only, open only, one open merge request per branch pair, a reply's root)
 //! in reviewapi's order and with its reason texts, a merge request of an `unreadable` repository not found, and the
 //! cap on a comment's or a viewed mark's file path, but not reviewapi's other bounds; cursors are plain offsets, any other cursor text Invalid with reviewapi's malformed-cursor reason.
@@ -43,6 +44,8 @@ pub(crate) struct Reviews {
     pub(crate) viewed: BTreeMap<(String, String), String>,
     /// Repositories of `lorehub.list` the caller cannot read: `review.openCounts` leaves them out.
     pub(crate) unreadable: Vec<String>,
+    /// The events `review.activity` pages (`reviewapi::ReviewActivityEvent` objects), newest first.
+    pub(crate) activity: Vec<Value>,
     /// The answer every op on one merge request but `get` gives, when set.
     pub(crate) write_refusal: Option<(StatusCode, &'static str)>,
     /// The stored merge rules (`reviewapi::RepositoryRules`), `None` for the defaults at revision 0.
@@ -69,6 +72,7 @@ impl Default for Reviews {
             timeline_events: BTreeMap::new(),
             viewed: BTreeMap::new(),
             unreadable: Vec::new(),
+            activity: Vec::new(),
             write_refusal: None,
             rules: None,
             rules_refusal: None,
@@ -280,7 +284,22 @@ impl Reviews {
         let counts = json!({ "open": count("open"), "draft": count("draft"), "merged": count("merged"), "closed": count("closed") });
         let kept = kept.into_iter().filter(|m| state.is_empty() || in_state(m, &state)).collect();
         let (items, next_cursor) = page(kept, body)?;
-        Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "counts": counts })).into_response())
+        let review_states: Vec<Value> = if body["with_review_state"] == true {
+            items.iter().map(|m| self.review_state(m)).collect()
+        } else {
+            Vec::new()
+        };
+        let page = json!({ "items": items, "next_cursor": next_cursor, "counts": counts, "review_states": review_states });
+        Ok(Json(page).into_response())
+    }
+
+    /// The `reviewapi::ListReviewState` of `merge_request`: the reviewers, approvals and merge readiness `get` answers.
+    fn review_state(&self, merge_request: &Value) -> Value {
+        let id = text(merge_request, "id");
+        let reviewers = self.reviewers.get(&id).cloned().unwrap_or_default();
+        let approvals = reviewers.iter().filter(|r| r["state"] == "approved" && r["current"] == true).count();
+        let merge_allowed = self.blockers(merge_request, &reviewers, approvals).is_empty();
+        json!({ "merge_request_id": id, "reviewers": reviewers, "approvals": approvals, "merge_allowed": merge_allowed })
     }
 
     /// The open merge requests of each repository of `body`'s `repositories` in `readable`, sorted, each once.
@@ -708,6 +727,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/review/merge-requests", post(create))
         .route("/review/merge-requests/list", post(list))
         .route("/review/merge-requests/open-counts", post(open_counts))
+        .route("/review/activity", post(activity))
         .route("/review/repositories/{id}/rules/get", post(rules))
         .route("/review/repositories/{id}/rules", post(set_rules))
         .route("/review/repositories/{id}/merge-revisions", post(by_merge_revisions))
@@ -744,6 +764,18 @@ async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(bo
         return fault;
     }
     answer(fake.state.lock().unwrap().reviews.list(&body))
+}
+
+/// `review.activity`: the page of `Reviews::activity` after the offset `cursor`, or `review_activity_status`.
+async fn activity(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+    let status = record(&fake, uri.path().to_string(), &head, &body);
+    let state = fake.state.lock().unwrap();
+    if let Some((status, text)) = status.or(state.review_activity_status.clone()) {
+        return (status, text).into_response();
+    }
+    answer(page(state.reviews.activity.clone(), &body).map(|(items, next_cursor)| {
+        Json(json!({ "items": items, "next_cursor": next_cursor })).into_response()
+    }))
 }
 
 async fn open_counts(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {

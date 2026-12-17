@@ -129,7 +129,13 @@ impl Who {
     /// The filter of `state` this keeps for the user `user_id`, narrowed by `picked`: Mine keeps the user as the
     /// author and Review requested as the reviewer over the picked one.
     fn filter<'a>(self, user_id: &'a str, state: &'a str, picked: &'a Picked) -> ListFilter<'a> {
-        let base = ListFilter { repository: &picked.repository, state, author_id: &picked.author, reviewer_id: &picked.reviewer };
+        let base = ListFilter {
+            repository: &picked.repository,
+            state,
+            author_id: &picked.author,
+            reviewer_id: &picked.reviewer,
+            with_review_state: false,
+        };
         match self {
             Who::Review => ListFilter { reviewer_id: user_id, ..base },
             Who::Mine => ListFilter { author_id: user_id, ..base },
