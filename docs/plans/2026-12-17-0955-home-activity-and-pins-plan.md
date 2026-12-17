@@ -1,4 +1,5 @@
 # LoreHub home: recent activity, pinned repositories and reviewer columns
+Version: 1
 
 Priority: next
 Area: lore
@@ -140,7 +141,7 @@ Agents push under their own user: `tracker agent session … --lore-client` mint
 
 ## Steps
 
-### Step 1: Mockups for agent activity, pins and the home states [mockup-implementer, opus]
+### Step 1 (SWG-174): Mockups for agent activity, pins and the home states [mockup-implementer, opus]
 
 (a) Files:
 - `UILayout/portal/index.html`:
@@ -161,7 +162,7 @@ Agents push under their own user: `tracker agent session … --lore-client` mint
 portal's `day_label` ("Today · 17 Dec 2026"), so the mockup and portal agree. The claude-artifacts copy is
 republished only when the owner says so (no push for now, owner 2026-12-17).
 
-### Step 2: lorehub pinned repositories [core-implementer, opus]
+### Step 2 (SWG-175): lorehub pinned repositories [core-implementer, opus]
 
 (a) Files:
 - `api/lorehub/api/src/lib.rs`: three user ops on `trait User`, each `#[http(..., auth="user")]`:
@@ -194,7 +195,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - `user.deleted` removes pins and a later pin is refused;
   - `pinned` drops a repository the caller lost `read` on.
 
-### Step 3: lorehub.activity [core-implementer, opus]
+### Step 3 (SWG-176): lorehub.activity [core-implementer, opus]
 
 (a) Files:
 - `api/lorehub/api/src/lib.rs`:
@@ -230,7 +231,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - a deleted actor is `unknown`;
   - the cursor pages without a gap or a duplicate at an equal `at`.
 
-### Step 4: review.activity [core-implementer, opus]
+### Step 4 (SWG-177): review.activity [core-implementer, opus]
 
 (a) Files:
 - `api/review/api/src/lib.rs`: `activity(cursor, limit) -> ReviewActivityPage` (`#[http]` under `/review/activity`,
@@ -263,7 +264,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - accounts down gives `unknown`;
   - the keyset is correct at an equal `created_at`.
 
-### Step 5: Review state on review.list rows, on request [core-implementer, opus]
+### Step 5 (SWG-178): Review state on review.list rows, on request [core-implementer, opus]
 
 (a) Files:
 - `api/review/api/src/lib.rs`:
@@ -295,7 +296,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - without the flag, `review_states` is empty and no authz write check runs (counted on a fake `AuthzQuery`);
   - `tracker mr list` (`tools/tracker-cli/src/mr.rs`, by key) still parses.
 
-### Step 6a: Portal gateway, fakes and the day fold [mockup-implementer, opus]
+### Step 6a (SWG-179): Portal gateway, fakes and the day fold [mockup-implementer, opus]
 
 (a) Files:
 - `portal/src/gateway.rs`: `activity`, `pinned`, `pin`, `unpin`.
@@ -312,7 +313,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
 
 (c) A wrapper only, with no rendering. The notifications page tests stay green unchanged, which proves the lift.
 
-### Step 6b: Activity and pinned panels on home [mockup-implementer, opus]
+### Step 6b (SWG-180): Activity and pinned panels on home [mockup-implementer, opus]
 
 (a) Files: `portal/src/home_pages.rs`, `portal/src/templates/home.html`, `portal/src/home_pages_tests.rs`.
 
@@ -333,7 +334,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - pins, and the fallback with no pins;
   - `panel_calls` filters on path, so the existing limit-10 assertions (`home_pages_tests.rs:100,140`) hold.
 
-### Step 7: Reviewer columns and Pin / Unpin forms [mockup-implementer, opus]
+### Step 7 (SWG-181): Reviewer columns and Pin / Unpin forms [mockup-implementer, opus]
 
 (a) Files:
 - `portal/src/review_pages.rs` (`Row` gains optional reviewer chips, approvals and merge state from `review_states`).
@@ -357,7 +358,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - the signed-out repository page has no form;
   - the `/merge-requests` page sends no flag.
 
-### Step 8: Split proof and gate baselines [test-author, opus]
+### Step 8 (SWG-182): Split proof and gate baselines [test-author, opus]
 
 (a) Files:
 - `tools/splitproof`:
@@ -376,7 +377,7 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
 must fail with the subscription removed. Then one `verifyctl` rollout (`safe-verification` skill, one rollout at a
 time).
 
-### Step 9: Docs [docs-writer, sonnet]
+### Step 9 (SWG-183): Docs [docs-writer, sonnet]
 
 (a) Files:
 - `.claude/rules/domain-modules.md`:
