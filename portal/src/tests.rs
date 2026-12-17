@@ -113,7 +113,8 @@ fn the_cookie_secure_opt_out_takes_only_its_spellings() {
 
 fn app() -> axum::Router {
     let config = load(&complete()).expect("complete config");
-    router(Arc::new(Portal::new(config, Timeouts::DEFAULT).expect("portal")))
+    let app = router(Arc::new(Portal::new(config, Timeouts::DEFAULT).expect("portal")));
+    app.layer(axum::extract::connect_info::MockConnectInfo(std::net::SocketAddr::from(([192, 0, 2, 1], 40000))))
 }
 
 async fn get(path: &str) -> axum::response::Response {

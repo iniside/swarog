@@ -343,6 +343,43 @@ async fn forwarded_for_names_the_client_behind_a_trusted_proxy() {
     assert_eq!(portal.logins.len(), 2);
 }
 
+#[tokio::test]
+async fn each_visitor_reaches_the_issuer_and_the_gateway_as_its_own_forwarded_for() {
+    let issuer = FakeIssuer::start().await;
+    let fake_gateway = FakeGateway::over(&FakeLore::default());
+    let mut vars = complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::GATEWAY_URL, format!("http://{}", fake_gateway.serve().await));
+    vars.insert(config::TRUSTED_PROXIES, "10.0.0.0/8".to_string());
+    let (app, portal) = app_with(Portal::new(load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let visitors = [("10.1.2.3:5000", "198.51.100.1", "198.51.100.1"), ("203.0.113.9:5000", "198.51.100.2", "203.0.113.9")];
+    for (peer, browser_forwarded, visitor) in visitors {
+        issuer.take_forwarded();
+        fake_gateway.state.lock().unwrap().calls.clear();
+        let started = start_from(&app, peer, &[browser_forwarded]).await;
+        assert_eq!(started.status(), StatusCode::SEE_OTHER);
+        let cookie = set_cookie(&started, LOGIN_COOKIE).expect("pre-login cookie");
+        let (code, state) = authorize(&Url::parse(&location(&started)).unwrap()).await;
+        let mut request = Request::get(format!("/callback?code={code}&state={state}"))
+            .header(header::COOKIE, format!("{LOGIN_COOKIE}={cookie}"))
+            .header("x-forwarded-for", browser_forwarded)
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        assert_eq!(send(&app, request).await.status(), StatusCode::OK);
+
+        let at_issuer = issuer.take_forwarded();
+        assert!(!at_issuer.is_empty(), "{peer}: the sign-in called the issuer");
+        assert!(at_issuer.iter().all(|f| f.as_deref() == Some(visitor)), "{peer}: {at_issuer:?}");
+        let at_gateway: Vec<Option<String>> = fake_gateway.calls().into_iter().map(|c| c.forwarded_for).collect();
+        assert!(!at_gateway.is_empty(), "{peer}: the sign-in called the gateway");
+        assert!(at_gateway.iter().all(|f| f.as_deref() == Some(visitor)), "{peer}: {at_gateway:?}");
+    }
+
+    let _ = portal.issuer.refresh(&portal.config, "outside-any-request").await;
+    assert_eq!(issuer.take_forwarded(), [None], "a call outside a request names no visitor");
+}
+
 /// The finishing sign-in page `response` answers: the shared parts every one shows (state, handle,
 /// no script but boot.js, which applies the theme), checked here; its body with minijinja's escaped slashes read back as `/`.
 async fn finishing(response: Response) -> String {

@@ -53,6 +53,7 @@ mod tracker_items_pages;
 mod tracker_pages;
 mod tracker_settings_pages;
 mod views;
+mod visitor;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -263,6 +264,7 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(auth::routes::routes())
         .merge(assets::routes())
+        .layer(middleware::from_fn_with_state(portal.clone(), visitor::scope))
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log))
         // Outermost, so the access log line is inside the request's span.

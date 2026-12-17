@@ -1,17 +1,16 @@
 //! The sign-in and sign-out routes, and the layers that keep a session's login fresh: one sends a
 //! request without a live session to `/login`, the other serves it as an anonymous visitor.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::header::{RETRY_AFTER, SET_COOKIE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Form, Router};
+use axum::{Extension, Form, Router};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 
@@ -19,10 +18,10 @@ use super::refresh::{keep_fresh, Fresh};
 use super::{deadline, AuthError};
 use crate::browse_pages::COUNT_BUDGET;
 use crate::config::CALLBACK_PATH;
-use crate::limiter::client_ip;
 use crate::pages::Failure;
 use crate::request_id;
 use crate::session::{random_token, Login, PreLogin, ProfileCache, Session, LOGIN_COOKIE, LOGIN_TTL, SESSION_COOKIE};
+use crate::visitor::Visitor;
 use crate::Portal;
 
 /// `GET /login` (the sign-in page), `POST /login` (start a sign-in), `GET /callback` and
@@ -104,11 +103,9 @@ async fn sign_in_page(State(portal): State<Arc<Portal>>, Query(query): Query<Ret
 /// A client over its sign-in limit (owner decision Q2) gets 429 and nothing is stored.
 async fn start(
     State(portal): State<Arc<Portal>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
+    Extension(Visitor(client)): Extension<Visitor>,
     Form(form): Form<ReturnTo>,
 ) -> Response {
-    let client = client_ip(peer.ip(), &headers, &portal.config.trusted_proxies);
     if !portal.login_limiter.allow(client, Instant::now()) {
         tracing::warn!("sign-in refused: {client} is over its sign-in limit");
         let message = "Too many sign-in attempts from your address. Wait a moment.";
@@ -249,7 +246,7 @@ pub(crate) async fn require_session(
 /// is over the anonymous limit: then 429, nothing read.
 pub(crate) async fn optional_session(
     State(portal): State<Arc<Portal>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(Visitor(client)): Extension<Visitor>,
     jar: CookieJar,
     mut request: Request,
     next: Next,
@@ -270,7 +267,6 @@ pub(crate) async fn optional_session(
             }
         }
     }
-    let client = client_ip(peer.ip(), request.headers(), &portal.config.trusted_proxies);
     let mut response = if portal.anonymous_limiter.allow(client, now) {
         request.extensions_mut().insert(None::<Arc<Session>>);
         next.run(request).await

@@ -263,7 +263,7 @@ impl Gateway {
             Method::Get => self.http.get(url),
             Method::Post => self.http.post(url),
         };
-        let mut request = request.header(API_KEY_HEADER, self.api_key.clone());
+        let mut request = crate::visitor::forward(request).header(API_KEY_HEADER, self.api_key.clone());
         if let Some(bearer) = bearer {
             let mut authorization = HeaderValue::from_str(&format!("Bearer {bearer}"))
                 .map_err(|_| OpError::Failed("the session's access token is not a header value".to_string()))?;

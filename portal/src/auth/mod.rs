@@ -25,6 +25,7 @@ use url::Url;
 
 use crate::config::{Config, PublicClient};
 use crate::session::PreLogin;
+use crate::visitor::forward;
 
 /// The bounds of one issuer or loreserver call: its dial and the whole call.
 #[derive(Clone, Copy, Debug)]
@@ -167,7 +168,7 @@ impl Issuer {
         self.discovery
             .get_or_try_init(|| async {
                 let url = format!("{}/.well-known/openid-configuration", config.issuer.as_str().trim_end_matches('/'));
-                let found: Discovery = self.http.get(url).send().await?.error_for_status()?.json().await?;
+                let found: Discovery = forward(self.http.get(url)).send().await?.error_for_status()?.json().await?;
                 if found.issuer != config.issuer.as_str() {
                     return Err(AuthError::Invalid(format!("discovery names issuer {:?}", found.issuer)));
                 }
@@ -256,7 +257,7 @@ impl Issuer {
             ("client_id", config.client_id.as_str()),
             ("client_secret", config.client_secret.expose()),
         ];
-        let response = self.http.post(endpoint).form(&form).send().await?;
+        let response = forward(self.http.post(endpoint)).form(&form).send().await?;
         if !response.status().is_success() {
             return Err(failure("revocation endpoint", response, AuthError::Invalid).await);
         }
@@ -279,7 +280,7 @@ impl Issuer {
         let endpoint = &self.discovery(config).await?.token_endpoint;
         let mut form = grant.to_vec();
         form.extend([("client_id", client.0), ("client_secret", client.1)]);
-        let response = self.http.post(endpoint).form(&form).send().await?;
+        let response = forward(self.http.post(endpoint)).form(&form).send().await?;
         if !response.status().is_success() {
             // No OAuth answer (a proxy's page): the issuer is not refusing this grant.
             return Err(failure("token endpoint", response, AuthError::Unreachable).await);
@@ -301,7 +302,7 @@ impl Issuer {
         if header.alg != Algorithm::ES256 || header.typ.as_deref() != Some("JWT") {
             return Err(invalid("not an ES256 JWT"));
         }
-        let keys: JwkSet = self.http.get(&discovery.jwks_uri).send().await?.error_for_status()?.json().await?;
+        let keys: JwkSet = forward(self.http.get(&discovery.jwks_uri)).send().await?.error_for_status()?.json().await?;
         let jwk = header.kid.as_deref().and_then(|kid| keys.find(kid)).ok_or_else(|| invalid("unknown kid"))?;
         let key = DecodingKey::from_jwk(jwk).map_err(|e| invalid(&e.to_string()))?;
         let mut validation = Validation::new(Algorithm::ES256);

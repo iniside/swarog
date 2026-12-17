@@ -38,6 +38,7 @@ pub(crate) struct Call {
     pub(crate) path: String,
     pub(crate) api_key: Option<String>,
     pub(crate) bearer: Option<String>,
+    pub(crate) forwarded_for: Option<String>,
     pub(crate) body: serde_json::Value,
 }
 
@@ -198,6 +199,7 @@ fn record(
         path,
         api_key: text(API_KEY_HEADER),
         bearer: text(header::AUTHORIZATION.as_str()),
+        forwarded_for: text("x-forwarded-for"),
         body: body.clone(),
     };
     let mut state = fake.state.lock().unwrap();

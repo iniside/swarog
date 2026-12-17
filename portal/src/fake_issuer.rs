@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Form, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -102,6 +102,8 @@ struct Fake {
     /// The repositories (hex ids) the anonymous client holds `public-viewer` on.
     public: Mutex<HashSet<String>>,
     anonymous: AtomicUsize,
+    /// The `X-Forwarded-For` of every token and JWKS request, oldest first.
+    forwarded: Mutex<Vec<Option<String>>>,
 }
 
 /// A running fake issuer; dropping it stops the server.
@@ -144,6 +146,7 @@ impl FakeIssuer {
             exchanges: AtomicUsize::new(0),
             public: Mutex::new(HashSet::new()),
             anonymous: AtomicUsize::new(0),
+            forwarded: Mutex::new(Vec::new()),
         });
         let app = Router::new()
             .route("/accounts/oidc/.well-known/openid-configuration", get(discovery))
@@ -189,6 +192,11 @@ impl FakeIssuer {
         self.fake.anonymous.load(Ordering::SeqCst)
     }
 
+    /// The `X-Forwarded-For` of every token and JWKS request since the last call, oldest first.
+    pub(crate) fn take_forwarded(&self) -> Vec<Option<String>> {
+        std::mem::take(&mut *self.fake.forwarded.lock().unwrap())
+    }
+
     /// Every token revoked so far, oldest first.
     pub(crate) fn revoked(&self) -> Vec<String> {
         self.fake.revoked.lock().unwrap().clone()
@@ -223,8 +231,14 @@ async fn discovery(State(fake): State<Arc<Fake>>) -> Response {
     .into_response()
 }
 
-async fn jwks(State(fake): State<Arc<Fake>>) -> Response {
+async fn jwks(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+    record_forwarded(&fake, &headers);
     Json(json!({ "keys": [fake.jwk] })).into_response()
+}
+
+fn record_forwarded(fake: &Fake, headers: &HeaderMap) {
+    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    fake.forwarded.lock().unwrap().push(forwarded);
 }
 
 async fn authorize(State(fake): State<Arc<Fake>>, Query(query): Query<HashMap<String, String>>) -> Response {
@@ -255,7 +269,8 @@ fn refusal(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-async fn token(State(fake): State<Arc<Fake>>, Form(form): Form<HashMap<String, String>>) -> Response {
+async fn token(State(fake): State<Arc<Fake>>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    record_forwarded(&fake, &headers);
     let param = |name: &str| form.get(name).map(String::as_str);
     let anonymous =
         param("client_id") == Some(PUBLIC_CLIENT_ID) && param("client_secret") == Some(PUBLIC_CLIENT_SECRET);
