@@ -8,7 +8,7 @@ use opsapi::{Error, Status};
 use reviewapi::{
     DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES,
     MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS,
-    MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
+    MAX_ACTIVITY_LIMIT, MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
     SIDE_OLD,
 };
 
@@ -223,6 +223,10 @@ pub(crate) fn check_timeline_limit(limit: i64) -> Result<i64, Error> {
 
 pub(crate) fn check_revision_comments_limit(limit: i64) -> Result<i64, Error> {
     resolve_limit_capped(limit, MAX_REVISION_COMMENTS_LIMIT)
+}
+
+pub(crate) fn check_activity_limit(limit: i64) -> Result<i64, Error> {
+    resolve_limit_capped(limit, MAX_ACTIVITY_LIMIT)
 }
 
 /// base64url-no-pad over `"{micros}|{id}"`.

@@ -25,6 +25,7 @@
 //! computes the merge gate from it, the reviewers' verdicts at the current head and the author's
 //! override (`override_review`) when it was recorded at that head.
 
+mod activity;
 mod auto_open;
 mod checks;
 pub mod conformance;
@@ -48,7 +49,7 @@ pub use service::Service;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use accountsapi::Directory;
+use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use lifecycle::{Context, Ddl, Module};
@@ -327,7 +328,7 @@ impl Module for Review {
     }
 
     /// Sync dependencies: authz answers every op, lorehub the heads and merged detection, accounts the
-    /// handles.
+    /// handles and the agents' owners.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "lorehub".into(), "accounts".into()]
     }
@@ -405,6 +406,10 @@ impl Module for Review {
                 "CREATE INDEX timeline_events_mr_idx ON review.timeline_events (merge_request_id, created_at, id)",
             )
             .index(
+                "review.timeline_events_activity_idx",
+                "CREATE INDEX timeline_events_activity_idx ON review.timeline_events (created_at DESC, id DESC)",
+            )
+            .index(
                 "review.revision_comments_repo_rev_idx",
                 "CREATE INDEX revision_comments_repo_rev_idx \
                  ON review.revision_comments (repository, revision, created_at, id)",
@@ -420,6 +425,7 @@ impl Module for Review {
         let _ = svc.query.set(registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY));
         let _ = svc.revisions.set(registry.require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY));
         let _ = svc.directory.set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
+        let _ = svc.agents.set(registry.require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY));
 
         for op in reviewapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);

@@ -6,7 +6,8 @@ use base64::Engine;
 use opsapi::{ArgSource, AuthReq, RetryMode};
 use std::collections::{BTreeMap, BTreeSet};
 
-const READS: [&str; 8] = [
+const READS: [&str; 9] = [
+    "review.activity",
     "review.byMergeRevisions",
     "review.get",
     "review.list",
@@ -108,6 +109,11 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             assert!(path_args.is_empty(), "{}", op.method);
             continue;
         }
+        if op.method == "review.activity" {
+            assert!(path_args.is_empty(), "{}", op.method);
+            assert_eq!(op.path, "/review/activity");
+            continue;
+        }
         if ["review.revisionComments", "review.commentRevision"].contains(&op.method.as_str()) {
             assert_eq!(path_args.len(), 2, "{}", op.method);
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
@@ -147,6 +153,7 @@ fn every_op_answers_its_success_code() {
     let success: BTreeMap<String, u16> =
         user_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
     let expected: BTreeMap<String, u16> = [
+        ("review.activity", 200),
         ("review.byMergeRevisions", 200),
         ("review.close", 200),
         ("review.comment", 201),

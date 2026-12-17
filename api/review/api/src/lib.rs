@@ -116,6 +116,16 @@ pub const TIMELINE_MERGED: &str = "merged";
 /// [`TimelineEvent::kind`] when the author overrides review blockers.
 pub const TIMELINE_OVERRIDDEN: &str = "overridden";
 
+/// [`ReviewActivityEvent::actor_kind`] of an agent account, named with its owner in `agent_of_handle`.
+pub const ACTOR_AGENT: &str = "agent";
+/// [`ReviewActivityEvent::actor_kind`] of a person, set only when accounts answered both lookups.
+pub const ACTOR_PERSON: &str = "person";
+/// [`ReviewActivityEvent::actor_kind`] when accounts did not answer, or the actor is no longer a user.
+pub const ACTOR_UNKNOWN: &str = "unknown";
+
+/// The most events one [`User::activity`] page carries; `limit == 0` uses it too.
+pub const MAX_ACTIVITY_LIMIT: i64 = 50;
+
 /// [`MergeRequest::state`] of a merge request open for review.
 pub const STATE_OPEN: &str = "open";
 
@@ -389,6 +399,38 @@ pub struct TimelineEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimelinePage {
     pub items: Vec<TimelineEvent>,
+    pub next_cursor: String,
+}
+
+/// One lifecycle event of [`User::activity`]: its merge request, what happened and who did it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewActivityEvent {
+    pub merge_request_id: String,
+    pub number: i64,
+    pub title: String,
+    pub repository: String,
+    /// [`TIMELINE_OPENED`], [`TIMELINE_READY`], [`TIMELINE_REVIEWED`], [`TIMELINE_MERGED`],
+    /// [`TIMELINE_CLOSED`], [`TIMELINE_REOPENED`] or [`TIMELINE_OVERRIDDEN`].
+    pub kind: String,
+    /// The reviewer's verdict on a [`TIMELINE_REVIEWED`] event, else empty.
+    pub verdict: String,
+    /// Empty once the actor's account is purged.
+    pub actor_id: String,
+    /// Empty when neither the event nor accounts name the actor.
+    pub actor_handle: String,
+    /// [`ACTOR_AGENT`], [`ACTOR_PERSON`] or [`ACTOR_UNKNOWN`].
+    pub actor_kind: String,
+    /// The owner's handle of an [`ACTOR_AGENT`].
+    #[serde(default)]
+    pub agent_of_handle: Option<String>,
+    /// RFC3339.
+    pub at: String,
+}
+
+/// One page of [`User::activity`], newest first. `next_cursor` is opaque and EMPTY on the last page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewActivityPage {
+    pub items: Vec<ReviewActivityEvent>,
     pub next_cursor: String,
 }
 
@@ -683,6 +725,16 @@ pub trait User: Send + Sync {
         cursor: String,
         limit: i64,
     ) -> Result<TimelinePage, Error>;
+
+    /// One page of lifecycle events (opened, ready, reviewed, merged, closed, reopened,
+    /// overridden) of merge requests in the repositories the caller may read, newest first and
+    /// keyset-paged by `cursor`. A repository being purged is left out. `limit == 0` uses
+    /// [`MAX_ACTIVITY_LIMIT`], which also clamps a larger one; a negative one is Invalid. Each
+    /// actor is labelled through accounts once per page; a failed lookup leaves the actor
+    /// [`ACTOR_UNKNOWN`] and never fails the page.
+    #[http(verb = "POST", path = "/review/activity", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn activity(&self, identity: Identity, cursor: String, limit: i64) -> Result<ReviewActivityPage, Error>;
 
     /// [`User::list`] of one `repository` for anyone who may read it without signing in: lorehub's
     /// anonymous client must hold `read` there (`lorehubapi::Revisions::public_read`), else NotFound,

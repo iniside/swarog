@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::Directory;
+use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
 use bus::{AnyTx, Bus};
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
+    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules, ReviewActivityPage,
     ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES,
     MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_OVERRIDE_REASON_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
     REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_OVERRIDDEN, TIMELINE_READY,
@@ -36,6 +36,7 @@ pub struct Service {
     pub(crate) query: OnceLock<Arc<dyn AuthzQuery>>,
     pub(crate) revisions: OnceLock<Arc<dyn Revisions>>,
     pub(crate) directory: OnceLock<Arc<dyn Directory>>,
+    pub(crate) agents: OnceLock<Arc<dyn Agents>>,
 }
 
 impl Service {
@@ -46,6 +47,7 @@ impl Service {
             query: OnceLock::new(),
             revisions: OnceLock::new(),
             directory: OnceLock::new(),
+            agents: OnceLock::new(),
         }
     }
 
@@ -59,6 +61,10 @@ impl Service {
 
     pub(crate) fn directory(&self) -> &Arc<dyn Directory> {
         self.directory.get().expect("review.init must resolve the accounts directory before any op")
+    }
+
+    pub(crate) fn agents(&self) -> &Arc<dyn Agents> {
+        self.agents.get().expect("review.init must resolve accounts' agents before any op")
     }
 }
 
@@ -724,6 +730,11 @@ impl User for Service {
     ) -> Result<TimelinePage, Error> {
         let caller = Self::caller(&identity)?;
         self.timeline_as(Reader::User(&caller), merge_request_id, cursor, limit).await
+    }
+
+    async fn activity(&self, identity: Identity, cursor: String, limit: i64) -> Result<ReviewActivityPage, Error> {
+        let caller = Self::caller(&identity)?;
+        self.activity_for(&caller, cursor, limit).await
     }
 
     async fn public_list(

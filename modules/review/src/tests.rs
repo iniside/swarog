@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
+use accountsapi::{AgentParent, Agents, Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources, RoleInfo};
 use lifecycle::{Context, Module};
@@ -30,6 +30,8 @@ use crate::checks::{
 };
 use crate::{Review, Service};
 
+#[path = "activity_tests.rs"]
+mod activity;
 #[path = "auto_open_tests.rs"]
 mod auto_open;
 #[path = "merge_checks_tests.rs"]
@@ -464,6 +466,33 @@ impl Directory for FakeDirectory {
     }
 }
 
+/// accounts' agent relation: agent id to parent id, or unreachable while `down`.
+#[derive(Default)]
+struct FakeAgents {
+    parents: Mutex<HashMap<String, String>>,
+    down: Mutex<bool>,
+}
+
+impl FakeAgents {
+    fn insert(&self, agent: &str, parent: &str) {
+        self.parents.lock().unwrap().insert(agent.to_string(), parent.to_string());
+    }
+}
+
+#[async_trait]
+impl Agents for FakeAgents {
+    async fn parents_of(&self, ids: Vec<String>) -> Result<Vec<AgentParent>, Error> {
+        if *self.down.lock().unwrap() {
+            return Err(Error::unavailable("fake accounts down"));
+        }
+        let parents = self.parents.lock().unwrap();
+        Ok(ids
+            .iter()
+            .filter_map(|id| parents.get(id).map(|p| AgentParent { agent_id: id.clone(), parent_id: p.clone() }))
+            .collect())
+    }
+}
+
 // ---- harness ----
 
 async fn ensure_schema(pool: &PgPool) {
@@ -480,6 +509,7 @@ struct Fixture {
     authz: Arc<FakeAuthz>,
     lore: Arc<FakeLore>,
     directory: Arc<FakeDirectory>,
+    agents: Arc<FakeAgents>,
 }
 
 fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
@@ -494,7 +524,9 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     svc.query.set(authz.clone()).ok().expect("authz set once");
     svc.revisions.set(lore.clone()).ok().expect("lore set once");
     svc.directory.set(directory.clone()).ok().expect("directory set once");
-    Fixture { svc, authz, lore, directory }
+    let agents = Arc::new(FakeAgents::default());
+    svc.agents.set(agents.clone()).ok().expect("agents set once");
+    Fixture { svc, authz, lore, directory, agents }
 }
 
 /// A real durable plane over the live pool; the context must outlive the test body.
