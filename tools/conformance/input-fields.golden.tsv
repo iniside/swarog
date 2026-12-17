@@ -180,6 +180,7 @@ groups.roleOf	group_id	wire
 groups.roleOf	user_id	wire
 inventory.grant	item_id	external
 inventory.listCharacter	character_id	external
+lorehub.activity	cursor	external
 lorehub.addMember	handle	external
 lorehub.addMember	repository	external
 lorehub.addMember	role	external
@@ -204,6 +205,7 @@ lorehub.mergedHeads	head	wire
 lorehub.mergedHeads	repository	wire
 lorehub.mergedHeads	stop_at	wire
 lorehub.myLocks	cursor	external
+lorehub.pin	repository	external
 lorehub.protect	branch	external
 lorehub.protect	repository	external
 lorehub.publicList	cursor	external
@@ -215,6 +217,7 @@ lorehub.removeMember	repository	external
 lorehub.removeMember	shown_role	external
 lorehub.removeMember	user	external
 lorehub.setVisibility	repository	external
+lorehub.unpin	repository	external
 lorehub.users	ids	external
 lorehub.users	repository	external
 match.report	Loser	external
@@ -235,6 +238,7 @@ party.kick	user_id	external
 party.promote	user_id	external
 party.setReady	state	external
 rating.mmr	player_id	wire
+review.activity	cursor	external
 review.byMergeRevisions	repository	external
 review.byMergeRevisions	revisions	external
 review.close	merge_request_id	external

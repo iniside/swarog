@@ -260,6 +260,14 @@ pub fn conformance_list_cursor_rejected(len: usize) -> bool {
     })
 }
 
+/// The cap's own Invalid only, as for `list`: the cursor is decoded before the limit or any store read.
+#[doc(hidden)]
+pub fn conformance_activity_cursor_rejected(len: usize) -> bool {
+    outcome(|svc| async move { svc.activity(user(), hex(len), 10).await }, |e| {
+        cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
+    })
+}
+
 /// Within the cap an id that is not one of ours answers NotFound before any store read.
 #[doc(hidden)]
 pub fn conformance_get_merge_request_id_rejected(len: usize) -> bool {

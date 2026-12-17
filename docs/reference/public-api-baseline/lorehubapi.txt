@@ -23,6 +23,7 @@ pub const lorehubapi::reasons::NAME_MISMATCH: &str
 pub const lorehubapi::reasons::NAME_TAKEN: &str
 pub const lorehubapi::reasons::NOT_A_ROLE: &str
 pub const lorehubapi::reasons::NO_SUCH_BRANCH: &str
+pub const lorehubapi::reasons::PIN_LIMIT: &str
 pub const lorehubapi::reasons::PUBLIC_NOT_CONFIGURED: &str
 pub const lorehubapi::reasons::PUBLIC_ROLE_MISSING: &str
 pub const lorehubapi::reasons::PUBLIC_ROLE_TOO_BROAD: &str
@@ -169,6 +170,39 @@ pub fn lorehubapi::revisions_rpc::operations(alloc::rcs::arc::Arc<(dyn lorehubap
 pub fn lorehubapi::revisions_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn lorehubapi::revisions_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub mod lorehubapi::user_rpc
+pub struct lorehubapi::user_rpc::ActivityRequest
+pub lorehubapi::user_rpc::ActivityRequest::cursor: alloc::string::String
+pub lorehubapi::user_rpc::ActivityRequest::limit: u32
+impl core::default::Default for lorehubapi::user_rpc::ActivityRequest
+pub fn lorehubapi::user_rpc::ActivityRequest::default() -> Self
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::ActivityRequest
+pub fn lorehubapi::user_rpc::ActivityRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::ActivityRequest where lorehubapi::user_rpc::ActivityRequest: core::default::Default
+pub fn lorehubapi::user_rpc::ActivityRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::ActivityRequest
+impl core::marker::Freeze for lorehubapi::user_rpc::ActivityRequest
+impl core::marker::Send for lorehubapi::user_rpc::ActivityRequest
+impl core::marker::Sync for lorehubapi::user_rpc::ActivityRequest
+impl core::marker::Unpin for lorehubapi::user_rpc::ActivityRequest
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::ActivityRequest
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::ActivityRequest
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::ActivityRequest
+pub struct lorehubapi::user_rpc::ActivityResponse
+pub lorehubapi::user_rpc::ActivityResponse::err: alloc::string::String
+pub lorehubapi::user_rpc::ActivityResponse::status: opsapi::Status
+pub lorehubapi::user_rpc::ActivityResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::ActivityResponse
+pub fn lorehubapi::user_rpc::ActivityResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::ActivityResponse
+pub fn lorehubapi::user_rpc::ActivityResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::ActivityResponse
+impl core::marker::Freeze for lorehubapi::user_rpc::ActivityResponse
+impl core::marker::Send for lorehubapi::user_rpc::ActivityResponse
+impl core::marker::Sync for lorehubapi::user_rpc::ActivityResponse
+impl core::marker::Unpin for lorehubapi::user_rpc::ActivityResponse
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::ActivityResponse
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::ActivityResponse
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::ActivityResponse
 pub struct lorehubapi::user_rpc::AddMemberRequest
 pub lorehubapi::user_rpc::AddMemberRequest::handle: alloc::string::String
 pub lorehubapi::user_rpc::AddMemberRequest::repository: alloc::string::String
@@ -437,6 +471,68 @@ impl core::marker::Unpin for lorehubapi::user_rpc::MyLocksResponse
 impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::MyLocksResponse
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::MyLocksResponse
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::MyLocksResponse
+pub struct lorehubapi::user_rpc::PinRequest
+pub lorehubapi::user_rpc::PinRequest::repository: alloc::string::String
+impl core::default::Default for lorehubapi::user_rpc::PinRequest
+pub fn lorehubapi::user_rpc::PinRequest::default() -> Self
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::PinRequest
+pub fn lorehubapi::user_rpc::PinRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::PinRequest where lorehubapi::user_rpc::PinRequest: core::default::Default
+pub fn lorehubapi::user_rpc::PinRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::PinRequest
+impl core::marker::Freeze for lorehubapi::user_rpc::PinRequest
+impl core::marker::Send for lorehubapi::user_rpc::PinRequest
+impl core::marker::Sync for lorehubapi::user_rpc::PinRequest
+impl core::marker::Unpin for lorehubapi::user_rpc::PinRequest
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::PinRequest
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::PinRequest
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::PinRequest
+pub struct lorehubapi::user_rpc::PinResponse
+pub lorehubapi::user_rpc::PinResponse::err: alloc::string::String
+pub lorehubapi::user_rpc::PinResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::PinResponse
+pub fn lorehubapi::user_rpc::PinResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::PinResponse
+pub fn lorehubapi::user_rpc::PinResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::PinResponse
+impl core::marker::Freeze for lorehubapi::user_rpc::PinResponse
+impl core::marker::Send for lorehubapi::user_rpc::PinResponse
+impl core::marker::Sync for lorehubapi::user_rpc::PinResponse
+impl core::marker::Unpin for lorehubapi::user_rpc::PinResponse
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::PinResponse
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::PinResponse
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::PinResponse
+pub struct lorehubapi::user_rpc::PinnedRequest
+impl core::default::Default for lorehubapi::user_rpc::PinnedRequest
+pub fn lorehubapi::user_rpc::PinnedRequest::default() -> Self
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::PinnedRequest
+pub fn lorehubapi::user_rpc::PinnedRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::PinnedRequest where lorehubapi::user_rpc::PinnedRequest: core::default::Default
+pub fn lorehubapi::user_rpc::PinnedRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::PinnedRequest
+impl core::marker::Freeze for lorehubapi::user_rpc::PinnedRequest
+impl core::marker::Send for lorehubapi::user_rpc::PinnedRequest
+impl core::marker::Sync for lorehubapi::user_rpc::PinnedRequest
+impl core::marker::Unpin for lorehubapi::user_rpc::PinnedRequest
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::PinnedRequest
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::PinnedRequest
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::PinnedRequest
+pub struct lorehubapi::user_rpc::PinnedResponse
+pub lorehubapi::user_rpc::PinnedResponse::err: alloc::string::String
+pub lorehubapi::user_rpc::PinnedResponse::status: opsapi::Status
+pub lorehubapi::user_rpc::PinnedResponse::value: serde_json::value::Value
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::PinnedResponse
+pub fn lorehubapi::user_rpc::PinnedResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::PinnedResponse
+pub fn lorehubapi::user_rpc::PinnedResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::PinnedResponse
+impl core::marker::Freeze for lorehubapi::user_rpc::PinnedResponse
+impl core::marker::Send for lorehubapi::user_rpc::PinnedResponse
+impl core::marker::Sync for lorehubapi::user_rpc::PinnedResponse
+impl core::marker::Unpin for lorehubapi::user_rpc::PinnedResponse
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::PinnedResponse
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::PinnedResponse
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::PinnedResponse
 pub struct lorehubapi::user_rpc::ProtectRequest
 pub lorehubapi::user_rpc::ProtectRequest::branch: alloc::string::String
 pub lorehubapi::user_rpc::ProtectRequest::protected: bool
@@ -604,6 +700,37 @@ impl core::marker::Unpin for lorehubapi::user_rpc::SetVisibilityResponse
 impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::SetVisibilityResponse
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::SetVisibilityResponse
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::SetVisibilityResponse
+pub struct lorehubapi::user_rpc::UnpinRequest
+pub lorehubapi::user_rpc::UnpinRequest::repository: alloc::string::String
+impl core::default::Default for lorehubapi::user_rpc::UnpinRequest
+pub fn lorehubapi::user_rpc::UnpinRequest::default() -> Self
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::UnpinRequest
+pub fn lorehubapi::user_rpc::UnpinRequest::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::UnpinRequest where lorehubapi::user_rpc::UnpinRequest: core::default::Default
+pub fn lorehubapi::user_rpc::UnpinRequest::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::UnpinRequest
+impl core::marker::Freeze for lorehubapi::user_rpc::UnpinRequest
+impl core::marker::Send for lorehubapi::user_rpc::UnpinRequest
+impl core::marker::Sync for lorehubapi::user_rpc::UnpinRequest
+impl core::marker::Unpin for lorehubapi::user_rpc::UnpinRequest
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::UnpinRequest
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::UnpinRequest
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::UnpinRequest
+pub struct lorehubapi::user_rpc::UnpinResponse
+pub lorehubapi::user_rpc::UnpinResponse::err: alloc::string::String
+pub lorehubapi::user_rpc::UnpinResponse::status: opsapi::Status
+impl serde_core::ser::Serialize for lorehubapi::user_rpc::UnpinResponse
+pub fn lorehubapi::user_rpc::UnpinResponse::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::user_rpc::UnpinResponse
+pub fn lorehubapi::user_rpc::UnpinResponse::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::user_rpc::UnpinResponse
+impl core::marker::Freeze for lorehubapi::user_rpc::UnpinResponse
+impl core::marker::Send for lorehubapi::user_rpc::UnpinResponse
+impl core::marker::Sync for lorehubapi::user_rpc::UnpinResponse
+impl core::marker::Unpin for lorehubapi::user_rpc::UnpinResponse
+impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::UnpinResponse
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::UnpinResponse
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::UnpinResponse
 pub struct lorehubapi::user_rpc::UsersRequest
 pub lorehubapi::user_rpc::UsersRequest::ids: alloc::vec::Vec<alloc::string::String>
 pub lorehubapi::user_rpc::UsersRequest::repository: alloc::string::String
@@ -637,6 +764,7 @@ impl core::marker::Unpin for lorehubapi::user_rpc::UsersResponse
 impl core::marker::UnsafeUnpin for lorehubapi::user_rpc::UsersResponse
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::user_rpc::UsersResponse
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::user_rpc::UsersResponse
+pub const lorehubapi::user_rpc::METHOD_ACTIVITY: &str
 pub const lorehubapi::user_rpc::METHOD_ADD_MEMBER: &str
 pub const lorehubapi::user_rpc::METHOD_CHANGE_MEMBER: &str
 pub const lorehubapi::user_rpc::METHOD_CREATE: &str
@@ -645,11 +773,14 @@ pub const lorehubapi::user_rpc::METHOD_LIST: &str
 pub const lorehubapi::user_rpc::METHOD_LOCKS: &str
 pub const lorehubapi::user_rpc::METHOD_MEMBERS: &str
 pub const lorehubapi::user_rpc::METHOD_MY_LOCKS: &str
+pub const lorehubapi::user_rpc::METHOD_PIN: &str
+pub const lorehubapi::user_rpc::METHOD_PINNED: &str
 pub const lorehubapi::user_rpc::METHOD_PROTECT: &str
 pub const lorehubapi::user_rpc::METHOD_PUBLIC_LIST: &str
 pub const lorehubapi::user_rpc::METHOD_PUBLIC_LOCKS: &str
 pub const lorehubapi::user_rpc::METHOD_REMOVE_MEMBER: &str
 pub const lorehubapi::user_rpc::METHOD_SET_VISIBILITY: &str
+pub const lorehubapi::user_rpc::METHOD_UNPIN: &str
 pub const lorehubapi::user_rpc::METHOD_USERS: &str
 pub const lorehubapi::user_rpc::REGISTRY_KEY: &str
 pub fn lorehubapi::user_rpc::describe() -> opsapi::DescribeManifest
@@ -681,6 +812,65 @@ impl core::marker::Unpin for lorehubapi::Visibility
 impl core::marker::UnsafeUnpin for lorehubapi::Visibility
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::Visibility
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::Visibility
+pub struct lorehubapi::ActivityEvent
+pub lorehubapi::ActivityEvent::actor_handle: core::option::Option<alloc::string::String>
+pub lorehubapi::ActivityEvent::actor_id: core::option::Option<alloc::string::String>
+pub lorehubapi::ActivityEvent::actor_kind: alloc::string::String
+pub lorehubapi::ActivityEvent::agent_of_handle: core::option::Option<alloc::string::String>
+pub lorehubapi::ActivityEvent::at: alloc::string::String
+pub lorehubapi::ActivityEvent::branch_name: alloc::string::String
+pub lorehubapi::ActivityEvent::kind: alloc::string::String
+pub lorehubapi::ActivityEvent::message: core::option::Option<alloc::string::String>
+pub lorehubapi::ActivityEvent::repository: alloc::string::String
+pub lorehubapi::ActivityEvent::repository_name: alloc::string::String
+pub lorehubapi::ActivityEvent::revision_count: u32
+pub lorehubapi::ActivityEvent::revision_number: core::option::Option<u64>
+pub lorehubapi::ActivityEvent::revisions_truncated: bool
+impl core::clone::Clone for lorehubapi::ActivityEvent
+pub fn lorehubapi::ActivityEvent::clone(&self) -> Self
+impl core::cmp::Eq for lorehubapi::ActivityEvent
+impl core::cmp::PartialEq for lorehubapi::ActivityEvent
+pub fn lorehubapi::ActivityEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for lorehubapi::ActivityEvent
+pub fn lorehubapi::ActivityEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubapi::ActivityEvent
+impl serde_core::ser::Serialize for lorehubapi::ActivityEvent
+pub fn lorehubapi::ActivityEvent::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::ActivityEvent
+pub fn lorehubapi::ActivityEvent::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::ActivityEvent
+impl core::marker::Freeze for lorehubapi::ActivityEvent
+impl core::marker::Send for lorehubapi::ActivityEvent
+impl core::marker::Sync for lorehubapi::ActivityEvent
+impl core::marker::Unpin for lorehubapi::ActivityEvent
+impl core::marker::UnsafeUnpin for lorehubapi::ActivityEvent
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::ActivityEvent
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::ActivityEvent
+pub struct lorehubapi::ActivityPage
+pub lorehubapi::ActivityPage::items: alloc::vec::Vec<lorehubapi::ActivityEvent>
+pub lorehubapi::ActivityPage::next: alloc::string::String
+impl core::clone::Clone for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::clone(&self) -> Self
+impl core::cmp::Eq for lorehubapi::ActivityPage
+impl core::cmp::PartialEq for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::eq(&self, &Self) -> bool
+impl core::default::Default for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::default() -> Self
+impl core::fmt::Debug for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for lorehubapi::ActivityPage
+impl serde_core::ser::Serialize for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::serialize<__S>(&self, __S) -> core::result::Result<<__S as serde_core::ser::Serializer>::Ok, <__S as serde_core::ser::Serializer>::Error> where __S: serde_core::ser::Serializer
+impl<'de> serde_core::de::Deserialize<'de> for lorehubapi::ActivityPage
+pub fn lorehubapi::ActivityPage::deserialize<__D>(__D) -> core::result::Result<Self, <__D as serde_core::de::Deserializer>::Error> where __D: serde_core::de::Deserializer<'de>
+impl core::marker::Forget for lorehubapi::ActivityPage
+impl core::marker::Freeze for lorehubapi::ActivityPage
+impl core::marker::Send for lorehubapi::ActivityPage
+impl core::marker::Sync for lorehubapi::ActivityPage
+impl core::marker::Unpin for lorehubapi::ActivityPage
+impl core::marker::UnsafeUnpin for lorehubapi::ActivityPage
+impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::ActivityPage
+impl core::panic::unwind_safe::UnwindSafe for lorehubapi::ActivityPage
 pub struct lorehubapi::BranchHead
 pub lorehubapi::BranchHead::head: alloc::string::String
 pub lorehubapi::BranchHead::name: alloc::string::String
@@ -1006,14 +1196,22 @@ impl core::marker::Unpin for lorehubapi::UserProfiles
 impl core::marker::UnsafeUnpin for lorehubapi::UserProfiles
 impl core::panic::unwind_safe::RefUnwindSafe for lorehubapi::UserProfiles
 impl core::panic::unwind_safe::UnwindSafe for lorehubapi::UserProfiles
+pub const lorehubapi::ACTIVITY_BRANCH_CREATED: &str
+pub const lorehubapi::ACTIVITY_BRANCH_DELETED: &str
+pub const lorehubapi::ACTIVITY_PUSHED: &str
+pub const lorehubapi::ACTOR_AGENT: &str
+pub const lorehubapi::ACTOR_PERSON: &str
+pub const lorehubapi::ACTOR_UNKNOWN: &str
 pub const lorehubapi::ADMIN_ACTION: &str
 pub const lorehubapi::AUTHZ_KIND: &str
+pub const lorehubapi::MAX_ACTIVITY_LIMIT: u32
 pub const lorehubapi::MAX_BRANCH_NAME_BYTES: usize
 pub const lorehubapi::MAX_CANDIDATES: usize
 pub const lorehubapi::MAX_CURSOR_BYTES: usize
 pub const lorehubapi::MAX_DESCRIPTION_BYTES: usize
 pub const lorehubapi::MAX_HANDLE_BYTES: usize
 pub const lorehubapi::MAX_NAME_BYTES: usize
+pub const lorehubapi::MAX_PINS: usize
 pub const lorehubapi::MAX_ROLE_BYTES: usize
 pub const lorehubapi::MAX_USER_IDS: usize
 pub const lorehubapi::MAX_USER_ID_BYTES: usize
@@ -1028,6 +1226,7 @@ pub fn lorehubapi::Revisions::default_branch<'life0, 'async_trait>(&'life0 self,
 pub fn lorehubapi::Revisions::merged_heads<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::MergedHeads, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::Revisions::public_read<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<bool, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait lorehubapi::User: core::marker::Send + core::marker::Sync
+pub fn lorehubapi::User::activity<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::ActivityPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::add_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::change_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::Member, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::create<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::Created, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
@@ -1036,9 +1235,12 @@ pub fn lorehubapi::User::list<'life0, 'async_trait>(&'life0 self, opsapi::Identi
 pub fn lorehubapi::User::locks<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::LockPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::members<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::Members, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::my_locks<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::LockPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn lorehubapi::User::pin<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn lorehubapi::User::pinned<'life0, 'async_trait>(&'life0 self, opsapi::Identity) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::RepositoryPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::protect<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::public_list<'life0, 'async_trait>(&'life0 self, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::RepositoryPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::public_locks<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String, alloc::string::String, u32) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::LockPage, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::remove_member<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::set_visibility<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, bool, bool) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn lorehubapi::User::unpin<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<(), opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::User::users<'life0, 'async_trait>(&'life0 self, opsapi::Identity, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::UserProfiles, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait

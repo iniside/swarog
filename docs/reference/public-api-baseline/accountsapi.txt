@@ -988,6 +988,27 @@ pub fn accountsapi::token_verifier_rpc::operations(alloc::rcs::arc::Arc<(dyn acc
 pub fn accountsapi::token_verifier_rpc::route_bindings() -> alloc::vec::Vec<opsapi::RouteBinding>
 pub fn accountsapi::token_verifier_rpc::wire_ops() -> alloc::vec::Vec<opsapi::WireOp>
 pub macro accountsapi::default_front_origin!
+pub enum accountsapi::ActorKind
+pub accountsapi::ActorKind::Agent
+pub accountsapi::ActorKind::Person
+pub accountsapi::ActorKind::Unknown
+impl core::clone::Clone for accountsapi::ActorKind
+pub fn accountsapi::ActorKind::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::ActorKind
+impl core::cmp::PartialEq for accountsapi::ActorKind
+pub fn accountsapi::ActorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for accountsapi::ActorKind
+pub fn accountsapi::ActorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for accountsapi::ActorKind
+impl core::marker::StructuralPartialEq for accountsapi::ActorKind
+impl core::marker::Forget for accountsapi::ActorKind
+impl core::marker::Freeze for accountsapi::ActorKind
+impl core::marker::Send for accountsapi::ActorKind
+impl core::marker::Sync for accountsapi::ActorKind
+impl core::marker::Unpin for accountsapi::ActorKind
+impl core::marker::UnsafeUnpin for accountsapi::ActorKind
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::ActorKind
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::ActorKind
 pub enum accountsapi::SubjectKind
 pub accountsapi::SubjectKind::Client
 pub accountsapi::SubjectKind::User
@@ -1039,6 +1060,26 @@ impl core::marker::Unpin for accountsapi::SuspendedBy
 impl core::marker::UnsafeUnpin for accountsapi::SuspendedBy
 impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::SuspendedBy
 impl core::panic::unwind_safe::UnwindSafe for accountsapi::SuspendedBy
+pub struct accountsapi::ActorLabel
+pub accountsapi::ActorLabel::agent_of_handle: core::option::Option<alloc::string::String>
+pub accountsapi::ActorLabel::handle: core::option::Option<alloc::string::String>
+pub accountsapi::ActorLabel::kind: accountsapi::ActorKind
+impl core::clone::Clone for accountsapi::ActorLabel
+pub fn accountsapi::ActorLabel::clone(&self) -> Self
+impl core::cmp::Eq for accountsapi::ActorLabel
+impl core::cmp::PartialEq for accountsapi::ActorLabel
+pub fn accountsapi::ActorLabel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for accountsapi::ActorLabel
+pub fn accountsapi::ActorLabel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for accountsapi::ActorLabel
+impl core::marker::Forget for accountsapi::ActorLabel
+impl core::marker::Freeze for accountsapi::ActorLabel
+impl core::marker::Send for accountsapi::ActorLabel
+impl core::marker::Sync for accountsapi::ActorLabel
+impl core::marker::Unpin for accountsapi::ActorLabel
+impl core::marker::UnsafeUnpin for accountsapi::ActorLabel
+impl core::panic::unwind_safe::RefUnwindSafe for accountsapi::ActorLabel
+impl core::panic::unwind_safe::UnwindSafe for accountsapi::ActorLabel
 pub struct accountsapi::AgentParent
 pub accountsapi::AgentParent::agent_id: alloc::string::String
 pub accountsapi::AgentParent::parent_id: alloc::string::String
@@ -1553,6 +1594,7 @@ pub const accountsapi::ACCESS_EXP_LEEWAY: core::time::Duration
 pub const accountsapi::ACCESS_TOKEN_TYP: &str
 pub const accountsapi::ACCESS_TTL_MINUTES: u64
 pub const accountsapi::ACCOUNT_SUSPENDED: &str
+pub const accountsapi::CLIENT_ACTOR_PREFIX: &str
 pub const accountsapi::DEFAULT_OIDC_ISSUER: &str
 pub const accountsapi::DEV_GAME_CLIENT_ID: &str
 pub const accountsapi::EPIC_ENV_KEYS: &[&str]
@@ -1619,3 +1661,6 @@ pub trait accountsapi::TokenState: core::marker::Send + core::marker::Sync
 pub fn accountsapi::TokenState::token_state<'life0, 'async_trait>(&'life0 self) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<accountsapi::TokenStateSnapshot, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub trait accountsapi::TokenVerifier: core::marker::Send + core::marker::Sync
 pub fn accountsapi::TokenVerifier::verify_access_token<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::vec::Vec<alloc::string::String>) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<accountsapi::VerifiedSubject>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
+pub fn accountsapi::actor_labels(&[core::option::Option<&str>], core::option::Option<&[accountsapi::AgentParent]>, core::option::Option<&std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String>>) -> alloc::vec::Vec<accountsapi::ActorLabel>
+pub fn accountsapi::handle_ids(&[alloc::string::String], core::option::Option<&[accountsapi::AgentParent]>) -> alloc::vec::Vec<alloc::string::String>
+pub fn accountsapi::user_actors<'a>(impl core::iter::traits::collect::IntoIterator<Item = core::option::Option<&'a str>>) -> alloc::vec::Vec<alloc::string::String>

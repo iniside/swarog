@@ -250,6 +250,26 @@ pub fn conformance_protect_branch_rejected(len: usize) -> bool {
     user_rejected(|p| async move { p.protect(as_user(), id(), "b".repeat(len), true).await })
 }
 
+/// A `len`-digit repository id; at [`ID_HEX_BYTES`] `pin` reaches the unreachable authz.
+#[doc(hidden)]
+pub fn conformance_pin_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.pin(as_user(), hex(len)).await })
+}
+
+/// A `len`-digit repository id; at [`ID_HEX_BYTES`] `unpin` reaches the unreachable database.
+#[doc(hidden)]
+pub fn conformance_unpin_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.unpin(as_user(), hex(len)).await })
+}
+
+/// A well-formed `len`-byte activity cursor (`<at_us>.<id>` with the time padded by leading zeros);
+/// within the cap `activity` parses it and reaches the unreachable authz, one byte over the length
+/// check refuses it before any parse.
+#[doc(hidden)]
+pub fn conformance_activity_cursor_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.activity(as_user(), format!("{}1.1", "0".repeat(len - 3)), 10).await })
+}
+
 /// A `len`-digit repository id making the repository public; at [`ID_HEX_BYTES`]
 /// `set_visibility` reaches the unreachable database.
 #[doc(hidden)]

@@ -26,6 +26,8 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_remove_member_repository_rejected, ID_HEX_BYTES);
     exact(conformance_protect_repository_rejected, ID_HEX_BYTES);
     exact(conformance_set_visibility_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_pin_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_unpin_repository_rejected, ID_HEX_BYTES);
     exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_users_repository_rejected, ID_HEX_BYTES);
@@ -53,6 +55,7 @@ fn every_user_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_protect_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_locks_cursor_rejected, MAX_CURSOR_BYTES);
+    capped(conformance_activity_cursor_rejected, MAX_CURSOR_BYTES);
     capped(conformance_my_locks_cursor_rejected, MAX_CURSOR_BYTES);
     capped(conformance_public_locks_branch_rejected, MAX_BRANCH_NAME_BYTES);
     capped(conformance_public_locks_cursor_rejected, MAX_CURSOR_BYTES);

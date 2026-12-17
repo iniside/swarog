@@ -319,6 +319,7 @@ rpc module=inventoryapi::holdings_rpc method=inventory.grant verb=POST path=/inv
 rpc module=inventoryapi::holdings_rpc method=inventory.listCharacter verb=GET path=/inventory/character/{id} auth=User success=200 retry=OnceAfterReconnect
 rpc module=inventoryapi::holdings_rpc method=inventory.listMine verb=GET path=/inventory/me auth=User success=200 retry=OnceAfterReconnect
 rpc module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores verb=GET path=/leaderboard auth=None success=200 retry=OnceAfterReconnect
+rpc module=lorehubapi::user_rpc method=lorehub.activity verb=POST path=/lorehub/activity auth=User success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.addMember verb=POST path=/lorehub/repositories/{id}/members auth=User success=201 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.changeMember verb=POST path=/lorehub/repositories/{id}/members/change auth=User success=200 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.create verb=POST path=/lorehub/repositories auth=User success=201 retry=Never
@@ -327,11 +328,14 @@ rpc module=lorehubapi::user_rpc method=lorehub.list verb=POST path=/lorehub/repo
 rpc module=lorehubapi::user_rpc method=lorehub.locks verb=POST path=/lorehub/repositories/{id}/locks/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.members verb=POST path=/lorehub/repositories/{id}/members/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.myLocks verb=POST path=/lorehub/my-locks/list auth=User success=200 retry=OnceAfterReconnect
+rpc module=lorehubapi::user_rpc method=lorehub.pin verb=POST path=/lorehub/repositories/{id}/pin auth=User success=204 retry=OnceAfterReconnect
+rpc module=lorehubapi::user_rpc method=lorehub.pinned verb=POST path=/lorehub/pins/list auth=User success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.protect verb=POST path=/lorehub/repositories/{id}/protect auth=User success=204 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.publicList verb=POST path=/lorehub/public/repositories/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.publicLocks verb=POST path=/lorehub/public/repositories/{id}/locks/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.removeMember verb=POST path=/lorehub/repositories/{id}/members/remove auth=User success=204 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.setVisibility verb=POST path=/lorehub/repositories/{id}/visibility auth=User success=204 retry=Never
+rpc module=lorehubapi::user_rpc method=lorehub.unpin verb=POST path=/lorehub/repositories/{id}/unpin auth=User success=204 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.users verb=POST path=/lorehub/repositories/{id}/users auth=User success=200 retry=OnceAfterReconnect
 rpc module=matchapi::match_rpc method=match.report verb=POST path=/match/report auth=None success=202 retry=OnceAfterReconnect
 rpc module=notificationsapi::user_rpc method=notifications.delete verb=DELETE path=/notifications/{id} auth=User success=204 retry=Never
@@ -349,6 +353,7 @@ rpc module=partyapi::user_rpc method=party.kick verb=POST path=/party/kick auth=
 rpc module=partyapi::user_rpc method=party.leave verb=POST path=/party/leave auth=User success=200 retry=Never
 rpc module=partyapi::user_rpc method=party.promote verb=POST path=/party/promote auth=User success=200 retry=Never
 rpc module=partyapi::user_rpc method=party.setReady verb=POST path=/party/set_ready auth=User success=200 retry=Never
+rpc module=reviewapi::user_rpc method=review.activity verb=POST path=/review/activity auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.byMergeRevisions verb=POST path=/review/repositories/{repository}/merge-revisions auth=User success=200 retry=OnceAfterReconnect
 rpc module=reviewapi::user_rpc method=review.close verb=POST path=/review/merge-requests/{id}/close auth=User success=200 retry=Never
 rpc module=reviewapi::user_rpc method=review.comment verb=POST path=/review/merge-requests/{id}/comments auth=User success=201 retry=Never
@@ -505,6 +510,8 @@ rpc-arg module=groupsapi::user_rpc method=groups.respond param=group_id wire_key
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.grant param=item_id wire_key=item_id source=body
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.grant param=qty wire_key=qty source=body
 rpc-arg module=inventoryapi::holdings_rpc method=inventory.listCharacter param=character_id wire_key=character_id source=path:id
+rpc-arg module=lorehubapi::user_rpc method=lorehub.activity param=cursor wire_key=cursor source=body
+rpc-arg module=lorehubapi::user_rpc method=lorehub.activity param=limit wire_key=limit source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.addMember param=handle wire_key=handle source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.addMember param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.addMember param=role wire_key=role source=body
@@ -526,6 +533,7 @@ rpc-arg module=lorehubapi::user_rpc method=lorehub.locks param=repository wire_k
 rpc-arg module=lorehubapi::user_rpc method=lorehub.members param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.myLocks param=cursor wire_key=cursor source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.myLocks param=limit wire_key=limit source=body
+rpc-arg module=lorehubapi::user_rpc method=lorehub.pin param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.protect param=branch wire_key=branch source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.protect param=protected wire_key=protected source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.protect param=repository wire_key=repository source=path:id
@@ -541,6 +549,7 @@ rpc-arg module=lorehubapi::user_rpc method=lorehub.removeMember param=user wire_
 rpc-arg module=lorehubapi::user_rpc method=lorehub.setVisibility param=public wire_key=public source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.setVisibility param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.setVisibility param=shown_public wire_key=shown_public source=body
+rpc-arg module=lorehubapi::user_rpc method=lorehub.unpin param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.users param=ids wire_key=ids source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.users param=repository wire_key=repository source=path:id
 rpc-arg module=matchapi::match_rpc method=match.report param=loser wire_key=Loser source=body
@@ -562,6 +571,8 @@ rpc-arg module=partyapi::user_rpc method=party.invite param=target_handle wire_k
 rpc-arg module=partyapi::user_rpc method=party.kick param=user_id wire_key=user_id source=body
 rpc-arg module=partyapi::user_rpc method=party.promote param=user_id wire_key=user_id source=body
 rpc-arg module=partyapi::user_rpc method=party.setReady param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.activity param=cursor wire_key=cursor source=body
+rpc-arg module=reviewapi::user_rpc method=review.activity param=limit wire_key=limit source=body
 rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=repository wire_key=repository source=path:repository
 rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=revisions wire_key=revisions source=body
 rpc-arg module=reviewapi::user_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
@@ -599,6 +610,7 @@ rpc-arg module=reviewapi::user_rpc method=review.list param=limit wire_key=limit
 rpc-arg module=reviewapi::user_rpc method=review.list param=repository wire_key=repository source=body
 rpc-arg module=reviewapi::user_rpc method=review.list param=reviewer_id wire_key=reviewer_id source=body
 rpc-arg module=reviewapi::user_rpc method=review.list param=state wire_key=state source=body
+rpc-arg module=reviewapi::user_rpc method=review.list param=with_review_state wire_key=with_review_state source=body
 rpc-arg module=reviewapi::user_rpc method=review.openCounts param=repositories wire_key=repositories source=body
 rpc-arg module=reviewapi::user_rpc method=review.overrideReview param=head wire_key=head source=body
 rpc-arg module=reviewapi::user_rpc method=review.overrideReview param=merge_request_id wire_key=merge_request_id source=path:id
@@ -968,6 +980,8 @@ rpc-body module=inventoryapi::holdings_rpc method=inventory.grant body.qty:numbe
 rpc-body module=inventoryapi::holdings_rpc method=inventory.listCharacter body:object{}
 rpc-body module=inventoryapi::holdings_rpc method=inventory.listMine body:object{}
 rpc-body module=leaderboardapi::leaderboard_rpc method=leaderboard.topScores body:object{}
+rpc-body module=lorehubapi::user_rpc method=lorehub.activity body.cursor:string
+rpc-body module=lorehubapi::user_rpc method=lorehub.activity body.limit:number
 rpc-body module=lorehubapi::user_rpc method=lorehub.addMember body.handle:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.addMember body.role:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.changeMember body.role:string
@@ -985,6 +999,8 @@ rpc-body module=lorehubapi::user_rpc method=lorehub.locks body.limit:number
 rpc-body module=lorehubapi::user_rpc method=lorehub.members body:object{}
 rpc-body module=lorehubapi::user_rpc method=lorehub.myLocks body.cursor:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.myLocks body.limit:number
+rpc-body module=lorehubapi::user_rpc method=lorehub.pin body:object{}
+rpc-body module=lorehubapi::user_rpc method=lorehub.pinned body:object{}
 rpc-body module=lorehubapi::user_rpc method=lorehub.protect body.branch:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.protect body.protected:bool
 rpc-body module=lorehubapi::user_rpc method=lorehub.publicList body.cursor:string
@@ -996,6 +1012,7 @@ rpc-body module=lorehubapi::user_rpc method=lorehub.removeMember body.shown_role
 rpc-body module=lorehubapi::user_rpc method=lorehub.removeMember body.user:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.setVisibility body.public:bool
 rpc-body module=lorehubapi::user_rpc method=lorehub.setVisibility body.shown_public:bool
+rpc-body module=lorehubapi::user_rpc method=lorehub.unpin body:object{}
 rpc-body module=lorehubapi::user_rpc method=lorehub.users body.ids:array[]
 rpc-body module=matchapi::match_rpc method=match.report body.Loser:string
 rpc-body module=matchapi::match_rpc method=match.report body.ReportId:string
@@ -1021,6 +1038,8 @@ rpc-body module=partyapi::user_rpc method=party.kick body.user_id:string
 rpc-body module=partyapi::user_rpc method=party.leave body:object{}
 rpc-body module=partyapi::user_rpc method=party.promote body.user_id:string
 rpc-body module=partyapi::user_rpc method=party.setReady body.state:string
+rpc-body module=reviewapi::user_rpc method=review.activity body.cursor:string
+rpc-body module=reviewapi::user_rpc method=review.activity body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.byMergeRevisions body.revisions:array[]
 rpc-body module=reviewapi::user_rpc method=review.close body:object{}
 rpc-body module=reviewapi::user_rpc method=review.comment body.body:string
@@ -1052,6 +1071,7 @@ rpc-body module=reviewapi::user_rpc method=review.list body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.list body.repository:string
 rpc-body module=reviewapi::user_rpc method=review.list body.reviewer_id:string
 rpc-body module=reviewapi::user_rpc method=review.list body.state:string
+rpc-body module=reviewapi::user_rpc method=review.list body.with_review_state:bool
 rpc-body module=reviewapi::user_rpc method=review.openCounts body.repositories:array[]
 rpc-body module=reviewapi::user_rpc method=review.overrideReview body.head:string
 rpc-body module=reviewapi::user_rpc method=review.overrideReview body.reason:string
@@ -1389,6 +1409,7 @@ wire module=lorehubapi::revisions_rpc method=lorehub.branchHead retry=OnceAfterR
 wire module=lorehubapi::revisions_rpc method=lorehub.defaultBranch retry=OnceAfterReconnect
 wire module=lorehubapi::revisions_rpc method=lorehub.mergedHeads retry=OnceAfterReconnect
 wire module=lorehubapi::revisions_rpc method=lorehub.publicRead retry=OnceAfterReconnect
+wire module=lorehubapi::user_rpc method=lorehub.activity retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.addMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.changeMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.create retry=Never
@@ -1397,11 +1418,14 @@ wire module=lorehubapi::user_rpc method=lorehub.list retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.locks retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.members retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.myLocks retry=OnceAfterReconnect
+wire module=lorehubapi::user_rpc method=lorehub.pin retry=OnceAfterReconnect
+wire module=lorehubapi::user_rpc method=lorehub.pinned retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.protect retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.publicList retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.publicLocks retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.removeMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.setVisibility retry=Never
+wire module=lorehubapi::user_rpc method=lorehub.unpin retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.users retry=OnceAfterReconnect
 wire module=matchapi::match_rpc method=match.report retry=OnceAfterReconnect
 wire module=notificationsapi::user_rpc method=notifications.delete retry=Never
@@ -1420,6 +1444,7 @@ wire module=partyapi::user_rpc method=party.leave retry=Never
 wire module=partyapi::user_rpc method=party.promote retry=Never
 wire module=partyapi::user_rpc method=party.setReady retry=Never
 wire module=ratingapi::mmr_reader_rpc method=rating.mmr retry=OnceAfterReconnect
+wire module=reviewapi::user_rpc method=review.activity retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.byMergeRevisions retry=OnceAfterReconnect
 wire module=reviewapi::user_rpc method=review.close retry=Never
 wire module=reviewapi::user_rpc method=review.comment retry=Never
