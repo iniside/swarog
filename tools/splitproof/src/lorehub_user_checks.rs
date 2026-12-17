@@ -28,7 +28,8 @@
 //!   the repository's grants gone. The
 //!   exchanged token's audience is lorehub's resource server's, so this is the check that fails when
 //!   lorehub stops accepting `LORE_AUDIENCE`.
-//! - [LU6] with the exchanged token: UserGet for the user and a uuid naming nobody -> exactly the
+//! - [LU6] run before LU5's unregister, with the exchanged token and LU2's repository as the partition
+//!   (lorehub answers a lookup in a repository the caller reads): UserGet for the user and a uuid naming nobody -> exactly the
 //!   user (`id` its uuid, `username` its handle, `display_name` the handle too: lorehub names a user
 //!   by its handle, decision D1 of the lore-portal-review plan); UserFind by that handle -> the same
 //!   user; UserFind by the plain display name -> nobody.
@@ -256,30 +257,19 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         format!("token={code_x} error={:?} aud={:?} root_domains={domains:?} front_host={host:?}", s(&body, "error"), s(&claims, "aud")),
     );
 
-    // ---- [LU5] unregister with the exchanged token -----------------------------------------------------
-    let before = registration(pool, &repo).await?;
-    let gone = lore.registry.repository_unregister(bearing(RepositoryUnregisterRequest { id: repo.clone().into() }, &exchanged)?).await;
-    let row = registration(pool, &repo).await?;
-    let grants = grants(pool, &repo).await?;
-    p.check(
-        &format!("[LU5{tag}] the registered row present, then RepositoryUnregister with the exchanged token (aud {PROOF_LORE_AUDIENCE}) -> OK, the row and the repository's grants gone"),
-        before.is_some() && code(&gone) == Code::Ok && row.is_none() && grants == 0,
-        format!("row_before={before:?} answer={} row={row:?} grants={grants} repository={}", status(&gone), hex(&repo)),
-    );
-
     // ---- [LU6] the user lookups -------------------------------------------------------------------------
     let nobody = "00000000-0000-4000-8000-000000000000".to_string();
     let got = lore
         .users
-        .user_get(bearing(UserGetRequest { partition: Default::default(), id: vec![user.user_id.clone(), nobody] }, &exchanged)?)
+        .user_get(bearing(UserGetRequest { partition: repo.clone().into(), id: vec![user.user_id.clone(), nobody] }, &exchanged)?)
         .await;
     let by_name = lore
         .users
-        .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::Username(user.handle.clone())) }, &exchanged)?)
+        .user_find(bearing(UserFindRequest { partition: repo.clone().into(), query: Some(Query::Username(user.handle.clone())) }, &exchanged)?)
         .await;
     let by_display = lore
         .users
-        .user_find(bearing(UserFindRequest { partition: Default::default(), query: Some(Query::DisplayName(display.clone())) }, &exchanged)?)
+        .user_find(bearing(UserFindRequest { partition: repo.clone().into(), query: Some(Query::DisplayName(display.clone())) }, &exchanged)?)
         .await;
     let want = vec![User { id: user.user_id.clone(), display_name: user.handle.clone(), username: user.handle.clone() }];
     let got_users = got.as_ref().map(|r| r.get_ref().user.clone()).ok();
@@ -294,6 +284,17 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             status(&by_name),
             status(&by_display),
         ),
+    );
+
+    // ---- [LU5] unregister with the exchanged token -----------------------------------------------------
+    let before = registration(pool, &repo).await?;
+    let gone = lore.registry.repository_unregister(bearing(RepositoryUnregisterRequest { id: repo.clone().into() }, &exchanged)?).await;
+    let row = registration(pool, &repo).await?;
+    let grants = grants(pool, &repo).await?;
+    p.check(
+        &format!("[LU5{tag}] the registered row present, then RepositoryUnregister with the exchanged token (aud {PROOF_LORE_AUDIENCE}) -> OK, the row and the repository's grants gone"),
+        before.is_some() && code(&gone) == Code::Ok && row.is_none() && grants == 0,
+        format!("row_before={before:?} answer={} row={row:?} grants={grants} repository={}", status(&gone), hex(&repo)),
     );
 
     // ---- [LU7] the tokens lorehub refuses ---------------------------------------------------------------

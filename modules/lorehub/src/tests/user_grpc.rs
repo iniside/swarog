@@ -3,7 +3,9 @@
 
 use super::*;
 use accountsapi::SubjectKind;
-use crate::grpc::{NO_QUERY, NO_TOKEN, REFUSED_TOKEN};
+use crate::grpc::{MALFORMED_PARTITION, MAY_NOT_READ_PARTITION, NO_QUERY, NO_TOKEN, REFUSED_TOKEN};
+use crate::revisions::PublicAccess;
+use crate::store::Store;
 use lore_wire::lore::user::v1::{
     repository_registry_service_client::RepositoryRegistryServiceClient, user_find_request::Query,
     user_service_client::UserServiceClient, RepositoryListRequest, RepositoryRegisterRequest, RepositoryRenameRequest,
@@ -21,6 +23,8 @@ const LOGIN_P2: &str = "login-p2";
 const SERVICE_CI: &str = "service-ci";
 /// A game API token for user `p1`, whose audience lorehub never accepts.
 const SWAROG_P1: &str = "swarog-p1";
+/// The anonymous client a public repository grants read.
+const PUBLIC: &str = "c_anonymous";
 
 /// A `TokenVerifier` answering each known token with its subject when the asked audiences hold
 /// the token's audience, else `Ok(None)`; `fails` set, it answers that instead. It records the
@@ -112,11 +116,22 @@ impl Directory for FakeDirectory {
     }
 }
 
-/// The routes `crate::grpc::router` serves over `svc` and the fakes, accepting the login and the
-/// resource server's audiences.
-fn grpc_router(svc: Service, verifier: Arc<FakeVerifier>, directory: Arc<FakeDirectory>) -> axum::Router {
+/// The routes `crate::grpc::router` serves over `svc`, `access` and the fakes, accepting the login
+/// and the resource server's audiences.
+fn grpc_router(svc: Service, access: PublicAccess, verifier: Arc<FakeVerifier>, directory: Arc<FakeDirectory>) -> axum::Router {
     let audiences = vec![LOGIN_AUDIENCE.into(), AUDIENCE.into()];
-    crate::grpc::router(crate::grpc::Api::new(Arc::new(svc), verifier, directory, audiences))
+    crate::grpc::router(crate::grpc::Api::new(Arc::new(svc), access, verifier, directory, audiences))
+}
+
+/// A partition check whose store and authz are never asked, for the lookups that answer the
+/// caller's own user or fail before the check.
+fn idle_access() -> PublicAccess {
+    PublicAccess { store: Store::new(lazy_pool()), query: Arc::new(Unused), public_client: None }
+}
+
+/// A partition check over `pool`'s registry rows and `fake`, with `public` as the anonymous client.
+fn access(pool: &PgPool, fake: &Arc<FakeAuthz>, public: Option<&str>) -> PublicAccess {
+    PublicAccess { store: Store::new(pool.clone()), query: fake.clone(), public_client: public.map(str::to_owned) }
 }
 
 /// A registry whose authz is never asked, for the RPCs that fail before it.
@@ -194,7 +209,7 @@ async fn codes(router: &axum::Router, value: Option<&str>) -> Vec<(Code, String)
 #[tokio::test]
 async fn every_rpc_without_an_accepted_token_is_unauthenticated() {
     let (verifier, directory) = (FakeVerifier::new(), FakeDirectory::new());
-    let router = grpc_router(idle_registry(), verifier.clone(), directory.clone());
+    let router = grpc_router(idle_registry(), idle_access(), verifier.clone(), directory.clone());
     for value in [None, Some(""), Some("Bearer"), Some("Bearer "), Some("Basic login-p1"), Some("login-p1")] {
         let expected = vec![(Code::Unauthenticated, NO_TOKEN.to_string()); 6];
         assert_eq!(codes(&router, value).await, expected, "{value:?}");
@@ -226,7 +241,7 @@ async fn every_rpc_without_an_accepted_token_is_unauthenticated() {
 #[tokio::test]
 async fn no_accepted_audience_accepts_no_token() {
     let verifier = FakeVerifier::new();
-    let api = crate::grpc::Api::new(Arc::new(idle_registry()), verifier.clone(), FakeDirectory::new(), Vec::new());
+    let api = crate::grpc::Api::new(Arc::new(idle_registry()), idle_access(), verifier.clone(), FakeDirectory::new(), Vec::new());
     let router = crate::grpc::router(api);
     let expected = vec![(Code::Unauthenticated, REFUSED_TOKEN.to_string()); 6];
     assert_eq!(codes(&router, Some("Bearer login-p1")).await, expected);
@@ -264,7 +279,7 @@ async fn init_mounts_lore_user_v1_for_the_configured_audiences() {
 async fn the_registry_rpcs_answer_for_a_login_an_exchanged_and_a_service_token() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     let inserted = Inserted::new(&pool);
-    let router = grpc_router(svc, FakeVerifier::new(), FakeDirectory::new());
+    let router = grpc_router(svc, access(&pool, &fake, None), FakeVerifier::new(), FakeDirectory::new());
     let register = |id: &RepositoryId, name: &str, token: &str| {
         let request = RepositoryRegisterRequest {
             id: id.to_vec().into(),
@@ -338,7 +353,7 @@ async fn list_all(router: &axum::Router, token: &str) -> Result<Vec<(Vec<u8>, Ve
 async fn repository_list_streams_every_page_to_each_caller() {
     let Some((pool, fake, svc)) = registry(None).await else { return };
     let inserted = Inserted::new(&pool);
-    let router = grpc_router(svc, FakeVerifier::new(), FakeDirectory::new());
+    let router = grpc_router(svc, access(&pool, &fake, None), FakeVerifier::new(), FakeDirectory::new());
     let count = MAX_PAGE_LIMIT as usize + 50;
     let mut ids = Vec::with_capacity(count);
     for _ in 0..count {
@@ -380,14 +395,20 @@ async fn repository_list_streams_every_page_to_each_caller() {
 
 #[tokio::test]
 async fn user_get_and_user_find_answer_from_the_directory() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
+    let repo = inserted.fresh().await;
+    insert_row(&inserted, &repo).await;
+    fake.holds_on("p1", &repo, &["read"]);
+    fake.holds_on("client ci", &repo, &["read"]);
     let directory = FakeDirectory::new();
-    let router = grpc_router(idle_registry(), FakeVerifier::new(), directory.clone());
+    let router = grpc_router(svc, access(&pool, &fake, None), FakeVerifier::new(), directory.clone());
     let get = |ids: Vec<String>| UserGetRequest {
-        partition: Default::default(),
+        partition: repo.to_vec().into(),
         id: ids,
     };
     let find = |query: Option<Query>| UserFindRequest {
-        partition: Default::default(),
+        partition: repo.to_vec().into(),
         query,
     };
     // The Lore CLI shows display_name, so it carries the handle, not the directory's "Ada".
@@ -419,4 +440,112 @@ async fn user_get_and_user_find_answer_from_the_directory() {
     assert_code(found, Code::Unavailable, "accounts unreachable");
     let found = users(&router).user_find(bearing(find(Some(Query::Username("Ada#1234".into()))), LOGIN_P1)).await;
     assert_code(found, Code::Unavailable, "accounts unreachable");
+}
+
+fn ada() -> lore_wire::lore::user::v1::User {
+    lore_wire::lore::user::v1::User {
+        id: "p1".into(),
+        display_name: "Ada#1234".into(),
+        username: "Ada#1234".into(),
+    }
+}
+
+fn bob() -> lore_wire::lore::user::v1::User {
+    lore_wire::lore::user::v1::User {
+        id: "p2".into(),
+        display_name: "Bob#1234".into(),
+        username: "Bob#1234".into(),
+    }
+}
+
+/// `UserGet` of `ids` and `UserFind` of `handle` in `partition` with `token`, each as its users or status.
+async fn lookups(
+    router: &axum::Router,
+    token: &str,
+    partition: &[u8],
+    ids: &[&str],
+    handle: &str,
+) -> [Result<Vec<lore_wire::lore::user::v1::User>, tonic::Status>; 2] {
+    let get = UserGetRequest {
+        partition: partition.to_vec().into(),
+        id: ids.iter().map(|id| id.to_string()).collect(),
+    };
+    let find = UserFindRequest {
+        partition: partition.to_vec().into(),
+        query: Some(Query::Username(handle.into())),
+    };
+    [
+        users(router).user_get(bearing(get, token)).await.map(|r| r.into_inner().user),
+        users(router).user_find(bearing(find, token)).await.map(|r| r.into_inner().user),
+    ]
+}
+
+/// A repository partition answers any user to a caller that reads the granted repository, a user or
+/// a service client as itself, or to anyone when the anonymous client reads it; any other caller,
+/// a pending row and an unknown id are PERMISSION_DENIED before the directory is asked. A partition
+/// neither empty nor 16 bytes is INVALID_ARGUMENT; an authz error passes through.
+#[tokio::test]
+async fn a_lookup_in_a_repository_needs_read_on_it() {
+    let Some((pool, fake, svc)) = registry(None).await else { return };
+    let inserted = Inserted::new(&pool);
+    let directory = FakeDirectory::new();
+    let router = grpc_router(svc, access(&pool, &fake, Some(PUBLIC)), FakeVerifier::new(), directory.clone());
+    let (private, public, pending, unknown) =
+        (inserted.fresh().await, inserted.fresh().await, inserted.fresh().await, inserted.fresh().await);
+    insert_row(&inserted, &private).await;
+    insert_row(&inserted, &public).await;
+    inserted.insert(&pending, "pending", false).await;
+    let anonymous = format!("client {PUBLIC}");
+    fake.holds_on("p1", &private, &["read"]);
+    fake.holds_on(&anonymous, &public, &["read", "presign"]);
+    for id in [&pending, &unknown] {
+        fake.holds_on("p2", id, &["read"]);
+        fake.holds_on(&anonymous, id, &["read"]);
+    }
+
+    let [got, found] = lookups(&router, LOGIN_P1, &private, &["p2"], "Bob#1234").await;
+    assert_eq!((got.unwrap(), found.unwrap()), (vec![bob()], vec![bob()]), "a reader meets another user");
+
+    let calls = directory.calls();
+    for (token, id) in [(LOGIN_P2, &private), (SERVICE_CI, &private), (LOGIN_P2, &pending), (LOGIN_P2, &unknown)] {
+        for answer in lookups(&router, token, id, &["p1"], "Ada#1234").await {
+            assert_code(answer, Code::PermissionDenied, MAY_NOT_READ_PARTITION);
+        }
+    }
+    assert_eq!(directory.calls(), calls, "a refused lookup never asks the directory");
+
+    fake.holds_on("client ci", &private, &["read"]);
+    let [got, found] = lookups(&router, SERVICE_CI, &private, &["p1"], "Ada#1234").await;
+    assert_eq!((got.unwrap(), found.unwrap()), (vec![ada()], vec![ada()]), "a service client reads as itself");
+
+    for token in [LOGIN_P2, SERVICE_CI] {
+        let [got, found] = lookups(&router, token, &public, &["p1"], "Ada#1234").await;
+        assert_eq!((got.unwrap(), found.unwrap()), (vec![ada()], vec![ada()]), "{token}: a public repository");
+    }
+
+    for partition in [vec![7; 15], vec![7; 17], vec![7; 1]] {
+        for answer in lookups(&router, LOGIN_P1, &partition, &["p2"], "Bob#1234").await {
+            assert_code(answer, Code::InvalidArgument, MALFORMED_PARTITION);
+        }
+    }
+
+    fake.down.store(true, Ordering::SeqCst);
+    for answer in lookups(&router, LOGIN_P1, &private, &["p2"], "Bob#1234").await {
+        assert_code(answer, Code::Unavailable, "authz unreachable");
+    }
+}
+
+/// An empty or all-zero partition answers only the caller's own user, never asking authz: another
+/// user is left out, and a service client, which is no user, meets nobody.
+#[tokio::test]
+async fn an_empty_partition_answers_only_the_callers_own_user() {
+    let router = grpc_router(idle_registry(), idle_access(), FakeVerifier::new(), FakeDirectory::new());
+    for partition in [Vec::new(), vec![0; 16]] {
+        let [got, found] = lookups(&router, LOGIN_P1, &partition, &["p1", "p2"], "Ada#1234").await;
+        assert_eq!((got.unwrap(), found.unwrap()), (vec![ada()], vec![ada()]), "{partition:?}: the caller");
+        let [got, found] = lookups(&router, LOGIN_P1, &partition, &["p2"], "Bob#1234").await;
+        assert_eq!((got.unwrap(), found.unwrap()), (Vec::new(), Vec::new()), "{partition:?}: another user");
+        let [got, found] = lookups(&router, SERVICE_CI, &partition, &["p1"], "Ada#1234").await;
+        assert_eq!((got.unwrap(), found.unwrap()), (Vec::new(), Vec::new()), "{partition:?}: a service client");
+    }
 }

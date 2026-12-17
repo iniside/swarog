@@ -283,7 +283,7 @@ async fn checks(
     let mut users_rpc = dial_users(front).await?;
     let pre_revoke = users_rpc
         .user_get(bearing(
-            UserGetRequest { partition: Default::default(), id: vec![user_a.user_id.clone()] },
+            UserGetRequest { partition: repo_a.to_vec().into(), id: vec![user_a.user_id.clone()] },
             &pat_read_jwt,
         )?)
         .await;
@@ -313,7 +313,7 @@ async fn checks(
     let (ex_after_code, ex_after_body) =
         exchange_pat(ctx, front, &client_id, &pat_read_token, &resource_a).await?;
     let post_revoke_refused =
-        until_grpc_unauthenticated(&mut users_rpc, &user_a.user_id, &pat_read_jwt, revoked_pat_since)
+        until_grpc_unauthenticated(&mut users_rpc, repo_a, &user_a.user_id, &pat_read_jwt, revoked_pat_since)
             .await?;
     let (lp_after_code, lp_after_body) =
         friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/pats", None).await?;
@@ -408,6 +408,7 @@ fn bearing<T>(message: T, token: &str) -> Result<tonic::Request<T>> {
 
 async fn until_grpc_unauthenticated(
     client: &mut UserServiceClient<tonic::transport::Channel>,
+    repo: &[u8],
     user_id: &str,
     token: &str,
     since: Instant,
@@ -415,7 +416,7 @@ async fn until_grpc_unauthenticated(
     while since.elapsed() <= REFUSAL_BOUND {
         let res = client
             .user_get(bearing(
-                UserGetRequest { partition: Default::default(), id: vec![user_id.to_string()] },
+                UserGetRequest { partition: repo.to_vec().into(), id: vec![user_id.to_string()] },
                 token,
             )?)
             .await;

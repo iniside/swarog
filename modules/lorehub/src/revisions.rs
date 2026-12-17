@@ -17,7 +17,8 @@ use crate::locks::{anonymous, reads_granted};
 use crate::service::{from_hex, hex_array, to_hex};
 use crate::store::{RepositoryId, Store};
 
-/// What `public_read` reads: the registry rows, authz and `LOREHUB_PUBLIC_CLIENT_ID`.
+/// What `public_read` and the gRPC user lookups' partition check read: the registry rows, authz and
+/// `LOREHUB_PUBLIC_CLIENT_ID`.
 pub(crate) struct PublicAccess {
     pub(crate) store: Store,
     pub(crate) query: Arc<dyn AuthzQuery>,

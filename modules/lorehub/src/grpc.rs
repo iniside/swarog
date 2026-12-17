@@ -6,7 +6,12 @@
 //! the Lore portal) and, when lorehub declares a resource server, that server's. A missing, empty or
 //! refused token is UNAUTHENTICATED. The verified subject is the caller, a user or a service
 //! client. The registry RPCs are the `Service` methods, authorized there by authz; a token's
-//! `resources` are never consulted. `UserGet` and `UserFind` answer any verified caller through accounts' `Directory`.
+//! `resources` are never consulted. `UserGet` and `UserFind` answer through accounts' `Directory`,
+//! scoped by the request's `partition`: a 16-byte repository id answers any user to a caller that
+//! reads that granted repository, or to any caller when the repository is public (the anonymous
+//! client reads it), else PERMISSION_DENIED; an empty or all-zero partition answers only the caller's
+//! own user, so a service client gets nobody; any other length is INVALID_ARGUMENT. A service client
+//! is checked by authz as itself, and an authz error passes through.
 
 use std::collections::VecDeque;
 use std::pin::Pin;
@@ -28,7 +33,10 @@ use opsapi::{Error, Status};
 use tonic::metadata::MetadataMap;
 use tonic::{Request, Response};
 
-use crate::service::{Listed, Service, MAX_PAGE_LIMIT};
+use crate::locks::{anonymous, reads_granted};
+use crate::revisions::PublicAccess;
+use crate::service::{to_hex, Listed, Service, MAX_PAGE_LIMIT};
+use crate::store::RepositoryId;
 
 /// The answer to a request without a usable bearer token.
 pub(crate) const NO_TOKEN: &str = "lorehub: no bearer token";
@@ -36,14 +44,28 @@ pub(crate) const NO_TOKEN: &str = "lorehub: no bearer token";
 pub(crate) const REFUSED_TOKEN: &str = "lorehub: token refused";
 /// The answer to a `UserFind` naming no query.
 pub(crate) const NO_QUERY: &str = "lorehub: no user query";
+/// The answer to a partition that is neither empty nor a 16-byte repository id.
+pub(crate) const MALFORMED_PARTITION: &str = "lorehub: a partition is empty or a 16-byte repository id";
+/// The answer to a partition naming a repository the caller may not read.
+pub(crate) const MAY_NOT_READ_PARTITION: &str = "lorehub: may not read the partition's repository";
 
 /// The `RepositoryList` response stream.
 type ListStream = Pin<Box<dyn Stream<Item = Result<RepositoryListResponse, tonic::Status>> + Send>>;
 
-/// Both services over the registry, the token verifier and the user directory.
+/// Whose users a lookup answers.
+enum Scope {
+    /// Only the caller's own user.
+    Own,
+    /// Any user: the caller may read the partition's repository.
+    Repository,
+}
+
+/// Both services over the registry, the token verifier, the user directory and what decides a
+/// lookup's partition.
 #[derive(Clone)]
 pub(crate) struct Api {
     svc: Arc<Service>,
+    access: Arc<PublicAccess>,
     verifier: Arc<dyn TokenVerifier>,
     directory: Arc<dyn Directory>,
     audiences: Arc<[String]>,
@@ -53,12 +75,14 @@ impl Api {
     /// `audiences` empty accepts no token; `migrate` refuses a boot without the login audience.
     pub(crate) fn new(
         svc: Arc<Service>,
+        access: PublicAccess,
         verifier: Arc<dyn TokenVerifier>,
         directory: Arc<dyn Directory>,
         audiences: Vec<String>,
     ) -> Api {
         Api {
             svc,
+            access: Arc::new(access),
             verifier,
             directory,
             audiences: audiences.into(),
@@ -83,6 +107,34 @@ impl Api {
         };
         Ok(Principal { kind, id: subject.id })
     }
+
+    /// The scope `partition` gives `caller`: empty or all zero is the caller's own user; a
+    /// repository id is any user when the caller, or the anonymous client, reads that granted
+    /// repository, else PERMISSION_DENIED.
+    async fn scope(&self, caller: &Principal, partition: &[u8]) -> Result<Scope, tonic::Status> {
+        if partition.is_empty() {
+            return Ok(Scope::Own);
+        }
+        let id: RepositoryId = partition.try_into().map_err(|_| tonic::Status::invalid_argument(MALFORMED_PARTITION))?;
+        if id == RepositoryId::default() {
+            return Ok(Scope::Own);
+        }
+        let (access, repository) = (&*self.access, to_hex(&id));
+        let (store, query) = (&access.store, &*access.query);
+        if reads_granted(store, query, Some(caller.clone()), &id, repository.clone()).await.map_err(status)? {
+            return Ok(Scope::Repository);
+        }
+        let public = anonymous(access.public_client.as_ref());
+        if reads_granted(store, query, public, &id, repository).await.map_err(status)? {
+            return Ok(Scope::Repository);
+        }
+        Err(tonic::Status::permission_denied(MAY_NOT_READ_PARTITION))
+    }
+}
+
+/// Whether `user_id` is `caller`'s own user; a service client has none.
+fn is_caller(caller: &Principal, user_id: &str) -> bool {
+    matches!(caller.kind, PrincipalKind::User) && caller.id == user_id
 }
 
 /// The routes of both services, each under its `/<package>.<Service>/` path.
@@ -96,10 +148,14 @@ pub(crate) fn router(api: Api) -> Router {
 
 #[tonic::async_trait]
 impl UserService for Api {
-    /// The users `id` names; an id naming no user is left out.
+    /// The users `id` names in the partition's scope; an id naming no user is left out.
     async fn user_get(&self, request: Request<UserGetRequest>) -> Result<Response<UserGetResponse>, tonic::Status> {
-        self.caller(&request).await?;
-        let ids = request.into_inner().id;
+        let caller = self.caller(&request).await?;
+        let UserGetRequest { partition, id: ids } = request.into_inner();
+        let ids = match self.scope(&caller, &partition).await? {
+            Scope::Repository => ids,
+            Scope::Own => ids.into_iter().filter(|id| is_caller(&caller, id)).collect(),
+        };
         if ids.is_empty() {
             return Ok(Response::new(UserGetResponse { user: Vec::new() }));
         }
@@ -109,14 +165,18 @@ impl UserService for Api {
         }))
     }
 
-    /// The user whose handle is the username; a display name, which is not unique, finds nobody.
+    /// The user whose handle is the username, in the partition's scope; a display name, which is not
+    /// unique, finds nobody.
     async fn user_find(&self, request: Request<UserFindRequest>) -> Result<Response<UserFindResponse>, tonic::Status> {
-        self.caller(&request).await?;
-        let found = match request.into_inner().query {
+        let caller = self.caller(&request).await?;
+        let UserFindRequest { partition, query } = request.into_inner();
+        let scope = self.scope(&caller, &partition).await?;
+        let found = match query {
             Some(Query::Username(handle)) => self.directory.find_by_handle(handle).await.map_err(status)?,
             Some(Query::DisplayName(_)) => None,
             None => return Err(tonic::Status::invalid_argument(NO_QUERY)),
         };
+        let found = found.filter(|found| matches!(scope, Scope::Repository) || is_caller(&caller, &found.user_id));
         Ok(Response::new(UserFindResponse {
             user: found.into_iter().map(user).collect(),
         }))

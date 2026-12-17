@@ -383,7 +383,12 @@ impl Module for Lorehub {
         let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
         let svc = Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()).with_bridge_client(bridge_client);
         let svc = Arc::new(svc);
-        ctx.mount(grpc::router(grpc::Api::new(svc.clone(), verifier, directory.clone(), audiences)));
+        let access = revisions::PublicAccess {
+            store: store::Store::new(pool.clone()),
+            query: query.clone(),
+            public_client: public_client.clone(),
+        };
+        ctx.mount(grpc::router(grpc::Api::new(svc.clone(), access, verifier, directory.clone(), audiences)));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
