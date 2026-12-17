@@ -150,6 +150,16 @@ class FixBriefGuard(unittest.TestCase):
             self.assertEqual(self.run_hook("core-implementer", DIAG.replace("core/admin/src/render.rs", path)),
                              "silent", path)
 
+    def test_finish_only_brief_passes_for_its_own_key(self):
+        ok = "Finish only: SWG-186 (merge request !91 passed review).\nRun tracker --profile implementer step finish SWG-186."
+        self.assertEqual(self.run_hook("core-implementer", ok), "silent")
+        self.assertEqual(self.run_hook("mockup-implementer", "- **Finish only:** SWG-9\nstep finish SWG-9"), "silent")
+        for prompt in ("Finish only: SWG-186\nRun step finish SWG-187.",
+                       "Finish only: SWG-186, no finish command here.",
+                       "Run step finish SWG-186 and fix the bug.",
+                       "Please do not Finish only: SWG-186\nstep finish SWG-186"):
+            self.assertEqual(self.run_hook("core-implementer", prompt), "deny", prompt)
+
     def test_diagnosis_without_anchor_or_change_is_denied(self):
         no_anchor = DIAG.replace("render.rs:120", "render.rs")
         no_change = DIAG.replace("Change:", "Fix it")

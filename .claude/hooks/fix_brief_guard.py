@@ -10,7 +10,9 @@ A core-implementer, mockup-implementer or test-author prompt passes when it
       part hand-off repeats this line); every such step must resolve, except one negated in its clause
       ("Do NOT do Step 14"), which is a scope fence, or
   (b) holds a "Diagnosis:" section with at least one path:line anchor and a "Change:" line (a review punch
-      list passes as the Diagnosis with the reviewer's anchors).
+      list passes as the Diagnosis with the reviewer's anchors), or
+  (c) is a finish-only brief: a "Finish only: <KEY-n>" line and "step finish <KEY-n>" for the same key (merging
+      a request that already passed review; there is nothing to diagnose).
 Anything else is denied with the diagnosis route.
 A continuation brief (core-implementer, test-author, docs-writer or mockup-implementer: "step <id>" followed on
 the same line by "part <k>" with k >= 2, "part <k> of step", "part <k> of <n>", "this is part <k>", or
@@ -43,6 +45,7 @@ CONT = re.compile(r"\bstep\s+" + STEP + STEP_END + r"[^\n]{0,120}?\b" + PART_K +
                   r"|\bthis\s+is\s+" + PART_K +
                   r"|\bcontinu\w*\s+(?:from\s+)?(?:the\s+|a\s+)?part(?:[- ]\d+)?\s+hand-?off\b", re.I)
 DONE = re.compile(r"^\s*(?:#+\s*)?(?:[-*]\s*)?(?:\*\*)?Done\b(?:\*\*)?\s*:", re.I | re.M)
+FINISH = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Finish only\b(?:\*\*)?\s*:\s*(?:\*\*)?\s*([A-Z][A-Z0-9]*-\d+)\b", re.M)
 REMAIN = re.compile(r"^\s*(?:#+\s*)?(?:[-*]\s*)?(?:\*\*)?Remaining\b(?:\*\*)?\s*:", re.I | re.M)
 
 REASON = (
@@ -52,7 +55,8 @@ REASON = (
     "in this prompt as a 'Diagnosis:' section: the cause with path:line anchors and a 'Change:' line per change "
     "point. A plan step passes as 'Do Step <id>' (or 'Implement Step <id>') with the plan path in the same sentence, "
     "or as the only plan path in the prompt; a negated 'do not do Step <id>' fence is not a step. A review punch "
-    "list goes in as the Diagnosis with the reviewer's anchors, one 'Change:' line per finding."
+    "list goes in as the Diagnosis with the reviewer's anchors, one 'Change:' line per finding. Merging a request "
+    "that passed review is a 'Finish only: <KEY-n>' line plus 'step finish <KEY-n>'."
 )
 CONT_REASON = (
     "A continuation brief carries the part hand-off itself (the Long steps paragraph of the agent definition; "
@@ -107,6 +111,11 @@ def diagnosis_ok(prompt):
     return bool(ANCHOR.search(rest)) and bool(CHANGE.search(rest))
 
 
+def finish_ok(prompt):
+    m = FINISH.search(prompt)
+    return bool(m) and re.search(r"\bstep\s+finish\s+" + re.escape(m.group(1)) + r"\b", prompt) is not None
+
+
 def continuation_ok(prompt):
     if not CONT.search(prompt):
         return True
@@ -129,7 +138,7 @@ def main():
     inp = payload.get("tool_input") or {}
     kind = str(inp.get("subagent_type") or "").strip()
     prompt = str(inp.get("prompt") or "")
-    if kind in DIAG_LANES and not (plan_step_ok(prompt) or diagnosis_ok(prompt)):
+    if kind in DIAG_LANES and not (plan_step_ok(prompt) or diagnosis_ok(prompt) or finish_ok(prompt)):
         deny(REASON.format(lane=kind))
     elif kind in CONT_LANES and not continuation_ok(prompt):
         deny(CONT_REASON)
