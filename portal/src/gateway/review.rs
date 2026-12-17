@@ -129,6 +129,11 @@ pub(crate) struct Reviewer {
     pub(crate) current: bool,
     #[serde(default)]
     pub(crate) verdict_comment: String,
+    /// The model of the author's agent that wrote it; empty without provenance.
+    #[serde(default)]
+    pub(crate) model: String,
+    #[serde(default)]
+    pub(crate) agent_type: String,
 }
 
 /// A comment (`reviewapi::ReviewComment`): `thread_root` empty on a top-level comment, `file` empty on one
@@ -149,6 +154,11 @@ pub(crate) struct ReviewComment {
     #[serde(default)]
     pub(crate) resolved_by_handle: String,
     pub(crate) created_at: String,
+    /// The model of the author's agent that wrote it; empty without provenance.
+    #[serde(default)]
+    pub(crate) model: String,
+    #[serde(default)]
+    pub(crate) agent_type: String,
 }
 
 /// The answer of `review.get` (`reviewapi::MergeRequestView`): comments oldest first, `next_cursor` empty on
@@ -224,6 +234,11 @@ pub(crate) struct TimelineEvent {
     pub(crate) actor_handle: String,
     pub(crate) detail: String,
     pub(crate) created_at: String,
+    /// The model of the author's agent that wrote it; empty without provenance.
+    #[serde(default)]
+    pub(crate) model: String,
+    #[serde(default)]
+    pub(crate) agent_type: String,
 }
 
 /// One page of `review.timeline` (`reviewapi::TimelinePage`), oldest first; `next_cursor` is empty on the last page.

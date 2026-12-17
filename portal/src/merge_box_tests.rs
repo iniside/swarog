@@ -463,6 +463,8 @@ fn reviewer(handle: &str, state: &str) -> Reviewer {
         rounds: 1,
         current: true,
         verdict_comment: String::new(),
+        model: String::new(),
+        agent_type: String::new(),
     }
 }
 

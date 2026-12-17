@@ -156,6 +156,8 @@ pub(crate) struct Comment {
     pub(crate) file: String,
     pub(crate) line: i64,
     pub(crate) body: String,
+    /// `<agent type> · <model>`; none without provenance.
+    pub(crate) by: Option<String>,
 }
 
 /// A thread: its root comment and the replies on this page. A reply whose root is on an earlier page is a thread
@@ -181,6 +183,8 @@ pub(crate) struct ReviewerRow {
     /// Approved, but at an older revision than the source head.
     stale: bool,
     rounds: i64,
+    /// `<agent type> · <model>` of the latest verdict; none without provenance.
+    by: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -306,6 +310,15 @@ fn badge(mr: &MergeRequest) -> (&'static str, String) {
     }
 }
 
+/// The "by" text `<agent type> · <model>`: a missing part is left out, none when both are empty.
+pub(crate) fn by(agent_type: &str, model: &str) -> Option<String> {
+    let parts: Vec<&str> = [agent_type.trim(), model.trim()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment {
     Comment {
         author: named(&comment.author_handle),
@@ -314,6 +327,7 @@ fn shown_comment(comment: &ReviewComment, repo_href: &str, now: u64) -> Comment 
         file: comment.file.clone(),
         line: comment.line,
         body: markdown::render(&comment.body, repo_href, "", ""),
+        by: by(&comment.agent_type, &comment.model),
     }
 }
 
@@ -386,6 +400,7 @@ pub(crate) fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
         label,
         stale: reviewer.state == "approved" && !reviewer.current,
         rounds: reviewer.rounds,
+        by: by(&reviewer.agent_type, &reviewer.model),
     }
 }
 
@@ -1166,6 +1181,10 @@ async fn edit(
 #[cfg(test)]
 #[path = "merge_request_pages_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "merge_request_provenance_tests.rs"]
+mod provenance_tests;
 
 #[cfg(test)]
 #[path = "merge_request_anonymous_tests.rs"]

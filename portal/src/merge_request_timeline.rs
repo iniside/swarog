@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::gateway::review::TimelineEvent;
 use crate::history_pages::READS_TIME;
-use crate::merge_request_pages::when;
+use crate::merge_request_pages::{by, when};
 use crate::pages::encode_path;
 use crate::pages_history::unhex;
 use crate::{read_budget, Portal};
@@ -25,6 +25,8 @@ pub(crate) struct TimelineRow {
     rev_href: Option<String>,
     extra: String,
     when: String,
+    /// `<agent type> · <model>` of a verdict; none without provenance.
+    pub(crate) by: Option<String>,
 }
 
 fn is_uuid(text: &str) -> bool {
@@ -63,6 +65,7 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
         rev_href: None,
         extra: String::new(),
         when,
+        by: None,
     };
     match event.kind.as_str() {
         "opened" => {
@@ -123,26 +126,29 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
             row.lead = if empty { "Pushed" } else { "pushed" };
             (row.rev_short, row.rev_href) = timeline_rev(&event.detail, repo_href);
         }
-        "reviewed" => match event.detail.as_str() {
-            "approve" => {
-                row.tone = " ok";
-                row.icon = "ok";
-                row.lead = if empty { "Approved" } else { "approved" };
+        "reviewed" => {
+            row.by = by(&event.agent_type, &event.model);
+            match event.detail.as_str() {
+                "approve" => {
+                    row.tone = " ok";
+                    row.icon = "ok";
+                    row.lead = if empty { "Approved" } else { "approved" };
+                }
+                "request_changes" => {
+                    row.tone = " err";
+                    row.icon = "err";
+                    row.lead = if empty {
+                        "Requested changes"
+                    } else {
+                        "requested changes"
+                    };
+                }
+                _ => {
+                    row.icon = "user";
+                    row.lead = if empty { "Reviewed" } else { "reviewed" };
+                }
             }
-            "request_changes" => {
-                row.tone = " err";
-                row.icon = "err";
-                row.lead = if empty {
-                    "Requested changes"
-                } else {
-                    "requested changes"
-                };
-            }
-            _ => {
-                row.icon = "user";
-                row.lead = if empty { "Reviewed" } else { "reviewed" };
-            }
-        },
+        }
         "resolved" => {
             row.tone = " ok";
             row.icon = "ok";

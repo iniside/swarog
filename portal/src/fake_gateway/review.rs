@@ -293,9 +293,11 @@ impl Reviews {
                 .and_then(|r| r.get("verdict_comment"))
                 .cloned()
                 .unwrap_or_else(|| json!(""));
-            reviewers.push(
-                json!({ "user_id": user_id, "handle": handle, "state": state, "verdict_comment": verdict_comment }),
-            );
+            let kept = |key: &str| prev.and_then(|r| r.get(key)).cloned().unwrap_or_else(|| json!(""));
+            reviewers.push(json!({
+                "user_id": user_id, "handle": handle, "state": state, "verdict_comment": verdict_comment,
+                "model": kept("model"), "agent_type": kept("agent_type"),
+            }));
         }
         Ok(reviewers)
     }
@@ -518,6 +520,8 @@ impl Reviews {
             "side": text(body, "side"),
             "revision": text(body, "revision"),
             "thread_root": root,
+            "model": text(body, "model"),
+            "agent_type": text(body, "agent_type"),
             "resolved": 0,
             "resolved_by_handle": "",
             "created_at": NOW,
@@ -580,6 +584,8 @@ impl Reviews {
             "user_id": caller, "handle": handle, "state": state,
             "reviewed_head": source_head, "reviewed_at": "", "rounds": 1, "current": true,
             "verdict_comment": text(body, "body"),
+            "model": text(body, "model"),
+            "agent_type": text(body, "agent_type"),
         });
         let reviewers = self.reviewers.entry(id.to_string()).or_default();
         match reviewers.iter_mut().find(|r| r["user_id"] == caller.as_str()) {
@@ -587,8 +593,14 @@ impl Reviews {
             None => reviewers.push(reviewer.clone()),
         }
         self.push_timeline(id, "reviewed", &caller, &handle, &verdict);
+        if let Some(event) = self.timeline_events.get_mut(id).and_then(|events| events.last_mut()) {
+            event["model"] = json!(text(body, "model"));
+            event["agent_type"] = json!(text(body, "agent_type"));
+        }
         if !text(body, "body").is_empty() {
-            self.push_comment(id, &json!({ "body": body["body"] }), "");
+            let by =
+                json!({ "body": body["body"], "model": text(body, "model"), "agent_type": text(body, "agent_type") });
+            self.push_comment(id, &by, "");
         }
         Ok(Json(reviewer).into_response())
     }

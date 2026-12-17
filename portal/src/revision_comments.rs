@@ -96,6 +96,7 @@ fn shown_comment(comment: &RevisionComment, repo_href: &str, now: u64) -> Commen
         file: comment.file.clone(),
         line: comment.line,
         body: markdown::render(&comment.body, repo_href, "", ""),
+        by: None,
     }
 }
 
