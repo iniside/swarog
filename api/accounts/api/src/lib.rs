@@ -17,6 +17,9 @@ use opsapi::{Error, Identity};
 use rpc_macro::rpc;
 use serde::{Deserialize, Serialize};
 
+mod actor_labels;
+pub use actor_labels::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel, CLIENT_ACTOR_PREFIX};
+
 /// Maximum accepted opaque token size in bytes: the refresh token [`Auth::refresh`] rotates
 /// and the hosted pages' browser cookie (43-byte base64url). The wider cap leaves format
 /// headroom while bounding lookup work from attacker-controlled input.

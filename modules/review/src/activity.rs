@@ -2,7 +2,9 @@
 //! caller reads now, newest first, each actor labelled from accounts once per page (agent with its
 //! owner, person, or unknown).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use accountsapi::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel};
 
 use opsapi::Error;
 use reviewapi::{
@@ -15,9 +17,6 @@ use crate::checks::{check_activity_limit, decode_cursor, page};
 use crate::internal;
 use crate::store::{at_micros, rfc3339, Position};
 use crate::Service;
-
-/// The prefix of a service client actor, which accounts' user lookups never name.
-const CLIENT_ACTOR: &str = "client:";
 
 /// The kinds the feed shows; `edited`, `reviewers`, `resolved` and `pushed` are left out (pushes come from lorehub).
 const SHOWN_KINDS: [&str; 7] = [
@@ -43,27 +42,12 @@ struct ActivityRow {
     at: String,
 }
 
-/// accounts' answers for one page: each lookup `None` when it failed.
-struct Labels {
-    parents: Option<HashMap<String, String>>,
-    handles: Option<HashMap<String, String>>,
-}
-
-impl Labels {
-    /// `(actor_handle, actor_kind, agent_of_handle)` of `row`'s actor; the stored handle wins over accounts'.
-    fn of(&self, row: &ActivityRow) -> (String, &'static str, Option<String>) {
-        let Some(actor) = row.actor_id.as_deref().filter(|a| !a.starts_with(CLIENT_ACTOR)) else {
-            return (row.actor_handle.clone(), ACTOR_UNKNOWN, None);
-        };
-        let found = self.handles.as_ref().and_then(|h| h.get(actor).cloned());
-        let handle = if row.actor_handle.is_empty() { found.clone().unwrap_or_default() } else { row.actor_handle.clone() };
-        let (Some(parents), Some(handles), Some(_)) = (&self.parents, &self.handles, &found) else {
-            return (handle, ACTOR_UNKNOWN, None);
-        };
-        match parents.get(actor) {
-            Some(parent) => (handle, ACTOR_AGENT, handles.get(parent).cloned()),
-            None => (handle, ACTOR_PERSON, None),
-        }
+/// The contract's [`ReviewActivityEvent::actor_kind`] of `kind`.
+fn actor_kind(kind: ActorKind) -> &'static str {
+    match kind {
+        ActorKind::Agent => ACTOR_AGENT,
+        ActorKind::Person => ACTOR_PERSON,
+        ActorKind::Unknown => ACTOR_UNKNOWN,
     }
 }
 
@@ -80,8 +64,11 @@ impl Service {
         let labels = self.labels(&rows).await;
         let items = rows
             .into_iter()
-            .map(|row| {
-                let (actor_handle, actor_kind, agent_of_handle) = labels.of(&row);
+            .zip(labels)
+            .map(|(row, label)| {
+                // The handle the event stored wins over accounts'.
+                let actor_handle =
+                    if row.actor_handle.is_empty() { label.handle.unwrap_or_default() } else { row.actor_handle };
                 ReviewActivityEvent {
                     verdict: if row.kind == TIMELINE_REVIEWED { row.detail } else { String::new() },
                     merge_request_id: row.merge_request_id,
@@ -91,8 +78,8 @@ impl Service {
                     kind: row.kind,
                     actor_id: row.actor_id.unwrap_or_default(),
                     actor_handle,
-                    actor_kind: actor_kind.to_string(),
-                    agent_of_handle,
+                    actor_kind: actor_kind(label.kind).to_string(),
+                    agent_of_handle: label.agent_of_handle,
                     at: row.at,
                 }
             })
@@ -150,37 +137,26 @@ impl Service {
     }
 
     /// One `parents_of` for the page's user actors, then one `users_by_id` for them and their
-    /// parents; a failed lookup is `None`, never the page's error.
-    async fn labels(&self, rows: &[ActivityRow]) -> Labels {
-        let mut actors: Vec<String> = rows
-            .iter()
-            .filter_map(|row| row.actor_id.clone())
-            .filter(|actor| !actor.starts_with(CLIENT_ACTOR))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        if actors.is_empty() {
-            return Labels { parents: Some(HashMap::new()), handles: Some(HashMap::new()) };
+    /// parents; a failed lookup labels as `accountsapi::actor_labels` says, never the page's error.
+    async fn labels(&self, rows: &[ActivityRow]) -> Vec<ActorLabel> {
+        let actors: Vec<Option<&str>> = rows.iter().map(|row| row.actor_id.as_deref()).collect();
+        let users = user_actors(actors.iter().copied());
+        if users.is_empty() {
+            return actor_labels(&actors, Some(&[]), Some(&HashMap::new()));
         }
-        actors.sort();
-        let parents: Option<HashMap<String, String>> = self
+        let parents = self
             .agents()
-            .parents_of(actors.clone())
+            .parents_of(users.clone())
             .await
             .inspect_err(|e| tracing::warn!(error = ?e, "review: activity without the agents' parents"))
-            .ok()
-            .map(|found| found.into_iter().map(|p| (p.agent_id, p.parent_id)).collect());
-        let mut ids = actors;
-        ids.extend(parents.iter().flat_map(|p| p.values().cloned()));
-        ids.sort();
-        ids.dedup();
-        let handles = self
+            .ok();
+        let handles: Option<HashMap<String, String>> = self
             .directory()
-            .users_by_id(ids)
+            .users_by_id(handle_ids(&users, parents.as_deref()))
             .await
             .inspect_err(|e| tracing::warn!(error = ?e, "review: activity without the actors' handles"))
             .ok()
             .map(|found| found.into_iter().map(|u| (u.user_id, u.handle)).collect());
-        Labels { parents, handles }
+        actor_labels(&actors, parents.as_deref(), handles.as_ref())
     }
 }

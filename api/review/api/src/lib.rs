@@ -123,7 +123,7 @@ pub const ACTOR_PERSON: &str = "person";
 /// [`ReviewActivityEvent::actor_kind`] when accounts did not answer, or the actor is no longer a user.
 pub const ACTOR_UNKNOWN: &str = "unknown";
 
-/// The most events one [`User::activity`] page carries; `limit == 0` uses it too.
+/// The most events one [`User::activity`] page carries; `limit == 0` uses [`DEFAULT_PAGE_LIMIT`].
 pub const MAX_ACTIVITY_LIMIT: i64 = 50;
 
 /// [`MergeRequest::state`] of a merge request open for review.
@@ -729,7 +729,7 @@ pub trait User: Send + Sync {
     /// One page of lifecycle events (opened, ready, reviewed, merged, closed, reopened,
     /// overridden) of merge requests in the repositories the caller may read, newest first and
     /// keyset-paged by `cursor`. A repository being purged is left out. `limit == 0` uses
-    /// [`MAX_ACTIVITY_LIMIT`], which also clamps a larger one; a negative one is Invalid. Each
+    /// [`DEFAULT_PAGE_LIMIT`], [`MAX_ACTIVITY_LIMIT`] clamps a larger one; a negative one is Invalid. Each
     /// actor is labelled through accounts once per page; a failed lookup leaves the actor
     /// [`ACTOR_UNKNOWN`] and never fails the page.
     #[http(verb = "POST", path = "/review/activity", auth = "user", success = 200)]

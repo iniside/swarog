@@ -2,7 +2,9 @@
 //! reads now, newest first, each actor labelled from accounts once per page (agent with its owner,
 //! person, or unknown).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+use accountsapi::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel};
 
 use lorehubapi::{
     ActivityEvent, ActivityPage, ACTIVITY_BRANCH_CREATED, ACTIVITY_BRANCH_DELETED, ACTIVITY_PUSHED, ACTOR_AGENT,
@@ -17,9 +19,6 @@ use crate::service::{internal, to_hex, MALFORMED_CURSOR, ZERO_LIMIT};
 use crate::store::RepositoryId;
 use crate::user::LorehubUser;
 use authzapi::Principal;
-
-/// The prefix of a service client actor, which accounts' user lookups never name.
-const CLIENT_ACTOR: &str = "client:";
 
 /// An activity page's cursor: empty starts at the newest event; else `<at_us>.<id>` of the last
 /// event of the previous page.
@@ -101,26 +100,12 @@ fn shown(topic: &str, summary: &str) -> Result<Option<Shown>, serde_json::Error>
     }))
 }
 
-/// accounts' answers for one page: each lookup `None` when it failed.
-struct Labels {
-    parents: Option<HashMap<String, String>>,
-    handles: Option<HashMap<String, String>>,
-}
-
-impl Labels {
-    /// `(actor_handle, actor_kind, agent_of_handle)` of `actor`.
-    fn of(&self, actor: Option<&str>) -> (Option<String>, &'static str, Option<String>) {
-        let Some(actor) = actor.filter(|a| !a.starts_with(CLIENT_ACTOR)) else {
-            return (None, ACTOR_UNKNOWN, None);
-        };
-        let handle = self.handles.as_ref().and_then(|h| h.get(actor).cloned());
-        let (Some(parents), Some(handles), Some(_)) = (&self.parents, &self.handles, &handle) else {
-            return (handle, ACTOR_UNKNOWN, None);
-        };
-        match parents.get(actor) {
-            Some(parent) => (handle, ACTOR_AGENT, handles.get(parent).cloned()),
-            None => (handle, ACTOR_PERSON, None),
-        }
+/// The contract's [`ActivityEvent::actor_kind`] of `kind`.
+fn actor_kind(kind: ActorKind) -> &'static str {
+    match kind {
+        ActorKind::Agent => ACTOR_AGENT,
+        ActorKind::Person => ACTOR_PERSON,
+        ActorKind::Unknown => ACTOR_UNKNOWN,
     }
 }
 
@@ -142,13 +127,13 @@ impl LorehubUser {
         let labels = self.labels(&rows).await;
         let items = rows
             .into_iter()
-            .filter_map(|row| {
+            .zip(labels)
+            .filter_map(|(row, label)| {
                 let shown = shown(&row.topic, &row.summary)
                     .inspect_err(|e| tracing::warn!(error = %e, id = row.key.id, "lorehub: an activity summary does not parse"))
                     .ok()
                     .flatten()?;
                 // The actor is the pusher loreserver verified; a revision's committed_by and created_by are declared by the client.
-                let (actor_handle, actor_kind, agent_of_handle) = labels.of(row.actor.as_deref());
                 let message =
                     shown.revisions.first().map(|r| r.message.lines().next().unwrap_or_default().to_string());
                 Some(ActivityEvent {
@@ -158,9 +143,9 @@ impl LorehubUser {
                     branch_name: shown.branch_name,
                     at: row.at,
                     actor_id: row.actor,
-                    actor_handle,
-                    actor_kind: actor_kind.to_string(),
-                    agent_of_handle,
+                    actor_handle: label.handle,
+                    actor_kind: actor_kind(label.kind).to_string(),
+                    agent_of_handle: label.agent_of_handle,
                     revision_number: shown.revision_number,
                     revision_count: u32::try_from(shown.revisions.len()).unwrap_or(u32::MAX),
                     revisions_truncated: shown.revisions_truncated,
@@ -222,35 +207,24 @@ impl LorehubUser {
     }
 
     /// One `parents_of` for the page's user actors, then one `users_by_id` for them and their
-    /// parents; a failed lookup is `None`, never the page's error.
-    async fn labels(&self, rows: &[EventRow]) -> Labels {
-        let mut actors: Vec<String> = rows
-            .iter()
-            .filter_map(|row| row.actor.clone())
-            .filter(|actor| !actor.starts_with(CLIENT_ACTOR))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        if actors.is_empty() {
-            return Labels { parents: Some(HashMap::new()), handles: Some(HashMap::new()) };
+    /// parents; a failed lookup labels as `accountsapi::actor_labels` says, never the page's error.
+    async fn labels(&self, rows: &[EventRow]) -> Vec<ActorLabel> {
+        let actors: Vec<Option<&str>> = rows.iter().map(|row| row.actor.as_deref()).collect();
+        let users = user_actors(actors.iter().copied());
+        if users.is_empty() {
+            return actor_labels(&actors, Some(&[]), Some(&HashMap::new()));
         }
-        actors.sort();
-        let parents: Option<HashMap<String, String>> = self
+        let parents = self
             .agents
-            .parents_of(actors.clone())
+            .parents_of(users.clone())
             .await
             .inspect_err(|e| tracing::warn!(error = ?e, "lorehub: activity without the agents' parents"))
-            .ok()
-            .map(|found| found.into_iter().map(|p| (p.agent_id, p.parent_id)).collect());
-        let mut ids = actors;
-        ids.extend(parents.iter().flat_map(|p| p.values().cloned()));
-        ids.sort();
-        ids.dedup();
+            .ok();
         let handles = self
-            .handles(ids)
+            .handles(handle_ids(&users, parents.as_deref()))
             .await
             .inspect_err(|e| tracing::warn!(error = ?e, "lorehub: activity without the actors' handles"))
             .ok();
-        Labels { parents, handles }
+        actor_labels(&actors, parents.as_deref(), handles.as_ref())
     }
 }
