@@ -220,7 +220,7 @@ pub fn conformance_create_reviewer_count_rejected(count: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_list_repository_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(user(), hex(len), String::new(), String::new(), String::new(), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), hex(len), String::new(), String::new(), String::new(), String::new(), 0, false).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -240,14 +240,14 @@ pub fn conformance_open_counts_repository_count_rejected(count: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_list_author_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(user(), id(), String::new(), "a".repeat(len), String::new(), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), "a".repeat(len), String::new(), String::new(), 0, false).await }, |e| {
         e.status == Status::Invalid
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_list_reviewer_id_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), "a".repeat(len), String::new(), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), "a".repeat(len), String::new(), 0, false).await }, |e| {
         e.status == Status::Invalid
     })
 }
@@ -255,7 +255,7 @@ pub fn conformance_list_reviewer_id_rejected(len: usize) -> bool {
 /// The cap's own Invalid only: an at-cap filler is the malformed-cursor Invalid.
 #[doc(hidden)]
 pub fn conformance_list_cursor_rejected(len: usize) -> bool {
-    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), String::new(), hex(len), 0).await }, |e| {
+    outcome(|svc| async move { svc.list(user(), id(), String::new(), String::new(), String::new(), hex(len), 0, false).await }, |e| {
         cap_verdict(e, cursor_over_cap(MAX_CURSOR_BYTES))
     })
 }
@@ -643,7 +643,7 @@ pub fn conformance_comment_revision_thread_root_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
     let svc = service();
-    svc.list(user(), id(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
+    svc.list(user(), id(), String::new(), String::new(), String::new(), String::new(), 0, false).await.map(|_| ())
 }
 
 /// `list` across every readable repository with authz unreachable, so `resources_for` is asked;
@@ -651,7 +651,7 @@ pub async fn conformance_authz_outage() -> Result<(), Error> {
 #[doc(hidden)]
 pub async fn conformance_authz_outage_cross_list() -> Result<(), Error> {
     let svc = service();
-    svc.list(user(), String::new(), String::new(), String::new(), String::new(), String::new(), 0).await.map(|_| ())
+    svc.list(user(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, false).await.map(|_| ())
 }
 
 fn cap_verdict(e: &Error, cap_message: String) -> bool {

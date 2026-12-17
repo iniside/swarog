@@ -53,7 +53,7 @@ async fn comment_stores_a_thread_and_emits_commented() {
         assert_eq!(second["actor_handle"], "Ann#0001");
 
         let foreign = comment_on(&f, &reader, &other.id, "Elsewhere", "").await.unwrap();
-        let listed = f.svc.list(Identity::user(&reader), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let listed = f.svc.list(Identity::user(&reader), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, false).await.unwrap();
         let counts: Vec<(String, i64)> = listed.items.iter().map(|m| (m.id.clone(), m.comment_count)).collect();
         assert_eq!(counts, vec![(other.id.clone(), 1), (mr.id.clone(), 2)], "each row counts only its own comments");
         let refused = [

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use reviewapi::{
@@ -668,14 +669,15 @@ impl Store {
     }
 
     /// Newest first; `state` `None` lists every state, [`STATE_OPEN`] the open non-drafts and
-    /// [`STATE_DRAFT`] the open drafts. Answers up to `limit` rows with each one's position.
+    /// [`STATE_DRAFT`] the open drafts. Answers up to `limit` rows, each with its override head
+    /// (as [`Store::override_of`]) and its position.
     pub(crate) async fn list(
         &self,
         filter: &ListFilter<'_>,
         state: Option<&str>,
         before: Option<&Position>,
         limit: i64,
-    ) -> Result<Vec<(MergeRequest, Position)>, sqlx::Error> {
+    ) -> Result<Vec<((MergeRequest, String), Position)>, sqlx::Error> {
         let mut terms = filter.terms();
         let mut param = terms.len();
         if let Some(state) = state {
@@ -691,7 +693,7 @@ impl Store {
             param += 2;
         }
         let sql = format!(
-            "SELECT {} FROM review.merge_requests{} ORDER BY created_at DESC, id DESC LIMIT ${}",
+            "SELECT {}, override_head FROM review.merge_requests{} ORDER BY created_at DESC, id DESC LIMIT ${}",
             *MR_COLUMNS,
             where_clause(&terms),
             param + 1,
@@ -707,9 +709,10 @@ impl Store {
         rows.iter()
             .map(|row| {
                 let mr = merge_request(row)?;
+                let override_head: String = row.try_get("override_head")?;
                 let micros: i64 = row.try_get("micros")?;
                 let id = mr.id.clone();
-                Ok((mr, (micros, id)))
+                Ok(((mr, override_head), (micros, id)))
             })
             .collect()
     }
@@ -751,6 +754,23 @@ impl Store {
     pub(crate) async fn reviewers(&self, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
         self.reviewers_tx(&mut conn, merge_request_id).await
+    }
+
+    /// The reviewers of each of `merge_request_ids` in one read, each list in [`Store::reviewers`] order;
+    /// an id with no reviewer is absent.
+    pub(crate) async fn reviewers_of(&self, merge_request_ids: &[String]) -> Result<HashMap<String, Vec<Reviewer>>, sqlx::Error> {
+        let sql = format!(
+            "SELECT r.merge_request_id::text AS merge_request_id, {} FROM review.reviewers r \
+             JOIN review.merge_requests m ON m.id = r.merge_request_id \
+             WHERE r.merge_request_id = ANY($1::uuid[]) ORDER BY r.merge_request_id, r.ord, r.user_id",
+            reviewer_columns("m.source_head"),
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(merge_request_ids).fetch_all(&self.pool).await?;
+        let mut by_id: HashMap<String, Vec<Reviewer>> = HashMap::new();
+        for row in &rows {
+            by_id.entry(row.try_get("merge_request_id")?).or_default().push(reviewer(row)?);
+        }
+        Ok(by_id)
     }
 
     /// The merge request's draft flag (`0`/`1`) and its reviewers' ids in list order, read inside a

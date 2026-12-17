@@ -1,8 +1,10 @@
+use std::collections::{BTreeSet, HashMap};
+
 use futures::{StreamExt, TryStreamExt};
 use opsapi::Error;
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, Reviewer, TimelinePage, MAX_ID_BYTES, STATE_CLOSED, STATE_DRAFT,
-    STATE_MERGED, STATE_OPEN, MAX_REVIEWERS, TIMELINE_REVIEWERS,
+    ListReviewState, MergeRequest, MergeRequestPage, MergeRequestView, Reviewer, TimelinePage, MAX_ID_BYTES,
+    STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN, MAX_REVIEWERS, TIMELINE_REVIEWERS,
 };
 
 use crate::checks::{
@@ -26,6 +28,7 @@ impl Service {
         reviewer_id: String,
         cursor: String,
         limit: i64,
+        with_review_state: bool,
     ) -> Result<MergeRequestPage, Error> {
         if !repository.is_empty() {
             check_lore_id("repository", &repository)?;
@@ -63,8 +66,35 @@ impl Service {
             self.store.counts(&filter),
         )
         .map_err(internal)?;
-        let (items, next_cursor) = page(rows, limit);
-        Ok(MergeRequestPage { items, next_cursor, counts })
+        let (rows, next_cursor) = page(rows, limit);
+        let (items, override_heads): (Vec<MergeRequest>, Vec<String>) = rows.into_iter().unzip();
+        let review_states = if with_review_state { self.list_review_states(&items, &override_heads).await? } else { Vec::new() };
+        Ok(MergeRequestPage { items, next_cursor, counts, review_states })
+    }
+
+    /// [`MergeRequestPage::review_states`] of `items`: one reviewer read for the page, then [`Service::gates`].
+    async fn list_review_states(&self, items: &[MergeRequest], override_heads: &[String]) -> Result<Vec<ListReviewState>, Error> {
+        let ids: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+        let mut reviewers = self.store.reviewers_of(&ids).await.map_err(internal)?;
+        let reviewers: Vec<Vec<Reviewer>> = ids.iter().map(|id| reviewers.remove(id).unwrap_or_default()).collect();
+        let gated: Vec<Gated<'_>> = items
+            .iter()
+            .zip(&reviewers)
+            .zip(override_heads)
+            .map(|((merge_request, reviewers), override_head)| Gated { merge_request, reviewers, override_head })
+            .collect();
+        let gates = self.gates(&gated).await?;
+        Ok(items
+            .iter()
+            .zip(reviewers)
+            .zip(gates)
+            .map(|((item, reviewers), gate)| ListReviewState {
+                merge_request_id: item.id.clone(),
+                reviewers,
+                approvals: gate.approvals,
+                merge_allowed: gate.merge_blockers.is_empty(),
+            })
+            .collect())
     }
 
     pub(crate) async fn get_as(
@@ -78,16 +108,14 @@ impl Service {
         let after = decode_cursor(&cursor)?;
         let limit = resolve_limit(limit)?;
         let merge_request = self.readable(reader, &id).await?;
-        let (reviewers, rules, rows, (override_head, override_by, override_reason)) = futures::try_join!(
+        let (reviewers, rows, (override_head, override_by, override_reason)) = futures::try_join!(
             self.store.reviewers(&id),
-            self.store.rules(&merge_request.repository),
             self.store.comments(&id, after.as_ref(), limit + 1),
             self.store.override_of(&id),
         )
         .map_err(internal)?;
-        let counting = self.counting_reviewers(&merge_request.repository, &reviewers).await?;
-        let approvals = approvals_at_head(&counting);
-        let merge_blockers = merge_blockers(&merge_request, &counting, &rules, &override_head);
+        let gated = Gated { merge_request: &merge_request, reviewers: &reviewers, override_head: &override_head };
+        let Gate { approvals, merge_blockers } = self.gates(std::slice::from_ref(&gated)).await?.remove(0);
         let (comments, next_cursor) = page(rows, limit);
         Ok(MergeRequestView {
             merge_request,
@@ -119,13 +147,53 @@ impl Service {
         Ok(TimelinePage { items, next_cursor })
     }
 
-    /// The rows of `reviewers` whose user may review on `repository` now: only their verdicts and
-    /// rounds count toward the merge gate.
-    async fn counting_reviewers(&self, repository: &str, reviewers: &[Reviewer]) -> Result<Vec<Reviewer>, Error> {
-        let checks: Vec<_> = reviewers.iter().map(|reviewer| self.may_review(&reviewer.user_id, repository)).collect();
-        let may_review: Vec<bool> = futures::stream::iter(checks).buffered(MAX_REVIEWERS).try_collect().await?;
-        Ok(reviewers.iter().zip(may_review).filter(|(_, may)| *may).map(|(reviewer, _)| reviewer.clone()).collect())
+    /// The merge gate of each of `merge_requests`, in order, the one both `get` and `list` answer. Only
+    /// the reviewers who may review on the repository now count: `may_review` is asked once per
+    /// (reviewer, repository), [`MAX_REVIEWERS`] at a time, beside one rules read per repository.
+    async fn gates(&self, merge_requests: &[Gated<'_>]) -> Result<Vec<Gate>, Error> {
+        let repositories: BTreeSet<&str> = merge_requests.iter().map(|m| m.merge_request.repository.as_str()).collect();
+        let pairs: BTreeSet<(&str, &str)> = merge_requests
+            .iter()
+            .flat_map(|m| m.reviewers.iter().map(|r| (r.user_id.as_str(), m.merge_request.repository.as_str())))
+            .collect();
+        let rule_reads: Vec<_> = repositories.iter().map(|repository| self.store.rules(repository)).collect();
+        let checks: Vec<_> = pairs.iter().map(|(user, repository)| self.may_review(user, repository)).collect();
+        let (rules, may_review): (Vec<_>, Vec<bool>) = futures::try_join!(
+            async { futures::stream::iter(rule_reads).buffered(MAX_REVIEWERS).try_collect().await.map_err(internal) },
+            futures::stream::iter(checks).buffered(MAX_REVIEWERS).try_collect(),
+        )?;
+        let rules: HashMap<&str, _> = repositories.into_iter().zip(rules).collect();
+        let may_review: HashMap<(&str, &str), bool> = pairs.into_iter().zip(may_review).collect();
+        Ok(merge_requests
+            .iter()
+            .map(|m| {
+                let repository = m.merge_request.repository.as_str();
+                let counting: Vec<Reviewer> = m
+                    .reviewers
+                    .iter()
+                    .filter(|r| may_review[&(r.user_id.as_str(), repository)])
+                    .cloned()
+                    .collect();
+                Gate {
+                    approvals: approvals_at_head(&counting),
+                    merge_blockers: merge_blockers(m.merge_request, &counting, &rules[repository], m.override_head),
+                }
+            })
+            .collect())
     }
+}
+
+/// A merge request with its reviewers and its override head, as [`Service::gates`] takes it.
+struct Gated<'a> {
+    merge_request: &'a MergeRequest,
+    reviewers: &'a [Reviewer],
+    override_head: &'a str,
+}
+
+/// The approvals that count at the current head and why the merge is not allowed (empty when it is).
+struct Gate {
+    approvals: i64,
+    merge_blockers: Vec<String>,
 }
 
 /// Public answers carry no user id.

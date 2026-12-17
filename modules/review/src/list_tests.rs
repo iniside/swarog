@@ -18,10 +18,10 @@ async fn list_pages_newest_first_and_filters_by_state() {
             made.push(create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap());
         }
         let who = Identity::user(&author);
-        let first = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 2).await.unwrap();
+        let first = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 2, false).await.unwrap();
         assert_eq!(first.items, vec![made[2].clone(), made[1].clone()]);
         assert!(!first.next_cursor.is_empty());
-        let second = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), first.next_cursor, 2).await.unwrap();
+        let second = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), first.next_cursor, 2, false).await.unwrap();
         assert_eq!(second.items, vec![made[0].clone()]);
         assert!(second.next_cursor.is_empty());
 
@@ -30,16 +30,16 @@ async fn list_pages_newest_first_and_filters_by_state() {
             .execute(&p)
             .await
             .unwrap();
-        let open = f.svc.list(who.clone(), repository.clone(), "open".into(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let open = f.svc.list(who.clone(), repository.clone(), "open".into(), String::new(), String::new(), String::new(), 0, false).await.unwrap();
         assert_eq!(open.items.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), vec![made[2].id.clone(), made[0].id.clone()]);
-        let closed = f.svc.list(who.clone(), repository.clone(), "closed".into(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let closed = f.svc.list(who.clone(), repository.clone(), "closed".into(), String::new(), String::new(), String::new(), 0, false).await.unwrap();
         assert_eq!(closed.items.len(), 1);
         assert_eq!(closed.items[0].id, made[1].id);
-        let merged = f.svc.list(who.clone(), repository.clone(), "merged".into(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let merged = f.svc.list(who.clone(), repository.clone(), "merged".into(), String::new(), String::new(), String::new(), 0, false).await.unwrap();
         assert!(merged.items.is_empty());
-        let bad = f.svc.list(who.clone(), repository.clone(), "drafts".into(), String::new(), String::new(), String::new(), 0).await;
+        let bad = f.svc.list(who.clone(), repository.clone(), "drafts".into(), String::new(), String::new(), String::new(), 0, false).await;
         assert_eq!(bad.unwrap_err().status, Status::Invalid);
-        let bad = f.svc.list(who, repository.clone(), String::new(), String::new(), String::new(), "!!".into(), 0).await;
+        let bad = f.svc.list(who, repository.clone(), String::new(), String::new(), String::new(), "!!".into(), 0, false).await;
         assert_eq!(bad.unwrap_err().status, Status::Invalid);
     })
     .await;
@@ -66,6 +66,7 @@ async fn list_as(f: &Fixture, caller: &str, ask: Ask<'_>) -> Result<MergeRequest
             ask.reviewer.to_string(),
             ask.cursor,
             ask.limit,
+            false,
         )
         .await
 }

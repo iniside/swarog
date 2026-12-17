@@ -40,6 +40,8 @@ mod merge_checks;
 mod merge_revisions;
 #[path = "list_tests.rs"]
 mod list;
+#[path = "list_review_state_tests.rs"]
+mod list_review_state;
 #[path = "open_counts_tests.rs"]
 mod open_counts;
 #[path = "edit_tests.rs"]
@@ -135,6 +137,8 @@ struct FakeAuthz {
     actions: Mutex<Vec<(String, Option<String>, String)>>,
     in_flight: AtomicUsize,
     peak_in_flight: AtomicUsize,
+    /// The principal of every `actions` call, in call order.
+    asked: Mutex<Vec<String>>,
 }
 
 impl FakeAuthz {
@@ -148,7 +152,13 @@ impl FakeAuthz {
             actions: Mutex::new(Vec::new()),
             in_flight: AtomicUsize::new(0),
             peak_in_flight: AtomicUsize::new(0),
+            asked: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The principals `actions` was asked about since the last call, which resets it.
+    fn take_asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
     /// The most `actions` calls in flight at once since the last call, which resets it.
@@ -223,6 +233,7 @@ impl AuthzQuery for FakeAuthz {
         self.peak_in_flight.fetch_max(now, Ordering::SeqCst);
         tokio::task::yield_now().await;
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        self.asked.lock().unwrap().push(principal.id.clone());
         self.answers(&principal)?;
         assert_eq!(kind, "lorehub");
         assert_eq!(principal.kind, PrincipalKind::User);

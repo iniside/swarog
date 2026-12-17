@@ -208,6 +208,20 @@ pub struct MergeRequestPage {
     pub items: Vec<MergeRequest>,
     pub next_cursor: String,
     pub counts: StateCounts,
+    /// One per item, in item order, when [`User::list`] was asked `with_review_state`; else empty.
+    /// [`User::public_list`] never fills it.
+    #[serde(default)]
+    pub review_states: Vec<ListReviewState>,
+}
+
+/// The review state of one [`MergeRequestPage`] item, as [`User::get`] answers it for the caller now:
+/// its reviewers, [`MergeRequestView::approvals`] and [`MergeRequestView::merge_allowed`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListReviewState {
+    pub merge_request_id: String,
+    pub reviewers: Vec<Reviewer>,
+    pub approvals: i64,
+    pub merge_allowed: bool,
 }
 
 /// How many merge requests [`User::list`] finds in each state: `open` counts the open ones that are not
@@ -471,7 +485,9 @@ pub trait User: Send + Sync {
     /// keyset-paged by `cursor`. An empty `repository` lists every repository the caller may
     /// read; a set one the caller cannot read is NotFound. `author_id` keeps the merge requests
     /// that user opened, `reviewer_id` those naming that user as a reviewer in any state;
-    /// each is a user id, empty for any, at most [`MAX_ID_BYTES`].
+    /// each is a user id, empty for any, at most [`MAX_ID_BYTES`]. `with_review_state` (false when
+    /// absent) also fills [`MergeRequestPage::review_states`], which costs the reviewer reads and
+    /// authz checks [`User::get`] makes; without it the list asks authz only for `read`.
     #[http(verb = "POST", path = "/review/merge-requests/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn list(
@@ -483,6 +499,7 @@ pub trait User: Send + Sync {
         reviewer_id: String,
         cursor: String,
         limit: i64,
+        with_review_state: bool,
     ) -> Result<MergeRequestPage, Error>;
 
     /// The number of [`STATE_OPEN`] merge requests, drafts included, in each of `repositories`, sorted by

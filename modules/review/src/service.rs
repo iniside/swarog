@@ -79,9 +79,10 @@ impl User for Service {
         reviewer_id: String,
         cursor: String,
         limit: i64,
+        with_review_state: bool,
     ) -> Result<MergeRequestPage, Error> {
         let caller = Self::caller(&identity)?;
-        self.list_as(Reader::User(&caller), repository, state, author_id, reviewer_id, cursor, limit).await
+        self.list_as(Reader::User(&caller), repository, state, author_id, reviewer_id, cursor, limit, with_review_state).await
     }
 
     async fn open_counts(&self, identity: Identity, repositories: Vec<String>) -> Result<Vec<RepositoryCount>, Error> {
@@ -744,7 +745,7 @@ impl User for Service {
         cursor: String,
         limit: i64,
     ) -> Result<MergeRequestPage, Error> {
-        let page = self.list_as(Reader::Public, repository, state, String::new(), String::new(), cursor, limit).await?;
+        let page = self.list_as(Reader::Public, repository, state, String::new(), String::new(), cursor, limit, false).await?;
         Ok(page.without_user_ids())
     }
 

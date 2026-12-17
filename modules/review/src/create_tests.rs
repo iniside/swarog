@@ -140,7 +140,7 @@ async fn a_repository_the_caller_cannot_read_is_not_found() {
         assert_eq!(rows_in(&p, &repository).await, 0);
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
 
-        let list = f.svc.list(Identity::user(&stranger), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await;
+        let list = f.svc.list(Identity::user(&stranger), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, false).await;
         assert_err(list, Status::NotFound, NO_REPOSITORY, "list");
         // The same answer as a merge request that does not exist: no oracle.
         let get = f.svc.get(Identity::user(&stranger), mr.id.clone(), String::new(), 0).await;
@@ -149,7 +149,7 @@ async fn a_repository_the_caller_cannot_read_is_not_found() {
         assert_err(missing, Status::NotFound, NO_MERGE_REQUEST, "get unknown");
 
         // A global read is enough.
-        let page = f.svc.list(Identity::user(&admin), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await.unwrap();
+        let page = f.svc.list(Identity::user(&admin), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, false).await.unwrap();
         assert_eq!(page.items, vec![mr.clone()]);
         f.svc.get(Identity::user(&admin), mr.id.clone(), String::new(), 0).await.unwrap();
     })
@@ -173,9 +173,9 @@ async fn authz_down_or_undeclared_is_unavailable() {
             let who = Identity::user(&author);
             let created = create_plain(&f, &author, &repository, &other, &target).await;
             assert_eq!(created.unwrap_err().status, Status::Unavailable);
-            let listed = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0).await;
+            let listed = f.svc.list(who.clone(), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, false).await;
             assert_eq!(listed.unwrap_err().status, Status::Unavailable);
-            let across = f.svc.list(who.clone(), String::new(), String::new(), String::new(), String::new(), String::new(), 0).await;
+            let across = f.svc.list(who.clone(), String::new(), String::new(), String::new(), String::new(), String::new(), 0, false).await;
             assert_eq!(across.unwrap_err().status, Status::Unavailable);
             let got = f.svc.get(who, mr.id.clone(), String::new(), 0).await;
             assert_eq!(got.unwrap_err().status, Status::Unavailable);

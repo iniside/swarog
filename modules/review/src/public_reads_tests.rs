@@ -46,7 +46,7 @@ async fn public_twins_answer_without_user_ids() {
         let mr = public_merge_request(&f, &repository, &author, &rex).await;
 
         let signed_in = f.svc
-            .list(Identity::user(&author), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0)
+            .list(Identity::user(&author), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, false)
             .await
             .unwrap();
         assert_eq!(signed_in.items[0].author_id, author);
