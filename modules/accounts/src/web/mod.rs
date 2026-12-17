@@ -264,7 +264,8 @@ struct LogoutForm {
 
 /// The hosted browser surface `init` mounts: the hosted pages, Epic's start and callback when
 /// its flow is given, Google's browser callback when its flow is given. Nothing wraps the
-/// merge, so neither callback carries the pages' security headers or draws from `limiter`.
+/// merge, but each callback router carries the pages' security headers; Google's callback
+/// draws nothing from `limiter`.
 pub(crate) fn hosted_browser_router(
     svc: Arc<Service>,
     cookie_secure: bool,
@@ -273,16 +274,16 @@ pub(crate) fn hosted_browser_router(
 ) -> anyhow::Result<Router> {
     let mut app = Router::new();
     if let Some(epic) = &flows.epic {
-        app = app.merge(epic_oauth::router(epic.clone(), svc.clone(), limiter.clone()));
+        app = app.merge(with_security_headers(epic_oauth::router(epic.clone(), svc.clone(), limiter.clone())));
     }
     if let Some(google) = &flows.google {
-        app = app.merge(oauth_flow::browser_router(google.clone(), svc.clone()));
+        app = app.merge(with_security_headers(oauth_flow::browser_router(google.clone(), svc.clone())));
     }
     let hosted = Web::new(svc, cookie_secure, limiter, flows)?;
     Ok(app.merge(router(Arc::new(hosted))))
 }
 
-/// The hosted pages; the security headers wrap these routes only.
+/// The hosted pages, wrapped in the security headers.
 pub(crate) fn router(web: Arc<Web>) -> Router {
     Router::new()
         .route(PREFIX, get(|| async { see_other(LANDING) }))
@@ -309,6 +310,10 @@ pub(crate) fn router(web: Arc<Web>) -> Router {
         .route("/accounts/oidc/assets/bundle.css", get(|| css(BUNDLE_CSS)))
         .layer(middleware::from_fn(security_headers))
         .with_state(web)
+}
+
+fn with_security_headers(router: Router) -> Router {
+    router.layer(middleware::from_fn(security_headers))
 }
 
 /// No inline script, no framing, no caching; inline `style=` attributes as in `core/admin`.

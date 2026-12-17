@@ -44,7 +44,14 @@ pub(crate) fn stamp_route_pattern(resp: &mut Response, pattern: Option<String>) 
 
 /// A plain text error response at an explicit HTTP status.
 pub(crate) fn error_response(status: StatusCode, msg: &str) -> Response {
-    (status, msg.to_string()).into_response()
+    nosniff((status, msg.to_string()).into_response())
+}
+
+/// Every reply this module builds goes through here, so none can be content-sniffed.
+fn nosniff(mut resp: Response) -> Response {
+    resp.headers_mut()
+        .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    resp
 }
 
 /// Maps an operation [`Error`]'s domain [`Status`] onto its HTTP status and writes the
@@ -58,6 +65,10 @@ pub(crate) fn op_error_response(e: &Error) -> Response {
 /// Writes a successful op response: the declared `success` code, plus the JSON body if
 /// non-empty (a 204-style op returns an empty body).
 pub(crate) fn success_response(success: u16, body: Option<Vec<u8>>) -> Response {
+    nosniff(success_body(success, body))
+}
+
+fn success_body(success: u16, body: Option<Vec<u8>>) -> Response {
     let code = StatusCode::from_u16(success).unwrap_or(StatusCode::OK);
     match body {
         Some(b) if !b.is_empty() => {

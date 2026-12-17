@@ -2,7 +2,7 @@
 //! signs the browser in, against a mock Epic and the live database. A child of `tests`
 //! so it reuses that module's live-DB and mock-IdP helpers.
 
-use super::hosted_login::{client, cookie_value, has_attr, location, serve_default, set_cookie};
+use super::hosted_login::{assert_pages_security_headers, client, cookie_value, has_attr, location, serve_default, set_cookie};
 use super::*;
 use crate::epic_oauth::EpicOAuth;
 use crate::oauth_flow::Intent;
@@ -119,6 +119,15 @@ async fn callback(base: &str, start: &reqwest::Response) -> reqwest::Response {
         .send()
         .await
         .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_epic_callback_carries_the_hosted_pages_security_headers() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let base = serve(svc, mock_epic(&pool, "unused").await).await;
+    let resp = client().get(format!("{base}/accounts/epic/callback")).send().await.unwrap();
+    assert_pages_security_headers(&resp);
 }
 
 async fn epic_user(pool: &PgPool, subject: &str) -> Option<String> {

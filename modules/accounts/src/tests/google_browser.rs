@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::hosted_login::{client, cookie_value, has_attr, location, serve_default, set_cookie};
+use super::hosted_login::{assert_pages_security_headers, client, cookie_value, has_attr, location, serve_default, set_cookie};
 use super::*;
 use crate::epic_oauth::EpicOAuth;
 use crate::oauth_flow::{Intent, OAuthFlow};
@@ -218,6 +218,15 @@ async fn google_sign_in_sets_the_session_and_ends_the_replaced_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_google_callback_carries_the_hosted_pages_security_headers() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let base = serve(svc, fake_google(&pool, "unused").await, None, roomy_bucket()).await;
+    let resp = client().get(format!("{base}{CALLBACK}")).send().await.unwrap();
+    assert_pages_security_headers(&resp);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_bad_code_returns_to_the_sign_in_page_with_the_google_error() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
@@ -355,7 +364,7 @@ async fn the_google_start_shares_the_sign_in_bucket() {
 }
 
 /// With the sign-in bucket emptied by the hosted form, the Google and the Epic callbacks
-/// still reach their handlers, without the hosted pages' headers.
+/// still reach their handlers, with the hosted pages' headers.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_callbacks_answer_with_the_sign_in_bucket_empty() {
     let svc = lazy_service();
@@ -383,6 +392,6 @@ async fn the_callbacks_answer_with_the_sign_in_bucket_empty() {
     assert!(refused.headers().contains_key("content-security-policy"), "the hosted form carries the headers");
     for (name, resp) in [("google", &on_google), ("epic", &on_epic)] {
         assert_eq!(resp.status(), 400, "the {name} callback reaches its handler: missing code or state");
-        assert!(!resp.headers().contains_key("content-security-policy"), "the {name} callback has no page headers");
+        assert!(resp.headers().contains_key("content-security-policy"), "the {name} callback carries the page headers");
     }
 }

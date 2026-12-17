@@ -29,7 +29,7 @@ fn both_flows() -> ProviderConfig {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn init_mounts_both_callbacks_outside_the_bucket_and_the_page_headers() {
+async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
     let transport = asyncevents::testing::transport(pool.clone());
@@ -96,7 +96,7 @@ async fn init_mounts_both_callbacks_outside_the_bucket_and_the_page_headers() {
     assert_eq!(epic_start.status(), 429, "init mounts the Epic start on the sign-in bucket");
     for (path, resp) in &callbacks {
         assert_eq!(resp.status(), 400, "{path} reaches its handler with the bucket empty: unknown state");
-        assert!(!resp.headers().contains_key("content-security-policy"), "{path} carries no page headers");
+        assert!(resp.headers().contains_key("content-security-policy"), "{path} carries the page headers");
         assert_eq!(
             resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
             Some("no-store"),

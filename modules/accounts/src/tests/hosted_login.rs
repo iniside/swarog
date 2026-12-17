@@ -55,6 +55,17 @@ pub(super) fn has_attr(set_cookie: &str, attr: &str) -> bool {
     set_cookie.split("; ").any(|part| part == attr)
 }
 
+/// The hosted pages' security headers, as `web::security_headers` sets them.
+pub(super) fn assert_pages_security_headers(resp: &reqwest::Response) {
+    let h = resp.headers();
+    let get = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    assert!(get("content-security-policy").contains("frame-ancestors 'none'"), "{h:?}");
+    assert_eq!(get("x-frame-options"), "DENY", "{h:?}");
+    assert_eq!(get("x-content-type-options"), "nosniff", "{h:?}");
+    assert_eq!(get("referrer-policy"), "no-referrer", "{h:?}");
+    assert_eq!(get("cache-control"), "no-store", "{h:?}");
+}
+
 pub(super) fn location(resp: &reqwest::Response) -> String {
     resp.headers().get("location").unwrap().to_str().unwrap().to_string()
 }

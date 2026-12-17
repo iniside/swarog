@@ -927,6 +927,38 @@ async fn end_to_end_decode_invoke_encode() {
 }
 
 #[tokio::test]
+async fn op_replies_carry_nosniff_on_success_and_on_error() {
+    let ok = demo_router()
+        .oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/demo/42")
+                .header(header::AUTHORIZATION, "Bearer dev-alice")
+                .header("X-Api-Key", TEST_KEY)
+                .body(Body::from("123"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(ok.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+
+    let denied = demo_router()
+        .oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/demo/42")
+                .header("X-Api-Key", TEST_KEY)
+                .body(Body::from("1"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
+}
+
+#[tokio::test]
 async fn end_to_end_missing_bearer_is_401_before_dispatch() {
     // A VALID key, so the request passes the key check and fails at session auth —
     // distinguishing the two 401s by body.
