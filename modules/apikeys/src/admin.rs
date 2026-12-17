@@ -769,7 +769,7 @@ fn role_action(id: &str, label: &str, icon: &str, order: i32, then: Then) -> Act
     ActionDecl {
         point: ActionPoint::RowAction(ROLE_KIND.to_string()),
         prepare: true,
-        ..key_action(id, label, icon, order, Role::Operator, then, true)
+        ..key_action(id, label, icon, order, Role::Admin, then, true)
     }
 }
 
@@ -840,7 +840,7 @@ pub(crate) fn manifest() -> Manifest {
                 point: ActionPoint::PanelTool(ROLES.to_string()),
                 when_empty: true,
                 prepare: true,
-                ..key_action(ROLE_CREATE, "Role", "plus", 10, Role::Operator, Then::Form(role_form(&[], None)), true)
+                ..key_action(ROLE_CREATE, "Role", "plus", 10, Role::Admin, Then::Form(role_form(&[], None)), true)
             },
             role_action(ROLE_EDIT, "Edit policy…", "edit", 10, Then::Form(role_form(&[], None))),
             ActionDecl {

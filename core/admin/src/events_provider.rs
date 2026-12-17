@@ -46,6 +46,7 @@ const ATTENTION_PAUSED: &str = "attention.paused";
 const KPI_SUBSCRIPTIONS: &str = "kpi.subscriptions";
 const KPI_MAX_LAG: &str = "kpi.max-lag";
 const POISON: &str = "poison";
+const POISON_PAYLOAD: &str = "poison.payload";
 const SUBSCRIPTIONS: &str = "subscriptions";
 const HEADER: &str = "subscription.header";
 const DETAILS: &str = "subscription.details";
@@ -234,6 +235,7 @@ impl Act {
 fn manifest() -> Manifest {
     let page = || Point::Page(PAGE.to_string());
     let tool = || ActionPoint::PanelTool(POISON.to_string());
+    let payload_tool = || ActionPoint::PanelTool(POISON_PAYLOAD.to_string());
     let row = || ActionPoint::RowAction(KIND.to_string());
     // Fixes only the variant: the shown spec comes from `prepare` for the previewed event.
     let skip = ConfirmSpec {
@@ -276,7 +278,7 @@ fn manifest() -> Manifest {
             subtitle: "Durable topics, subscription checkpoints and lag.".to_string(),
             head_actions: Vec::new(),
             tiles: [KPI_SUBSCRIPTIONS, KPI_MAX_LAG].map(str::to_string).to_vec(),
-            layout: Layout::Stack([POISON, SUBSCRIPTIONS].map(str::to_string).to_vec()),
+            layout: Layout::Stack([POISON, POISON_PAYLOAD, SUBSCRIPTIONS].map(str::to_string).to_vec()),
             params: vec![FILTER_STATE.to_string()],
         }],
         entity_kinds: vec![EntityKindDecl {
@@ -297,6 +299,7 @@ fn manifest() -> Manifest {
             contribution(KPI_SUBSCRIPTIONS, page(), 20, "Subscriptions", ""),
             contribution(KPI_MAX_LAG, page(), 30, "Max lag", ""),
             contribution(POISON, page(), 50, "Paused", ""),
+            ContributionDecl { min_role: Role::Operator, ..contribution(POISON_PAYLOAD, page(), 55, "Payload", "") },
             contribution(SUBSCRIPTIONS, page(), 60, "Subscriptions", ""),
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Subscription", "zap"),
             contribution(
@@ -321,11 +324,11 @@ fn manifest() -> Manifest {
                 ..act(POISON_SKIP, tool(), "Skip event…", "skip", 20, Then::Confirm(skip))
                     .decl(false, Emphasis::Default, true)
             },
-            // Copies the poison panel's code block: the previewed event's payload, as previewed. It
-            // has no backend effect, so whoever can see the panel (Viewer) can copy.
+            // Copies the payload panel's code block: the previewed event's payload, as previewed. It
+            // has no backend effect; the panel it sits on is Operator.
             ActionDecl {
-                min_role: Role::Viewer,
-                ..act(POISON_COPY, tool(), "Copy payload", "download", 30, Then::Copy)
+                min_role: Role::Operator,
+                ..act(POISON_COPY, payload_tool(), "Copy payload", "download", 30, Then::Copy)
                     .decl(false, Emphasis::Ghost, true)
             },
             act(SUB_PAUSE, row(), "Pause…", "pause", 10, Then::Confirm(pause)).decl(false, Emphasis::Default, true),
@@ -490,9 +493,13 @@ impl EventsProvider {
         }))
     }
 
+    /// The paused subscription both poison panels read: the lowest id, so they agree.
+    async fn first_paused(&self) -> Result<Option<SubInfo>, opsapi::Error> {
+        Ok(self.infos().await?.into_iter().filter(|s| s.state == "paused").min_by(|a, b| a.id.cmp(&b.id)))
+    }
+
     async fn poison(&self) -> Result<PanelBody, opsapi::Error> {
-        let infos = self.infos().await?;
-        let Some(sub) = infos.iter().find(|s| s.state == "paused") else {
+        let Some(sub) = self.first_paused().await? else {
             return Ok(PanelBody::new(Primitive::Empty {
                 title: "Nothing is paused".to_string(),
                 detail: "No subscription is paused.".to_string(),
@@ -529,13 +536,12 @@ impl EventsProvider {
             },
         };
         let event_id = event.as_ref().map_or("", |ev| ev.event_id.as_str());
-        let code = event.as_ref().map(|ev| preview(serde_json::to_string_pretty(&ev.payload).unwrap_or_default()));
         Ok(PanelBody {
             primitive: Primitive::PropertyList(PropertyList {
                 items,
                 columns: 1,
                 item: Some(poison_item(&sub.id, event_id)),
-                code,
+                code: None,
             }),
             meta: sub.paused_since.as_deref().map(since),
             heading: Some(sub.id.clone()),
@@ -544,6 +550,29 @@ impl EventsProvider {
             foot: None,
             tag: None,
         })
+    }
+
+    /// The previewed event's raw payload, on its own Operator panel so a Viewer never receives it.
+    async fn poison_payload(&self) -> Result<PanelBody, opsapi::Error> {
+        let Some(sub) = self.first_paused().await? else {
+            return Ok(PanelBody::new(Primitive::Empty {
+                title: "No payload".to_string(),
+                detail: "No subscription is paused.".to_string(),
+            }));
+        };
+        let Some(event) = plane::poison_event(&self.pool, &sub.id).await.map_err(verb_error)? else {
+            return Ok(PanelBody::new(Primitive::Empty {
+                title: "No payload".to_string(),
+                detail: "No event past the checkpoint is eligible yet.".to_string(),
+            }));
+        };
+        let code = preview(serde_json::to_string_pretty(&event.payload).unwrap_or_default());
+        let name = event_name(&event.topic, short_id(&event.event_id).unwrap_or(&event.event_id));
+        let items = vec![
+            prop("Event", text(CellKind::Mono, name, None)),
+            prop("Subscription", text(CellKind::Mono, sub.id.clone(), None)),
+        ];
+        Ok(PanelBody::new(Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: Some(code) })))
     }
 
     /// The skip confirmation for the previewed event in `req.item`. The topic is fixed per
@@ -707,6 +736,7 @@ impl Provider for EventsProvider {
     async fn panel(&self, req: PanelQuery) -> Result<PanelBody, opsapi::Error> {
         match req.contribution.as_str() {
             POISON => self.poison().await,
+            POISON_PAYLOAD => self.poison_payload().await,
             _ => self.primitive(&req).await.map(PanelBody::new),
         }
     }

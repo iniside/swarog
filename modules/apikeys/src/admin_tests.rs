@@ -166,8 +166,9 @@ fn manifest_declares_the_page_its_two_panels_kinds_search_and_row_actions() {
     assert_eq!((revoke.label.as_str(), revoke.icon.as_str(), revoke.order), ("Revoke…", "ban", 30));
     assert!(revoke.prepare && revoke.implemented && revoke.danger);
     assert!(matches!(revoke.then, Then::Confirm(_)));
-    for a in [create, change, revoke] {
+    for a in [create, change, revoke, rotate] {
         assert_eq!(a.min_role, Role::Operator, "{}", a.id);
+        assert!(a.min_role <= Role::Operator, "an Operator runs {}", a.id);
     }
 
     let role_create = m.actions.iter().find(|a| a.id == "role.create").expect("role.create");
@@ -187,7 +188,8 @@ fn manifest_declares_the_page_its_two_panels_kinds_search_and_row_actions() {
     assert!(role_delete.prepare && role_delete.implemented && role_delete.danger);
     assert!(matches!(role_delete.then, Then::Confirm(_)));
     for a in [role_create, role_edit, role_delete] {
-        assert_eq!(a.min_role, Role::Operator, "{}", a.id);
+        assert_eq!(a.min_role, Role::Admin, "{}", a.id);
+        assert!(Role::Operator < a.min_role, "an Operator is below {}", a.id);
         assert_eq!(a.emphasis, Emphasis::Default, "{}", a.id);
     }
     assert_eq!(m.actions.len(), 7);
