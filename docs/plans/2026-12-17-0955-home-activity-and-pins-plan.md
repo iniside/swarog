@@ -267,17 +267,24 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
 ### Step 4b (SWG-185): Shared actor labels in accountsapi [core-implementer, opus]
 
 (a) Files:
-- `api/accounts/api`: one pure helper, e.g. a new `actor_labels.rs` re-exported from the crate root. Its input is the page's actor ids, the `parents_of` answer and the `users_by_id` answer (each `Option`, `None` = the lookup failed). Its output is one label per id: kind `agent` / `person` / `unknown`, the handle, and the owner's handle. The actor-kind string constants move there too, as one source.
-- `modules/lorehub/src/activity.rs` and `modules/review/src/activity.rs`: drop their local `Labels` / `labels` logic and call the helper. `api/lorehub/api` and `api/review/api` re-export or alias the accountsapi constants, so the wire strings stay identical.
-- `api/review/api/src/lib.rs:126` and the `User::activity` doc: the limit-0 doc names `DEFAULT_PAGE_LIMIT`, not `MAX_ACTIVITY_LIMIT` (review finding 3 on !87).
+- `api/accounts/api`: one pure helper in `actor_labels.rs`, re-exported from the crate root. Its input is the page's actor ids, the `parents_of` answer and the `users_by_id` answer (each `Option`, `None` = the lookup failed). Its output is one label per id, made of:
+  - an `ActorKind` enum (`Agent`, `Person`, `Unknown`), with no wire strings;
+  - the handle;
+  - the owner's handle.
+- `modules/lorehub/src/activity.rs` and `modules/review/src/activity.rs`: drop their local `Labels` / `labels` logic, call the helper, and map `ActorKind` to their own contract's `ACTOR_*` constants. Those constants stay where steps 3 and 4 put them (`api/lorehub/api`, `api/review/api`).
+- `api/review/api/src/lib.rs`: the limit-0 doc names `DEFAULT_PAGE_LIMIT` (review finding 3 on !87).
 
-(b) This comes before step 5 and the portal steps. Owner, 2026-12-17, after the !87 review, said "ok to tak zrob" to extracting the duplicated invariant 3 rule into one place (core-rules **File Size And Cohesion**: logic repeated across files is extracted and shared, never copied).
+(b) This step comes before step 5 and the portal steps.
+- Owner, 2026-12-17, after the !87 review: "ok to tak zrob", meaning extract the duplicated invariant 3 rule into one place.
+- After the !88 review the owner chose variant A ("zrobmy A"). The rule is single-sourced as an enum. The wire strings stay each contract's own vocabulary, because archcheck 5b forbids a contract crate depending on another (`tools/archcheck/src/main.rs:1204`).
 
 (c) How:
-- Behaviour is unchanged. The helper gets unit tests for every branch: agent, person, deleted user, client id, parents lookup down, users lookup down.
-- The existing lorehub and review activity tests stay green unchanged, which proves both modules still agree.
-- No module imports another module: both depend only on `accountsapi`, which they already require.
-- Basic tests only (owner): `cargo test -p accountsapi -p lorehub -p lorehubapi -p review -p reviewapi`, one run.
+- Behaviour and wire strings are unchanged.
+- The helper has unit tests for every branch: agent, person, deleted user, client id, missing actor, parents lookup down and users lookup down.
+- `accountsapi` holds no actor-kind strings, and there are no pinning tests or test-only `accountsapi` dependency in `lorehubapi` / `reviewapi`.
+- The existing lorehub and review activity tests stay green unchanged.
+- No module imports another module.
+- Basic tests only (owner): `cargo test -p accountsapi -p lorehub -p lorehubapi -p review -p reviewapi` and `cargo run -p archcheck`, one at a time.
 
 ### Step 5 (SWG-178): Review state on review.list rows, on request [core-implementer, opus]
 
