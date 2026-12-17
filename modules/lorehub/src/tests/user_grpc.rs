@@ -591,6 +591,7 @@ async fn user_get_and_user_find_answer_from_the_directory() {
         id: "p1".into(),
         display_name: "Ada#1234".into(),
         username: "Ada#1234".into(),
+        email: None,
     };
     for token in [LOGIN_P1, EXCHANGED_P1, SERVICE_CI] {
         let found = users(&router)
@@ -655,6 +656,7 @@ fn ada() -> lore_wire::lore::user::v1::User {
         id: "p1".into(),
         display_name: "Ada#1234".into(),
         username: "Ada#1234".into(),
+        email: None,
     }
 }
 
@@ -663,6 +665,7 @@ fn bob() -> lore_wire::lore::user::v1::User {
         id: "p2".into(),
         display_name: "Bob#1234".into(),
         username: "Bob#1234".into(),
+        email: None,
     }
 }
 

@@ -618,7 +618,7 @@ impl Runner for Scripted {
     }
 }
 
-/// `lore branch info` output for branch `feature` as v0.15.0 prints it, with its colour codes.
+/// `lore branch info` output for branch `feature` as v0.16.0 prints it, with its colour codes.
 fn info(latest: &str) -> (i32, String) {
     info_of("feature", latest)
 }

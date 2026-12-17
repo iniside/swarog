@@ -294,6 +294,8 @@ fn user(summary: UserSummary) -> lore_wire::lore::user::v1::User {
         id: summary.user_id,
         display_name: summary.handle.clone(),
         username: summary.handle,
+        // Lore gets no email: the directory's address is not Lore's to see.
+        email: None,
     }
 }
 

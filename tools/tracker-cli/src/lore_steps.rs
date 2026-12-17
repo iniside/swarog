@@ -80,7 +80,7 @@ impl LoreSteps<'_> {
     }
 }
 
-/// Lore's exit code for `NotFound` (lore-base/src/error.rs:406, `#[ffi_code(79)]`).
+/// Lore's exit code for `NotFound` (lore-base/src/error.rs:416 at v0.16.0, `#[ffi_code(79)]`).
 pub(crate) const LORE_NOT_FOUND: i32 = 79;
 
 pub(crate) fn stopped(words: &[&str], code: i32) -> Fail {
@@ -91,7 +91,7 @@ pub(crate) fn stopped(words: &[&str], code: i32) -> Fail {
 }
 
 /// The value of the `  Latest: <revision>` line of `lore branch info` (lore-client
-/// src/cli/commands/branch.rs:736-745, v0.15.0), its colour codes removed; `Remote Latest:` is not it.
+/// src/cli/commands/branch.rs:746-751, v0.16.0), its colour codes removed; `Remote Latest:` is not it.
 pub(crate) fn latest_line(output: &str) -> Option<String> {
     output
         .lines()
@@ -105,7 +105,7 @@ pub(crate) fn latest_line(output: &str) -> Option<String> {
 }
 
 /// The branch name of the `Branch <name>` line `lore branch info` prints first (lore-client
-/// src/cli/commands/branch.rs:722-728, v0.15.0), its colour codes removed.
+/// src/cli/commands/branch.rs:733-739, v0.16.0), its colour codes removed.
 pub(crate) fn name_line(output: &str) -> Option<String> {
     output
         .lines()

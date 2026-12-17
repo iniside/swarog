@@ -334,6 +334,7 @@ async fn checks(
         id: user.user_id.clone(),
         display_name: user.handle.clone(),
         username: user.handle.clone(),
+        email: None,
     }];
     let got_users = got.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let found = by_name.as_ref().map(|r| r.get_ref().user.clone()).ok();

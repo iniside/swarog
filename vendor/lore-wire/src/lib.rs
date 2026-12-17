@@ -1,5 +1,5 @@
-//! Lore's wire types and gRPC stubs, vendored from Lore v0.15.0 (tag commit
-//! ff0e65de98db84c8d258d2739a9335c029aaf0e2). Every `*.rs` file beside this one except
+//! Lore's wire types and gRPC stubs, vendored from Lore v0.16.0 (tag commit
+//! 5a7cf46c69694332c54149c14b733dbbb571ddc9). Every `*.rs` file beside this one except
 //! `lib.rs` and `urc.rpc.legacy.rs` is the same-named file of `lore-proto/src/grpc/` of that commit byte for byte
 //! (client and server modules both): `lore.user.v1.rs`, `lore.notification.rs`,
 //! `lore.revision.v1.rs`, `lore.model.v1.rs` (which `lore.revision.v1` references),
