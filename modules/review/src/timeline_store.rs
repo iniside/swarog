@@ -34,19 +34,18 @@ impl Store {
         actor_id: Option<&str>,
         actor_handle: &str,
         detail: &str,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
+    ) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar(
             "INSERT INTO review.timeline_events (id, merge_request_id, kind, actor_id, actor_handle, detail) \
-             VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5)",
+             VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5) RETURNING id::text",
         )
         .bind(merge_request_id)
         .bind(kind)
         .bind(actor_id)
         .bind(actor_handle)
         .bind(detail)
-        .execute(conn)
-        .await?;
-        Ok(())
+        .fetch_one(conn)
+        .await
     }
 
     pub(crate) async fn insert_timeline_pushed_tx(

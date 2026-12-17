@@ -56,6 +56,8 @@ mod merge_revisions;
 mod open_counts;
 #[path = "override_tests.rs"]
 mod override_review;
+#[path = "provenance_tests.rs"]
+mod provenance;
 #[path = "public_reads_tests.rs"]
 mod public_reads;
 #[path = "purge_tests.rs"]

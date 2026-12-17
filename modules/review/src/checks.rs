@@ -6,10 +6,10 @@ use accountsapi::MAX_HANDLE_BYTES;
 use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
-    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_ACTIVITY_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES,
-    MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS,
-    MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
-    SIDE_OLD,
+    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_ACTIVITY_LIMIT, MAX_AGENT_TYPE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS,
+    MAX_MODEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS, MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES,
+    MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW, SIDE_OLD,
 };
 
 use crate::store::Position;
@@ -141,6 +141,23 @@ pub(crate) fn refuse_nul(field: &str, value: &str) -> Result<(), Error> {
     } else {
         Ok(())
     }
+}
+
+/// Checks the `model` and `agent_type` of `comment` and `review`: each may be empty, at most
+/// its cap, and holds no control character (Invalid).
+pub(crate) fn check_provenance(model: &str, agent_type: &str) -> Result<(), Error> {
+    for (field, value, max) in [
+        ("model", model, MAX_MODEL_BYTES),
+        ("agent_type", agent_type, MAX_AGENT_TYPE_BYTES),
+    ] {
+        if value.len() > max {
+            return Err(Error::invalid(format!("{field} exceeds {max} bytes")));
+        }
+        if value.chars().any(char::is_control) {
+            return Err(Error::invalid(format!("{field} must not contain a control character")));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn check_text(field: &str, value: &str, max: usize, required: bool) -> Result<(), Error> {

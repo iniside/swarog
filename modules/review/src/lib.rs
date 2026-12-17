@@ -30,6 +30,7 @@ mod auto_open;
 mod checks;
 pub mod conformance;
 mod merge_checks;
+mod provenance_store;
 mod public_reads;
 mod purge;
 mod revision_comments_store;
@@ -209,6 +210,16 @@ CREATE TABLE IF NOT EXISTS review.timeline_events (
     actor_handle     text NOT NULL DEFAULT '',
     detail           text NOT NULL DEFAULT '',
     created_at       timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE IF NOT EXISTS review.verdict_provenance (
+    timeline_event_id uuid PRIMARY KEY REFERENCES review.timeline_events (id) ON DELETE CASCADE,
+    model             text NOT NULL,
+    agent_type        text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS review.comment_provenance (
+    comment_id uuid PRIMARY KEY REFERENCES review.comments (id) ON DELETE CASCADE,
+    model      text NOT NULL,
+    agent_type text NOT NULL
 );
 CREATE TABLE IF NOT EXISTS review.revision_comments (
     id            uuid PRIMARY KEY,

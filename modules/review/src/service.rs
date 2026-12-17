@@ -18,11 +18,11 @@ use reviewapi::{
 use sqlx::PgPool;
 
 use crate::checks::{
-    check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles,
-    check_revision, check_revision_comments_limit, check_text, check_title_description, comment_id, decode_cursor,
-    decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit, revision_comment_id, HEAD_MOVED,
-    NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
-    OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
+    check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_provenance,
+    check_reviewer_handles, check_revision, check_revision_comments_limit, check_text, check_title_description,
+    comment_id, decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit,
+    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS,
+    OVERRIDE_COMMENT_PREFIX, OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
 use crate::public_reads::WithoutUserIds;
@@ -399,12 +399,13 @@ impl User for Service {
         side: String,
         revision: String,
         thread_root: String,
-        _model: String,
-        _agent_type: String,
+        model: String,
+        agent_type: String,
     ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         check_comment_placement(&body, &file, line, &side)?;
+        check_provenance(&model, &agent_type)?;
         if !revision.is_empty() {
             check_revision(&revision)?;
         }
@@ -438,6 +439,10 @@ impl User for Service {
             thread_root: thread_root.as_deref(),
         };
         let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
+        self.store
+            .insert_comment_provenance_tx(&mut tx, &comment.id, &model, &agent_type)
+            .await
+            .map_err(internal)?;
         let event = reviewevents::Commented {
             merge_request_id: id,
             repository: merge_request.repository,
@@ -504,8 +509,8 @@ impl User for Service {
         verdict: String,
         body: String,
         head: String,
-        _model: String,
-        _agent_type: String,
+        model: String,
+        agent_type: String,
     ) -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
@@ -515,6 +520,7 @@ impl User for Service {
             _ => return Err(Error::invalid("verdict must be approve or request_changes")),
         };
         check_text("body", &body, MAX_BODY_BYTES, false)?;
+        check_provenance(&model, &agent_type)?;
         if !head.is_empty() {
             check_revision(&head)?;
         }
@@ -543,8 +549,13 @@ impl User for Service {
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
-        self.store
+        let reviewed_event_id = self
+            .store
             .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWED, Some(&caller), &actor_handle, &verdict)
+            .await
+            .map_err(internal)?;
+        self.store
+            .insert_verdict_provenance_tx(&mut tx, &reviewed_event_id, &model, &agent_type)
             .await
             .map_err(internal)?;
         let comment_id = if body.is_empty() {
@@ -561,7 +572,12 @@ impl User for Service {
                 revision: "",
                 thread_root: None,
             };
-            self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?.id
+            let comment_id = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?.id;
+            self.store
+                .insert_comment_provenance_tx(&mut tx, &comment_id, &model, &agent_type)
+                .await
+                .map_err(internal)?;
+            comment_id
         };
         let event = reviewevents::Reviewed {
             merge_request_id: id,
