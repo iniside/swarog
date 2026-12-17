@@ -1,6 +1,6 @@
 # LoreHub
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
 
 ## In progress
 
@@ -105,9 +105,9 @@ _None._
 
 ### Portal merge
 
-- [ ] **Merge button in the portal on Lore v0.15.0**
+- [ ] **Merge button in the portal on Lore v0.16.0**
   Owner decision 2026-12-06: build the portal Merge (and Squash) on the v0.15.0 low-level revision tree and revision
-  graph APIs, replacing the 2026-11-23 review-only decision. The tracked Lore version is v0.15.0 on axum 0.8 (done,
+  graph APIs, replacing the 2026-11-23 review-only decision. The tracked Lore version is v0.16.0 on axum 0.8 (done,
   `lorehub-done.md`); the feasibility research is done (2026-12-06, six owner decisions listed there); next is a plan. The worker builds the merge revision itself
   (`revision_tree_commit` with `parent_other`, `revision_graph_branch_push`, no `force`), checks locks, and leaves
   conflicts to the author. Never a bare `BranchPush` of A's head with `fast_forward_merge`: it merges only A's last
@@ -541,7 +541,7 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/` 
 
 - [ ] **Upstream server-side merge to Lore**
   Third option: add a merge RPC (or fix the merge base in
-  `try_fast_forward_merge`, still the parent of the incoming revision in v0.15.0) in Lore and send a PR upstream,
+  `try_fast_forward_merge`, still the parent of the incoming revision in v0.16.0, `branch_push.rs:1598`) in Lore and send a PR upstream,
   instead of the Swarog worker. Stock `loreserver` stays unmodified locally either way.
 
 - [ ] **Push history in the lorehub event bridge**

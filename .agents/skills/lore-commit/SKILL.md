@@ -27,6 +27,8 @@ Run in the repo root, one script, nothing else working in the folder:
    Several commits at once: `git diff --no-renames --name-only <old> <new>`.
 2. `lore stage <paths...>`: exact paths only; for many paths write them one
    per line to a file in the scratchpad and use `lore stage --targets <file>`.
+   Lore v0.16 resolves relative entries from the file's directory, so each line
+   is an absolute path: `G:/Projects/swarog` joined with the path.
    Never `lore stage .`, `--scan` or `--force`: they pull in untracked
    local files (`.claude/launch.json`, untracked `.pyc`, empty dirs).
 3. `lore commit <message>`: the git message (subject, body and trailers),

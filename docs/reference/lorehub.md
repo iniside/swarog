@@ -1,6 +1,6 @@
 # LoreHub on Swarog
 
-Setup notes for a stock loreserver (v0.15.0) using Swarog as its identity provider and as the server behind its
+Setup notes for a stock loreserver (v0.16.0) using Swarog as its identity provider and as the server behind its
 `user_url`. Source: `modules/lorehub/src/lib.rs` and `grpc.rs` (headers), `modules/gateway/src/proxy.rs`,
 `cmd/gateway-svc/src/addrs.rs`, `modules/lorehub/src/bridge.rs` and `leader.rs` (the event bridge). Open limits: [docs/todo/lorehub.md](../todo/lorehub.md). Token rules:
 [accounts-oidc.md](accounts-oidc.md).
@@ -28,9 +28,10 @@ router; in the split it is lorehub-svc's HTTP port. Every RPC reads `authorizati
 accounts' `TokenVerifier` check it for the login audience and, when set, `LORE_AUDIENCE`; a missing, empty or
 refused token is `UNAUTHENTICATED`. `UserFind` by display name answers nobody. `UserGet` and `UserFind` are scoped by the request's `partition`: a 16-byte repository id answers any user to a caller that reads that repository (or to anyone when it is public), else `PERMISSION_DENIED`; an empty or all-zero partition answers only the caller's own user (a service client gets nobody); any other length is `INVALID_ARGUMENT`.
 
-`RepositoryRename` (new in v0.15.0; v0.15.0's server does not call it yet) renames a registered repository. The
-caller needs `owner` on it, globally or on the repository, checked first, so a caller without it is
-`PERMISSION_DENIED` whatever the name. A malformed name (over 255 bytes, or one Lore's `is_valid_name` refuses:
+`RepositoryRename` renames a registered repository; loreserver v0.16.0 calls it. The server first lets the repository's
+owner, an admin, or its creator holding `write` through, then asks this registry with the caller's token. Here the
+caller needs `owner` on it, globally or on the repository, checked first, so a caller without it (a creator holding only
+`write`) is `PERMISSION_DENIED` whatever the name, and the stored name stays. A malformed name (over 255 bytes, or one Lore's `is_valid_name` refuses:
 `/`-separated segments, none empty or dot-leading, of ASCII alphanumerics, `-`, `_` and `.`) is `INVALID_ARGUMENT`, an unregistered id `NOT_FOUND`, a
 registration still pending `UNAVAILABLE`. The stored name is Ok and changes nothing. Names are not unique in
 `lorehub.repositories` (Lore owns name uniqueness), so a rename never answers `ALREADY_EXISTS`. The new name and a

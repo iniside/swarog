@@ -276,7 +276,7 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
   command that exits non-zero stops the sequence. When the target's Latest is the same before and after the merge start,
   it reports "merge has conflicts"; that message can also mean there was nothing to merge. The working copy is left on
   the target. Review marks the request merged when the push arrives; the command does not wait for that.
-  A `lore branch info` output without a `Latest:` line (the format of Lore v0.15.0) is refused, not guessed.
+  A `lore branch info` output without a `Latest:` line (Lore v0.15.0 and v0.16.0 both print it) is refused, not guessed.
   Squash merges and cherry-picks are not detected as merges ([lorehub](lorehub.md#merge-detection)); `merge` always
   makes a parent-link merge. The gate is advisory: a developer can still push a merge to the target with plain `lore`.
 
