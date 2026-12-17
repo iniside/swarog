@@ -2,7 +2,9 @@
 //! signs the browser in, against a mock Epic and the live database. A child of `tests`
 //! so it reuses that module's live-DB and mock-IdP helpers.
 
-use super::hosted_login::{assert_pages_security_headers, client, cookie_value, has_attr, location, serve_default, set_cookie};
+use super::hosted_login::{
+    assert_pages_security_headers, client, cookie_value, has_attr, location, serve_default, set_cookie,
+};
 use super::*;
 use crate::epic_oauth::EpicOAuth;
 use crate::oauth_flow::Intent;
@@ -16,8 +18,12 @@ const BINDING_COOKIE: &str = "epic_oauth_binding";
 /// The Epic flow against a local JWKS and a token endpoint at `token_url`.
 fn flow(pool: &PgPool, jwks_url: &str, token_url: &str) -> Arc<EpicOAuth> {
     let verifier = Arc::new(
-        OidcVerifier::new(jwks_url, IssuerMatch::prefix("issuer", ISSUER).unwrap(), vec![CLIENT_ID.to_string()])
-            .unwrap(),
+        OidcVerifier::new(
+            jwks_url,
+            IssuerMatch::prefix("issuer", ISSUER).unwrap(),
+            vec![CLIENT_ID.to_string()],
+        )
+        .unwrap(),
     );
     Arc::new(
         EpicOAuth::new(
@@ -69,14 +75,20 @@ async fn serve(svc: Arc<Service>, oauth: Arc<EpicOAuth>) -> String {
 /// `serve` with the given sign-in bucket, shared by the hosted form and the Epic start as in `init`.
 async fn serve_limited(svc: Arc<Service>, oauth: Arc<EpicOAuth>, limiter: Arc<httpmw::IpLimiter>) -> String {
     let limiter = web::LoginLimiter::new(limiter, Vec::new());
-    let flows = web::Flows { epic: Some(oauth), google: None };
+    let flows = web::Flows {
+        epic: Some(oauth),
+        google: None,
+    };
     let app = web::hosted_browser_router(svc, false, limiter, flows).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     format!("http://{addr}")
 }
@@ -126,7 +138,11 @@ async fn the_epic_callback_carries_the_hosted_pages_security_headers() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve(svc, mock_epic(&pool, "unused").await).await;
-    let resp = client().get(format!("{base}/accounts/epic/callback")).send().await.unwrap();
+    let resp = client()
+        .get(format!("{base}/accounts/epic/callback"))
+        .send()
+        .await
+        .unwrap();
     assert_pages_security_headers(&resp);
 }
 
@@ -160,13 +176,22 @@ async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     let subject = format!("epic-browser-{}", suffix());
     let base = serve(svc.clone(), mock_epic(&pool, &subject).await).await;
     let other = svc
-        .register(format!("epic-browser-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
+        .register(
+            format!("epic-browser-{}@test.local", suffix().to_ascii_lowercase()),
+            "pw".into(),
+            "Other".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
     let held = svc.store.create_browser_session(&other).await.unwrap().unwrap().token;
 
-    let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
+    let form = client()
+        .get(format!("{base}/accounts/oidc/login"))
+        .send()
+        .await
+        .unwrap();
     let csrf = cookie_value(&set_cookie(&form, web::LOGIN_CSRF_COOKIE));
     let form_body = form.text().await.unwrap();
     let return_to = "/accounts/oidc/authorize?client_id=lore&state=abc";
@@ -177,11 +202,16 @@ async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     let first = callback(&base, &start).await;
     let first_status = first.status();
     let first_to = location(&first);
-    let first_cache = first.headers().get("cache-control").map(|v| v.to_str().unwrap().to_string());
+    let first_cache = first
+        .headers()
+        .get("cache-control")
+        .map(|v| v.to_str().unwrap().to_string());
     let session_cookie = set_cookie(&first, web::SESSION_COOKIE);
     let csrf_cleared = set_cookie(&first, web::LOGIN_CSRF_COOKIE);
     let token = cookie_value(&session_cookie);
-    let user = epic_user(&pool, &subject).await.expect("the callback created the epic user");
+    let user = epic_user(&pool, &subject)
+        .await
+        .expect("the callback created the epic user");
     let live = svc.store.browser_session(&token).await.unwrap().map(|s| s.user_id);
     let held_after = svc.store.browser_session(&held).await.unwrap().is_some();
     let as_bearer = svc.tokens.verify_access(&token).await.unwrap();
@@ -199,13 +229,20 @@ async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     cleanup_user(&pool, &user).await;
     cleanup_user(&pool, &other).await;
 
-    assert!(form_body.contains("Continue with Epic") && form_body.contains(r#"action="/accounts/oidc/epic""#), "{form_body}");
+    assert!(
+        form_body.contains("Continue with Epic") && form_body.contains(r#"action="/accounts/oidc/epic""#),
+        "{form_body}"
+    );
     assert_eq!(start_status, 303);
     assert!(authorize.starts_with("http://localhost/authorize?"), "{authorize}");
     assert!(has_attr(&binding_cookie, "Path=/accounts"), "{binding_cookie}");
     assert_eq!(first_status, 303);
     assert_eq!(first_to, return_to, "the callback follows the stored return_to");
-    assert_eq!(first_cache.as_deref(), Some("no-store"), "the sign-in response is not cached");
+    assert_eq!(
+        first_cache.as_deref(),
+        Some("no-store"),
+        "the sign-in response is not cached"
+    );
     for attr in ["HttpOnly", "SameSite=Lax", "Path=/accounts/oidc", "Max-Age=43200"] {
         assert!(has_attr(&session_cookie, attr), "{attr}: {session_cookie}");
     }
@@ -213,9 +250,17 @@ async fn browser_intent_sets_swarog_session_and_issues_no_user_session() {
     assert_eq!(live.as_deref(), Some(user.as_str()));
     assert!(!held_after, "the session the browser held at start ends at sign-in");
     assert_eq!(as_bearer, None, "a browser session token is not an access token");
-    assert_eq!(tokens_after_first, (0, 0), "no token family or refresh token for a browser sign-in");
+    assert_eq!(
+        tokens_after_first,
+        (0, 0),
+        "no token family or refresh token for a browser sign-in"
+    );
     assert_eq!(again_to, web::LANDING);
-    assert_eq!(second_user.as_deref(), Some(user.as_str()), "the second sign-in resolves the same user");
+    assert_eq!(
+        second_user.as_deref(),
+        Some(user.as_str()),
+        "the second sign-in resolves the same user"
+    );
     assert!(!first_after, "the second sign-in ends the first browser session");
     assert_eq!(tokens_after_second, (0, 0));
     assert_eq!(registered, 1, "one user.registered for the created user");
@@ -259,7 +304,10 @@ async fn form_starts_reuse_the_browsers_binding_so_parallel_states_redeem() {
     assert!(has_attr(&json_cookie, "Path=/accounts"), "{json_cookie}");
     assert_eq!(first_binding, binding, "the form start reuses the JSON start's binding");
     assert_eq!(held, binding, "a second form start reuses it too");
-    assert_eq!(oauth.take_state(&json_state, Some(&held)).await.unwrap(), Some(login_intent()));
+    assert_eq!(
+        oauth.take_state(&json_state, Some(&held)).await.unwrap(),
+        Some(login_intent())
+    );
     for state in [first_state, second_state] {
         let intent = oauth.take_state(&state, Some(&held)).await.unwrap();
         assert!(matches!(intent, Some(Intent::Browser { .. })), "{intent:?}");
@@ -288,14 +336,20 @@ async fn login_intent_still_hands_a_user_session_to_the_demo_page() {
         .get_all("set-cookie")
         .iter()
         .any(|v| v.to_str().unwrap().starts_with(web::SESSION_COOKIE));
-    let user = epic_user(&pool, &subject).await.expect("the callback created the epic user");
+    let user = epic_user(&pool, &subject)
+        .await
+        .expect("the callback created the epic user");
     let tokens = user_tokens(&pool, &user).await;
     cleanup_user(&pool, &user).await;
 
     assert_eq!(status, 303);
     assert!(to.starts_with("/#token=") && to.contains("&refresh="), "{to}");
     assert!(!sets_session, "a login intent mints no browser session");
-    assert_eq!(tokens, (1, 1), "a login intent starts one token family with one refresh token");
+    assert_eq!(
+        tokens,
+        (1, 1),
+        "a login intent starts one token family with one refresh token"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,7 +380,14 @@ async fn without_epic_the_page_has_no_epic_button_and_the_form_route_is_404() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let base = serve_default(svc).await;
-    let body = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap().text().await.unwrap();
+    let body = client()
+        .get(format!("{base}/accounts/oidc/login"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
     let post = client()
         .post(format!("{base}/accounts/oidc/epic"))
         .form(&[("csrf", ""), ("return_to", "")])
@@ -346,7 +407,10 @@ async fn a_failed_browser_callback_returns_to_the_sign_in_page_with_an_error() {
     // Nothing listens on the discard port, so the code exchange fails.
     let oauth = flow(&pool, "http://127.0.0.1:9/jwks", "http://127.0.0.1:9/token");
     let binding = store::new_token();
-    let intent = Intent::Browser { return_to: "/accounts/oidc/?a=b".into(), replaces: None };
+    let intent = Intent::Browser {
+        return_to: "/accounts/oidc/?a=b".into(),
+        replaces: None,
+    };
     let state = oauth.new_state(intent, binding.clone()).await.unwrap();
     let base = serve(svc, oauth).await;
     let resp = client()
@@ -356,10 +420,20 @@ async fn a_failed_browser_callback_returns_to_the_sign_in_page_with_an_error() {
         .await
         .unwrap();
     let to = location(&resp);
-    let page = client().get(format!("{base}{to}")).send().await.unwrap().text().await.unwrap();
+    let page = client()
+        .get(format!("{base}{to}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
 
     assert_eq!(resp.status(), 303);
-    assert_eq!(to, "/accounts/oidc/login?epic=error&return_to=%2Faccounts%2Foidc%2F%3Fa%3Db");
+    assert_eq!(
+        to,
+        "/accounts/oidc/login?epic=error&return_to=%2Faccounts%2Foidc%2F%3Fa%3Db"
+    );
     assert!(page.contains("Sign-in with Epic failed."), "{page}");
 }
 
@@ -380,7 +454,10 @@ async fn the_json_epic_start_is_rate_limited_with_the_login_bucket() {
 
     let first = start().await.unwrap();
     let second = start().await.unwrap();
-    let retry_after = second.headers().get("retry-after").map(|v| v.to_str().unwrap().to_string());
+    let retry_after = second
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().to_string());
     let form = client()
         .post(format!("{base}/accounts/oidc/login"))
         .form(&[("email", "a@x.io"), ("password", "pw"), ("csrf", "")])
@@ -391,7 +468,11 @@ async fn the_json_epic_start_is_rate_limited_with_the_login_bucket() {
     assert_eq!(first.status(), 200, "the first start is admitted");
     assert_eq!(second.status(), 429, "the bucket is empty");
     assert_eq!(retry_after.as_deref(), Some("1"));
-    assert_eq!(form.status(), 429, "the hosted form shares the bucket the start emptied");
+    assert_eq!(
+        form.status(),
+        429,
+        "the hosted form shares the bucket the start emptied"
+    );
 }
 
 /// A hosted form POST that empties the bucket limits the JSON Epic start to a 429.
@@ -413,7 +494,10 @@ async fn a_hosted_form_post_drains_the_json_epic_start_bucket() {
         .send()
         .await
         .unwrap();
-    let retry_after = start.headers().get("retry-after").map(|v| v.to_str().unwrap().to_string());
+    let retry_after = start
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().to_string());
 
     assert_eq!(form.status(), 403, "admitted, then refused for the missing login-CSRF");
     assert_eq!(start.status(), 429, "the start shares the bucket the form emptied");
@@ -428,18 +512,33 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let (_ctx, svc) = wired(&pool).await;
     let subject = format!("epic-refused-{}", suffix());
     let base = serve(svc.clone(), mock_epic(&pool, &subject).await).await;
-    let (user, _) = svc.external_browser_login(crate::providers::EPIC, &subject, "Refused").await.unwrap();
+    let (user, _) = svc
+        .external_browser_login(crate::providers::EPIC, &subject, "Refused")
+        .await
+        .unwrap();
     let other = svc
-        .register(format!("epic-refused-{}@test.local", suffix().to_ascii_lowercase()), "pw".into(), "Other".into(), test_client())
+        .register(
+            format!("epic-refused-{}@test.local", suffix().to_ascii_lowercase()),
+            "pw".into(),
+            "Other".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
     let held = svc.store.create_browser_session(&other).await.unwrap().unwrap().token;
-    let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
+    let form = client()
+        .get(format!("{base}/accounts/oidc/login"))
+        .send()
+        .await
+        .unwrap();
     let csrf = cookie_value(&set_cookie(&form, web::LOGIN_CSRF_COOKIE));
     let start = post_epic(&base, &csrf, Some(&held), web::LANDING).await;
     let mut gate = pool.begin().await.unwrap();
-    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *gate).await.unwrap();
+    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
     sqlx::query("SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE")
         .bind(&user.id)
         .execute(&mut *gate)
@@ -459,26 +558,38 @@ async fn a_sign_in_refused_at_the_mint_keeps_the_browsers_session() {
     let resp = signed_in.await.unwrap();
     let status = resp.status();
     let to = location(&resp);
-    let minted = resp.headers().get_all("set-cookie").iter().any(|v| {
-        v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE))
-    });
+    let minted = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .any(|v| v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE)));
     let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.user_id);
     cleanup_user(&pool, &user.id).await;
     cleanup_user(&pool, &other).await;
 
     assert!(
-        parked.as_deref().is_some_and(|q| q.contains("accounts.browser_sessions")),
+        parked
+            .as_deref()
+            .is_some_and(|q| q.contains("accounts.browser_sessions")),
         "the callback must park on the mint's user row lock: {parked:?}"
     );
     assert_eq!(status, 303);
     assert!(to.contains("=error"), "{to}");
     assert!(!minted, "a refused sign-in sets no session cookie");
-    assert_eq!(held_after, Some(other), "the session the browser held survives the refusal");
+    assert_eq!(
+        held_after,
+        Some(other),
+        "the session the browser held survives the refusal"
+    );
 }
 
 /// A JSON start for `client_id`: the state of its authorize URL and the binding it set.
 async fn json_start(base: &str, client_id: &str) -> (String, String) {
-    let resp = client().post(format!("{base}/accounts/epic/start?client_id={client_id}")).send().await.unwrap();
+    let resp = client()
+        .post(format!("{base}/accounts/epic/start?client_id={client_id}"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 200, "the start for {client_id} is admitted");
     let binding = cookie_value(&set_cookie(&resp, BINDING_COOKIE));
     let body: serde_json::Value = resp.json().await.unwrap();
@@ -516,7 +627,10 @@ async fn the_epic_start_without_a_known_client_is_refused() {
             .await
             .unwrap();
         assert_eq!(resp.status(), 401, "{what}");
-        assert!(resp.headers().get("set-cookie").is_none(), "{what}: a refused start sets no binding");
+        assert!(
+            resp.headers().get("set-cookie").is_none(),
+            "{what}: a refused start sets no binding"
+        );
         assert_eq!(resp.text().await.unwrap(), "invalid client", "{what}");
     }
     let states: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.oauth_states WHERE browser_binding = $1")
@@ -547,14 +661,16 @@ async fn the_epic_start_refuses_an_oversized_client_before_the_lookup() {
         .unwrap();
 
     assert_eq!(resp.status(), 401);
-    assert!(resp.headers().get("set-cookie").is_none(), "a refused start sets no binding");
+    assert!(
+        resp.headers().get("set-cookie").is_none(),
+        "a refused start sets no binding"
+    );
     assert_eq!(resp.text().await.unwrap(), "invalid client");
-    let states: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.oauth_states WHERE browser_binding = $1")
-            .bind(&binding)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let states: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.oauth_states WHERE browser_binding = $1")
+        .bind(&binding)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(states, 0, "a refused start writes no state");
 }
 
@@ -600,7 +716,10 @@ async fn a_link_start_needs_no_client_id() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("epic-link-{}@test.local", suffix().to_lowercase());
-    let session = svc.register(email, "pw".into(), "EpicLink".into(), test_client()).await.unwrap();
+    let session = svc
+        .register(email, "pw".into(), "EpicLink".into(), test_client())
+        .await
+        .unwrap();
     let oauth = mock_epic(&pool, &format!("epic-link-{}", suffix())).await;
     let base = serve(Arc::clone(&svc), oauth).await;
 
@@ -615,13 +734,12 @@ async fn a_link_start_needs_no_client_id() {
             .await
             .unwrap();
         statuses.push(resp.status());
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT intent, client_id FROM accounts.oauth_states WHERE session_token = $1",
-        )
-        .bind(&session.token)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+        let rows: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT intent, client_id FROM accounts.oauth_states WHERE session_token = $1")
+                .bind(&session.token)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         states.push(rows);
     }
     cleanup_user(&pool, &session.user_id).await;
@@ -637,7 +755,11 @@ async fn a_link_start_needs_no_client_id() {
         std::slice::from_ref(&link),
         "the first start stores one link state, with no client",
     );
-    assert_eq!(states[1], [link.clone(), link], "the oversized start stores one more, with no client");
+    assert_eq!(
+        states[1],
+        [link.clone(), link],
+        "the oversized start stores one more, with no client"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -665,7 +787,11 @@ async fn the_epic_login_mints_for_the_client_that_started_it() {
     delete_client(&pool, &started_for).await;
 
     assert!(to.starts_with("/#token=") && to.contains("&refresh="), "{to}");
-    assert_eq!(families, vec![started_for], "the one family belongs to the client named at the start");
+    assert_eq!(
+        families,
+        vec![started_for],
+        "the one family belongs to the client named at the start"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

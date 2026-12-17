@@ -166,9 +166,7 @@ impl Summary {
             // (fuzz on Windows) legitimately declares the exemption and stays
             // green in both modes: making it fail under --strict would
             // permanently red-wall the Windows dev box on `--all --strict`.
-            Outcome::Skip(SkipReason::NotApplicablePlatform) => {
-                result.class != StageClass::Advisory
-            }
+            Outcome::Skip(SkipReason::NotApplicablePlatform) => result.class != StageClass::Advisory,
             // Deliberately kept green: CLAUDE.md sanctions a SKIP only for a
             // missing tool under explicit --no-install ("only a missing tool
             // with explicit --no-install is labeled SKIP"). Not to be
@@ -181,18 +179,11 @@ impl Summary {
     pub fn print(&self) {
         println!();
         println!("=== verify summary ===");
-        println!(
-            "{:<20} | {:<6} | {:<8} | Reason",
-            "Stage", "Status", "Class"
-        );
+        println!("{:<20} | {:<6} | {:<8} | Reason", "Stage", "Status", "Class");
         for result in &self.results {
             let reason = match result.outcome {
-                Outcome::Skip(SkipReason::ExplicitNoInstallMissingTool) => {
-                    "no-install: missing tool"
-                }
-                Outcome::Skip(SkipReason::NotApplicablePlatform) => {
-                    "not applicable on this platform"
-                }
+                Outcome::Skip(SkipReason::ExplicitNoInstallMissingTool) => "no-install: missing tool",
+                Outcome::Skip(SkipReason::NotApplicablePlatform) => "not applicable on this platform",
                 _ => "",
             };
             println!(

@@ -38,9 +38,7 @@ fn parse_one(part: &str) -> Result<IpNet, String> {
     }
     match part.parse::<IpAddr>() {
         Ok(IpAddr::V4(v4)) => Ok(IpNet::V4(Ipv4Net::new(v4, 32).expect("32 is a valid v4 prefix"))),
-        Ok(IpAddr::V6(v6)) => {
-            Ok(IpNet::V6(Ipv6Net::new(v6, 128).expect("128 is a valid v6 prefix")))
-        }
+        Ok(IpAddr::V6(v6)) => Ok(IpNet::V6(Ipv6Net::new(v6, 128).expect("128 is a valid v6 prefix"))),
         Err(_) => Err(format!("invalid trusted proxy CIDR or IP: {part:?}")),
     }
 }

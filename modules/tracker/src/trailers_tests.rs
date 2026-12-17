@@ -7,7 +7,10 @@ const SWAROG: &str = "feat(tracker): task type and links (tracker-f1-12-commit-p
 #[test]
 fn swarog_style_commit() {
     let p = parse(SWAROG);
-    assert_eq!(p.subject, "feat(tracker): task type and links (tracker-f1-12-commit-provenance step 2)");
+    assert_eq!(
+        p.subject,
+        "feat(tracker): task type and links (tracker-f1-12-commit-provenance step 2)"
+    );
     assert_eq!(p.model.as_deref(), Some("claude-opus-4"));
     assert_eq!(p.agent_type.as_deref(), Some("core-implementer"));
     assert_eq!(p.task.as_deref(), Some("SWA-12"));
@@ -62,7 +65,12 @@ fn subject_suffix_steps() {
     }
     let p = parse("fix(x): one (my-plan steps 3-4)");
     assert_eq!(p.step.as_deref(), Some("3-4"));
-    for bad in ["fix(x): one (my-plan step)", "fix(x): one (My-Plan step 1)", "fix(x): one (my-plan step 1) more", "fix(x): one (my-plan step 1x2z!)"] {
+    for bad in [
+        "fix(x): one (my-plan step)",
+        "fix(x): one (My-Plan step 1)",
+        "fix(x): one (my-plan step 1) more",
+        "fix(x): one (my-plan step 1x2z!)",
+    ] {
         let p = parse(bad);
         assert!(p.plan.is_none() && p.step.is_none(), "{bad}");
     }
@@ -107,7 +115,13 @@ fn indented_line_continues_the_previous_value() {
 fn token_rule_is_the_hooks() {
     let p = parse("fix(x): one\n\nModel : x\n2FA: y\n");
     assert_eq!(p.model.as_deref(), Some("x"));
-    assert_eq!(p.trailers, vec![("Model".to_string(), "x".to_string()), ("2FA".to_string(), "y".to_string())]);
+    assert_eq!(
+        p.trailers,
+        vec![
+            ("Model".to_string(), "x".to_string()),
+            ("2FA".to_string(), "y".to_string())
+        ]
+    );
     for bad in ["Model:x", "Model:", "-Model: x", "Mo del: x"] {
         let p = parse(&format!("fix(x): one\n\n{bad}\n"));
         assert!(p.trailers.is_empty() && p.model.is_none(), "{bad}");

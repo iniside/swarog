@@ -57,14 +57,13 @@ fn unreachable_service() -> Arc<Service> {
 }
 
 async fn delete_ticket_row_count(pool: &PgPool, user_id: &str, ticket: &str) -> i64 {
-    let (n,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2",
-    )
-    .bind(user_id)
-    .bind(ticket)
-    .fetch_one(pool)
-    .await
-    .unwrap();
+    let (n,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2")
+            .bind(user_id)
+            .bind(ticket)
+            .fetch_one(pool)
+            .await
+            .unwrap();
     n
 }
 
@@ -78,32 +77,29 @@ async fn user_row_count(pool: &PgPool, user_id: &str) -> i64 {
 }
 
 async fn family_row_count(pool: &PgPool, user_id: &str) -> i64 {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
 async fn identity_row_count(pool: &PgPool, user_id: &str) -> i64 {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM accounts.identities WHERE user_id = $1::uuid")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM accounts.identities WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
 async fn deletion_receipt_row_count(pool: &PgPool, user_id: &str) -> i64 {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM accounts.deletion_receipts WHERE user_id = $1::uuid")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM accounts.deletion_receipts WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
@@ -154,7 +150,10 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
     let (_ctx, svc) = wired(&pool).await;
 
     let email = format!("begindel-{}@test.local", suffix());
-    let sess = svc.register(email, "pw".into(), "BeginDel".into(), test_client()).await.unwrap();
+    let sess = svc
+        .register(email, "pw".into(), "BeginDel".into(), test_client())
+        .await
+        .unwrap();
     let pid = sess.user_id.clone();
     let _cleanup = on_drop({
         let pool = pool.clone();
@@ -164,7 +163,10 @@ async fn begin_delete_upserts_same_ticket_until_expired() {
 
     let t1 = svc.begin_delete(Identity::user(&pid)).await.unwrap();
     let t2 = svc.begin_delete(Identity::user(&pid)).await.unwrap();
-    assert_eq!(t1.ticket, t2.ticket, "a repeat begin_delete must return the SAME ticket");
+    assert_eq!(
+        t1.ticket, t2.ticket,
+        "a repeat begin_delete must return the SAME ticket"
+    );
     assert_eq!(
         t1.expires_at, t2.expires_at,
         "a repeat begin_delete must not extend the original expiry"
@@ -192,11 +194,21 @@ async fn delete_account_wrong_user_ticket_is_not_found_and_not_consumed() {
     let (_ctx, svc) = wired(&pool).await;
 
     let a = svc
-        .register(format!("victimA-{}@test.local", suffix()), "pw".into(), "A".into(), test_client())
+        .register(
+            format!("victimA-{}@test.local", suffix()),
+            "pw".into(),
+            "A".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let b = svc
-        .register(format!("attackerB-{}@test.local", suffix()), "pw".into(), "B".into(), test_client())
+        .register(
+            format!("attackerB-{}@test.local", suffix()),
+            "pw".into(),
+            "B".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let a_pid = a.user_id.clone();
@@ -215,7 +227,11 @@ async fn delete_account_wrong_user_ticket_is_not_found_and_not_consumed() {
         .delete_account(Identity::user(&b.user_id), ticket.clone())
         .await
         .unwrap_err();
-    assert_eq!(e.status, opsapi::Status::NotFound, "another user's ticket must be NotFound");
+    assert_eq!(
+        e.status,
+        opsapi::Status::NotFound,
+        "another user's ticket must be NotFound"
+    );
 
     assert_eq!(
         delete_ticket_row_count(&pool, &a.user_id, &ticket).await,
@@ -236,7 +252,12 @@ async fn delete_account_expired_ticket_is_not_found_user_survives() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("expdel-{}@test.local", suffix()), "pw".into(), "ExpDel".into(), test_client())
+        .register(
+            format!("expdel-{}@test.local", suffix()),
+            "pw".into(),
+            "ExpDel".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -249,12 +270,13 @@ async fn delete_account_expired_ticket_is_not_found_user_survives() {
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     expire_delete_ticket(&pool, &pid).await;
 
-    let e = svc
-        .delete_account(Identity::user(&pid), ticket)
-        .await
-        .unwrap_err();
+    let e = svc.delete_account(Identity::user(&pid), ticket).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::NotFound, "an expired ticket must be NotFound");
-    assert_eq!(user_row_count(&pool, &pid).await, 1, "an expired-ticket attempt must not delete the user");
+    assert_eq!(
+        user_row_count(&pool, &pid).await,
+        1,
+        "an expired-ticket attempt must not delete the user"
+    );
 }
 
 // ============================================================================
@@ -274,7 +296,12 @@ async fn delete_account_reserves_handle_permanently_blocking_remint() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("handledel-{}@test.local", suffix()), "pw".into(), "HandleDel".into(), test_client())
+        .register(
+            format!("handledel-{}@test.local", suffix()),
+            "pw".into(),
+            "HandleDel".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -321,26 +348,33 @@ async fn delete_account_replay_returns_identical_receipt_and_wipes_sessions() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("replay-{}@test.local", suffix()), "pw".into(), "Replay".into(), test_client())
+        .register(
+            format!("replay-{}@test.local", suffix()),
+            "pw".into(),
+            "Replay".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let pid = sess.user_id.clone();
 
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
-    let receipt1 = svc
-        .delete_account(Identity::user(&pid), ticket.clone())
-        .await
-        .unwrap();
+    let receipt1 = svc.delete_account(Identity::user(&pid), ticket.clone()).await.unwrap();
 
-    assert_eq!(family_row_count(&pool, &pid).await, 0, "token families must be gone after the first delete");
-    assert_eq!(identity_row_count(&pool, &pid).await, 0, "identities must be gone after the first delete");
+    assert_eq!(
+        family_row_count(&pool, &pid).await,
+        0,
+        "token families must be gone after the first delete"
+    );
+    assert_eq!(
+        identity_row_count(&pool, &pid).await,
+        0,
+        "identities must be gone after the first delete"
+    );
 
     // The internal-edge replay: same identity/ticket, reaching the handler again after the
     // user row (and its ticket, via cascade) are already gone.
-    let receipt2 = svc
-        .delete_account(Identity::user(&pid), ticket)
-        .await
-        .unwrap();
+    let receipt2 = svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
     assert_eq!(receipt1, receipt2, "a replay must answer the byte-identical receipt");
 }
 
@@ -356,7 +390,12 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("onetx-{}@test.local", suffix()), "pw".into(), "OneTx".into(), test_client())
+        .register(
+            format!("onetx-{}@test.local", suffix()),
+            "pw".into(),
+            "OneTx".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -364,12 +403,15 @@ async fn delete_account_commits_one_event_with_sessions_emptied() {
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
 
-    let deleted_events =
-        asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid)
-            .await
-            .unwrap();
+    let deleted_events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid)
+        .await
+        .unwrap();
     assert_eq!(deleted_events, 1, "exactly one user.deleted must be appended");
-    assert_eq!(family_row_count(&pool, &pid).await, 0, "token families must be empty at the same commit");
+    assert_eq!(
+        family_row_count(&pool, &pid).await,
+        0,
+        "token families must be empty at the same commit"
+    );
 
     let _ = asyncevents::testing::cleanup_events(&pool, "user_id", &pid).await;
 }
@@ -386,7 +428,12 @@ async fn delete_user_atomic_failure_after_receipt_insert_leaves_no_trace() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("txfail-{}@test.local", suffix()), "pw".into(), "TxFail".into(), test_client())
+        .register(
+            format!("txfail-{}@test.local", suffix()),
+            "pw".into(),
+            "TxFail".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let pid = sess.user_id.clone();
@@ -408,7 +455,11 @@ async fn delete_user_atomic_failure_after_receipt_insert_leaves_no_trace() {
     assert_eq!(e.status, opsapi::Status::Internal);
 
     assert_eq!(user_row_count(&pool, &pid).await, 1, "the user must remain intact");
-    assert_eq!(deletion_receipt_row_count(&pool, &pid).await, 0, "no receipt may survive the rollback");
+    assert_eq!(
+        deletion_receipt_row_count(&pool, &pid).await,
+        0,
+        "no receipt may survive the rollback"
+    );
     assert_eq!(
         delete_ticket_row_count(&pool, &pid, &ticket).await,
         1,
@@ -481,7 +532,6 @@ async fn delete_ticket_within_cap_rejects_over_cap_before_store_contact() {
     );
 }
 
-
 // ============================================================================
 // Agents: a parent's delete takes its agents first, a parent deletes one agent, and an
 // agent can neither delete itself nor link a login.
@@ -490,7 +540,12 @@ async fn delete_ticket_within_cap_rejects_over_cap_before_store_contact() {
 pub(super) async fn agent_family(svc: &Service, name: &str) -> (String, Vec<accountsapi::AgentSummary>) {
     use accountsapi::AgentAccounts as _;
     let pid = svc
-        .register(format!("{name}-{}@test.local", suffix()), "pw".into(), name.into(), test_client())
+        .register(
+            format!("{name}-{}@test.local", suffix()),
+            "pw".into(),
+            name.into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
@@ -535,13 +590,24 @@ async fn delete_account_of_a_parent_deletes_its_agents_in_the_same_transaction()
     for id in agents.iter().map(|a| a.id.as_str()).chain([pid.as_str()]) {
         assert_eq!(user_row_count(&pool, id).await, 0, "{id} must be deleted");
         assert_eq!(deletion_receipt_row_count(&pool, id).await, 1, "{id} gets one receipt");
-        assert_eq!(user_revocation_count(&pool, id).await, 1, "{id} gets one user revocation");
-        let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", id).await.unwrap();
+        assert_eq!(
+            user_revocation_count(&pool, id).await,
+            1,
+            "{id} gets one user revocation"
+        );
+        let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", id)
+            .await
+            .unwrap();
         assert_eq!(events, 1, "{id} gets exactly one user.deleted");
     }
     for agent in &agents {
         let (name_lower, disc) = split_handle(&agent.handle);
-        assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(true), "{} stays reserved", agent.handle);
+        assert_eq!(
+            handle_claim_state(&pool, &name_lower, &disc).await,
+            Some(true),
+            "{} stays reserved",
+            agent.handle
+        );
     }
 }
 
@@ -556,18 +622,38 @@ async fn delete_account_of_a_parent_failing_mid_way_leaves_no_trace() {
 
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     let failing_svc = wired_with_failing_bus(&pool).await;
-    let e = failing_svc.delete_account(Identity::user(&pid), ticket.clone()).await.unwrap_err();
+    let e = failing_svc
+        .delete_account(Identity::user(&pid), ticket.clone())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Internal);
 
     for id in agents.iter().map(|a| a.id.as_str()).chain([pid.as_str()]) {
         assert_eq!(user_row_count(&pool, id).await, 1, "{id} must remain");
-        assert_eq!(deletion_receipt_row_count(&pool, id).await, 0, "no receipt for {id} may survive");
-        assert_eq!(user_revocation_count(&pool, id).await, 0, "no revocation for {id} may survive");
+        assert_eq!(
+            deletion_receipt_row_count(&pool, id).await,
+            0,
+            "no receipt for {id} may survive"
+        );
+        assert_eq!(
+            user_revocation_count(&pool, id).await,
+            0,
+            "no revocation for {id} may survive"
+        );
     }
-    assert_eq!(delete_ticket_row_count(&pool, &pid, &ticket).await, 1, "the ticket is restored");
+    assert_eq!(
+        delete_ticket_row_count(&pool, &pid, &ticket).await,
+        1,
+        "the ticket is restored"
+    );
     for agent in &agents {
         let (name_lower, disc) = split_handle(&agent.handle);
-        assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(false), "{} is still claimed", agent.handle);
+        assert_eq!(
+            handle_claim_state(&pool, &name_lower, &disc).await,
+            Some(false),
+            "{} is still claimed",
+            agent.handle
+        );
     }
 }
 
@@ -582,25 +668,46 @@ async fn delete_agent_deletes_only_that_agent_of_the_caller() {
     let _other_cleanup = family_cleanup(&pool, &other, &other_agents);
     let (gone, kept) = (&agents[0], &agents[1]);
 
-    let foreign = svc.delete_agent(Identity::user(&other), gone.id.clone()).await.unwrap_err();
-    assert_eq!(foreign.status, opsapi::Status::NotFound, "another user's agent is NotFound");
-    let by_agent = svc.delete_agent(Identity::user(&kept.id), gone.id.clone()).await.unwrap_err();
+    let foreign = svc
+        .delete_agent(Identity::user(&other), gone.id.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        foreign.status,
+        opsapi::Status::NotFound,
+        "another user's agent is NotFound"
+    );
+    let by_agent = svc
+        .delete_agent(Identity::user(&kept.id), gone.id.clone())
+        .await
+        .unwrap_err();
     assert_eq!(by_agent.status, opsapi::Status::Forbidden, "an agent owns no agents");
 
     svc.delete_agent(Identity::user(&pid), gone.id.clone()).await.unwrap();
     assert_eq!(user_row_count(&pool, &gone.id).await, 0);
     assert_eq!(deletion_receipt_row_count(&pool, &gone.id).await, 1);
     assert_eq!(user_revocation_count(&pool, &gone.id).await, 1);
-    let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &gone.id).await.unwrap();
+    let events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &gone.id)
+        .await
+        .unwrap();
     assert_eq!(events, 1);
     let (name_lower, disc) = split_handle(&gone.handle);
-    assert_eq!(handle_claim_state(&pool, &name_lower, &disc).await, Some(true), "the agent's handle stays reserved");
+    assert_eq!(
+        handle_claim_state(&pool, &name_lower, &disc).await,
+        Some(true),
+        "the agent's handle stays reserved"
+    );
 
     assert_eq!(user_row_count(&pool, &kept.id).await, 1, "the other agent is left");
     assert_eq!(user_row_count(&pool, &pid).await, 1, "the parent is left");
-    let parent_events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid).await.unwrap();
+    let parent_events = asyncevents::testing::events_count(&pool, "user.deleted", "user_id", &pid)
+        .await
+        .unwrap();
     assert_eq!(parent_events, 0);
-    let again = svc.delete_agent(Identity::user(&pid), gone.id.clone()).await.unwrap_err();
+    let again = svc
+        .delete_agent(Identity::user(&pid), gone.id.clone())
+        .await
+        .unwrap_err();
     assert_eq!(again.status, opsapi::Status::NotFound, "a deleted agent is NotFound");
 }
 
@@ -613,7 +720,10 @@ async fn an_agent_cannot_delete_itself_or_link_a_login() {
     let agent = Identity::user(&agents[0].id);
 
     let begin = svc.begin_delete(agent.clone()).await.unwrap_err();
-    let delete = svc.delete_account(agent.clone(), "any-ticket".into()).await.unwrap_err();
+    let delete = svc
+        .delete_account(agent.clone(), "any-ticket".into())
+        .await
+        .unwrap_err();
     let subject = format!("agent-link-{}", suffix());
     let link = svc.link_identity(&agents[0].id, "epic", &subject).await.unwrap_err();
     assert_eq!(

@@ -7,8 +7,8 @@ use sqlx::PgPool;
 use std::time::Duration;
 
 use trackerapi::{
-    Claim, Item, Items, CLOSED_STATES, CONTRIBUTOR_ROLE, LINK_DISCOVERED_FROM, SOURCE_DISCOVERED,
-    STATE_DONE, STATE_IN_PROGRESS, STATE_OPEN,
+    Claim, Item, Items, CLOSED_STATES, CONTRIBUTOR_ROLE, LINK_DISCOVERED_FROM, SOURCE_DISCOVERED, STATE_DONE,
+    STATE_IN_PROGRESS, STATE_OPEN,
 };
 
 use crate::claims::FOREIGN_CLAIMS_CURSOR;
@@ -98,16 +98,10 @@ async fn of_two_claims_one_wins_and_the_other_is_conflict() {
     assert_eq!(won.item.claimed_by, "Alice#0001");
     assert_eq!(won.item.claim_model, "opus");
     assert!(!won.item.claim_expires_at.is_empty());
-    assert_eq!(
-        token_of(&pool().await, &it).await.as_deref(),
-        Some(won.token.as_str())
-    );
+    assert_eq!(token_of(&pool().await, &it).await.as_deref(), Some(won.token.as_str()));
     assert_eq!(status(claim(&f, BOB, &it.key, "").await), Status::Conflict);
     // The holder's own second claim is refused as well: a lease is taken once.
-    assert_eq!(
-        status(claim(&f, ALICE, &it.key, "").await),
-        Status::Conflict
-    );
+    assert_eq!(status(claim(&f, ALICE, &it.key, "").await), Status::Conflict);
 }
 
 #[tokio::test]
@@ -189,11 +183,7 @@ async fn a_done_item_is_not_claimable_and_leaving_in_progress_clears_the_claim()
     );
     assert_eq!(token_of(&pool, &it).await, None);
     assert_eq!(
-        status(
-            items(&f)
-                .renew(who(ALICE), it.key.clone(), held.token.clone(), 0)
-                .await
-        ),
+        status(items(&f).renew(who(ALICE), it.key.clone(), held.token.clone(), 0).await),
         Status::Conflict
     );
     assert_eq!(status(claim(&f, ALICE, &it.key, "").await), Status::Invalid);
@@ -220,38 +210,18 @@ async fn claimed_for_must_hold_a_role_and_ttl_is_60_to_3600_seconds() {
     let f = fixture().await;
     let p = project(&f, "CLM").await;
     let it = item(&f, &p, "member numbat", |_| {}).await;
-    assert_eq!(
-        status(claim(&f, ALICE, &it.key, "Carol#0003").await),
-        Status::Invalid
-    );
-    assert_eq!(
-        status(claim(&f, ALICE, &it.key, "Nobody#9999").await),
-        Status::Invalid
-    );
+    assert_eq!(status(claim(&f, ALICE, &it.key, "Carol#0003").await), Status::Invalid);
+    assert_eq!(status(claim(&f, ALICE, &it.key, "Nobody#9999").await), Status::Invalid);
     for ttl in [59, 3601, -1] {
         let refused = items(&f)
-            .claim(
-                who(ALICE),
-                it.key.clone(),
-                String::new(),
-                String::new(),
-                ttl,
-            )
+            .claim(who(ALICE), it.key.clone(), String::new(), String::new(), ttl)
             .await;
         assert_eq!(status(refused), Status::Invalid, "{ttl}");
     }
     // CAROL cannot read the private project: NotFound, never Forbidden.
+    assert_eq!(status(claim(&f, CAROL, &it.key, "").await), Status::NotFound);
     assert_eq!(
-        status(claim(&f, CAROL, &it.key, "").await),
-        Status::NotFound
-    );
-    assert_eq!(
-        items(&f)
-            .get_item(who(ALICE), it.key.clone())
-            .await
-            .unwrap()
-            .item
-            .state,
+        items(&f).get_item(who(ALICE), it.key.clone()).await.unwrap().item.state,
         STATE_OPEN
     );
     let ok = claim(&f, ALICE, &it.key, "Bob#0002").await.unwrap();
@@ -300,11 +270,7 @@ async fn a_lapsed_lease_renews_until_a_takeover_mints_a_new_token() {
         Status::Conflict
     );
     assert_eq!(
-        status(
-            items(&f)
-                .unclaim(who(ALICE), it.key.clone(), first.token.clone())
-                .await
-        ),
+        status(items(&f).unclaim(who(ALICE), it.key.clone(), first.token.clone()).await),
         Status::Conflict
     );
     items(&f)
@@ -312,11 +278,7 @@ async fn a_lapsed_lease_renews_until_a_takeover_mints_a_new_token() {
         .await
         .unwrap();
     assert_eq!(
-        status(
-            items(&f)
-                .renew(who(BOB), it.key.clone(), String::new(), 0)
-                .await
-        ),
+        status(items(&f).renew(who(BOB), it.key.clone(), String::new(), 0).await),
         Status::Invalid
     );
 }
@@ -338,11 +300,7 @@ async fn release_by_token_by_claimed_for_and_by_admin_but_not_by_another() {
     );
     assert_eq!(token_of(&pool, &by_token).await, None);
     assert_eq!(
-        status(
-            items(&f)
-                .unclaim(who(BOB), by_token.key.clone(), String::new())
-                .await
-        ),
+        status(items(&f).unclaim(who(BOB), by_token.key.clone(), String::new()).await),
         Status::Invalid
     );
 
@@ -360,11 +318,7 @@ async fn release_by_token_by_claimed_for_and_by_admin_but_not_by_another() {
     let foreign = item(&f, &p, "foreign echidna", |_| {}).await;
     let alice_held = claim(&f, ALICE, &foreign.key, "").await.unwrap();
     assert_eq!(
-        status(
-            items(&f)
-                .unclaim(who(BOB), foreign.key.clone(), String::new())
-                .await
-        ),
+        status(items(&f).unclaim(who(BOB), foreign.key.clone(), String::new()).await),
         Status::Forbidden
     );
     assert_eq!(
@@ -376,17 +330,10 @@ async fn release_by_token_by_claimed_for_and_by_admin_but_not_by_another() {
     let holder = item(&f, &p, "holder bandicoot", |_| {}).await;
     let bob_held = claim(&f, BOB, &holder.key, "").await.unwrap();
     assert_eq!(
-        status(
-            items(&f)
-                .unclaim(who(BOB), holder.key.clone(), String::new())
-                .await
-        ),
+        status(items(&f).unclaim(who(BOB), holder.key.clone(), String::new()).await),
         Status::Forbidden
     );
-    assert_eq!(
-        token_of(&pool, &holder).await.as_deref(),
-        Some(bob_held.token.as_str())
-    );
+    assert_eq!(token_of(&pool, &holder).await.as_deref(), Some(bob_held.token.as_str()));
 
     let by_admin = item(&f, &p, "admin dingo", |_| {}).await;
     claim(&f, BOB, &by_admin.key, "").await.unwrap();
@@ -399,15 +346,13 @@ async fn release_by_token_by_claimed_for_and_by_admin_but_not_by_another() {
 
 /// The `discovered-from` links of `item` as `(to_id, source)`.
 async fn discovered(pool: &PgPool, item: &Item) -> Vec<(String, String)> {
-    sqlx::query_as(
-        "SELECT to_id, source FROM tracker.links WHERE from_id IN ($1, $2) AND kind = $3",
-    )
-    .bind(&item.id)
-    .bind(&item.key)
-    .bind(LINK_DISCOVERED_FROM)
-    .fetch_all(pool)
-    .await
-    .unwrap()
+    sqlx::query_as("SELECT to_id, source FROM tracker.links WHERE from_id IN ($1, $2) AND kind = $3")
+        .bind(&item.id)
+        .bind(&item.key)
+        .bind(LINK_DISCOVERED_FROM)
+        .fetch_all(pool)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -417,16 +362,10 @@ async fn a_create_naming_a_held_claim_links_discovered_from() {
     let p = project(&f, "CLK").await;
     let parent = item(&f, &p, "parent kookaburra", |_| {}).await;
     let held = claim(&f, ALICE, &parent.key, "").await.unwrap();
-    let child = item(&f, &p, "child lyrebird", |new| {
-        new.claim_token = held.token.clone()
-    })
-    .await;
+    let child = item(&f, &p, "child lyrebird", |new| new.claim_token = held.token.clone()).await;
     let links = discovered(&pool, &child).await;
     assert_eq!(links.len(), 1, "{links:?}");
-    assert!(
-        links[0].0 == parent.id || links[0].0 == parent.key,
-        "{links:?}"
-    );
+    assert!(links[0].0 == parent.id || links[0].0 == parent.key, "{links:?}");
     assert_eq!(links[0].1, SOURCE_DISCOVERED);
     let plain = item(&f, &p, "plain cassowary", |_| {}).await;
     assert_eq!(discovered(&pool, &plain).await, Vec::new());
@@ -471,34 +410,19 @@ async fn a_live_token_in_another_uuid_spelling_is_invalid() {
         let mut new = new_item(&p, "spelled solenodon");
         new.distinct_because = "a test item".into();
         new.claim_token = token.clone();
+        assert_eq!(status(f.create_checked(ALICE, new).await), Status::Invalid, "{token}");
         assert_eq!(
-            status(f.create_checked(ALICE, new).await),
+            status(items(&f).renew(who(ALICE), it.key.clone(), token.clone(), 0).await),
             Status::Invalid,
             "{token}"
         );
         assert_eq!(
-            status(
-                items(&f)
-                    .renew(who(ALICE), it.key.clone(), token.clone(), 0)
-                    .await
-            ),
-            Status::Invalid,
-            "{token}"
-        );
-        assert_eq!(
-            status(
-                items(&f)
-                    .unclaim(who(ALICE), it.key.clone(), token.clone())
-                    .await
-            ),
+            status(items(&f).unclaim(who(ALICE), it.key.clone(), token.clone()).await),
             Status::Invalid,
             "{token}"
         );
     }
-    assert_eq!(
-        token_of(&pool, &it).await.as_deref(),
-        Some(held.token.as_str())
-    );
+    assert_eq!(token_of(&pool, &it).await.as_deref(), Some(held.token.as_str()));
 }
 
 /// The history rows of `item` naming BOB as actor, on-behalf-of or anywhere in the changes.
@@ -516,10 +440,7 @@ async fn naming_bob(pool: &PgPool, item: &Item) -> i64 {
 
 /// The purge history rows of `item` releasing a claim: their claimed_by, claimed_for and
 /// claim_model changes as JSON text.
-async fn release_row(
-    pool: &PgPool,
-    item: &Item,
-) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+async fn release_row(pool: &PgPool, item: &Item) -> Vec<(Option<String>, Option<String>, Option<String>)> {
     sqlx::query_as(
         "SELECT (changes -> 'claimed_by')::text, (changes -> 'claimed_for')::text, \
                 (changes -> 'claim_model')::text \
@@ -566,17 +487,9 @@ async fn the_purge_releases_a_purged_users_claims() {
         )]
     );
     for it in [&held_by, &held_for] {
-        let now = items(&f)
-            .get_item(who(ALICE), it.key.clone())
-            .await
-            .unwrap()
-            .item;
+        let now = items(&f).get_item(who(ALICE), it.key.clone()).await.unwrap().item;
         assert_eq!(
-            (
-                now.state.as_str(),
-                now.claimed_by.as_str(),
-                now.claimed_for.as_str()
-            ),
+            (now.state.as_str(), now.claimed_by.as_str(), now.claimed_for.as_str()),
             (STATE_OPEN, "", ""),
             "{}",
             it.key
@@ -584,11 +497,7 @@ async fn the_purge_releases_a_purged_users_claims() {
         assert_eq!(token_of(&pool, it).await, None);
         assert_eq!(naming_bob(&pool, it).await, 0, "{}", it.key);
     }
-    let after = items(&f)
-        .get_item(who(ALICE), held_for.key.clone())
-        .await
-        .unwrap()
-        .item;
+    let after = items(&f).get_item(who(ALICE), held_for.key.clone()).await.unwrap().item;
     assert!(after.version > for_bob.item.version);
 }
 
@@ -681,23 +590,12 @@ async fn ready_orders_by_priority_position_then_n_and_leaves_out_live_claims() {
     let first = &page.items[0];
     assert_eq!(first.title.as_deref(), Some("beta caracal"));
     assert!(first.body.is_none() && first.id.is_none());
-    assert_eq!(
-        items(&f)
-            .ready(who(BOB), p.clone(), 2)
-            .await
-            .unwrap()
-            .items
-            .len(),
-        2
-    );
+    assert_eq!(items(&f).ready(who(BOB), p.clone(), 2).await.unwrap().items.len(), 2);
     assert_eq!(
         status(items(&f).ready(who(CAROL), p.clone(), 0).await),
         Status::NotFound
     );
-    assert_eq!(
-        status(items(&f).ready(who(BOB), p.clone(), -1).await),
-        Status::Invalid
-    );
+    assert_eq!(status(items(&f).ready(who(BOB), p.clone(), -1).await), Status::Invalid);
     sqlx::query("SELECT tracker.delete_project($1::uuid)")
         .bind(&p)
         .execute(&pool)
@@ -742,16 +640,10 @@ async fn my_claims_pages_across_projects_and_refuses_another_callers_cursor() {
         .await
         .unwrap();
 
-    let first = items(&f)
-        .my_claims(who(ALICE), String::new(), 4)
-        .await
-        .unwrap();
+    let first = items(&f).my_claims(who(ALICE), String::new(), 4).await.unwrap();
     assert_eq!(first.items.len(), 4);
     assert!(!first.next.is_empty());
-    let second = items(&f)
-        .my_claims(who(ALICE), first.next.clone(), 4)
-        .await
-        .unwrap();
+    let second = items(&f).my_claims(who(ALICE), first.next.clone(), 4).await.unwrap();
     assert_eq!(second.next, "");
     let mut seen: Vec<String> = first
         .items
@@ -764,10 +656,7 @@ async fn my_claims_pages_across_projects_and_refuses_another_callers_cursor() {
     mine.sort();
     assert_eq!(seen, mine);
     // By project then n: each project's items are together and ascending.
-    let projects: Vec<&str> = in_order
-        .iter()
-        .map(|key| key.split('-').next().unwrap())
-        .collect();
+    let projects: Vec<&str> = in_order.iter().map(|key| key.split('-').next().unwrap()).collect();
     let mut grouped = projects.clone();
     grouped.dedup();
     assert_eq!(grouped.len(), 2, "{in_order:?}");
@@ -786,10 +675,7 @@ async fn my_claims_pages_across_projects_and_refuses_another_callers_cursor() {
         status(items(&f).my_claims(who(BOB), first.next.clone(), 3).await),
         Status::Invalid,
     );
-    let refused = items(&f)
-        .my_claims(who(BOB), first.next, 3)
-        .await
-        .unwrap_err();
+    let refused = items(&f).my_claims(who(BOB), first.next, 3).await.unwrap_err();
     assert_eq!(refused.msg, FOREIGN_CLAIMS_CURSOR);
     // A list cursor names a project alone, so it is no claims cursor.
     let list_cursor = items(&f)
@@ -800,10 +686,7 @@ async fn my_claims_pages_across_projects_and_refuses_another_callers_cursor() {
         (list_cursor.status, list_cursor.msg.as_str()),
         (Status::Invalid, MALFORMED_CURSOR)
     );
-    let bob = items(&f)
-        .my_claims(who(BOB), String::new(), 0)
-        .await
-        .unwrap();
+    let bob = items(&f).my_claims(who(BOB), String::new(), 0).await.unwrap();
     let mut bob_keys: Vec<String> = bob.items.into_iter().map(|it| it.key).collect();
     bob_keys.sort();
     assert_eq!(bob_keys.len(), 2, "{bob_keys:?}");
@@ -828,14 +711,30 @@ async fn an_agent_claims_for_its_owner_only() {
     f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
     f.agents.owns(BOB, AGENT);
     let (one, two) = (item(&f, &swg, "one", |_| {}).await, item(&f, &swg, "two", |_| {}).await);
-    let (three, four) = (item(&f, &swg, "three", |_| {}).await, item(&f, &swg, "four", |_| {}).await);
+    let (three, four) = (
+        item(&f, &swg, "three", |_| {}).await,
+        item(&f, &swg, "four", |_| {}).await,
+    );
 
-    assert_refused(claim(&f, AGENT, &one.key, "Alice#0001").await, Status::Invalid, &format!("claimed_for: {AGENT_FOR_OWNER}"));
+    assert_refused(
+        claim(&f, AGENT, &one.key, "Alice#0001").await,
+        Status::Invalid,
+        &format!("claimed_for: {AGENT_FOR_OWNER}"),
+    );
     let unnamed = claim(&f, AGENT, &one.key, "").await.unwrap().item;
-    assert_eq!((unnamed.claimed_by.as_str(), unnamed.claimed_for.as_str()), ("Agent#0004", "Bob#0002"));
-    assert_eq!(claim(&f, AGENT, &two.key, "Bob#0002").await.unwrap().item.claimed_for, "Bob#0002");
+    assert_eq!(
+        (unnamed.claimed_by.as_str(), unnamed.claimed_for.as_str()),
+        ("Agent#0004", "Bob#0002")
+    );
+    assert_eq!(
+        claim(&f, AGENT, &two.key, "Bob#0002").await.unwrap().item.claimed_for,
+        "Bob#0002"
+    );
     // A human caller is unchanged.
-    assert_eq!(claim(&f, BOB, &three.key, "Alice#0001").await.unwrap().item.claimed_for, "Alice#0001");
+    assert_eq!(
+        claim(&f, BOB, &three.key, "Alice#0001").await.unwrap().item.claimed_for,
+        "Alice#0001"
+    );
     assert_eq!(claim(&f, BOB, &four.key, "").await.unwrap().item.claimed_for, "");
 }
 
@@ -854,7 +753,10 @@ async fn an_agents_claim_names_it_delegate() {
     let it = item(&f, &swg, "delegated", |new| new.delegate = "Carol#0003".into()).await;
 
     let by_person = claim(&f, BOB, &it.key, "Alice#0001").await.unwrap().item;
-    assert_eq!((by_person.claimed_by.as_str(), by_person.claimed_for.as_str()), ("Bob#0002", "Alice#0001"));
+    assert_eq!(
+        (by_person.claimed_by.as_str(), by_person.claimed_for.as_str()),
+        ("Bob#0002", "Alice#0001")
+    );
     assert_eq!(by_person.delegate, "Carol#0003");
     lapse(&pool, &it).await;
     assert_eq!(claim(&f, AGENT, &it.key, "").await.unwrap().item.delegate, "Agent#0004");
@@ -866,11 +768,25 @@ async fn an_agents_claim_names_it_delegate() {
 
     let none = String::new;
     items(&f)
-        .set_state(who(ALICE), it.key.clone(), held.item.version, STATE_DONE.into(), none(), none(), none(), none(), none(), none())
+        .set_state(
+            who(ALICE),
+            it.key.clone(),
+            held.item.version,
+            STATE_DONE.into(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+        )
         .await
         .unwrap();
     let done = items(&f).get_item(who(ALICE), it.key.clone()).await.unwrap().item;
-    assert_eq!((done.state.as_str(), done.claimed_by.as_str(), done.delegate.as_str()), (STATE_DONE, "", "Agent#0005"));
+    assert_eq!(
+        (done.state.as_str(), done.claimed_by.as_str(), done.delegate.as_str()),
+        (STATE_DONE, "", "Agent#0005")
+    );
 }
 
 /// An agent's claim while the agent lookup is down is Unavailable and writes nothing: it is never
@@ -885,7 +801,11 @@ async fn an_agents_claim_with_the_agent_lookup_down_is_unavailable_and_writes_no
     let rows = history_rows(&pool, &it).await;
 
     f.agents.go_down();
-    assert_refused(claim(&f, AGENT, &it.key, "").await, Status::Unavailable, crate::items::AGENTS_UNAVAILABLE);
+    assert_refused(
+        claim(&f, AGENT, &it.key, "").await,
+        Status::Unavailable,
+        crate::items::AGENTS_UNAVAILABLE,
+    );
     assert_eq!(token_of(&pool, &it).await, None);
     assert_eq!(history_rows(&pool, &it).await, rows);
     let (state, delegate): (String, Option<String>) =
@@ -915,14 +835,26 @@ async fn an_agents_release_is_on_behalf_of_its_owner() {
     let swg = project(&f, "SWG").await;
     f.authz.grants(AGENT, &swg, CONTRIBUTOR_ROLE);
     f.agents.owns(BOB, AGENT);
-    let (by_agent, by_human) = (item(&f, &swg, "agent mole", |_| {}).await, item(&f, &swg, "human mole", |_| {}).await);
+    let (by_agent, by_human) = (
+        item(&f, &swg, "agent mole", |_| {}).await,
+        item(&f, &swg, "human mole", |_| {}).await,
+    );
 
     let held = claim(&f, AGENT, &by_agent.key, "").await.unwrap();
-    items(&f).unclaim(who(AGENT), by_agent.key.clone(), held.token).await.unwrap();
-    assert_eq!(unclaim_rows(&pool, &by_agent).await, [(Some(AGENT.to_string()), Some(BOB.to_string()))]);
+    items(&f)
+        .unclaim(who(AGENT), by_agent.key.clone(), held.token)
+        .await
+        .unwrap();
+    assert_eq!(
+        unclaim_rows(&pool, &by_agent).await,
+        [(Some(AGENT.to_string()), Some(BOB.to_string()))]
+    );
 
     let held = claim(&f, BOB, &by_human.key, "").await.unwrap();
-    items(&f).unclaim(who(BOB), by_human.key.clone(), held.token).await.unwrap();
+    items(&f)
+        .unclaim(who(BOB), by_human.key.clone(), held.token)
+        .await
+        .unwrap();
     assert_eq!(unclaim_rows(&pool, &by_human).await, [(Some(BOB.to_string()), None)]);
 
     let again = claim(&f, AGENT, &by_agent.key, "").await.unwrap();

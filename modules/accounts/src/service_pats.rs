@@ -80,13 +80,7 @@ impl Service {
         self.refuse_agent(pid).await?;
         let (token, prefix, secret_hash) = generate_pat_secret();
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(pid)
-            || !self
-                .store
-                .lock_user_row_tx(&mut tx, pid)
-                .await
-                .map_err(internal)?
-        {
+        if !store::is_canonical_uuid(pid) || !self.store.lock_user_row_tx(&mut tx, pid).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
         if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
@@ -113,10 +107,7 @@ impl Service {
         Ok(accountsapi::CreatedPat { token, summary })
     }
 
-    pub(crate) async fn list_pats_op(
-        &self,
-        identity: Identity,
-    ) -> Result<Vec<accountsapi::PatSummary>, Error> {
+    pub(crate) async fn list_pats_op(&self, identity: Identity) -> Result<Vec<accountsapi::PatSummary>, Error> {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
@@ -135,13 +126,7 @@ impl Service {
             return Err(Error::invalid("invalid pat id"));
         }
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(pid)
-            || !self
-                .store
-                .key_share_user_tx(&mut tx, pid)
-                .await
-                .map_err(internal)?
-        {
+        if !store::is_canonical_uuid(pid) || !self.store.key_share_user_tx(&mut tx, pid).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
         if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {

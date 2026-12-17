@@ -243,10 +243,7 @@ fn a_pool_not_built_over_the_second_resolved_instance_is_caught() {
     observed.swap.as_mut().unwrap().edge_second_dialled = false;
     let findings = findings(&observed);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert!(
-        findings[0].contains("SECOND resolved instance"),
-        "{findings:?}"
-    );
+    assert!(findings[0].contains("SECOND resolved instance"), "{findings:?}");
     assert!(findings[0].contains("SET-CONSUMPTION"), "{findings:?}");
 }
 
@@ -272,7 +269,10 @@ fn the_swap_gateway_is_judged_on_serving_not_on_readiness() {
     // experiment's own sabotage.
     let mut observed = healthy();
     observed.swap.as_mut().unwrap().serving = Ok(503);
-    assert!(findings(&observed).is_empty(), "503 is a designed answer, not a failure");
+    assert!(
+        findings(&observed).is_empty(),
+        "503 is a designed answer, not a failure"
+    );
 
     // But NO answer is still a finding: that is a gateway that never served.
     observed.swap.as_mut().unwrap().serving = Err("connection refused".into());
@@ -300,14 +300,11 @@ fn a_swap_probe_that_could_not_run_is_a_finding_not_a_silent_pass() {
 // So it is driven here by the REAL client, over a REAL socket.
 // ---------------------------------------------------------------------------
 
-fn fake_agent(
-    swaps: Vec<(String, weles::manifest::AddrKind, Vec<String>)>,
-) -> fake_http::FakeHttp {
+fn fake_agent(swaps: Vec<(String, weles::manifest::AddrKind, Vec<String>)>) -> fake_http::FakeHttp {
     // A UNIT test runs with cwd = tools/verifyctl, so `ctx.root` is unavailable;
     // resolve the split fixture relative to THIS crate's manifest dir instead
     // (CARGO_MANIFEST_DIR = tools/verifyctl → ../../weles/fleet.split.toml).
-    let fixture =
-        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../weles/fleet.split.toml"));
+    let fixture = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../weles/fleet.split.toml"));
     let fleet = weles::fleet_toml::load(fixture).expect("load weles/fleet.split.toml fixture");
     let real = weles::manifest::PeerAddrs::from_fleet(&fleet.services);
     fake_http::FakeHttp::start(move |route, body| agent_answer(route, body, &swaps, &real)).unwrap()
@@ -408,17 +405,15 @@ fn the_passthrough_defaults_must_stay_blank() {
     // dropped route → 404) instead of silently proxying somewhere plausible. Give
     // these a "helpful" dev default and managed mode's passthrough failure stops
     // being observable at all.
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cmd/gateway-svc/src/addrs.rs"),
-    )
-    .expect("read cmd/gateway-svc/src/addrs.rs");
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cmd/gateway-svc/src/addrs.rs"))
+            .expect("read cmd/gateway-svc/src/addrs.rs");
     for provider in ["admin", "accounts"] {
         // The passthrough specs are the only ones whose env_default is empty.
         let spec = source
             .split("AddrSpec {")
             .find(|spec| {
-                spec.contains(&format!(r#"provider: "{provider}""#))
-                    && spec.contains("AddrClass::Passthrough")
+                spec.contains(&format!(r#"provider: "{provider}""#)) && spec.contains("AddrClass::Passthrough")
             })
             .unwrap_or_else(|| panic!("no passthrough AddrSpec for {provider}"));
         assert!(
@@ -438,10 +433,9 @@ fn the_evidence_phrase_is_the_one_the_gateway_actually_prints() {
     // here (no lib target), so the phrase cannot be imported; this pins it
     // against the source instead, which is the closest a reader can get to the
     // real authority.
-    let source = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cmd/gateway-svc/src/addrs.rs"),
-    )
-    .expect("read cmd/gateway-svc/src/addrs.rs");
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cmd/gateway-svc/src/addrs.rs"))
+            .expect("read cmd/gateway-svc/src/addrs.rs");
     assert!(
         source.contains(MANAGED_FAILURE_EVIDENCE),
         "cmd/gateway-svc/src/addrs.rs no longer prints {MANAGED_FAILURE_EVIDENCE:?} — the \

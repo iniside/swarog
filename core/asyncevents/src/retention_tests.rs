@@ -9,8 +9,7 @@ use crate::store;
 use crate::transport::test_contract;
 use sqlx::PgPool;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// A database-wide `sweep`/`run` GCs EVERY topic with a `min_retention` contract, so it
 /// deletes other parallel tests' fixtures. Tests that sweep database-wide (directly, via
@@ -30,7 +29,10 @@ async fn events_trigger_ddl(pool: &PgPool, sql: impl sqlx::SqlSafeStr) {
     let sql = sql.into_sql_str();
     for attempt in 1..=3u32 {
         let mut tx = pool.begin().await.unwrap();
-        sqlx::raw_sql("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await.unwrap();
+        sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         match sqlx::raw_sql(sql.clone()).execute(&mut *tx).await {
             Ok(_) => {
                 tx.commit().await.unwrap();
@@ -38,9 +40,15 @@ async fn events_trigger_ddl(pool: &PgPool, sql: impl sqlx::SqlSafeStr) {
             }
             Err(err) if attempt < 3 => {
                 drop(tx);
-                eprintln!("events trigger DDL attempt {attempt} failed ({err}); retrying: {}", sql.as_str());
+                eprintln!(
+                    "events trigger DDL attempt {attempt} failed ({err}); retrying: {}",
+                    sql.as_str()
+                );
             }
-            Err(err) => panic!("events trigger DDL failed after {attempt} attempts: {err}\n{}", sql.as_str()),
+            Err(err) => panic!(
+                "events trigger DDL failed after {attempt} attempts: {err}\n{}",
+                sql.as_str()
+            ),
         }
     }
 }
@@ -59,7 +67,10 @@ fn housekeep_config_is_strict_checked_and_authoritative() {
         ("5m", Duration::from_secs(300), Duration::from_secs(900)),
         ("4h", Duration::from_secs(4 * 3600), Duration::from_secs(12 * 3600)),
     ] {
-        assert_eq!(Config::from_value(Some(value)).unwrap(), Config { interval, stall_after });
+        assert_eq!(
+            Config::from_value(Some(value)).unwrap(),
+            Config { interval, stall_after }
+        );
     }
 
     for garbage in ["nonsense", "", "  ", "-1", "1.5h", "5 hours"] {
@@ -135,13 +146,7 @@ fn unique_tie() -> i64 {
 /// because `tie_breaker` is `GENERATED ALWAYS`. Pinning `generation = 0` (< the seeded
 /// `plane_meta.generation` of 1) makes the row frontier-eligible deterministically,
 /// independent of the live cluster XID counter.
-async fn insert_synthetic_event(
-    pool: &PgPool,
-    topic: &str,
-    producer_xid: &str,
-    tie_breaker: i64,
-    age_days: i64,
-) {
+async fn insert_synthetic_event(pool: &PgPool, topic: &str, producer_xid: &str, tie_breaker: i64, age_days: i64) {
     sqlx::query(
         "INSERT INTO asyncevents.events \
            (generation, producer_xid, tie_breaker, topic, contract_version, payload, created_at) \
@@ -184,14 +189,12 @@ async fn append_positions(pool: &PgPool, topic: &'static str, n: usize) -> Vec<(
 
 /// Backdates every event on `topic` so it clears a `min_retention_days` bound.
 async fn backdate(pool: &PgPool, topic: &str, days: i64) {
-    sqlx::query(
-        "UPDATE asyncevents.events SET created_at = now() - make_interval(days => $2) WHERE topic = $1",
-    )
-    .bind(topic)
-    .bind(days as i32)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE asyncevents.events SET created_at = now() - make_interval(days => $2) WHERE topic = $1")
+        .bind(topic)
+        .bind(days as i32)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn insert_contract(pool: &PgPool, topic: &str, policy: &str, days: i32) {
@@ -210,13 +213,7 @@ async fn insert_contract(pool: &PgPool, topic: &str, policy: &str, days: i32) {
 
 /// Inserts a subscription row at an explicit cursor. `cursor = None` materializes the
 /// Genesis `(0, '0', 0)` never-run cursor that pins everything.
-async fn insert_sub(
-    pool: &PgPool,
-    id: &str,
-    topic: &str,
-    state: &str,
-    cursor: Option<&(i64, String, i64)>,
-) {
+async fn insert_sub(pool: &PgPool, id: &str, topic: &str, state: &str, cursor: Option<&(i64, String, i64)>) {
     let (g, x, t) = match cursor {
         Some((g, x, t)) => (*g, x.clone(), *t),
         None => (0, "0".to_string(), 0),
@@ -343,7 +340,11 @@ async fn retired_subscription_does_not_block_gc() {
     gc_topic(&pool, topic, 1, 30).await.unwrap();
 
     // Floor = active's pos[4] (retired excluded); events 0..3 deleted, event 4 stays.
-    assert_eq!(count_events(&pool, topic).await, 1, "retired cursor must not pin the floor");
+    assert_eq!(
+        count_events(&pool, topic).await,
+        1,
+        "retired cursor must not pin the floor"
+    );
     cleanup(&pool, topic).await;
 }
 
@@ -361,7 +362,11 @@ async fn min_retention_protects_recent_events() {
 
     gc_topic(&pool, topic, 1, 30).await.unwrap();
 
-    assert_eq!(count_events(&pool, topic).await, 4, "recent events survive the day bound");
+    assert_eq!(
+        count_events(&pool, topic).await,
+        4,
+        "recent events survive the day bound"
+    );
     cleanup(&pool, topic).await;
 }
 
@@ -478,7 +483,11 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
 
     // Remove the fault injection and all test data before asserting, so a failed
     // assertion cannot poison later retention tests sharing this database.
-    events_trigger_ddl(&pool, sqlx::AssertSqlSafe(format!("DROP TRIGGER {trigger} ON asyncevents.events"))).await;
+    events_trigger_ddl(
+        &pool,
+        sqlx::AssertSqlSafe(format!("DROP TRIGGER {trigger} ON asyncevents.events")),
+    )
+    .await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP FUNCTION asyncevents.{function}()")))
         .execute(&pool)
         .await
@@ -486,7 +495,9 @@ async fn sweep_continues_after_topic_failure_and_returns_contextual_error() {
     cleanup(&pool, bad_topic).await;
     cleanup(&pool, good_topic).await;
 
-    let err = result.expect_err("one failed topic must fail the whole retention pass").to_string();
+    let err = result
+        .expect_err("one failed topic must fail the whole retention pass")
+        .to_string();
     assert!(err.contains(bad_topic), "aggregate error omitted bad topic: {err}");
     assert_eq!(bad_remaining, 1, "the trigger must preserve the bad topic's event");
     assert_eq!(good_remaining, 0, "a bad topic must not prevent later topic GC");
@@ -521,7 +532,11 @@ async fn floor_uses_numeric_xid_order_not_text() {
 
     // Numeric floor = (0,999,t999): nothing is strictly below it, so both survive.
     // (Text floor picks (0,1000,·), deletes the below-it 999 event → 1 left.)
-    assert_eq!(count_events(&pool, topic).await, 2, "numeric floor must retain both events");
+    assert_eq!(
+        count_events(&pool, topic).await,
+        2,
+        "numeric floor must retain both events"
+    );
     cleanup(&pool, topic).await;
 }
 
@@ -640,12 +655,17 @@ async fn mid_sweep_registered_subscription_survives_stale_floor() {
 
     // Tear the fixture down before ANY assertion/unwrap so a failure can't poison
     // later tests. IF EXISTS keeps teardown itself non-panicking on a partial setup.
-    events_trigger_ddl(&pool, sqlx::AssertSqlSafe(format!("DROP TRIGGER IF EXISTS {trigger} ON asyncevents.events")))
-        .await;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP FUNCTION IF EXISTS asyncevents.{function}()")))
-        .execute(&pool)
-        .await
-        .unwrap();
+    events_trigger_ddl(
+        &pool,
+        sqlx::AssertSqlSafe(format!("DROP TRIGGER IF EXISTS {trigger} ON asyncevents.events")),
+    )
+    .await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP FUNCTION IF EXISTS asyncevents.{function}()"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
     cleanup(&pool, topic).await;
 
     gc_result.expect("mid-sweep GC must succeed");
@@ -752,7 +772,10 @@ async fn persistent_sweep_failure_flips_retention_stalled() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     task.abort();
-    assert!(stalled, "persistently failing sweeps must flip retention_stalled within budget");
+    assert!(
+        stalled,
+        "persistently failing sweeps must flip retention_stalled within budget"
+    );
 }
 
 /// Step 6: healthy sweeps keep the retention clock fresh — `retention_stalled`

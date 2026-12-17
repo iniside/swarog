@@ -17,7 +17,10 @@ async fn probe_unreachable_peer_errs_fast() {
     // 127.0.0.1:1 — a privileged port nothing listens on: connect is refused/dropped.
     let out = probe_peer("127.0.0.1:1".to_string()).await;
     let elapsed = started.elapsed();
-    assert!(out.is_err(), "an unreachable peer must fail the readiness probe: {out:?}");
+    assert!(
+        out.is_err(),
+        "an unreachable peer must fail the readiness probe: {out:?}"
+    );
     assert!(
         // Hang-guard (5×), not a tight latency bound: the point is the probe returns
         // WELL before the outer readyz budget — a 5s ceiling still proves the inner 1s

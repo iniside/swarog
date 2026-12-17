@@ -42,8 +42,16 @@ pub(crate) struct Limiter {
 
 impl Limiter {
     pub(crate) fn new(rate: f64, burst: u32, max_clients: usize) -> Self {
-        let buckets = Buckets { by_ip: HashMap::new(), last_sweep: None };
-        Limiter { rate, burst: f64::from(burst), max_clients, buckets: Mutex::new(buckets) }
+        let buckets = Buckets {
+            by_ip: HashMap::new(),
+            last_sweep: None,
+        };
+        Limiter {
+            rate,
+            burst: f64::from(burst),
+            max_clients,
+            buckets: Mutex::new(buckets),
+        }
     }
 
     /// The sign-in limiter: [`LOGIN_RATE`], [`LOGIN_BURST`], [`MAX_CLIENTS`].
@@ -61,7 +69,10 @@ impl Limiter {
         };
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         if !buckets.by_ip.contains_key(&ip) && buckets.by_ip.len() >= self.max_clients {
-            if buckets.last_sweep.is_none_or(|last| now.saturating_duration_since(last) >= SWEEP_EVERY) {
+            if buckets
+                .last_sweep
+                .is_none_or(|last| now.saturating_duration_since(last) >= SWEEP_EVERY)
+            {
                 buckets.last_sweep = Some(now);
                 buckets.by_ip.retain(|_, bucket| refilled(bucket) < burst);
             }
@@ -69,7 +80,10 @@ impl Limiter {
                 return false;
             }
         }
-        let bucket = buckets.by_ip.entry(ip).or_insert(Bucket { tokens: burst, last: now });
+        let bucket = buckets.by_ip.entry(ip).or_insert(Bucket {
+            tokens: burst,
+            last: now,
+        });
         bucket.tokens = refilled(bucket);
         bucket.last = bucket.last.max(now);
         if bucket.tokens >= 1.0 {
@@ -130,7 +144,13 @@ fn hop_ip(hop: &str) -> Option<IpAddr> {
         .parse::<IpAddr>()
         .ok()
         .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
-        .or_else(|| hop.strip_prefix('[')?.strip_suffix(']')?.parse::<Ipv6Addr>().ok().map(IpAddr::V6))?;
+        .or_else(|| {
+            hop.strip_prefix('[')?
+                .strip_suffix(']')?
+                .parse::<Ipv6Addr>()
+                .ok()
+                .map(IpAddr::V6)
+        })?;
     Some(ip.to_canonical())
 }
 

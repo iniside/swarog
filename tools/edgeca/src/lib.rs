@@ -3,10 +3,7 @@ use std::path::{Path, PathBuf};
 use edge::DevCA;
 
 /// Mint a development-only edge CA at the requested PEM paths.
-pub fn mint_dev_ca(
-    cert: &Path,
-    key: &Path,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn mint_dev_ca(cert: &Path, key: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let parent = key.parent().ok_or("key path has no parent")?;
     std::fs::create_dir_all(parent)?;
     if let Some(parent) = cert.parent() {
@@ -47,15 +44,9 @@ fn unique_suffix() -> u64 {
 #[cfg(windows)]
 fn atomic_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
     let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-    let destination: Vec<u16> = destination
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
+    let destination: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
     if unsafe {
         MoveFileExW(
             source.as_ptr(),

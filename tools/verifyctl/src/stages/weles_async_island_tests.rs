@@ -51,11 +51,7 @@ fn the_bans_state_the_asymmetry_they_actually_enforce() {
 fn the_agent_port_does_not_collide_with_the_csharp_fixture() {
     // The live claim, against the real constants on both sides. This is the
     // check weles cannot run: it can see neither of these two ports.
-    assert!(
-        agent_port_findings().is_empty(),
-        "{:?}",
-        agent_port_findings()
-    );
+    assert!(agent_port_findings().is_empty(), "{:?}", agent_port_findings());
     assert_ne!(weles::manifest::AGENT_PORT, csharp::HTTP_PORT);
     assert_ne!(weles::manifest::AGENT_PORT, csharp::CLIENT_PORT);
 }
@@ -66,7 +62,8 @@ fn the_port_check_reports_a_collision_when_there_is_one() {
     // passing because the comparison is vacuous. 8099 is the C# fixture's port
     // — the exact collision this stage exists to have caught.
     assert_eq!(
-        csharp::HTTP_PORT, 8099,
+        csharp::HTTP_PORT,
+        8099,
         "the collision fixture below is keyed to this value"
     );
     let collided: Vec<String> = [(csharp::HTTP_PORT, "the C# fixture server's HTTP port")]

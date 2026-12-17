@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context as _, Result};
 use processctl::{
-    rollout_lock_path, EnvironmentSnapshot, OutputDestination, OwnedChild, OwnedLease,
-    ProcessGroupPolicy, RolloutLock, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
+    rollout_lock_path, EnvironmentSnapshot, OutputDestination, OwnedChild, OwnedLease, ProcessGroupPolicy, RolloutLock,
+    ShutdownPolicy, SpawnSpec, WorkspaceLayout,
 };
 use rand::RngCore as _;
 
@@ -62,8 +62,7 @@ pub fn execute(options: Options) -> Result<Exit> {
     let mut lease = RolloutLock::acquire(rollout_lock_path(&root), &run_id, ["splitproof", "weles"])
         .context("acquire shared rollout lease")?;
     let log_dir = root.join("run").join("verify").join(&run_id);
-    std::fs::create_dir_all(&log_dir)
-        .with_context(|| format!("create run log directory {}", log_dir.display()))?;
+    std::fs::create_dir_all(&log_dir).with_context(|| format!("create run log directory {}", log_dir.display()))?;
     println!("[run-id] {run_id}");
     println!("[logs] {}", log_dir.display());
 
@@ -135,19 +134,11 @@ pub(crate) fn verdict(summary: &Summary, strict: bool) -> Exit {
     }
 }
 
-fn stage_outcome(
-    id: crate::model::StageId,
-    result: Result<Outcome>,
-    report: impl FnOnce(&str),
-) -> Outcome {
+fn stage_outcome(id: crate::model::StageId, result: Result<Outcome>, report: impl FnOnce(&str)) -> Outcome {
     match result {
         Ok(outcome) => outcome,
         Err(error) => {
-            let suffix = if interrupted() {
-                " after interruption"
-            } else {
-                ""
-            };
+            let suffix = if interrupted() { " after interruption" } else { "" };
             let message = format!("stage {} errored{suffix}: {error:#}", id.name());
             report(&message);
             Outcome::Fail
@@ -185,10 +176,7 @@ impl Context<'_> {
     }
 
     pub fn database_url(&self) -> Option<&str> {
-        self.environment
-            .splitproof
-            .get("DATABASE_URL")
-            .map(String::as_str)
+        self.environment.splitproof.get("DATABASE_URL").map(String::as_str)
     }
 
     /// The frozen environment for a child that BOOTS A FLEET: the build
@@ -225,12 +213,7 @@ impl Context<'_> {
         self.command_log(label, stream)
     }
 
-    pub fn command(
-        &mut self,
-        label: &str,
-        executable: PathBuf,
-        args: Vec<OsString>,
-    ) -> Result<Outcome> {
+    pub fn command(&mut self, label: &str, executable: PathBuf, args: Vec<OsString>) -> Result<Outcome> {
         self.command_at(label, executable, args, self.root.clone())
     }
 
@@ -279,10 +262,7 @@ impl Context<'_> {
                 return Ok(status.code());
             }
             if interrupted() || std::time::Instant::now() >= deadline {
-                record_cleanup(
-                    &self.command_log(label, "cleanup"),
-                    child.shutdown(SHUTDOWN),
-                );
+                record_cleanup(&self.command_log(label, "cleanup"), child.shutdown(SHUTDOWN));
                 return Ok(None);
             }
             std::thread::sleep(POLL);
@@ -317,11 +297,7 @@ impl Context<'_> {
                 return Ok(Outcome::Fail);
             }
             if let Some(status) = child.try_wait()? {
-                return Ok(if status.success() {
-                    Outcome::Pass
-                } else {
-                    Outcome::Fail
-                });
+                return Ok(if status.success() { Outcome::Pass } else { Outcome::Fail });
             }
             std::thread::sleep(POLL);
         }
@@ -335,8 +311,7 @@ impl Context<'_> {
     }
 
     fn command_log(&self, label: &str, stream: &str) -> PathBuf {
-        self.log_dir
-            .join(format!("{}-{label}.{stream}.log", self.stage.name()))
+        self.log_dir.join(format!("{}-{label}.{stream}.log", self.stage.name()))
     }
 }
 
@@ -347,11 +322,7 @@ fn wait_owned(child: &mut OwnedChild, cleanup_log: &Path) -> Result<Outcome> {
             return Ok(Outcome::Fail);
         }
         if let Some(status) = child.try_wait()? {
-            return Ok(if status.success() {
-                Outcome::Pass
-            } else {
-                Outcome::Fail
-            });
+            return Ok(if status.success() { Outcome::Pass } else { Outcome::Fail });
         }
         std::thread::sleep(POLL);
     }
@@ -446,10 +417,7 @@ fn environment_value<'a>(environment: &'a BTreeMap<String, String>, key: &str) -
         .map(|(_, value)| value.as_str())
 }
 
-fn record_cleanup<E: std::fmt::Display>(
-    path: &Path,
-    result: std::result::Result<processctl::ShutdownOutcome, E>,
-) {
+fn record_cleanup<E: std::fmt::Display>(path: &Path, result: std::result::Result<processctl::ShutdownOutcome, E>) {
     if let Err(error) = result {
         eprintln!("verifyctl: interrupted cleanup failed: {error}");
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
@@ -467,13 +435,9 @@ fn install_interrupt_handler() -> Result<()> {
     unsafe extern "C" fn handler(_: libc::c_int) {
         INTERRUPTED.store(true, Ordering::SeqCst);
     }
-    let result =
-        unsafe { libc::signal(libc::SIGINT, handler as *const () as libc::sighandler_t) };
+    let result = unsafe { libc::signal(libc::SIGINT, handler as *const () as libc::sighandler_t) };
     if result == libc::SIG_ERR {
-        bail!(
-            "install SIGINT handler: {}",
-            std::io::Error::last_os_error()
-        );
+        bail!("install SIGINT handler: {}", std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -489,13 +453,9 @@ fn install_interrupt_handler() -> Result<()> {
             0
         }
     }
-    let ok =
-        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handler), 1) };
+    let ok = unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handler), 1) };
     if ok == 0 {
-        bail!(
-            "install console interrupt handler: {}",
-            std::io::Error::last_os_error()
-        );
+        bail!("install console interrupt handler: {}", std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -514,11 +474,7 @@ mod tests {
     /// real manifest, carrying its REAL class, with the outcome `outcome` gives
     /// it. Classes are not restated here — a copy would drift from
     /// `stages::manifest`, and the class is the whole input to the verdict.
-    fn manifest_summary(
-        level: crate::cli::Level,
-        strict: bool,
-        outcome: impl Fn(StageId) -> Outcome,
-    ) -> Summary {
+    fn manifest_summary(level: crate::cli::Level, strict: bool, outcome: impl Fn(StageId) -> Outcome) -> Summary {
         let mut summary = Summary::default();
         for stage in stages::manifest(level, strict) {
             summary.push(StageResult {
@@ -611,10 +567,7 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .to_ascii_lowercase(),
-            fake.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .to_ascii_lowercase()
+            fake.file_name().unwrap().to_string_lossy().to_ascii_lowercase()
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -630,12 +583,9 @@ mod tests {
             ("VERIFYCTL_POISON".into(), "must-not-pass".into()),
         ]);
         let frozen = FrozenEnvironment::from_snapshot(&snapshot);
-        assert!(
-            environment_value(&frozen.build, "PATH").is_some_and(|path| std::env::split_paths(
-                OsString::from(path).as_os_str()
-            )
-            .any(|entry| entry == Path::new("captured-path")))
-        );
+        assert!(environment_value(&frozen.build, "PATH")
+            .is_some_and(|path| std::env::split_paths(OsString::from(path).as_os_str())
+                .any(|entry| entry == Path::new("captured-path"))));
         assert_eq!(
             frozen.splitproof.get("DATABASE_URL").map(String::as_str),
             Some("postgres://typed")
@@ -650,8 +600,7 @@ mod tests {
 
     #[test]
     fn cleanup_failure_fixture_does_not_change_interrupted_exit() {
-        let path =
-            std::env::temp_dir().join(format!("verifyctl-cleanup-{}.log", std::process::id()));
+        let path = std::env::temp_dir().join(format!("verifyctl-cleanup-{}.log", std::process::id()));
         record_cleanup::<&str>(&path, Err("fixture cleanup failure"));
         assert!(std::fs::read_to_string(&path)
             .unwrap()

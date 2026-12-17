@@ -8,8 +8,7 @@ use sqlx::PgPool;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
@@ -43,16 +42,17 @@ struct TestHandler {
 
 impl TestHandler {
     fn ok(calls: Arc<AtomicU32>, seen: Arc<Mutex<Vec<String>>>) -> TestHandler {
-        TestHandler { calls, seen, fail_first: 0, pg_sleep_secs: 0.0 }
+        TestHandler {
+            calls,
+            seen,
+            fail_first: 0,
+            pg_sleep_secs: 0.0,
+        }
     }
 }
 
 impl TxHandler for TestHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), bus::Error>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), bus::Error>> {
         Box::pin(async move {
             let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             self.seen.lock().unwrap().push(String::from_utf8(payload).unwrap());
@@ -74,7 +74,10 @@ impl TxHandler for TestHandler {
 
 fn entry(sub_id: &'static str, topic: &'static str, handler: Arc<dyn TxHandler>) -> SubEntry {
     SubEntry {
-        spec: SubscriptionSpec { id: sub_id, start: StartPosition::Genesis },
+        spec: SubscriptionSpec {
+            id: sub_id,
+            start: StartPosition::Genesis,
+        },
         topic: topic.to_string(),
         version: 1,
         history: Some(bus::HistoryPolicy::MinRetention { days: 7 }),
@@ -114,26 +117,48 @@ async fn hot_subscription_yields_after_quantum() {
     let sub_b = unique("worker-fair-later");
     let calls_a = Arc::new(AtomicU32::new(0));
     let calls_b = Arc::new(AtomicU32::new(0));
-    let a = entry(sub_a, topic_a, Arc::new(TestHandler::ok(calls_a.clone(), Arc::new(Mutex::new(Vec::new())))));
-    let b = entry(sub_b, topic_b, Arc::new(TestHandler::ok(calls_b.clone(), Arc::new(Mutex::new(Vec::new())))));
+    let a = entry(
+        sub_a,
+        topic_a,
+        Arc::new(TestHandler::ok(calls_a.clone(), Arc::new(Mutex::new(Vec::new())))),
+    );
+    let b = entry(
+        sub_b,
+        topic_b,
+        Arc::new(TestHandler::ok(calls_b.clone(), Arc::new(Mutex::new(Vec::new())))),
+    );
     catalog::reconcile(&pool, &[a.clone(), b.clone()]).await.unwrap();
     let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text")
-        .fetch_one(&pool).await.unwrap();
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     for tie in 1..=(DELIVERIES_PER_SUB_PASS + 1) {
         insert_synthetic_event(&pool, topic_a, &xid, i64::try_from(tie).unwrap()).await;
     }
-    insert_synthetic_event(&pool, topic_b, &xid, i64::try_from(DELIVERIES_PER_SUB_PASS + 2).unwrap()).await;
+    insert_synthetic_event(
+        &pool,
+        topic_b,
+        &xid,
+        i64::try_from(DELIVERIES_PER_SUB_PASS + 2).unwrap(),
+    )
+    .await;
     let ctx = worker_ctx(&pool, vec![a, b], Duration::from_secs(10));
     let delivered = drain_pass(&ctx, None).await;
     assert_eq!(delivered, DELIVERIES_PER_SUB_PASS + 1);
     assert_eq!(calls_a.load(Ordering::SeqCst), DELIVERIES_PER_SUB_PASS as u32);
     assert_eq!(calls_b.load(Ordering::SeqCst), 1, "later subscription made no progress");
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
-        .bind(vec![sub_a, sub_b]).execute(&pool).await;
+        .bind(vec![sub_a, sub_b])
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = ANY($1)")
-        .bind(vec![topic_a, topic_b]).execute(&pool).await;
+        .bind(vec![topic_a, topic_b])
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = ANY($1)")
-        .bind(vec![topic_a, topic_b]).execute(&pool).await;
+        .bind(vec![topic_a, topic_b])
+        .execute(&pool)
+        .await;
 }
 
 struct ReplenishingHandler {
@@ -166,12 +191,33 @@ async fn two_workers_make_progress_past_two_continuously_hot_subscriptions() {
     let sub_later = unique("worker-production-sub-later");
     let later_calls = Arc::new(AtomicU32::new(0));
     let entries = vec![
-        entry(sub_a, hot_a, Arc::new(ReplenishingHandler { topic: hot_a, next_tie: Arc::new(AtomicU32::new(1)) })),
-        entry(sub_b, hot_b, Arc::new(ReplenishingHandler { topic: hot_b, next_tie: Arc::new(AtomicU32::new(1)) })),
-        entry(sub_later, later, Arc::new(TestHandler::ok(later_calls.clone(), Arc::new(Mutex::new(Vec::new()))))),
+        entry(
+            sub_a,
+            hot_a,
+            Arc::new(ReplenishingHandler {
+                topic: hot_a,
+                next_tie: Arc::new(AtomicU32::new(1)),
+            }),
+        ),
+        entry(
+            sub_b,
+            hot_b,
+            Arc::new(ReplenishingHandler {
+                topic: hot_b,
+                next_tie: Arc::new(AtomicU32::new(1)),
+            }),
+        ),
+        entry(
+            sub_later,
+            later,
+            Arc::new(TestHandler::ok(later_calls.clone(), Arc::new(Mutex::new(Vec::new())))),
+        ),
     ];
     catalog::reconcile(&pool, &entries).await.unwrap();
-    let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text").fetch_one(&pool).await.unwrap();
+    let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     insert_synthetic_event(&pool, hot_a, &xid, 1).await;
     insert_synthetic_event(&pool, hot_b, &xid, 2).await;
     insert_synthetic_event(&pool, later, &xid, 3).await;
@@ -186,17 +232,25 @@ async fn two_workers_make_progress_past_two_continuously_hot_subscriptions() {
         while later_calls.load(Ordering::SeqCst) == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("later subscription starved behind two hot subscriptions");
+    })
+    .await
+    .expect("later subscription starved behind two hot subscriptions");
     stop_tx.send(true).unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(2), first).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), second).await;
     assert_eq!(later_calls.load(Ordering::SeqCst), 1);
     let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
-        .bind(vec![sub_a, sub_b, sub_later]).execute(&pool).await;
+        .bind(vec![sub_a, sub_b, sub_later])
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = ANY($1)")
-        .bind(vec![hot_a, hot_b, later]).execute(&pool).await;
+        .bind(vec![hot_a, hot_b, later])
+        .execute(&pool)
+        .await;
     let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = ANY($1)")
-        .bind(vec![hot_a, hot_b, later]).execute(&pool).await;
+        .bind(vec![hot_a, hot_b, later])
+        .execute(&pool)
+        .await;
 }
 
 /// A per-call unique `tie_breaker` (nanos + pid derived) so concurrent tests seeding
@@ -288,13 +342,11 @@ async fn sub_row(pool: &PgPool, sub_id: &str) -> (String, i32, Option<String>, i
 }
 
 async fn clear_backoff(pool: &PgPool, sub_id: &str) {
-    sqlx::query(
-        "UPDATE asyncevents.subscriptions SET next_attempt_at = NULL WHERE subscription_id = $1",
-    )
-    .bind(sub_id)
-    .execute(pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE asyncevents.subscriptions SET next_attempt_at = NULL WHERE subscription_id = $1")
+        .bind(sub_id)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 async fn cleanup(pool: &PgPool, topic: &str, sub_id: &str) {
@@ -382,7 +434,10 @@ async fn skip_locked_single_owner_and_failover_from_checkpoint() {
     assert_eq!(deliver_until(&ctx_ok, &entry_ok, 1).await, 1);
     let delivered_payloads = seen_b.lock().unwrap().clone();
     assert_eq!(delivered_payloads.len(), 1, "exactly one failover delivery");
-    assert!(delivered_payloads[0].contains("\"n\""), "unexpected payload: {delivered_payloads:?}");
+    assert!(
+        delivered_payloads[0].contains("\"n\""),
+        "unexpected payload: {delivered_payloads:?}"
+    );
 
     cleanup(&pool, topic, sub_id).await;
 }
@@ -430,13 +485,21 @@ async fn idempotence_around_the_commit_point() {
     // Redelivery succeeds: the handler ran twice for ONE cursor advance.
     clear_backoff(&pool, sub_id).await;
     assert_eq!(deliver_until(&ctx, &e, 1).await, 1);
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "at-least-once: redelivered after the rollback");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "at-least-once: redelivered after the rollback"
+    );
 
     // Crash-after-commit equivalent: the checkpoint is committed; a fresh worker
     // (same subscription row) delivers nothing.
     let ctx2 = worker_ctx(&pool, vec![e.clone()], Duration::from_secs(10));
     assert_eq!(deliver_one(&ctx2, &e).await.unwrap(), Step::Empty);
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "no redelivery past a committed checkpoint");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "no redelivery past a committed checkpoint"
+    );
 
     cleanup(&pool, topic, sub_id).await;
 }
@@ -500,7 +563,11 @@ async fn poison_backs_off_then_pauses_never_skips() {
     .unwrap();
     assert_eq!(deliver_one(&ctx, &e).await.unwrap(), Step::Faulted);
     let (state, failures, _, cursor_tie) = sub_row(&pool, sub_id).await;
-    assert_eq!((state.as_str(), failures, cursor_tie), ("paused", 20, 0), "must pause, never skip");
+    assert_eq!(
+        (state.as_str(), failures, cursor_tie),
+        ("paused", 20, 0),
+        "must pause, never skip"
+    );
 
     // The per-subscription paused-state gauge reflects the pause after a refresh pass.
     crate::plane_metrics::refresh(&pool, &[sub_id.to_string()])
@@ -616,7 +683,11 @@ async fn timeout_poisons_only_the_delivery_connection() {
     let ok: Arc<dyn TxHandler> = Arc::new(TestHandler::ok(ok_calls.clone(), Arc::new(Mutex::new(Vec::new()))));
     let e_ok = entry(sub_id, topic, ok);
     let ctx_ok = worker_ctx(&pool, vec![e_ok.clone()], Duration::from_secs(10));
-    assert_eq!(deliver_until(&ctx_ok, &e_ok, 1).await, 1, "row lock never released after the timeout");
+    assert_eq!(
+        deliver_until(&ctx_ok, &e_ok, 1).await,
+        1,
+        "row lock never released after the timeout"
+    );
 
     cleanup(&pool, topic, sub_id).await;
 }
@@ -716,7 +787,10 @@ async fn timeout_marks_persistent_connection_unhealthy_for_immediate_reconnect()
     let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
     let (delivered, _, healthy) = drain_pass_on(&ctx, &ProbeArgs::new(&ctx.subs), None, &mut conn).await;
     assert_eq!(delivered, 0);
-    assert!(!healthy, "a poisoned delivery connection must trigger an immediate reconnect");
+    assert!(
+        !healthy,
+        "a poisoned delivery connection must trigger an immediate reconnect"
+    );
 
     // The backoff still landed (on a fresh session inside the timeout arm).
     let (state, failures, last_error, cursor_tie) = sub_row(&pool, sub_id).await;
@@ -752,11 +826,10 @@ async fn delivery_sessions_set_idle_in_transaction_timeout() {
     let Some(_pool) = test_pool().await else { return };
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
     let mut conn = connect(&dsn, Duration::from_secs(5)).await.unwrap();
-    let setting: String =
-        sqlx::query_scalar("SELECT current_setting('idle_in_transaction_session_timeout')")
-            .fetch_one(&mut conn)
-            .await
-            .unwrap();
+    let setting: String = sqlx::query_scalar("SELECT current_setting('idle_in_transaction_session_timeout')")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
     assert_eq!(setting, "10s", "expected 2x the 5s handler budget");
 }
 
@@ -925,7 +998,10 @@ fn on_private_tables(sql: &str, tables: &[(&str, usize)]) -> String {
             "the statement no longer names {shared} as expected: {sql}"
         );
         private = private.replace(&shared, &format!("pg_temp.{table}"));
-        assert!(!private.contains(&shared), "substitution left the shared table: {private}");
+        assert!(
+            !private.contains(&shared),
+            "substitution left the shared table: {private}"
+        );
     }
     private
 }
@@ -976,7 +1052,11 @@ async fn private_events_copy(conn: &mut sqlx::PgConnection) {
     .fetch_all(&mut *conn)
     .await
     .unwrap();
-    assert_eq!(names, ["events_pkey", "events_scan"], "private copy lacks the production index names");
+    assert_eq!(
+        names,
+        ["events_pkey", "events_scan"],
+        "private copy lacks the production index names"
+    );
 }
 
 /// A private copy (see [`private_events_copy`]) holding `rows` events spread round-robin
@@ -1055,7 +1135,10 @@ async fn rebuild_events_scan(conn: &mut sqlx::PgConnection, scan_columns: &str) 
         "DROP INDEX pg_temp.events_scan; CREATE INDEX events_scan ON pg_temp.events ({scan_columns}); \
          ANALYZE pg_temp.events"
     );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(reindex)).execute(&mut *conn).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(reindex))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
 }
 
 /// `events_scan`'s columns before the step that put `contract_version` second.
@@ -1080,7 +1163,10 @@ async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -
     // Without arguments sqlx sends a simple Query (sqlx-postgres 0.8.6
     // connection/executor.rs:212,282), so the unbound $n reach EXPLAIN as written.
     let explain = format!("EXPLAIN (GENERIC_PLAN, FORMAT JSON) {sql}");
-    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(explain)).fetch_one(&mut *conn).await.unwrap();
+    let row = sqlx::raw_sql(sqlx::AssertSqlSafe(explain))
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
     let plan: serde_json::Value = sqlx::Row::get(&row, 0);
     fn collect<'a>(node: &'a serde_json::Value, alias: &str, out: &mut Vec<&'a serde_json::Value>) {
         if node["Relation Name"] == "events" && node["Alias"] == alias {
@@ -1098,11 +1184,7 @@ async fn events_node_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -
 
 /// The generic plan's scan of `events` under `alias`: (index name, index cond, filter),
 /// each empty when the node has none.
-async fn events_scan_of(
-    conn: &mut sqlx::PgConnection,
-    sql: &str,
-    alias: &str,
-) -> (String, String, String) {
+async fn events_scan_of(conn: &mut sqlx::PgConnection, sql: &str, alias: &str) -> (String, String, String) {
     let node = events_node_of(conn, sql, alias).await;
     let field = |k: &str| node[k].as_str().unwrap_or_default().to_string();
     (field("Index Name"), field("Index Cond"), field("Filter"))
@@ -1113,7 +1195,10 @@ fn assert_plans_events_scan_by_topic(text: &str, (index, cond, filter): (String,
         index, "events_scan",
         "{text}: generic plan left events_scan (cond {cond:?}, filter {filter:?})"
     );
-    assert!(cond.contains("topic = $1"), "{text}: topic not in the index condition: {cond}");
+    assert!(
+        cond.contains("topic = $1"),
+        "{text}: topic not in the index condition: {cond}"
+    );
     assert!(!filter.contains("topic"), "{text}: topic filtered row by row: {filter}");
 }
 
@@ -1122,11 +1207,19 @@ fn assert_plans_events_scan_by_topic(text: &str, (index, cond, filter): (String,
 fn assert_plans_events_scan_by_bounds(text: &str, topic: &str, version: &str, node: &serde_json::Value) {
     let field = |k: &str| node[k].as_str().unwrap_or_default().to_string();
     let (index, cond, filter) = (field("Index Name"), field("Index Cond"), field("Filter"));
-    assert_eq!(index, "events_scan", "{text}: generic plan left events_scan (cond {cond:?}, filter {filter:?})");
+    assert_eq!(
+        index, "events_scan",
+        "{text}: generic plan left events_scan (cond {cond:?}, filter {filter:?})"
+    );
     let upper = format!("ROW(topic, contract_version) <= ROW({topic}, {version})");
-    assert!(cond.contains(&upper), "{text}: (topic, version) upper bound not in the index condition: {cond}");
     assert!(
-        cond.contains(&format!("ROW(topic, contract_version, generation, producer_xid, tie_breaker) > ROW({topic}, {version}, ")),
+        cond.contains(&upper),
+        "{text}: (topic, version) upper bound not in the index condition: {cond}"
+    );
+    assert!(
+        cond.contains(&format!(
+            "ROW(topic, contract_version, generation, producer_xid, tie_breaker) > ROW({topic}, {version}, "
+        )),
         "{text}: cursor lower bound not in the index condition: {cond}"
     );
     assert!(
@@ -1140,7 +1233,9 @@ fn assert_plans_events_scan_by_bounds(text: &str, topic: &str, version: &str, no
 #[tokio::test]
 async fn next_event_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn())
+        .await
+        .unwrap();
     seed_private_events(&mut conn, 20_000, 3).await;
 
     let pre_fix = on_private_copy(PRE_FIX_NEXT_EVENT_SQL, 1);
@@ -1162,7 +1257,9 @@ async fn next_event_generic_plan_bounds_events_scan_by_topic() {
 #[tokio::test]
 async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn())
+        .await
+        .unwrap();
     seed_private_events(&mut conn, 5_000, 1).await;
 
     let pre_fix = on_private_copy(PRE_FIX_GC_BATCH_SQL, 2);
@@ -1185,7 +1282,9 @@ async fn gc_batch_generic_plan_bounds_events_scan_by_topic() {
 #[tokio::test]
 async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn())
+        .await
+        .unwrap();
     seed_private_subscriptions(&mut conn).await;
     seed_private_events(&mut conn, 20_000, 3).await;
     rebuild_events_scan(&mut conn, NARROW_EVENTS_SCAN).await;
@@ -1212,7 +1311,9 @@ async fn due_subs_generic_plan_bounds_events_scan_by_topic() {
 #[tokio::test]
 async fn skewed_generic_plans_stay_on_events_scan() {
     let Some(_pool) = test_pool().await else { return };
-    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn()).await.unwrap();
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&testdb::dsn())
+        .await
+        .unwrap();
 
     seed_private_subscriptions(&mut conn).await;
     seed_skewed_private_events(&mut conn, Some(NARROW_EVENTS_SCAN)).await;
@@ -1233,10 +1334,17 @@ async fn skewed_generic_plans_stay_on_events_scan() {
     assert_private_events_scan_is_current(&mut conn).await;
     let next = events_node_of(&mut conn, &on_private_copy(crate::worker::NEXT_EVENT_SQL, 1), "events").await;
     assert_plans_events_scan_by_bounds("NEXT_EVENT_SQL", "$1", "$2", &next);
-    let probe =
-        events_node_of(&mut conn, &on_private_events_and_subscriptions(crate::worker::DUE_SUBS_SQL, 1, 1), "e").await;
+    let probe = events_node_of(
+        &mut conn,
+        &on_private_events_and_subscriptions(crate::worker::DUE_SUBS_SQL, 1, 1),
+        "e",
+    )
+    .await;
     assert_plans_events_scan_by_bounds("DUE_SUBS_SQL", "l.topic", "l.version", &probe);
-    assert_eq!(probe["Node Type"], "Index Only Scan", "DUE_SUBS_SQL: the probe reads the heap: {probe:#}");
+    assert_eq!(
+        probe["Node Type"], "Index Only Scan",
+        "DUE_SUBS_SQL: the probe reads the heap: {probe:#}"
+    );
     sqlx::Connection::close(conn).await.unwrap();
 }
 
@@ -1245,27 +1353,64 @@ async fn skewed_generic_plans_stay_on_events_scan() {
 #[tokio::test]
 async fn pass_visits_only_subscriptions_with_an_eligible_event() {
     let Some(pool) = test_pool().await else { return };
-    let topics = [unique("worker.probe.a"), unique("worker.probe.b"), unique("worker.probe.c")];
-    let subs = [unique("worker-probe-a"), unique("worker-probe-b"), unique("worker-probe-c")];
+    let topics = [
+        unique("worker.probe.a"),
+        unique("worker.probe.b"),
+        unique("worker.probe.c"),
+    ];
+    let subs = [
+        unique("worker-probe-a"),
+        unique("worker-probe-b"),
+        unique("worker-probe-c"),
+    ];
     let calls: Vec<Arc<AtomicU32>> = (0..3).map(|_| Arc::new(AtomicU32::new(0))).collect();
     let entries: Vec<SubEntry> = (0..3)
-        .map(|i| entry(subs[i], topics[i], Arc::new(TestHandler::ok(calls[i].clone(), Arc::new(Mutex::new(Vec::new()))))))
+        .map(|i| {
+            entry(
+                subs[i],
+                topics[i],
+                Arc::new(TestHandler::ok(calls[i].clone(), Arc::new(Mutex::new(Vec::new())))),
+            )
+        })
         .collect();
     catalog::reconcile(&pool, &entries).await.unwrap();
-    let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text").fetch_one(&pool).await.unwrap();
+    let (xid,): (String,) = sqlx::query_as("SELECT pg_current_xact_id()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     insert_synthetic_event(&pool, topics[1], &xid, unique_tie()).await;
 
     let ctx = worker_ctx(&pool, entries, Duration::from_secs(10));
     let probe = ProbeArgs::new(&ctx.subs);
     let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
-    let due: Vec<&str> = due_subs(&ctx, &probe, &mut conn).await.unwrap().iter().map(|e| e.spec.id).collect();
-    assert_eq!(due, [subs[1]], "the probe must name only the subscription with an event");
+    let due: Vec<&str> = due_subs(&ctx, &probe, &mut conn)
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.spec.id)
+        .collect();
+    assert_eq!(
+        due,
+        [subs[1]],
+        "the probe must name only the subscription with an event"
+    );
 
-    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (1, 1, true), "the pass visits only the due subscription");
+    assert_eq!(
+        drain_pass_on(&ctx, &probe, None, &mut conn).await,
+        (1, 1, true),
+        "the pass visits only the due subscription"
+    );
     let counts: Vec<u32> = calls.iter().map(|c| c.load(Ordering::SeqCst)).collect();
     assert_eq!(counts, [0, 1, 0]);
-    assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "a drained subscription is no longer due");
-    assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, 0, true), "an idle pass visits nothing");
+    assert!(
+        due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(),
+        "a drained subscription is no longer due"
+    );
+    assert_eq!(
+        drain_pass_on(&ctx, &probe, None, &mut conn).await,
+        (0, 0, true),
+        "an idle pass visits nothing"
+    );
 
     for (topic, sub) in topics.iter().zip(subs) {
         cleanup(&pool, topic, sub).await;
@@ -1280,17 +1425,27 @@ async fn probe_hides_an_event_behind_an_open_older_transaction_until_it_ends() {
     let topic = unique("worker.probe.frontier");
     let sub_id = unique("worker-probe-frontier");
     let calls = Arc::new(AtomicU32::new(0));
-    let e = entry(sub_id, topic, Arc::new(TestHandler::ok(calls.clone(), Arc::new(Mutex::new(Vec::new())))));
+    let e = entry(
+        sub_id,
+        topic,
+        Arc::new(TestHandler::ok(calls.clone(), Arc::new(Mutex::new(Vec::new())))),
+    );
     let ctx = worker_ctx(&pool, vec![e], Duration::from_secs(10));
     catalog::reconcile(&pool, &ctx.subs).await.unwrap();
     let probe = ProbeArgs::new(&ctx.subs);
     let mut conn = connect(&ctx.dsn, ctx.handler_timeout).await.unwrap();
 
     let mut older = pool.begin().await.unwrap();
-    sqlx::query("SELECT pg_current_xact_id()").execute(&mut *older).await.unwrap();
+    sqlx::query("SELECT pg_current_xact_id()")
+        .execute(&mut *older)
+        .await
+        .unwrap();
     append_committed(&pool, topic, r#"{"n":1}"#).await;
 
-    assert!(due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(), "probe exposed an event past the frontier");
+    assert!(
+        due_subs(&ctx, &probe, &mut conn).await.unwrap().is_empty(),
+        "probe exposed an event past the frontier"
+    );
     assert_eq!(drain_pass_on(&ctx, &probe, None, &mut conn).await, (0, 0, true));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
@@ -1305,7 +1460,10 @@ async fn probe_hides_an_event_behind_an_open_older_transaction_until_it_ends() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert_eq!(delivered, 1, "a later pass must deliver the event once the older transaction ends");
+    assert_eq!(
+        delivered, 1,
+        "a later pass must deliver the event once the older transaction ends"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 
     cleanup(&pool, topic, sub_id).await;

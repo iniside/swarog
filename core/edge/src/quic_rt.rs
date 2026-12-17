@@ -25,7 +25,10 @@ pub(crate) const UDP_BUFFER_BYTES: usize = 32 * 1024 * 1024;
 static QUIC_RT: OnceLock<Result<Handle, String>> = OnceLock::new();
 
 fn quic_handle() -> io::Result<Handle> {
-    QUIC_RT.get_or_init(start_quic_runtime).clone().map_err(io::Error::other)
+    QUIC_RT
+        .get_or_init(start_quic_runtime)
+        .clone()
+        .map_err(io::Error::other)
 }
 
 // The runtime lives inside a `block_on` that never returns, so it is never dropped:
@@ -62,7 +65,10 @@ pub(crate) struct PinnedRuntime {
 
 impl PinnedRuntime {
     pub(crate) fn new() -> io::Result<Self> {
-        Ok(PinnedRuntime { handle: quic_handle()?, spawns: AtomicU64::new(0) })
+        Ok(PinnedRuntime {
+            handle: quic_handle()?,
+            spawns: AtomicU64::new(0),
+        })
     }
 
     #[cfg(test)]
@@ -107,7 +113,10 @@ pub(crate) fn apply_udp_buffers(sock: &std::net::UdpSocket) -> io::Result<(usize
     if let Err(e) = state.set_send_buffer_size(sock.into(), UDP_BUFFER_BYTES) {
         tracing::warn!(error = %e, requested = UDP_BUFFER_BYTES, "edge: udp send buffer size refused");
     }
-    Ok((state.recv_buffer_size(sock.into())?, state.send_buffer_size(sock.into())?))
+    Ok((
+        state.recv_buffer_size(sock.into())?,
+        state.send_buffer_size(sock.into())?,
+    ))
 }
 
 // A client socket on an IPv6 address is made dual-stack, as quinn's `Endpoint::client`
@@ -116,8 +125,11 @@ fn bind_udp(addr: SocketAddr, client: bool) -> io::Result<std::net::UdpSocket> {
     if !(client && addr.is_ipv6()) {
         return std::net::UdpSocket::bind(addr);
     }
-    let socket =
-        socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
     if let Err(e) = socket.set_only_v6(false) {
         tracing::debug!(error = %e, "edge: unable to make the client socket dual-stack");
     }
@@ -138,13 +150,24 @@ pub(crate) fn bind_endpoint(
     let (recv, send) = apply_udp_buffers(&socket)?;
     crate::quic_metrics::record_udp_buffers(role, recv, send);
     if server_cfg.is_some() {
-        tracing::info!(plane, recv, send, requested = UDP_BUFFER_BYTES, "edge: quic udp buffers");
+        tracing::info!(
+            plane,
+            recv,
+            send,
+            requested = UDP_BUFFER_BYTES,
+            "edge: quic udp buffers"
+        );
     } else {
-        tracing::debug!(plane, recv, send, requested = UDP_BUFFER_BYTES, "edge: quic udp buffers");
+        tracing::debug!(
+            plane,
+            recv,
+            send,
+            requested = UDP_BUFFER_BYTES,
+            "edge: quic udp buffers"
+        );
     }
     let runtime = Arc::new(PinnedRuntime::new()?);
-    let endpoint =
-        quinn::Endpoint::new(quinn::EndpointConfig::default(), server_cfg, socket, runtime.clone())?;
+    let endpoint = quinn::Endpoint::new(quinn::EndpointConfig::default(), server_cfg, socket, runtime.clone())?;
     Ok((endpoint, runtime))
 }
 

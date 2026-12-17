@@ -29,7 +29,13 @@ pub(crate) struct TimelineRow {
 
 fn is_uuid(text: &str) -> bool {
     text.len() == 36
-        && text.bytes().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+        && text.bytes().enumerate().all(|(i, b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
 }
 
 fn timeline_rev(detail: &str, repo_href: &str) -> (String, Option<String>) {
@@ -64,11 +70,19 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
         }
         "ready" => {
             row.icon = "ok";
-            row.lead = if empty { "Marked ready for review" } else { "marked ready for review" };
+            row.lead = if empty {
+                "Marked ready for review"
+            } else {
+                "marked ready for review"
+            };
         }
         "edited" => {
             row.icon = "edit";
-            row.lead = if empty { "Edited title or description" } else { "edited title or description" };
+            row.lead = if empty {
+                "Edited title or description"
+            } else {
+                "edited title or description"
+            };
         }
         "reviewers" => {
             row.icon = "user";
@@ -86,14 +100,22 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
                 }
             }
             if !added.is_empty() {
-                row.lead = if empty { "Requested review from" } else { "requested review from" };
+                row.lead = if empty {
+                    "Requested review from"
+                } else {
+                    "requested review from"
+                };
                 row.handles = added;
                 row.removed = removed;
             } else if !removed.is_empty() {
                 row.lead = if empty { "Removed reviewer" } else { "removed reviewer" };
                 row.handles = removed;
             } else {
-                row.lead = if empty { "Updated reviewers" } else { "updated reviewers" };
+                row.lead = if empty {
+                    "Updated reviewers"
+                } else {
+                    "updated reviewers"
+                };
             }
         }
         "pushed" => {
@@ -110,7 +132,11 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
             "request_changes" => {
                 row.tone = " err";
                 row.icon = "err";
-                row.lead = if empty { "Requested changes" } else { "requested changes" };
+                row.lead = if empty {
+                    "Requested changes"
+                } else {
+                    "requested changes"
+                };
             }
             _ => {
                 row.icon = "user";
@@ -120,7 +146,11 @@ pub(crate) fn timeline_row(event: &TimelineEvent, repo_href: &str, now: u64) -> 
         "resolved" => {
             row.tone = " ok";
             row.icon = "ok";
-            row.lead = if empty { "Resolved a thread" } else { "resolved a thread" };
+            row.lead = if empty {
+                "Resolved a thread"
+            } else {
+                "resolved a thread"
+            };
             if !event.detail.is_empty() && !is_uuid(&event.detail) {
                 row.file = event.detail.clone();
             }

@@ -47,7 +47,9 @@ pub(crate) struct LockForm {
 /// (`/r/<hex>`), with any query, or one of its file pages; printable ASCII alone, as a `Location` carries it.
 fn is_back(back: &str, base: &str) -> bool {
     let list = format!("{base}/locks");
-    let on_list = [list.as_str(), "/locks"].iter().any(|page| back == *page || back.strip_prefix(page).is_some_and(|rest| rest.starts_with('?')));
+    let on_list = [list.as_str(), "/locks"]
+        .iter()
+        .any(|page| back == *page || back.strip_prefix(page).is_some_and(|rest| rest.starts_with('?')));
     let on_file = back.strip_prefix(base).is_some_and(|rest| rest.starts_with("/blob/"));
     (on_list || on_file) && back.bytes().all(|byte| byte.is_ascii_graphic())
 }
@@ -57,7 +59,9 @@ fn is_back(back: &str, base: &str) -> bool {
 fn is_lockable(path: &str) -> bool {
     let path = lock_path(path);
     !path.is_empty()
-        && path.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
         && !path.chars().any(|c| c == '\\' || c.is_control())
 }
 
@@ -120,12 +124,18 @@ async fn act(act: Act, portal: &Portal, session: &Session, id: &str, form: LockF
     };
     let base = format!("/r/{}", repository.hex());
     let list = format!("{base}/locks");
-    let back = if is_back(&form.back, &base) { form.back.as_str() } else { list.as_str() };
+    let back = if is_back(&form.back, &base) {
+        form.back.as_str()
+    } else {
+        list.as_str()
+    };
     let done = async {
         if !is_lockable(&form.path) {
             return Err("failed");
         }
-        let repo = Repo::open(portal, Some(session), repository, Instant::now()).await.map_err(|error| reason(&error))?;
+        let repo = Repo::open(portal, Some(session), repository, Instant::now())
+            .await
+            .map_err(|error| reason(&error))?;
         let branch = repo.branch_id(&form.branch).await.map_err(|error| match error {
             BrowseError::NotFound => "gone",
             error => reason(&error),
@@ -139,7 +149,12 @@ async fn act(act: Act, portal: &Portal, session: &Session, id: &str, form: LockF
     match done.await {
         Ok(()) => Redirect::to(back).into_response(),
         Err(why) => {
-            tracing::warn!("the {verb} of {:?} on {:?} in repository {} did not happen: {why}", form.path, form.branch, repository.hex());
+            tracing::warn!(
+                "the {verb} of {:?} on {:?} in repository {} did not happen: {why}",
+                form.path,
+                form.branch,
+                repository.hex()
+            );
             Redirect::to(&with_reason(back, key, why)).into_response()
         }
     }
@@ -180,7 +195,10 @@ impl Current {
     /// The locks `query` answers within [`COUNT_BUDGET`]; none when it fails or runs late, and the list keeps its rows
     /// (a file page walks `lorehub.locks`), which may lag loreserver, so the page is marked partial
     /// ([`read_budget::within`]).
-    pub(crate) async fn read(query: impl Future<Output = Result<Vec<Held>, BrowseError>>, ids: HashMap<String, Bytes>) -> Option<Current> {
+    pub(crate) async fn read(
+        query: impl Future<Output = Result<Vec<Held>, BrowseError>>,
+        ids: HashMap<String, Bytes>,
+    ) -> Option<Current> {
         let locks = read_budget::within(COUNT_BUDGET, "the locks loreserver holds", query).await?;
         Some(Current { locks, ids })
     }
@@ -207,13 +225,18 @@ pub(crate) async fn current_of(portal: &Portal, session: &Session, locks: &[Lock
     let mut repositories: Vec<&str> = locks.iter().map(|lock| lock.repository.as_str()).collect();
     repositories.sort_unstable();
     repositories.dedup();
-    let reads = repositories.into_iter().filter_map(|hex| RepositoryId::parse(hex).map(|id| (hex, id))).map(|(hex, id)| async move {
-        let query = async {
-            let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
-            repo.query_repo().await
-        };
-        Current::read(query, HashMap::new()).await.map(|current| (hex.to_string(), current))
-    });
+    let reads = repositories
+        .into_iter()
+        .filter_map(|hex| RepositoryId::parse(hex).map(|id| (hex, id)))
+        .map(|(hex, id)| async move {
+            let query = async {
+                let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
+                repo.query_repo().await
+            };
+            Current::read(query, HashMap::new())
+                .await
+                .map(|current| (hex.to_string(), current))
+        });
     futures::future::join_all(reads).await.into_iter().flatten().collect()
 }
 
@@ -231,8 +254,15 @@ mod tests {
 
     fn current(owner: &str) -> Current {
         let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
-        let held = Held { resource: Some(resource), owner: owner.to_string(), locked_at: None };
-        Current { locks: vec![held], ids: HashMap::from([("main".to_string(), Bytes::from_static(b"main-id"))]) }
+        let held = Held {
+            resource: Some(resource),
+            owner: owner.to_string(),
+            locked_at: None,
+        };
+        Current {
+            locks: vec![held],
+            ids: HashMap::from([("main".to_string(), Bytes::from_static(b"main-id"))]),
+        }
     }
 
     #[test]

@@ -9,8 +9,7 @@ use anyhow::{anyhow, Context, Result};
 use sqlx::{PgPool, Row};
 
 /// Dev-default DSN (mirrors .agents/shared/gamebackend.md **Database**); overridden by `DATABASE_URL`.
-pub const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// The connection string every command uses: `DATABASE_URL` or the dev default.
 pub fn dsn() -> String {
@@ -20,10 +19,19 @@ pub fn dsn() -> String {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
-    CreateUser { username: String, role: String, password_stdin: bool },
-    SetRole { username: String, role: String },
+    CreateUser {
+        username: String,
+        role: String,
+        password_stdin: bool,
+    },
+    SetRole {
+        username: String,
+        role: String,
+    },
     List,
-    Delete { username: String },
+    Delete {
+        username: String,
+    },
 }
 
 pub fn parse_args(args: &[String]) -> Result<Command, String> {
@@ -39,7 +47,10 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         "create-user" => parse_create_user(rest),
         "set-role" => {
             exact_positionals(verb, rest, 2)?;
-            Ok(Command::SetRole { username: username_arg(&rest[0])?, role: role_arg(&rest[1])? })
+            Ok(Command::SetRole {
+                username: username_arg(&rest[0])?,
+                role: role_arg(&rest[1])?,
+            })
         }
         "list" => {
             exact_positionals(verb, rest, 0)?;
@@ -47,7 +58,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         }
         "delete" => {
             exact_positionals(verb, rest, 1)?;
-            Ok(Command::Delete { username: username_arg(&rest[0])? })
+            Ok(Command::Delete {
+                username: username_arg(&rest[0])?,
+            })
         }
         other => Err(format!("unknown command {other:?}")),
     }
@@ -148,14 +161,8 @@ pub async fn ensure_schema(pool: &PgPool) -> Result<()> {
 /// delete: find them with `SELECT username FROM admin.users WHERE username <>
 /// btrim(username)` and remove via psql or a schema wipe + reseed (wipe-over-migrations,
 /// no data-migration machinery).
-pub async fn create_user(
-    pool: &PgPool,
-    username: &str,
-    password: &str,
-    role: &str,
-) -> Result<bool> {
-    let username = admin::normalize_username(username)
-        .map_err(|error| anyhow!("adminctl: {error}"))?;
+pub async fn create_user(pool: &PgPool, username: &str, password: &str, role: &str) -> Result<bool> {
+    let username = admin::normalize_username(username).map_err(|error| anyhow!("adminctl: {error}"))?;
     let role = admin::parse_role(role).map_err(|error| anyhow!("adminctl: {error}"))?;
     if password.is_empty() {
         return Err(anyhow!("adminctl: password must not be empty"));
@@ -184,8 +191,7 @@ pub async fn create_user(
 /// `set-role`: change one existing login's role. Returns `true` iff a row was
 /// updated (`false` = no such user).
 pub async fn set_role(pool: &PgPool, username: &str, role: &str) -> Result<bool> {
-    let username = admin::normalize_username(username)
-        .map_err(|error| anyhow!("adminctl: {error}"))?;
+    let username = admin::normalize_username(username).map_err(|error| anyhow!("adminctl: {error}"))?;
     let role = admin::parse_role(role).map_err(|error| anyhow!("adminctl: {error}"))?;
     ensure_schema(pool).await?;
     let done = sqlx::query("UPDATE admin.users SET role = $2 WHERE username = $1")
@@ -224,8 +230,7 @@ pub async fn list_users(pool: &PgPool) -> Result<Vec<UserRow>> {
 /// `delete-user "  alice  "` deletes the row `create-user "  alice  "` actually
 /// stored (both bind the trimmed name).
 pub async fn delete_user(pool: &PgPool, username: &str) -> Result<bool> {
-    let username = admin::normalize_username(username)
-        .map_err(|error| anyhow!("adminctl: {error}"))?;
+    let username = admin::normalize_username(username).map_err(|error| anyhow!("adminctl: {error}"))?;
     ensure_schema(pool).await?;
     let done = sqlx::query("DELETE FROM admin.users WHERE username = $1")
         .bind(&username)

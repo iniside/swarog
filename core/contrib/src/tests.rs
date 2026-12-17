@@ -29,9 +29,7 @@ fn forged_type_conflict_panics_without_corrupting_the_bucket() {
     }));
     assert!(r.is_err(), "same-name/different-type slot must panic");
 
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        slots.contributions(NUMBERS)
-    }));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| slots.contributions(NUMBERS)));
     assert!(r.is_err(), "same-name/different-type read must panic");
     assert_eq!(slots.contributions(STRINGS), vec!["a string"]);
 }
@@ -46,10 +44,7 @@ fn canonical_empty_read_reserves_type_before_forged_contribution() {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         slots.contribute(FORGED, 42);
     }));
-    assert!(
-        result.is_err(),
-        "canonical empty read must reserve its type"
-    );
+    assert!(result.is_err(), "canonical empty read must reserve its type");
     assert!(slots.contributions(CANONICAL).is_empty());
     slots.contribute(CANONICAL, "valid".to_string());
     assert_eq!(slots.contributions(CANONICAL), vec!["valid"]);
@@ -62,13 +57,8 @@ fn forged_first_bucket_rejects_canonical_read_and_contribution() {
     const FORGED: Slot<u32> = Slot::new("forged-first");
 
     slots.contribute(FORGED, 7);
-    let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        slots.contributions(CANONICAL)
-    }));
-    assert!(
-        read.is_err(),
-        "canonical read must reject a forged-first bucket"
-    );
+    let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| slots.contributions(CANONICAL)));
+    assert!(read.is_err(), "canonical read must reject a forged-first bucket");
     let contribute = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         slots.contribute(CANONICAL, "wrong bucket".to_string());
     }));

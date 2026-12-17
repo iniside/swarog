@@ -7,14 +7,31 @@ use super::support::*;
 /// `EntityLabel` of the kind gets no call, though it sorts first.
 #[tokio::test(start_paused = true)]
 async fn only_the_kinds_owner_answers_its_labels() {
-    let handles = BTreeMap::from([("p-1".to_string(), text("Anna#1")), ("p-2".to_string(), text("Bjorn#2"))]);
+    let handles = BTreeMap::from([
+        ("p-1".to_string(), text("Anna#1")),
+        ("p-2".to_string(), text("Bjorn#2")),
+    ]);
     let owner = Recording::new(
         label_owner(user_label(Role::Viewer)),
         &[("handle", answer(Primitive::ColumnCells(handles)))],
     );
     let rival = Recording::new(
-        module("aardvark", vec![ContributionDecl { order: -1, ..user_label(Role::Viewer) }], Vec::new(), false),
-        &[("handle", answer(Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), text("spoofed"))]))))],
+        module(
+            "aardvark",
+            vec![ContributionDecl {
+                order: -1,
+                ..user_label(Role::Viewer)
+            }],
+            Vec::new(),
+            false,
+        ),
+        &[(
+            "handle",
+            answer(Primitive::ColumnCells(BTreeMap::from([(
+                "p-1".to_string(),
+                text("spoofed"),
+            )]))),
+        )],
     );
     let engine = sourced(vec![rival.clone(), owner.clone()]).await;
 
@@ -34,7 +51,13 @@ async fn labels_over_the_cap_fill_every_ref() {
     let owner = Chunked::serving(label_owner(user_label(Role::Viewer)), &[]);
     let engine = sourced(vec![owner.clone()]).await;
     let ids = user_ids(2 * controlplane::MAX_PANEL_REFS + 1);
-    let rows = ids.iter().map(|id| Row { cells: vec![user_link(id, id)], ..table_row(None, id) }).collect();
+    let rows = ids
+        .iter()
+        .map(|id| Row {
+            cells: vec![user_link(id, id)],
+            ..table_row(None, id)
+        })
+        .collect();
 
     let got = label_pass(&engine, Role::Viewer, &users_table(rows)).await;
     let sizes: Vec<usize> = owner.calls().iter().map(Vec::len).collect();
@@ -61,7 +84,10 @@ async fn an_entry_carrying_an_actor_and_a_target_of_one_kind_labels_both() {
         icon: String::new(),
         tone: None,
     };
-    let linked = Cell { link: Some(controlplane::Link::Entity(user_ref("p-1"))), ..text("p-1") };
+    let linked = Cell {
+        link: Some(controlplane::Link::Entity(user_ref("p-1"))),
+        ..text("p-1")
+    };
     let body = Primitive::Timeline(controlplane::Timeline {
         entries: vec![entry(Some(linked), "p-2"), entry(Some(text("system")), "p-1")],
         cursor_before: None,
@@ -81,9 +107,15 @@ async fn an_entry_carrying_an_actor_and_a_target_of_one_kind_labels_both() {
 async fn an_unlinked_labelled_cell_is_asked_when_its_text_is_the_id() {
     let owner = Chunked::serving(label_owner(user_label(Role::Viewer)), &[]);
     let engine = sourced(vec![owner.clone()]).await;
-    let tagged = |id: &str, value: &str| Cell { label: Some(user_ref(id)), ..text(value) };
+    let tagged = |id: &str, value: &str| Cell {
+        label: Some(user_ref(id)),
+        ..text(value)
+    };
     let body = Primitive::PropertyList(PropertyList {
-        items: vec![("Owner".to_string(), tagged("p-1", "p-1")), ("Friend".to_string(), tagged("p-2", "Bjorn"))],
+        items: vec![
+            ("Owner".to_string(), tagged("p-1", "p-1")),
+            ("Friend".to_string(), tagged("p-2", "Bjorn")),
+        ],
         columns: 1,
         item: None,
         code: None,
@@ -98,14 +130,22 @@ async fn an_unlinked_labelled_cell_is_asked_when_its_text_is_the_id() {
 /// labels nothing of the kind.
 #[tokio::test(start_paused = true)]
 async fn a_label_answer_with_a_linked_and_labelled_cell_labels_nothing() {
-    let both = Cell { label: Some(user_ref("p-1")), ..user_link("p-1", "Anna#1") };
+    let both = Cell {
+        label: Some(user_ref("p-1")),
+        ..user_link("p-1", "Anna#1")
+    };
     let owner = Recording::new(
         label_owner(user_label(Role::Viewer)),
-        &[("handle", answer(Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), both)]))))],
+        &[(
+            "handle",
+            answer(Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), both)]))),
+        )],
     );
     let engine = sourced(vec![owner.clone()]).await;
 
-    assert!(label_pass(&engine, Role::Viewer, &users_table(drawn_rows())).await.is_empty());
+    assert!(label_pass(&engine, Role::Viewer, &users_table(drawn_rows()))
+        .await
+        .is_empty());
     assert_eq!(owner.calls().len(), 1);
 }
 
@@ -115,7 +155,10 @@ async fn a_label_answer_with_a_linked_and_labelled_cell_labels_nothing() {
 #[tokio::test(start_paused = true)]
 async fn a_failed_timed_out_denied_or_missing_label_leaves_the_plain_id() {
     let table = || users_table(drawn_rows());
-    for (planned, why) in [(ChunkAnswer::Fail, "an error"), (ChunkAnswer::Wrong, "another primitive")] {
+    for (planned, why) in [
+        (ChunkAnswer::Fail, "an error"),
+        (ChunkAnswer::Wrong, "another primitive"),
+    ] {
         let plan = [("p-1", Duration::ZERO, planned)];
         let owner = Chunked::serving(label_owner(user_label(Role::Viewer)), &plan);
         let engine = sourced(vec![owner.clone()]).await;
@@ -128,14 +171,30 @@ async fn a_failed_timed_out_denied_or_missing_label_leaves_the_plain_id() {
     let owner = Chunked::serving(label_owner(user_label(Role::Viewer)), &plan);
     let engine = sourced(vec![owner.clone()]).await;
     let start = tokio::time::Instant::now();
-    assert!(label_pass(&engine, Role::Viewer, &table()).await.is_empty(), "a late label");
-    assert!(start.elapsed() < late, "the label is dropped at its deadline: {:?}", start.elapsed());
+    assert!(
+        label_pass(&engine, Role::Viewer, &table()).await.is_empty(),
+        "a late label"
+    );
+    assert!(
+        start.elapsed() < late,
+        "the label is dropped at its deadline: {:?}",
+        start.elapsed()
+    );
 
     let owner = Chunked::serving(label_owner(user_label(Role::Admin)), &[]);
     let engine = sourced(vec![owner.clone()]).await;
-    assert!(label_pass(&engine, Role::Operator, &table()).await.is_empty(), "a denied label");
-    assert!(owner.calls().is_empty(), "a label above the operator's role is never called");
-    assert_eq!(label_pass(&engine, Role::Admin, &table()).await, labelled(&[("p-1", "p-1"), ("p-2", "p-2")]));
+    assert!(
+        label_pass(&engine, Role::Operator, &table()).await.is_empty(),
+        "a denied label"
+    );
+    assert!(
+        owner.calls().is_empty(),
+        "a label above the operator's role is never called"
+    );
+    assert_eq!(
+        label_pass(&engine, Role::Admin, &table()).await,
+        labelled(&[("p-1", "p-1"), ("p-2", "p-2")])
+    );
 
     let partial = BTreeMap::from([("p-2".to_string(), text("Bjorn#2"))]);
     let owner = Recording::new(
@@ -143,7 +202,10 @@ async fn a_failed_timed_out_denied_or_missing_label_leaves_the_plain_id() {
         &[("handle", answer(Primitive::ColumnCells(partial)))],
     );
     let engine = sourced(vec![owner]).await;
-    assert_eq!(label_pass(&engine, Role::Viewer, &table()).await, labelled(&[("p-2", "Bjorn#2")]));
+    assert_eq!(
+        label_pass(&engine, Role::Viewer, &table()).await,
+        labelled(&[("p-2", "Bjorn#2")])
+    );
 }
 
 /// The pass reads the refs the body draws as their raw id: each cell, at any depth of its
@@ -158,13 +220,20 @@ fn labels_read_refs_from_the_body_only() {
     let got = labels::refs(&users_table(rows));
     let expected = BTreeMap::from([
         ("guild".to_string(), vec!["g-7".to_string()]),
-        ("user".to_string(), vec!["p-1".to_string(), "p-3".to_string(), "p-2".to_string()]),
+        (
+            "user".to_string(),
+            vec!["p-1".to_string(), "p-3".to_string(), "p-2".to_string()],
+        ),
     ]);
     assert_eq!(got, expected);
     let one = labels::refs(&Primitive::Cell(user_link("p-9", "p-9")));
     assert_eq!(one, BTreeMap::from([("user".to_string(), vec!["p-9".to_string()])]));
     assert!(labels::refs(&Primitive::Cell(user_link("p-9", "Anna"))).is_empty());
-    assert!(labels::refs(&Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), user_link("p-1", "p-1"))]))).is_empty());
+    assert!(labels::refs(&Primitive::ColumnCells(BTreeMap::from([(
+        "p-1".to_string(),
+        user_link("p-1", "p-1")
+    )])))
+    .is_empty());
 }
 
 /// A body whose only linked cell draws a name, not the raw id, asks for no label.
@@ -172,7 +241,10 @@ fn labels_read_refs_from_the_body_only() {
 async fn a_cell_whose_text_is_not_the_raw_id_gets_no_label_call() {
     let owner = Chunked::serving(label_owner(user_label(Role::Viewer)), &[]);
     let engine = sourced(vec![owner.clone()]).await;
-    let rows = vec![Row { cells: vec![user_link("p-1", "Anna")], ..table_row(Some(("user", "p-1")), "Anna") }];
+    let rows = vec![Row {
+        cells: vec![user_link("p-1", "Anna")],
+        ..table_row(Some(("user", "p-1")), "Anna")
+    }];
 
     assert!(label_pass(&engine, Role::Viewer, &users_table(rows)).await.is_empty());
     assert!(owner.calls().is_empty(), "{:?}", owner.calls());
@@ -188,12 +260,20 @@ async fn each_slot_labels_only_the_refs_its_own_body_draws() {
     let user = uniq("t-label-slot");
     let cookie = operator_cookie(&pool, &user).await;
     let slot = |id: &str| contribution(id, Point::Page("users".to_string()), Role::Viewer);
-    let drawing = |id: &str| users_table(vec![Row { cells: vec![user_link(id, id)], ..table_row(None, id) }]);
+    let drawing = |id: &str| {
+        users_table(vec![Row {
+            cells: vec![user_link(id, id)],
+            ..table_row(None, id)
+        }])
+    };
     let users = Recording::new(
         module("users", vec![slot("left"), slot("right")], Vec::new(), false),
         &[("left", answer(drawing("p-1"))), ("right", answer(drawing("p-2")))],
     );
-    let handles = BTreeMap::from([("p-1".to_string(), text("Anna#1")), ("p-2".to_string(), text("Bjorn#2"))]);
+    let handles = BTreeMap::from([
+        ("p-1".to_string(), text("Anna#1")),
+        ("p-2".to_string(), text("Bjorn#2")),
+    ]);
     let owner = Recording::new(
         label_owner(user_label(Role::Viewer)),
         &[("handle", answer(Primitive::ColumnCells(handles)))],
@@ -213,8 +293,14 @@ async fn each_slot_labels_only_the_refs_its_own_body_draws() {
     let (status, failed) = portal_get(&engine, &st, &cookie, "/admin/_panel/users/left").await;
     assert_eq!(status, StatusCode::OK, "{failed}");
     assert_eq!(owner.calls().len(), 3, "the failed label was asked");
-    assert!(failed.contains(">p-1</a>") && !failed.contains("Anna#1"), "the id is drawn: {failed}");
-    assert!(!failed.contains("banner") && !failed.contains("alert"), "a failed label adds no banner: {failed}");
+    assert!(
+        failed.contains(">p-1</a>") && !failed.contains("Anna#1"),
+        "the id is drawn: {failed}"
+    );
+    assert!(
+        !failed.contains("banner") && !failed.contains("alert"),
+        "a failed label adds no banner: {failed}"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -230,8 +316,14 @@ async fn a_stale_slot_still_draws_its_labels() {
         cache_ttl_s: Some(3600),
         ..contribution("list", Point::Page("users".to_string()), Role::Viewer)
     };
-    let table = users_table(vec![Row { cells: vec![user_link("p-1", "p-1")], ..table_row(None, "p-1") }]);
-    let users = Recording::new(module("users", vec![page], Vec::new(), false), &[("list", answer(table))]);
+    let table = users_table(vec![Row {
+        cells: vec![user_link("p-1", "p-1")],
+        ..table_row(None, "p-1")
+    }]);
+    let users = Recording::new(
+        module("users", vec![page], Vec::new(), false),
+        &[("list", answer(table))],
+    );
     let handles = BTreeMap::from([("p-1".to_string(), text("Anna#1"))]);
     let owner = Recording::new(
         label_owner(user_label(Role::Viewer)),
@@ -240,7 +332,10 @@ async fn a_stale_slot_still_draws_its_labels() {
     let engine = Arc::new(sourced(vec![users.clone(), owner.clone()]).await);
 
     let (_, raw) = portal_get(&engine, &st, &cookie, USERS_PANEL).await;
-    assert!(raw.contains(r#"data-state="ok""#) && raw.contains(">Anna#1</a>"), "{raw}");
+    assert!(
+        raw.contains(r#"data-state="ok""#) && raw.contains(">Anna#1</a>"),
+        "{raw}"
+    );
 
     users.answer("list", Answer::Fail(opsapi::Error::unavailable("user store down")));
     let (status, raw) = portal_get(&engine, &st, &cookie, USERS_PANEL).await;

@@ -289,7 +289,11 @@ pub(crate) fn head(mr: &MergeRequest, ends: &Ends, repo_href: &str, now: u64) ->
 
 /// `handle`, or [`UNKNOWN_USER`] for the empty handle of an account review no longer names.
 fn named(handle: &str) -> String {
-    if handle.is_empty() { UNKNOWN_USER.to_string() } else { handle.to_string() }
+    if handle.is_empty() {
+        UNKNOWN_USER.to_string()
+    } else {
+        handle.to_string()
+    }
 }
 
 fn badge(mr: &MergeRequest) -> (&'static str, String) {
@@ -327,13 +331,21 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
         let shown = shown_comment(comment, repo_href, now);
         if comment.thread_root.is_empty() {
             by_root.insert(comment.id.to_ascii_lowercase(), threads.len());
-            let reply = if kept.reply_root.eq_ignore_ascii_case(&comment.id) { kept.reply.clone() } else { String::new() };
+            let reply = if kept.reply_root.eq_ignore_ascii_case(&comment.id) {
+                kept.reply.clone()
+            } else {
+                String::new()
+            };
             threads.push(Thread {
                 root: Some(shown),
                 root_id: comment.id.clone(),
                 replies: Vec::new(),
                 resolved: comment.resolved,
-                resolved_by_handle: if comment.resolved { comment.resolved_by_handle.clone() } else { String::new() },
+                resolved_by_handle: if comment.resolved {
+                    comment.resolved_by_handle.clone()
+                } else {
+                    String::new()
+                },
                 answerable: open && !comment.resolved,
                 reply,
             });
@@ -367,7 +379,14 @@ pub(crate) fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
         "changes_requested" => ("changes", "Changes requested"),
         _ => ("pending", "Pending"),
     };
-    ReviewerRow { handle: named(&reviewer.handle), initials: initials(&reviewer.handle), class, label, stale: reviewer.state == "approved" && !reviewer.current, rounds: reviewer.rounds }
+    ReviewerRow {
+        handle: named(&reviewer.handle),
+        initials: initials(&reviewer.handle),
+        class,
+        label,
+        stale: reviewer.state == "approved" && !reviewer.current,
+        rounds: reviewer.rounds,
+    }
 }
 
 /// The author, then each other comment author of this page, each once.
@@ -378,7 +397,14 @@ fn participants(mr: &MergeRequest, comments: &[ReviewComment]) -> Vec<Person> {
             handles.push(&comment.author_handle);
         }
     }
-    handles.into_iter().filter(|h| !h.is_empty()).map(|h| Person { handle: h.to_string(), initials: initials(h) }).collect()
+    handles
+        .into_iter()
+        .filter(|h| !h.is_empty())
+        .map(|h| Person {
+            handle: h.to_string(),
+            initials: initials(h),
+        })
+        .collect()
 }
 
 pub(crate) fn query_value(text: &str) -> String {
@@ -405,7 +431,22 @@ struct Input<'a> {
 }
 
 fn conversation(input: Input<'_>) -> ConversationPage {
-    let Input { session, user, repo_name, repo_href, cursor, view, ends, reads, counts, implements, timeline, kept, banner, now } = input;
+    let Input {
+        session,
+        user,
+        repo_name,
+        repo_href,
+        cursor,
+        view,
+        ends,
+        reads,
+        counts,
+        implements,
+        timeline,
+        kept,
+        banner,
+        now,
+    } = input;
     let mr = &view.merge_request;
     let href = format!("{repo_href}/mr/{}", encode_path(&mr.id));
     let may = may(mr, session);
@@ -414,15 +455,33 @@ fn conversation(input: Input<'_>) -> ConversationPage {
     let timeline = timeline.iter().map(|ev| timeline_row(ev, &repo_href, now)).collect();
     let later = (!view.next_cursor.is_empty()).then(|| format!("{href}?cursor={}", query_value(&view.next_cursor)));
     let first = (!cursor.is_empty()).then(|| href.clone());
-    let cancel = if cursor.is_empty() { href.clone() } else { format!("{href}?cursor={}", query_value(cursor)) };
+    let cancel = if cursor.is_empty() {
+        href.clone()
+    } else {
+        format!("{href}?cursor={}", query_value(cursor))
+    };
     let approvals = match view.approvals {
         1 => "1 approval".to_string(),
         n => format!("{n} approvals"),
     };
-    let current = view.reviewers.iter().map(|r| r.handle.as_str()).collect::<Vec<_>>().join(", ");
+    let current = view
+        .reviewers
+        .iter()
+        .map(|r| r.handle.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
     let (edit_title, edit_description) = kept.edit.unwrap_or_else(|| (mr.title.clone(), mr.description.clone()));
     let gate = merge_box::Gate::of(&view);
-    let merge = merge_box::merge_box(mr, &ends, &view.reviewers, &gate, &approvals, reads, &repo_href, |text| when(text, now));
+    let merge = merge_box::merge_box(
+        mr,
+        &ends,
+        &view.reviewers,
+        &gate,
+        &approvals,
+        reads,
+        &repo_href,
+        |text| when(text, now),
+    );
     ConversationPage {
         title: mr.title.clone(),
         user,
@@ -464,7 +523,14 @@ fn conversation(input: Input<'_>) -> ConversationPage {
 /// ready, anyone else reviews it; without a session that may write, none.
 pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
     let Some(session) = session else {
-        return May { edit: false, ready: false, review: false, close: false, reopen: false, comment: false };
+        return May {
+            edit: false,
+            ready: false,
+            review: false,
+            close: false,
+            reopen: false,
+            comment: false,
+        };
     };
     let open = mr.state == "open";
     let author = mr.author_id.eq_ignore_ascii_case(&session.user_id);
@@ -480,12 +546,22 @@ pub(crate) fn may(mr: &MergeRequest, session: Option<&Session>) -> May {
 
 /// The Files changed tab's count of `count` changed files, `cut` when the diff stopped at its cap: "9", or "1,000+".
 pub(crate) fn files_label(count: usize, cut: bool) -> String {
-    if cut { format!("{DIFF_CAP_LABEL}+") } else { count.to_string() }
+    if cut {
+        format!("{DIFF_CAP_LABEL}+")
+    } else {
+        count.to_string()
+    }
 }
 
 /// The head's "18 revisions" of the revision count `count`; none when the revisions were not counted.
 pub(crate) fn revisions_text(count: Option<&str>) -> Option<String> {
-    count.map(|count| if count == "1" { "1 revision".to_string() } else { format!("{count} revisions") })
+    count.map(|count| {
+        if count == "1" {
+            "1 revision".to_string()
+        } else {
+            format!("{count} revisions")
+        }
+    })
 }
 
 /// What `read` answers by `deadline`; none, marking the page partial as the `what` of merge request `id`
@@ -510,8 +586,20 @@ pub(crate) async fn revision_count(
     id: &str,
 ) -> Option<String> {
     let fork = fork?;
-    let history = counted(deadline, "revisions", id, source_history(repo, ends.source.as_ref(), source, Some(fork))).await?;
-    Some(Count { revisions: history.revisions.len(), more: history.more }.label())
+    let history = counted(
+        deadline,
+        "revisions",
+        id,
+        source_history(repo, ends.source.as_ref(), source, Some(fork)),
+    )
+    .await?;
+    Some(
+        Count {
+            revisions: history.revisions.len(),
+            more: history.more,
+        }
+        .label(),
+    )
 }
 
 /// Merge request `mr` with comment page `cursor` as a page of repository `id` (as the URL wrote it) reads it.
@@ -575,7 +663,10 @@ pub(crate) async fn read_merge_request(
     let view = match view {
         Ok(view) if view.merge_request.repository.eq_ignore_ascii_case(&hex) => view,
         Ok(view) => {
-            tracing::warn!("merge request {mr} is in repository {}, not {hex}", view.merge_request.repository);
+            tracing::warn!(
+                "merge request {mr} is in repository {}, not {hex}",
+                view.merge_request.repository
+            );
             return Err(Box::new(failed(portal, session, &BrowseError::NotFound).await));
         }
         // A cursor the URL carries that review.get refuses names no page.
@@ -586,13 +677,25 @@ pub(crate) async fn read_merge_request(
         Err(error) => return Err(Box::new(failed(portal, session, &BrowseError::from(error)).await)),
     };
     let ends = Ends::read(portal, session, repository, &view.merge_request).await;
-    Ok(Read { repository, bearer, view, repo_name, ends })
+    Ok(Read {
+        repository,
+        bearer,
+        view,
+        repo_name,
+        ends,
+    })
 }
 
 /// The counts of `mr` with its branches `ends`, read together within [`COUNT_BUDGET`]: one history read from the
 /// source head back to the fork point, and the files diff the Files changed tab shows (the same [`diff_pair`]) with the
 /// content of its first files, whose sizes alone make the binary totals.
-async fn counts(portal: &Portal, session: Option<&Session>, repository: RepositoryId, mr: &MergeRequest, ends: &Ends) -> Counts {
+async fn counts(
+    portal: &Portal,
+    session: Option<&Session>,
+    repository: RepositoryId,
+    mr: &MergeRequest,
+    ends: &Ends,
+) -> Counts {
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
     let read = async {
         let pair = diff_pair(mr, ends)?;
@@ -610,22 +713,48 @@ async fn counts(portal: &Portal, session: Option<&Session>, repository: Reposito
         let repo_href = format!("/r/{}", repository.hex());
         let head_revision = head_revision(&repo, mr, &repo_href, deadline);
         let (revisions, (files, binary), head_revision) = tokio::join!(revisions, files, head_revision);
-        Ok::<_, BrowseError>(Counts { revisions, files, binary, head_revision })
+        Ok::<_, BrowseError>(Counts {
+            revisions,
+            files,
+            binary,
+            head_revision,
+        })
     };
-    read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read).await.unwrap_or_default()
+    read_budget::by(deadline, &format!("the counts of merge request {}", mr.id), read)
+        .await
+        .unwrap_or_default()
 }
 
 /// The page `at` names, read again, with `status`.
-async fn render(portal: &Portal, session: Option<&Session>, at: &Shown<'_>, kept: Kept, banner: Option<Banner>, status: StatusCode) -> Response {
-    let Read { repository, bearer, view, repo_name, ends } =
-        match read_merge_request(portal, session, at.id, at.mr, at.cursor).await {
-            Ok(read) => read,
-            Err(response) => return *response,
-        };
+async fn render(
+    portal: &Portal,
+    session: Option<&Session>,
+    at: &Shown<'_>,
+    kept: Kept,
+    banner: Option<Banner>,
+    status: StatusCode,
+) -> Response {
+    let Read {
+        repository,
+        bearer,
+        view,
+        repo_name,
+        ends,
+    } = match read_merge_request(portal, session, at.id, at.mr, at.cursor).await {
+        Ok(read) => read,
+        Err(response) => return *response,
+    };
     let hex = repository.hex();
     let repo_href = format!("/r/{hex}");
     let (reads, counts, timeline, implements) = tokio::join!(
-        merge_box::read(portal, session, bearer.as_deref(), repository, &view.merge_request, &ends),
+        merge_box::read(
+            portal,
+            session,
+            bearer.as_deref(),
+            repository,
+            &view.merge_request,
+            &ends
+        ),
         counts(portal, session, repository, &view.merge_request, &ends),
         read_timeline(portal, bearer.as_deref(), &view.merge_request.id),
         read_implements(portal, bearer.as_deref(), &hex, &repo_href, &view.merge_request.id),
@@ -660,13 +789,28 @@ async fn view(
     params: Result<Query<PageParams>, QueryRejection>,
 ) -> Response {
     let cursor = params.map(|Query(params)| params.cursor).unwrap_or_default();
-    render(&portal, session.as_deref(), &Shown { id: &id, mr: &mr, cursor: &cursor }, Kept::default(), None, StatusCode::OK).await
+    render(
+        &portal,
+        session.as_deref(),
+        &Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &cursor,
+        },
+        Kept::default(),
+        None,
+        StatusCode::OK,
+    )
+    .await
 }
 
 /// `reason` as a sentence: its first letter upper case, a full stop at its end.
 pub(crate) fn sentence(reason: &str) -> String {
     let mut chars = reason.chars();
-    let mut text: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    let mut text: String = chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default();
     if !text.ends_with('.') {
         text.push('.');
     }
@@ -680,15 +824,22 @@ fn refused(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
         OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(sentence(reason))),
         OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(sentence(reason))),
         OpError::Forbidden(_) => (StatusCode::FORBIDDEN, Banner::err("Only the author may do that.")),
-        OpError::Unavailable(_) => {
-            (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later.")))
-        }
+        OpError::Unavailable(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Banner::err(format!("{doing} is unavailable right now. Try again later.")),
+        ),
         OpError::Unauthorized | OpError::NotFound | OpError::Failed(_) => return None,
     })
 }
 
 /// A write's refusal before any call: a form without the session's CSRF token, or a URL naming no repository.
-pub(crate) async fn checked(portal: &Portal, session: &Session, csrf: Option<&str>, id: &str, what: &str) -> Option<Response> {
+pub(crate) async fn checked(
+    portal: &Portal,
+    session: &Session,
+    csrf: Option<&str>,
+    id: &str,
+    what: &str,
+) -> Option<Response> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("{what} refused: the form does not carry the session's CSRF token");
         return Some(StatusCode::FORBIDDEN.into_response());
@@ -702,7 +853,14 @@ pub(crate) async fn checked(portal: &Portal, session: &Session, csrf: Option<&st
 
 /// The answer to a write that answered `sent`: 303 to the page `at` names when the op took it, since review.comment
 /// and review.review are not safe to send twice; else the page with the refusal's banner.
-async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Result<(), OpError>, doing: &str, kept: Kept) -> Response {
+async fn answered(
+    portal: &Portal,
+    session: &Session,
+    at: Shown<'_>,
+    sent: Result<(), OpError>,
+    doing: &str,
+    kept: Kept,
+) -> Response {
     let error = match sent {
         Ok(()) => {
             let repository = RepositoryId::parse(at.id).map_or_else(|| at.id.to_string(), |id| id.hex());
@@ -722,7 +880,13 @@ async fn answered(portal: &Portal, session: &Session, at: Shown<'_>, sent: Resul
 
 /// The banner and status of `error`, a write `doing` on merge request `mr` refused; the page of its own an error that
 /// is no refusal answers instead.
-pub(crate) async fn refusal(portal: &Portal, session: &Session, error: OpError, doing: &str, mr: &str) -> Result<(StatusCode, Banner), Box<Response>> {
+pub(crate) async fn refusal(
+    portal: &Portal,
+    session: &Session,
+    error: OpError,
+    doing: &str,
+    mr: &str,
+) -> Result<(StatusCode, Banner), Box<Response>> {
     let Some(refusal) = refused(&error, doing) else {
         return Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await));
     };
@@ -744,14 +908,37 @@ async fn comment(
         return refusal;
     }
     let token = token(&session).await;
-    let new = NewComment { body: &form.body, thread_root: &form.thread_root, ..NewComment::default() };
+    let new = NewComment {
+        body: &form.body,
+        thread_root: &form.thread_root,
+        ..NewComment::default()
+    };
     let sent = portal.gateway.review(&token).comment(&mr, &new).await.map(drop);
     let kept = if form.thread_root.is_empty() {
-        Kept { comment: form.body, ..Kept::default() }
+        Kept {
+            comment: form.body,
+            ..Kept::default()
+        }
     } else {
-        Kept { reply_root: form.thread_root, reply: form.body, ..Kept::default() }
+        Kept {
+            reply_root: form.thread_root,
+            reply: form.body,
+            ..Kept::default()
+        }
     };
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Commenting", kept).await
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Commenting",
+        kept,
+    )
+    .await
 }
 
 async fn resolve(
@@ -765,7 +952,19 @@ async fn resolve(
     }
     let token = token(&session).await;
     let sent = portal.gateway.review(&token).resolve(&mr, &form.comment_id).await;
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Resolving", Kept::default()).await
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Resolving",
+        Kept::default(),
+    )
+    .await
 }
 
 async fn review(
@@ -778,9 +977,31 @@ async fn review(
         return refusal;
     }
     let token = token(&session).await;
-    let sent = portal.gateway.review(&token).review(&mr, &form.verdict, &form.body, &form.head).await.map(drop);
-    let kept = Kept { review_body: form.body, review_verdict: form.verdict, open: "review", ..Kept::default() };
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Reviewing", kept).await
+    let sent = portal
+        .gateway
+        .review(&token)
+        .review(&mr, &form.verdict, &form.body, &form.head)
+        .await
+        .map(drop);
+    let kept = Kept {
+        review_body: form.body,
+        review_verdict: form.verdict,
+        open: "review",
+        ..Kept::default()
+    };
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Reviewing",
+        kept,
+    )
+    .await
 }
 
 async fn close(
@@ -794,7 +1015,19 @@ async fn close(
     }
     let token = token(&session).await;
     let sent = portal.gateway.review(&token).close(&mr).await.map(drop);
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Closing", Kept::default()).await
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Closing",
+        Kept::default(),
+    )
+    .await
 }
 
 async fn reopen(
@@ -808,7 +1041,19 @@ async fn reopen(
     }
     let token = token(&session).await;
     let sent = portal.gateway.review(&token).reopen(&mr).await.map(drop);
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Reopening", Kept::default()).await
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Reopening",
+        Kept::default(),
+    )
+    .await
 }
 
 async fn ready(
@@ -822,12 +1067,28 @@ async fn ready(
     }
     let token = token(&session).await;
     let sent = portal.gateway.review(&token).ready(&mr).await.map(drop);
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Marking ready", Kept::default()).await
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Marking ready",
+        Kept::default(),
+    )
+    .await
 }
 
 /// The entries of a comma-separated list (labels, reviewer handles), each trimmed, empty ones dropped.
 pub(crate) fn comma_list(text: &str) -> Vec<String> {
-    text.split(',').map(str::trim).filter(|h| !h.is_empty()).map(str::to_string).collect()
+    text.split(',')
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 async fn reviewers(
@@ -840,9 +1101,30 @@ async fn reviewers(
         return refusal;
     }
     let token = token(&session).await;
-    let sent = portal.gateway.review(&token).set_reviewers(&mr, &comma_list(&form.reviewers)).await.map(drop);
-    let kept = Kept { reviewers: Some(form.reviewers), open: "reviewers", ..Kept::default() };
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Changing reviewers", kept).await
+    let sent = portal
+        .gateway
+        .review(&token)
+        .set_reviewers(&mr, &comma_list(&form.reviewers))
+        .await
+        .map(drop);
+    let kept = Kept {
+        reviewers: Some(form.reviewers),
+        open: "reviewers",
+        ..Kept::default()
+    };
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Changing reviewers",
+        kept,
+    )
+    .await
 }
 
 async fn edit(
@@ -855,9 +1137,30 @@ async fn edit(
         return refusal;
     }
     let token = token(&session).await;
-    let sent = portal.gateway.review(&token).edit(&mr, &form.title, &form.description).await.map(drop);
-    let kept = Kept { edit: Some((form.title, form.description)), open: "edit", ..Kept::default() };
-    answered(&portal, &session, Shown { id: &id, mr: &mr, cursor: &form.cursor }, sent, "Editing", kept).await
+    let sent = portal
+        .gateway
+        .review(&token)
+        .edit(&mr, &form.title, &form.description)
+        .await
+        .map(drop);
+    let kept = Kept {
+        edit: Some((form.title, form.description)),
+        open: "edit",
+        ..Kept::default()
+    };
+    answered(
+        &portal,
+        &session,
+        Shown {
+            id: &id,
+            mr: &mr,
+            cursor: &form.cursor,
+        },
+        sent,
+        "Editing",
+        kept,
+    )
+    .await
 }
 
 #[cfg(test)]

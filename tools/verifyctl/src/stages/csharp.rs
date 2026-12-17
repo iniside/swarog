@@ -11,8 +11,8 @@ use processctl::{
     PROOF_LORE_LOGIN_AUDIENCE,
 };
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    KeyPair, KeyUsagePurpose,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair,
+    KeyUsagePurpose,
 };
 
 use crate::{
@@ -26,8 +26,7 @@ use crate::{
 /// visible.
 pub(crate) const HTTP_PORT: u16 = 8099;
 pub(crate) const CLIENT_PORT: u16 = 9100;
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 const SHUTDOWN: ShutdownPolicy = ShutdownPolicy {
     graceful_timeout: Duration::from_secs(2),
     force_timeout: Duration::from_secs(5),
@@ -53,13 +52,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
     if ctx.command(
         "dotnet-build",
         dotnet.clone(),
-        [
-            "build",
-            "clients/csharp",
-            "-c",
-            "Release",
-            "--disable-build-servers",
-        ]
+        ["build", "clients/csharp", "-c", "Release", "--disable-build-servers"]
             .into_iter()
             .map(OsString::from)
             .collect(),
@@ -146,10 +139,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
                 "dev-key-client",
                 "match.report",
                 Box::leak(
-                    format!(
-                        r#"{{"ReportId":"c5-{run_id}","Winner":"c5-winner","Loser":"c5-loser"}}"#
-                    )
-                    .into_boxed_str(),
+                    format!(r#"{{"ReportId":"c5-{run_id}","Winner":"c5-winner","Loser":"c5-loser"}}"#).into_boxed_str(),
                 ),
             ],
             Expected::Error(&["Forbidden"]),
@@ -165,10 +155,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
                 "dev-key-server",
                 "match.report",
                 Box::leak(
-                    format!(
-                        r#"{{"ReportId":"c6-{run_id}","Winner":"c6-winner","Loser":"c6-loser"}}"#
-                    )
-                    .into_boxed_str(),
+                    format!(r#"{{"ReportId":"c6-{run_id}","Winner":"c6-winner","Loser":"c6-loser"}}"#).into_boxed_str(),
                 ),
             ],
             Expected::Success,
@@ -198,7 +185,10 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
     else {
         return Ok(Outcome::Fail);
     };
-    let cases = tls_cases(&tls.root.display().to_string(), &tls.stranger_root.display().to_string());
+    let cases = tls_cases(
+        &tls.root.display().to_string(),
+        &tls.stranger_root.display().to_string(),
+    );
     if run_cases(ctx, &dotnet, &mut child, cases)? != Outcome::Pass {
         result = Outcome::Fail;
     }
@@ -217,7 +207,10 @@ fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
         ("ACCOUNTS_OPEN_REGISTRATION", "1".into()),
         ("ACCOUNTS_COOKIE_SECURE", "0".into()),
         ("ACCOUNTS_SIGNING_KEK", testdb::DEV_ACCOUNTS_SIGNING_KEK.into()),
-        ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{HTTP_PORT}/accounts/oidc")),
+        (
+            "ACCOUNTS_OIDC_ISSUER",
+            format!("http://localhost:{HTTP_PORT}/accounts/oidc"),
+        ),
         ("INVENTORY_DEV_GRANT", "1".into()),
         ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
     ]
@@ -225,12 +218,7 @@ fn stage_env(database_url: &str) -> Vec<(&'static str, String)> {
 
 /// Boots the fixture server with `extra` on top of the stage environment and waits
 /// for `/healthz`; `None` when it never became healthy.
-fn boot(
-    ctx: &Context<'_>,
-    server: &Path,
-    label: &str,
-    extra: &[(&str, String)],
-) -> Result<Option<OwnedChild>> {
+fn boot(ctx: &Context<'_>, server: &Path, label: &str, extra: &[(&str, String)]) -> Result<Option<OwnedChild>> {
     let mut environment = ctx.environment().clone();
     for (key, value) in stage_env(ctx.database_url().unwrap_or(DEFAULT_DSN)) {
         environment.insert(key.into(), value);
@@ -242,10 +230,7 @@ fn boot(
         label: format!("verify-csharp-{label}"),
         executable: server.to_path_buf(),
         args: Vec::new(),
-        env: environment
-            .into_iter()
-            .map(|(k, v)| (k.into(), v.into()))
-            .collect(),
+        env: environment.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
         cwd: ctx.root.clone(),
         stdout: OutputDestination::File(ctx.stage_log(label, "out")),
         stderr: OutputDestination::File(ctx.stage_log(label, "err")),
@@ -357,19 +342,21 @@ fn mint_client_chain(dir: &Path) -> Result<ClientChain> {
         Ok(params)
     };
     let root_key = KeyPair::generate()?;
-    let root = ca_params("verifyctl csharp root", BasicConstraints::Unconstrained)?
-        .self_signed(&root_key)?;
+    let root = ca_params("verifyctl csharp root", BasicConstraints::Unconstrained)?.self_signed(&root_key)?;
     let intermediate_key = KeyPair::generate()?;
-    let intermediate = ca_params("verifyctl csharp intermediate", BasicConstraints::Constrained(0))?
-        .signed_by(&intermediate_key, &root, &root_key)?;
+    let intermediate = ca_params("verifyctl csharp intermediate", BasicConstraints::Constrained(0))?.signed_by(
+        &intermediate_key,
+        &root,
+        &root_key,
+    )?;
     let leaf_key = KeyPair::generate()?;
     let mut leaf_params = CertificateParams::new(vec!["localhost".to_string()])?;
     leaf_params.distinguished_name = DistinguishedName::new();
     leaf_params.distinguished_name.push(DnType::CommonName, "localhost");
     leaf_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let leaf = leaf_params.signed_by(&leaf_key, &intermediate, &intermediate_key)?;
-    let stranger_root = ca_params("verifyctl csharp root", BasicConstraints::Unconstrained)?
-        .self_signed(&KeyPair::generate()?)?;
+    let stranger_root =
+        ca_params("verifyctl csharp root", BasicConstraints::Unconstrained)?.self_signed(&KeyPair::generate()?)?;
     let chain = ClientChain {
         root: dir.join("root.pem"),
         stranger_root: dir.join("stranger-root.pem"),
@@ -398,8 +385,7 @@ fn predicate(code: i32, output: &str, expected: Expected) -> bool {
 }
 
 fn ports_occupied() -> bool {
-    TcpListener::bind(("127.0.0.1", HTTP_PORT)).is_err()
-        || UdpSocket::bind(("127.0.0.1", CLIENT_PORT)).is_err()
+    TcpListener::bind(("127.0.0.1", HTTP_PORT)).is_err() || UdpSocket::bind(("127.0.0.1", CLIENT_PORT)).is_err()
 }
 
 fn server_executable(ctx: &Context<'_>) -> PathBuf {
@@ -415,12 +401,7 @@ fn wait_healthy(child: &mut OwnedChild) -> Result<bool> {
             return Ok(false);
         }
         if runtime
-            .block_on(async {
-                client
-                    .get(format!("http://127.0.0.1:{HTTP_PORT}/healthz"))
-                    .send()
-                    .await
-            })
+            .block_on(async { client.get(format!("http://127.0.0.1:{HTTP_PORT}/healthz")).send().await })
             .is_ok_and(|response| response.status().is_success())
         {
             return Ok(true);
@@ -431,12 +412,9 @@ fn wait_healthy(child: &mut OwnedChild) -> Result<bool> {
 }
 
 fn health_client(runtime: &tokio::runtime::Runtime) -> Result<reqwest::Client> {
-    runtime.block_on(async {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(1))
-            .build()
-    })
-    .map_err(Into::into)
+    runtime
+        .block_on(async { reqwest::Client::builder().timeout(Duration::from_secs(1)).build() })
+        .map_err(Into::into)
 }
 
 #[cfg(test)]

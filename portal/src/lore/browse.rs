@@ -111,7 +111,10 @@ pub(crate) async fn repositories(portal: &Portal, session: Option<&Session>) -> 
         Err(error) => return Err(error),
     };
     tracing::info!("the repository list holds {} repositories", listing.entries.len());
-    Ok(Repositories { listing, visibility_known })
+    Ok(Repositories {
+        listing,
+        visibility_known,
+    })
 }
 
 /// The repositories `lorehub.publicList` lists; `None` without an anonymous client.
@@ -181,7 +184,12 @@ impl<'a> Repo<'a> {
             },
             None => (public::repo_token(portal, &hex, now).await?, true),
         };
-        Ok(Repo { lore: &portal.lore, id, token, public_token })
+        Ok(Repo {
+            lore: &portal.lore,
+            id,
+            token,
+            public_token,
+        })
     }
 
     /// Whether the repository was opened with the anonymous client's token: no session, or one
@@ -265,7 +273,10 @@ impl Repo<'_> {
     /// The locks on the branch with id `branch`, of the path `description` alone when given; see
     /// [`Lore::locks`].
     pub(crate) async fn query(&self, branch: Bytes, description: Option<&str>) -> Result<Vec<Lock>, BrowseError> {
-        Ok(self.lore.locks(&self.id, &self.token, Some(branch), description).await?)
+        Ok(self
+            .lore
+            .locks(&self.id, &self.token, Some(branch), description)
+            .await?)
     }
 
     /// Every lock of the repository, on any branch.

@@ -59,11 +59,11 @@ use tokio::sync::OwnedSemaphorePermit;
 // below: `push_ws_tests.rs` reaches them through `use super::*`, and the code that named
 // them moved to `frame.rs` and `conn.rs`.
 #[cfg(test)]
-use crate::AdmissionDenial;
-#[cfg(test)]
 use crate::keys::KeyCheck;
 #[cfg(test)]
 use crate::keys::KeyDenial;
+#[cfg(test)]
+use crate::AdmissionDenial;
 // Read only by the cfg(test) module below, through `use super::*`: the pump that held it
 // moved to `conn.rs`.
 #[cfg(test)]
@@ -84,7 +84,7 @@ mod queue;
 // `unused_imports` warning; they stay reachable as `frame::…` from inside this module's
 // subtree.
 #[cfg(test)]
-use frame::{CloseCode, close_for, result_frame};
+use frame::{close_for, result_frame, CloseCode};
 
 // The fan-out registry, re-bound for this module and, through `use super::*`, for
 // `push_ws_tests.rs`. `PushHub` is `pub(crate) use`, not a private `use`, because
@@ -117,10 +117,9 @@ use limits::MAX_VERBS_PER_INTERVAL;
 // `MAX_HUBS_PER_CONN`, to `queue.rs`).
 #[cfg(test)]
 use limits::{
-    HANDSHAKE_MS, INBOUND_BURST, INBOUND_RPS, INVOKE_IP_BURST, INVOKE_IP_RPS,
-    INVOKE_MAX_IN_FLIGHT, INVOKE_TIMEOUT_MS, LIVENESS_MS, MAX_CONNECTIONS, MAX_FRAME_BYTES,
-    MAX_GROUPS_PER_CONN, MAX_HUBS_PER_CONN, MAX_PAYLOAD_BYTES, MAX_PER_IP, MAX_PER_USER,
-    MAX_STALE_MS, PRESENCE, PRESENCE_TOPIC, PUSH_STOP_GRACE, QUEUE_DEPTH, REVERIFY_MS,
+    HANDSHAKE_MS, INBOUND_BURST, INBOUND_RPS, INVOKE_IP_BURST, INVOKE_IP_RPS, INVOKE_MAX_IN_FLIGHT, INVOKE_TIMEOUT_MS,
+    LIVENESS_MS, MAX_CONNECTIONS, MAX_FRAME_BYTES, MAX_GROUPS_PER_CONN, MAX_HUBS_PER_CONN, MAX_PAYLOAD_BYTES,
+    MAX_PER_IP, MAX_PER_USER, MAX_STALE_MS, PRESENCE, PRESENCE_TOPIC, PUSH_STOP_GRACE, QUEUE_DEPTH, REVERIFY_MS,
     TRUSTED_PROXIES, WRITE_MS,
 };
 
@@ -142,7 +141,7 @@ use queue::STALE;
 // `pub(crate) use`, not a private `use`, because `lib.rs` names both as
 // `push_ws::LocalSink` and `push_ws::deliver_registration` and a private binding is
 // invisible from the crate root.
-pub(crate) use backplane::{LocalSink, deliver_registration};
+pub(crate) use backplane::{deliver_registration, LocalSink};
 
 // Read only by the cfg(test) module and by rustdoc: `push_ws_tests.rs` calls it through
 // `use super::*`, and `hub.rs` carries an intra-doc link to

@@ -54,10 +54,7 @@ impl Service {
     ///
     /// `list_by_user` is deliberately not used: it truncates at `LIST_HARD_LIMIT`, which
     /// would leave a user's surplus characters behind permanently.
-    pub(crate) async fn sweep_purged_users(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<(), bus::Error> {
+    pub(crate) async fn sweep_purged_users(&self, conn: &mut PgConnection) -> Result<(), bus::Error> {
         let started = std::time::Instant::now();
         // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
         // `user_id::text` output column, which `purged_users_pending_idx` can serve as
@@ -127,11 +124,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), bus::Error>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), bus::Error>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(bus::Error::from)?;

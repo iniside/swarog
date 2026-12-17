@@ -45,7 +45,9 @@ fn key_filter<'a>(key: &'a str, malformed: &str) -> Result<Option<(&'a str, i64)
 
 fn check_value(field: &str, value: &str) -> Result<(), Error> {
     if value.len() > MAX_TRAILER_VALUE_BYTES {
-        return Err(Error::invalid(format!("{field}: at most {MAX_TRAILER_VALUE_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "{field}: at most {MAX_TRAILER_VALUE_BYTES} bytes"
+        )));
     }
     Ok(())
 }

@@ -13,8 +13,7 @@ use std::{
 
 use super::*;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 use testdb::test_pool;
 
@@ -75,8 +74,7 @@ async fn service_with_reader(pool: &PgPool, reader: Arc<dyn MmrReader>) -> (Cont
 }
 
 fn service_without_database(reader: Arc<dyn MmrReader>) -> Arc<Service> {
-    const DEAD_DSN: &str =
-        "postgres://gamebackend:gamebackend@127.0.0.1:1/no-match-validation-test";
+    const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/no-match-validation-test";
     let pool = PgPool::connect_lazy(DEAD_DSN).expect("lazy pool from a well-formed DSN");
     let svc = Arc::new(Service {
         pool,
@@ -144,12 +142,11 @@ async fn event_count(pool: &PgPool, match_id: &str) -> i64 {
 }
 
 async fn report_count(pool: &PgPool, report_id: &str) -> i64 {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM match.matches WHERE report_id = $1")
-            .bind(report_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM match.matches WHERE report_id = $1")
+        .bind(report_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
@@ -192,15 +189,15 @@ async fn report_persists_match_and_durable_event_atomically() {
     let (_ctx, svc) = wired(&pool).await;
 
     let report_id = rid("atomic");
-    svc.report(report_id.clone(), "alice".into(), "bob".into()).await.unwrap();
+    svc.report(report_id.clone(), "alice".into(), "bob".into())
+        .await
+        .unwrap();
 
-    let (id,): (String,) = sqlx::query_as(
-        "SELECT id::text FROM match.matches WHERE report_id = $1",
-    )
-    .bind(&report_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (id,): (String,) = sqlx::query_as("SELECT id::text FROM match.matches WHERE report_id = $1")
+        .bind(&report_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     assert_eq!(match_count(&pool, &id).await, 1, "match row must exist");
     assert_eq!(
@@ -222,7 +219,9 @@ async fn duplicate_report_id_records_and_emits_once() {
     let (_ctx, svc) = wired(&pool).await;
 
     let report_id = rid("dup");
-    svc.report(report_id.clone(), "carol".into(), "dave".into()).await.unwrap();
+    svc.report(report_id.clone(), "carol".into(), "dave".into())
+        .await
+        .unwrap();
     svc.report(report_id.clone(), "carol".into(), "dave".into())
         .await
         .expect("a duplicate report is an Ok no-op, not an error");
@@ -233,12 +232,11 @@ async fn duplicate_report_id_records_and_emits_once() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let (id,): (String,) =
-            sqlx::query_as("SELECT id::text FROM match.matches WHERE report_id = $1")
-                .bind(&report_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let (id,): (String,) = sqlx::query_as("SELECT id::text FROM match.matches WHERE report_id = $1")
+            .bind(&report_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         (n, id)
     };
     assert_eq!(rows, 1, "duplicate report_id must not insert a second match row");
@@ -274,12 +272,11 @@ async fn duplicate_same_payload_skips_failing_rating_dependency() {
         .expect("an exact replay must not depend on rating availability");
     assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
 
-    let (id,): (String,) =
-        sqlx::query_as("SELECT id::text FROM match.matches WHERE report_id = $1")
-            .bind(&report_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (id,): (String,) = sqlx::query_as("SELECT id::text FROM match.matches WHERE report_id = $1")
+        .bind(&report_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(event_count(&pool, &id).await, 1);
     cleanup(&pool, &id).await;
 }
@@ -308,13 +305,12 @@ async fn duplicate_different_payload_is_conflict_without_rating_call() {
     assert_eq!(err.msg, Service::REPORT_ID_CONFLICT);
     assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
 
-    let (winner, loser, id): (String, String, String) = sqlx::query_as(
-        "SELECT winner, loser, id::text FROM match.matches WHERE report_id = $1",
-    )
-    .bind(&report_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (winner, loser, id): (String, String, String) =
+        sqlx::query_as("SELECT winner, loser, id::text FROM match.matches WHERE report_id = $1")
+            .bind(&report_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!((winner.as_str(), loser.as_str()), ("alice", "bob"));
     assert_eq!(event_count(&pool, &id).await, 1);
     cleanup(&pool, &id).await;
@@ -350,16 +346,13 @@ async fn concurrent_payload_collision_accepts_exactly_one_payload() {
     assert_eq!(conflict.status, opsapi::Status::Conflict);
     assert_eq!(conflict.msg, Service::REPORT_ID_CONFLICT);
 
-    let (winner, loser, id): (String, String, String) = sqlx::query_as(
-        "SELECT winner, loser, id::text FROM match.matches WHERE report_id = $1",
-    )
-    .bind(&report_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(
-        (winner == "alice" && loser == "bob") || (winner == "carol" && loser == "dave")
-    );
+    let (winner, loser, id): (String, String, String) =
+        sqlx::query_as("SELECT winner, loser, id::text FROM match.matches WHERE report_id = $1")
+            .bind(&report_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!((winner == "alice" && loser == "bob") || (winner == "carol" && loser == "dave"));
     assert_eq!(event_count(&pool, &id).await, 1);
     cleanup(&pool, &id).await;
 }
@@ -381,9 +374,9 @@ async fn invalid_report_id_is_rejected_before_database_or_rating() {
             Duration::from_millis(100),
             svc.report(bad.into(), "erin".into(), "frank".into()),
         )
-            .await
-            .expect("invalid ReportId touched the dead lazy pool")
-            .expect_err("invalid ReportId must be rejected before lookup");
+        .await
+        .expect("invalid ReportId touched the dead lazy pool")
+        .expect_err("invalid ReportId must be rejected before lookup");
         assert_eq!(err.status, opsapi::Status::Invalid, "got: {}", err.msg);
     }
     assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
@@ -501,7 +494,11 @@ async fn read_mmr_folds_every_rating_status_into_unavailable() {
             "rating {original:?} must be folded, not republished as match's own verdict"
         );
         assert_eq!(err.msg, Service::RATING_UNAVAILABLE, "rating's internals must not leak");
-        assert_eq!(reader.calls.load(Ordering::SeqCst), 1, "the fold is on the real call path");
+        assert_eq!(
+            reader.calls.load(Ordering::SeqCst),
+            1,
+            "the fold is on the real call path"
+        );
     }
 }
 
@@ -534,7 +531,11 @@ async fn report_surfaces_unavailable_when_rating_answers_invalid() {
     assert_eq!(err.status.http(), 503);
     assert_eq!(err.msg, Service::RATING_UNAVAILABLE);
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1, "the rating read was attempted");
-    assert_eq!(report_count(&pool, &report_id).await, 0, "no row on a failed rating read");
+    assert_eq!(
+        report_count(&pool, &report_id).await,
+        0,
+        "no row on a failed rating read"
+    );
 }
 
 /// A process module set WITHOUT `rating` must fail `validate_requires` — match declares

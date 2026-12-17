@@ -24,19 +24,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
-use futures::StreamExt;
 use accountsapi::{ClientDirectory, Directory};
+use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind, RoleInfo, CREATOR_ROLE, MAX_PAGE_LIMIT};
 use controlplane::{
-    ago, ActionDecl, ActionPoint, Align, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
-    Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
-    InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl, PageInfo,
-    Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row,
-    SearchDecl, SearchHit, SearchQuery, ServiceItem, ServiceState, ServiceStatus, SortDir, Then, Timeline,
-    TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
-    DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE, MAX_SELECTED,
+    ago, ActionDecl, ActionPoint, Align, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl,
+    DataTable, Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind,
+    FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, NavSection, Noun, PageDecl,
+    PageInfo, Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role,
+    Row, SearchDecl, SearchHit, SearchQuery, ServiceItem, ServiceState, ServiceStatus, SortDir, Then, Timeline,
+    TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE,
+    MAX_SELECTED,
 };
+use futures::StreamExt;
 use lore_wire::urc::rpc::ServerInfoResponse;
 use lorehubevents::{BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED, LOCK_CHANGED};
 use opsapi::Error;
@@ -50,10 +50,10 @@ use crate::admin_reads::{
     LockFilter, LockRow, LockScope, RepoDetail, RepoHit, RepoQuery, RepoRow, Tiles,
 };
 use crate::bridge::{Bridge, HealthTarget};
+use crate::catalog::{KIND as AUTHZ_KIND, PRESET_ROLES, PUBLIC_ACTIONS, PUBLIC_ROLE, REPO_CREATOR_ROLE};
 use crate::client::{
     health, Answered, LazyClient, LoreClient, NewRepository, HEALTH_DEADLINE, HEALTH_PATH, NO_LORESERVER,
 };
-use crate::catalog::{KIND as AUTHZ_KIND, PRESET_ROLES, PUBLIC_ACTIONS, PUBLIC_ROLE, REPO_CREATOR_ROLE};
 use crate::leader::Health;
 use crate::service::{from_hex, to_hex, CREATE_REPO};
 use crate::store::RepositoryId;
@@ -73,11 +73,51 @@ pub(crate) const BILLING: &str = "billing";
 
 /// Each page as `(id, nav label, icon, nav order, title, subtitle, contribution)`, in nav order.
 pub(crate) const PAGES: [(&str, &str, &str, i32, &str, &str, &str); 5] = [
-    (REPOS, "Repositories", "repo", 10, "Repositories", "Hosted Lore", REPOS_LIST),
-    (LOCKS, "Locks", "lock", 30, "Locks", "Every exclusive file lock across all repositories.", LOCKS_LIST),
-    (SERVER, "Server instance", "server", 40, "Server instance", "One loreserver per deployment.", SERVER_STATUS),
-    (EVENTS, "Events", "activity", 50, "Events", "Pushes, branch changes and locks across all repositories.", EVENT_TIMELINE),
-    (BILLING, "Billing & usage", "chart", 60, "Billing & usage", "Seats holding Lore access.", "billing.seats"),
+    (
+        REPOS,
+        "Repositories",
+        "repo",
+        10,
+        "Repositories",
+        "Hosted Lore",
+        REPOS_LIST,
+    ),
+    (
+        LOCKS,
+        "Locks",
+        "lock",
+        30,
+        "Locks",
+        "Every exclusive file lock across all repositories.",
+        LOCKS_LIST,
+    ),
+    (
+        SERVER,
+        "Server instance",
+        "server",
+        40,
+        "Server instance",
+        "One loreserver per deployment.",
+        SERVER_STATUS,
+    ),
+    (
+        EVENTS,
+        "Events",
+        "activity",
+        50,
+        "Events",
+        "Pushes, branch changes and locks across all repositories.",
+        EVENT_TIMELINE,
+    ),
+    (
+        BILLING,
+        "Billing & usage",
+        "chart",
+        60,
+        "Billing & usage",
+        "Seats holding Lore access.",
+        "billing.seats",
+    ),
 ];
 
 /// The Repositories page's tile row, table and nav counter.
@@ -253,7 +293,8 @@ pub(crate) const SERVER_HEALTH: &str = "server.health";
 pub(crate) const SERVER_DEADLINE_MS: u32 = 7000;
 pub(crate) const SERVER_INFO_BOUND: Duration = Duration::from_secs(4);
 pub(crate) const STREAMS_META: &str = "NotificationService.Subscribe, one per repository";
-pub(crate) const STREAMS_FOOT: &str = "Stream events are hints: a reconcile copies what changed onto the durable lorehub.* topics.";
+pub(crate) const STREAMS_FOOT: &str =
+    "Stream events are hints: a reconcile copies what changed onto the durable lorehub.* topics.";
 pub(crate) const NOT_LEADER: &str = "Not the bridge leader";
 pub(crate) const NO_STREAMS: &str = "No repository streams";
 /// The Unavailable answer of the health check when no HTTP URL is configured.
@@ -305,17 +346,32 @@ impl LorehubAdmin {
         health: Option<HealthTarget>,
         clone_host: Option<String>,
     ) -> LorehubAdmin {
-        LorehubAdmin { pool, access, bridge, client: LazyClient::default(), health, lead: None, clone_host, public_client: None }
+        LorehubAdmin {
+            pool,
+            access,
+            bridge,
+            client: LazyClient::default(),
+            health,
+            lead: None,
+            clone_host,
+            public_client: None,
+        }
     }
 
     /// The provider with `client` as the anonymous client of the Visibility panel and column.
     pub(crate) fn with_public_client(self, client: Option<String>) -> LorehubAdmin {
-        LorehubAdmin { public_client: client, ..self }
+        LorehubAdmin {
+            public_client: client,
+            ..self
+        }
     }
 
     /// Shows the streams of the bridge whose lead `lead` records.
     pub(crate) fn leading_by(self, lead: Arc<Health>) -> LorehubAdmin {
-        LorehubAdmin { lead: Some(lead), ..self }
+        LorehubAdmin {
+            lead: Some(lead),
+            ..self
+        }
     }
 
     /// The provider's loreserver client, built once over the bridge's token cache.
@@ -343,7 +399,12 @@ impl LorehubAdmin {
             })?
             .map_err(|e| Error::unavailable(format!("{e:#}")))?;
         let http = self.health.as_ref().map(|target| authority(&target.url));
-        Ok(status_body(&info, &authority(&bridge.config.url), http.as_deref(), probe.as_ref()))
+        Ok(status_body(
+            &info,
+            &authority(&bridge.config.url),
+            http.as_deref(),
+            probe.as_ref(),
+        ))
     }
 
     /// The streams of this replica's lead; another replica's lead shows on that replica's page.
@@ -361,7 +422,11 @@ impl LorehubAdmin {
         } else {
             let ids: Vec<RepositoryId> = board.iter().map(|(id, _)| *id).collect();
             let mut conn = self.conn().await?;
-            admin_reads::names(&mut conn, &ids).await.map_err(db_error)?.into_iter().collect()
+            admin_reads::names(&mut conn, &ids)
+                .await
+                .map_err(db_error)?
+                .into_iter()
+                .collect()
         };
         let rows = board
             .iter()
@@ -387,14 +452,19 @@ impl LorehubAdmin {
 
     async fn tiles(&self) -> Result<PanelBody, Error> {
         let mut conn = self.conn().await?;
-        let tiles = admin_reads::tiles(&mut conn, lorehubevents::BRANCH_PUSHED.topic()).await.map_err(db_error)?;
+        let tiles = admin_reads::tiles(&mut conn, lorehubevents::BRANCH_PUSHED.topic())
+            .await
+            .map_err(db_error)?;
         Ok(tiles_body(&tiles))
     }
 
     async fn count(&self) -> Result<PanelBody, Error> {
         let mut conn = self.conn().await?;
         let count = admin_reads::granted_count(&mut conn).await.map_err(db_error)?;
-        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+        Ok(PanelBody::new(Primitive::Cell(cell(
+            CellKind::Number,
+            count.to_string(),
+        ))))
     }
 
     async fn list(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
@@ -406,11 +476,20 @@ impl LorehubAdmin {
             other => return Err(Error::invalid(format!("{MODULE}: no lock filter {other:?}"))),
         };
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let query = RepoQuery { search, locks, after: after.as_ref(), limit: PAGE_SIZE as i64 + 1 };
+        let query = RepoQuery {
+            search,
+            locks,
+            after: after.as_ref(),
+            limit: PAGE_SIZE as i64 + 1,
+        };
         let mut conn = self.conn().await?;
         let rows = admin_reads::repositories(&mut conn, &query).await.map_err(db_error)?;
         let narrowed = search.is_some() || locks != LockFilter::Any;
-        let total = if narrowed { None } else { Some(admin_reads::granted_count(&mut conn).await.map_err(db_error)?) };
+        let total = if narrowed {
+            None
+        } else {
+            Some(admin_reads::granted_count(&mut conn).await.map_err(db_error)?)
+        };
         drop(conn);
         let anonymous = match self.anonymous() {
             Some(anonymous) => self.grants_of(&anonymous).await?,
@@ -446,9 +525,10 @@ impl LorehubAdmin {
             return Err(Error::unavailable(format!("{e:#}")));
         }
         match e.downcast_ref::<Answered>().map(|a| a.code) {
-            Some(Code::AlreadyExists) => {
-                Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(FIELD_NAME.to_string(), NAME_TAKEN.to_string())])))
-            }
+            Some(Code::AlreadyExists) => Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
+                FIELD_NAME.to_string(),
+                NAME_TAKEN.to_string(),
+            )]))),
             Some(Code::PermissionDenied) => {
                 let client = self.bridge.as_ref().map_or("", |b| b.config.client_id.as_str());
                 Err(Error::unavailable(format!(
@@ -486,7 +566,10 @@ impl LorehubAdmin {
         let (id, _) = self.detail(req.entity.as_ref()).await?;
         let mut conn = self.conn().await?;
         let count = admin_reads::branch_count(&mut conn, &id).await.map_err(db_error)?;
-        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+        Ok(PanelBody::new(Primitive::Cell(cell(
+            CellKind::Number,
+            count.to_string(),
+        ))))
     }
 
     /// The Branches table; the selected branch (`PARAM_BRANCH`, else the first) is highlighted.
@@ -504,7 +587,9 @@ impl LorehubAdmin {
         let rows = admin_reads::branches(&mut conn, &query).await.map_err(db_error)?;
         let all = admin_reads::branch_count(&mut conn, &id).await.map_err(db_error)?;
         let wanted = req.params.get(PARAM_BRANCH).map(String::as_str);
-        let selected = admin_reads::selected_branch(&mut conn, &id, wanted).await.map_err(db_error)?;
+        let selected = admin_reads::selected_branch(&mut conn, &id, wanted)
+            .await
+            .map_err(db_error)?;
         Ok(branches_body(&id, rows, all, search.is_some(), selected.as_deref()))
     }
 
@@ -525,7 +610,9 @@ impl LorehubAdmin {
         }
         let mut conn = self.conn().await?;
         let names = admin_reads::names(&mut conn, &ids).await.map_err(db_error)?;
-        let cells = names.into_iter().map(|(id, name)| (to_hex(&id), cell(CellKind::Text, name)));
+        let cells = names
+            .into_iter()
+            .map(|(id, name)| (to_hex(&id), cell(CellKind::Text, name)));
         Ok(PanelBody::new(Primitive::ColumnCells(cells.collect())))
     }
 
@@ -569,9 +656,17 @@ impl LorehubAdmin {
             None => req.params.get(PARAM_REPO).map(String::as_str).filter(|s| !s.is_empty()),
         };
         let after = req.cursor.as_deref().map(parse_lock_cursor).transpose()?;
-        let scope = LockScope { repository, repo_name, stale, search, ..LockScope::default() };
+        let scope = LockScope {
+            repository,
+            repo_name,
+            stale,
+            search,
+            ..LockScope::default()
+        };
         let mut conn = self.conn().await?;
-        let rows = admin_reads::locks(&mut conn, &scope, after.as_ref(), PAGE_SIZE as i64 + 1).await.map_err(db_error)?;
+        let rows = admin_reads::locks(&mut conn, &scope, after.as_ref(), PAGE_SIZE as i64 + 1)
+            .await
+            .map_err(db_error)?;
         let total = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
         let repos = match repository {
             Some(_) => None,
@@ -583,9 +678,15 @@ impl LorehubAdmin {
     async fn lock_count(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let (id, _) = self.detail(req.entity.as_ref()).await?;
         let mut conn = self.conn().await?;
-        let scope = LockScope { repository: Some(&id), ..LockScope::default() };
+        let scope = LockScope {
+            repository: Some(&id),
+            ..LockScope::default()
+        };
         let count = admin_reads::lock_count(&mut conn, &scope).await.map_err(db_error)?;
-        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, count.to_string()))))
+        Ok(PanelBody::new(Primitive::Cell(cell(
+            CellKind::Number,
+            count.to_string(),
+        ))))
     }
 
     /// The Events timeline (`repository` `None`) or a repository's Events tab, which has no type
@@ -601,7 +702,9 @@ impl LorehubAdmin {
         let before = req.before.as_deref().map(parse_event_cursor).transpose()?;
         let mut conn = self.conn().await?;
         let limit = EVENT_PAGE_SIZE as i64 + 1;
-        let rows = admin_reads::events(&mut conn, repository, kind, before.as_ref(), limit).await.map_err(db_error)?;
+        let rows = admin_reads::events(&mut conn, repository, kind, before.as_ref(), limit)
+            .await
+            .map_err(db_error)?;
         Ok(events_body(rows, kind.is_some(), repository.is_none()))
     }
 
@@ -622,13 +725,20 @@ impl LorehubAdmin {
             if self.is_anonymous(&holder.principal) {
                 continue;
             }
-            let row = AccessRow { principal: holder.principal, role: holder.role, actions: Vec::new() };
+            let row = AccessRow {
+                principal: holder.principal,
+                role: holder.role,
+                actions: Vec::new(),
+            };
             held.insert(access_key(&row.principal), row);
         }
         let total = held.len();
         let start = after.map_or(Bound::Unbounded, Bound::Excluded);
-        let mut rows: Vec<AccessRow> =
-            held.range((start, Bound::Unbounded)).take(PAGE_SIZE + 1).map(|(_, row)| row.clone()).collect();
+        let mut rows: Vec<AccessRow> = held
+            .range((start, Bound::Unbounded))
+            .take(PAGE_SIZE + 1)
+            .map(|(_, row)| row.clone())
+            .collect();
         let next_cursor = if rows.len() > PAGE_SIZE {
             rows.truncate(PAGE_SIZE);
             rows.last().map(|row| access_cursor_of(&row.principal))
@@ -637,7 +747,11 @@ impl LorehubAdmin {
         };
         let roles = self.access.query.roles(AUTHZ_KIND.into()).await?;
         for row in &mut rows {
-            let actions = roles.iter().find(|r| r.name == row.role).map(|r| r.actions.as_slice()).unwrap_or_default();
+            let actions = roles
+                .iter()
+                .find(|r| r.name == row.role)
+                .map(|r| r.actions.as_slice())
+                .unwrap_or_default();
             row.actions = actions.iter().filter(|a| *a != CREATE_REPO).cloned().collect();
         }
         Ok(access_body(rows, total as u64, next_cursor))
@@ -673,7 +787,12 @@ impl LorehubAdmin {
         let (role, principal) = parse_access_item(req.item.as_deref())?;
         let name = self.holder_name(&principal).await?;
         if req.action == ACCESS_CHANGE {
-            return Ok(Then::Form(change_role_form(&self.offered_roles().await?, &role, &name, &repo.name)));
+            return Ok(Then::Form(change_role_form(
+                &self.offered_roles().await?,
+                &role,
+                &name,
+                &repo.name,
+            )));
         }
         Ok(Then::Confirm(remove_confirm(&role, &name, &repo.name)))
     }
@@ -691,8 +810,13 @@ impl LorehubAdmin {
         let (shown, principal) = match req.action.as_str() {
             ACCESS_REMOVE => {
                 let (shown, principal) = parse_access_item(req.item.as_deref())?;
-                let removed =
-                    self.access.write.revoke_checked(AUTHZ_KIND.into(), resource.clone(), principal.clone(), shown, None);
+                let removed = self.access.write.revoke_checked(
+                    AUTHZ_KIND.into(),
+                    resource.clone(),
+                    principal.clone(),
+                    shown,
+                    None,
+                );
                 removed.await.map_err(access_changed)?;
                 tracing::info!(
                     operator = %req.operator, repository = %resource, principal = ?principal,
@@ -709,7 +833,13 @@ impl LorehubAdmin {
                 if user.is_empty() {
                     return Ok(field_error(FIELD_USER, REQUIRED));
                 }
-                (None, Principal { kind: PrincipalKind::User, id: user.to_string() })
+                (
+                    None,
+                    Principal {
+                        kind: PrincipalKind::User,
+                        id: user.to_string(),
+                    },
+                )
             }
         };
         let taken = (FIELD_USER, ALREADY_HAS_ACCESS);
@@ -721,7 +851,11 @@ impl LorehubAdmin {
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
             "lorehub admin: repository access granted"
         );
-        let what = if req.action == ACCESS_ADD { "User added" } else { "Role changed" };
+        let what = if req.action == ACCESS_ADD {
+            "User added"
+        } else {
+            "Role changed"
+        };
         Ok(done(format!("{what}: {} on {}.", role_label(&role), repo.name)))
     }
 
@@ -762,7 +896,9 @@ impl LorehubAdmin {
         let mut cursor = None;
         loop {
             let query = &self.access.query;
-            let page = query.grants_of(principal.clone(), AUTHZ_KIND.into(), cursor, MAX_PAGE_LIMIT).await?;
+            let page = query
+                .grants_of(principal.clone(), AUTHZ_KIND.into(), cursor, MAX_PAGE_LIMIT)
+                .await?;
             grants.extend(page.grants.into_iter().map(|g| (g.resource, g.role)));
             match page.next {
                 Some(next) => cursor = Some(next),
@@ -813,17 +949,26 @@ impl LorehubAdmin {
         } else {
             None
         };
-        let mut names = self.repo_names(page.iter().map(|(resource, _)| resource.as_str())).await?;
+        let mut names = self
+            .repo_names(page.iter().map(|(resource, _)| resource.as_str()))
+            .await?;
         let rows = page
             .into_iter()
-            .map(|(resource, role)| UserRepoRow { name: names.remove(&resource), resource, role })
+            .map(|(resource, role)| UserRepoRow {
+                name: names.remove(&resource),
+                resource,
+                role,
+            })
             .collect();
         Ok(user_repos_body(rows, total as u64, next_cursor))
     }
 
     async fn user_repo_count(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let grants = self.grants_of(&user_of(req.entity.as_ref())?).await?;
-        Ok(PanelBody::new(Primitive::Cell(cell(CellKind::Number, grants.len().to_string()))))
+        Ok(PanelBody::new(Primitive::Cell(cell(
+            CellKind::Number,
+            grants.len().to_string(),
+        ))))
     }
 
     /// The Add Repository form, the Change role form or the Remove confirmation of the user
@@ -837,7 +982,12 @@ impl LorehubAdmin {
         let (role, resource) = parse_user_repo_item(req.item.as_deref())?;
         let (name, repo) = (self.holder_name(&principal).await?, self.repo_label(&resource).await?);
         if req.action == USER_REPO_CHANGE {
-            return Ok(Then::Form(change_role_form(&self.offered_roles().await?, &role, &name, &repo)));
+            return Ok(Then::Form(change_role_form(
+                &self.offered_roles().await?,
+                &role,
+                &name,
+                &repo,
+            )));
         }
         Ok(Then::Confirm(remove_confirm(&role, &name, &repo)))
     }
@@ -886,13 +1036,20 @@ impl LorehubAdmin {
             operator = %req.operator, repository = %resource, principal = ?principal, role = %role,
             "lorehub admin: repository access granted"
         );
-        let what = if req.action == USER_REPO_ADD { "Repository added" } else { "Role changed" };
+        let what = if req.action == USER_REPO_ADD {
+            "Repository added"
+        } else {
+            "Role changed"
+        };
         Ok(done(format!("{what}: {} on {repo}.", role_label(&role))))
     }
 
     /// The user's global role on lorehub, as authz answers it.
     async fn global_role_of(&self, principal: &Principal) -> Result<Option<String>, Error> {
-        self.access.query.global_role(principal.clone(), AUTHZ_KIND.into()).await
+        self.access
+            .query
+            .global_role(principal.clone(), AUTHZ_KIND.into())
+            .await
     }
 
     /// The tab's "Can create repositories" panel of the user `req.entity` names.
@@ -924,7 +1081,11 @@ impl LorehubAdmin {
             Some("") => None,
             Some(REPO_CREATOR_ROLE) => Some(REPO_CREATOR_ROLE),
             Some(_) => return Err(Error::invalid(GLOBAL_ROLE_MANAGED)),
-            None => return Err(Error::invalid(format!("{MODULE}: needs the global role the form showed"))),
+            None => {
+                return Err(Error::invalid(format!(
+                    "{MODULE}: needs the global role the form showed"
+                )))
+            }
         };
         // An unchecked box posts nothing.
         let on = match req.input.get(FIELD_CAN_CREATE).map(String::as_str) {
@@ -933,12 +1094,18 @@ impl LorehubAdmin {
             Some(_) => return Ok(field_error(FIELD_CAN_CREATE, "must be true or false")),
         };
         if on == shown.is_some() {
-            return Ok(InvokeOutcome::NoOp { message: "Nothing changed.".to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: "Nothing changed.".to_string(),
+            });
         }
         // Named before the write: a name lookup failing after it would answer Unavailable for a
         // write that landed, and the resubmit would be asked to reload.
         let name = self.holder_name(&principal).await?;
-        let (write, kind, role) = (&self.access.write, AUTHZ_KIND.to_string(), REPO_CREATOR_ROLE.to_string());
+        let (write, kind, role) = (
+            &self.access.write,
+            AUTHZ_KIND.to_string(),
+            REPO_CREATOR_ROLE.to_string(),
+        );
         let written = if on {
             write.grant_global_checked(kind, principal.clone(), None, role).await
         } else {
@@ -949,13 +1116,20 @@ impl LorehubAdmin {
             operator = %req.operator, principal = ?principal, on,
             "lorehub admin: global repo-creator set"
         );
-        let what = if on { "can now create repositories" } else { "can no longer create repositories" };
+        let what = if on {
+            "can now create repositories"
+        } else {
+            "can no longer create repositories"
+        };
         Ok(done(format!("{name} {what}.")))
     }
 
     /// The anonymous client as an authz principal; `None` with `LOREHUB_PUBLIC_CLIENT_ID` unset.
     fn anonymous(&self) -> Option<Principal> {
-        self.public_client.as_ref().map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() })
+        self.public_client.as_ref().map(|id| Principal {
+            kind: PrincipalKind::Client,
+            id: id.clone(),
+        })
     }
 
     /// Whether `p` is the anonymous client, which the Access tab never lists as a holder.
@@ -980,10 +1154,17 @@ impl LorehubAdmin {
             return Ok(visibility_note("not configured", Tone::Info, PUBLIC_NOT_CONFIGURED));
         };
         if self.access.clients.find_client(anonymous.id).await?.is_none() {
-            return Ok(visibility_note("anonymous client missing", Tone::Warn, PUBLIC_CLIENT_MISSING));
+            return Ok(visibility_note(
+                "anonymous client missing",
+                Tone::Warn,
+                PUBLIC_CLIENT_MISSING,
+            ));
         }
         let refused = public_refusal(&self.access.query.roles(AUTHZ_KIND.into()).await?).map(|r| r.text());
-        Ok(visibility_body(self.anonymous_role(&to_hex(&id)).await?.as_deref(), refused.as_deref()))
+        Ok(visibility_body(
+            self.anonymous_role(&to_hex(&id)).await?.as_deref(),
+            refused.as_deref(),
+        ))
     }
 
     /// The confirmation of Make public or Make private, once the anonymous client's role on the
@@ -1014,7 +1195,15 @@ impl LorehubAdmin {
         let resource = to_hex(&id);
         let public = req.action == VISIBILITY_PUBLIC;
         let (query, write) = (self.access.query.as_ref(), self.access.write.as_ref());
-        write_visibility(query, write, &resource, anonymous, public, PublicRefusal::operator_error).await?;
+        write_visibility(
+            query,
+            write,
+            &resource,
+            anonymous,
+            public,
+            PublicRefusal::operator_error,
+        )
+        .await?;
         tracing::info!(
             operator = %req.operator, repository = %resource, public,
             "lorehub admin: repository visibility set"
@@ -1033,7 +1222,9 @@ impl LorehubAdmin {
             return Err(Error::invalid(format!("{MODULE}: the lock is not of this {KIND}")));
         }
         let mut conn = self.conn().await?;
-        admin_reads::lock(&mut conn, &repository, &branch, &hash).await.map_err(db_error)
+        admin_reads::lock(&mut conn, &repository, &branch, &hash)
+            .await
+            .map_err(db_error)
     }
 
     /// The still-held locks of `keys` in `keys` order, `None` for each one released, read from
@@ -1042,7 +1233,9 @@ impl LorehubAdmin {
         let mut conn = self.conn().await?;
         let rows = admin_reads::locks_by_key(&mut conn, keys).await.map_err(db_error)?;
         let find = |(repository, branch, hash): &LockKey| {
-            rows.iter().find(|l| l.repository == *repository && l.branch == *branch && l.hash == *hash).cloned()
+            rows.iter()
+                .find(|l| l.repository == *repository && l.branch == *branch && l.hash == *hash)
+                .cloned()
         };
         Ok(keys.iter().map(find).collect())
     }
@@ -1078,9 +1271,14 @@ impl LorehubAdmin {
             Selection::Set(items) => return self.force_unlock_set(lore, req.entity.as_ref(), items).await,
         };
         let Some(lock) = self.held(req.entity.as_ref(), Some(item)).await? else {
-            return Ok(InvokeOutcome::NoOp { message: ALREADY_RELEASED.to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: ALREADY_RELEASED.to_string(),
+            });
         };
-        match lore.unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path).await {
+        match lore
+            .unlock(&lock.repository, &lock.branch, &lock.hash, &lock.path)
+            .await
+        {
             Ok(()) => Ok(InvokeOutcome::Ok {
                 message: format!(
                     "Unlock sent for {}; the table updates when the bridge next reconciles.",
@@ -1090,7 +1288,9 @@ impl LorehubAdmin {
                 redirect: None,
             }),
             Err(e) => match self.unlock_refusal(&e) {
-                None => Ok(InvokeOutcome::NoOp { message: format!("{} was already released.", lock.path) }),
+                None => Ok(InvokeOutcome::NoOp {
+                    message: format!("{} was already released.", lock.path),
+                }),
                 Some(refusal) => Err(refusal),
             },
         }
@@ -1110,7 +1310,9 @@ impl LorehubAdmin {
         let read = tokio::time::timeout_at(deadline, self.held_set(&keys)).await;
         let found = read.map_err(|_| {
             let secs = UNLOCK_BUDGET.as_secs();
-            Error::unavailable(format!("{MODULE}: the locks were not read within {secs} s; no Unlock was sent"))
+            Error::unavailable(format!(
+                "{MODULE}: the locks were not read within {secs} s; no Unlock was sent"
+            ))
         })??;
         let released = found.iter().filter(|lock| lock.is_none()).count();
         let held: Vec<LockRow> = found.into_iter().flatten().collect();
@@ -1216,11 +1418,15 @@ fn selection<'a>(item: Option<&'a str>, items: &'a [String]) -> Result<Selection
 /// of another repository than `entity`.
 fn lock_keys(entity: Option<&EntityRef>, items: &[String]) -> Result<Vec<LockKey>, Error> {
     if items.len() > MAX_SELECTED {
-        return Err(Error::invalid(format!("{MODULE}: {} locks, over the cap of {MAX_SELECTED}", items.len())));
+        return Err(Error::invalid(format!(
+            "{MODULE}: {} locks, over the cap of {MAX_SELECTED}",
+            items.len()
+        )));
     }
     let tab = entity.map(|entity| repository_of(Some(entity))).transpose()?;
     let key = |item: &String| {
-        let key = parse_lock_item(item).ok_or_else(|| Error::invalid(format!("{MODULE}: the lock item is malformed")))?;
+        let key =
+            parse_lock_item(item).ok_or_else(|| Error::invalid(format!("{MODULE}: the lock item is malformed")))?;
         if tab.as_ref().is_some_and(|repository| *repository != key.0) {
             return Err(Error::invalid(format!("{MODULE}: the lock is not of this {KIND}")));
         }
@@ -1265,7 +1471,11 @@ where
         None if started[i].load(Ordering::Relaxed) => UnlockResult::Unknown,
         None => UnlockResult::NotSent,
     };
-    locks.iter().map(|lock| lock.path.clone()).zip(answers.into_iter().enumerate().map(result)).collect()
+    locks
+        .iter()
+        .map(|lock| lock.path.clone())
+        .zip(answers.into_iter().enumerate().map(result))
+        .collect()
 }
 
 /// How the Unlock of one lock of a selection ended.
@@ -1307,7 +1517,9 @@ pub(crate) fn bulk_unlock_outcome(
     if sent == 0 && unknown.is_empty() && not_sent.is_empty() {
         return match refusal {
             Some(e) => Err(e),
-            None => Ok(InvokeOutcome::NoOp { message: ALL_RELEASED.to_string() }),
+            None => Ok(InvokeOutcome::NoOp {
+                message: ALL_RELEASED.to_string(),
+            }),
         };
     }
     let mut parts = Vec::new();
@@ -1316,21 +1528,40 @@ pub(crate) fn bulk_unlock_outcome(
     }
     if let Some(e) = &refusal {
         let first = if failed.len() > 1 { "first: " } else { "" };
-        parts.push(format!("{} failed: {} ({first}{})", failed.len(), failed.join(", "), e.msg));
+        parts.push(format!(
+            "{} failed: {} ({first}{})",
+            failed.len(),
+            failed.join(", "),
+            e.msg
+        ));
     }
     if !unknown.is_empty() {
         let secs = UNLOCK_BUDGET.as_secs();
-        parts.push(format!("{} no answer within {secs} s, outcome unknown: {}", unknown.len(), unknown.join(", ")));
+        parts.push(format!(
+            "{} no answer within {secs} s, outcome unknown: {}",
+            unknown.len(),
+            unknown.join(", ")
+        ));
     }
     if !not_sent.is_empty() {
         parts.push(format!("{} not sent: {}", not_sent.len(), not_sent.join(", ")));
     }
     if sent == 0 {
-        return Err(Error::unavailable(format!("{MODULE}: no Unlock confirmed for {n}; {}.", parts.join("; "))));
+        return Err(Error::unavailable(format!(
+            "{MODULE}: no Unlock confirmed for {n}; {}.",
+            parts.join("; ")
+        )));
     }
     parts.insert(0, format!("Unlock confirmed for {sent} of {n}"));
-    let message = format!("{}. The table updates when the bridge next reconciles.", parts.join("; "));
-    Ok(InvokeOutcome::Ok { message, reveal: None, redirect: None })
+    let message = format!(
+        "{}. The table updates when the bridge next reconciles.",
+        parts.join("; ")
+    );
+    Ok(InvokeOutcome::Ok {
+        message,
+        reveal: None,
+        redirect: None,
+    })
 }
 
 /// An unknown repository, or one whose registration is not granted yet.
@@ -1339,7 +1570,10 @@ fn no_repository(id: &RepositoryId) -> Error {
 }
 
 pub(crate) fn repo_ref(id: &RepositoryId) -> EntityRef {
-    EntityRef { kind: KIND.to_string(), id: to_hex(id) }
+    EntityRef {
+        kind: KIND.to_string(),
+        id: to_hex(id),
+    }
 }
 
 /// accounts' entity kinds of a user and of an OIDC client, each labelled with its name.
@@ -1351,7 +1585,10 @@ fn holder_cell(p: &Principal) -> Cell {
     match p.kind {
         PrincipalKind::User => principal(CellKind::User, &p.id),
         PrincipalKind::Client => Cell {
-            label: Some(EntityRef { kind: CLIENT_KIND.to_string(), id: p.id.clone() }),
+            label: Some(EntityRef {
+                kind: CLIENT_KIND.to_string(),
+                id: p.id.clone(),
+            }),
             ..cell(CellKind::Text, p.id.clone())
         },
     }
@@ -1360,9 +1597,10 @@ fn holder_cell(p: &Principal) -> Cell {
 /// The user `entity` names, as an authz principal; Invalid for any other entity.
 fn user_of(entity: Option<&EntityRef>) -> Result<Principal, Error> {
     match entity {
-        Some(e) if e.kind == USER_KIND && !e.id.is_empty() => {
-            Ok(Principal { kind: PrincipalKind::User, id: e.id.clone() })
-        }
+        Some(e) if e.kind == USER_KIND && !e.id.is_empty() => Ok(Principal {
+            kind: PrincipalKind::User,
+            id: e.id.clone(),
+        }),
         _ => Err(Error::invalid(format!("{MODULE}: needs the {USER_KIND} it acts on"))),
     }
 }
@@ -1375,11 +1613,21 @@ pub(crate) fn unknown_repository(resource: &str) -> String {
 /// A principal's cell, labelled as a user: the portal draws the user's handle, and a
 /// service client's id, which names no user, as it is.
 fn principal(kind: CellKind, id: &str) -> Cell {
-    Cell { label: Some(EntityRef { kind: USER_KIND.to_string(), id: id.to_string() }), ..cell(kind, id) }
+    Cell {
+        label: Some(EntityRef {
+            kind: USER_KIND.to_string(),
+            id: id.to_string(),
+        }),
+        ..cell(kind, id)
+    }
 }
 
 fn done(message: String) -> InvokeOutcome {
-    InvokeOutcome::Ok { message, reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message,
+        reveal: None,
+        redirect: None,
+    }
 }
 
 fn field_error(key: &str, message: &str) -> InvokeOutcome {
@@ -1435,9 +1683,20 @@ pub(crate) async fn write_visibility(
     let kind = AUTHZ_KIND.to_string();
     let written = if public {
         public_role_sound(query, refuse).await?;
-        write.grant_checked(kind, resource.to_string(), anonymous, None, PUBLIC_ROLE.to_string(), None).await
+        write
+            .grant_checked(
+                kind,
+                resource.to_string(),
+                anonymous,
+                None,
+                PUBLIC_ROLE.to_string(),
+                None,
+            )
+            .await
     } else {
-        write.revoke_checked(kind, resource.to_string(), anonymous, PUBLIC_ROLE.to_string(), None).await
+        write
+            .revoke_checked(kind, resource.to_string(), anonymous, PUBLIC_ROLE.to_string(), None)
+            .await
     };
     written.map_err(visibility_changed)
 }
@@ -1467,8 +1726,15 @@ pub(crate) fn last_push_fact(repo: &RepoDetail) -> Cell {
     let Some(secs) = repo.last_push_ago_s else {
         return cell(CellKind::Muted, NONE);
     };
-    let by = repo.pusher.iter().flat_map(|p| [cell(CellKind::Text, "by"), principal(CellKind::Text, p)]);
-    Cell { row: true, more: by.collect(), ..cell(CellKind::Text, format!("last push {}", ago(secs))) }
+    let by = repo
+        .pusher
+        .iter()
+        .flat_map(|p| [cell(CellKind::Text, "by"), principal(CellKind::Text, p)]);
+    Cell {
+        row: true,
+        more: by.collect(),
+        ..cell(CellKind::Text, format!("last push {}", ago(secs)))
+    }
 }
 
 /// `lore://<host>/<name>`; a dash without `LOREHUB_CLONE_HOST`.
@@ -1480,7 +1746,11 @@ pub(crate) fn clone_fact(host: Option<&str>, name: &str) -> Cell {
 }
 
 pub(crate) fn registered_by_fact(by: &str) -> Cell {
-    Cell { row: true, more: vec![principal(CellKind::Text, by)], ..cell(CellKind::Text, "registered by") }
+    Cell {
+        row: true,
+        more: vec![principal(CellKind::Text, by)],
+        ..cell(CellKind::Text, "registered by")
+    }
 }
 
 /// `"<branch id hex>.<name>"` of the last row shown; the name goes last, since it may hold dots.
@@ -1497,12 +1767,19 @@ pub(crate) fn parse_branch_cursor(raw: &str) -> Result<BranchAfter, Error> {
     if name.contains('\0') {
         return Err(invalid());
     }
-    Ok(BranchAfter { name: name.to_string(), branch: branch.to_vec() })
+    Ok(BranchAfter {
+        name: name.to_string(),
+        branch: branch.to_vec(),
+    })
 }
 
 fn branch_row(repo: &RepositoryId, row: &BranchRow, selected: Option<&str>) -> Row {
     let params = BTreeMap::from([(PARAM_BRANCH.to_string(), row.name.clone())]);
-    let select = Link::EntityTab { entity: repo_ref(repo), tab: TAB_BRANCHES.to_string(), params };
+    let select = Link::EntityTab {
+        entity: repo_ref(repo),
+        tab: TAB_BRANCHES.to_string(),
+        params,
+    };
     let updated = match row.updated_ago_s {
         Some(secs) => Cell {
             row: true,
@@ -1514,7 +1791,10 @@ fn branch_row(repo: &RepositoryId, row: &BranchRow, selected: Option<&str>) -> R
     Row {
         entity: None,
         cells: vec![
-            Cell { link: Some(select), ..cell(CellKind::Text, row.name.clone()) },
+            Cell {
+                link: Some(select),
+                ..cell(CellKind::Text, row.name.clone())
+            },
             cell(CellKind::Mono, to_hex(&row.head)),
             updated,
             cell(CellKind::Muted, NONE),
@@ -1564,7 +1844,10 @@ pub(crate) fn branches_body(
         list_columns_at: 0,
         item_noun: Some(Noun::new("branch", "branches")),
     };
-    PanelBody { meta: Some(format!("{} of {all}", rows.len())), ..PanelBody::new(Primitive::DataTable(table)) }
+    PanelBody {
+        meta: Some(format!("{} of {all}", rows.len())),
+        ..PanelBody::new(Primitive::DataTable(table))
+    }
 }
 
 /// The Protection form on `wanted` when a branch has that name, else on the first; an empty
@@ -1620,7 +1903,10 @@ pub(crate) fn protection_body(names: Vec<String>, wanted: Option<&str>) -> Panel
         reason_label: None,
         reason_hint: None,
     };
-    PanelBody { heading: Some(selected), ..PanelBody::new(Primitive::Form(form)) }
+    PanelBody {
+        heading: Some(selected),
+        ..PanelBody::new(Primitive::Form(form))
+    }
 }
 
 /// The id of the one branch of repository `id` named `name` (as given, not trimmed), or why
@@ -1692,15 +1978,27 @@ pub(crate) fn search_hit(hit: &RepoHit) -> SearchHit {
     SearchHit {
         link: Link::Entity(repo_ref(&hit.id)),
         title: hit.name.clone(),
-        subtitle: format!("{} {}", hit.branches, Noun::new("branch", "branches").of(hit.branches.max(0) as u64)),
-        badge: Some(format!("{} {}", hit.locks, Noun::new("lock", "locks").of(hit.locks.max(0) as u64))),
+        subtitle: format!(
+            "{} {}",
+            hit.branches,
+            Noun::new("branch", "branches").of(hit.branches.max(0) as u64)
+        ),
+        badge: Some(format!(
+            "{} {}",
+            hit.locks,
+            Noun::new("lock", "locks").of(hit.locks.max(0) as u64)
+        )),
     }
 }
 
 pub(crate) fn manifest() -> Manifest {
     Manifest {
         module: MODULE.to_string(),
-        sections: vec![NavSection { id: SECTION.to_string(), label: "LoreHub".to_string(), order: SECTION_ORDER }],
+        sections: vec![NavSection {
+            id: SECTION.to_string(),
+            label: "LoreHub".to_string(),
+            order: SECTION_ORDER,
+        }],
         entries: PAGES
             .iter()
             .map(|(id, label, icon, order, _, _, _)| NavEntry {
@@ -1713,7 +2011,10 @@ pub(crate) fn manifest() -> Manifest {
                 counter: (*id == REPOS).then(|| REPOS_COUNT.to_string()),
             })
             .collect(),
-        pages: PAGES.iter().map(|(id, _, _, _, title, subtitle, contribution)| page(id, title, subtitle, contribution)).collect(),
+        pages: PAGES
+            .iter()
+            .map(|(id, _, _, _, title, subtitle, contribution)| page(id, title, subtitle, contribution))
+            .collect(),
         entity_kinds: vec![EntityKindDecl {
             kind: KIND.to_string(),
             label: "Repository".to_string(),
@@ -1729,9 +2030,17 @@ pub(crate) fn manifest() -> Manifest {
                     SERVER => "loreserver",
                     _ => title,
                 };
-                let decl = contribution(list, Point::Page(id.to_string()), if *id == REPOS { 20 } else { 10 }, title);
+                let decl = contribution(
+                    list,
+                    Point::Page(id.to_string()),
+                    if *id == REPOS { 20 } else { 10 },
+                    title,
+                );
                 match *id {
-                    SERVER => ContributionDecl { deadline_ms: SERVER_DEADLINE_MS, ..decl },
+                    SERVER => ContributionDecl {
+                        deadline_ms: SERVER_DEADLINE_MS,
+                        ..decl
+                    },
                     _ => decl,
                 }
             })
@@ -1741,7 +2050,12 @@ pub(crate) fn manifest() -> Manifest {
                 contribution(EVENT_COUNTS, Point::Page(EVENTS.to_string()), 20, "Last 24 h"),
                 ContributionDecl {
                     deadline_ms: SERVER_DEADLINE_MS,
-                    ..contribution(SERVER_STREAMS, Point::Page(SERVER.to_string()), 20, "Notification streams")
+                    ..contribution(
+                        SERVER_STREAMS,
+                        Point::Page(SERVER.to_string()),
+                        20,
+                        "Notification streams",
+                    )
                 },
                 ContributionDecl {
                     deadline_ms: SERVER_DEADLINE_MS,
@@ -1810,8 +2124,16 @@ fn page(id: &str, title: &str, subtitle: &str, contribution: &str) -> PageDecl {
         id: id.to_string(),
         title: title.to_string(),
         subtitle: subtitle.to_string(),
-        head_actions: if repos { vec![REPOS_CREATE.to_string()] } else { Vec::new() },
-        tiles: if repos { vec![REPOS_TILES.to_string()] } else { Vec::new() },
+        head_actions: if repos {
+            vec![REPOS_CREATE.to_string()]
+        } else {
+            Vec::new()
+        },
+        tiles: if repos {
+            vec![REPOS_TILES.to_string()]
+        } else {
+            Vec::new()
+        },
         layout: match id {
             EVENTS => Layout::Grid21(vec![contribution.to_string()], vec![EVENT_COUNTS.to_string()]),
             SERVER => Layout::Rows(vec![
@@ -1894,14 +2216,20 @@ fn repository_contributions() -> Vec<ContributionDecl> {
         contribution(REPO_PROTECTION, tab(), 20, "Protection"),
         contribution(
             REPO_BRANCHES_COUNT,
-            Point::EntityTabCount { kind: KIND.to_string(), tab: TAB_BRANCHES.to_string() },
+            Point::EntityTabCount {
+                kind: KIND.to_string(),
+                tab: TAB_BRANCHES.to_string(),
+            },
             0,
             "Branches",
         ),
         contribution(REPO_LOCKS, locks_tab(), 10, ""),
         contribution(
             REPO_LOCKS_COUNT,
-            Point::EntityTabCount { kind: KIND.to_string(), tab: TAB_LOCKS.to_string() },
+            Point::EntityTabCount {
+                kind: KIND.to_string(),
+                tab: TAB_LOCKS.to_string(),
+            },
             0,
             "Locks",
         ),
@@ -1911,7 +2239,12 @@ fn repository_contributions() -> Vec<ContributionDecl> {
             ..contribution(REPO_ACCESS, access_tab, 10, "Who can access this repository")
         },
         contribution(REPO_EVENTS, events_tab, 10, "Events"),
-        contribution(REPO_LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "Repository"),
+        contribution(
+            REPO_LABEL,
+            Point::EntityLabel { kind: KIND.to_string() },
+            0,
+            "Repository",
+        ),
     ]
 }
 
@@ -1925,7 +2258,10 @@ fn user_contributions() -> Vec<ContributionDecl> {
         columns: 1,
         params: Vec::new(),
     };
-    let count = Point::EntityTabCount { kind: USER_KIND.to_string(), tab: TAB_REPOSITORIES.to_string() };
+    let count = Point::EntityTabCount {
+        kind: USER_KIND.to_string(),
+        tab: TAB_REPOSITORIES.to_string(),
+    };
     vec![
         ContributionDecl {
             deadline_ms: ACCESS_DEADLINE_MS,
@@ -1945,7 +2281,11 @@ fn user_contributions() -> Vec<ContributionDecl> {
 /// The Locks table's Force unlock of a row or a selection: `page` the Locks page's, else the
 /// Locks tab's.
 fn lock_action(page: bool) -> ActionDecl {
-    let (table, id) = if page { (LOCKS_LIST, FORCE_UNLOCK) } else { (REPO_LOCKS, REPO_FORCE_UNLOCK) };
+    let (table, id) = if page {
+        (LOCKS_LIST, FORCE_UNLOCK)
+    } else {
+        (REPO_LOCKS, REPO_FORCE_UNLOCK)
+    };
     ActionDecl {
         id: id.to_string(),
         point: ActionPoint::TableRow(table.to_string()),
@@ -1976,26 +2316,29 @@ fn access_actions() -> Vec<ActionDecl> {
 /// repository and is refused once the visibility changed; the row lists the one that applies.
 fn visibility_actions() -> Vec<ActionDecl> {
     let row = ActionPoint::TableRow(REPO_VISIBILITY.to_string());
-    [(VISIBILITY_PUBLIC, "Make public", "unlock"), (VISIBILITY_PRIVATE, "Make private", "lock")]
-        .into_iter()
-        .map(|(id, label, icon)| ActionDecl {
-            id: id.to_string(),
-            point: row.clone(),
-            label: label.to_string(),
-            icon: icon.to_string(),
-            order: 10,
-            danger: false,
-            multi: false,
-            min_role: Role::Operator,
-            then: Then::Confirm(visibility_confirm(id, "")),
-            implemented: true,
-            emphasis: Emphasis::Default,
-            trailing_icon: false,
-            icon_only: false,
-            when_empty: false,
-            prepare: true,
-        })
-        .collect()
+    [
+        (VISIBILITY_PUBLIC, "Make public", "unlock"),
+        (VISIBILITY_PRIVATE, "Make private", "lock"),
+    ]
+    .into_iter()
+    .map(|(id, label, icon)| ActionDecl {
+        id: id.to_string(),
+        point: row.clone(),
+        label: label.to_string(),
+        icon: icon.to_string(),
+        order: 10,
+        danger: false,
+        multi: false,
+        min_role: Role::Operator,
+        then: Then::Confirm(visibility_confirm(id, "")),
+        implemented: true,
+        emphasis: Emphasis::Default,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: false,
+        prepare: true,
+    })
+    .collect()
 }
 
 /// The user Repositories tab's Add Repository tool and each row's Change role and Remove,
@@ -2057,10 +2400,24 @@ fn grant_actions(
             when_empty: true,
             ..action(add, tool, add_label, "plus", 10, Then::Form(add_form))
         },
-        action(change, row.clone(), "Change role…", "shield", 10, Then::Form(change_role_form(&[], "", "", ""))),
+        action(
+            change,
+            row.clone(),
+            "Change role…",
+            "shield",
+            10,
+            Then::Form(change_role_form(&[], "", "", "")),
+        ),
         ActionDecl {
             danger: true,
-            ..action(remove, row, "Remove", "trash", 20, Then::Confirm(remove_confirm("", "", "")))
+            ..action(
+                remove,
+                row,
+                "Remove",
+                "trash",
+                20,
+                Then::Confirm(remove_confirm("", "", "")),
+            )
         },
     ]
 }
@@ -2085,10 +2442,15 @@ fn event_actions() -> Vec<ActionDecl> {
         when_empty: true,
         prepare: false,
     };
-    let types = EVENT_TYPES
-        .iter()
-        .zip(2..)
-        .map(|(t, i)| tool(format!("events.type.{t}"), EVENT_TIMELINE, t, 10 * i, events_link(Some(t))));
+    let types = EVENT_TYPES.iter().zip(2..).map(|(t, i)| {
+        tool(
+            format!("events.type.{t}"),
+            EVENT_TIMELINE,
+            t,
+            10 * i,
+            events_link(Some(t)),
+        )
+    });
     let plane = Link::Page {
         module: EVENT_LOG_PAGE_MODULE.to_string(),
         page: EVENT_LOG_PAGE.to_string(),
@@ -2099,10 +2461,16 @@ fn event_actions() -> Vec<ActionDecl> {
         trailing_icon: true,
         ..tool(EVENT_PLANE.to_string(), EVENT_COUNTS, "Event plane", 10, plane)
     };
-    std::iter::once(tool(EVENT_ALL.to_string(), EVENT_TIMELINE, "All", 10, events_link(None)))
-        .chain(types)
-        .chain([plane])
-        .collect()
+    std::iter::once(tool(
+        EVENT_ALL.to_string(),
+        EVENT_TIMELINE,
+        "All",
+        10,
+        events_link(None),
+    ))
+    .chain(types)
+    .chain([plane])
+    .collect()
 }
 
 /// The Events page, narrowed to `kind` when it names one.
@@ -2110,7 +2478,10 @@ pub(crate) fn events_link(kind: Option<&str>) -> Link {
     Link::Page {
         module: MODULE.to_string(),
         page: EVENTS.to_string(),
-        params: kind.map(|k| (PARAM_TYPE.to_string(), k.to_string())).into_iter().collect(),
+        params: kind
+            .map(|k| (PARAM_TYPE.to_string(), k.to_string()))
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -2147,7 +2518,11 @@ fn access_form(fields: Vec<Field>, submit: &str, title: String) -> FormSpec {
 
 /// The role picker over `roles`, each shown as [`role_label`] shows it.
 fn role_field(roles: &[RoleInfo]) -> Field {
-    access_field(FIELD_ROLE, "Role", FieldKind::Enum(roles.iter().map(|r| role_label(&r.name)).collect()))
+    access_field(
+        FIELD_ROLE,
+        "Role",
+        FieldKind::Enum(roles.iter().map(|r| role_label(&r.name)).collect()),
+    )
 }
 
 /// Add User on the repository `repo`: a user picked by name, and one of `roles`.
@@ -2166,7 +2541,11 @@ pub(crate) fn add_repository_form(roles: &[RoleInfo], user: &str) -> FormSpec {
         placeholder: Some("Search repositories by name".to_string()),
         ..access_field(FIELD_REPOSITORY, "Repository", FieldKind::Ref(KIND.to_string()))
     };
-    access_form(vec![repository, role_field(roles)], "Add", format!("Give {user} access to a repository"))
+    access_form(
+        vec![repository, role_field(roles)],
+        "Add",
+        format!("Give {user} access to a repository"),
+    )
 }
 
 /// The "Can create repositories" switch of the user `user`, preset to `shown`, the global role
@@ -2177,11 +2556,14 @@ pub(crate) fn can_create_form(shown: Option<&str>, user: &str) -> FormSpec {
     let switch = Field {
         required: false,
         default: Some(on.to_string()),
-        help: Some(format!("The global {REPO_CREATOR_ROLE} role on lorehub: the user may register repositories.")),
+        help: Some(format!(
+            "The global {REPO_CREATOR_ROLE} role on lorehub: the user may register repositories."
+        )),
         ..access_field(FIELD_CAN_CREATE, CAN_CREATE, FieldKind::Bool)
     };
     let mut form = access_form(vec![switch], "Save", format!("Can {user} create repositories?"));
-    form.hidden.insert(HIDDEN_SHOWN.to_string(), shown.unwrap_or_default().to_string());
+    form.hidden
+        .insert(HIDDEN_SHOWN.to_string(), shown.unwrap_or_default().to_string());
     form
 }
 
@@ -2206,7 +2588,10 @@ pub(crate) fn can_create_body(global: Option<&str>) -> PanelBody {
 /// repository, or one since deleted) is no default, since a default must be one of the choices.
 pub(crate) fn change_role_form(roles: &[RoleInfo], current: &str, name: &str, repo: &str) -> FormSpec {
     let default = roles.iter().any(|r| r.name == current).then(|| role_label(current));
-    let role = Field { default, ..role_field(roles) };
+    let role = Field {
+        default,
+        ..role_field(roles)
+    };
     access_form(vec![role], "Save", format!("Change the role of {name} on {repo}"))
 }
 
@@ -2214,7 +2599,10 @@ pub(crate) fn change_role_form(roles: &[RoleInfo], current: &str, name: &str, re
 pub(crate) fn remove_confirm(role: &str, name: &str, repo: &str) -> ConfirmSpec {
     ConfirmSpec {
         title: format!("Remove {name} from {repo}?"),
-        body: format!("{name} loses every action the {} role gives on {repo}.", role_label(role)),
+        body: format!(
+            "{name} loses every action the {} role gives on {repo}.",
+            role_label(role)
+        ),
         tone: ConfirmTone::Danger,
         impact: Vec::new(),
         reason: ReasonReq::None,
@@ -2228,9 +2616,16 @@ pub(crate) fn remove_confirm(role: &str, name: &str, repo: &str) -> ConfirmSpec 
 /// order, then the others by name; never [`REPO_CREATOR_ROLE`], which acts only globally, nor
 /// [`PUBLIC_ROLE`], which only the Visibility panel gives, to the anonymous client.
 pub(crate) fn offered(roles: Vec<RoleInfo>) -> Vec<RoleInfo> {
-    let rank = |name: &str| PRESET_ROLES.iter().position(|(preset, _)| *preset == name).unwrap_or(PRESET_ROLES.len());
-    let mut roles: Vec<RoleInfo> =
-        roles.into_iter().filter(|r| r.name != REPO_CREATOR_ROLE && r.name != PUBLIC_ROLE).collect();
+    let rank = |name: &str| {
+        PRESET_ROLES
+            .iter()
+            .position(|(preset, _)| *preset == name)
+            .unwrap_or(PRESET_ROLES.len())
+    };
+    let mut roles: Vec<RoleInfo> = roles
+        .into_iter()
+        .filter(|r| r.name != REPO_CREATOR_ROLE && r.name != PUBLIC_ROLE)
+        .collect();
     roles.sort_by(|a, b| (rank(&a.name), &a.name).cmp(&(rank(&b.name), &b.name)));
     roles
 }
@@ -2242,12 +2637,17 @@ pub(crate) fn role_label(name: &str) -> String {
         return "Admin (creator)".to_string();
     }
     let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |first| first.to_ascii_uppercase().to_string() + chars.as_str())
+    chars.next().map_or_else(String::new, |first| {
+        first.to_ascii_uppercase().to_string() + chars.as_str()
+    })
 }
 
 /// The role of `roles` the picker showed as `label`; `None` for any other text.
 pub(crate) fn chosen_role(roles: &[RoleInfo], label: &str) -> Option<String> {
-    roles.iter().find(|r| role_label(&r.name) == label).map(|r| r.name.clone())
+    roles
+        .iter()
+        .find(|r| role_label(&r.name) == label)
+        .map(|r| r.name.clone())
 }
 
 pub(crate) fn create_form() -> FormSpec {
@@ -2264,7 +2664,10 @@ pub(crate) fn create_form() -> FormSpec {
     };
     FormSpec {
         fields: vec![
-            Field { mono: true, ..field(FIELD_NAME, "Name", FieldKind::String, true) },
+            Field {
+                mono: true,
+                ..field(FIELD_NAME, "Name", FieldKind::String, true)
+            },
             field(FIELD_DESCRIPTION, "Description", FieldKind::Text, false),
             Field {
                 default: Some(DEFAULT_BRANCH.to_string()),
@@ -2324,7 +2727,11 @@ fn tile(label: &str, value: i64) -> KpiTile {
 /// Repositories with this month's registrations, open locks with the stale ones and a link to
 /// the Locks page, and pushes of the last 24 hours with their three-hour spark.
 pub(crate) fn tiles_body(t: &Tiles) -> PanelBody {
-    let locks_page = Link::Page { module: MODULE.to_string(), page: LOCKS.to_string(), params: BTreeMap::new() };
+    let locks_page = Link::Page {
+        module: MODULE.to_string(),
+        page: LOCKS.to_string(),
+        params: BTreeMap::new(),
+    };
     PanelBody::new(Primitive::KpiTiles(vec![
         KpiTile {
             delta: Some(Delta {
@@ -2343,7 +2750,10 @@ pub(crate) fn tiles_body(t: &Tiles) -> PanelBody {
             link: Some(locks_page),
             ..tile("Open locks", t.locks)
         },
-        KpiTile { series: t.spark.iter().map(|n| *n as f64).collect(), ..tile("Pushes (24 h)", t.pushes) },
+        KpiTile {
+            series: t.spark.iter().map(|n| *n as f64).collect(),
+            ..tile("Pushes (24 h)", t.pushes)
+        },
     ]))
 }
 
@@ -2371,7 +2781,11 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<After, Error> {
     if name.chars().any(char::is_control) {
         return Err(invalid());
     }
-    Ok(After { last_push_us, name: name.to_string(), id })
+    Ok(After {
+        last_push_us,
+        name: name.to_string(),
+        id,
+    })
 }
 
 /// A repository's visibility from the anonymous client's role `held` on it: Public for
@@ -2379,8 +2793,14 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<After, Error> {
 fn visibility_cell(held: Option<&str>) -> Cell {
     match held {
         None => cell(CellKind::Badge, PRIVATE),
-        Some(PUBLIC_ROLE) => Cell { tone: Some(Tone::Info), ..cell(CellKind::Badge, PUBLIC) },
-        Some(other) => Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, format!("{PUBLIC} ({})", role_label(other))) },
+        Some(PUBLIC_ROLE) => Cell {
+            tone: Some(Tone::Info),
+            ..cell(CellKind::Badge, PUBLIC)
+        },
+        Some(other) => Cell {
+            tone: Some(Tone::Warn),
+            ..cell(CellKind::Badge, format!("{PUBLIC} ({})", role_label(other)))
+        },
     }
 }
 
@@ -2392,7 +2812,13 @@ pub(crate) fn visibility_note(state: &str, tone: Tone, text: &str) -> PanelBody 
         item: None,
         code: None,
     };
-    PanelBody { banner: Some(Banner { tone, text: text.to_string() }), ..PanelBody::new(Primitive::PropertyList(list)) }
+    PanelBody {
+        banner: Some(Banner {
+            tone,
+            text: text.to_string(),
+        }),
+        ..PanelBody::new(Primitive::PropertyList(list))
+    }
 }
 
 /// The Visibility panel of a repository on which the anonymous client holds `held`: one row with
@@ -2401,13 +2827,22 @@ pub(crate) fn visibility_note(state: &str, tone: Tone, text: &str) -> PanelBody 
 /// control page. `refused`, from [`public_refusal`], withholds Make public and shows in a warning
 /// banner; Make private stays.
 pub(crate) fn visibility_body(held: Option<&str>, refused: Option<&str>) -> PanelBody {
-    let warn = |text: &str| Some(Banner { tone: Tone::Warn, text: text.to_string() });
+    let warn = |text: &str| {
+        Some(Banner {
+            tone: Tone::Warn,
+            text: text.to_string(),
+        })
+    };
     let (actions, meta, banner) = match held {
         None => match refused {
             Some(text) => (Vec::new(), Some("private"), warn(text)),
             None => (vec![VISIBILITY_PUBLIC.to_string()], Some("private"), None),
         },
-        Some(PUBLIC_ROLE) => (vec![VISIBILITY_PRIVATE.to_string()], Some("public"), refused.and_then(warn)),
+        Some(PUBLIC_ROLE) => (
+            vec![VISIBILITY_PRIVATE.to_string()],
+            Some("public"),
+            refused.and_then(warn),
+        ),
         Some(other) => {
             let text = format!(
                 "Managed on the Access control page: the anonymous client holds role {other} on this repository. \
@@ -2418,8 +2853,18 @@ pub(crate) fn visibility_body(held: Option<&str>, refused: Option<&str>) -> Pane
     };
     let table = DataTable {
         columns: vec![column("visibility", VISIBILITY, CellKind::Badge, Align::Left)],
-        rows: vec![Row { entity: None, cells: vec![visibility_cell(held)], highlight: false, item: None, actions }],
-        page: PageInfo { next_cursor: None, size: 1, total: None },
+        rows: vec![Row {
+            entity: None,
+            cells: vec![visibility_cell(held)],
+            highlight: false,
+            item: None,
+            actions,
+        }],
+        page: PageInfo {
+            next_cursor: None,
+            size: 1,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -2440,7 +2885,9 @@ pub(crate) async fn holders_on(query: &dyn AuthzQuery, resource: &str) -> Result
     let mut holders = Vec::new();
     let mut cursor = None;
     loop {
-        let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
+        let page = query
+            .holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT)
+            .await?;
         holders.extend(page.holders);
         match page.next {
             Some(next) => cursor = Some(next),
@@ -2458,8 +2905,14 @@ pub(crate) async fn anonymous_role_on(
 ) -> Result<Option<String>, Error> {
     let mut cursor = None;
     loop {
-        let page = query.holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT).await?;
-        if let Some(holder) = page.holders.into_iter().find(|h| !h.global && h.principal == *anonymous) {
+        let page = query
+            .holders(AUTHZ_KIND.into(), resource.to_string(), cursor, MAX_PAGE_LIMIT)
+            .await?;
+        if let Some(holder) = page
+            .holders
+            .into_iter()
+            .find(|h| !h.global && h.principal == *anonymous)
+        {
             return Ok(Some(holder.role));
         }
         match page.next {
@@ -2515,7 +2968,12 @@ pub(crate) fn public_refusal(roles: &[RoleInfo]) -> Option<PublicRefusal> {
     let Some(role) = roles.iter().find(|r| r.name == PUBLIC_ROLE) else {
         return Some(PublicRefusal::Missing);
     };
-    let extra: Vec<String> = role.actions.iter().filter(|a| !PUBLIC_ACTIONS.contains(&a.as_str())).cloned().collect();
+    let extra: Vec<String> = role
+        .actions
+        .iter()
+        .filter(|a| !PUBLIC_ACTIONS.contains(&a.as_str()))
+        .cloned()
+        .collect();
     if extra.is_empty() {
         return None;
     }
@@ -2559,8 +3017,15 @@ fn repo_row(row: &RepoRow, anonymous: &BTreeMap<String, String>) -> Row {
         },
         None => cell(CellKind::Muted, NONE),
     };
-    let tab = Link::EntityTab { entity: repo_ref(&row.id), tab: TAB_LOCKS.to_string(), params: BTreeMap::new() };
-    let count = Cell { link: Some(tab), ..cell(CellKind::Number, row.locks.to_string()) };
+    let tab = Link::EntityTab {
+        entity: repo_ref(&row.id),
+        tab: TAB_LOCKS.to_string(),
+        params: BTreeMap::new(),
+    };
+    let count = Cell {
+        link: Some(tab),
+        ..cell(CellKind::Number, row.locks.to_string())
+    };
     let locks = if row.stale_locks > 0 {
         Cell {
             tone: Some(Tone::Warn),
@@ -2574,7 +3039,10 @@ fn repo_row(row: &RepoRow, anonymous: &BTreeMap<String, String>) -> Row {
     Row {
         entity: Some(repo_ref(&row.id)),
         cells: vec![
-            Cell { link: Some(Link::Entity(repo_ref(&row.id))), ..cell(CellKind::Text, row.name.clone()) },
+            Cell {
+                link: Some(Link::Entity(repo_ref(&row.id))),
+                ..cell(CellKind::Text, row.name.clone())
+            },
             visibility_cell(anonymous.get(&to_hex(&row.id)).map(String::as_str)),
             cell(CellKind::Muted, NONE),
             last_push,
@@ -2592,7 +3060,11 @@ fn repo_row(row: &RepoRow, anonymous: &BTreeMap<String, String>) -> Row {
 /// next page exists, and the cursor is then the last drawn row. `total` is `None` when narrowed.
 /// `anonymous` is the anonymous client's role by resource, every page of its grants, empty when
 /// it is not configured.
-pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>, anonymous: &BTreeMap<String, String>) -> PanelBody {
+pub(crate) fn repos_body(
+    mut rows: Vec<RepoRow>,
+    total: Option<i64>,
+    anonymous: &BTreeMap<String, String>,
+) -> PanelBody {
     let next_cursor = if rows.len() > PAGE_SIZE {
         rows.truncate(PAGE_SIZE);
         rows.last().map(cursor_of)
@@ -2604,13 +3076,20 @@ pub(crate) fn repos_body(mut rows: Vec<RepoRow>, total: Option<i64>, anonymous: 
             column("name", "Repository", CellKind::Text, Align::Left),
             column("visibility", VISIBILITY, CellKind::Badge, Align::Left),
             column("default_branch", "Default branch", CellKind::Muted, Align::Left),
-            Column { sorted: Some(SortDir::Desc), ..column("last_push", "Last push", CellKind::Dim, Align::Left) },
+            Column {
+                sorted: Some(SortDir::Desc),
+                ..column("last_push", "Last push", CellKind::Dim, Align::Left)
+            },
             column("branches", "Branches", CellKind::Number, Align::Right),
             column("protected", "Protected", CellKind::Muted, Align::Right),
             column("locks", "Locks", CellKind::Number, Align::Right),
         ],
         rows: rows.iter().map(|row| repo_row(row, anonymous)).collect(),
-        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: total.map(|t| t.max(0) as u64) },
+        page: PageInfo {
+            next_cursor,
+            size: PAGE_SIZE as u32,
+            total: total.map(|t| t.max(0) as u64),
+        },
         filters: vec![FilterDef {
             key: PARAM_LOCKS.to_string(),
             label: "Has locks".to_string(),
@@ -2631,12 +3110,20 @@ fn hex_bytes(text: &str) -> Option<Vec<u8>> {
     if !digits.len().is_multiple_of(2) || !digits.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
         return None;
     }
-    (0..digits.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
+    (0..digits.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// `"<repository hex>.<branch hex>.<hash hex>"`, a lock's whole key.
 pub(crate) fn lock_item(lock: &LockRow) -> String {
-    format!("{}.{}.{}", to_hex(&lock.repository), to_hex(&lock.branch), to_hex(&lock.hash))
+    format!(
+        "{}.{}.{}",
+        to_hex(&lock.repository),
+        to_hex(&lock.branch),
+        to_hex(&lock.hash)
+    )
 }
 
 pub(crate) fn parse_lock_item(item: &str) -> Option<(RepositoryId, Vec<u8>, Vec<u8>)> {
@@ -2813,7 +3300,10 @@ impl Probe {
     pub(crate) async fn of(target: &HealthTarget) -> Probe {
         let started = Instant::now();
         let answer = health(target).await.map_err(|e| format!("{e:#}"));
-        Probe { answer, took: started.elapsed() }
+        Probe {
+            answer,
+            took: started.elapsed(),
+        }
     }
 
     /// An error ends the check before its deadline; only the deadline itself takes this long.
@@ -2828,7 +3318,10 @@ impl Probe {
             ..cell(CellKind::Badge, "fail")
         };
         match &self.answer {
-            Ok(200) => Cell { tone: Some(Tone::Ok), ..cell(CellKind::Badge, "ok") },
+            Ok(200) => Cell {
+                tone: Some(Tone::Ok),
+                ..cell(CellKind::Badge, "ok")
+            },
             Ok(code) => fail(Some(format!("HTTP {code}"))),
             Err(_) if self.timed_out() => fail(None),
             Err(e) => fail(Some(e.clone())),
@@ -2849,16 +3342,32 @@ fn authority(url: &Uri) -> String {
 }
 
 fn or_none(value: &str) -> &str {
-    if value.is_empty() { NONE } else { value }
+    if value.is_empty() {
+        NONE
+    } else {
+        value
+    }
 }
 
 /// loreserver's version, host, the configured endpoints, the last health check and what else
 /// ServerInfo tells; `settings` are never shown.
-pub(crate) fn status_body(info: &ServerInfoResponse, grpc: &str, http: Option<&str>, probe: Option<&Probe>) -> PanelBody {
+pub(crate) fn status_body(
+    info: &ServerInfoResponse,
+    grpc: &str,
+    http: Option<&str>,
+    probe: Option<&Probe>,
+) -> PanelBody {
     let host = info.host.clone().unwrap_or_default();
-    let version = if info.version.is_empty() { NONE.to_string() } else { format!("loreserver {}", info.version) };
+    let version = if info.version.is_empty() {
+        NONE.to_string()
+    } else {
+        format!("loreserver {}", info.version)
+    };
     let endpoints = Cell {
-        more: http.map(|http| cell(CellKind::Label, format!("HTTP {http}"))).into_iter().collect(),
+        more: http
+            .map(|http| cell(CellKind::Label, format!("HTTP {http}")))
+            .into_iter()
+            .collect(),
         row: true,
         ..cell(CellKind::Label, format!("gRPC {grpc}"))
     };
@@ -2893,7 +3402,10 @@ pub(crate) fn status_body(info: &ServerInfoResponse, grpc: &str, http: Option<&s
             ("Endpoints".to_string(), endpoints),
             ("Last health check".to_string(), checked),
             ("Features".to_string(), features),
-            ("Platform".to_string(), cell(CellKind::Text, or_none(&platform.join(" · ")))),
+            (
+                "Platform".to_string(),
+                cell(CellKind::Text, or_none(&platform.join(" · "))),
+            ),
         ],
         columns: 1,
         item: None,
@@ -2924,7 +3436,11 @@ pub(crate) fn health_body(http: &str, probe: &Probe) -> PanelBody {
             item: None,
             actions: Vec::new(),
         }],
-        page: PageInfo { next_cursor: None, size: 1, total: Some(1) },
+        page: PageInfo {
+            next_cursor: None,
+            size: 1,
+            total: Some(1),
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -3006,13 +3522,21 @@ pub(crate) fn parse_lock_cursor(raw: &str) -> Result<LockAfter, Error> {
         _ => return Err(invalid()),
     };
     let (repository, branch, hash) = parse_lock_item(item).ok_or_else(invalid)?;
-    Ok(LockAfter { locked_us, repository, branch, hash })
+    Ok(LockAfter {
+        locked_us,
+        repository,
+        branch,
+        hash,
+    })
 }
 
 /// The file's name, then its directory dimmed when it has one.
 fn file_cell(path: &str) -> Cell {
     match path.rsplit_once('/') {
-        Some((dir, name)) => Cell { more: vec![cell(CellKind::MonoMuted, dir)], ..cell(CellKind::Mono, name) },
+        Some((dir, name)) => Cell {
+            more: vec![cell(CellKind::MonoMuted, dir)],
+            ..cell(CellKind::Mono, name)
+        },
         None => cell(CellKind::Mono, path),
     }
 }
@@ -3020,7 +3544,10 @@ fn file_cell(path: &str) -> Cell {
 /// How long the lock is held: a warning badge once stale, a dash with no `locked_at`.
 fn held_cell(lock: &LockRow) -> Cell {
     match lock.held_s {
-        Some(secs) if lock.stale => Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, ago(secs)) },
+        Some(secs) if lock.stale => Cell {
+            tone: Some(Tone::Warn),
+            ..cell(CellKind::Badge, ago(secs))
+        },
         Some(secs) => cell(CellKind::Dim, ago(secs)),
         None => cell(CellKind::Muted, NONE),
     }
@@ -3039,9 +3566,16 @@ fn lock_table_row(lock: &LockRow, page: bool) -> Row {
     let mut cells = vec![file_cell(&lock.path)];
     if page {
         let link = Link::Entity(repo_ref(&lock.repository));
-        cells.push(Cell { link: Some(link), ..cell(CellKind::Text, lock.repo_name.clone()) });
+        cells.push(Cell {
+            link: Some(link),
+            ..cell(CellKind::Text, lock.repo_name.clone())
+        });
     }
-    cells.extend([principal(CellKind::User, &lock.owner), branch_cell(lock), held_cell(lock)]);
+    cells.extend([
+        principal(CellKind::User, &lock.owner),
+        branch_cell(lock),
+        held_cell(lock),
+    ]);
     Row {
         entity: None,
         cells,
@@ -3068,11 +3602,18 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
     columns.extend([
         column("owner", "Owner", CellKind::User, Align::Left),
         column("branch", "Branch", CellKind::Label, Align::Left),
-        Column { sorted: Some(SortDir::Desc), ..column("held", "Held", CellKind::Dim, Align::Left) },
+        Column {
+            sorted: Some(SortDir::Desc),
+            ..column("held", "Held", CellKind::Dim, Align::Left)
+        },
     ]);
     let mut filters = Vec::new();
     if let Some(repos) = repos {
-        filters.push(FilterDef { key: PARAM_REPO.to_string(), label: "Repository".to_string(), kind: FilterKind::Select(repos) });
+        filters.push(FilterDef {
+            key: PARAM_REPO.to_string(),
+            label: "Repository".to_string(),
+            kind: FilterKind::Select(repos),
+        });
     }
     filters.push(FilterDef {
         key: PARAM_STALE.to_string(),
@@ -3082,7 +3623,11 @@ pub(crate) fn locks_body(mut rows: Vec<LockRow>, total: i64, repos: Option<Vec<S
     let table = DataTable {
         columns,
         rows: rows.iter().map(|lock| lock_table_row(lock, page)).collect(),
-        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total.max(0) as u64) },
+        page: PageInfo {
+            next_cursor,
+            size: PAGE_SIZE as u32,
+            total: Some(total.max(0) as u64),
+        },
         filters,
         search_placeholder: Some("Path contains…".to_string()),
         selectable: true,
@@ -3138,7 +3683,11 @@ pub(crate) fn parse_access_item(item: Option<&str>) -> Result<(String, Principal
         return Err(refused());
     }
     let (kind, id) = parse_access_cursor(who).map_err(|_| refused())?;
-    let kind = if kind == "user" { PrincipalKind::User } else { PrincipalKind::Client };
+    let kind = if kind == "user" {
+        PrincipalKind::User
+    } else {
+        PrincipalKind::Client
+    };
     Ok((role.to_string(), Principal { kind, id }))
 }
 
@@ -3182,7 +3731,10 @@ fn user_repo_row(row: &UserRepoRow) -> Row {
     let (entity, repository) = match (&row.name, id) {
         (Some(name), Some(id)) => (
             Some(repo_ref(&id)),
-            Cell { link: Some(Link::Entity(repo_ref(&id))), ..cell(CellKind::Text, name.clone()) },
+            Cell {
+                link: Some(Link::Entity(repo_ref(&id))),
+                ..cell(CellKind::Text, name.clone())
+            },
         ),
         _ => (
             None,
@@ -3210,7 +3762,11 @@ pub(crate) fn user_repos_body(rows: Vec<UserRepoRow>, total: u64, next_cursor: O
             column("role", "Role", CellKind::Label, Align::Left),
         ],
         rows: rows.iter().map(user_repo_row).collect(),
-        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total) },
+        page: PageInfo {
+            next_cursor,
+            size: PAGE_SIZE as u32,
+            total: Some(total),
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -3229,7 +3785,10 @@ fn access_row(row: &AccessRow) -> Row {
             more: rest.iter().map(|action| cell(CellKind::Ref, action.clone())).collect(),
             ..cell(CellKind::Ref, first.clone())
         },
-        None => Cell { tone: Some(Tone::Err), ..cell(CellKind::Text, NO_ACCESS) },
+        None => Cell {
+            tone: Some(Tone::Err),
+            ..cell(CellKind::Text, NO_ACCESS)
+        },
     };
     Row {
         entity: None,
@@ -3246,10 +3805,17 @@ pub(crate) fn access_body(rows: Vec<AccessRow>, total: u64, next_cursor: Option<
         columns: vec![
             column("user", "User", CellKind::User, Align::Left),
             column("role", "Role", CellKind::Label, Align::Left),
-            Column { wrap: true, ..column("actions", "Actions", CellKind::Ref, Align::Left) },
+            Column {
+                wrap: true,
+                ..column("actions", "Actions", CellKind::Ref, Align::Left)
+            },
         ],
         rows: rows.iter().map(access_row).collect(),
-        page: PageInfo { next_cursor, size: PAGE_SIZE as u32, total: Some(total) },
+        page: PageInfo {
+            next_cursor,
+            size: PAGE_SIZE as u32,
+            total: Some(total),
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -3265,7 +3831,10 @@ pub(crate) fn unlock_spec(lock: &LockRow) -> ConfirmSpec {
     let held = match lock.held_s {
         Some(secs) if lock.stale => Cell {
             row: true,
-            more: vec![Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, "stale") }],
+            more: vec![Cell {
+                tone: Some(Tone::Warn),
+                ..cell(CellKind::Badge, "stale")
+            }],
             ..cell(CellKind::Dim, ago(secs))
         },
         _ => held_cell(lock),
@@ -3289,7 +3858,10 @@ pub(crate) fn bulk_unlock_spec(held: &[LockRow], released: usize) -> ConfirmSpec
             let file = match lock.held_s {
                 Some(_) if lock.stale => Cell {
                     row: true,
-                    more: vec![Cell { tone: Some(Tone::Warn), ..cell(CellKind::Badge, "stale") }],
+                    more: vec![Cell {
+                        tone: Some(Tone::Warn),
+                        ..cell(CellKind::Badge, "stale")
+                    }],
                     ..cell(CellKind::Dim, value)
                 },
                 _ => cell(CellKind::Dim, value),
@@ -3370,7 +3942,11 @@ impl Provider for LorehubAdmin {
             SERVER_STATUS => self.server_status().await,
             SERVER_STREAMS => self.server_streams().await,
             SERVER_HEALTH => self.server_health().await,
-            other if PAGES.iter().any(|(_, _, _, _, _, _, contribution)| *contribution == other) => {
+            other
+                if PAGES
+                    .iter()
+                    .any(|(_, _, _, _, _, _, contribution)| *contribution == other) =>
+            {
                 Ok(PanelBody::new(Primitive::Empty {
                     title: "Nothing to show".to_string(),
                     detail: "This panel has no data source yet.".to_string(),

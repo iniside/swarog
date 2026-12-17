@@ -16,7 +16,8 @@ use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
-    Areas, Candidate, CreateResult, ItemSummary, NewItem, Project, Vocabulary, VocabularyValue, DEFAULT_PAGE_LIMIT, STATES,
+    Areas, Candidate, CreateResult, ItemSummary, NewItem, Project, Vocabulary, VocabularyValue, DEFAULT_PAGE_LIMIT,
+    STATES,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -306,7 +307,13 @@ fn build_chip(
             href: items_href(base, &with_filter(q, label, &value), "", &[]),
         })
         .collect();
-    FilterChip { label, value: String::new(), clear: None, options, empty }
+    FilterChip {
+        label,
+        value: String::new(),
+        clear: None,
+        options,
+        empty,
+    }
 }
 
 fn distinct_handles<'a>(
@@ -363,15 +370,39 @@ fn build_chips(
             STATES.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
             "No states",
         ),
-        build_chip(base, q, "type", str::to_string, vocab_opts(&vocabulary.types), "No types"),
-        build_chip(base, q, "priority", str::to_string, vocab_opts(&vocabulary.priorities), "No priorities"),
-        build_chip(base, q, "flag", str::to_string, vocab_opts(&vocabulary.flags), "No flags"),
+        build_chip(
+            base,
+            q,
+            "type",
+            str::to_string,
+            vocab_opts(&vocabulary.types),
+            "No types",
+        ),
+        build_chip(
+            base,
+            q,
+            "priority",
+            str::to_string,
+            vocab_opts(&vocabulary.priorities),
+            "No priorities",
+        ),
+        build_chip(
+            base,
+            q,
+            "flag",
+            str::to_string,
+            vocab_opts(&vocabulary.flags),
+            "No flags",
+        ),
         build_chip(
             base,
             q,
             "area",
             |val| area_names.get(val).cloned().unwrap_or_else(|| val.to_string()),
-            live_areas.into_iter().map(|(id, name)| (id.to_string(), name.to_string())).collect(),
+            live_areas
+                .into_iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect(),
             "No areas",
         ),
         build_chip(
@@ -429,7 +460,14 @@ async fn project_items(
     Path(key): Path<String>,
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
-    render_items(&portal, session.as_deref(), &key, Under::Tracker { items_subpath: false }, params).await
+    render_items(
+        &portal,
+        session.as_deref(),
+        &key,
+        Under::Tracker { items_subpath: false },
+        params,
+    )
+    .await
 }
 
 async fn items_page(
@@ -438,7 +476,14 @@ async fn items_page(
     Path(key): Path<String>,
     params: Result<Query<ItemsParams>, QueryRejection>,
 ) -> Response {
-    render_items(&portal, session.as_deref(), &key, Under::Tracker { items_subpath: true }, params).await
+    render_items(
+        &portal,
+        session.as_deref(),
+        &key,
+        Under::Tracker { items_subpath: true },
+        params,
+    )
+    .await
 }
 
 async fn repository_issues(
@@ -501,12 +546,24 @@ async fn render_items(
         Err(error) => return failed(portal, session, &BrowseError::from(error)).await,
     };
     let chrome = ProjectChrome::placed(&project, user.is_some(), view);
-    let base_href = if items_subpath { format!("{}/items", chrome.base) } else { chrome.href.clone() };
+    let base_href = if items_subpath {
+        format!("{}/items", chrome.base)
+    } else {
+        chrome.href.clone()
+    };
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
     match listed {
         Ok(listed) => {
             let now = now_ms();
-            let chips = build_chips(&base_href, &query, user.as_ref(), &vocabulary, &areas, &area_names, &listed.items);
+            let chips = build_chips(
+                &base_href,
+                &query,
+                user.as_ref(),
+                &vocabulary,
+                &areas,
+                &area_names,
+                &listed.items,
+            );
             let (prev, next) = items_pager(&base_href, &query, &cursor, &trail, &listed.next);
             let rows = listed
                 .items
@@ -559,7 +616,11 @@ async fn render_items(
 fn select_options(values: Vec<String>, selected_value: &str, default_first: bool) -> Vec<SelectOption> {
     let mut out: Vec<SelectOption> = values
         .into_iter()
-        .map(|v| SelectOption { selected: v == selected_value, label: v.clone(), value: v })
+        .map(|v| SelectOption {
+            selected: v == selected_value,
+            label: v.clone(),
+            value: v,
+        })
         .collect();
     if !selected_value.is_empty() && !out.iter().any(|opt| opt.selected) {
         out.push(SelectOption {
@@ -597,7 +658,11 @@ fn area_options(areas: &Areas, selected_id: &str) -> Vec<SelectOption> {
             .iter()
             .find(|a| a.id == selected_id)
             .map_or_else(|| selected_id.to_string(), |a| a.name.clone());
-        out.push(SelectOption { value: selected_id.to_string(), label, selected: true });
+        out.push(SelectOption {
+            value: selected_id.to_string(),
+            label,
+            selected: true,
+        });
     }
     out
 }
@@ -690,7 +755,17 @@ async fn new_item_page(
         Ok(place) => place,
         Err(answer) => return answer,
     };
-    render_new_item(&portal, &session, &key, repo, NewItemForm::default(), Vec::new(), None, StatusCode::OK).await
+    render_new_item(
+        &portal,
+        &session,
+        &key,
+        repo,
+        NewItemForm::default(),
+        Vec::new(),
+        None,
+        StatusCode::OK,
+    )
+    .await
 }
 
 async fn create_item(
@@ -731,7 +806,9 @@ async fn create_item(
     };
     let result = portal.gateway.tracker(Some(&bearer)).create_item(&key, &new_item).await;
     let error = match result {
-        Ok(CreateResult { created: Some(item), .. }) => {
+        Ok(CreateResult {
+            created: Some(item), ..
+        }) => {
             if valid_project_key(&item.key) {
                 let repo_href = repo.as_ref().map(|repo| repo.view.href.as_str());
                 return Redirect::to(&item_link(&key, repo_href, &item.key)).into_response();
@@ -739,7 +816,10 @@ async fn create_item(
             let error = BrowseError::Failed(format!("tracker.createItem answered invalid key {:?}", item.key));
             return failed(&portal, Some(&session), &error).await;
         }
-        Ok(CreateResult { created: None, candidates }) => {
+        Ok(CreateResult {
+            created: None,
+            candidates,
+        }) => {
             return render_new_item(&portal, &session, &key, repo, form, candidates, None, StatusCode::OK).await;
         }
         Err(error) => error,

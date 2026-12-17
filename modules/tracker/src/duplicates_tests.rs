@@ -45,31 +45,60 @@ async fn a_near_duplicate_title_answers_candidates_and_writes_nothing() {
     let pool = pool().await;
     let swg = project(&f, "SWG").await;
     let other = project(&f, "OTH").await;
-    let first = create(&f, &swg, "Gateway drops the socket on reconnect", "", "").await.created.unwrap();
-    create(&f, &other, "Gateway drops the socket on reconnect", "", "").await.created.expect("another project's item is no candidate");
+    let first = create(&f, &swg, "Gateway drops the socket on reconnect", "", "")
+        .await
+        .created
+        .unwrap();
+    create(&f, &other, "Gateway drops the socket on reconnect", "", "")
+        .await
+        .created
+        .expect("another project's item is no candidate");
 
     // Misspelled so that no word matches and only the trigram operator finds the first.
     let again = create(&f, &swg, "Gatway drop sockets reconect", "", "").await;
     assert_eq!(again.created, None);
     assert_eq!(keys(&again), ["SWG-1"]);
     let candidate = &again.candidates[0];
-    assert_eq!((candidate.title.as_str(), candidate.state.as_str()), (first.title.as_str(), "open"));
-    assert!(candidate.score >= SIMILARITY_THRESHOLD && candidate.score <= 1.0, "{}", candidate.score);
+    assert_eq!(
+        (candidate.title.as_str(), candidate.state.as_str()),
+        (first.title.as_str(), "open")
+    );
+    assert!(
+        candidate.score >= SIMILARITY_THRESHOLD && candidate.score <= 1.0,
+        "{}",
+        candidate.score
+    );
     assert_eq!(item_count(&pool, &swg).await, 1);
 
     let unrelated = create(&f, &swg, "Wallet credit rounds down", "", "").await;
-    assert_eq!(unrelated.created.expect("an unrelated title creates").key, "SWG-2", "a refused create takes no number");
+    assert_eq!(
+        unrelated.created.expect("an unrelated title creates").key,
+        "SWG-2",
+        "a refused create takes no number"
+    );
 }
 
 #[tokio::test]
 async fn a_title_whose_words_another_items_body_holds_is_a_candidate() {
     let f = fixture().await;
     let swg = project(&f, "SWG").await;
-    create(&f, &swg, "Login fails", "the refresh token rotation loses the family", "").await.created.unwrap();
+    create(
+        &f,
+        &swg,
+        "Login fails",
+        "the refresh token rotation loses the family",
+        "",
+    )
+    .await
+    .created
+    .unwrap();
     let reworded = create(&f, &swg, "token family rotation", "", "").await;
     assert_eq!(reworded.created, None);
     assert_eq!(keys(&reworded), ["SWG-1"]);
-    assert!(reworded.candidates[0].score < SIMILARITY_THRESHOLD, "found through the body, not the title");
+    assert!(
+        reworded.candidates[0].score < SIMILARITY_THRESHOLD,
+        "found through the body, not the title"
+    );
 }
 
 /// Per state, a project whose one item is in it: a create of the same title answers it as a
@@ -94,7 +123,10 @@ async fn an_item_is_a_candidate_exactly_while_its_state_is_not_closed() {
         let again = create(&f, &p, title, "", "").await;
         if CLOSED_STATES.contains(state) {
             assert!(again.candidates.is_empty(), "{state}: {:?}", again.candidates);
-            assert_eq!(again.created.expect("a closed item is no candidate").key, format!("{key}-2"));
+            assert_eq!(
+                again.created.expect("a closed item is no candidate").key,
+                format!("{key}-2")
+            );
         } else {
             assert_eq!(again.created, None, "{state}");
             assert_eq!(keys(&again), [format!("{key}-1")], "{state}");
@@ -108,12 +140,18 @@ async fn distinct_because_creates_and_is_recorded_in_history_row_one() {
     let f = fixture().await;
     let pool = pool().await;
     let swg = project(&f, "SWG").await;
-    create(&f, &swg, "Lease renew races the takeover", "", "").await.created.unwrap();
+    create(&f, &swg, "Lease renew races the takeover", "", "")
+        .await
+        .created
+        .unwrap();
     let reason = "the takeover path, not the renew path";
     let forced = create(&f, &swg, "Lease renew races the takeover", "", reason).await;
     assert!(forced.candidates.is_empty());
     let item = forced.created.expect("distinct_because skips the check");
-    assert_eq!(row_one(&pool, &item.id).await, ("create".to_string(), Some(format!("[null, \"{reason}\"]"))));
+    assert_eq!(
+        row_one(&pool, &item.id).await,
+        ("create".to_string(), Some(format!("[null, \"{reason}\"]")))
+    );
 
     let unchecked = create(&f, &swg, "Lease renew races the takeover", "", "").await;
     assert_eq!(unchecked.created, None, "the check still runs without distinct_because");
@@ -134,9 +172,18 @@ async fn a_distinct_because_naming_a_reason_tag_leaves_the_reason_create() {
     let f = fixture().await;
     let pool = pool().await;
     let swg = project(&f, "SWG").await;
-    let item = create(&f, &swg, "Purge sweep skips a tombstone", "", "purge").await.created.unwrap();
-    assert_eq!(row_one(&pool, &item.id).await, ("create".to_string(), Some(r#"[null, "purge"]"#.to_string())));
-    let plain = create(&f, &swg, "Wallet credit rounds down", "", "").await.created.unwrap();
+    let item = create(&f, &swg, "Purge sweep skips a tombstone", "", "purge")
+        .await
+        .created
+        .unwrap();
+    assert_eq!(
+        row_one(&pool, &item.id).await,
+        ("create".to_string(), Some(r#"[null, "purge"]"#.to_string()))
+    );
+    let plain = create(&f, &swg, "Wallet credit rounds down", "", "")
+        .await
+        .created
+        .unwrap();
     assert_eq!(row_one(&pool, &plain.id).await, ("create".to_string(), None));
 }
 
@@ -160,10 +207,15 @@ async fn candidates_are_capped_and_most_similar_first() {
     assert_eq!(result.candidates.len(), MAX_CANDIDATES);
     assert_eq!(result.candidates[0].key, "SWG-6");
     assert_eq!(result.candidates[1].key, "SWG-5");
-    assert!(result.candidates.windows(2).all(|w| w[0].score >= w[1].score), "{:?}", result.candidates);
+    assert!(
+        result.candidates.windows(2).all(|w| w[0].score >= w[1].score),
+        "{:?}",
+        result.candidates
+    );
 }
 
-const RAW_CREATE: &str = "SELECT out_status, out_key FROM tracker.create_item($1::uuid, $2, '', 'bug', NULL, '{}'::text[], \
+const RAW_CREATE: &str =
+    "SELECT out_status, out_key FROM tracker.create_item($1::uuid, $2, '', 'bug', NULL, '{}'::text[], \
                           NULL, $3::uuid, NULL, $3::uuid, NULL, '', NULL, $4::text[], $5::real, $6::integer, \
                           '{}'::text[], '{}'::bigint[], false, '{}'::uuid[], NULL::uuid)";
 
@@ -192,12 +244,21 @@ async fn a_session_similarity_threshold_does_not_change_detection() {
     let f = fixture().await;
     let pool = pool().await;
     let swg = project(&f, "SWG").await;
-    create(&f, &swg, "Gateway drops the socket on reconnect", "", "").await.created.unwrap();
+    create(&f, &swg, "Gateway drops the socket on reconnect", "", "")
+        .await
+        .created
+        .unwrap();
     let mut conn = pool.acquire().await.unwrap();
-    sqlx::query("SET pg_trgm.similarity_threshold = 0.95").execute(&mut *conn).await.unwrap();
+    sqlx::query("SET pg_trgm.similarity_threshold = 0.95")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     let rows = raw_create(&mut conn, &swg, "Gatway drop sockets reconect", ALICE).await;
     assert_eq!(rows, [("similar".to_string(), Some("SWG-1".to_string()))]);
-    sqlx::query("RESET pg_trgm.similarity_threshold").execute(&mut *conn).await.unwrap();
+    sqlx::query("RESET pg_trgm.similarity_threshold")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
 }
 
 /// Two users create one title in two open transactions: the second waits on the project row the
@@ -216,7 +277,10 @@ async fn a_create_waiting_on_the_project_lock_sees_the_first_create() {
     let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
     let second = tokio::spawn(async move {
         let mut tx = second_pool.begin().await.unwrap();
-        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
         pid_tx.send(pid).unwrap();
         let rows = raw_create(&mut tx, &project, &waiting, BOB).await;
         tx.commit().await.unwrap();
@@ -234,7 +298,10 @@ async fn a_create_waiting_on_the_project_lock_sees_the_first_create() {
         if wait.as_deref() == Some("Lock") {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "the second create never waited on a lock");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the second create never waited on a lock"
+        );
         assert!(!second.is_finished(), "the second create finished without waiting");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

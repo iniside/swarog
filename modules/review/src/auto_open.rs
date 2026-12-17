@@ -106,13 +106,25 @@ fn draft_title(name: &str) -> &str {
 /// Renews the claim's lease after a remote call, so the lease outlasts the next one; false once
 /// another claim took the row.
 async fn renew(svc: &Service, row: &AutoOpen) -> Result<bool, Error> {
-    svc.store.delay_auto_open(&row.id, &row.claim, LEASE).await.map_err(internal)
+    svc.store
+        .delay_auto_open(&row.id, &row.claim, LEASE)
+        .await
+        .map_err(internal)
 }
 
 async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     let repository = &row.repository;
-    let generation = svc.store.registration_generation(&svc.store.pool, repository).await.map_err(internal)?;
-    let default = match bounded("lorehub: default_branch", svc.revisions().default_branch(repository.clone())).await {
+    let generation = svc
+        .store
+        .registration_generation(&svc.store.pool, repository)
+        .await
+        .map_err(internal)?;
+    let default = match bounded(
+        "lorehub: default_branch",
+        svc.revisions().default_branch(repository.clone()),
+    )
+    .await
+    {
         Ok(Some(default)) if default.branch != row.source_branch => default,
         Ok(_) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
@@ -121,7 +133,9 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     if !renew(svc, row).await? {
         return Ok(Outcome::Lost);
     }
-    let source = svc.revisions().branch_head(repository.clone(), row.source_branch.clone());
+    let source = svc
+        .revisions()
+        .branch_head(repository.clone(), row.source_branch.clone());
     let source = match bounded("lorehub: branch_head", source).await {
         Ok(source) => source,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
@@ -130,7 +144,12 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
     if !renew(svc, row).await? {
         return Ok(Outcome::Lost);
     }
-    let target = match bounded("lorehub: branch_head", svc.revisions().branch_head(repository.clone(), default.branch.clone())).await {
+    let target = match bounded(
+        "lorehub: branch_head",
+        svc.revisions().branch_head(repository.clone(), default.branch.clone()),
+    )
+    .await
+    {
         Ok(target) => target,
         Err(e) if nothing_to_open(&e) => return finish(svc, row, Outcome::Skipped).await,
         Err(e) => return retry(svc, row, e).await,
@@ -164,8 +183,18 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         Err(e) if e.status == Status::Internal => return Err(e),
         Err(_) => return finish(svc, row, Outcome::Skipped).await,
     };
-    if svc.store.ever_opened_from_tx(&mut tx, repository, &row.source_branch).await.map_err(internal)? {
-        if !svc.store.delete_auto_open(&mut *tx, &row.id, &row.claim).await.map_err(internal)? {
+    if svc
+        .store
+        .ever_opened_from_tx(&mut tx, repository, &row.source_branch)
+        .await
+        .map_err(internal)?
+    {
+        if !svc
+            .store
+            .delete_auto_open(&mut *tx, &row.id, &row.claim)
+            .await
+            .map_err(internal)?
+        {
             return Ok(Outcome::Lost);
         }
         tx.commit().await.map_err(internal)?;
@@ -192,7 +221,12 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
         }
         Err(e) => return Err(e),
     }
-    if !svc.store.delete_auto_open(&mut *tx, &row.id, &row.claim).await.map_err(internal)? {
+    if !svc
+        .store
+        .delete_auto_open(&mut *tx, &row.id, &row.claim)
+        .await
+        .map_err(internal)?
+    {
         return Ok(Outcome::Lost);
     }
     tx.commit().await.map_err(internal)?;
@@ -201,7 +235,12 @@ async fn open_one(svc: &Service, row: &AutoOpen) -> Result<Outcome, Error> {
 
 /// Deletes the claimed row: `outcome`, or [`Outcome::Lost`] when another claim took it.
 async fn finish(svc: &Service, row: &AutoOpen, outcome: Outcome) -> Result<Outcome, Error> {
-    if svc.store.delete_auto_open(&svc.store.pool, &row.id, &row.claim).await.map_err(internal)? {
+    if svc
+        .store
+        .delete_auto_open(&svc.store.pool, &row.id, &row.claim)
+        .await
+        .map_err(internal)?
+    {
         Ok(outcome)
     } else {
         Ok(Outcome::Lost)
@@ -218,7 +257,12 @@ async fn retry(svc: &Service, row: &AutoOpen, e: Error) -> Result<Outcome, Error
         error = %e.msg,
         "review: a draft auto-open failed at a remote call"
     );
-    if svc.store.delay_auto_open(&row.id, &row.claim, delay).await.map_err(internal)? {
+    if svc
+        .store
+        .delay_auto_open(&row.id, &row.claim, delay)
+        .await
+        .map_err(internal)?
+    {
         Ok(Outcome::Retry)
     } else {
         Ok(Outcome::Lost)

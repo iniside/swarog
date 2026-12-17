@@ -165,7 +165,13 @@ impl EpicOAuthConfig {
         authorize_url: String,
         token_url: String,
     ) -> anyhow::Result<EpicOAuthConfig> {
-        check_oauth_endpoints("EPIC", &crate::epic_oauth::SPEC, &redirect_uri, &authorize_url, &token_url)?;
+        check_oauth_endpoints(
+            "EPIC",
+            &crate::epic_oauth::SPEC,
+            &redirect_uri,
+            &authorize_url,
+            &token_url,
+        )?;
         Ok(EpicOAuthConfig {
             client_secret,
             redirect_uri,
@@ -320,10 +326,7 @@ impl CredentialVerifier for OidcCredentials {
 
 /// Wraps a constructed OIDC verifier in `provider`'s credential face — shared by
 /// [`ProviderConfig::providers`] and the tests that inject a fixture verifier.
-pub(crate) fn oidc_credentials(
-    provider: &'static str,
-    verifier: Arc<OidcVerifier>,
-) -> Arc<dyn CredentialVerifier> {
+pub(crate) fn oidc_credentials(provider: &'static str, verifier: Arc<OidcVerifier>) -> Arc<dyn CredentialVerifier> {
     Arc::new(OidcCredentials { provider, verifier })
 }
 
@@ -338,8 +341,7 @@ pub(crate) fn provider_env_keys() -> impl Iterator<Item = &'static str> {
 /// without `EPIC_CLIENT_SECRET` is an operator asking for a flow that would never mount.
 const EPIC_OAUTH_VARS: &[&str] = &["EPIC_REDIRECT_URI", "EPIC_AUTHORIZE_URL", "EPIC_TOKEN_URL"];
 
-const EPIC_DEFAULT_JWKS_URL: &str =
-    "https://api.epicgames.dev/epic/oauth/v1/.well-known/jwks.json";
+const EPIC_DEFAULT_JWKS_URL: &str = "https://api.epicgames.dev/epic/oauth/v1/.well-known/jwks.json";
 const EPIC_DEFAULT_ISSUER_PREFIX: &str = "https://api.epicgames.dev/epic/oauth/v1";
 const EPIC_DEFAULT_AUTHORIZE_URL: &str = "https://www.epicgames.com/id/authorize";
 const EPIC_DEFAULT_TOKEN_URL: &str = "https://api.epicgames.dev/epic/oauth/v1/token";

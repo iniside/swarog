@@ -12,10 +12,9 @@ use axum::routing::get;
 use lifecycle::{App, Context, Module};
 
 use crate::{
-    apply_http_layers, env_rate_pair, pool_options, readyz_response, request_timeout,
-    resolve_client_tls, resolve_https_tls, retention_stall_message, serve_http, serve_https,
-    shutdown_signal, snapshot_readiness_checks, to_bind_addr, validate_pool_max, Config,
-    RateZeroPolicy, DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
+    apply_http_layers, env_rate_pair, pool_options, readyz_response, request_timeout, resolve_client_tls,
+    resolve_https_tls, retention_stall_message, serve_http, serve_https, shutdown_signal, snapshot_readiness_checks,
+    to_bind_addr, validate_pool_max, Config, RateZeroPolicy, DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
 };
 
 /// Picks the one sink a process installs on its [`push::Push`] handle, or `None`.
@@ -26,9 +25,7 @@ use crate::{
 /// processes host neither the front door's local sink nor a backplane sender, and their
 /// `send` answers `NoSink`. Two is a wiring bug with no right answer, so it fails
 /// startup instead of silently picking one.
-pub(crate) fn select_push_sink(
-    sinks: Vec<Arc<dyn push::Sink>>,
-) -> anyhow::Result<Option<Arc<dyn push::Sink>>> {
+pub(crate) fn select_push_sink(sinks: Vec<Arc<dyn push::Sink>>) -> anyhow::Result<Option<Arc<dyn push::Sink>>> {
     if sinks.len() > 1 {
         anyhow::bail!(
             "{} push sinks contributed to push::SINK_SLOT; a process resolves a target one \
@@ -98,9 +95,8 @@ pub(crate) fn apply_edge_registrations(ctx: &Context, server: &mut edge::Server)
 /// gateway can dial it on any peer and get an authoritative (possibly empty) route set
 /// rather than an `UnknownMethod → NotFound` it must special-case.
 pub(crate) fn register_process_describe(ctx: &Context, server: &mut edge::Server) -> opsapi::DescribeManifest {
-    let manifest = opsapi::DescribeManifest::concat(
-        ctx.contributions::<opsapi::DescribeManifest>(opsapi::DESCRIBE_SLOT),
-    );
+    let manifest =
+        opsapi::DescribeManifest::concat(ctx.contributions::<opsapi::DescribeManifest>(opsapi::DESCRIBE_SLOT));
     server.register_describe(manifest.clone());
     manifest
 }
@@ -193,9 +189,7 @@ pub async fn run(
         None => None,
     };
     let pipe = match &cfg.database_url {
-        Some(dsn) => Some(
-            pgpipe::Pipe::new(dsn, cfg.pipe.clone()).context("pgpipe construction failed")?,
-        ),
+        Some(dsn) => Some(pgpipe::Pipe::new(dsn, cfg.pipe.clone()).context("pgpipe construction failed")?),
         None => None,
     };
 
@@ -215,10 +209,9 @@ pub async fn run(
     //    `ctx.invalidation().register` records onto the plane; it starts after module
     //    start (the snapshot must see every registration) and stops before module stop.
     let mut invalidation = match (&pool, &cfg.database_url) {
-        (Some(_), Some(dsn)) => Some(
-            invalidation::InvalidationPlane::new(dsn.clone())
-                .context("invalidation plane construction failed")?,
-        ),
+        (Some(_), Some(dsn)) => {
+            Some(invalidation::InvalidationPlane::new(dsn.clone()).context("invalidation plane construction failed")?)
+        }
         _ => None,
     };
 
@@ -228,11 +221,9 @@ pub async fn run(
     //    on_tx finds a live durable plane) and the invalidation handle swapped in,
     //    DB-less and plane-less otherwise.
     let ctx = Arc::new(match (pool.clone(), &plane, &invalidation, &pipe) {
-        (Some(p), Some(pl), Some(inv), Some(pp)) => {
-            Context::with_db_and_transport(p, pl.transport())
-                .with_invalidation(inv.handle())
-                .with_pipe(pp.clone())
-        }
+        (Some(p), Some(pl), Some(inv), Some(pp)) => Context::with_db_and_transport(p, pl.transport())
+            .with_invalidation(inv.handle())
+            .with_pipe(pp.clone()),
         _ => Context::new(),
     });
 
@@ -395,10 +386,7 @@ pub async fn run(
             let described = register_process_describe(&ctx, &mut server);
             // Unconditional like `__describe`: every edge peer answers `cp.manifests`, an
             // empty Vec when this process hosts no provider.
-            controlplanerpc::register_face(
-                &mut server,
-                ctx.contributions(controlplane::PROVIDER_SLOT),
-            );
+            controlplanerpc::register_face(&mut server, ctx.contributions(controlplane::PROVIDER_SLOT));
             tracing::info!(
                 applied,
                 describe_ops = described.ops.len(),
@@ -437,20 +425,14 @@ pub async fn run(
     let mut base_router: Option<axum::Router> = {
         let ready_pool = pool.clone();
         let ready_checks = readiness_checks.clone();
-        Some(
-            ctx.take_router()
-                .route("/healthz", get(|| async { "ok" }))
-                .route(
-                    "/readyz",
-                    get(move || {
-                        let pool = ready_pool.clone();
-                        let checks = ready_checks.clone();
-                        async move {
-                            readyz_response(pool.as_ref(), checks, READY_CHECK_TIMEOUT).await
-                        }
-                    }),
-                ),
-        )
+        Some(ctx.take_router().route("/healthz", get(|| async { "ok" })).route(
+            "/readyz",
+            get(move || {
+                let pool = ready_pool.clone();
+                let checks = ready_checks.clone();
+                async move { readyz_response(pool.as_ref(), checks, READY_CHECK_TIMEOUT).await }
+            }),
+        ))
     };
 
     let outcome: anyhow::Result<()> = async {
@@ -548,9 +530,8 @@ pub async fn run(
             zero_policy,
         )?;
         let router = if rps > 0.0 {
-            let trusted =
-                httpmw::parse_cidrs(&std::env::var("TRUSTED_PROXY_CIDRS").unwrap_or_default())
-                    .map_err(|e| anyhow::anyhow!("parse TRUSTED_PROXY_CIDRS: {e}"))?;
+            let trusted = httpmw::parse_cidrs(&std::env::var("TRUSTED_PROXY_CIDRS").unwrap_or_default())
+                .map_err(|e| anyhow::anyhow!("parse TRUSTED_PROXY_CIDRS: {e}"))?;
             let limiter = httpmw::IpLimiter::new("http", rps, burst);
             limiter.spawn_eviction();
             tracing::info!(rps, burst, trusted_cidrs = trusted.len(), "http rate limiting enabled");

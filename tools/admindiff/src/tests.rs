@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::mock::mock_tests::FakeRepo;
 use crate::pages::{
-    Lists, MockModalExclusion, MockOpener, Modal, ModalWhy, Page, PortalModal, Route, EXCLUDED_MOCK_APPENDS, EXCLUDED_MOCK_MENUS, EXCLUDED_MOCK_MODALS, EXCLUDED_TABS,
-    LISTS, NON_TAB_KEYS, PAGE_MAP, PALETTE_ONCLICK,
+    Lists, MockModalExclusion, MockOpener, Modal, ModalWhy, Page, PortalModal, Route, EXCLUDED_MOCK_APPENDS,
+    EXCLUDED_MOCK_MENUS, EXCLUDED_MOCK_MODALS, EXCLUDED_TABS, LISTS, NON_TAB_KEYS, PAGE_MAP, PALETTE_ONCLICK,
 };
 use crate::{crawl, parse_args, run_diff, validate_renders, validated_mockup, Command, DEFAULT_BASE_URL, DEFAULT_USER};
 
@@ -17,7 +17,9 @@ impl ScratchDir {
     pub(crate) fn new(name: &str) -> ScratchDir {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join("admindiff-tests").join(format!("{name}-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir()
+            .join("admindiff-tests")
+            .join(format!("{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         ScratchDir(dir)
@@ -48,7 +50,9 @@ pub(crate) fn body(panel: bool) -> String {
     )
     .to_string();
     if panel {
-        out.push_str(r#"<section class="panel"><span class="panel-title">Panel</span><div class="panel-body"></div></section>"#);
+        out.push_str(
+            r#"<section class="panel"><span class="panel-title">Panel</span><div class="panel-body"></div></section>"#,
+        );
     }
     out
 }
@@ -81,7 +85,10 @@ fn crawl_dir(name: &str, page: &str, clean: bool) -> ScratchDir {
 fn run_diff_fails_a_page_with_zero_matched_panels_and_nothing_else_wrong() {
     let tiles_only = FakeRepo::new("diff-zero", &mock_html(&body(false)));
     let portal = crawl_dir("diff-zero-crawl", &portal_html(&body(false)), true);
-    assert!(!run_diff(tiles_only.path(), &LISTS, "index", portal.path(), false).expect("runs"), "no panel matched");
+    assert!(
+        !run_diff(tiles_only.path(), &LISTS, "index", portal.path(), false).expect("runs"),
+        "no panel matched"
+    );
 
     let with_panel = FakeRepo::new("diff-one", &mock_html(&body(true)));
     let portal = crawl_dir("diff-one-crawl", &portal_html(&body(true)), true);
@@ -93,20 +100,40 @@ fn run_diff_fails_a_page_with_zero_matched_panels_and_nothing_else_wrong() {
 fn run_diff_refuses_a_crawl_without_its_clean_marker() {
     let repo = FakeRepo::new("diff-clean", &mock_html(&body(true)));
     let dir = crawl_dir("diff-unclean-crawl", &portal_html(&body(true)), false);
-    let e = format!("{:#}", run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect_err("no CLEAN marker"));
-    assert!(e.contains("has no CLEAN marker: its crawl failed, did not finish or ran with --allow-errors"), "{e}");
+    let e = format!(
+        "{:#}",
+        run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect_err("no CLEAN marker")
+    );
+    assert!(
+        e.contains("has no CLEAN marker: its crawl failed, did not finish or ran with --allow-errors"),
+        "{e}"
+    );
     write(&dir.path().join(crawl::CLEAN_MARKER), "");
     assert!(run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs once marked clean"));
 }
 
 #[test]
 fn run_diff_refuses_a_pending_page() {
-    let pending = Page { page: "zzz", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false };
+    let pending = Page {
+        page: "zzz",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    };
     let map: Vec<Page> = PAGE_MAP.iter().copied().chain([pending]).collect();
     let repo = FakeRepo::with_map("diff-pending", &mock_html(&body(true)), &map);
     let dir = crawl_dir("diff-pending-crawl", &portal_html(&body(true)), true);
-    let lists = Lists { page_map: &map, ..LISTS };
-    let e = format!("{:#}", run_diff(repo.path(), &lists, "zzz", dir.path(), false).expect_err("pending"));
+    let lists = Lists {
+        page_map: &map,
+        ..LISTS
+    };
+    let e = format!(
+        "{:#}",
+        run_diff(repo.path(), &lists, "zzz", dir.path(), false).expect_err("pending")
+    );
     assert!(e.contains("page zzz is pending"), "{e}");
 }
 
@@ -115,17 +142,32 @@ fn run_diff_fails_on_an_unaccepted_difference_and_on_a_stale_accept_entry() {
     let repo = FakeRepo::new("diff-accept", &mock_html(&body(true)));
     let extra = format!("{}<footer></footer>", body(true));
     let dir = crawl_dir("diff-accept-crawl", &portal_html(&extra), true);
-    assert!(!run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"), "an unaccepted portal-only footer");
+    assert!(
+        !run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"),
+        "an unaccepted portal-only footer"
+    );
 
     let accept = repo.path().join("tools/admindiff/accept/index.txt");
     write(&accept, "frame div.app: portal-only footer | template choice: test\n");
-    assert!(run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"), "the accepted difference passes");
+    assert!(
+        run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"),
+        "the accepted difference passes"
+    );
 
-    write(&accept, "frame div.app: portal-only footer | template choice: test\nframe div.app: mock-only nav | gone\n");
-    assert!(!run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"), "a stale entry fails");
+    write(
+        &accept,
+        "frame div.app: portal-only footer | template choice: test\nframe div.app: mock-only nav | gone\n",
+    );
+    assert!(
+        !run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"),
+        "a stale entry fails"
+    );
 
     write(&accept, "frame div.app: portal-only footer\n");
-    assert!(run_diff(repo.path(), &LISTS, "index", dir.path(), false).is_err(), "a malformed accept file is an error");
+    assert!(
+        run_diff(repo.path(), &LISTS, "index", dir.path(), false).is_err(),
+        "a malformed accept file is an error"
+    );
 }
 
 // ---- parse_args --------------------------------------------------------------------
@@ -171,10 +213,19 @@ fn parse_args_reads_each_command_with_its_defaults() {
             allow_empty: true,
         }
     );
-    assert_eq!(args("mock --page index").expect("mock"), Command::Mock { page: "index".to_string() });
+    assert_eq!(
+        args("mock --page index").expect("mock"),
+        Command::Mock {
+            page: "index".to_string()
+        }
+    );
     assert_eq!(
         args("diff --portal target/run --text --page events").expect("diff"),
-        Command::Diff { page: "events".to_string(), portal: PathBuf::from("target/run"), text: true }
+        Command::Diff {
+            page: "events".to_string(),
+            portal: PathBuf::from("target/run"),
+            text: true
+        }
     );
 }
 
@@ -185,7 +236,10 @@ fn parse_args_rejects_unknown_missing_and_misplaced_arguments() {
     assert!(args_err("crawl --page index").starts_with("admindiff crawl: unknown argument \"--page\""));
     assert!(args_err("mock --text").starts_with("admindiff mock: unknown argument \"--text\""));
     let password = args_err("crawl --password x");
-    assert!(password.starts_with("admindiff crawl: unknown argument \"--password\""), "no password in argv");
+    assert!(
+        password.starts_with("admindiff crawl: unknown argument \"--password\""),
+        "no password in argv"
+    );
     assert!(args_err("mock").starts_with("admindiff mock: --page is required"));
     assert!(args_err("diff --page index").starts_with("admindiff diff: --portal is required"));
     assert!(args_err("diff --portal x").starts_with("admindiff diff: --page is required"));
@@ -198,12 +252,18 @@ fn parse_args_rejects_unknown_missing_and_misplaced_arguments() {
 fn run_diff_fails_on_a_repeat_entry_dead_in_the_mockup() {
     let portal = crawl_dir("diff-repeat-crawl", &portal_html(&body(true)), true);
     let live = FakeRepo::new("diff-repeat-live", &mock_html(&body(true)));
-    assert!(run_diff(live.path(), &LISTS, "index", portal.path(), false).expect("runs"), "the clean twin");
+    assert!(
+        run_diff(live.path(), &LISTS, "index", portal.path(), false).expect("runs"),
+        "the clean twin"
+    );
 
     let bars = r#"<div class="uptime"><i></i></div>"#;
     assert!(body(true).contains(bars), "the fixture holds the bars it removes");
     let dead = FakeRepo::new("diff-repeat-dead", &mock_html(&body(true).replace(bars, "")));
-    let e = format!("{:#}", run_diff(dead.path(), &LISTS, "index", portal.path(), false).expect_err("a dead REPEAT entry"));
+    let e = format!(
+        "{:#}",
+        run_diff(dead.path(), &LISTS, "index", portal.path(), false).expect_err("a dead REPEAT entry")
+    );
     assert_eq!(
         e,
         "REPEAT entries matching nothing in the mockup: .uptime > i (uptime bars: a bar's class is its sample's tone, which is data)"
@@ -217,9 +277,15 @@ fn run_diff_matches_a_hinted_accept_entry_whose_hint_has_changed() {
     let row = r#"<tr class="x"><td><span class="mono">m-1</span></td><td><span class="badge">failed</span></td></tr>"#;
     let plain = "<tbody><tr><td></td></tr>";
     assert!(body(true).contains(plain), "the fixture holds the tbody it extends");
-    let repo = FakeRepo::new("diff-hint", &mock_html(&body(true).replace(plain, &format!("{plain}{row}"))));
+    let repo = FakeRepo::new(
+        "diff-hint",
+        &mock_html(&body(true).replace(plain, &format!("{plain}{row}"))),
+    );
     let dir = crawl_dir("diff-hint-crawl", &portal_html(&body(true)), true);
-    assert!(!run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"), "the extra mock row is unaccepted");
+    assert!(
+        !run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"),
+        "the extra mock row is unaccepted"
+    );
 
     let wrapped = crate::html::parse(&format!(r#"<div class="app">{row}</div>"#)).expect("parses");
     let root = crate::skeleton::prepare(&wrapped, &[], "t").expect("has .app");
@@ -227,7 +293,10 @@ fn run_diff_matches_a_hinted_accept_entry_whose_hint_has_changed() {
     let key = format!("frame div.app > table > tbody > tr*: mock-only {label}");
     let accept = repo.path().join("tools/admindiff/accept/index.txt");
     write(&accept, &format!("{key} (\"done · m-0\") | data difference: test\n"));
-    assert!(run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"), "the hinted entry accepts the row");
+    assert!(
+        run_diff(repo.path(), &LISTS, "index", dir.path(), false).expect("runs"),
+        "the hinted entry accepts the row"
+    );
 }
 
 /// The production `validate_renders` call in `run_diff`: the clean twin's player render
@@ -237,12 +306,21 @@ fn run_diff_matches_a_hinted_accept_entry_whose_hint_has_changed() {
 fn run_diff_fails_on_a_mockup_tab_no_list_declares() {
     let portal = crawl_dir("diff-tab-crawl", &portal_html(&body(true)), true);
     let live = FakeRepo::new("diff-tab-live", &mock_html(&body(true)));
-    assert!(run_diff(live.path(), &LISTS, "index", portal.path(), false).expect("runs"), "the clean twin");
+    assert!(
+        run_diff(live.path(), &LISTS, "index", portal.path(), false).expect("runs"),
+        "the clean twin"
+    );
 
     let zzz = r#"<button class="tab" onclick="PAGES.tab='zzz';REG.render()">zzz</button>"#;
     let undeclared = FakeRepo::new("diff-tab-undeclared", &mock_html(&format!("{}{zzz}", body(true))));
-    let e = format!("{:#}", run_diff(undeclared.path(), &LISTS, "index", portal.path(), false).expect_err("an undeclared tab"));
-    assert_eq!(e, "tab drift:\n  mockup tab player.zzz is in neither PAGE_MAP nor EXCLUDED_TABS");
+    let e = format!(
+        "{:#}",
+        run_diff(undeclared.path(), &LISTS, "index", portal.path(), false).expect_err("an undeclared tab")
+    );
+    assert_eq!(
+        e,
+        "tab drift:\n  mockup tab player.zzz is in neither PAGE_MAP nor EXCLUDED_TABS"
+    );
 }
 
 /// [`validate_renders`] of `lists` against the mockup [`validated_mockup`] checks them against,
@@ -261,8 +339,21 @@ fn the_real_mockup_draws_only_declared_tabs() {
     let (id, _, _) = excluded_player_tab();
     let fewer: Vec<(&str, &str)> = EXCLUDED_TABS.iter().copied().filter(|(t, _)| *t != id).collect();
     assert_eq!(fewer.len() + 1, EXCLUDED_TABS.len(), "EXCLUDED_TABS lists {id} once");
-    let e = format!("{:#}", renders(&repo, &Lists { excluded_tabs: &fewer, ..LISTS }).expect_err("the tab undeclared"));
-    assert_eq!(e, format!("tab drift:\n  mockup tab {id} is in neither PAGE_MAP nor EXCLUDED_TABS"));
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                excluded_tabs: &fewer,
+                ..LISTS
+            }
+        )
+        .expect_err("the tab undeclared")
+    );
+    assert_eq!(
+        e,
+        format!("tab drift:\n  mockup tab {id} is in neither PAGE_MAP nor EXCLUDED_TABS")
+    );
 }
 
 /// The real mockup, rendered through node: a `NON_TAB_KEYS` key no onclick a compared render
@@ -272,8 +363,21 @@ fn the_real_mockup_draws_only_declared_tabs() {
 fn a_non_tab_key_no_compared_tab_assigns_is_stale() {
     let repo = crate::repo_root();
     let keys = [NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("repoTab", "lore-repo's file tabs")];
-    let e = format!("{:#}", renders(&repo, &Lists { non_tab_keys: &keys, ..LISTS }).expect_err("repoTab is stale"));
-    assert_eq!(e, "tab drift:\n  NON_TAB_KEYS lists PAGES.repoTab, which no onclick a compared render draws assigns");
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                non_tab_keys: &keys,
+                ..LISTS
+            }
+        )
+        .expect_err("repoTab is stale")
+    );
+    assert_eq!(
+        e,
+        "tab drift:\n  NON_TAB_KEYS lists PAGES.repoTab, which no onclick a compared render draws assigns"
+    );
 }
 
 /// The clean twin of [`a_non_tab_key_no_compared_tab_assigns_is_stale`] on the stand-in: a listed
@@ -283,8 +387,29 @@ fn a_non_tab_key_no_compared_tab_assigns_is_stale() {
 fn a_non_tab_key_a_compared_tab_assigns_is_not_stale() {
     let repo_tab = r#"<button class="tab" onclick="PAGES.repoTab='files';REG.render()">files</button>"#;
     let repo = FakeRepo::new("renders-non-tab-key", &mock_html(&format!("{}{repo_tab}", body(true))));
-    renders(repo.path(), &Lists { non_tab_keys: &[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("repoTab", "another page's tab state")], ..LISTS }).expect("repoTab is assigned");
-    let e = format!("{:#}", renders(repo.path(), &Lists { non_tab_keys: &[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("repoTab", " ")], ..LISTS }).expect_err("no reason"));
+    renders(
+        repo.path(),
+        &Lists {
+            non_tab_keys: &[
+                NON_TAB_KEYS[0],
+                NON_TAB_KEYS[1],
+                ("repoTab", "another page's tab state"),
+            ],
+            ..LISTS
+        },
+    )
+    .expect("repoTab is assigned");
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                non_tab_keys: &[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("repoTab", " ")],
+                ..LISTS
+            }
+        )
+        .expect_err("no reason")
+    );
     assert_eq!(e, "tab drift:\n  NON_TAB_KEYS repoTab has no reason");
 }
 
@@ -296,33 +421,96 @@ fn a_non_tab_key_a_compared_tab_assigns_is_not_stale() {
 fn the_declared_keys_and_appenders_fail_twice_malformed_reasonless_and_unused() {
     let repo = FakeRepo::new("renders-declared", &mock_html(&body(true)));
     renders(repo.path(), &LISTS).expect("the production lists are clean on the stand-in");
-    let keys = |k: &[(&'static str, &'static str)]| format!("{:#}", renders(repo.path(), &Lists { non_tab_keys: k, ..LISTS }).expect_err("tab drift"));
-    assert_eq!(keys(&[NON_TAB_KEYS[0], NON_TAB_KEYS[1], NON_TAB_KEYS[0]]), "tab drift:\n  NON_TAB_KEYS lists PAGES.mailTab twice");
+    let keys = |k: &[(&'static str, &'static str)]| {
+        format!(
+            "{:#}",
+            renders(
+                repo.path(),
+                &Lists {
+                    non_tab_keys: k,
+                    ..LISTS
+                }
+            )
+            .expect_err("tab drift")
+        )
+    };
+    assert_eq!(
+        keys(&[NON_TAB_KEYS[0], NON_TAB_KEYS[1], NON_TAB_KEYS[0]]),
+        "tab drift:\n  NON_TAB_KEYS lists PAGES.mailTab twice"
+    );
     let tab = concat!(
         "tab drift:\n",
         "  NON_TAB_KEYS lists PAGES.tab, which is the page map's tab\n",
         "  NON_TAB_KEYS lists PAGES.tab, which no onclick a compared render draws assigns",
     );
     assert_eq!(keys(&[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("tab", "why")]), tab);
-    assert_eq!(keys(&[("mailTab", " "), NON_TAB_KEYS[1]]), "tab drift:\n  NON_TAB_KEYS mailTab has no reason");
-    assert_eq!(keys(&[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("queueTab", "why")]), "tab drift:\n  NON_TAB_KEYS lists PAGES.queueTab, which no onclick a compared render draws assigns");
-    let e = format!("{:#}", renders(repo.path(), &Lists { non_tab_keys: &[], ..LISTS }).expect_err("mailTab undeclared"));
-    assert!(e.starts_with("mockup onclick failed:\n") && e.contains("assigns PAGES.mailTab, which is neither PAGE_MAP's tab nor a NON_TAB_KEYS key"), "{e}");
+    assert_eq!(
+        keys(&[("mailTab", " "), NON_TAB_KEYS[1]]),
+        "tab drift:\n  NON_TAB_KEYS mailTab has no reason"
+    );
+    assert_eq!(
+        keys(&[NON_TAB_KEYS[0], NON_TAB_KEYS[1], ("queueTab", "why")]),
+        "tab drift:\n  NON_TAB_KEYS lists PAGES.queueTab, which no onclick a compared render draws assigns"
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                non_tab_keys: &[],
+                ..LISTS
+            }
+        )
+        .expect_err("mailTab undeclared")
+    );
+    assert!(
+        e.starts_with("mockup onclick failed:\n")
+            && e.contains("assigns PAGES.mailTab, which is neither PAGE_MAP's tab nor a NON_TAB_KEYS key"),
+        "{e}"
+    );
 
-    let appends = |a: &[(&'static str, &'static str)]| format!("{:#}", renders(repo.path(), &Lists { excluded_mock_appends: a, ..LISTS }).expect_err("append drift"));
-    let [toast, retry, popover] = [EXCLUDED_MOCK_APPENDS[0], EXCLUDED_MOCK_APPENDS[1], EXCLUDED_MOCK_APPENDS[2]];
-    assert_eq!(appends(&[toast, retry, popover, toast]), "append drift:\n  EXCLUDED_MOCK_APPENDS lists UI.toast twice");
+    let appends = |a: &[(&'static str, &'static str)]| {
+        format!(
+            "{:#}",
+            renders(
+                repo.path(),
+                &Lists {
+                    excluded_mock_appends: a,
+                    ..LISTS
+                }
+            )
+            .expect_err("append drift")
+        )
+    };
+    let [toast, retry, popover] = [
+        EXCLUDED_MOCK_APPENDS[0],
+        EXCLUDED_MOCK_APPENDS[1],
+        EXCLUDED_MOCK_APPENDS[2],
+    ];
+    assert_eq!(
+        appends(&[toast, retry, popover, toast]),
+        "append drift:\n  EXCLUDED_MOCK_APPENDS lists UI.toast twice"
+    );
     let malformed = concat!(
         "append drift:\n",
         "  EXCLUDED_MOCK_APPENDS lists \"toast\", which is no UI.<name> call\n",
         "  EXCLUDED_MOCK_APPENDS lists toast, which drew no element an onclick a compared render draws appended",
     );
     assert_eq!(appends(&[toast, retry, popover, ("toast", "why")]), malformed);
-    assert_eq!(appends(&[("UI.toast", " "), retry, popover]), "append drift:\n  EXCLUDED_MOCK_APPENDS UI.toast has no reason");
+    assert_eq!(
+        appends(&[("UI.toast", " "), retry, popover]),
+        "append drift:\n  EXCLUDED_MOCK_APPENDS UI.toast has no reason"
+    );
     let unused = "append drift:\n  EXCLUDED_MOCK_APPENDS lists UI.copied, which drew no element an onclick a compared render draws appended";
     assert_eq!(appends(&[toast, retry, popover, ("UI.copied", "why")]), unused);
     let e = appends(&[]);
-    assert!(e.starts_with("mockup onclick failed:\n") && e.contains("appended <div> under UI.toast, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"), "{e}");
+    assert!(
+        e.starts_with("mockup onclick failed:\n")
+            && e.contains(
+                "appended <div> under UI.toast, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"
+            ),
+        "{e}"
+    );
 }
 
 /// The real mockup, rendered through node: every menu it draws on a compared page is a menu
@@ -330,15 +518,51 @@ fn the_declared_keys_and_appenders_fail_twice_malformed_reasonless_and_unused() 
 #[test]
 fn the_real_mockup_draws_only_declared_menus() {
     let repo = crate::repo_root();
-    let fewer: Vec<crate::pages::Page> = PAGE_MAP.iter().copied().filter(|p| p.id() != "players.menu.user").collect();
+    let fewer: Vec<crate::pages::Page> = PAGE_MAP
+        .iter()
+        .copied()
+        .filter(|p| p.id() != "players.menu.user")
+        .collect();
     assert_eq!(fewer.len() + 1, PAGE_MAP.len(), "PAGE_MAP lists players.menu.user");
-    let e = format!("{:#}", renders(&repo, &Lists { page_map: &fewer, ..LISTS }).expect_err("players' user menu undeclared"));
-    assert_eq!(e, "menu drift:\n  mockup menu players.menu.user is not a PAGE_MAP menu entry");
-    let events = PAGE_MAP.iter().find(|p| p.page == "events").expect("PAGE_MAP lists events");
-    let menu = crate::pages::Menu { mock: "user", kind: "player" };
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                page_map: &fewer,
+                ..LISTS
+            }
+        )
+        .expect_err("players' user menu undeclared")
+    );
+    assert_eq!(
+        e,
+        "menu drift:\n  mockup menu players.menu.user is not a PAGE_MAP menu entry"
+    );
+    let events = PAGE_MAP
+        .iter()
+        .find(|p| p.page == "events")
+        .expect("PAGE_MAP lists events");
+    let menu = crate::pages::Menu {
+        mock: "user",
+        kind: "player",
+    };
     let mut more = PAGE_MAP.to_vec();
-    more.push(crate::pages::Page { menu: Some(menu), ..*events });
-    let e = format!("{:#}", renders(&repo, &Lists { page_map: &more, ..LISTS }).expect_err("events draws no user menu"));
+    more.push(crate::pages::Page {
+        menu: Some(menu),
+        ..*events
+    });
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                page_map: &more,
+                ..LISTS
+            }
+        )
+        .expect_err("events draws no user menu")
+    );
     assert_eq!(e, "P.events draws no user menu; the mockup has no such menu");
 }
 
@@ -348,13 +572,47 @@ fn the_real_mockup_draws_only_declared_menus() {
 #[test]
 fn the_real_mockup_defines_only_declared_menus() {
     let repo = crate::repo_root();
-    let fewer: Vec<(&str, &str)> = EXCLUDED_MOCK_MENUS.iter().copied().filter(|(id, _)| *id != "repo").collect();
-    assert_eq!(fewer.len() + 1, EXCLUDED_MOCK_MENUS.len(), "EXCLUDED_MOCK_MENUS lists repo");
-    let e = format!("{:#}", renders(&repo, &Lists { excluded_mock_menus: &fewer, ..LISTS }).expect_err("repo undeclared"));
-    assert_eq!(e, "menu drift:\n  mockup menu repo is in neither PAGE_MAP nor EXCLUDED_MOCK_MENUS");
+    let fewer: Vec<(&str, &str)> = EXCLUDED_MOCK_MENUS
+        .iter()
+        .copied()
+        .filter(|(id, _)| *id != "repo")
+        .collect();
+    assert_eq!(
+        fewer.len() + 1,
+        EXCLUDED_MOCK_MENUS.len(),
+        "EXCLUDED_MOCK_MENUS lists repo"
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                excluded_mock_menus: &fewer,
+                ..LISTS
+            }
+        )
+        .expect_err("repo undeclared")
+    );
+    assert_eq!(
+        e,
+        "menu drift:\n  mockup menu repo is in neither PAGE_MAP nor EXCLUDED_MOCK_MENUS"
+    );
     let more: Vec<(&str, &str)> = EXCLUDED_MOCK_MENUS.iter().copied().chain([("zzz", "why")]).collect();
-    let e = format!("{:#}", renders(&repo, &Lists { excluded_mock_menus: &more, ..LISTS }).expect_err("zzz is stale"));
-    assert_eq!(e, "menu drift:\n  EXCLUDED_MOCK_MENUS lists zzz, which the mockup registry does not define");
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                excluded_mock_menus: &more,
+                ..LISTS
+            }
+        )
+        .expect_err("zzz is stale")
+    );
+    assert_eq!(
+        e,
+        "menu drift:\n  EXCLUDED_MOCK_MENUS lists zzz, which the mockup registry does not define"
+    );
 }
 
 /// Menus are inventoried on every compared page and tab: the real player page draws its user
@@ -365,11 +623,23 @@ fn the_real_mockup_defines_only_declared_menus() {
 #[test]
 fn a_real_mockup_tab_entry_needs_its_menu_entries() {
     let repo = crate::repo_root();
-    let player = PAGE_MAP.iter().find(|p| p.page == "player" && p.tab.is_none() && p.is_page()).expect("PAGE_MAP lists player");
-    let user = PAGE_MAP.iter().find(|p| p.id() == "player.menu.user").expect("PAGE_MAP lists player.menu.user");
+    let player = PAGE_MAP
+        .iter()
+        .find(|p| p.page == "player" && p.tab.is_none() && p.is_page())
+        .expect("PAGE_MAP lists player");
+    let user = PAGE_MAP
+        .iter()
+        .find(|p| p.id() == "player.menu.user")
+        .expect("PAGE_MAP lists player.menu.user");
     let (id, tab, _) = excluded_player_tab();
-    let tab_page = crate::pages::Page { tab: Some(tab), ..*player };
-    let tab_user = crate::pages::Page { tab: Some(tab), ..*user };
+    let tab_page = crate::pages::Page {
+        tab: Some(tab),
+        ..*player
+    };
+    let tab_user = crate::pages::Page {
+        tab: Some(tab),
+        ..*user
+    };
     let tab_user_id = tab_user.id();
     assert_eq!(tab_user_id, format!("{id}.menu.user"));
     let tabs: Vec<(&str, &str)> = EXCLUDED_TABS.iter().copied().filter(|(t, _)| *t != id).collect();
@@ -378,28 +648,56 @@ fn a_real_mockup_tab_entry_needs_its_menu_entries() {
         "player.menu.user" => Some(tab_user_id.as_str()),
         _ => None,
     };
-    let on_tab: Vec<MockModalExclusion> = EXCLUDED_MOCK_MODALS.iter().filter_map(|x| rehost(x.host).map(|host| MockModalExclusion { host, ..*x })).collect();
+    let on_tab: Vec<MockModalExclusion> = EXCLUDED_MOCK_MODALS
+        .iter()
+        .filter_map(|x| rehost(x.host).map(|host| MockModalExclusion { host, ..*x }))
+        .collect();
     let mock_modals = mock_modals(&on_tab);
     let bare: Vec<Page> = PAGE_MAP.iter().copied().chain([tab_page]).collect();
-    let lists = Lists { page_map: &bare, excluded_tabs: &tabs, excluded_mock_modals: &mock_modals, ..LISTS };
-    let e = format!("{:#}", renders(&repo, &lists).expect_err("the tab draws the user menu undeclared"));
-    assert_eq!(e, format!("menu drift:\n  mockup menu {tab_user_id} is not a PAGE_MAP menu entry"));
+    let lists = Lists {
+        page_map: &bare,
+        excluded_tabs: &tabs,
+        excluded_mock_modals: &mock_modals,
+        ..LISTS
+    };
+    let e = format!(
+        "{:#}",
+        renders(&repo, &lists).expect_err("the tab draws the user menu undeclared")
+    );
+    assert_eq!(
+        e,
+        format!("menu drift:\n  mockup menu {tab_user_id} is not a PAGE_MAP menu entry")
+    );
     let page_map: Vec<Page> = PAGE_MAP.iter().copied().chain([tab_page, tab_user]).collect();
-    renders(&repo, &Lists { page_map: &page_map, ..lists }).expect("the tab's user menu is a menu entry");
+    renders(
+        &repo,
+        &Lists {
+            page_map: &page_map,
+            ..lists
+        },
+    )
+    .expect("the tab's user menu is a menu entry");
 }
 
 /// The first `EXCLUDED_TABS` tab of the player page, as `(<id>, <tab>, <reason>)`: a tab the real
 /// mockup draws that no `PAGE_MAP` entry diffs, whichever tab ports have landed.
 pub(crate) fn excluded_player_tab() -> (&'static str, &'static str, &'static str) {
-    let tab = EXCLUDED_TABS.iter().find_map(|&(id, why)| Some((id, id.strip_prefix("player.")?, why)));
+    let tab = EXCLUDED_TABS
+        .iter()
+        .find_map(|&(id, why)| Some((id, id.strip_prefix("player.")?, why)));
     tab.expect("EXCLUDED_TABS lists a player tab")
 }
 
 /// The portal side of the stand-in's `players.menu.user`: the same menu body, unlabelled, in the
 /// portal's popover.
 fn players_user_menu(extra: &str) -> String {
-    let same = crate::mock::mock_tests::MOCK_MENU.replace("{id}", "user").replace("{arg}", "players").replace("{run}", "");
-    let same = same.replace(r#"<div class="frag"><span class="frag-label">user</span>"#, "").replacen("</div></div>", "</div>", 1);
+    let same = crate::mock::mock_tests::MOCK_MENU
+        .replace("{id}", "user")
+        .replace("{arg}", "players")
+        .replace("{run}", "");
+    let same = same
+        .replace(r#"<div class="frag"><span class="frag-label">user</span>"#, "")
+        .replacen("</div></div>", "</div>", 1);
     format!(r#"<div class="menu" data-menu-popup="">{same}{extra}</div>"#)
 }
 
@@ -412,18 +710,41 @@ fn run_diff_compares_a_menu_target_by_its_menu() {
     let dir = ScratchDir::new("diff-menu-crawl");
     write(&dir.path().join(crawl::CLEAN_MARKER), "");
     write(&dir.path().join("players.menu.user.html"), &players_user_menu(""));
-    assert!(run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect("runs"), "the same menu is clean");
+    assert!(
+        run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect("runs"),
+        "the same menu is clean"
+    );
     let more = players_user_menu(r#"<div class="menu-item"><span>more</span></div>"#);
     write(&dir.path().join("players.menu.user.html"), &more);
-    assert!(!run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect("runs"), "a portal-only item");
+    assert!(
+        !run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect("runs"),
+        "a portal-only item"
+    );
 }
 
 /// The production page map with its modal entries replaced by one stand-in modal of `index`,
 /// `index.modal.test`, so a modal diff test reads no production modal entry.
 fn modal_map() -> Vec<Page> {
-    let index = PAGE_MAP.iter().find(|p| p.id() == "index").expect("PAGE_MAP lists index");
-    let modal = Modal { id: "test", opener: "testOpener", args: &["a"], module: "test", action: "do" };
-    PAGE_MAP.iter().copied().filter(|p| p.modal.is_none()).chain([Page { modal: Some(modal), ..*index }]).collect()
+    let index = PAGE_MAP
+        .iter()
+        .find(|p| p.id() == "index")
+        .expect("PAGE_MAP lists index");
+    let modal = Modal {
+        id: "test",
+        opener: "testOpener",
+        args: &["a"],
+        module: "test",
+        action: "do",
+    };
+    PAGE_MAP
+        .iter()
+        .copied()
+        .filter(|p| p.modal.is_none())
+        .chain([Page {
+            modal: Some(modal),
+            ..*index
+        }])
+        .collect()
 }
 
 /// A modal target compares the two `.modal` dialogs, not the pages, and needs no panel: the
@@ -446,15 +767,34 @@ fn run_diff_compares_a_modal_target_by_its_modal() {
     let dir = ScratchDir::new("diff-modal-crawl");
     write(&dir.path().join(crawl::CLEAN_MARKER), "");
     write(&dir.path().join("index.modal.test.html"), &modal(""));
-    let lists = Lists { page_map: &map, ..LISTS };
-    assert!(run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"), "the same dialog is clean");
+    let lists = Lists {
+        page_map: &map,
+        ..LISTS
+    };
+    assert!(
+        run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"),
+        "the same dialog is clean"
+    );
     let open = r#"<div class="scrim" data-scrim=""><div class="modal">"#;
-    let beside = modal("").replacen(open, r#"<div class="scrim" data-scrim=""><div class="scrim-note"><span></span></div><div class="modal">"#, 1);
+    let beside = modal("").replacen(
+        open,
+        r#"<div class="scrim" data-scrim=""><div class="scrim-note"><span></span></div><div class="modal">"#,
+        1,
+    );
     assert!(beside != modal(""), "the sibling is added: {beside}");
     write(&dir.path().join("index.modal.test.html"), &beside);
-    assert!(run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"), "a portal-only sibling of the .modal");
-    write(&dir.path().join("index.modal.test.html"), &modal(r#"<div class="modal-note"></div>"#));
-    assert!(!run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"), "a portal-only child");
+    assert!(
+        run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"),
+        "a portal-only sibling of the .modal"
+    );
+    write(
+        &dir.path().join("index.modal.test.html"),
+        &modal(r#"<div class="modal-note"></div>"#),
+    );
+    assert!(
+        !run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect("runs"),
+        "a portal-only child"
+    );
 }
 
 /// A clean crawl with no output for a menu or modal target skipped it as EMPTY: the diff names
@@ -467,13 +807,22 @@ fn run_diff_names_a_menu_or_modal_target_the_crawl_skipped() {
     let dir = ScratchDir::new("diff-skipped-crawl");
     write(&dir.path().join(crawl::CLEAN_MARKER), "");
     let shown = dir.path().display();
-    let lists = Lists { page_map: &map, ..LISTS };
-    let e = format!("{:#}", run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect_err("no modal"));
+    let lists = Lists {
+        page_map: &map,
+        ..LISTS
+    };
+    let e = format!(
+        "{:#}",
+        run_diff(repo.path(), &lists, "index.modal.test", dir.path(), false).expect_err("no modal")
+    );
     let want = format!(
         "{shown} has no index.modal.test modal: the crawl skipped it as EMPTY (index was skipped or drew no test/do opener) or predates the entry"
     );
     assert_eq!(e, want);
-    let e = format!("{:#}", run_diff(repo.path(), &lists, "players.menu.user", dir.path(), false).expect_err("no menu"));
+    let e = format!(
+        "{:#}",
+        run_diff(repo.path(), &lists, "players.menu.user", dir.path(), false).expect_err("no menu")
+    );
     let want = format!(
         "{shown} has no players.menu.user menu: the crawl skipped it as EMPTY (players was skipped or drew no player menu) or predates the entry"
     );
@@ -489,14 +838,40 @@ fn run_diff_names_a_menu_or_modal_target_the_crawl_skipped() {
 /// diffed with the unforced production entry draws no user menu on players and fails.
 #[test]
 fn run_diff_opens_a_menu_of_a_forced_host_on_the_forced_render() {
-    let forced: Vec<Page> = PAGE_MAP.iter().map(|p| Page { force: p.id() == "players", ..*p }).collect();
-    assert_eq!(forced.iter().filter(|p| p.force).count(), 1, "PAGE_MAP lists players once");
+    let forced: Vec<Page> = PAGE_MAP
+        .iter()
+        .map(|p| Page {
+            force: p.id() == "players",
+            ..*p
+        })
+        .collect();
+    assert_eq!(
+        forced.iter().filter(|p| p.force).count(),
+        1,
+        "PAGE_MAP lists players once"
+    );
     let repo = FakeRepo::with_map("diff-forced-menu", &mock_html(&body(true)), &forced);
     let dir = ScratchDir::new("diff-forced-menu-crawl");
     write(&dir.path().join(crawl::CLEAN_MARKER), "");
     write(&dir.path().join("players.menu.user.html"), &players_user_menu(""));
-    assert!(run_diff(repo.path(), &Lists { page_map: &forced, ..LISTS }, "players.menu.user", dir.path(), false).expect("runs"), "the forced host's menu is clean");
-    let e = format!("{:#}", run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect_err("unforced"));
+    assert!(
+        run_diff(
+            repo.path(),
+            &Lists {
+                page_map: &forced,
+                ..LISTS
+            },
+            "players.menu.user",
+            dir.path(),
+            false
+        )
+        .expect("runs"),
+        "the forced host's menu is clean"
+    );
+    let e = format!(
+        "{:#}",
+        run_diff(repo.path(), &LISTS, "players.menu.user", dir.path(), false).expect_err("unforced")
+    );
     assert_eq!(e, "P.players draws no user menu; the mockup has no such menu");
 }
 
@@ -533,30 +908,72 @@ fn opener_repo(name: &str, drawn: &[(&str, &str)]) -> FakeRepo {
 
 /// An exclusion of `PAGES.<name>` on `host` whose portal side is absent, waiting for `lore`.
 fn pages_modal<'a>(host: &'a str, name: &'a str, why: &'a str) -> MockModalExclusion<'a> {
-    MockModalExclusion { host, opener: MockOpener::Pages(name), portal: PortalModal::Absent("lore"), why }
+    MockModalExclusion {
+        host,
+        opener: MockOpener::Pages(name),
+        portal: PortalModal::Absent("lore"),
+        why,
+    }
 }
 
 /// `EXCLUDED_MOCK_MODALS` with `more` added.
 fn mock_modals<'a>(more: &[MockModalExclusion<'a>]) -> Vec<MockModalExclusion<'a>> {
-    EXCLUDED_MOCK_MODALS.iter().copied().chain(more.iter().copied()).collect()
+    EXCLUDED_MOCK_MODALS
+        .iter()
+        .copied()
+        .chain(more.iter().copied())
+        .collect()
 }
 
 /// A modal opener the mockup draws on a compared page or in a compared menu fails unless
 /// `EXCLUDED_MOCK_MODALS` lists it for that host; listed, it passes.
 #[test]
 fn an_unlisted_mockup_modal_fails_and_a_listed_one_passes() {
-    let repo = opener_repo("modal-unlisted", &[("index", "PAGES.extraModal('x')"), ("players.menu.user", "PAGES.extraModal('y')")]);
-    let listed = mock_modals(&[pages_modal("index", "extraModal", "why"), pages_modal("players.menu.user", "extraModal", "why")]);
-    renders(repo.path(), &Lists { excluded_mock_modals: &listed, ..LISTS }).expect("both listed");
+    let repo = opener_repo(
+        "modal-unlisted",
+        &[
+            ("index", "PAGES.extraModal('x')"),
+            ("players.menu.user", "PAGES.extraModal('y')"),
+        ],
+    );
+    let listed = mock_modals(&[
+        pages_modal("index", "extraModal", "why"),
+        pages_modal("players.menu.user", "extraModal", "why"),
+    ]);
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &listed,
+            ..LISTS
+        },
+    )
+    .expect("both listed");
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("both unlisted"));
     let want = concat!(
         "modal drift:\n",
         "  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS\n",
         "  mockup modal players.menu.user PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS",
     );
-    assert_eq!(e, format!("{want}{}", unproven_claims("players.menu.user", "PAGES.extraModal")));
-    let both = mock_modals(&[pages_modal("index", "extraModal", "why"), pages_modal("players.menu.user", "extraModal", "why"), pages_modal("index", "extraModal", " ")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &both, ..LISTS }).expect_err("twice"));
+    assert_eq!(
+        e,
+        format!("{want}{}", unproven_claims("players.menu.user", "PAGES.extraModal"))
+    );
+    let both = mock_modals(&[
+        pages_modal("index", "extraModal", "why"),
+        pages_modal("players.menu.user", "extraModal", "why"),
+        pages_modal("index", "extraModal", " "),
+    ]);
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &both,
+                ..LISTS
+            }
+        )
+        .expect_err("twice")
+    );
     let want = concat!(
         "modal drift:\n",
         "  index PAGES.extraModal is listed in EXCLUDED_MOCK_MODALS and again in EXCLUDED_MOCK_MODALS\n",
@@ -564,14 +981,27 @@ fn an_unlisted_mockup_modal_fails_and_a_listed_one_passes() {
     );
     assert_eq!(e, want);
     let mapped = mock_modals(&[pages_modal("events", "skipPoison", "why")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &mapped, ..LISTS }).expect_err("mapped too"));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &mapped,
+                ..LISTS
+            }
+        )
+        .expect_err("mapped too")
+    );
     let want = concat!(
         "modal drift:\n",
         "  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS\n",
         "  mockup modal events PAGES.skipPoison is listed in PAGE_MAP and again in EXCLUDED_MOCK_MODALS\n",
         "  mockup modal players.menu.user PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS",
     );
-    assert_eq!(e, format!("{want}{}", unproven_claims("players.menu.user", "PAGES.extraModal")));
+    assert_eq!(
+        e,
+        format!("{want}{}", unproven_claims("players.menu.user", "PAGES.extraModal"))
+    );
 }
 
 /// The drift line of each production `EXCLUDED_MODALS` no-opener claim hosted by `host`, each
@@ -593,9 +1023,30 @@ fn unproven_claims(host: &str, opener: &str) -> String {
 #[test]
 fn a_stale_mock_modal_exclusion_fails() {
     let repo = opener_repo("modal-stale", &[("index", "PAGES.extraModal('x')")]);
-    renders(repo.path(), &Lists { excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]), ..LISTS }).expect("drawn");
-    let stale = mock_modals(&[pages_modal("index", "extraModal", "why"), pages_modal("index", "ghost", "why"), pages_modal("config", "createKey", "why")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &stale, ..LISTS }).expect_err("stale"));
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]),
+            ..LISTS
+        },
+    )
+    .expect("drawn");
+    let stale = mock_modals(&[
+        pages_modal("index", "extraModal", "why"),
+        pages_modal("index", "ghost", "why"),
+        pages_modal("config", "createKey", "why"),
+    ]);
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &stale,
+                ..LISTS
+            }
+        )
+        .expect_err("stale")
+    );
     let want = concat!(
         "modal drift:\n",
         "  EXCLUDED_MOCK_MODALS lists index PAGES.ghost, which no compared index mockup render draws as a modal\n",
@@ -611,11 +1062,24 @@ fn an_opener_that_appends_no_scrim_is_no_modal() {
     let repo = opener_repo("modal-toast", &[("index", "PAGES.toastOnly('x')")]);
     renders(repo.path(), &LISTS).expect("a toast is no modal");
     let listed = mock_modals(&[pages_modal("index", "toastOnly", "why")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &listed, ..LISTS }).expect_err("stale"));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &listed,
+                ..LISTS
+            }
+        )
+        .expect_err("stale")
+    );
     assert_eq!(e, "modal drift:\n  EXCLUDED_MOCK_MODALS lists index PAGES.toastOnly, which no compared index mockup render draws as a modal");
     let modal = opener_repo("modal-toast-twin", &[("index", "PAGES.extraModal('x')")]);
     let e = format!("{:#}", renders(modal.path(), &LISTS).expect_err("a modal"));
-    assert_eq!(e, "modal drift:\n  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
+    assert_eq!(
+        e,
+        "modal drift:\n  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+    );
 }
 
 /// A body that re-renders the page (`REG.render()`, whose body assignment the harness stops)
@@ -627,9 +1091,22 @@ fn an_onclick_that_re_renders_is_no_error_and_no_modal() {
     let switch = "PAGES.mailTab='x';REG.render()";
     let repo = opener_repo("modal-rerender", &[("index", "PAGES.rerender('x')"), ("index", switch)]);
     renders(repo.path(), &LISTS).expect("a re-render is no error and no modal");
-    let switched = MockModalExclusion { opener: MockOpener::Onclick(switch), ..pages_modal("index", "", "why") };
+    let switched = MockModalExclusion {
+        opener: MockOpener::Onclick(switch),
+        ..pages_modal("index", "", "why")
+    };
     let listed = mock_modals(&[pages_modal("index", "rerender", "why"), switched]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &listed, ..LISTS }).expect_err("stale"));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &listed,
+                ..LISTS
+            }
+        )
+        .expect_err("stale")
+    );
     let want = concat!(
         "modal drift:\n",
         "  EXCLUDED_MOCK_MODALS lists index PAGES.rerender, which no compared index mockup render draws as a modal\n",
@@ -643,10 +1120,19 @@ fn an_onclick_that_re_renders_is_no_error_and_no_modal() {
 #[test]
 fn an_onclick_that_opens_after_a_re_render_or_assigns_the_body_is_seen() {
     let repo = opener_repo("modal-rerender-open", &[("index", "REG.render();PAGES.extraModal()")]);
-    let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("opens after the re-render"));
-    assert_eq!(e, "modal drift:\n  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
+    let e = format!(
+        "{:#}",
+        renders(repo.path(), &LISTS).expect_err("opens after the re-render")
+    );
+    assert_eq!(
+        e,
+        "modal drift:\n  mockup modal index PAGES.extraModal is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+    );
     let bare = opener_repo("modal-bare-body", &[("index", "document.body.innerHTML = ''")]);
-    let e = format!("{:#}", renders(bare.path(), &LISTS).expect_err("a bare body assignment"));
+    let e = format!(
+        "{:#}",
+        renders(bare.path(), &LISTS).expect_err("a bare body assignment")
+    );
     assert_eq!(e, "mockup onclick failed:\n  onclick \"document.body.innerHTML = ''\" drawn on index threw in the harness: assigned document.body.innerHTML outside every REG call");
 }
 
@@ -655,7 +1141,11 @@ fn an_onclick_that_opens_after_a_re_render_or_assigns_the_body_is_seen() {
 /// unlisted it fails.
 #[test]
 fn a_modal_is_what_a_modal_opener_draws_whatever_its_class() {
-    let drawn = [("index", "PAGES.classListModal()"), ("index", "PAGES.wideModal()"), ("index", "PAGES.sheetModal()")];
+    let drawn = [
+        ("index", "PAGES.classListModal()"),
+        ("index", "PAGES.wideModal()"),
+        ("index", "PAGES.sheetModal()"),
+    ];
     let repo = opener_repo("modal-class-token", &drawn);
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("three modals"));
     let want = concat!(
@@ -673,7 +1163,8 @@ fn a_modal_is_what_a_modal_opener_draws_whatever_its_class() {
 fn a_modal_or_menu_target_renders_its_element_by_class_token() {
     let repo = opener_repo("render-class-token", &[]);
     for opener in ["classListModal", "wideModal"] {
-        let html = crate::mock::render_modal(repo.path(), opener, &["a"]).unwrap_or_else(|e| panic!("PAGES.{opener}: {e:#}"));
+        let html =
+            crate::mock::render_modal(repo.path(), opener, &["a"]).unwrap_or_else(|e| panic!("PAGES.{opener}: {e:#}"));
         assert_eq!(html, r#"<div class="scrim"></div>"#, "PAGES.{opener}");
     }
     let script = concat!(
@@ -681,10 +1172,20 @@ fn a_modal_or_menu_target_renders_its_element_by_class_token() {
         " if (id === \"wide\") el.className = \"menu wide\"; else el.classList.add(\"menu\");",
         " el.innerHTML = '<div class=\"menu-item\"></div>'; document.body.appendChild(el); } });\n",
     );
-    let menus = FakeRepo::with_openers("render-menu-class-token", &mock_html(&body(true)), PAGE_MAP, &[], script);
+    let menus = FakeRepo::with_openers(
+        "render-menu-class-token",
+        &mock_html(&body(true)),
+        PAGE_MAP,
+        &[],
+        script,
+    );
     for id in ["listed", "wide"] {
-        let html = crate::mock::render_menu(menus.path(), id, Some("players")).unwrap_or_else(|e| panic!("menu {id}: {e:#}"));
-        assert_eq!(html, r#"<div class="menu"><div class="menu-item"></div></div>"#, "menu {id}");
+        let html =
+            crate::mock::render_menu(menus.path(), id, Some("players")).unwrap_or_else(|e| panic!("menu {id}: {e:#}"));
+        assert_eq!(
+            html, r#"<div class="menu"><div class="menu-item"></div></div>"#,
+            "menu {id}"
+        );
     }
 }
 
@@ -693,7 +1194,13 @@ fn a_modal_or_menu_target_renders_its_element_by_class_token() {
 /// makes. Timers that never stop fail by name.
 #[test]
 fn a_deferred_opener_is_a_modal_and_endless_timers_fail() {
-    let repo = opener_repo("modal-deferred", &[("index", "PAGES.deferredModal()"), ("index", "setInterval(function () { PAGES.testOpener(); }, 10)")]);
+    let repo = opener_repo(
+        "modal-deferred",
+        &[
+            ("index", "PAGES.deferredModal()"),
+            ("index", "setInterval(function () { PAGES.testOpener(); }, 10)"),
+        ],
+    );
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("deferred modals"));
     let want = concat!(
         "modal drift:\n",
@@ -710,7 +1217,13 @@ fn a_deferred_opener_is_a_modal_and_endless_timers_fail() {
 /// the modal behind the guard is seen.
 #[test]
 fn a_guarded_opener_is_a_modal() {
-    let repo = opener_repo("modal-guarded", &[("index", "if (this.closest('tr')) PAGES.extraModal()"), ("index", "if (this.querySelector('input').value) PAGES.testOpener()")]);
+    let repo = opener_repo(
+        "modal-guarded",
+        &[
+            ("index", "if (this.closest('tr')) PAGES.extraModal()"),
+            ("index", "if (this.querySelector('input').value) PAGES.testOpener()"),
+        ],
+    );
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("guarded modals"));
     let want = concat!(
         "modal drift:\n",
@@ -726,7 +1239,10 @@ fn a_guarded_opener_is_a_modal() {
 fn an_onclick_that_throws_fails_by_name() {
     let repo = opener_repo("modal-boom", &[("index", "PAGES.boom('x')")]);
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("throws"));
-    assert_eq!(e, "mockup onclick failed:\n  onclick \"PAGES.boom('x')\" drawn on index threw in the harness: kaboom");
+    assert_eq!(
+        e,
+        "mockup onclick failed:\n  onclick \"PAGES.boom('x')\" drawn on index threw in the harness: kaboom"
+    );
     let twin = opener_repo("modal-boom-twin", &[("index", "PAGES.toastOnly('x')")]);
     renders(twin.path(), &LISTS).expect("no throw");
 }
@@ -738,11 +1254,34 @@ fn an_onclick_that_throws_fails_by_name() {
 fn a_scrim_outside_every_pages_call_is_a_modal_of_its_onclick() {
     let repo = opener_repo("modal-inline", &[("index", "inlineScrim()")]);
     let e = format!("{:#}", renders(repo.path(), &LISTS).expect_err("unlisted"));
-    assert_eq!(e, "modal drift:\n  mockup modal index onclick \"inlineScrim()\" is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
-    let inline = MockModalExclusion { opener: MockOpener::Onclick("inlineScrim()"), ..pages_modal("index", "", "why") };
-    renders(repo.path(), &Lists { excluded_mock_modals: &mock_modals(&[inline]), ..LISTS }).expect("listed as its onclick");
+    assert_eq!(
+        e,
+        "modal drift:\n  mockup modal index onclick \"inlineScrim()\" is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+    );
+    let inline = MockModalExclusion {
+        opener: MockOpener::Onclick("inlineScrim()"),
+        ..pages_modal("index", "", "why")
+    };
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &mock_modals(&[inline]),
+            ..LISTS
+        },
+    )
+    .expect("listed as its onclick");
     let named = mock_modals(&[pages_modal("index", "inlineScrim", "why")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &named, ..LISTS }).expect_err("no PAGES function"));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &named,
+                ..LISTS
+            }
+        )
+        .expect_err("no PAGES function")
+    );
     let want = concat!(
         "modal drift:\n",
         "  mockup modal index onclick \"inlineScrim()\" is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS\n",
@@ -757,13 +1296,49 @@ fn a_scrim_outside_every_pages_call_is_a_modal_of_its_onclick() {
 #[test]
 fn a_body_calling_two_pages_functions_has_a_modal_of_each_that_appends_one() {
     let repo = opener_repo("modal-two", &[("index", "PAGES.toastOnly();PAGES.extraModal()")]);
-    renders(repo.path(), &Lists { excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]), ..LISTS }).expect("one modal");
-    let toast = mock_modals(&[pages_modal("index", "extraModal", "why"), pages_modal("index", "toastOnly", "why")]);
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &toast, ..LISTS }).expect_err("the toast is no modal"));
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]),
+            ..LISTS
+        },
+    )
+    .expect("one modal");
+    let toast = mock_modals(&[
+        pages_modal("index", "extraModal", "why"),
+        pages_modal("index", "toastOnly", "why"),
+    ]);
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &toast,
+                ..LISTS
+            }
+        )
+        .expect_err("the toast is no modal")
+    );
     assert_eq!(e, "modal drift:\n  EXCLUDED_MOCK_MODALS lists index PAGES.toastOnly, which no compared index mockup render draws as a modal");
-    let two = opener_repo("modal-two-modals", &[("index", "PAGES.extraModal();PAGES.testOpener()")]);
-    let e = format!("{:#}", renders(two.path(), &Lists { excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]), ..LISTS }).expect_err("two"));
-    assert_eq!(e, "modal drift:\n  mockup modal index PAGES.testOpener is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
+    let two = opener_repo(
+        "modal-two-modals",
+        &[("index", "PAGES.extraModal();PAGES.testOpener()")],
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            two.path(),
+            &Lists {
+                excluded_mock_modals: &mock_modals(&[pages_modal("index", "extraModal", "why")]),
+                ..LISTS
+            }
+        )
+        .expect_err("two")
+    );
+    assert_eq!(
+        e,
+        "modal drift:\n  mockup modal index PAGES.testOpener is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+    );
 }
 
 /// Each body runs verbatim on its own fresh page: the statement before its `PAGES` call runs
@@ -773,10 +1348,33 @@ fn a_body_calling_two_pages_functions_has_a_modal_of_each_that_appends_one() {
 #[test]
 fn each_onclick_runs_verbatim_on_its_own_fresh_page() {
     let armed = mock_modals(&[pages_modal("index", "armedModal", "why")]);
-    let repo = opener_repo("modal-armed", &[("index", "window.armed=true;PAGES.armedModal()"), ("index", "if (window.armed) PAGES.extraModal()")]);
-    renders(repo.path(), &Lists { excluded_mock_modals: &armed, ..LISTS }).expect("armed, and alone");
+    let repo = opener_repo(
+        "modal-armed",
+        &[
+            ("index", "window.armed=true;PAGES.armedModal()"),
+            ("index", "if (window.armed) PAGES.extraModal()"),
+        ],
+    );
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &armed,
+            ..LISTS
+        },
+    )
+    .expect("armed, and alone");
     let unarmed = opener_repo("modal-unarmed", &[("index", "PAGES.armedModal()")]);
-    let e = format!("{:#}", renders(unarmed.path(), &Lists { excluded_mock_modals: &armed, ..LISTS }).expect_err("unarmed"));
+    let e = format!(
+        "{:#}",
+        renders(
+            unarmed.path(),
+            &Lists {
+                excluded_mock_modals: &armed,
+                ..LISTS
+            }
+        )
+        .expect_err("unarmed")
+    );
     assert_eq!(e, "modal drift:\n  EXCLUDED_MOCK_MODALS lists index PAGES.armedModal, which no compared index mockup render draws as a modal");
 }
 
@@ -791,14 +1389,61 @@ fn the_onclick_probe_of_a_forced_page_sees_a_modal_that_opens_only_forced() {
         "  UI.modal(\"\");\n",
         "};\n",
     );
-    let forced: Vec<Page> = PAGE_MAP.iter().map(|p| Page { force: p.id() == "index", ..*p }).collect();
-    assert_eq!(forced.iter().filter(|p| p.force).count(), 1, "PAGE_MAP lists index once");
-    let repo = FakeRepo::with_openers("modal-forced", &mock_html(&body(true)), &forced, &[("index", "PAGES.okOnly()")], ok_only);
-    let e = format!("{:#}", renders(repo.path(), &Lists { page_map: &forced, ..LISTS }).expect_err("forced, okOnly opens"));
-    assert_eq!(e, "modal drift:\n  mockup modal index PAGES.okOnly is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
+    let forced: Vec<Page> = PAGE_MAP
+        .iter()
+        .map(|p| Page {
+            force: p.id() == "index",
+            ..*p
+        })
+        .collect();
+    assert_eq!(
+        forced.iter().filter(|p| p.force).count(),
+        1,
+        "PAGE_MAP lists index once"
+    );
+    let repo = FakeRepo::with_openers(
+        "modal-forced",
+        &mock_html(&body(true)),
+        &forced,
+        &[("index", "PAGES.okOnly()")],
+        ok_only,
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                page_map: &forced,
+                ..LISTS
+            }
+        )
+        .expect_err("forced, okOnly opens")
+    );
+    assert_eq!(
+        e,
+        "modal drift:\n  mockup modal index PAGES.okOnly is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+    );
     let listed = mock_modals(&[pages_modal("index", "okOnly", "why")]);
-    renders(repo.path(), &Lists { page_map: &forced, excluded_mock_modals: &listed, ..LISTS }).expect("forced and listed");
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &listed, ..LISTS }).expect_err("unforced, okOnly opens nothing"));
+    renders(
+        repo.path(),
+        &Lists {
+            page_map: &forced,
+            excluded_mock_modals: &listed,
+            ..LISTS
+        },
+    )
+    .expect("forced and listed");
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &listed,
+                ..LISTS
+            }
+        )
+        .expect_err("unforced, okOnly opens nothing")
+    );
     assert_eq!(e, "modal drift:\n  EXCLUDED_MOCK_MODALS lists index PAGES.okOnly, which no compared index mockup render draws as a modal");
 }
 
@@ -814,17 +1459,52 @@ fn the_onclick_probe_of_a_forced_hosts_menu_sees_a_modal_that_opens_only_forced(
         "  UI.modal(\"\");\n",
         "};\n",
     );
-    let forced: Vec<Page> = PAGE_MAP.iter().map(|p| Page { force: p.id() == "players", ..*p }).collect();
-    assert_eq!(forced.iter().filter(|p| p.force).count(), 1, "PAGE_MAP lists players once");
-    let menu = forced.iter().find(|p| p.id() == "players.menu.user").expect("PAGE_MAP lists players.menu.user");
+    let forced: Vec<Page> = PAGE_MAP
+        .iter()
+        .map(|p| Page {
+            force: p.id() == "players",
+            ..*p
+        })
+        .collect();
+    assert_eq!(
+        forced.iter().filter(|p| p.force).count(),
+        1,
+        "PAGE_MAP lists players once"
+    );
+    let menu = forced
+        .iter()
+        .find(|p| p.id() == "players.menu.user")
+        .expect("PAGE_MAP lists players.menu.user");
     assert!(!menu.force, "the menu entry itself does not force");
     let drawn = [("players.menu.user", "PAGES.okOnly()")];
     let repo = FakeRepo::with_openers("modal-forced-menu", &mock_html(&body(true)), &forced, &drawn, ok_only);
-    let e = format!("{:#}", renders(repo.path(), &Lists { page_map: &forced, ..LISTS }).expect_err("forced host, okOnly opens"));
-    let want = "modal drift:\n  mockup modal players.menu.user PAGES.okOnly is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS";
-    assert_eq!(e, format!("{want}{}", unproven_claims("players.menu.user", "PAGES.okOnly")));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                page_map: &forced,
+                ..LISTS
+            }
+        )
+        .expect_err("forced host, okOnly opens")
+    );
+    let want =
+        "modal drift:\n  mockup modal players.menu.user PAGES.okOnly is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS";
+    assert_eq!(
+        e,
+        format!("{want}{}", unproven_claims("players.menu.user", "PAGES.okOnly"))
+    );
     let listed = mock_modals(&[pages_modal("players.menu.user", "okOnly", "why")]);
-    renders(repo.path(), &Lists { page_map: &forced, excluded_mock_modals: &listed, ..LISTS }).expect("forced and listed");
+    renders(
+        repo.path(),
+        &Lists {
+            page_map: &forced,
+            excluded_mock_modals: &listed,
+            ..LISTS
+        },
+    )
+    .expect("forced and listed");
 }
 
 /// A `PAGE_MAP` modal entry whose opener its compared host does not draw fails, on a stand-in of
@@ -832,10 +1512,16 @@ fn the_onclick_probe_of_a_forced_hosts_menu_sees_a_modal_that_opens_only_forced(
 #[test]
 fn a_modal_entry_its_host_does_not_draw_fails() {
     let map = modal_map();
-    let lists = Lists { page_map: &map, ..LISTS };
+    let lists = Lists {
+        page_map: &map,
+        ..LISTS
+    };
     let bare: Vec<Page> = PAGE_MAP.iter().copied().filter(|p| p.modal.is_none()).collect();
     let undrawn = FakeRepo::with_openers("modal-undrawn", &mock_html(&body(true)), &bare, &[], OPENERS);
-    let e = format!("{:#}", renders(undrawn.path(), &lists).expect_err("index draws no testOpener"));
+    let e = format!(
+        "{:#}",
+        renders(undrawn.path(), &lists).expect_err("index draws no testOpener")
+    );
     assert_eq!(e, "modal drift:\n  PAGE_MAP index.modal.test opens PAGES.testOpener, which the index mockup render does not draw as a modal");
     let drawn = FakeRepo::with_map("modal-drawn", &mock_html(&body(true)), &map);
     renders(drawn.path(), &lists).expect("index draws testOpener");
@@ -848,15 +1534,37 @@ fn a_modal_entry_its_host_does_not_draw_fails() {
 /// absent side waiting for a malformed module id fails as such.
 #[test]
 fn a_false_no_mock_opener_claim_fails() {
-    let repo = opener_repo("modal-claim", &[("mail", "PAGES.extraModal('x')"), ("events", "PAGES.extraModal('y')")]);
+    let repo = opener_repo(
+        "modal-claim",
+        &[("mail", "PAGES.extraModal('x')"), ("events", "PAGES.extraModal('y')")],
+    );
     let with = |mail: PortalModal<'static>, events: PortalModal<'static>| {
         mock_modals(&[
-            MockModalExclusion { portal: mail, ..pages_modal("mail", "extraModal", "why") },
-            MockModalExclusion { portal: events, ..pages_modal("events", "extraModal", "why") },
+            MockModalExclusion {
+                portal: mail,
+                ..pages_modal("mail", "extraModal", "why")
+            },
+            MockModalExclusion {
+                portal: events,
+                ..pages_modal("events", "extraModal", "why")
+            },
         ])
     };
-    let same = with(PortalModal::Action("mail/test-send"), PortalModal::Action("core.events/sub.pause"));
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &same, ..LISTS }).expect_err("claims false"));
+    let same = with(
+        PortalModal::Action("mail/test-send"),
+        PortalModal::Action("core.events/sub.pause"),
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &same,
+                ..LISTS
+            }
+        )
+        .expect_err("claims false")
+    );
     let want = concat!(
         "modal drift:\n",
         "  EXCLUDED_MODALS mail modal mail/test-send says the mockup has no opener of it, but mail draws PAGES.extraModal, ",
@@ -866,24 +1574,81 @@ fn a_false_no_mock_opener_claim_fails() {
     );
     assert_eq!(e, want);
     let absent = with(PortalModal::Absent("mail"), PortalModal::Absent("core.events"));
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &absent, ..LISTS }).expect_err("absent waiting for the same module"));
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &absent,
+                ..LISTS
+            }
+        )
+        .expect_err("absent waiting for the same module")
+    );
     assert_eq!(e, want);
     let absent = with(PortalModal::Absent("lore"), PortalModal::Absent("lore"));
-    renders(repo.path(), &Lists { excluded_mock_modals: &absent, ..LISTS }).expect("absent waiting for another module");
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &absent,
+            ..LISTS
+        },
+    )
+    .expect("absent waiting for another module");
     for module in ["", "lore/x"] {
         let malformed = with(PortalModal::Absent(module), PortalModal::Absent("lore"));
-        let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &malformed, ..LISTS }).expect_err("malformed module"));
+        let e = format!(
+            "{:#}",
+            renders(
+                repo.path(),
+                &Lists {
+                    excluded_mock_modals: &malformed,
+                    ..LISTS
+                }
+            )
+            .expect_err("malformed module")
+        );
         let want = format!("modal drift:\n  EXCLUDED_MOCK_MODALS mail PAGES.extraModal waits for portal module {module:?}, which is not a module id of [a-z0-9._-]+");
         assert_eq!(e, want);
     }
-    let other = with(PortalModal::Action("mail/other"), PortalModal::Action("core.events/other"));
-    renders(repo.path(), &Lists { excluded_mock_modals: &other, ..LISTS }).expect("another action");
+    let other = with(
+        PortalModal::Action("mail/other"),
+        PortalModal::Action("core.events/other"),
+    );
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &other,
+            ..LISTS
+        },
+    )
+    .expect("another action");
     let disabled = PortalModal::Disabled;
-    let same = with(disabled("mail/test-send"), PortalModal::Unseeded("core.events/sub.pause"));
-    let e = format!("{:#}", renders(repo.path(), &Lists { excluded_mock_modals: &same, ..LISTS }).expect_err("same action"));
+    let same = with(
+        disabled("mail/test-send"),
+        PortalModal::Unseeded("core.events/sub.pause"),
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            repo.path(),
+            &Lists {
+                excluded_mock_modals: &same,
+                ..LISTS
+            }
+        )
+        .expect_err("same action")
+    );
     assert_eq!(e, want);
     let other = with(disabled("mail/other"), PortalModal::Unseeded("core.events/other"));
-    renders(repo.path(), &Lists { excluded_mock_modals: &other, ..LISTS }).expect("another disabled or unseeded action");
+    renders(
+        repo.path(),
+        &Lists {
+            excluded_mock_modals: &other,
+            ..LISTS
+        },
+    )
+    .expect("another disabled or unseeded action");
 }
 
 /// The production wallet no-opener claims hold on the user menu the mockup really draws on the
@@ -899,21 +1664,50 @@ fn the_wallet_claims_hold_on_the_drawn_user_menu() {
         .chain([MockOpener::Onclick(PALETTE_ONCLICK.to_string())])
         .collect();
     let mut inventory = claim_inventory();
-    inventory.iter_mut().find(|(h, _)| h == host).expect("players.menu.user hosts a wallet claim").1 = drawn;
-    let menu: Vec<_> = EXCLUDED_MOCK_MODALS.iter().copied().filter(|x| x.host == host).collect();
-    assert_eq!(menu.len(), 4, "EXCLUDED_MOCK_MODALS lists the 4 players user menu openers");
+    inventory
+        .iter_mut()
+        .find(|(h, _)| h == host)
+        .expect("players.menu.user hosts a wallet claim")
+        .1 = drawn;
+    let menu: Vec<_> = EXCLUDED_MOCK_MODALS
+        .iter()
+        .copied()
+        .filter(|x| x.host == host)
+        .collect();
+    assert_eq!(
+        menu.len(),
+        4,
+        "EXCLUDED_MOCK_MODALS lists the 4 players user menu openers"
+    );
     let excluded: Vec<_> = claim_exclusions().into_iter().chain(menu.iter().copied()).collect();
-    crate::pages::validate_mock_modals(&inventory, &Lists { excluded_mock_modals: &excluded, ..LISTS }).expect("the wallet claims hold");
+    crate::pages::validate_mock_modals(
+        &inventory,
+        &Lists {
+            excluded_mock_modals: &excluded,
+            ..LISTS
+        },
+    )
+    .expect("the wallet claims hold");
     let waits_for_wallet: Vec<_> = claim_exclusions()
         .into_iter()
         .chain(menu.iter().map(|x| match x.portal {
-            PortalModal::Absent(_) => MockModalExclusion { portal: PortalModal::Absent("wallet"), ..*x },
+            PortalModal::Absent(_) => MockModalExclusion {
+                portal: PortalModal::Absent("wallet"),
+                ..*x
+            },
             _ => *x,
         }))
         .collect();
     let e = format!(
         "{:#}",
-        crate::pages::validate_mock_modals(&inventory, &Lists { excluded_mock_modals: &waits_for_wallet, ..LISTS }).expect_err("waits for wallet")
+        crate::pages::validate_mock_modals(
+            &inventory,
+            &Lists {
+                excluded_mock_modals: &waits_for_wallet,
+                ..LISTS
+            }
+        )
+        .expect_err("waits for wallet")
     );
     let line = |action: &str, opener: &str| {
         format!(
@@ -935,8 +1729,16 @@ fn the_wallet_claims_hold_on_the_drawn_user_menu() {
 /// palette; every other host of an `EXCLUDED_MODALS` claim that is no excluded menu, a page or
 /// menu target, draws the openers of the `PAGE_MAP` modal entries it hosts and no other.
 fn claim_inventory() -> Vec<(String, Vec<MockOpener<String>>)> {
-    let drawn = |name: &str| vec![MockOpener::Pages(name.to_string()), MockOpener::Onclick(PALETTE_ONCLICK.to_string())];
-    let mut inventory = vec![("mail".to_string(), drawn("cancelMail")), ("events".to_string(), drawn("skipPoison"))];
+    let drawn = |name: &str| {
+        vec![
+            MockOpener::Pages(name.to_string()),
+            MockOpener::Onclick(PALETTE_ONCLICK.to_string()),
+        ]
+    };
+    let mut inventory = vec![
+        ("mail".to_string(), drawn("cancelMail")),
+        ("events".to_string(), drawn("skipPoison")),
+    ];
     for (host, _, _) in crate::pages::EXCLUDED_MODALS {
         if !host.contains(".excluded-menu.") && !inventory.iter().any(|(h, _)| h == host) {
             inventory.push((host.to_string(), Vec::new()));
@@ -961,10 +1763,19 @@ fn claim_inventory() -> Vec<(String, Vec<MockOpener<String>>)> {
 #[test]
 fn the_shell_palette_is_declared_once_and_checked_both_ways() {
     let excluded = claim_exclusions();
-    let lists = Lists { excluded_mock_modals: &excluded, ..LISTS };
+    let lists = Lists {
+        excluded_mock_modals: &excluded,
+        ..LISTS
+    };
     crate::pages::validate_mock_modals(&claim_inventory(), &lists).expect("one declaration covers both hosts");
-    let undeclared = Lists { palette_onclick: "REG.openOther()", ..lists };
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&claim_inventory(), &undeclared).expect_err("undeclared"));
+    let undeclared = Lists {
+        palette_onclick: "REG.openOther()",
+        ..lists
+    };
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(&claim_inventory(), &undeclared).expect_err("undeclared")
+    );
     let want = format!(
         concat!(
             "modal drift:\n",
@@ -979,16 +1790,40 @@ fn the_shell_palette_is_declared_once_and_checked_both_ways() {
         p = PALETTE_ONCLICK,
     );
     assert_eq!(e, want);
-    let listed = MockModalExclusion { opener: MockOpener::Onclick(PALETTE_ONCLICK), ..pages_modal("mail", "", "why") };
+    let listed = MockModalExclusion {
+        opener: MockOpener::Onclick(PALETTE_ONCLICK),
+        ..pages_modal("mail", "", "why")
+    };
     let twice: Vec<_> = excluded.iter().copied().chain([listed]).collect();
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&claim_inventory(), &Lists { excluded_mock_modals: &twice, ..lists }).expect_err("twice"));
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(
+            &claim_inventory(),
+            &Lists {
+                excluded_mock_modals: &twice,
+                ..lists
+            }
+        )
+        .expect_err("twice")
+    );
     let want = format!("modal drift:\n  EXCLUDED_MOCK_MODALS lists mail onclick {PALETTE_ONCLICK:?}, the shell palette PALETTE_ONCLICK declares on every host");
     assert_eq!(e, want);
     let unpaletted: Vec<_> = claim_inventory()
         .into_iter()
-        .map(|(host, drawn)| (host, drawn.into_iter().filter(|o| o.as_str() != MockOpener::Onclick(PALETTE_ONCLICK)).collect()))
+        .map(|(host, drawn)| {
+            (
+                host,
+                drawn
+                    .into_iter()
+                    .filter(|o| o.as_str() != MockOpener::Onclick(PALETTE_ONCLICK))
+                    .collect(),
+            )
+        })
         .collect();
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&unpaletted, &lists).expect_err("stale"));
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(&unpaletted, &lists).expect_err("stale")
+    );
     let want = format!("modal drift:\n  PALETTE_ONCLICK declares the shell palette onclick {PALETTE_ONCLICK:?}, which no compared mockup render draws as a modal");
     assert_eq!(e, want);
 }
@@ -996,7 +1831,11 @@ fn the_shell_palette_is_declared_once_and_checked_both_ways() {
 /// The production lists with only the `mail` `cancelMail` mockup exclusion, which [`claim_inventory`]
 /// draws.
 fn claim_exclusions() -> Vec<MockModalExclusion<'static>> {
-    EXCLUDED_MOCK_MODALS.iter().copied().filter(|x| (x.host, x.opener) == ("mail", MockOpener::Pages("cancelMail"))).collect()
+    EXCLUDED_MOCK_MODALS
+        .iter()
+        .copied()
+        .filter(|x| (x.host, x.opener) == ("mail", MockOpener::Pages("cancelMail")))
+        .collect()
 }
 
 /// An `EXCLUDED_MODALS` no-opener claim whose mockup host has no compared render fails, as
@@ -1004,10 +1843,16 @@ fn claim_exclusions() -> Vec<MockModalExclusion<'static>> {
 #[test]
 fn a_no_mock_opener_claim_on_an_unrendered_host_fails() {
     let excluded = claim_exclusions();
-    let lists = Lists { excluded_mock_modals: &excluded, ..LISTS };
+    let lists = Lists {
+        excluded_mock_modals: &excluded,
+        ..LISTS
+    };
     crate::pages::validate_mock_modals(&claim_inventory(), &lists).expect("both hosts rendered");
     let no_events: Vec<_> = claim_inventory().into_iter().filter(|(h, _)| h != "events").collect();
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&no_events, &lists).expect_err("events unrendered"));
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(&no_events, &lists).expect_err("events unrendered")
+    );
     let want = concat!(
         "modal drift:\n  EXCLUDED_MODALS events.excluded-menu.subscription modal core.events/sub.pause says the mockup has no opener of it, ",
         "but no compared events mockup render was checked",
@@ -1020,10 +1865,23 @@ fn a_no_mock_opener_claim_on_an_unrendered_host_fails() {
 #[test]
 fn a_no_mock_opener_claim_of_a_mapped_action_fails() {
     let excluded = claim_exclusions();
-    let lists = Lists { excluded_mock_modals: &excluded, ..LISTS };
+    let lists = Lists {
+        excluded_mock_modals: &excluded,
+        ..LISTS
+    };
     crate::pages::validate_mock_modals(&claim_inventory(), &lists).expect("the production claims");
     let claims = [("events", "core.events/poison.skip", ModalWhy { why: "why" })];
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&claim_inventory(), &Lists { excluded_modals: &claims, ..lists }).expect_err("mapped"));
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(
+            &claim_inventory(),
+            &Lists {
+                excluded_modals: &claims,
+                ..lists
+            }
+        )
+        .expect_err("mapped")
+    );
     let want = concat!(
         "modal drift:\n  EXCLUDED_MODALS events modal core.events/poison.skip says the mockup has no opener of it, but events draws PAGES.skipPoison, ",
         "which is neither a PAGE_MAP modal entry nor an EXCLUDED_MOCK_MODALS entry of another action there",
@@ -1036,9 +1894,32 @@ fn a_no_mock_opener_claim_of_a_mapped_action_fails() {
 #[test]
 fn a_malformed_mock_modal_portal_action_fails() {
     let excluded = claim_exclusions();
-    crate::pages::validate_mock_modals(&claim_inventory(), &Lists { excluded_mock_modals: &excluded, ..LISTS }).expect("mail/cancel");
-    let bad: Vec<_> = excluded.iter().map(|x| MockModalExclusion { portal: PortalModal::Action("Mail cancel"), ..*x }).collect();
-    let e = format!("{:#}", crate::pages::validate_mock_modals(&claim_inventory(), &Lists { excluded_mock_modals: &bad, ..LISTS }).expect_err("malformed"));
+    crate::pages::validate_mock_modals(
+        &claim_inventory(),
+        &Lists {
+            excluded_mock_modals: &excluded,
+            ..LISTS
+        },
+    )
+    .expect("mail/cancel");
+    let bad: Vec<_> = excluded
+        .iter()
+        .map(|x| MockModalExclusion {
+            portal: PortalModal::Action("Mail cancel"),
+            ..*x
+        })
+        .collect();
+    let e = format!(
+        "{:#}",
+        crate::pages::validate_mock_modals(
+            &claim_inventory(),
+            &Lists {
+                excluded_mock_modals: &bad,
+                ..LISTS
+            }
+        )
+        .expect_err("malformed")
+    );
     let want = "modal drift:\n  EXCLUDED_MOCK_MODALS mail PAGES.cancelMail names portal action \"Mail cancel\", which is not a <module>/<action> of [a-z0-9._-]+ ids";
     assert_eq!(e, want);
 }
@@ -1053,27 +1934,75 @@ fn the_real_mockup_draws_only_declared_modals() {
     let repo = crate::repo_root();
     renders(&repo, &LISTS).expect("every real mockup modal is declared");
     let cancel = ("mail", MockOpener::Pages("cancelMail"));
-    let fewer: Vec<_> = EXCLUDED_MOCK_MODALS.iter().copied().filter(|x| (x.host, x.opener) != cancel).collect();
-    assert_eq!(fewer.len() + 1, EXCLUDED_MOCK_MODALS.len(), "EXCLUDED_MOCK_MODALS lists mail cancelMail");
-    let e = format!("{:#}", renders(&repo, &Lists { excluded_mock_modals: &fewer, ..LISTS }).expect_err("cancelMail undeclared"));
+    let fewer: Vec<_> = EXCLUDED_MOCK_MODALS
+        .iter()
+        .copied()
+        .filter(|x| (x.host, x.opener) != cancel)
+        .collect();
+    assert_eq!(
+        fewer.len() + 1,
+        EXCLUDED_MOCK_MODALS.len(),
+        "EXCLUDED_MOCK_MODALS lists mail cancelMail"
+    );
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                excluded_mock_modals: &fewer,
+                ..LISTS
+            }
+        )
+        .expect_err("cancelMail undeclared")
+    );
     let want = concat!(
         "modal drift:\n  mockup modal mail PAGES.cancelMail is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS\n",
         "  EXCLUDED_MODALS mail modal mail/test-send says the mockup has no opener of it, but mail draws PAGES.cancelMail, ",
         "which is neither a PAGE_MAP modal entry nor an EXCLUDED_MOCK_MODALS entry of another action there",
     );
     assert_eq!(e, want);
-    let e = format!("{:#}", renders(&repo, &Lists { palette_onclick: "REG.openOther()", ..LISTS }).expect_err("the palette undeclared"));
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                palette_onclick: "REG.openOther()",
+                ..LISTS
+            }
+        )
+        .expect_err("the palette undeclared")
+    );
     for host in crate::pages::compared_hosts(PAGE_MAP) {
-        let undeclared = format!("mockup modal {host} onclick {PALETTE_ONCLICK:?} is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
+        let undeclared =
+            format!("mockup modal {host} onclick {PALETTE_ONCLICK:?} is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS");
         assert!(e.contains(&undeclared), "{host} draws the palette: {e}");
     }
     let claim = format!("EXCLUDED_MODALS mail modal mail/test-send says the mockup has no opener of it, but mail draws onclick {PALETTE_ONCLICK:?}");
     assert!(e.contains(&claim), "{e}");
     let claimed: Vec<_> = EXCLUDED_MOCK_MODALS
         .iter()
-        .map(|x| if (x.host, x.opener) == cancel { MockModalExclusion { portal: PortalModal::Action("mail/test-send"), ..*x } } else { *x })
+        .map(|x| {
+            if (x.host, x.opener) == cancel {
+                MockModalExclusion {
+                    portal: PortalModal::Action("mail/test-send"),
+                    ..*x
+                }
+            } else {
+                *x
+            }
+        })
         .collect();
-    let e = format!("{:#}", renders(&repo, &Lists { excluded_mock_modals: &claimed, ..LISTS }).expect_err("cancelMail as test-send"));
+    let e = format!(
+        "{:#}",
+        renders(
+            &repo,
+            &Lists {
+                excluded_mock_modals: &claimed,
+                ..LISTS
+            }
+        )
+        .expect_err("cancelMail as test-send")
+    );
     let want = concat!(
         "modal drift:\n  EXCLUDED_MODALS mail modal mail/test-send says the mockup has no opener of it, but mail draws PAGES.cancelMail, ",
         "which is neither a PAGE_MAP modal entry nor an EXCLUDED_MOCK_MODALS entry of another action there",

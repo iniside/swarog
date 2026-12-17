@@ -8,9 +8,7 @@ use super::*;
 /// here is the fixture's, and it must be loud.
 fn request(port: u16, method: &str, path: &str, body: &[u8]) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect to the fixture");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     write!(
         stream,
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n",
@@ -20,9 +18,7 @@ fn request(port: u16, method: &str, path: &str, body: &[u8]) -> String {
     stream.write_all(body).expect("write the request body");
     stream.flush().unwrap();
     let mut buffer = Vec::new();
-    stream
-        .read_to_end(&mut buffer)
-        .expect("read the fixture's answer");
+    stream.read_to_end(&mut buffer).expect("read the fixture's answer");
     String::from_utf8_lossy(&buffer).into_owned()
 }
 
@@ -34,10 +30,7 @@ fn it_hands_the_handler_the_method_the_path_and_the_body() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new()));
     let recorder = Arc::clone(&seen);
     let fixture = FakeHttp::start(move |route, body| {
-        recorder
-            .lock()
-            .unwrap()
-            .push((route.to_string(), body.to_vec()));
+        recorder.lock().unwrap().push((route.to_string(), body.to_vec()));
         (200, br#"{"ok":true}"#.to_vec())
     })
     .unwrap();
@@ -106,9 +99,7 @@ fn it_answers_a_client_that_connects_before_it_writes() {
     let mut stream = TcpStream::connect(("127.0.0.1", fixture.port())).expect("connect");
     // Hang guard with headroom, not a timing assertion: a fixture that never
     // answers fails the test instead of parking the run forever.
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     std::thread::sleep(Duration::from_millis(500));
 
     let body = br#"{"provider":"admin"}"#;

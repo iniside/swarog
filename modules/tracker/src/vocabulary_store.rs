@@ -90,7 +90,13 @@ pub(crate) struct ValueRow {
 
 impl ValueRow {
     fn from_row(row: &Row) -> ValueRow {
-        ValueRow { name: row.get(0), description: row.get(1), position: row.get(2), archived: row.get(3), version: row.get(4) }
+        ValueRow {
+            name: row.get(0),
+            description: row.get(1),
+            position: row.get(2),
+            archived: row.get(3),
+            version: row.get(4),
+        }
     }
 }
 
@@ -122,7 +128,10 @@ pub(crate) async fn holder_counts(pipe: &Pipe, kind: Kind) -> Result<std::collec
         Kind::Flag => "SELECT f, count(*) FROM tracker.items, unnest(flags) AS f GROUP BY f",
     };
     let rows = pipe.query(sql, &[]).await?;
-    Ok(rows.iter().map(|row| (row.get::<_, String>(0), row.get::<_, i64>(1))).collect())
+    Ok(rows
+        .iter()
+        .map(|row| (row.get::<_, String>(0), row.get::<_, i64>(1)))
+        .collect())
 }
 
 /// What a vocabulary write answers.
@@ -161,7 +170,10 @@ pub(crate) enum Outcome {
     /// A rename whose first transaction committed (the old value archived, the new one live) but
     /// whose remap (`remapped` `None`) or delete did not finish, for `cause`. The operator finishes
     /// it with Remap (old to new) then Delete.
-    RenameUnfinished { remapped: Option<i64>, cause: Box<Outcome> },
+    RenameUnfinished {
+        remapped: Option<i64>,
+        cause: Box<Outcome>,
+    },
     Unexpected(String),
 }
 
@@ -186,7 +198,13 @@ fn outcome(row: &Row) -> Outcome {
 }
 
 /// Adds a live value to `kind` at version 1, refused at the kind's count cap.
-pub(crate) async fn add(pipe: &Pipe, kind: Kind, name: &str, description: &str, position: i16) -> Result<Outcome, Error> {
+pub(crate) async fn add(
+    pipe: &Pipe,
+    kind: Kind,
+    name: &str,
+    description: &str,
+    position: i16,
+) -> Result<Outcome, Error> {
     let cap = kind.cap() as i32;
     let row = pipe
         .query_one(
@@ -228,11 +246,22 @@ pub(crate) async fn edit(
 }
 
 /// Archives or unarchives a value at `version`.
-pub(crate) async fn set_archived(pipe: &Pipe, kind: Kind, name: &str, version: i32, archived: bool) -> Result<Outcome, Error> {
+pub(crate) async fn set_archived(
+    pipe: &Pipe,
+    kind: Kind,
+    name: &str,
+    version: i32,
+    archived: bool,
+) -> Result<Outcome, Error> {
     let row = pipe
         .query_one(
             "SELECT * FROM tracker.set_value_archived($1, $2, $3, $4)",
-            &[(&kind.as_str(), Type::TEXT), (&name, Type::TEXT), (&version, Type::INT4), (&archived, Type::BOOL)],
+            &[
+                (&kind.as_str(), Type::TEXT),
+                (&name, Type::TEXT),
+                (&version, Type::INT4),
+                (&archived, Type::BOOL),
+            ],
         )
         .await?;
     Ok(outcome(&row))
@@ -243,7 +272,11 @@ pub(crate) async fn delete(pipe: &Pipe, kind: Kind, name: &str, version: i32) ->
     let row = pipe
         .query_one(
             DELETE_VALUE_SQL,
-            &[(&kind.as_str(), Type::TEXT), (&name, Type::TEXT), (&version, Type::INT4)],
+            &[
+                (&kind.as_str(), Type::TEXT),
+                (&name, Type::TEXT),
+                (&version, Type::INT4),
+            ],
         )
         .await?;
     Ok(outcome(&row))
@@ -264,8 +297,10 @@ const ROUND_TRIP_HEADROOM: Duration = Duration::from_secs(2);
 
 // The portal gives a provider action `controlplane::INVOKE_DEADLINE` (10 s) and answers a later one
 // "timeout", so a remap and a rename must answer Busy or RenameUnfinished before it.
-const _: () = assert!(REMAP_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
-const _: () = assert!(RENAME_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
+const _: () =
+    assert!(REMAP_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
+const _: () =
+    assert!(RENAME_BUDGET.as_millis() + ROUND_TRIP_HEADROOM.as_millis() <= controlplane::INVOKE_DEADLINE.as_millis());
 
 /// The `tracker.delete_value` call of [`delete`] and of a rename's last transaction.
 const DELETE_VALUE_SQL: &str = "SELECT * FROM tracker.delete_value($1, $2, $3)";
@@ -299,7 +334,8 @@ async fn query_within(
     tx.batch_execute(&set).await.map_err(Error::Db)?;
     let row = match tx.query_one(sql, params).await {
         Ok(row) => row,
-        Err(e) if matches!(e.code(), Some(code) if *code == SqlState::LOCK_NOT_AVAILABLE || *code == SqlState::QUERY_CANCELED) => {
+        Err(e) if matches!(e.code(), Some(code) if *code == SqlState::LOCK_NOT_AVAILABLE || *code == SqlState::QUERY_CANCELED) =>
+        {
             return Ok(None);
         }
         Err(e) => return Err(Error::Db(e)),
@@ -319,7 +355,17 @@ pub(crate) async fn remap(
     from_version: i32,
     operator: &str,
 ) -> Result<Outcome, Error> {
-    remap_for(pipe, Instant::now() + REMAP_BUDGET, kind, from, to, from_version, operator, "remap").await
+    remap_for(
+        pipe,
+        Instant::now() + REMAP_BUDGET,
+        kind,
+        from,
+        to,
+        from_version,
+        operator,
+        "remap",
+    )
+    .await
 }
 
 /// [`remap`] before `deadline` with the history rows' `reason`: `remap` or `rename`.
@@ -335,7 +381,13 @@ async fn remap_for(
     reason: &str,
 ) -> Result<Outcome, Error> {
     let sql = "SELECT * FROM tracker.remap_value($1, $2, $3, $4, $5, $6)";
-    let Some(row) = query_within(pipe, deadline, sql, &[&kind.as_str(), &from, &to, &from_version, &operator, &reason]).await?
+    let Some(row) = query_within(
+        pipe,
+        deadline,
+        sql,
+        &[&kind.as_str(), &from, &to, &from_version, &operator, &reason],
+    )
+    .await?
     else {
         return Ok(Outcome::Busy);
     };
@@ -370,18 +422,30 @@ pub(crate) async fn rename(
         (Outcome::Ok, None) => return Ok(Outcome::Unexpected("begin_rename answered no version".into())),
         (other, _) => return Ok(other),
     };
-    let unfinished = |remapped, cause| Outcome::RenameUnfinished { remapped, cause: Box::new(cause) };
+    let unfinished = |remapped, cause| Outcome::RenameUnfinished {
+        remapped,
+        cause: Box::new(cause),
+    };
     let remapped = match remap_for(pipe, deadline, kind, from, to, archived_version, operator, "rename").await {
         Ok(Outcome::Remapped(count)) => count,
         Ok(other) => return Ok(unfinished(None, other)),
         Err(e) => return Ok(unfinished(None, Outcome::Unexpected(e.to_string()))),
     };
-    Ok(match query_within(pipe, deadline, DELETE_VALUE_SQL, &[&kind.as_str(), &from, &archived_version]).await {
-        Ok(Some(row)) => match outcome(&row) {
-            Outcome::Ok => Outcome::Renamed(remapped),
-            other => unfinished(Some(remapped), other),
+    Ok(
+        match query_within(
+            pipe,
+            deadline,
+            DELETE_VALUE_SQL,
+            &[&kind.as_str(), &from, &archived_version],
+        )
+        .await
+        {
+            Ok(Some(row)) => match outcome(&row) {
+                Outcome::Ok => Outcome::Renamed(remapped),
+                other => unfinished(Some(remapped), other),
+            },
+            Ok(None) => unfinished(Some(remapped), Outcome::Busy),
+            Err(e) => unfinished(Some(remapped), Outcome::Unexpected(e.to_string())),
         },
-        Ok(None) => unfinished(Some(remapped), Outcome::Busy),
-        Err(e) => unfinished(Some(remapped), Outcome::Unexpected(e.to_string())),
-    })
+    )
 }

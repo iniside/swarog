@@ -123,8 +123,14 @@ impl Reviews {
 
 pub(super) fn routes() -> Router<FakeGateway> {
     Router::new()
-        .route("/review/repositories/{repository}/revisions/{revision}/comments/list", post(list))
-        .route("/review/repositories/{repository}/revisions/{revision}/comments", post(comment))
+        .route(
+            "/review/repositories/{repository}/revisions/{revision}/comments/list",
+            post(list),
+        )
+        .route(
+            "/review/repositories/{repository}/revisions/{revision}/comments",
+            post(comment),
+        )
 }
 
 async fn list(
@@ -137,7 +143,13 @@ async fn list(
     if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
-    answer(fake.state.lock().unwrap().reviews.revision_comments(&repository, &revision, &body))
+    answer(
+        fake.state
+            .lock()
+            .unwrap()
+            .reviews
+            .revision_comments(&repository, &revision, &body),
+    )
 }
 
 async fn comment(
@@ -150,5 +162,11 @@ async fn comment(
     if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
-    answer(fake.state.lock().unwrap().reviews.comment_revision(&repository, &revision, &body))
+    answer(
+        fake.state
+            .lock()
+            .unwrap()
+            .reviews
+            .comment_revision(&repository, &revision, &body),
+    )
 }

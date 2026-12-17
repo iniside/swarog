@@ -12,8 +12,7 @@ use std::sync::Arc;
 use bus::{Delivery, Error as BusError};
 use futures::future::BoxFuture;
 use notificationsapi::{
-    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
-    MAX_TITLE_BYTES,
+    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES, MAX_TITLE_BYTES,
 };
 use reviewevents::Change;
 use sqlx::PgConnection;
@@ -203,9 +202,7 @@ pub(crate) fn reviewed_fan(e: reviewevents::Reviewed) -> Fan {
     let mut roles = vec![(KIND_REVIEW_MENTIONED, e.mentioned_ids)];
     match e.verdict.as_str() {
         reviewapi::VERDICT_APPROVE => roles.push((KIND_REVIEW_APPROVED, vec![e.author_id])),
-        reviewapi::VERDICT_REQUEST_CHANGES => {
-            roles.push((KIND_REVIEW_CHANGES_REQUESTED, vec![e.author_id]))
-        }
+        reviewapi::VERDICT_REQUEST_CHANGES => roles.push((KIND_REVIEW_CHANGES_REQUESTED, vec![e.author_id])),
         other => tracing::warn!(
             verdict = other,
             "notifications: review.reviewed carried an unknown verdict — no author row"

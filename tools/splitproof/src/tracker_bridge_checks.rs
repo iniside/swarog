@@ -16,16 +16,12 @@ use reqwest::Method;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use crate::lorehub_bridge_checks::{
-    encode_lore_metadata_v1, hex, id, poll_events, wire_branch, FakeLore, Repo,
-};
+use crate::lorehub_bridge_checks::{encode_lore_metadata_v1, hex, id, poll_events, wire_branch, FakeLore, Repo};
 use crate::review_checks::{revision, NONE};
-use crate::tracker_checks::{
-    accounts_call, poll_wait, str_of, tracker_call, tracker_public_call, SeededUser, WAIT,
-};
+use crate::tracker_checks::{accounts_call, poll_wait, str_of, tracker_call, tracker_public_call, SeededUser, WAIT};
 use crate::{
-    accounts_me, cursor_at_or_past, first_purge_fire_after, friends_call, poll_count, poll_swept,
-    register_capture, Ctx, Proof,
+    accounts_me, cursor_at_or_past, first_purge_fire_after, friends_call, poll_count, poll_swept, register_capture,
+    Ctx, Proof,
 };
 
 pub(super) struct BridgeCleanup {
@@ -216,12 +212,8 @@ async fn tr7_commit_bridge(
     let commit_msg = format!(
         "feat(test): finish ({plan_slug} step 1)\n\nFixes {step_key}\n\nTask: {step_key}\nCo-Authored-By: Claude <claude@anthropic.com>\n"
     );
-    let (meta_hash, meta_payload) = encode_lore_metadata_v1(
-        &commit_msg,
-        &admin.handle,
-        &admin.handle,
-        1_765_750_000_000,
-    );
+    let (meta_hash, meta_payload) =
+        encode_lore_metadata_v1(&commit_msg, &admin.handle, &admin.handle, 1_765_750_000_000);
     let r1 = revision([&r0.0, &NONE], &format!("tr-r1-{nonce}"));
     let r1_hex = hex(&r1.0);
     let rev_ref = format!("{repo_hex}:{r1_hex}");
@@ -323,13 +315,10 @@ async fn tr7_commit_bridge(
         .get("commits")
         .and_then(Value::as_array)
         .is_some_and(|arr| arr.iter().any(|c| str_of(c, "signature") == r1_hex));
-    let doc_step_done = doc_body
-        .get("steps")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter()
-                .any(|s| str_of(s, "key") == step_key && str_of(s, "state") == "done")
-        });
+    let doc_step_done = doc_body.get("steps").and_then(Value::as_array).is_some_and(|arr| {
+        arr.iter()
+            .any(|s| str_of(s, "key") == step_key && str_of(s, "state") == "done")
+    });
 
     let (step_get_code, step_get_body) = tracker_call(
         ctx,
@@ -340,16 +329,13 @@ async fn tr7_commit_bridge(
         json!({}),
     )
     .await?;
-    let step_has_rev_link = step_get_body
-        .get("links")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter().any(|l| {
-                str_of(l, "kind") == "implemented-by"
-                    && str_of(l, "to_kind") == "lore-revision"
-                    && str_of(l, "to") == rev_ref
-            })
-        });
+    let step_has_rev_link = step_get_body.get("links").and_then(Value::as_array).is_some_and(|arr| {
+        arr.iter().any(|l| {
+            str_of(l, "kind") == "implemented-by"
+                && str_of(l, "to_kind") == "lore-revision"
+                && str_of(l, "to") == rev_ref
+        })
+    });
 
     p.check(
         &format!(
@@ -498,15 +484,8 @@ async fn tr8_user_purge(
     }
 
     // Delete the throwaway user through accounts-svc (gateway -> accounts).
-    let (begin_code, begin_body) = friends_call(
-        ctx,
-        front,
-        &victim_token,
-        Method::POST,
-        "/accounts/delete/begin",
-        None,
-    )
-    .await?;
+    let (begin_code, begin_body) =
+        friends_call(ctx, front, &victim_token, Method::POST, "/accounts/delete/begin", None).await?;
     let ticket = str_of(&begin_body, "ticket");
     if begin_code != 200 || ticket.is_empty() {
         bail!("accounts/delete/begin failed: {begin_code} {begin_body}");

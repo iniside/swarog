@@ -20,19 +20,19 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use accountsapi::{ClientDirectory, ClientSummary, Directory, UserSummary};
+use async_trait::async_trait;
 use authzapi::{Actions, AuthzQuery, AuthzWrite, HoldersPage, Principal, ResourceAccess, Resources, RoleInfo};
 use controlplane::{InvokeCall, Provider as _};
-use lorehubapi::{User as _, Revisions};
+use lorehubapi::{Revisions, User as _};
 use opsapi::{Error, Identity};
 
 use crate::admin::{AccessDeps, LorehubAdmin, REPOS_CREATE};
 use crate::client::LazyClient;
-use crate::user::LorehubUser;
 use crate::revisions::LorehubRevisions;
 use crate::service::Service;
 use crate::store::Store;
+use crate::user::LorehubUser;
 
 /// A repository or branch id: 16 bytes in lowercase hex.
 #[doc(hidden)]
@@ -129,7 +129,10 @@ pub fn conformance_merged_heads_candidate_rejected(len: usize) -> bool {
 /// `count` valid candidates.
 #[doc(hidden)]
 pub fn conformance_merged_heads_candidate_count_rejected(count: usize) -> bool {
-    rejected(|r| async move { r.merged_heads(id(), revision(), revision(), vec![revision(); count]).await })
+    rejected(|r| async move {
+        r.merged_heads(id(), revision(), revision(), vec![revision(); count])
+            .await
+    })
 }
 
 /// A `len`-byte name; within the cap `create` answers Unavailable from the missing loreserver.
@@ -178,57 +181,96 @@ pub fn conformance_members_repository_rejected(len: usize) -> bool {
 /// A `len`-digit repository id with a valid handle and role.
 #[doc(hidden)]
 pub fn conformance_add_member_repository_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.add_member(as_user(), hex(len), "a#1234".to_string(), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.add_member(as_user(), hex(len), "a#1234".to_string(), "viewer".to_string())
+            .await
+    })
 }
 
 /// A `len`-byte handle with a valid repository id and role.
 #[doc(hidden)]
 pub fn conformance_add_member_handle_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.add_member(as_user(), id(), "a".repeat(len), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.add_member(as_user(), id(), "a".repeat(len), "viewer".to_string())
+            .await
+    })
 }
 
 /// A `len`-byte role with a valid repository id and handle.
 #[doc(hidden)]
 pub fn conformance_add_member_role_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.add_member(as_user(), id(), "a#1234".to_string(), "a".repeat(len)).await })
+    user_rejected(|p| async move {
+        p.add_member(as_user(), id(), "a#1234".to_string(), "a".repeat(len))
+            .await
+    })
 }
 
 /// A `len`-digit repository id with a valid user and roles; at [`ID_HEX_BYTES`]
 /// `change_member` reaches the unreachable database.
 #[doc(hidden)]
 pub fn conformance_change_member_repository_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.change_member(as_user(), hex(len), "p".to_string(), "viewer".to_string(), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.change_member(
+            as_user(),
+            hex(len),
+            "p".to_string(),
+            "viewer".to_string(),
+            "viewer".to_string(),
+        )
+        .await
+    })
 }
 
 /// A `len`-byte user id with a valid repository id and roles.
 #[doc(hidden)]
 pub fn conformance_change_member_user_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.change_member(as_user(), id(), "p".repeat(len), "viewer".to_string(), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.change_member(
+            as_user(),
+            id(),
+            "p".repeat(len),
+            "viewer".to_string(),
+            "viewer".to_string(),
+        )
+        .await
+    })
 }
 
 /// A `len`-byte role with a valid repository id, user and shown role.
 #[doc(hidden)]
 pub fn conformance_change_member_role_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.change_member(as_user(), id(), "p".to_string(), "a".repeat(len), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.change_member(as_user(), id(), "p".to_string(), "a".repeat(len), "viewer".to_string())
+            .await
+    })
 }
 
 /// A `len`-byte shown role with a valid repository id, user and role.
 #[doc(hidden)]
 pub fn conformance_change_member_shown_role_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.change_member(as_user(), id(), "p".to_string(), "viewer".to_string(), "a".repeat(len)).await })
+    user_rejected(|p| async move {
+        p.change_member(as_user(), id(), "p".to_string(), "viewer".to_string(), "a".repeat(len))
+            .await
+    })
 }
 
 /// A `len`-digit repository id with a valid user and shown role; at [`ID_HEX_BYTES`]
 /// `remove_member` reaches the unreachable database.
 #[doc(hidden)]
 pub fn conformance_remove_member_repository_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.remove_member(as_user(), hex(len), "p".to_string(), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.remove_member(as_user(), hex(len), "p".to_string(), "viewer".to_string())
+            .await
+    })
 }
 
 /// A `len`-byte user id with a valid repository id and shown role.
 #[doc(hidden)]
 pub fn conformance_remove_member_user_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.remove_member(as_user(), id(), "p".repeat(len), "viewer".to_string()).await })
+    user_rejected(|p| async move {
+        p.remove_member(as_user(), id(), "p".repeat(len), "viewer".to_string())
+            .await
+    })
 }
 
 /// A `len`-byte shown role with a valid repository id and user.
@@ -281,7 +323,10 @@ pub fn conformance_set_visibility_repository_rejected(len: usize) -> bool {
 /// missing bridge.
 #[doc(hidden)]
 pub fn conformance_locks_repository_rejected(len: usize) -> bool {
-    user_rejected(|p| async move { p.locks(as_user(), hex(len), "main".to_string(), String::new(), 10).await })
+    user_rejected(|p| async move {
+        p.locks(as_user(), hex(len), "main".to_string(), String::new(), 10)
+            .await
+    })
 }
 
 /// A `len`-byte branch name with a valid repository id.
@@ -372,7 +417,12 @@ where
             .expect("lazy pool from a well-formed DSN");
         let authz = Arc::new(NoAuthz);
         LorehubUser {
-            svc: Arc::new(Service::new(pool.clone(), Arc::new(bus::Bus::new()), authz.clone(), authz.clone())),
+            svc: Arc::new(Service::new(
+                pool.clone(),
+                Arc::new(bus::Bus::new()),
+                authz.clone(),
+                authz.clone(),
+            )),
             store: Store::new(pool),
             query: authz.clone(),
             write: authz,
@@ -412,7 +462,14 @@ impl AuthzWrite for NoAuthz {
         Err(Error::unavailable("no authz in the conformance run"))
     }
 
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
+    async fn revoke_checked(
+        &self,
+        _: String,
+        _: String,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+    ) -> Result<(), Error> {
         Err(Error::unavailable("no authz in the conformance run"))
     }
 
@@ -464,7 +521,14 @@ impl AuthzQuery for NoAuthz {
         Err(Error::unavailable("conformance: no authz"))
     }
 
-    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+    async fn resources_for(
+        &self,
+        _: Principal,
+        _: String,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
         Err(Error::unavailable("conformance: no authz"))
     }
 

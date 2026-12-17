@@ -18,11 +18,7 @@ fn in_ten(a: Ipv4Addr) -> bool {
 }
 
 fn join(addrs: &[Ipv4Addr]) -> String {
-    addrs
-        .iter()
-        .map(|a| a.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
+    addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
 }
 
 proptest! {

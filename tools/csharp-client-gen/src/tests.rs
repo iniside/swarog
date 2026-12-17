@@ -159,7 +159,10 @@ fn body_name_rename_applied_to_wire_name() {
     let m: Manifest = serde_json::from_str(GOLDEN).unwrap();
     let reg = m.methods.iter().find(|x| x.wire_method == "accounts.register").unwrap();
     let display = reg.args.iter().find(|a| a.name == "display_name").unwrap();
-    assert_eq!(display.wire_name, "displayName", "body_names override must reach wire_name");
+    assert_eq!(
+        display.wire_name, "displayName",
+        "body_names override must reach wire_name"
+    );
 
     let report = m.methods.iter().find(|x| x.wire_method == "match.report").unwrap();
     let winner = report.args.iter().find(|a| a.name == "winner").unwrap();
@@ -202,7 +205,11 @@ fn emitted_client_matches_golden() {
 
 #[test]
 fn args_named_like_generator_identifiers_stay_distinct() {
-    let arg = |name: &str| ArgDef { name: name.into(), wire_name: name.into(), ty: TypeRef::String };
+    let arg = |name: &str| ArgDef {
+        name: name.into(),
+        wire_name: name.into(),
+        ty: TypeRef::String,
+    };
     let m = Manifest {
         methods: vec![MethodDef {
             provider: "storage".into(),
@@ -212,7 +219,15 @@ fn args_named_like_generator_identifiers_stay_distinct() {
             auth: "player".into(),
             success: 200,
             args: [
-                "value", "request", "payload", "resp", "envelope", "transport", "token", "ct", "await",
+                "value",
+                "request",
+                "payload",
+                "resp",
+                "envelope",
+                "transport",
+                "token",
+                "ct",
+                "await",
                 "class",
             ]
             .into_iter()
@@ -238,16 +253,27 @@ fn args_named_like_generator_identifiers_stay_distinct() {
 }
 
 fn dto_with_fields(dto: &str, fields: &[&str]) -> Manifest {
-    let field = |name: &&str| FieldDef { name: (*name).into(), wire_name: (*name).into(), ty: TypeRef::String };
+    let field = |name: &&str| FieldDef {
+        name: (*name).into(),
+        wire_name: (*name).into(),
+        ty: TypeRef::String,
+    };
     Manifest {
         methods: vec![],
-        dtos: vec![DtoDef { name: dto.into(), fields: fields.iter().map(field).collect() }],
+        dtos: vec![DtoDef {
+            name: dto.into(),
+            fields: fields.iter().map(field).collect(),
+        }],
         statuses: vec![],
     }
 }
 
 fn method_with_args(args: &[&str]) -> Manifest {
-    let arg = |name: &&str| ArgDef { name: (*name).into(), wire_name: (*name).into(), ty: TypeRef::String };
+    let arg = |name: &&str| ArgDef {
+        name: (*name).into(),
+        wire_name: (*name).into(),
+        ty: TypeRef::String,
+    };
     Manifest {
         methods: vec![MethodDef {
             provider: "storage".into(),
@@ -267,7 +293,10 @@ fn method_with_args(args: &[&str]) -> Manifest {
 fn assert_refused(err: anyhow::Error, record: &str, field: &str, why: &str) {
     let msg = format!("{err:#}");
     assert!(msg.contains(record), "err must name the record {record}: {msg}");
-    assert!(msg.contains(&format!("{field:?}")), "err must name the field {field}: {msg}");
+    assert!(
+        msg.contains(&format!("{field:?}")),
+        "err must name the field {field}: {msg}"
+    );
     assert!(msg.contains(why), "err must say why ({why}): {msg}");
 }
 
@@ -339,8 +368,7 @@ fn drift_gate_passes_on_equal_sets() {
 #[test]
 fn drift_gate_fires_on_runtime_without_signature() {
     // A route_bindings() method with no parsed #[http] sig (Phase A ⊄ Phase B).
-    let runtime: BTreeSet<String> =
-        ["characters.create".into(), "characters.list".into()].into();
+    let runtime: BTreeSet<String> = ["characters.create".into(), "characters.list".into()].into();
     let parsed: BTreeSet<String> = ["characters.create".into()].into();
     let err = check_drift(&runtime, &parsed).expect_err("must fire");
     assert!(err.contains("characters.list"), "err was: {err}");
@@ -351,8 +379,7 @@ fn drift_gate_fires_on_runtime_without_signature() {
 fn drift_gate_fires_on_signature_without_route() {
     // A parsed #[http] method with no route_binding (Phase B ⊄ Phase A).
     let runtime: BTreeSet<String> = ["characters.create".into()].into();
-    let parsed: BTreeSet<String> =
-        ["characters.create".into(), "characters.ghost".into()].into();
+    let parsed: BTreeSet<String> = ["characters.create".into(), "characters.ghost".into()].into();
     let err = check_drift(&runtime, &parsed).expect_err("must fire");
     assert!(err.contains("characters.ghost"), "err was: {err}");
     assert!(err.contains("no route_binding"), "err was: {err}");
@@ -456,4 +483,3 @@ fn unmodelled_scalar_bails_naming_the_lattice_not_a_missing_dto() {
         TypeRef::Struct("Wallet".into())
     );
 }
-

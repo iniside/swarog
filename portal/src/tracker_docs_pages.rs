@@ -20,8 +20,8 @@ use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::trail_of;
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
-    CommitFilter, CommitPage, DecisionPage, RecordDecision, RevisionPage, Vocabulary, DEFAULT_PAGE_LIMIT,
-    DOC_STATUSES, MAX_REVISION_PAGE,
+    CommitFilter, CommitPage, DecisionPage, RecordDecision, RevisionPage, Vocabulary, DEFAULT_PAGE_LIMIT, DOC_STATUSES,
+    MAX_REVISION_PAGE,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -37,9 +37,9 @@ use crate::{markdown, Portal};
 
 use view::{
     build_type_chips, commit_row, doc_href, doc_row, doc_status_tone, docs_href, docs_pager, format_ago, format_utc,
-    item_href, section_pager, step_state_counts, valid_slug, DocAddressRow, DocCommitRow, DocDecisionForm, DocDecisionView,
-    DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStatusChangeView, DocStatusForm, DocView, DocsPage,
-    DocsParams, StatusOption, plan_edit_panel, step_rows,
+    item_href, plan_edit_panel, section_pager, step_rows, step_state_counts, valid_slug, DocAddressRow, DocCommitRow,
+    DocDecisionForm, DocDecisionView, DocDetailPage, DocParams, DocQueryState, DocRevisionRow, DocStatusChangeView,
+    DocStatusForm, DocView, DocsPage, DocsParams, StatusOption,
 };
 
 pub(crate) const TEMPLATES: [(&str, &str); 2] = [
@@ -85,10 +85,16 @@ impl DocsAt {
     /// page a failure shows.
     pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: &DocsPath) -> Result<Self, Response> {
         match path {
-            DocsPath { key: Some(key), .. } => Ok(Self { key: key.clone(), repo: None }),
+            DocsPath { key: Some(key), .. } => Ok(Self {
+                key: key.clone(),
+                repo: None,
+            }),
             DocsPath { id: Some(id), .. } => {
                 let repo = InRepository::open(portal, session, id).await?;
-                Ok(Self { key: repo.project.key.clone(), repo: Some(repo) })
+                Ok(Self {
+                    key: repo.project.key.clone(),
+                    repo: Some(repo),
+                })
             }
             _ => Err(project_not_found(portal, signed_in(portal, session).await)),
         }
@@ -96,7 +102,10 @@ impl DocsAt {
 
     /// The project's docs list this page belongs to: `/t/{key}/docs` or `/r/{id}/docs`.
     pub(crate) fn docs_base(&self) -> String {
-        format!("{}/docs", project_base(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str())))
+        format!(
+            "{}/docs",
+            project_base(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str()))
+        )
     }
 }
 
@@ -123,7 +132,10 @@ async fn read_revisions(
         return None;
     }
     read_budget::within(COUNT_BUDGET, "the document's revisions", async {
-        match tracker.document_revisions(project, slug, cursor, MAX_REVISION_PAGE).await {
+        match tracker
+            .document_revisions(project, slug, cursor, MAX_REVISION_PAGE)
+            .await
+        {
             Ok(page) => Ok(ReadPage::Ok(page)),
             Err(OpError::Invalid(msg)) => Ok(ReadPage::Invalid(msg)),
             Err(OpError::NotFound) => Ok(ReadPage::NotFound),
@@ -143,7 +155,11 @@ async fn read_commits(
     if !all && cursor.is_empty() {
         return None;
     }
-    let filter = CommitFilter { project, plan: slug, ..CommitFilter::default() };
+    let filter = CommitFilter {
+        project,
+        plan: slug,
+        ..CommitFilter::default()
+    };
     read_budget::within(COUNT_BUDGET, "the document's commits", async {
         match tracker.commits(&filter, cursor, DEFAULT_PAGE_LIMIT).await {
             Ok(page) => Ok(ReadPage::Ok(page)),
@@ -189,7 +205,12 @@ async fn docs_list(
     };
     let DocsAt { key, repo } = at;
     let (known, repo_view) = split_place(repo);
-    let DocsParams { doc_type, q, cursor, trail } = params.ok().map(|Query(p)| p).unwrap_or_default();
+    let DocsParams {
+        doc_type,
+        q,
+        cursor,
+        trail,
+    } = params.ok().map(|Query(p)| p).unwrap_or_default();
     let doc_type = doc_type.unwrap_or_default();
     let query = q.unwrap_or_default();
     let cursor = cursor.unwrap_or_default();
@@ -305,7 +326,11 @@ pub(crate) async fn render_doc(
     params: DocParams,
     kept: Page,
 ) -> Response {
-    let Page { kept_decision, kept_status, refusal } = kept;
+    let Page {
+        kept_decision,
+        kept_status,
+        refusal,
+    } = kept;
     let (mut status, mut banner) = match refusal {
         Some((status, banner)) => (status, Some(banner)),
         None => (StatusCode::OK, None),
@@ -339,7 +364,10 @@ pub(crate) async fn render_doc(
     let detail = match detail {
         Ok(detail) if valid_slug(&detail.document.slug) => detail,
         Ok(detail) => {
-            let error = BrowseError::Failed(format!("tracker.getDocument answered invalid slug {:?}", detail.document.slug));
+            let error = BrowseError::Failed(format!(
+                "tracker.getDocument answered invalid slug {:?}",
+                detail.document.slug
+            ));
             return failed(portal, session, &error).await;
         }
         Err(OpError::NotFound | OpError::Invalid(_)) => return project_not_found(portal, user),
@@ -451,7 +479,13 @@ pub(crate) async fn render_doc(
     let steps_done = detail.steps.iter().filter(|s| s.state == "done").count();
     let counts = step_state_counts(&detail.steps);
     let steps = step_rows(&chrome, detail.document.structured, detail.steps);
-    let plan_edit = plan_edit_panel(detail.document.structured, user.is_some() && chrome.can_write, &href, &detail.document, &steps);
+    let plan_edit = plan_edit_panel(
+        detail.document.structured,
+        user.is_some() && chrome.can_write,
+        &href,
+        &detail.document,
+        &steps,
+    );
     let addresses: Vec<DocAddressRow> = detail
         .addresses
         .into_iter()
@@ -519,7 +553,10 @@ pub(crate) async fn render_doc(
     let status_options = DOC_STATUSES
         .iter()
         .filter(|&&name| can_admin || name != "in progress")
-        .map(|&name| StatusOption { name, selected: name == chosen })
+        .map(|&name| StatusOption {
+            name,
+            selected: name == chosen,
+        })
         .collect();
 
     let model = DocDetailPage {
@@ -601,7 +638,11 @@ async fn record_decision(
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
     tracing::warn!("tracker document decision on {key:?}/{slug:?} refused: {error}");
-    let kept = Page { kept_decision: Some(form), refusal: Some((status, banner)), ..Page::default() };
+    let kept = Page {
+        kept_decision: Some(form),
+        refusal: Some((status, banner)),
+        ..Page::default()
+    };
     render_doc(&portal, Some(&session), at, slug, DocParams::default(), kept).await
 }
 
@@ -634,14 +675,19 @@ async fn set_status(
         Ok(_) => return Redirect::to(&doc_href(&at.docs_base(), slug)).into_response(),
         Err(error) => error,
     };
-    let Some((status, banner)) = banner_of(&error, "Setting the status is unavailable right now. Try again later.") else {
+    let Some((status, banner)) = banner_of(&error, "Setting the status is unavailable right now. Try again later.")
+    else {
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     if status == StatusCode::NOT_FOUND {
         return project_not_found(&portal, signed_in(&portal, Some(&session)).await);
     }
     tracing::warn!("tracker document status on {key:?}/{slug:?} refused: {error}");
-    let kept = Page { kept_status: Some(form.status), refusal: Some((status, banner)), ..Page::default() };
+    let kept = Page {
+        kept_status: Some(form.status),
+        refusal: Some((status, banner)),
+        ..Page::default()
+    };
     render_doc(&portal, Some(&session), at, slug, DocParams::default(), kept).await
 }
 

@@ -2,13 +2,12 @@ use super::*;
 // `bus::Transport` (the trait, for `enqueue_tx`) arrives via `use super::*`.
 use bus::{AnyTx, SubscriptionSpec};
 use lifecycle::Context;
-use std::time::Duration;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Duration;
 use tokio::sync::Notify;
 
 /// Fallback DSN when `DATABASE_URL` is unset — the same default `core/app` uses.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// The plane's schema (V2 + legacy drop) on top of the shared pool.
 async fn test_pool() -> Option<PgPool> {
@@ -47,17 +46,14 @@ async fn plane_transport_is_live_at_context_construction() {
     let plane = Plane::new(pool.clone(), DEFAULT_DSN.to_string()).unwrap();
     let ctx = Context::with_db_and_transport(pool, plane.transport());
 
-    let et = bus::define::<serde_json::Value>(
-        "test.topic",
-        1,
-        bus::HistoryPolicy::MinRetention { days: 7 },
-    );
-    ctx.bus().on_tx(spec("plane-live-consumer"), &et, |delivery, v: serde_json::Value| {
-        Box::pin(async move {
-            let _ = (delivery, v);
-            Ok(())
-        })
-    });
+    let et = bus::define::<serde_json::Value>("test.topic", 1, bus::HistoryPolicy::MinRetention { days: 7 });
+    ctx.bus()
+        .on_tx(spec("plane-live-consumer"), &et, |delivery, v: serde_json::Value| {
+            Box::pin(async move {
+                let _ = (delivery, v);
+                Ok(())
+            })
+        });
 
     assert_eq!(plane.inner.snapshot().len(), 1);
 }
@@ -97,13 +93,9 @@ async fn enqueue_tx_appends_event_on_callers_tx() {
     let t = LogTransport::new();
 
     let mut tx = pool.begin().await.unwrap();
-    t.enqueue_tx(
-        AnyTx::new(&mut *tx),
-        &transport::test_contract(topic),
-        br#"{"a":1}"#,
-    )
-    .await
-    .unwrap();
+    t.enqueue_tx(AnyTx::new(&mut *tx), &transport::test_contract(topic), br#"{"a":1}"#)
+        .await
+        .unwrap();
 
     // Uncommitted: invisible outside the tx.
     let n = testing::events_count(&pool, topic, "a", "1").await.unwrap();
@@ -113,12 +105,11 @@ async fn enqueue_tx_appends_event_on_callers_tx() {
     let n = testing::events_count(&pool, topic, "a", "1").await.unwrap();
     assert_eq!(n, 1, "event must commit with the domain tx");
 
-    let (version,): (i32,) =
-        sqlx::query_as("SELECT contract_version FROM asyncevents.events WHERE topic = $1")
-            .bind(topic)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (version,): (i32,) = sqlx::query_as("SELECT contract_version FROM asyncevents.events WHERE topic = $1")
+        .bind(topic)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(version, 1);
 
     let _ = testing::cleanup_events(&pool, "a", "1").await;
@@ -146,15 +137,16 @@ async fn test_transport_round_trips_emit_to_delivery() {
     let et = bus::define::<serde_json::Value>(topic, 1, bus::HistoryPolicy::MinRetention { days: 7 });
     let calls = StdArc::new(AtomicU32::new(0));
     let seen = calls.clone();
-    ctx.bus().on_tx(spec(sub_id), &et, move |delivery, v: serde_json::Value| {
-        let seen = seen.clone();
-        Box::pin(async move {
-            let _ = delivery;
-            assert_eq!(v["k"], "v");
-            seen.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-    });
+    ctx.bus()
+        .on_tx(spec(sub_id), &et, move |delivery, v: serde_json::Value| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                let _ = delivery;
+                assert_eq!(v["k"], "v");
+                seen.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+        });
 
     let mut tx = pool.begin().await.unwrap();
     ctx.bus()
@@ -202,7 +194,10 @@ async fn liveness_delivery_stalled_flags_only_a_running_plane_with_old_passes() 
     );
 
     l.mark_pass_ok();
-    assert!(!l.delivery_stalled(Duration::from_secs(30)), "a fresh pass is not stale");
+    assert!(
+        !l.delivery_stalled(Duration::from_secs(30)),
+        "a fresh pass is not stale"
+    );
 
     // The coarse clock ticks in whole seconds; 2.1s guarantees age >= 1 > 0.
     tokio::time::sleep(Duration::from_millis(2_100)).await;
@@ -229,7 +224,10 @@ fn liveness_retention_dead_is_independent_of_delivery_dead() {
     let l2 = Liveness::default();
     l2.dead.store(true, Ordering::SeqCst);
     assert!(l2.dead());
-    assert!(!l2.retention_dead(), "delivery death must never flip the retention flag");
+    assert!(
+        !l2.retention_dead(),
+        "delivery death must never flip the retention flag"
+    );
 }
 
 /// Step 4a (Decision 2, DB-bound): a PANICKING retention task flips ONLY the
@@ -311,20 +309,23 @@ async fn retention_panic_seam_does_not_leak_to_another_plane() {
 async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
     let Some(pool) = test_pool().await else { return };
     sqlx::query("CREATE TABLE IF NOT EXISTS asyncevents_stop_test_effects (tag text PRIMARY KEY)")
-        .execute(&pool).await.unwrap();
+        .execute(&pool)
+        .await
+        .unwrap();
     let tag = unique_topic("plane.stop-effect");
     let _ = sqlx::query("DELETE FROM asyncevents_stop_test_effects WHERE tag = $1")
-        .bind(tag).execute(&pool).await;
+        .bind(tag)
+        .execute(&pool)
+        .await;
 
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
-    let mut plane = Plane::new(pool.clone(), dsn).unwrap()
+    let mut plane = Plane::new(pool.clone(), dsn)
+        .unwrap()
         .with_stop_grace(Duration::from_millis(800));
     let ctx = Context::with_db_and_transport(pool.clone(), plane.transport());
     let topic = unique_topic("plane.stop");
     let sub_id = unique_topic("plane-stop-sub");
-    let event = bus::define::<serde_json::Value>(
-        topic, 1, bus::HistoryPolicy::MinRetention { days: 7 },
-    );
+    let event = bus::define::<serde_json::Value>(topic, 1, bus::HistoryPolicy::MinRetention { days: 7 });
     let entered = Arc::new(Notify::new());
     let never = Arc::new(Notify::new());
     let pid = Arc::new(AtomicI32::new(0));
@@ -339,10 +340,15 @@ async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
             Box::pin(async move {
                 let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
                 let backend: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-                    .fetch_one(&mut *conn).await.map_err(bus::Error::transport)?;
+                    .fetch_one(&mut *conn)
+                    .await
+                    .map_err(bus::Error::transport)?;
                 pid.store(backend, Ordering::SeqCst);
                 sqlx::query("INSERT INTO asyncevents_stop_test_effects(tag) VALUES ($1)")
-                    .bind(tag).execute(&mut *conn).await.map_err(bus::Error::transport)?;
+                    .bind(tag)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(bus::Error::transport)?;
                 entered.notify_one();
                 never.notified().await;
                 Ok(())
@@ -356,16 +362,22 @@ async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
         "no false stall right after start"
     );
     let mut tx = pool.begin().await.unwrap();
-    ctx.bus().emit_tx(AnyTx::new(&mut *tx), &event, &serde_json::json!({"tag": tag}))
-        .await.unwrap();
+    ctx.bus()
+        .emit_tx(AnyTx::new(&mut *tx), &event, &serde_json::json!({"tag": tag}))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     // Hang-guard, not a latency bound: first delivery rides the 1s poll fallback
     // plus shared-Postgres contention under a full-crate parallel run.
-    tokio::time::timeout(Duration::from_secs(30), entered.notified()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(30), entered.notified())
+        .await
+        .unwrap();
 
     // Hang-guard over the 800ms stop grace (correctness is proven by the
     // rollback/checkpoint asserts below, not by how fast stop returns).
-    tokio::time::timeout(Duration::from_secs(10), plane.stop()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), plane.stop())
+        .await
+        .unwrap();
     // A controlled stop never reads as a stall — even at max_age zero.
     assert!(
         !plane.liveness().delivery_stalled(Duration::ZERO),
@@ -373,21 +385,49 @@ async fn stop_terminates_active_backend_and_rolls_back_effect_and_checkpoint() {
     );
     let backend = pid.load(Ordering::SeqCst);
     let present: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)")
-        .bind(backend).fetch_one(&pool).await.unwrap();
+        .bind(backend)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(!present, "delivery backend survived stop");
     let effects: i64 = sqlx::query_scalar("SELECT count(*) FROM asyncevents_stop_test_effects WHERE tag = $1")
-        .bind(tag).fetch_one(&pool).await.unwrap();
+        .bind(tag)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(effects, 0, "handler effect committed during forced stop");
-    let cursor_tie: i64 = sqlx::query_scalar("SELECT cursor_tie FROM asyncevents.subscriptions WHERE subscription_id = $1")
-        .bind(sub_id).fetch_one(&pool).await.unwrap();
+    let cursor_tie: i64 =
+        sqlx::query_scalar("SELECT cursor_tie FROM asyncevents.subscriptions WHERE subscription_id = $1")
+            .bind(sub_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(cursor_tie, 0, "checkpoint advanced during forced stop");
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(effects, sqlx::query_scalar::<_, i64>("SELECT count(*) FROM asyncevents_stop_test_effects WHERE tag = $1")
-        .bind(tag).fetch_one(&pool).await.unwrap(), "delivery continued after stop");
-    let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1").bind(topic).execute(&pool).await;
-    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1").bind(topic).execute(&pool).await;
-    let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1").bind(sub_id).execute(&pool).await;
-    let _ = sqlx::query("DROP TABLE IF EXISTS asyncevents_stop_test_effects").execute(&pool).await;
+    assert_eq!(
+        effects,
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM asyncevents_stop_test_effects WHERE tag = $1")
+            .bind(tag)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "delivery continued after stop"
+    );
+    let _ = sqlx::query("DELETE FROM asyncevents.events WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.history_contracts WHERE topic = $1")
+        .bind(topic)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.subscriptions WHERE subscription_id = $1")
+        .bind(sub_id)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("DROP TABLE IF EXISTS asyncevents_stop_test_effects")
+        .execute(&pool)
+        .await;
 }
 
 #[tokio::test]
@@ -397,12 +437,20 @@ async fn stale_backend_identity_cannot_terminate_live_reused_pid() {
     let mut target = sqlx::PgConnection::connect(&dsn).await.unwrap();
     let (pid, backend_start): (i32, String) = sqlx::query_as(
         "SELECT pg_backend_pid(), backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()",
-    ).fetch_one(&mut target).await.unwrap();
+    )
+    .fetch_one(&mut target)
+    .await
+    .unwrap();
     let active = worker::ActiveDeliveries::default();
     let _guard = active.register(7, 11, pid, format!("stale-{backend_start}"));
     let claim = active.claim_active().pop().unwrap().1;
     assert!(!terminate_claim(&dsn, &active, 7, &claim).await.unwrap());
     let still_same_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut target).await.unwrap();
-    assert_eq!(still_same_pid, pid, "stale claim terminated the live replacement backend");
+        .fetch_one(&mut target)
+        .await
+        .unwrap();
+    assert_eq!(
+        still_same_pid, pid,
+        "stale claim terminated the live replacement backend"
+    );
 }

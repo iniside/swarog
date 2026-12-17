@@ -8,8 +8,8 @@ use accountsapi::{actor_labels, handle_ids, user_actors, ActorKind, ActorLabel};
 
 use opsapi::Error;
 use reviewapi::{
-    ReviewActivityEvent, ReviewActivityPage, ACTOR_AGENT, ACTOR_PERSON, ACTOR_UNKNOWN, TIMELINE_CLOSED, TIMELINE_MERGED,
-    TIMELINE_OPENED, TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWED,
+    ReviewActivityEvent, ReviewActivityPage, ACTOR_AGENT, ACTOR_PERSON, ACTOR_UNKNOWN, TIMELINE_CLOSED,
+    TIMELINE_MERGED, TIMELINE_OPENED, TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_REVIEWED,
 };
 use sqlx::Row;
 
@@ -52,14 +52,22 @@ fn actor_kind(kind: ActorKind) -> &'static str {
 }
 
 impl Service {
-    pub(crate) async fn activity_for(&self, caller: &str, cursor: String, limit: i64) -> Result<ReviewActivityPage, Error> {
+    pub(crate) async fn activity_for(
+        &self,
+        caller: &str,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ReviewActivityPage, Error> {
         let before = decode_cursor(&cursor)?;
         let limit = check_activity_limit(limit)?;
         let readable = self.readable_repositories(caller).await?;
         if readable.as_ref().is_some_and(Vec::is_empty) {
             return Ok(ReviewActivityPage::default());
         }
-        let rows = self.activity_rows(readable.as_deref(), before.as_ref(), limit + 1).await.map_err(internal)?;
+        let rows = self
+            .activity_rows(readable.as_deref(), before.as_ref(), limit + 1)
+            .await
+            .map_err(internal)?;
         let (rows, next_cursor) = page(rows, limit);
         let labels = self.labels(&rows).await;
         let items = rows
@@ -67,10 +75,17 @@ impl Service {
             .zip(labels)
             .map(|(row, label)| {
                 // The handle the event stored wins over accounts'.
-                let actor_handle =
-                    if row.actor_handle.is_empty() { label.handle.unwrap_or_default() } else { row.actor_handle };
+                let actor_handle = if row.actor_handle.is_empty() {
+                    label.handle.unwrap_or_default()
+                } else {
+                    row.actor_handle
+                };
                 ReviewActivityEvent {
-                    verdict: if row.kind == TIMELINE_REVIEWED { row.detail } else { String::new() },
+                    verdict: if row.kind == TIMELINE_REVIEWED {
+                        row.detail
+                    } else {
+                        String::new()
+                    },
                     merge_request_id: row.merge_request_id,
                     number: row.number,
                     title: row.title,

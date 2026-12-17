@@ -29,11 +29,7 @@ where
 /// distinction: it flips ONLY if the handler future ran past its sleep, so a straggler
 /// whose future was dropped mid-sleep leaves it false while a merely stream-aborted
 /// (but still-executing) handler flips it when the sleep elapses.
-fn signaling_slow_echo(
-    delay: Duration,
-    entered: Arc<tokio::sync::Notify>,
-    resumed: Arc<AtomicBool>,
-) -> Server {
+fn signaling_slow_echo(delay: Duration, entered: Arc<tokio::sync::Notify>, resumed: Arc<AtomicBool>) -> Server {
     let mut srv = Server::new();
     srv.handle(
         "slow",
@@ -140,12 +136,7 @@ async fn shutdown_stops_accepting_new_connections() {
                 // mid-shutdown is "not served" (and must not hang this loop past the
                 // deadline). The healthy-path handler answers in ~200ms, so 1s is a
                 // clean split, and the outer deadline stays the overall hang-guard.
-                match tokio::time::timeout(
-                    Duration::from_secs(1),
-                    new_client.call_raw("slow", b"null"),
-                )
-                .await
-                {
+                match tokio::time::timeout(Duration::from_secs(1), new_client.call_raw("slow", b"null")).await {
                     Err(_) | Ok(Err(_)) => {
                         not_served = true; // hung or rejected — either way, not served
                         break;
@@ -159,7 +150,10 @@ async fn shutdown_stops_accepting_new_connections() {
             }
         }
     }
-    assert!(not_served, "a post-shutdown connection was still served within the deadline");
+    assert!(
+        not_served,
+        "a post-shutdown connection was still served within the deadline"
+    );
 
     // The pre-existing in-flight call still drained fine.
     let resp = call.await.unwrap().unwrap();
@@ -196,7 +190,10 @@ async fn shutdown_grace_timeout_aborts_stragglers() {
     // the full 5s handler and the call would have succeeded with `null`. Its failure
     // proves the grace aborted it early.
     let r = call.await.unwrap();
-    assert!(r.is_err(), "the aborted straggler must not receive a response, got {r:?}");
+    assert!(
+        r.is_err(),
+        "the aborted straggler must not receive a response, got {r:?}"
+    );
 }
 
 // Client-plane smoke test: the tracking struct is shared, so one drain proof
@@ -218,8 +215,11 @@ async fn client_plane_shutdown_drains_inflight_call() {
         })
     });
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client =
-        Arc::new(ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
+    let client = Arc::new(
+        ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap(),
+    );
 
     let call = tokio::spawn({
         let client = client.clone();
@@ -299,8 +299,11 @@ async fn client_plane_shutdown_grace_drops_straggler_future_which_never_resumes(
         })
     });
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client =
-        Arc::new(ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap());
+    let client = Arc::new(
+        ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap(),
+    );
 
     let call = tokio::spawn({
         let client = client.clone();

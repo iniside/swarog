@@ -35,9 +35,20 @@ const SYSTEM_TOPIC: &str = "character.created";
 ///   the split, AU3m-AU5m green, 0 changed and 0 stale (2026-11-24, step 24t). With no audit
 ///   manifest the page answers 404 (AU3, AU4: no slot) and the dashboard stays 200 but slots
 ///   no audit panel at all (AU5: no slot), so neither draws an error block.
-pub(super) async fn assertions(_ctx: &Ctx, _pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    _ctx: &Ctx,
+    _pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(p, front, admin, tag).await {
-        p.check(&format!("[AU0{tag}] audit admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[AU0{tag}] audit admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
@@ -75,7 +86,9 @@ impl LogPanel {
 /// GETs the page with `query`, then the log panel it slots, as the browser does.
 async fn log_panel(admin: &reqwest::Client, front: &str, query: &str) -> Result<LogPanel> {
     let (page_code, page) = fetch(admin, &format!("{front}{PAGE_URL}?{query}")).await?;
-    let slot = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with(LOG_PANEL));
+    let slot = attr_values(&page, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with(LOG_PANEL));
     let (code, body) = match &slot {
         Some(u) => fetch(admin, &format!("{front}{u}")).await?,
         None => (0, String::new()),
@@ -92,7 +105,16 @@ async fn log_panel(admin: &reqwest::Client, front: &str, query: &str) -> Result<
             .collect(),
         _ => Vec::new(),
     };
-    Ok(LogPanel { page_code, slot, code, state: attr(&body, "data-state"), headers, rows, total: foot_total(&body), body })
+    Ok(LogPanel {
+        page_code,
+        slot,
+        code,
+        state: attr(&body, "data-state"),
+        headers,
+        rows,
+        total: foot_total(&body),
+        body,
+    })
 }
 
 /// The leading number of the table foot's "N entries · showing a–b", if it draws one.
@@ -100,7 +122,12 @@ fn foot_total(html: &str) -> Option<u64> {
     let foot = &html[html.find("class=\"tbl-foot\"")?..];
     let start = foot.find("<span>")? + "<span>".len();
     let end = foot[start..].find("</span>")?;
-    text(&foot[start..start + end]).split_whitespace().next()?.replace(',', "").parse().ok()
+    text(&foot[start..start + end])
+        .split_whitespace()
+        .next()?
+        .replace(',', "")
+        .parse()
+        .ok()
 }
 
 async fn checks(p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
@@ -113,11 +140,18 @@ async fn checks(p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) 
     // it (page 1 is the newest 25 rows): every drawn row is that topic and none is an
     // operator's.
     let au3 = log_panel(admin, front, &format!("topic={SYSTEM_TOPIC}")).await?;
-    let au3_rows_ok = !au3.rows.is_empty() && au3.rows.iter().all(|(links, topic)| topic == SYSTEM_TOPIC && links.is_empty());
+    let au3_rows_ok = !au3.rows.is_empty()
+        && au3
+            .rows
+            .iter()
+            .all(|(links, topic)| topic == SYSTEM_TOPIC && links.is_empty());
     p.check(
         &format!("[AU3{tag}] Audit log page draws {SYSTEM_TOPIC} ledger rows from the audit provider"),
         au3.page_code == 200
-            && au3.slot.as_deref().is_some_and(|u| u.contains(&format!("topic={SYSTEM_TOPIC}")))
+            && au3
+                .slot
+                .as_deref()
+                .is_some_and(|u| u.contains(&format!("topic={SYSTEM_TOPIC}")))
             && au3.code == 200
             && au3.state == "ok"
             && au3_rows_ok,
@@ -130,12 +164,20 @@ async fn checks(p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) 
     // just drawn rows of that topic, so a page that ignored the actor filter draws them here.
     let mine = log_panel(admin, front, &format!("actor={LOGIN}")).await?;
     let mine_ok = !mine.rows.is_empty()
-        && mine.rows.iter().all(|(links, topic)| topic == "admin.action" && links.contains(&actor_href));
+        && mine
+            .rows
+            .iter()
+            .all(|(links, topic)| topic == "admin.action" && links.contains(&actor_href));
     let none = log_panel(admin, front, &format!("actor={LOGIN}&topic={SYSTEM_TOPIC}")).await?;
     p.check(
-        &format!("[AU4{tag}] Audit log actor filter draws only {LOGIN}'s rows, and none of the {SYSTEM_TOPIC} rows AU3 drew"),
+        &format!(
+            "[AU4{tag}] Audit log actor filter draws only {LOGIN}'s rows, and none of the {SYSTEM_TOPIC} rows AU3 drew"
+        ),
         mine.page_code == 200
-            && mine.slot.as_deref().is_some_and(|u| u.contains(&format!("actor={LOGIN}")))
+            && mine
+                .slot
+                .as_deref()
+                .is_some_and(|u| u.contains(&format!("actor={LOGIN}")))
             && mine.code == 200
             && mine.state == "ok"
             && mine_ok
@@ -151,7 +193,9 @@ async fn checks(p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) 
     // it is ok, titled "Recent operator activity", draws an entry whose actor links to the
     // page narrowed to proofadmin and carries the "Audit log" tool linking to the page.
     let (d_code, dash) = fetch(admin, &format!("{front}/admin")).await?;
-    let slot = attr_values(&dash, "hx-get").into_iter().find(|u| u.starts_with(ACTIVITY_PANEL));
+    let slot = attr_values(&dash, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with(ACTIVITY_PANEL));
     let (a_code, panel) = match &slot {
         Some(u) => fetch(admin, &format!("{front}{u}")).await?,
         None => (0, String::new()),

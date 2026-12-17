@@ -58,7 +58,15 @@ pub(crate) struct Listing {
     pub(crate) locks: i64,
 }
 
-type ListingRow = (Vec<u8>, String, Option<String>, Option<String>, Option<String>, Option<String>, i64);
+type ListingRow = (
+    Vec<u8>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
 
 /// One registered repository. `granted` is set once `registered_by` holds the creator grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,7 +165,11 @@ impl Store {
     }
 
     /// Deletes the repository while it is granted, on `conn`; its name when it was deleted.
-    pub(crate) async fn delete_granted(&self, conn: &mut PgConnection, id: &RepositoryId) -> Result<Option<String>, sqlx::Error> {
+    pub(crate) async fn delete_granted(
+        &self,
+        conn: &mut PgConnection,
+        id: &RepositoryId,
+    ) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar("DELETE FROM lorehub.repositories WHERE id = $1 AND granted RETURNING name")
             .bind(&id[..])
             .fetch_optional(&mut *conn)
@@ -239,7 +251,11 @@ impl Store {
     }
 
     /// Up to `limit` granted ids in id order, after `after` when given.
-    pub(crate) async fn page(&self, after: Option<&RepositoryId>, limit: i64) -> Result<Vec<RepositoryId>, sqlx::Error> {
+    pub(crate) async fn page(
+        &self,
+        after: Option<&RepositoryId>,
+        limit: i64,
+    ) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT id FROM lorehub.repositories WHERE granted AND ($1::bytea IS NULL OR id > $1) ORDER BY id LIMIT $2",
         )
@@ -266,17 +282,19 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .filter_map(|(id, name, description, default_branch, last_push_at, last_push_by, locks)| {
-                Some(Listing {
-                    id: id.try_into().ok()?,
-                    name,
-                    description,
-                    default_branch,
-                    last_push_at,
-                    last_push_by,
-                    locks,
-                })
-            })
+            .filter_map(
+                |(id, name, description, default_branch, last_push_at, last_push_by, locks)| {
+                    Some(Listing {
+                        id: id.try_into().ok()?,
+                        name,
+                        description,
+                        default_branch,
+                        last_push_at,
+                        last_push_by,
+                        locks,
+                    })
+                },
+            )
             .collect())
     }
 
@@ -312,10 +330,11 @@ impl Store {
     /// The ids of `ids` that are registered and granted.
     pub(crate) async fn registered(&self, ids: &[RepositoryId]) -> Result<Vec<RepositoryId>, sqlx::Error> {
         let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
-        let rows: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE granted AND id = ANY($1)")
-            .bind(ids)
-            .fetch_all(&self.pool)
-            .await?;
+        let rows: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE granted AND id = ANY($1)")
+                .bind(ids)
+                .fetch_all(&self.pool)
+                .await?;
         Ok(rows.into_iter().filter_map(|id| id.try_into().ok()).collect())
     }
 }
@@ -329,5 +348,9 @@ async fn registration_on<'e>(
             .bind(&id[..])
             .fetch_optional(executor)
             .await?;
-    Ok(row.map(|(name, registered_by, granted)| Registration { name, registered_by, granted }))
+    Ok(row.map(|(name, registered_by, granted)| Registration {
+        name,
+        registered_by,
+        granted,
+    }))
 }

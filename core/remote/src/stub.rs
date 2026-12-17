@@ -13,9 +13,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::{
-    coarse_now_secs, probe_loop, readiness_verdict, EdgeDialer, PeerResolver, PeerSource, Pool,
-    RemoteBoot, BOOT_SLOT, BOOT_TIMEOUT, POOL_REFRESH_INTERVAL, PROBE_INTERVAL_READY,
-    PROBE_INTERVAL_UNREADY, PROBE_STOP_GRACE, Reconnecting,
+    coarse_now_secs, probe_loop, readiness_verdict, EdgeDialer, PeerResolver, PeerSource, Pool, Reconnecting,
+    RemoteBoot, BOOT_SLOT, BOOT_TIMEOUT, POOL_REFRESH_INTERVAL, PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY,
+    PROBE_STOP_GRACE,
 };
 
 // ---------------------------------------------------------------------------
@@ -145,11 +145,7 @@ impl Stub {
     /// `factories` (the provider's `<name>rpc::remote_factories()`) are applied at
     /// `register`. An EMPTY `factories` vec is a wiring bug — the stub would provide
     /// nothing — and fails loudly at `register`.
-    pub fn new(
-        provider: &str,
-        peer: impl Into<PeerSource>,
-        factories: Vec<RemoteFactory>,
-    ) -> Stub {
+    pub fn new(provider: &str, peer: impl Into<PeerSource>, factories: Vec<RemoteFactory>) -> Stub {
         Stub::assemble(provider, peer, factories, false)
     }
 
@@ -181,11 +177,7 @@ impl Stub {
     /// loop, because pool selection reads the per-instance health it feeds; that health
     /// never reaches `/readyz` either, since `Pool::readyz` is reached only through the
     /// skipped check.
-    pub fn optional(
-        provider: &str,
-        peer: impl Into<PeerSource>,
-        factories: Vec<RemoteFactory>,
-    ) -> Stub {
+    pub fn optional(provider: &str, peer: impl Into<PeerSource>, factories: Vec<RemoteFactory>) -> Stub {
         Stub {
             optional: true,
             ..Stub::assemble(provider, peer, factories, false)
@@ -195,12 +187,7 @@ impl Stub {
     /// Shared constructor body for [`Stub::new`] and [`Stub::describe_peer`]: builds the
     /// backing from the [`PeerSource`] and stamps `peer_only` (the only difference between the
     /// two — it exempts an intentionally factory-less describe stub from the `register` bail).
-    fn assemble(
-        provider: &str,
-        peer: impl Into<PeerSource>,
-        factories: Vec<RemoteFactory>,
-        peer_only: bool,
-    ) -> Stub {
+    fn assemble(provider: &str, peer: impl Into<PeerSource>, factories: Vec<RemoteFactory>, peer_only: bool) -> Stub {
         let (peer_addrs, backing) = match peer.into() {
             PeerSource::Single { boot_addr, resolver } => {
                 let backing = Backing::Single(SingleBacking {
@@ -296,11 +283,7 @@ impl Stub {
     /// without sleeping 10s. The bound is PER HOOK: a provider contributing N boot
     /// hooks bounds this stub's start at N x [`BOOT_TIMEOUT`] total (today the only
     /// registrant, configrpc, contributes exactly one).
-    pub(crate) async fn start_with_boot_timeout(
-        &self,
-        ctx: &Context,
-        boot_timeout: Duration,
-    ) -> anyhow::Result<()> {
+    pub(crate) async fn start_with_boot_timeout(&self, ctx: &Context, boot_timeout: Duration) -> anyhow::Result<()> {
         for b in ctx.contributions::<RemoteBoot>(BOOT_SLOT) {
             if b.provider == self.provider {
                 tokio::time::timeout(boot_timeout, (b.boot)())

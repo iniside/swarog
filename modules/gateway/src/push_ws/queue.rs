@@ -134,7 +134,11 @@ impl ConnQueue {
     /// Rejection entries queued and not yet taken by the writer.
     pub(crate) fn unwritten_rejections(&self) -> usize {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.reply.iter().filter(|reply| matches!(reply, Reply::Rejection(_))).count()
+        state
+            .reply
+            .iter()
+            .filter(|reply| matches!(reply, Reply::Rejection(_)))
+            .count()
     }
 
     /// Ends the connection with `code`. Idempotent — the FIRST reason wins, so a
@@ -164,12 +168,8 @@ impl ConnQueue {
                     return Some(Outbound::Close(code));
                 }
                 match state.reply.pop_front() {
-                    Some(Reply::Frame(text) | Reply::Rejection(text)) => {
-                        return Some(Outbound::Text(text))
-                    }
-                    Some(Reply::Result(text, permit)) => {
-                        return Some(Outbound::Result(text, permit))
-                    }
+                    Some(Reply::Frame(text) | Reply::Rejection(text)) => return Some(Outbound::Text(text)),
+                    Some(Reply::Result(text, permit)) => return Some(Outbound::Result(text, permit)),
                     None => {}
                 }
                 if let Some(text) = state.pop_event() {

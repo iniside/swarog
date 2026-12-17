@@ -4,15 +4,13 @@
 //! and WHICH cmd binaries may host the `gateway` crate.
 
 use super::{
-    classify, cmd_is_a_main, contains_boundary_checked, core_bus_sqlx_violations,
-    api_cross_domain_violations, api_transport_violations, cross_schema_fk_violations,
-    forbidden_api_deps, has_non_dev_dep, http_op_domains,
-    is_inline_test_mod, locking_ddl_excluded, locking_ddl_violations, missing_exclusion_violations,
-    missing_svc_violations, mod_test_ident_end, module_import_violations,
-    Kind, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE, LOCKING_DDL_EXCLUDE,
-    comment_spans, grep_locking_ddl, missing_scope_violations, skip_literal_or_comment,
-    DDL_CREATE_PHRASES, LOCKING_DDL_SCOPE, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
-    unknown_shape_violations, workspace_violations, OTHER_PLACES,
+    api_cross_domain_violations, api_transport_violations, classify, cmd_is_a_main, comment_spans,
+    contains_boundary_checked, core_bus_sqlx_violations, cross_schema_fk_violations, forbidden_api_deps,
+    grep_locking_ddl, has_non_dev_dep, http_op_domains, is_inline_test_mod, locking_ddl_excluded,
+    locking_ddl_violations, missing_exclusion_violations, missing_scope_violations, missing_svc_violations,
+    mod_test_ident_end, module_import_violations, skip_literal_or_comment, unknown_shape_violations,
+    workspace_violations, Kind, DDL_CREATE_PHRASES, DEMO_HOST, FORBIDDEN_API_DEPS, FRONT_DOOR_HOSTS, GATEWAY_CRATE,
+    LOCKING_DDL_EXCLUDE, LOCKING_DDL_SCOPE, OTHER_PLACES, SVC_EXEMPT_MODULES, WORKSPACE_SRC_DIRS,
 };
 
 #[test]
@@ -422,10 +420,7 @@ fn events_crate_with_baseline_deps_only_is_clean() {
 
 #[test]
 fn events_env_knob_is_boundary_matched() {
-    assert!(contains_boundary_checked(
-        "std::env::var(\"EVENTS_ORIGIN\")",
-        "EVENTS_"
-    ));
+    assert!(contains_boundary_checked("std::env::var(\"EVENTS_ORIGIN\")", "EVENTS_"));
     assert!(contains_boundary_checked("EVENTS_SUBSCRIBERS", "EVENTS_"));
 }
 
@@ -447,10 +442,7 @@ fn asyncevents_ready_does_not_trip_the_boundary_check() {
 fn unique_temp_dir() -> std::path::PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "archcheck_events_env_test_{}_{n}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("archcheck_events_env_test_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp test dir");
     dir
@@ -483,11 +475,7 @@ fn grep_events_env_ignores_asyncevents_ready_line() {
     // The boundary-check regression case (fact 3 / plan Rule F): this exact shape is
     // real code in modules/config/src/tests.rs:168,171 and must stay CLEAN.
     let dir = unique_temp_dir();
-    std::fs::write(
-        dir.join("a.rs"),
-        "wait_for(\"ASYNCEVENTS_READY\").await;\n",
-    )
-    .unwrap();
+    std::fs::write(dir.join("a.rs"), "wait_for(\"ASYNCEVENTS_READY\").await;\n").unwrap();
     let hits = super::grep_events_env(&dir);
     assert!(hits.is_empty(), "{hits:?}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -609,21 +597,16 @@ fn grep_retired_tokens_excludes_the_archcheck_crate() {
 
 #[test]
 fn allowlisted_plane_function_calls_are_clean() {
-    assert!(super::forbidden_asyncevents_refs(
-        "PERFORM asyncevents.append_event('config.changed', 1, _payload);"
-    )
-    .is_empty());
-    assert!(super::forbidden_asyncevents_refs(
-        "SELECT asyncevents.ensure_history_contract($1, $2, $3, $4)"
-    )
-    .is_empty());
+    assert!(
+        super::forbidden_asyncevents_refs("PERFORM asyncevents.append_event('config.changed', 1, _payload);")
+            .is_empty()
+    );
+    assert!(super::forbidden_asyncevents_refs("SELECT asyncevents.ensure_history_contract($1, $2, $3, $4)").is_empty());
 }
 
 #[test]
 fn direct_plane_table_access_is_flagged() {
-    let refs = super::forbidden_asyncevents_refs(
-        "INSERT INTO asyncevents.history_contracts (topic) VALUES ($1)",
-    );
+    let refs = super::forbidden_asyncevents_refs("INSERT INTO asyncevents.history_contracts (topic) VALUES ($1)");
     assert_eq!(refs, vec!["history_contracts".to_string()]);
     let refs = super::forbidden_asyncevents_refs("SELECT * FROM asyncevents.events");
     assert_eq!(refs, vec!["events".to_string()]);
@@ -702,9 +685,15 @@ fn grep_asyncevents_sql_skips_exactly_the_eventctl_seed_file() {
         .map(|h| h.replace('\\', "/"))
         .collect();
     assert_eq!(hits.len(), 2, "{hits:?}");
-    assert!(hits.iter().any(|h| h.contains("tools/eventctl/src/main.rs")), "{hits:?}");
+    assert!(
+        hits.iter().any(|h| h.contains("tools/eventctl/src/main.rs")),
+        "{hits:?}"
+    );
     assert!(hits.iter().any(|h| h.contains("tools/other/src/seed.rs")), "{hits:?}");
-    assert!(!hits.iter().any(|h| h.contains("tools/eventctl/src/seed.rs")), "{hits:?}");
+    assert!(
+        !hits.iter().any(|h| h.contains("tools/eventctl/src/seed.rs")),
+        "{hits:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -737,11 +726,7 @@ fn foreign_schema_after_from_join_into_update_is_flagged() {
     );
     // INSERT INTO rating.ratings (own = match).
     assert_eq!(
-        super::foreign_schema_sql_refs(
-            "INSERT INTO rating.ratings (player, mmr) VALUES ($1, $2)",
-            "match",
-            &s
-        ),
+        super::foreign_schema_sql_refs("INSERT INTO rating.ratings (player, mmr) VALUES ($1, $2)", "match", &s),
         vec!["rating".to_string()]
     );
     // UPDATE config.settings.
@@ -783,12 +768,9 @@ fn topic_literal_and_method_id_are_not_sql_refs() {
     )
     .is_empty());
     // A method-id policy string ("accounts.login,characters.create") likewise.
-    assert!(super::foreign_schema_sql_refs(
-        "let policy = \"accounts.login,characters.create\";",
-        "apikeys",
-        &s
-    )
-    .is_empty());
+    assert!(
+        super::foreign_schema_sql_refs("let policy = \"accounts.login,characters.create\";", "apikeys", &s).is_empty()
+    );
 }
 
 #[test]
@@ -909,7 +891,10 @@ fn grep_foreign_schema_sql_flags_code_and_skips_comments_and_tests() {
     let hits = super::grep_foreign_schema_sql(&root);
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(hits[0].contains("inventory"), "{hits:?}");
-    assert!(hits[0].contains(":2:"), "flags the code line, not the comment: {hits:?}");
+    assert!(
+        hits[0].contains(":2:"),
+        "flags the code line, not the comment: {hits:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -963,10 +948,7 @@ fn missing_gateway_stub_is_a_violation() {
 fn all_http_domains_stubbed_is_clean() {
     // Extra stubs (apikeys) are fine — only a MISSING http domain is a gap.
     let text = "Stub::new(\"characters\", ..); Stub::new(\"match\", ..); Stub::new(\"apikeys\", ..);";
-    assert!(
-        super::gateway_stub_coverage_violations(&strings(&["characters", "match"]), text)
-            .is_empty()
-    );
+    assert!(super::gateway_stub_coverage_violations(&strings(&["characters", "match"]), text).is_empty());
 }
 
 #[test]
@@ -1014,8 +996,7 @@ fn http_op_domains_sees_a_non_lib_contract_source_but_not_a_test_file() {
         "#[rpc]\ntrait Foo {\n    #[http(post, \"/foo\")]\n    fn go();\n}\n",
     )
     .unwrap();
-    std::fs::write(root.join("api/bar/api/src/lib.rs"), "#[rpc]\ntrait Bar { fn go(); }\n")
-        .unwrap();
+    std::fs::write(root.join("api/bar/api/src/lib.rs"), "#[rpc]\ntrait Bar { fn go(); }\n").unwrap();
     std::fs::write(
         root.join("api/bar/api/src/tests.rs"),
         "#[http(post, \"/fixture\")]\nfn fixture() {}\n",
@@ -1090,8 +1071,9 @@ fn shipping_roots_reject_normal_and_build_paths_to_conformancecheck_only() {
         "{findings:?}"
     );
     assert!(
-        findings.iter().any(|finding| finding
-            .contains("gateway-svc -> gateway-build -> conformancecheck")),
+        findings
+            .iter()
+            .any(|finding| finding.contains("gateway-svc -> gateway-build -> conformancecheck")),
         "{findings:?}"
     );
     assert!(findings.iter().all(|finding| !finding.contains("accounts-svc")));
@@ -1122,10 +1104,8 @@ fn qualified_slot_constructor_remains_a_workspace_wide_violation() {
 #[test]
 fn imported_slot_constructor_is_a_violation_in_modules_and_cmd() {
     for rel in ["modules/inventory/src/lib.rs", "cmd/server/src/lib.rs"] {
-        let findings = super::slot_constructor_violations(
-            rel,
-            "use contrib::Slot;\nconst BAD: Slot<u32> = Slot::new(\"bad\");",
-        );
+        let findings =
+            super::slot_constructor_violations(rel, "use contrib::Slot;\nconst BAD: Slot<u32> = Slot::new(\"bad\");");
         assert_eq!(findings.len(), 1, "{rel}: {findings:?}");
         assert!(findings[0].contains(&format!("{rel}:2")), "{findings:?}");
     }
@@ -1160,17 +1140,13 @@ fn slot_constructor_in_comments_and_strings_is_ignored() {
 "contrib::Slot::new(normal-string)";
 "Slot::new(imported-normal-string)";
 "###;
-    assert!(
-        super::slot_constructor_violations("modules/demo/src/lib.rs", text).is_empty()
-    );
+    assert!(super::slot_constructor_violations("modules/demo/src/lib.rs", text).is_empty());
 }
 
 #[test]
 fn other_slot_constructor_is_not_the_canonical_token() {
     let text = "const X: OtherSlot<u32> = OtherSlot::new(\"x\");";
-    assert!(
-        super::slot_constructor_violations("modules/demo/src/lib.rs", text).is_empty()
-    );
+    assert!(super::slot_constructor_violations("modules/demo/src/lib.rs", text).is_empty());
 }
 
 // --- Rules 1+2: the fortress rule (no exceptions) covers dev-dependencies -----
@@ -1298,10 +1274,8 @@ fn cmd_root_and_other_tools_naming_the_marker_are_violations() {
         "core/app/src/lib.rs",
         "api/match/rpc/src/lib.rs",
     ] {
-        let findings = super::invalid_request_body_violations(
-            rel,
-            "use edge::InvalidRequestBody as Forge;\nlet e = Forge(err);",
-        );
+        let findings =
+            super::invalid_request_body_violations(rel, "use edge::InvalidRequestBody as Forge;\nlet e = Forge(err);");
         assert_eq!(
             findings.len(),
             1,
@@ -1316,8 +1290,14 @@ fn the_two_owner_crates_may_name_the_marker() {
     assert_eq!(super::INVALID_REQUEST_BODY_OWNERS.len(), 2);
     for (rel, text) in [
         // core/edge defines it, matches on it, and (in its own tests) constructs it.
-        ("core/edge/src/server.rs", "pub struct InvalidRequestBody(pub serde_json::Error);"),
-        ("core/edge/src/invalid_request_tests.rs", "Err(Box::new(InvalidRequestBody(e)))"),
+        (
+            "core/edge/src/server.rs",
+            "pub struct InvalidRequestBody(pub serde_json::Error);",
+        ),
+        (
+            "core/edge/src/invalid_request_tests.rs",
+            "Err(Box::new(InvalidRequestBody(e)))",
+        ),
         // tools/rpc-macro emits the ONE construction site into the generated adapter.
         ("tools/rpc-macro/src/lib.rs", ".map_err(::edge::InvalidRequestBody)?"),
     ] {
@@ -1361,20 +1341,16 @@ fn push_install_is_flagged_outside_core_app() {
 fn push_install_rule_ignores_documentation_and_unrelated_installs() {
     // The mechanism must stay documentable, and an unrelated `.install(` (a metrics
     // recorder, a crypto provider) must not be swept up by the token match.
-    assert!(
-        super::push_install_violations(
-            "modules/gateway/src/lib.rs",
-            "        // never call push().install( here — contribute to SINK_SLOT\n",
-        )
-        .is_empty()
-    );
-    assert!(
-        super::push_install_violations(
-            "cmd/gateway-svc/src/main.rs",
-            "    provider.install(Default::default());\n",
-        )
-        .is_empty()
-    );
+    assert!(super::push_install_violations(
+        "modules/gateway/src/lib.rs",
+        "        // never call push().install( here — contribute to SINK_SLOT\n",
+    )
+    .is_empty());
+    assert!(super::push_install_violations(
+        "cmd/gateway-svc/src/main.rs",
+        "    provider.install(Default::default());\n",
+    )
+    .is_empty());
 }
 
 #[test]
@@ -1467,8 +1443,7 @@ fn a_divergently_named_module_is_skipped_by_rule_17_and_caught_by_rule_21() {
     assert!(errors.is_empty(), "errors were: {errors:?}");
     assert!(!domains.contains(&"social".to_string()), "{domains:?}");
     assert!(
-        super::gateway_stub_coverage_violations(&domains, "remote::Stub::new(\"served\",")
-            .is_empty(),
+        super::gateway_stub_coverage_violations(&domains, "remote::Stub::new(\"served\",").is_empty(),
         "rule 17 must have nothing to say about a divergently-named domain"
     );
 
@@ -1698,11 +1673,7 @@ fn locking_ddl_exempts_banned_forms_in_test_files() {
         assert!(locking_ddl_violations(rel, text).is_empty(), "{rel}");
     }
     // The exemption is for the banned forms only; the same file is still red for raw_sql.
-    assert!(!locking_ddl_violations(
-        "modules/x/tests/foo.rs",
-        "raw_sql(SCHEMA_DDL);"
-    )
-    .is_empty());
+    assert!(!locking_ddl_violations("modules/x/tests/foo.rs", "raw_sql(SCHEMA_DDL);").is_empty());
 }
 
 #[test]
@@ -1764,7 +1735,10 @@ fn grep_locking_ddl_walks_scope_and_reports_the_expected_files() {
     let found = grep_locking_ddl(&root);
     assert_eq!(found.len(), 3, "{found:?}");
     for rel in ["modules/x/src/lib.rs", "demos/x/src/lib.rs", "modules/x/src/tests.rs"] {
-        assert!(found.iter().any(|f| f.starts_with(&format!("{rel}:1: "))), "{rel}: {found:?}");
+        assert!(
+            found.iter().any(|f| f.starts_with(&format!("{rel}:1: "))),
+            "{rel}: {found:?}"
+        );
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -1805,7 +1779,10 @@ fn ddl_ident_escapes() {
         "pool.execute(admin::USERS_DDL);",
         "sqlx::query(X_DDL);",
     ] {
-        assert!(locking_ddl_violations("modules/x/src/tests.rs", text).is_empty(), "{text}");
+        assert!(
+            locking_ddl_violations("modules/x/src/tests.rs", text).is_empty(),
+            "{text}"
+        );
     }
     // Direct `.sql(` arguments, the definition and a doc mention are not escapes.
     for text in [
@@ -1823,11 +1800,17 @@ fn ddl_ident_escapes() {
 #[test]
 fn locking_ddl_flags_each_additional_form() {
     for (text, needle) in [
-        ("CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON s.t (a)", "INDEX CONCURRENTLY IF NOT EXISTS"),
+        (
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON s.t (a)",
+            "INDEX CONCURRENTLY IF NOT EXISTS",
+        ),
         ("ALTER INDEX s.i RENAME TO j", "ALTER INDEX"),
         ("DROP POLICY IF EXISTS p ON s.t", "DROP POLICY"),
         ("DROP RULE IF EXISTS r ON s.t", "DROP RULE"),
-        ("CREATE OR REPLACE RULE r AS ON INSERT TO s.t DO NOTHING", "OR REPLACE RULE"),
+        (
+            "CREATE OR REPLACE RULE r AS ON INSERT TO s.t DO NOTHING",
+            "OR REPLACE RULE",
+        ),
         ("CREATE OR REPLACE VIEW s.v AS SELECT 1", "OR REPLACE VIEW"),
         ("TRUNCATE TABLE s.t", "`TRUNCATE`"),
         ("truncate only s.u", "`TRUNCATE`"),
@@ -1871,8 +1854,11 @@ fn locking_ddl_remedy_text_matches_the_form_class() {
         "DROP RULE r ON s.t",
     ] {
         assert!(!say_ddl(text), "{text}");
-        assert!(locking_ddl_violations(NON_TEST, text)[0].contains("wiping")
-            || locking_ddl_violations(NON_TEST, text)[0].contains("wipe"), "{text}");
+        assert!(
+            locking_ddl_violations(NON_TEST, text)[0].contains("wiping")
+                || locking_ddl_violations(NON_TEST, text)[0].contains("wipe"),
+            "{text}"
+        );
     }
 }
 
@@ -1902,12 +1888,7 @@ fn stray_create_text_is_flagged_outside_ddl_homes() {
         2,
         "`CREATE TABLE`",
     );
-    assert_one_violation_at(
-        NON_TEST,
-        "\npool.execute(TRIG_DDL);\n",
-        2,
-        "is used outside a `.sql(`",
-    );
+    assert_one_violation_at(NON_TEST, "\npool.execute(TRIG_DDL);\n", 2, "is used outside a `.sql(`");
 }
 
 #[test]
@@ -1939,7 +1920,10 @@ fn stray_create_text_covers_every_phrase() {
         let home = format!("const X_DDL: &str = \"{phrase} m.x\";\nb.index(\"m.x\", \"{phrase} m.x\");\n");
         assert!(locking_ddl_violations(NON_TEST, &home).is_empty(), "{phrase}");
         // And fine anywhere in a test file.
-        assert!(locking_ddl_violations("modules/x/src/tests.rs", &text).is_empty(), "{phrase}");
+        assert!(
+            locking_ddl_violations("modules/x/src/tests.rs", &text).is_empty(),
+            "{phrase}"
+        );
     }
 }
 
@@ -1963,7 +1947,10 @@ fn ddl_text_homes_are_green() {
         "let s = \"x // CREATE TABLE inside a string\";",
         "pool.execute(TRIG_DDL);",
     ] {
-        assert!(locking_ddl_violations("modules/x/src/tests.rs", text).is_empty(), "{text}");
+        assert!(
+            locking_ddl_violations("modules/x/src/tests.rs", text).is_empty(),
+            "{text}"
+        );
     }
 }
 
@@ -2008,19 +1995,12 @@ fn ddl_const_names_in_strings_and_use_items_are_not_uses() {
     let text = "use crate::store::SCHEMA_DDL;\nx.context(\"SCHEMA_DDL failed\");\npool.execute(SCHEMA_DDL);\n";
     assert_one_violation_at(NON_TEST, text, 3, "`SCHEMA_DDL`");
     // CREATE text in a plain string is still stray.
-    assert_one_violation_at(
-        NON_TEST,
-        "sqlx::query(\"CREATE TABLE m.t\");",
-        1,
-        "`CREATE TABLE`",
-    );
+    assert_one_violation_at(NON_TEST, "sqlx::query(\"CREATE TABLE m.t\");", 1, "`CREATE TABLE`");
 }
 
 #[test]
 fn comment_spans_skip_raw_and_byte_strings() {
-    let spans = |t: &str| -> Vec<String> {
-        comment_spans(t).into_iter().map(|r| t[r].to_string()).collect()
-    };
+    let spans = |t: &str| -> Vec<String> { comment_spans(t).into_iter().map(|r| t[r].to_string()).collect() };
     assert_eq!(spans(r##"let a = r#"x // no"#; // yes"##), ["// yes"]);
     assert_eq!(spans(r#"let a = b"/* no */"; /* yes */ x"#), ["/* yes */"]);
     assert_eq!(spans(r###"let a = br#"// no"#; // yes"###), ["// yes"]);
@@ -2125,7 +2105,10 @@ fn api_crate_on_foreign_api_is_a_violation() {
     );
     let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("api/accounts/api depends on authzapi (api/authz/api)"), "{v:?}");
+    assert!(
+        v[0].contains("api/accounts/api depends on authzapi (api/authz/api)"),
+        "{v:?}"
+    );
 }
 
 #[test]
@@ -2150,7 +2133,10 @@ fn events_build_dep_and_rpc_on_foreign_events_are_violations() {
     );
     let v = api_cross_domain_violations("/repo", pkgs.as_array().unwrap());
     assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("api/groups/rpc depends on partyevents (api/party/events)"), "{v:?}");
+    assert!(
+        v[0].contains("api/groups/rpc depends on partyevents (api/party/events)"),
+        "{v:?}"
+    );
 }
 
 #[test]
@@ -2241,7 +2227,11 @@ fn shape_violations(manifest: &str) -> Vec<String> {
 
 /// The fixture workspace root of `manifest`.
 fn fixture_ws(manifest: &str) -> &'static str {
-    if manifest.starts_with('/') { "/repo" } else { r"C:\repo" }
+    if manifest.starts_with('/') {
+        "/repo"
+    } else {
+        r"C:\repo"
+    }
 }
 
 /// Asserts rule 23 refuses `manifest` once, naming `rel`.
@@ -2252,7 +2242,10 @@ pub(crate) fn assert_refused(manifest: &str, rel: &str) {
     );
     let v = shape_violations(manifest);
     assert_eq!(v.len(), 1, "{manifest}: {v:?}");
-    assert!(v[0].contains(&format!("stray at {rel} is not a known crate shape")), "{v:?}");
+    assert!(
+        v[0].contains(&format!("stray at {rel} is not a known crate shape")),
+        "{v:?}"
+    );
 }
 
 #[test]
@@ -2262,12 +2255,18 @@ fn unknown_shape_under_api_is_refused() {
     assert_refused("/repo/api/authz/api/sub/Cargo.toml", "api/authz/api/sub/Cargo.toml");
     assert_refused(r"C:\repo\api\authz\model\Cargo.toml", "api/authz/model/Cargo.toml");
     // A shared crate lives in shared/, never beside a domain's contract crates.
-    assert_refused("/repo/api/lorehub/fragment/Cargo.toml", "api/lorehub/fragment/Cargo.toml");
+    assert_refused(
+        "/repo/api/lorehub/fragment/Cargo.toml",
+        "api/lorehub/fragment/Cargo.toml",
+    );
 }
 
 #[test]
 fn unknown_shape_under_shared_is_refused() {
-    assert_refused("/repo/shared/lore-fragment/sub/Cargo.toml", "shared/lore-fragment/sub/Cargo.toml");
+    assert_refused(
+        "/repo/shared/lore-fragment/sub/Cargo.toml",
+        "shared/lore-fragment/sub/Cargo.toml",
+    );
     assert_refused("/repo/shared/Cargo.toml", "shared/Cargo.toml");
     assert_refused(r"C:\repo\shared\a\b\Cargo.toml", "shared/a/b/Cargo.toml");
 }
@@ -2318,7 +2317,10 @@ fn a_member_outside_the_workspace_root_is_refused() {
                                   "dependencies": [] }));
     let v = unknown_shape_violations("/repo", &pkgs);
     assert_eq!(v.len(), 1, "{v:?}");
-    assert!(v[0].contains("stray at /elsewhere/tools/x/Cargo.toml is not a known"), "{v:?}");
+    assert!(
+        v[0].contains("stray at /elsewhere/tools/x/Cargo.toml is not a known"),
+        "{v:?}"
+    );
 }
 
 #[test]
@@ -2336,7 +2338,10 @@ fn a_workspace_root_holding_a_folder_name_classifies_normally() {
         classify(ws, "/home/api/repo/modules/authz/Cargo.toml"),
         Kind::Module(n) if n == "authz"
     ));
-    assert!(matches!(classify(ws, "/home/api/repo/tools/archcheck/Cargo.toml"), Kind::Other));
+    assert!(matches!(
+        classify(ws, "/home/api/repo/tools/archcheck/Cargo.toml"),
+        Kind::Other
+    ));
     assert!(matches!(
         classify(r"C:\core\repo", r"C:\core\repo\api\authz\rpc\Cargo.toml"),
         Kind::Rpc(n) if n == "authz"
@@ -2352,7 +2357,10 @@ fn no_place_under_a_member_folder_is_a_wildcard() {
     for place in OTHER_PLACES {
         let folder = place.split('/').next().unwrap_or_default();
         if super::MEMBER_FOLDERS.contains(&folder) {
-            assert!(!place.contains('*'), "OTHER_PLACES entry `{place}` is a wildcard under {folder}/");
+            assert!(
+                !place.contains('*'),
+                "OTHER_PLACES entry `{place}` is a wildcard under {folder}/"
+            );
         }
     }
 }
@@ -2389,7 +2397,10 @@ fn known_shapes_and_listed_places_are_not_refused() {
     ] {
         assert!(shape_violations(manifest).is_empty(), "{manifest}");
     }
-    assert!(matches!(classify("/repo", "/repo/weles/master/Cargo.toml"), Kind::Other));
+    assert!(matches!(
+        classify("/repo", "/repo/weles/master/Cargo.toml"),
+        Kind::Other
+    ));
 }
 
 // --- The rule sequence: `workspace_violations` is what `main` runs ----------------
@@ -2404,8 +2415,10 @@ fn write_file(root: &std::path::Path, rel: &str, text: &str) {
 /// A package of the fixture metadata: `name` at `<ws>/<dir>/Cargo.toml` with normal
 /// dependencies `deps`.
 fn member(ws: &str, name: &str, dir: &str, deps: &[&str]) -> serde_json::Value {
-    let deps: Vec<serde_json::Value> =
-        deps.iter().map(|d| serde_json::json!({ "name": d, "kind": null })).collect();
+    let deps: Vec<serde_json::Value> = deps
+        .iter()
+        .map(|d| serde_json::json!({ "name": d, "kind": null }))
+        .collect();
     serde_json::json!({ "name": name, "manifest_path": format!("{ws}/{dir}/Cargo.toml"),
                         "dependencies": deps })
 }
@@ -2512,7 +2525,10 @@ fn workspace_violations_runs_every_rule() {
         ("22", "`ADD COLUMN` takes ACCESS EXCLUSIVE"),
         ("22", "`ALTER TABLE` locks the table"),
         ("24", "portal (portal/) depends on workspace crate `bus`"),
-        ("24", "lorefragment (shared/lore-fragment/) depends on workspace crate `bus`"),
+        (
+            "24",
+            "lorefragment (shared/lore-fragment/) depends on workspace crate `bus`",
+        ),
         ("24", "which reaches `tokio` in Cargo.lock (reqwest -> hyper -> tokio)"),
     ];
     let all = report.violations.join("\n");

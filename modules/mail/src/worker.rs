@@ -121,11 +121,7 @@ pub(crate) fn write_budget(send_timeout: Duration) -> Duration {
 /// The row write one attempt implies. Pure and total over the send taxonomy, so every
 /// branch — including "the last attempt failed transiently, park it" — is provable with
 /// no relay and no DB.
-pub(crate) fn disposition(
-    result: Result<(), SendError>,
-    attempts: i32,
-    max_attempts: i32,
-) -> Disposition {
+pub(crate) fn disposition(result: Result<(), SendError>, attempts: i32, max_attempts: i32) -> Disposition {
     match result {
         Ok(()) => Disposition::Sent,
         Err(e @ SendError::Rejected(_)) => Disposition::Parked {
@@ -225,12 +221,7 @@ fn oldest_pending_gauge() -> &'static Gauge {
 /// Pure staleness predicate behind [`Liveness::check`]. `last_ok_secs == 0` means the loop
 /// never seeded the stamp (no provider, or `start` not reached) — never a stall; a
 /// controlled stop is not a stall either.
-pub(crate) fn stalled_from(
-    last_ok_secs: u64,
-    now_secs: u64,
-    stopping: bool,
-    max_age: Duration,
-) -> bool {
+pub(crate) fn stalled_from(last_ok_secs: u64, now_secs: u64, stopping: bool, max_age: Duration) -> bool {
     !stopping && last_ok_secs != 0 && now_secs.saturating_sub(last_ok_secs) > max_age.as_secs()
 }
 
@@ -281,8 +272,7 @@ impl Liveness {
     /// before the first pass on a cold boot, so the age must start at 0, not at infinity.
     /// `max(1)` because `0` is the never-seeded sentinel.
     fn mark_pass_ok(&self) {
-        self.last_ok_secs
-            .store(self.now_secs().max(1), Ordering::SeqCst);
+        self.last_ok_secs.store(self.now_secs().max(1), Ordering::SeqCst);
     }
 
     pub(crate) fn set_stopping(&self) {
@@ -308,18 +298,10 @@ pub(crate) struct Drain {
 /// `SET` would leak into the next borrower of this pooled connection. The checkout itself
 /// is bounded by [`ACQUIRE_DEADLINE`]: dropping a PENDING checkout carries no session
 /// state, so cancelling it is safe.
-pub(crate) async fn bounded_tx(
-    pool: &PgPool,
-    budget: Duration,
-) -> anyhow::Result<Transaction<'static, Postgres>> {
+pub(crate) async fn bounded_tx(pool: &PgPool, budget: Duration) -> anyhow::Result<Transaction<'static, Postgres>> {
     let mut tx = tokio::time::timeout(ACQUIRE_DEADLINE, pool.begin())
         .await
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "mail: pool checkout timed out after {}s",
-                ACQUIRE_DEADLINE.as_secs()
-            )
-        })??;
+        .map_err(|_| anyhow::anyhow!("mail: pool checkout timed out after {}s", ACQUIRE_DEADLINE.as_secs()))??;
     // `SET` takes no bind parameters; the value is a locally computed integer (ms).
     // Clamped to Postgres's int32 ms domain: an out-of-range value is refused by the
     // SERVER, which would make every pass fail before it claimed a row — the drain silent
@@ -463,15 +445,9 @@ pub(crate) fn spawn(
 ) -> tokio::task::JoinHandle<()> {
     use futures::FutureExt;
     tokio::spawn(async move {
-        let result = std::panic::AssertUnwindSafe(run_loop(
-            drain,
-            store,
-            liveness.clone(),
-            DRAIN_INTERVAL,
-            stop,
-        ))
-        .catch_unwind()
-        .await;
+        let result = std::panic::AssertUnwindSafe(run_loop(drain, store, liveness.clone(), DRAIN_INTERVAL, stop))
+            .catch_unwind()
+            .await;
         if !liveness.stopping.load(Ordering::SeqCst) {
             if result.is_err() {
                 tracing::error!("mail drain loop panicked while the module was running");
@@ -486,10 +462,7 @@ pub(crate) fn spawn(
 /// Signals the loop and awaits its exit, bounded by [`STOP_GRACE`], then ABORTS and
 /// AWAITS the aborted handle — the await is what lets the task's connection drop complete
 /// rather than detaching it.
-pub(crate) async fn stop_tasks(
-    stop_tx: Option<watch::Sender<bool>>,
-    tasks: Vec<tokio::task::JoinHandle<()>>,
-) {
+pub(crate) async fn stop_tasks(stop_tx: Option<watch::Sender<bool>>, tasks: Vec<tokio::task::JoinHandle<()>>) {
     if let Some(tx) = stop_tx {
         let _ = tx.send(true);
     }

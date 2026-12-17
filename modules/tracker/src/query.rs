@@ -6,8 +6,8 @@
 use base64::Engine;
 use opsapi::Error;
 use trackerapi::{
-    DEFAULT_PAGE_LIMIT, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_HANDLE_BYTES, MAX_QUERY_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS,
-    QUERY_FIELDS, STATES, SUMMARY_FIELDS,
+    DEFAULT_PAGE_LIMIT, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_HANDLE_BYTES, MAX_PAGE_LIMIT, MAX_QUERY_BYTES,
+    MAX_QUERY_TOKENS, PRESENCE_FIELDS, QUERY_FIELDS, STATES, SUMMARY_FIELDS,
 };
 
 use crate::items::parse_key;
@@ -49,7 +49,10 @@ fn presence(prefix: &str, field: &str) -> Result<String, Error> {
     if PRESENCE_FIELDS.contains(&field) {
         return Ok(field.to_string());
     }
-    Err(Error::invalid(format!("{prefix}: one of {}", PRESENCE_FIELDS.join(", "))))
+    Err(Error::invalid(format!(
+        "{prefix}: one of {}",
+        PRESENCE_FIELDS.join(", ")
+    )))
 }
 
 /// The whitespace-separated tokens of a list query, held to [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`].
@@ -69,7 +72,11 @@ pub(crate) fn page_limit(limit: i64) -> Result<i64, Error> {
     if limit < 0 {
         return Err(Error::invalid(NEGATIVE_LIMIT));
     }
-    Ok(if limit == 0 { DEFAULT_PAGE_LIMIT } else { limit.min(MAX_PAGE_LIMIT) })
+    Ok(if limit == 0 {
+        DEFAULT_PAGE_LIMIT
+    } else {
+        limit.min(MAX_PAGE_LIMIT)
+    })
 }
 
 pub(crate) fn parse(query: &str) -> Result<Query, Error> {
@@ -131,7 +138,10 @@ pub(crate) fn selected(fields: &[String]) -> Result<Vec<&'static str>, Error> {
             continue;
         }
         let Some(known) = SUMMARY_FIELDS.iter().find(|known| **known == field.as_str()) else {
-            return Err(Error::invalid(format!("fields: one of key, {}", SUMMARY_FIELDS.join(", "))));
+            return Err(Error::invalid(format!(
+                "fields: one of key, {}",
+                SUMMARY_FIELDS.join(", ")
+            )));
         };
         if !chosen.contains(known) {
             chosen.push(*known);
@@ -242,7 +252,9 @@ pub(crate) fn decode_ts_cursor(cursor: &str, owner: &str, tag: &str) -> Result<O
     let raw = B64.decode(cursor).map_err(|_| malformed())?;
     let text = String::from_utf8(raw).map_err(|_| malformed())?;
     let mut parts = text.splitn(4, '|');
-    let (Some(got_owner), Some(got_tag), Some(ts_str), Some(id)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+    let (Some(got_owner), Some(got_tag), Some(ts_str), Some(id)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Err(malformed());
     };
     if got_tag != tag || !is_uuid(id) {

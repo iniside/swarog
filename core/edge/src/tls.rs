@@ -24,8 +24,8 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, Ia5String, IsCa, KeyPair,
-    KeyUsagePurpose, SanType,
+    BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, Ia5String, IsCa, KeyPair, KeyUsagePurpose,
+    SanType,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ResolvesServerCert, WebPkiClientVerifier};
@@ -88,18 +88,17 @@ impl DevCA {
     /// a PEM CERTIFICATE and the key a PEM private key (the format
     /// [`DevCA::write_pem`] / the `edgeca` binary produce).
     pub fn load(cert_path: &str, key_path: &str) -> Result<DevCA, Error> {
-        let cert_pem = std::fs::read_to_string(cert_path)
-            .map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
-        let key_pem = std::fs::read_to_string(key_path)
-            .map_err(|e| Error::Ca(format!("read CA key {key_path:?}: {e}")))?;
+        let cert_pem =
+            std::fs::read_to_string(cert_path).map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
+        let key_pem =
+            std::fs::read_to_string(key_path).map_err(|e| Error::Ca(format!("read CA key {key_path:?}: {e}")))?;
 
         let ca_der = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
             .next()
             .ok_or_else(|| Error::Ca(format!("CA cert {cert_path:?} has no PEM CERTIFICATE")))?
             .map_err(|e| Error::Ca(format!("parse CA cert {cert_path:?}: {e}")))?;
 
-        let ca_key = KeyPair::from_pem(&key_pem)
-            .map_err(|e| Error::Ca(format!("parse CA key {key_path:?}: {e}")))?;
+        let ca_key = KeyPair::from_pem(&key_pem).map_err(|e| Error::Ca(format!("parse CA key {key_path:?}: {e}")))?;
 
         // Reconstruct the issuer from the FIXED CA params (same CN + key-usages
         // `edgeca` always mints) paired with the loaded key. `signed_by` uses only
@@ -134,8 +133,7 @@ impl DevCA {
     /// [`DevCA::load`] the same anchor. Used by the `edgeca` binary.
     pub fn write_pem(&self, cert_path: &str, key_path: &str) -> Result<(), Error> {
         let cert_pem = der_to_pem(&self.ca_der);
-        std::fs::write(cert_path, cert_pem)
-            .map_err(|e| Error::Ca(format!("write CA cert {cert_path:?}: {e}")))?;
+        std::fs::write(cert_path, cert_pem).map_err(|e| Error::Ca(format!("write CA cert {cert_path:?}: {e}")))?;
         std::fs::write(key_path, self.ca_key.serialize_pem())
             .map_err(|e| Error::Ca(format!("write CA key {key_path:?}: {e}")))?;
         Ok(())
@@ -244,7 +242,10 @@ impl DevCA {
     /// holds. Handy for in-process tests dialing a [`crate::ClientPlaneServer`] without
     /// writing the cert to disk first.
     pub fn trust_anchor(&self) -> TrustAnchor {
-        TrustAnchor { roots: Roots::Anchor(self.roots.clone()), provider: self.provider.clone() }
+        TrustAnchor {
+            roots: Roots::Anchor(self.roots.clone()),
+            provider: self.provider.clone(),
+        }
     }
 
     /// [`TrustAnchor::client_tls_public`] via [`DevCA::trust_anchor`] — the client-plane
@@ -258,8 +259,8 @@ impl DevCA {
     /// ([`DevCA::load`] demands both because internal peers must mint leaves; a
     /// client must not be able to). This is the trust path of `clientcli --ca`.
     pub fn load_cert_only(cert_path: &str) -> Result<TrustAnchor, Error> {
-        let cert_pem = std::fs::read_to_string(cert_path)
-            .map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
+        let cert_pem =
+            std::fs::read_to_string(cert_path).map_err(|e| Error::Ca(format!("read CA cert {cert_path:?}: {e}")))?;
         let ca_der = CertificateDer::pem_slice_iter(cert_pem.as_bytes())
             .next()
             .ok_or_else(|| Error::Ca(format!("CA cert {cert_path:?} has no PEM CERTIFICATE")))?
@@ -278,10 +279,8 @@ impl DevCA {
 /// Loads a PEM certificate chain (leaf first) and a PEM file holding exactly one
 /// private key as a static certificate. Errors name the offending path.
 pub fn pem_cert_resolver(cert_path: &Path, key_path: &Path) -> Result<Arc<dyn ResolvesServerCert>, Error> {
-    let cert_pem =
-        std::fs::read(cert_path).map_err(|e| Error::Tls(format!("read TLS cert {cert_path:?}: {e}")))?;
-    let key_pem =
-        std::fs::read(key_path).map_err(|e| Error::Tls(format!("read TLS key {key_path:?}: {e}")))?;
+    let cert_pem = std::fs::read(cert_path).map_err(|e| Error::Tls(format!("read TLS cert {cert_path:?}: {e}")))?;
+    let key_pem = std::fs::read(key_path).map_err(|e| Error::Tls(format!("read TLS key {key_path:?}: {e}")))?;
     let chain = CertificateDer::pem_slice_iter(&cert_pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Error::Tls(format!("parse TLS cert {cert_path:?}: {e}")))?;
@@ -361,7 +360,10 @@ enum Roots {
 impl TrustAnchor {
     /// Trusts the server certificates the operating system's trust store accepts.
     pub fn system_roots() -> TrustAnchor {
-        TrustAnchor { roots: Roots::System, provider: Arc::new(rustls::crypto::ring::default_provider()) }
+        TrustAnchor {
+            roots: Roots::System,
+            provider: Arc::new(rustls::crypto::ring::default_provider()),
+        }
     }
 
     /// Builds the CLIENT-facing client config: verifies the server against this
@@ -414,16 +416,20 @@ fn base64_encode(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
-        let b = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | (b[2] as u32);
         out.push(T[((n >> 18) & 63) as usize] as char);
         out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }

@@ -7,10 +7,10 @@ use serde_json::{json, Value};
 use super::{create, merge};
 use crate::args;
 use crate::auth::{self, Tokens};
-use crate::lore::Runner;
-use crate::{Ctx, Fail};
 use crate::config::Settings;
+use crate::lore::Runner;
 use crate::test_support::{profile, run, stub, Seen, TempDir};
+use crate::{Ctx, Fail};
 
 const PROJECT_ID: &str = "0b0b0b0b-0000-4000-8000-000000000001";
 const REPO: &str = "0123456789abcdef0123456789abcdef";
@@ -22,8 +22,10 @@ const MERGED_PAGE: &str = r#"{"items":[{"id":"mr-2","repository":"fedcba98765432
 const APPROVED_ONCE: &str = r#"{"merge_request":{"id":"mr-1","number":7,"state":"open"},"reviewers":[],"approvals":1,"comments":[],"next_cursor":""}"#;
 const VIEW_FIRST: &str = r#"{"merge_request":{"id":"mr-1","number":7,"title":"Add x","source_branch":"feature","target_branch":"main","source_head":"aaaa","state":"open","draft":0},"reviewers":[{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"bbbb","rounds":1,"current":false},{"user_id":"u2","handle":"Bob#0002","state":"changes_requested","reviewed_head":"aaaa","rounds":2,"current":true}],"approvals":0,"comments":[{"id":"c1","thread_root":"","resolved":0},{"id":"c2","thread_root":"c1","resolved":0}],"next_cursor":"page-2","merge_allowed":false,"merge_blockers":["a reviewer requested changes"]}"#;
 const VIEW_SECOND: &str = r#"{"merge_request":{"id":"mr-1"},"reviewers":[],"approvals":0,"comments":[{"id":"c3","thread_root":"","resolved":1},{"id":"c4","thread_root":"","resolved":0}],"next_cursor":""}"#;
-const RULES: &str = r#"{"review_required":true,"round_limit":2,"approvals_required":1,"override_allowed":true,"revision":3}"#;
-const WRITTEN: &str = r#"{"review_required":false,"round_limit":2,"approvals_required":2,"override_allowed":true,"revision":4}"#;
+const RULES: &str =
+    r#"{"review_required":true,"round_limit":2,"approvals_required":1,"override_allowed":true,"revision":3}"#;
+const WRITTEN: &str =
+    r#"{"review_required":false,"round_limit":2,"approvals_required":2,"override_allowed":true,"revision":4}"#;
 
 fn caller(base: &str) -> TempDir {
     let dir = TempDir::new();
@@ -32,8 +34,16 @@ fn caller(base: &str) -> TempDir {
     stored.project = Some("TRK".into());
     stored.projects.insert("TRK".into(), PROJECT_ID.into());
     store.save_profile("me", &stored).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
@@ -53,7 +63,10 @@ fn list_reads_the_project_repository_and_the_approvals_of_open_ones() {
     let (code, out, err) = run(&dir.env(), &["mr", "list"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("mr-1  !7  feature -> main  open  approvals 1"), "{out}");
-    assert_eq!(seen.recv().unwrap().line, post(&format!("/tracker/projects/{PROJECT_ID}/get")));
+    assert_eq!(
+        seen.recv().unwrap().line,
+        post(&format!("/tracker/projects/{PROJECT_ID}/get"))
+    );
     let list = seen.recv().unwrap();
     assert_eq!(list.line, post("/review/merge-requests/list"));
     assert_eq!(
@@ -131,7 +144,10 @@ fn rules_reads_the_repo_rules() {
     let (code, out, err) = run(&dir.env(), &["mr", "rules", "--repo", OTHER]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("round limit  2") && out.contains("revision  3"), "{out}");
-    assert_eq!(seen.recv().unwrap().line, post(&format!("/review/repositories/{OTHER}/rules/get")));
+    assert_eq!(
+        seen.recv().unwrap().line,
+        post(&format!("/review/repositories/{OTHER}/rules/get"))
+    );
 }
 
 #[test]
@@ -142,7 +158,10 @@ fn set_rules_writes_the_changed_fields_at_the_read_revision() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("review  off") && out.contains("revision  4"), "{out}");
     seen.recv().unwrap();
-    assert_eq!(seen.recv().unwrap().line, post(&format!("/review/repositories/{REPO}/rules/get")));
+    assert_eq!(
+        seen.recv().unwrap().line,
+        post(&format!("/review/repositories/{REPO}/rules/get"))
+    );
     let set = seen.recv().unwrap();
     assert_eq!(set.line, post(&format!("/review/repositories/{REPO}/rules")));
     let rules = json!({ "review_required": false, "round_limit": 2, "approvals_required": 2, "override_allowed": true, "revision": 3 });
@@ -157,8 +176,14 @@ fn a_forbidden_set_rules_is_reported_and_not_retried() {
     assert_eq!(code, 1);
     assert!(err.contains("needs lore admin or owner"), "{err}");
     seen.recv().unwrap();
-    assert_eq!(seen.recv().unwrap().line, post(&format!("/review/repositories/{REPO}/rules")));
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "a refused write is not sent again");
+    assert_eq!(
+        seen.recv().unwrap().line,
+        post(&format!("/review/repositories/{REPO}/rules"))
+    );
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a refused write is not sent again"
+    );
 }
 
 #[test]
@@ -166,18 +191,25 @@ fn set_rules_needs_a_change_and_on_or_off() {
     let (base, _seen) = stub(vec![]);
     let dir = caller(&base);
     assert_eq!(run(&dir.env(), &["mr", "set-rules", "--repo", REPO]).0, 2);
-    assert_eq!(run(&dir.env(), &["mr", "set-rules", "--repo", REPO, "--review", "yes"]).0, 2);
+    assert_eq!(
+        run(&dir.env(), &["mr", "set-rules", "--repo", REPO, "--review", "yes"]).0,
+        2
+    );
 }
 
 const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
 const DRAFTS: &str = r#"{"items":[{"id":"mr-9","number":9,"source_branch":"other","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Ann#0001"},{"id":"mr-4","number":4,"source_branch":"feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Me#0001"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":2}}"#;
-const CREATED: &str = r#"{"id":"mr-5","number":5,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
+const CREATED: &str =
+    r#"{"id":"mr-5","number":5,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
 const OTHERS_DRAFT: &str = r#"{"items":[{"id":"mr-4","number":4,"source_branch":"feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1","target_branch":"dddddddddddddddddddddddddddddd00","state":"open","draft":1,"author_handle":"Bob#0002"}],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":1}}"#;
-const EDITED: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1}"#;
-const READY: &str = r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
+const EDITED: &str =
+    r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":1}"#;
+const READY: &str =
+    r#"{"id":"mr-4","number":4,"source_branch":"feature","target_branch":"main","state":"open","draft":0}"#;
 const REVIEWERS: &str = r#"[{"user_id":"u1","handle":"Ann#0001","state":"pending"}]"#;
 const COMMENTED: &str = r#"{"id":"c9","body":"nit"}"#;
-const APPROVED: &str = r#"{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"aaaa","rounds":1,"current":true}"#;
+const APPROVED: &str =
+    r#"{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"aaaa","rounds":1,"current":true}"#;
 const STORED: &str = r#"{"merge_request":{"id":"mr-4","title":"Old","description":"kept text"},"reviewers":[],"approvals":0,"comments":[],"next_cursor":""}"#;
 const HEAD: &str = "aaaa";
 
@@ -206,7 +238,20 @@ fn adopted(seen: &std::sync::mpsc::Receiver<Seen>, description: &str) {
 const FEATURE_ID: &str = "feeeeeeeeeeeeeeeeeeeeeeeeeeeeee1";
 const MAIN_ID: &str = "dddddddddddddddddddddddddddddd00";
 
-const CREATE: &[&str] = &["mr", "create", "--repo", REPO, "--source", FEATURE_ID, "--target", MAIN_ID, "--title", "Add x", "--reviewer", "Ann#0001"];
+const CREATE: &[&str] = &[
+    "mr",
+    "create",
+    "--repo",
+    REPO,
+    "--source",
+    FEATURE_ID,
+    "--target",
+    MAIN_ID,
+    "--title",
+    "Add x",
+    "--reviewer",
+    "Ann#0001",
+];
 
 #[test]
 fn create_opens_a_merge_request_when_no_draft_is_open() {
@@ -236,10 +281,16 @@ fn create_adopts_the_open_draft_of_the_same_source_and_target() {
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), CREATE);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("mr-4  !4  feature -> main  open  (adopted the open draft)"), "{out}");
+    assert!(
+        out.contains("mr-4  !4  feature -> main  open  (adopted the open draft)"),
+        "{out}"
+    );
     drafts_list(&seen.recv().unwrap());
     adopted(&seen, "");
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no create is sent");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no create is sent"
+    );
 }
 
 #[test]
@@ -254,7 +305,10 @@ fn create_with_draft_adopts_without_ready() {
     seen.recv().unwrap();
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/edit"));
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/reviewers"));
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "a --draft adopt stays a draft");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a --draft adopt stays a draft"
+    );
 }
 
 #[test]
@@ -279,7 +333,11 @@ fn create_racing_the_auto_open_adopts_the_draft_it_lost_to() {
 
 #[test]
 fn create_conflicting_with_a_ready_merge_request_reports_the_conflict() {
-    let (base, seen) = stub(vec![(200, NO_DRAFTS), (409, "an open merge request already exists for this source and target"), (200, NO_DRAFTS)]);
+    let (base, seen) = stub(vec![
+        (200, NO_DRAFTS),
+        (409, "an open merge request already exists for this source and target"),
+        (200, NO_DRAFTS),
+    ]);
     let dir = caller(&base);
     let (code, _, err) = run(&dir.env(), CREATE);
     assert_eq!(code, 1);
@@ -287,33 +345,51 @@ fn create_conflicting_with_a_ready_merge_request_reports_the_conflict() {
     for _ in 0..3 {
         seen.recv().unwrap();
     }
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "the adopt path is retried once");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the adopt path is retried once"
+    );
 }
 
 #[test]
 fn another_users_draft_is_not_adopted() {
-    let (base, seen) = stub(vec![(200, OTHERS_DRAFT), (403, "only the author may edit"), (200, REVIEWERS)]);
+    let (base, seen) = stub(vec![
+        (200, OTHERS_DRAFT),
+        (403, "only the author may edit"),
+        (200, REVIEWERS),
+    ]);
     let dir = caller(&base);
     let (code, _, err) = run(&dir.env(), CREATE);
     assert_eq!(code, 1);
-    assert!(err.contains("draft mr-4 by Bob#0002: review.edit refused: ") && err.contains("only the author may edit"), "{err}");
+    assert!(
+        err.contains("draft mr-4 by Bob#0002: review.edit refused: ") && err.contains("only the author may edit"),
+        "{err}"
+    );
     assert!(!err.contains("not yours"), "{err}");
     seen.recv().unwrap();
     seen.recv().unwrap();
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "nothing after the refused edit");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "nothing after the refused edit"
+    );
 }
 
 #[test]
 fn adopting_without_a_reviewer_leaves_the_drafts_reviewers() {
     let (base, seen) = stub(vec![(200, DRAFTS), (200, EDITED), (200, READY)]);
     let dir = caller(&base);
-    let argv = ["mr", "create", "--repo", REPO, "--source", FEATURE_ID, "--target", MAIN_ID, "--title", "Add x"];
+    let argv = [
+        "mr", "create", "--repo", REPO, "--source", FEATURE_ID, "--target", MAIN_ID, "--title", "Add x",
+    ];
     let (code, _, err) = run(&dir.env(), &argv);
     assert_eq!(code, 0, "{err}");
     seen.recv().unwrap();
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/edit"));
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-4/ready"));
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no setReviewers is sent");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no setReviewers is sent"
+    );
 }
 
 #[test]
@@ -360,7 +436,10 @@ fn reviewers_replaces_the_list() {
 fn comment_on_a_line_is_on_the_new_side() {
     let (base, seen) = stub(vec![(201, COMMENTED), (201, COMMENTED)]);
     let dir = caller(&base);
-    let (code, out, err) = run(&dir.env(), &["mr", "comment", "mr-4", "--file", "src/a.rs", "--line", "12", "nit"]);
+    let (code, out, err) = run(
+        &dir.env(),
+        &["mr", "comment", "mr-4", "--file", "src/a.rs", "--line", "12", "nit"],
+    );
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("comment c9"), "{out}");
     let comment = seen.recv().unwrap();
@@ -370,8 +449,15 @@ fn comment_on_a_line_is_on_the_new_side() {
         json!({ "body": "nit", "file": "src/a.rs", "line": 12, "side": "new", "revision": "", "thread_root": "" })
     );
     assert_eq!(run(&dir.env(), &["mr", "comment", "mr-4", "general"]).0, 0);
-    assert_eq!(body(&seen.recv().unwrap()), json!({ "body": "general", "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" }));
-    assert_eq!(run(&dir.env(), &["mr", "comment", "mr-4", "--line", "3", "x"]).0, 2, "a line needs a file");
+    assert_eq!(
+        body(&seen.recv().unwrap()),
+        json!({ "body": "general", "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" })
+    );
+    assert_eq!(
+        run(&dir.env(), &["mr", "comment", "mr-4", "--line", "3", "x"]).0,
+        2,
+        "a line needs a file"
+    );
 }
 
 #[test]
@@ -395,11 +481,24 @@ fn approve_and_request_changes_send_the_head() {
     assert!(out.contains("Ann#0001  approved  at aaaa  round 1"), "{out}");
     let approve = seen.recv().unwrap();
     assert_eq!(approve.line, post("/review/merge-requests/mr-4/review"));
-    assert_eq!(body(&approve), json!({ "verdict": "approve", "body": "", "head": HEAD }));
-    assert_eq!(run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD, "fix it"]).0, 0);
-    assert_eq!(body(&seen.recv().unwrap()), json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD }));
+    assert_eq!(
+        body(&approve),
+        json!({ "verdict": "approve", "body": "", "head": HEAD })
+    );
+    assert_eq!(
+        run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD, "fix it"]).0,
+        0
+    );
+    assert_eq!(
+        body(&seen.recv().unwrap()),
+        json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD })
+    );
     assert_eq!(run(&dir.env(), &["mr", "approve", "mr-4"]).0, 2, "--head is required");
-    assert_eq!(run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD]).0, 2, "a body is required");
+    assert_eq!(
+        run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD]).0,
+        2,
+        "a body is required"
+    );
 }
 
 #[test]
@@ -408,7 +507,10 @@ fn a_verdict_on_a_moved_head_is_reported() {
     let dir = caller(&base);
     let (code, _, err) = run(&dir.env(), &["mr", "approve", "mr-4", "--head", HEAD, "lgtm"]);
     assert_eq!(code, 1);
-    assert!(err.contains("moved on") && err.contains("tracker mr show mr-4"), "{err}");
+    assert!(
+        err.contains("moved on") && err.contains("tracker mr show mr-4"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -470,15 +572,29 @@ struct Scripted {
 
 impl Scripted {
     fn new(answers: Vec<(i32, String)>) -> Self {
-        Scripted { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
+        Scripted {
+            answers: RefCell::new(answers.into()),
+            calls: RefCell::new(Vec::new()),
+        }
     }
 
     fn answer(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> (i32, String) {
         assert_eq!(program, "lore");
-        let env = env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        let env = env
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
         let remove = remove.iter().map(|name| name.to_string()).collect();
-        self.calls.borrow_mut().push(LoreCall { args: args.join(" "), words: args.to_vec(), env, remove });
-        self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
+        self.calls.borrow_mut().push(LoreCall {
+            args: args.join(" "),
+            words: args.to_vec(),
+            env,
+            remove,
+        });
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .expect("an unscripted lore command")
     }
 
     fn commands(&self) -> Vec<String> {
@@ -491,7 +607,13 @@ impl Runner for Scripted {
         Ok(self.answer(program, args, env, remove).0)
     }
 
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail> {
+    fn capture(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+    ) -> Result<(i32, String), Fail> {
         Ok(self.answer(program, args, env, remove))
     }
 }
@@ -517,7 +639,11 @@ fn lore_caller(base: &str) -> TempDir {
     let mut me = store.profile("me").unwrap().unwrap();
     me.lore_client_id = "lore-cli".into();
     store.save_profile("me", &me).unwrap();
-    let tokens = Tokens { access_token: "lore-access".into(), refresh_token: None, expires_at: auth::now_secs() + 900 };
+    let tokens = Tokens {
+        access_token: "lore-access".into(),
+        refresh_token: None,
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Lore, &tokens).unwrap();
     dir
 }
@@ -527,7 +653,11 @@ fn merge_raw(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fai
     let env = dir.env();
     let argv: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
     let args = args::parse(&argv).unwrap();
-    let ctx = Ctx { env: &env, json: args.json, profile: args.profile.clone() };
+    let ctx = Ctx {
+        env: &env,
+        json: args.json,
+        profile: args.profile.clone(),
+    };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let mut out = Vec::new();
     let result = merge(&ctx, &args, &words[2..], &mut out, runner);
@@ -572,13 +702,19 @@ fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
     assert!(out.contains("merged feature into main at t-2 and pushed"), "{out}");
     assert_eq!(runner.commands(), SIX);
     for call in runner.calls.borrow().iter() {
-        assert_eq!(call.env, vec![("LORE_IDENTITY_TOKEN".to_string(), "lore-access".to_string())]);
+        assert_eq!(
+            call.env,
+            vec![("LORE_IDENTITY_TOKEN".to_string(), "lore-access".to_string())]
+        );
         assert_eq!(call.remove, vec!["LORE_ACCESS_TOKEN".to_string()]);
     }
     assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
     let get = seen.recv().unwrap();
     assert_eq!(get.line, post("/review/merge-requests/mr-1/get"));
-    assert!(seen.try_recv().is_err(), "the task check and one read, no other request");
+    assert!(
+        seen.try_recv().is_err(),
+        "the task check and one read, no other request"
+    );
 }
 
 #[test]
@@ -588,7 +724,10 @@ fn a_blocked_merge_prints_the_blockers_and_runs_no_lore() {
     let runner = Scripted::new(vec![]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
-    assert!(message.contains("a reviewer requested changes; 1 approval required, 0 given"), "{message}");
+    assert!(
+        message.contains("a reviewer requested changes; 1 approval required, 0 given"),
+        "{message}"
+    );
     assert!(runner.commands().is_empty());
 }
 
@@ -603,7 +742,10 @@ fn override_posts_at_the_shown_head_then_rereads_and_merges() {
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     let overridden = seen.recv().unwrap();
     assert_eq!(overridden.line, post("/review/merge-requests/mr-1/override"));
-    assert_eq!(body(&overridden), json!({ "head": MERGE_HEAD, "reason": "only nits left" }));
+    assert_eq!(
+        body(&overridden),
+        json!({ "head": MERGE_HEAD, "reason": "only nits left" })
+    );
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     assert_eq!(runner.commands(), SIX);
 }
@@ -650,7 +792,10 @@ fn a_merge_that_leaves_the_target_unchanged_is_not_pushed() {
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-1")]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
-    assert!(message.contains("merge has conflicts: resolve, commit, then tracker lore -- push"), "{message}");
+    assert!(
+        message.contains("merge has conflicts: resolve, commit, then tracker lore -- push"),
+        "{message}"
+    );
     assert_eq!(runner.commands(), SIX[..5]);
 }
 
@@ -672,7 +817,11 @@ fn allowed_titled(title: &str) -> &'static str {
 
 /// [`ALLOWED`] with the merge request titled `title` and described by `description`.
 fn allowed_described(title: &str, description: &str) -> &'static str {
-    let fields = format!(r#""number":7,"title":{},"description":{},"#, json!(title), json!(description));
+    let fields = format!(
+        r#""number":7,"title":{},"description":{},"#,
+        json!(title),
+        json!(description)
+    );
     ALLOWED.replacen(r#""number":7,"#, &fields, 1).leak()
 }
 
@@ -683,7 +832,12 @@ fn merge_start_args(view: &'static str, source_info: (i32, String)) -> Vec<Strin
 }
 
 /// [`merge_start_args`] for `mr merge mr-1 <flags>`, the server first answering `before` (the task check).
-fn signed_merge_start_args(view: &'static str, source_info: (i32, String), flags: &[&str], before: Vec<(u16, &'static str)>) -> Vec<String> {
+fn signed_merge_start_args(
+    view: &'static str,
+    source_info: (i32, String),
+    flags: &[&str],
+    before: Vec<(u16, &'static str)>,
+) -> Vec<String> {
     let mut answers = before;
     answers.push((200, view));
     let (base, _seen) = stub(answers);
@@ -693,7 +847,10 @@ fn signed_merge_start_args(view: &'static str, source_info: (i32, String), flags
     let (result, _) = merge_raw(&dir, &argv, &runner);
     assert_eq!(result, Ok(()));
     let calls = runner.calls.borrow();
-    let start = calls.iter().find(|call| call.args.starts_with("branch merge start ")).expect("a merge start");
+    let start = calls
+        .iter()
+        .find(|call| call.args.starts_with("branch merge start "))
+        .expect("a merge start");
     start.words.clone()
 }
 
@@ -702,7 +859,10 @@ fn the_merge_message_is_the_source_name_and_the_title() {
     let view = allowed_titled("fix(tracker): merges carry a title");
     let args = merge_start_args(view, info_of("swg-13", MERGE_HEAD));
     let message = format!("Merge swg-13: fix(tracker): merges carry a title\n\n{TRAILERS}");
-    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", message.as_str()]);
+    assert_eq!(
+        args,
+        ["branch", "merge", "start", "feature", "--message", message.as_str()]
+    );
 }
 
 #[test]
@@ -710,7 +870,10 @@ fn the_merge_message_keeps_the_whole_title_on_one_line_as_one_argument() {
     let title = format!("a \"quoted\"\n `title`  {}", "x".repeat(100));
     let args = merge_start_args(allowed_titled(&title), info(MERGE_HEAD));
     let message = format!("Merge feature: a \"quoted\" `title` {}\n\n{TRAILERS}", "x".repeat(100));
-    assert_eq!(args, ["branch", "merge", "start", "feature", "--message", message.as_str()]);
+    assert_eq!(
+        args,
+        ["branch", "merge", "start", "feature", "--message", message.as_str()]
+    );
 }
 
 #[test]
@@ -730,7 +893,10 @@ fn without_a_branch_name_line_the_message_names_the_source_id() {
 fn the_description_follows_the_subject_after_a_blank_line() {
     let view = allowed_described("Add x", "\r\n  What changed:\r\n\r\n- a thing\r\n\r\n");
     let args = merge_start_args(view, info(MERGE_HEAD));
-    assert_eq!(args[5], format!("Merge feature: Add x\n\nWhat changed:\n\n- a thing\n\n{TRAILERS}"));
+    assert_eq!(
+        args[5],
+        format!("Merge feature: Add x\n\nWhat changed:\n\n- a thing\n\n{TRAILERS}")
+    );
 }
 
 #[test]
@@ -744,7 +910,10 @@ fn the_flags_sign_the_merge_with_a_trailer_paragraph() {
     let view = allowed_described("Add x", "Body.");
     let flags = ["--task", "TRK-5", "--agent", "lore-implementer", "--model", "opus"];
     let args = signed_merge_start_args(view, info(MERGE_HEAD), &flags, vec![(200, ITEM)]);
-    assert_eq!(args[5], "Merge feature: Add x\n\nBody.\n\nTask: TRK-5\nAgent: lore-implementer\nModel: opus");
+    assert_eq!(
+        args[5],
+        "Merge feature: Add x\n\nBody.\n\nTask: TRK-5\nAgent: lore-implementer\nModel: opus"
+    );
 }
 
 #[test]
@@ -761,7 +930,10 @@ fn a_merge_missing_any_signing_flag_is_a_usage_error_before_any_request() {
         let runner = Scripted::new(vec![]);
         let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(flags).copied().collect();
         let (result, _) = merge_raw(&dir, &argv, &runner);
-        assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("needs --task <item> and --agent <type>")), "{flags:?}: {result:?}");
+        assert!(
+            matches!(&result, Err(Fail::Usage(message)) if message.contains("needs --task <item> and --agent <type>")),
+            "{flags:?}: {result:?}"
+        );
         assert!(seen.try_recv().is_err(), "{flags:?}: no request");
         assert!(runner.commands().is_empty(), "{flags:?}: no lore");
     }
@@ -771,14 +943,24 @@ fn a_merge_missing_any_signing_flag_is_a_usage_error_before_any_request() {
 fn a_description_ending_in_trailer_like_lines_is_followed_by_the_flag_trailers() {
     let view = allowed_described("Add x", "What changed.\n\nTests: 5 passed\nTask: SWG-3\n");
     let args = merge_start_args(view, info(MERGE_HEAD));
-    assert_eq!(args[5], format!("Merge feature: Add x\n\nWhat changed.\n\nTests: 5 passed\nTask: SWG-3\n\n{TRAILERS}"));
+    assert_eq!(
+        args[5],
+        format!("Merge feature: Add x\n\nWhat changed.\n\nTests: 5 passed\nTask: SWG-3\n\n{TRAILERS}")
+    );
     let last = args[5].rsplit("\n\n").next().unwrap();
     assert_eq!(last, TRAILERS, "the server reads trailers from the last paragraph only");
 }
 
 #[test]
 fn the_flag_values_are_trimmed_in_the_trailers() {
-    let flags = ["--task", " TRK-5 ", "--agent", "\tlore-implementer ", "--model", " opus"];
+    let flags = [
+        "--task",
+        " TRK-5 ",
+        "--agent",
+        "\tlore-implementer ",
+        "--model",
+        " opus",
+    ];
     let args = signed_merge_start_args(allowed_titled("Add x"), info(MERGE_HEAD), &flags, vec![(200, ITEM)]);
     assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
 }
@@ -788,7 +970,11 @@ fn the_task_key_is_checked_before_the_view_is_read() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
-    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a", "--model", "m"], &runner);
+    let (result, _) = merge_raw(
+        &dir,
+        &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a", "--model", "m"],
+        &runner,
+    );
     assert_eq!(result, Ok(()));
     assert!(seen.recv().unwrap().line.contains("TRK-5"));
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
@@ -799,8 +985,17 @@ fn an_unknown_task_is_refused_before_the_merge_request_is_read_or_lore_runs() {
     let (base, seen) = stub(vec![(404, "tracker: not found")]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![]);
-    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-99", "--agent", "a", "--model", "m"], &runner);
-    assert!(matches!(result, Err(Fail::Failed { status: Some(404), .. })), "{result:?}");
+    let (result, _) = merge_raw(
+        &dir,
+        &[
+            "mr", "merge", "mr-1", "--task", "TRK-99", "--agent", "a", "--model", "m",
+        ],
+        &runner,
+    );
+    assert!(
+        matches!(result, Err(Fail::Failed { status: Some(404), .. })),
+        "{result:?}"
+    );
     seen.recv().unwrap();
     assert!(seen.try_recv().is_err(), "only the task check");
     assert!(runner.commands().is_empty());
@@ -814,7 +1009,10 @@ fn a_flag_that_is_not_one_non_empty_line_is_refused_before_any_request() {
         let runner = Scripted::new(vec![]);
         let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(&flags).copied().collect();
         let (result, _) = merge_raw(&dir, &argv, &runner);
-        assert!(matches!(&result, Err(Fail::Usage(message)) if message.contains("must be one non-empty line")), "{flags:?}: {result:?}");
+        assert!(
+            matches!(&result, Err(Fail::Usage(message)) if message.contains("must be one non-empty line")),
+            "{flags:?}: {result:?}"
+        );
         assert!(seen.try_recv().is_err(), "{flags:?}: no request");
         assert!(runner.commands().is_empty());
     }
@@ -828,7 +1026,12 @@ fn my_claims(model: &str) -> &'static str {
 #[test]
 fn without_model_the_merge_is_signed_with_the_callers_claim_model() {
     let flags = ["--task", "TRK-5", "--agent", "lore-implementer"];
-    let args = signed_merge_start_args(allowed_titled("Add x"), info(MERGE_HEAD), &flags, vec![(200, ITEM), (200, my_claims(" opus "))]);
+    let args = signed_merge_start_args(
+        allowed_titled("Add x"),
+        info(MERGE_HEAD),
+        &flags,
+        vec![(200, ITEM), (200, my_claims(" opus "))],
+    );
     assert_eq!(args[5], format!("Merge feature: Add x\n\n{TRAILERS}"));
 }
 
@@ -851,10 +1054,17 @@ fn claim_refusal(claims: &'static str) -> String {
     let (base, seen) = stub(vec![(200, ITEM), (200, claims)]);
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![]);
-    let (result, _) = merge_raw(&dir, &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a"], &runner);
+    let (result, _) = merge_raw(
+        &dir,
+        &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a"],
+        &runner,
+    );
     seen.recv().unwrap();
     assert_eq!(seen.recv().unwrap().line, post("/tracker/my-claims"));
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "the merge request is not read");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the merge request is not read"
+    );
     assert!(runner.commands().is_empty());
     match result {
         Err(Fail::Usage(message)) => message,
@@ -864,7 +1074,10 @@ fn claim_refusal(claims: &'static str) -> String {
 
 #[test]
 fn a_claim_without_a_model_asks_for_the_model_flag() {
-    assert_eq!(claim_refusal(my_claims("")), "task TRK-5 has no claim model; pass --model");
+    assert_eq!(
+        claim_refusal(my_claims("")),
+        "task TRK-5 has no claim model; pass --model"
+    );
 }
 
 #[test]
@@ -880,7 +1093,10 @@ fn branch_info(name: &str, id: &str) -> (i32, String) {
 
 /// `lore status` output in a working copy of `repository`.
 fn status_in(repository: &str) -> (i32, String) {
-    (0, format!("Repository {repository}\nOn branch swg-1 revision 3 -> abc\n"))
+    (
+        0,
+        format!("Repository {repository}\nOn branch swg-1 revision 3 -> abc\n"),
+    )
 }
 
 /// Runs `tracker mr create --repo REPO --source <source> --target <target> --title "Add x"` with the scripted runner.
@@ -898,7 +1114,11 @@ fn create_in(dir: &TempDir, place: &[&str], source: &str, target: &str, runner: 
         .map(|arg| arg.to_string())
         .collect();
     let args = args::parse(&argv).unwrap();
-    let ctx = Ctx { env: &env, json: args.json, profile: args.profile.clone() };
+    let ctx = Ctx {
+        env: &env,
+        json: args.json,
+        profile: args.profile.clone(),
+    };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     create(&ctx, &args, &words[2..], &mut Vec::new(), runner)
 }
@@ -914,7 +1134,11 @@ fn created_branches(seen: &std::sync::mpsc::Receiver<Seen>) -> (Value, Value) {
 fn create_resolves_branch_names_in_a_working_copy_of_the_repository() {
     let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![status_in(REPO), branch_info("feature", FEATURE_ID), branch_info("main", MAIN_ID)]);
+    let runner = Scripted::new(vec![
+        status_in(REPO),
+        branch_info("feature", FEATURE_ID),
+        branch_info("main", MAIN_ID),
+    ]);
     create_with(&dir, "feature", "main", &runner).unwrap();
     assert_eq!(runner.commands(), ["status", "branch info feature", "branch info main"]);
     assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
@@ -924,19 +1148,33 @@ fn create_resolves_branch_names_in_a_working_copy_of_the_repository() {
 fn create_resolves_branch_names_in_the_repository_the_project_links() {
     let (base, seen) = stub(vec![(200, LINKED), (200, NO_DRAFTS), (201, CREATED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![status_in(REPO), branch_info("feature", FEATURE_ID), branch_info("main", MAIN_ID)]);
+    let runner = Scripted::new(vec![
+        status_in(REPO),
+        branch_info("feature", FEATURE_ID),
+        branch_info("main", MAIN_ID),
+    ]);
     create_in(&dir, &["--project", "TRK"], "feature", "main", &runner).unwrap();
     assert_eq!(runner.commands(), ["status", "branch info feature", "branch info main"]);
-    assert_eq!(seen.recv().unwrap().line, post(&format!("/tracker/projects/{PROJECT_ID}/get")));
+    assert_eq!(
+        seen.recv().unwrap().line,
+        post(&format!("/tracker/projects/{PROJECT_ID}/get"))
+    );
     assert_eq!(created_branches(&seen), (json!(FEATURE_ID), json!(MAIN_ID)));
 }
 
 #[test]
 fn create_mixes_a_name_and_an_id_on_either_flag() {
-    for (source, target, resolved) in [("feature", MAIN_ID, "branch info feature"), (FEATURE_ID, "main", "branch info main")] {
+    for (source, target, resolved) in [
+        ("feature", MAIN_ID, "branch info feature"),
+        (FEATURE_ID, "main", "branch info main"),
+    ] {
         let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
         let dir = lore_caller(&base);
-        let info = if source == "feature" { branch_info("feature", FEATURE_ID) } else { branch_info("main", MAIN_ID) };
+        let info = if source == "feature" {
+            branch_info("feature", FEATURE_ID)
+        } else {
+            branch_info("main", MAIN_ID)
+        };
         let runner = Scripted::new(vec![status_in(REPO), info]);
         create_with(&dir, source, target, &runner).unwrap();
         assert_eq!(runner.commands(), ["status", resolved]);
@@ -961,7 +1199,10 @@ fn an_unknown_branch_name_is_refused_by_name_before_any_merge_request_call() {
     let runner = Scripted::new(vec![status_in(REPO), (79, String::new())]);
     let message = refusal(create_with(&dir, "nope", MAIN_ID, &runner));
     assert_eq!(message, "unknown branch nope: `lore branch info nope` exited 79");
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no merge request call"
+    );
 }
 
 #[test]
@@ -970,29 +1211,53 @@ fn a_branch_info_failure_other_than_not_found_is_not_called_unknown() {
     let dir = lore_caller(&base);
     let runner = Scripted::new(vec![status_in(REPO), (1, String::new())]);
     let message = refusal(create_with(&dir, "feature", MAIN_ID, &runner));
-    assert_eq!(message, "cannot resolve branch feature: `lore branch info feature` exited 1");
-    assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
+    assert_eq!(
+        message,
+        "cannot resolve branch feature: `lore branch info feature` exited 1"
+    );
+    assert!(
+        seen.recv_timeout(Duration::from_millis(300)).is_err(),
+        "no merge request call"
+    );
 }
 
 #[test]
 fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
     for (status, here) in [
-        (status_in(OTHER), format!(", and the current directory is a working copy of repository {OTHER}")),
-        ((0, "On branch main\n".to_string()), ", and the current directory is no Lore working copy".to_string()),
-        ((1, String::new()), ", and `lore status` exited 1 in the current directory".to_string()),
+        (
+            status_in(OTHER),
+            format!(", and the current directory is a working copy of repository {OTHER}"),
+        ),
+        (
+            (0, "On branch main\n".to_string()),
+            ", and the current directory is no Lore working copy".to_string(),
+        ),
+        (
+            (1, String::new()),
+            ", and `lore status` exited 1 in the current directory".to_string(),
+        ),
     ] {
         let (base, seen) = stub(vec![(200, NO_DRAFTS), (201, CREATED)]);
         let dir = lore_caller(&base);
         let runner = Scripted::new(vec![status]);
         match create_with(&dir, FEATURE_ID, "main", &runner) {
             Err(Fail::Usage(message)) => {
-                assert!(message.contains(&format!("working copy of repository {REPO}{here}")), "{message}");
-                assert!(message.contains("pass --source and --target as branch ids"), "{message}");
+                assert!(
+                    message.contains(&format!("working copy of repository {REPO}{here}")),
+                    "{message}"
+                );
+                assert!(
+                    message.contains("pass --source and --target as branch ids"),
+                    "{message}"
+                );
             }
             other => panic!("expected a usage error, got {other:?}"),
         }
         assert_eq!(runner.commands(), ["status"]);
-        assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no merge request call");
+        assert!(
+            seen.recv_timeout(Duration::from_millis(300)).is_err(),
+            "no merge request call"
+        );
     }
 }
 
@@ -1000,11 +1265,30 @@ fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
 fn branch_id_is_none_for_a_branch_lore_does_not_know() {
     let dir = lore_caller("http://127.0.0.1:9");
     let env = dir.env();
-    let ctx = Ctx { env: &env, json: false, profile: None };
-    let runner = Scripted::new(vec![(79, String::new()), branch_info("swg-7", FEATURE_ID), (1, String::new())]);
+    let ctx = Ctx {
+        env: &env,
+        json: false,
+        profile: None,
+    };
+    let runner = Scripted::new(vec![
+        (79, String::new()),
+        branch_info("swg-7", FEATURE_ID),
+        (1, String::new()),
+    ]);
     assert_eq!(super::branch_id(&ctx, &runner, "swg-7").unwrap(), None);
-    assert_eq!(super::branch_id(&ctx, &runner, "swg-7").unwrap().as_deref(), Some(FEATURE_ID));
-    let Err(Fail::Failed { message, .. }) = super::branch_id(&ctx, &runner, "swg-7") else { panic!("a failing lore is an error") };
-    assert_eq!(message, "cannot resolve branch swg-7: `lore branch info swg-7` exited 1");
-    assert_eq!(runner.commands(), ["branch info swg-7", "branch info swg-7", "branch info swg-7"]);
+    assert_eq!(
+        super::branch_id(&ctx, &runner, "swg-7").unwrap().as_deref(),
+        Some(FEATURE_ID)
+    );
+    let Err(Fail::Failed { message, .. }) = super::branch_id(&ctx, &runner, "swg-7") else {
+        panic!("a failing lore is an error")
+    };
+    assert_eq!(
+        message,
+        "cannot resolve branch swg-7: `lore branch info swg-7` exited 1"
+    );
+    assert_eq!(
+        runner.commands(),
+        ["branch info swg-7", "branch info swg-7", "branch info swg-7"]
+    );
 }

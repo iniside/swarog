@@ -7,7 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use authzapi::AuthzQuery;
-use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{
+    BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH,
+};
 use opsapi::Error;
 
 use crate::ancestry::{self, Budget, Signature, NONE};
@@ -67,7 +69,8 @@ fn revision(what: &str, hex: &str) -> Result<Signature, Error> {
 impl Revisions for LorehubRevisions {
     async fn branch_head(&self, repository: String, branch: String) -> Result<BranchHead, Error> {
         let repository = repository_id(&repository)?;
-        let branch = from_hex(&branch).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))?;
+        let branch =
+            from_hex(&branch).ok_or_else(|| Error::invalid("lorehub: a branch id is 32 lowercase hex characters"))?;
         let found = match self.lore()?.branch_get(&repository, &branch).await {
             Ok(Some(found)) => found,
             Ok(None) => return Err(Error::not_found(UNKNOWN_BRANCH)),
@@ -77,7 +80,10 @@ impl Revisions for LorehubRevisions {
         // `latest` that is not a signature, an empty one included, is not one loreserver answers.
         match Signature::try_from(found.head.as_slice()) {
             Ok(NONE) => Err(Error::not_found(NO_HEAD)),
-            Ok(head) => Ok(BranchHead { name: found.name, head: to_hex(&head) }),
+            Ok(head) => Ok(BranchHead {
+                name: found.name,
+                head: to_hex(&head),
+            }),
             Err(_) => Err(Error::internal(format!(
                 "lorehub: loreserver answered a {}-byte head for branch {}",
                 found.head.len(),
@@ -116,7 +122,11 @@ impl Revisions for LorehubRevisions {
                 merged.push(candidate);
             }
         }
-        Ok(MergedHeads { merged, matches, truncated })
+        Ok(MergedHeads {
+            merged,
+            matches,
+            truncated,
+        })
     }
 
     async fn default_branch(&self, repository: String) -> Result<Option<DefaultBranch>, Error> {
@@ -130,7 +140,10 @@ impl Revisions for LorehubRevisions {
             return Ok(None);
         }
         match <[u8; 16]>::try_from(id.as_slice()) {
-            Ok(branch) => Ok(Some(DefaultBranch { branch: to_hex(&branch), name })),
+            Ok(branch) => Ok(Some(DefaultBranch {
+                branch: to_hex(&branch),
+                name,
+            })),
             Err(_) => Err(Error::internal(format!(
                 "lorehub: loreserver answered a {}-byte default branch id for repository {}",
                 id.len(),
@@ -141,7 +154,10 @@ impl Revisions for LorehubRevisions {
 
     async fn public_read(&self, repository: String) -> Result<bool, Error> {
         let id = repository_id(&repository)?;
-        let access = self.access.get().ok_or_else(|| Error::unavailable("lorehub: init has not run"))?;
+        let access = self
+            .access
+            .get()
+            .ok_or_else(|| Error::unavailable("lorehub: init has not run"))?;
         let caller = anonymous(access.public_client.as_ref());
         reads_granted(&access.store, &*access.query, caller, &id, repository).await
     }

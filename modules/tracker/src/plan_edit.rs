@@ -11,18 +11,23 @@ use pgpipe::tokio_postgres::types::Type;
 use planmarkdown::{parse, render, trim_blank, Plan, Section, Step, STEPS_SECTION};
 use serde_json::json;
 use trackerapi::{
-    DocSection, PlanEdit, PlanEditOp, PlanEdited, CLOSED_STATES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS, MAX_DOC_SECTIONS, MAX_DOC_STEPS, MAX_TITLE_BYTES, WRITE,
+    DocSection, PlanEdit, PlanEditOp, PlanEdited, CLOSED_STATES, MAX_DOC_BODY_BYTES, MAX_DOC_MENTIONS,
+    MAX_DOC_SECTIONS, MAX_DOC_STEPS, MAX_TITLE_BYTES, WRITE,
 };
 
 use crate::document_reads::{composed, UNKNOWN_DOCUMENT};
-use crate::documents::{check_tags, is_slug, is_step_id, mention_text, MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, TASK_TYPE_ARCHIVED};
+use crate::documents::{
+    check_tags, is_slug, is_step_id, mention_text, MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION,
+    TASK_TYPE_ARCHIVED,
+};
 use crate::item_store::{refusal, Refusal};
 use crate::items::{check_handles, check_model, id_of, purged, refused, MAY_NOT_WRITE};
 use crate::link_store::Mentions;
 use crate::links::mentioned;
 use crate::service::{holds, internal, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 
-pub(crate) const NOT_STRUCTURED: &str = "slug: the document is not a plan stored with its structure; sync it with the tracker CLI";
+pub(crate) const NOT_STRUCTURED: &str =
+    "slug: the document is not a plan stored with its structure; sync it with the tracker CLI";
 pub(crate) const OP_REQUIRED: &str = "op: the edit needs one";
 pub(crate) const STEPS_SECTION_STAYS: &str = "edit: the Steps section holds the steps and cannot be removed";
 pub(crate) const EDIT_UNREADABLE: &str =
@@ -40,19 +45,40 @@ pub(crate) struct EditPlan {
 
 fn check_title(title: &str) -> Result<(), Error> {
     if title.is_empty() || title.len() > MAX_TITLE_BYTES || title.contains(['\n', '\r']) {
-        return Err(Error::invalid(format!("edit: a section title is 1 to {MAX_TITLE_BYTES} bytes on one line")));
+        return Err(Error::invalid(format!(
+            "edit: a section title is 1 to {MAX_TITLE_BYTES} bytes on one line"
+        )));
     }
     Ok(())
 }
 
 /// What an edit asks once its fields are checked; `after` is the step a step goes after, none for the first place.
 enum Op {
-    SetSection { title: String, body: String },
-    RemoveSection { title: String },
-    SetTags { id: String, tags: Vec<String> },
-    AddStep { id: String, title: String, body: String, tags: Vec<String>, after: Option<String> },
-    RemoveStep { id: String },
-    MoveStep { id: String, after: Option<String> },
+    SetSection {
+        title: String,
+        body: String,
+    },
+    RemoveSection {
+        title: String,
+    },
+    SetTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    AddStep {
+        id: String,
+        title: String,
+        body: String,
+        tags: Vec<String>,
+        after: Option<String>,
+    },
+    RemoveStep {
+        id: String,
+    },
+    MoveStep {
+        id: String,
+        after: Option<String>,
+    },
 }
 
 /// A step id field of an edit: well formed, and never the step's own id when it names the step to go after.
@@ -76,7 +102,13 @@ fn check_tag_list(id: &str, tags: &[String]) -> Result<(), Error> {
 
 /// The fields `edit` carries, in the order the wire names them.
 fn present(edit: &PlanEdit) -> [(&'static str, bool); 5] {
-    [("title", edit.title.is_some()), ("body", edit.body.is_some()), ("id", edit.id.is_some()), ("tags", edit.tags.is_some()), ("after", edit.after.is_some())]
+    [
+        ("title", edit.title.is_some()),
+        ("body", edit.body.is_some()),
+        ("id", edit.id.is_some()),
+        ("tags", edit.tags.is_some()),
+        ("after", edit.after.is_some()),
+    ]
 }
 
 /// Refuses a field of `edit` that `op` does not use, and one of `needs` it lacks, naming the field.
@@ -111,7 +143,9 @@ fn check_edit(edit: &EditPlan) -> Result<Op, Error> {
             let (title, body) = (field(&e.title), field(&e.body));
             check_title(&title)?;
             if body.len() > MAX_DOC_BODY_BYTES {
-                return Err(Error::invalid(format!("body: a section body is at most {MAX_DOC_BODY_BYTES} bytes")));
+                return Err(Error::invalid(format!(
+                    "body: a section body is at most {MAX_DOC_BODY_BYTES} bytes"
+                )));
             }
             Ok(Op::SetSection { title, body })
         }
@@ -133,17 +167,32 @@ fn check_edit(edit: &EditPlan) -> Result<Op, Error> {
         }
         PlanEditOp::AddStep => {
             check_fields(e, "add_step", &["id", "title", "body", "tags"], &["after"])?;
-            let (id, title, body, tags) = (field(&e.id), field(&e.title), field(&e.body), e.tags.clone().unwrap_or_default());
+            let (id, title, body, tags) = (
+                field(&e.id),
+                field(&e.title),
+                field(&e.body),
+                e.tags.clone().unwrap_or_default(),
+            );
             check_step_ids(&id, e.after.as_ref())?;
             // The task is titled `<id>: <title>`, as sync titles it.
             if title.is_empty() || id.len() + 2 + title.len() > MAX_TITLE_BYTES || title.contains(['\n', '\r']) {
-                return Err(Error::invalid(format!("title: a step title is one line, with `{id}: ` at most {MAX_TITLE_BYTES} bytes")));
+                return Err(Error::invalid(format!(
+                    "title: a step title is one line, with `{id}: ` at most {MAX_TITLE_BYTES} bytes"
+                )));
             }
             if body.len() > MAX_DOC_BODY_BYTES {
-                return Err(Error::invalid(format!("body: a step body is at most {MAX_DOC_BODY_BYTES} bytes")));
+                return Err(Error::invalid(format!(
+                    "body: a step body is at most {MAX_DOC_BODY_BYTES} bytes"
+                )));
             }
             check_tag_list(&id, &tags)?;
-            Ok(Op::AddStep { id, title, body, tags, after: e.after.clone() })
+            Ok(Op::AddStep {
+                id,
+                title,
+                body,
+                tags,
+                after: e.after.clone(),
+            })
         }
         PlanEditOp::RemoveStep => {
             check_fields(e, "remove_step", &["id"], &[])?;
@@ -155,7 +204,10 @@ fn check_edit(edit: &EditPlan) -> Result<Op, Error> {
             check_fields(e, "move_step", &["id"], &["after"])?;
             let id = field(&e.id);
             check_step_ids(&id, e.after.as_ref())?;
-            Ok(Op::MoveStep { id, after: e.after.clone() })
+            Ok(Op::MoveStep {
+                id,
+                after: e.after.clone(),
+            })
         }
     }
 }
@@ -190,9 +242,14 @@ fn apply(plan: &mut Plan, op: &Op, new: Option<&NewStep>) -> Result<(), Error> {
             match plan.sections.iter().position(|s| s.title == *title) {
                 Some(at) => plan.sections[at].body = body,
                 None if plan.sections.len() >= MAX_DOC_SECTIONS => {
-                    return Err(Error::invalid(format!("edit: a plan has at most {MAX_DOC_SECTIONS} sections")));
+                    return Err(Error::invalid(format!(
+                        "edit: a plan has at most {MAX_DOC_SECTIONS} sections"
+                    )));
                 }
-                None => plan.sections.push(Section { title: title.clone(), body }),
+                None => plan.sections.push(Section {
+                    title: title.clone(),
+                    body,
+                }),
             }
         }
         Op::RemoveSection { title } => {
@@ -205,17 +262,38 @@ fn apply(plan: &mut Plan, op: &Op, new: Option<&NewStep>) -> Result<(), Error> {
             let step = at(plan, id)?;
             plan.steps[step].tags = tags.clone();
         }
-        Op::AddStep { id, title, body, tags, after } => {
-            let Some(new) = new else { return Err(Error::internal("tracker: an added step without its key")) };
+        Op::AddStep {
+            id,
+            title,
+            body,
+            tags,
+            after,
+        } => {
+            let Some(new) = new else {
+                return Err(Error::internal("tracker: an added step without its key"));
+            };
             if new.used.contains(id) {
-                return Err(Error::invalid(format!("id: step {id} is or was a step of this plan; a step id is never reused")));
+                return Err(Error::invalid(format!(
+                    "id: step {id} is or was a step of this plan; a step id is never reused"
+                )));
             }
             if plan.steps.len() >= MAX_DOC_STEPS {
-                return Err(Error::invalid(format!("edit: a plan has at most {MAX_DOC_STEPS} steps")));
+                return Err(Error::invalid(format!(
+                    "edit: a plan has at most {MAX_DOC_STEPS} steps"
+                )));
             }
             let to = place(plan, after.as_ref())?;
             let body = trim_blank(&body.replace("\r\n", "\n")).to_string();
-            plan.steps.insert(to, Step { id: id.clone(), key: Some(new.key.clone()), title: title.clone(), tags: tags.clone(), body });
+            plan.steps.insert(
+                to,
+                Step {
+                    id: id.clone(),
+                    key: Some(new.key.clone()),
+                    title: title.clone(),
+                    tags: tags.clone(),
+                    body,
+                },
+            );
         }
         Op::RemoveStep { id } => {
             let step = at(plan, id)?;
@@ -237,9 +315,16 @@ fn apply(plan: &mut Plan, op: &Op, new: Option<&NewStep>) -> Result<(), Error> {
 fn rendered(plan: &Plan, added: Option<&str>) -> Result<(String, Vec<String>), Error> {
     let body = render(plan);
     if body.len() > MAX_DOC_BODY_BYTES {
-        return Err(Error::invalid(format!("body: the plan would render over {MAX_DOC_BODY_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "body: the plan would render over {MAX_DOC_BODY_BYTES} bytes"
+        )));
     }
-    let steps = |p: &Plan| p.steps.iter().map(|s| (s.id.clone(), s.tags.clone())).collect::<Vec<_>>();
+    let steps = |p: &Plan| {
+        p.steps
+            .iter()
+            .map(|s| (s.id.clone(), s.tags.clone()))
+            .collect::<Vec<_>>()
+    };
     let parsed = parse(&body, None).map_err(|_| Error::invalid(EDIT_UNREADABLE))?;
     if parsed.plan.sections != plan.sections || steps(&parsed.plan) != steps(plan) {
         return Err(Error::invalid(EDIT_UNREADABLE));
@@ -248,13 +333,22 @@ fn rendered(plan: &Plan, added: Option<&str>) -> Result<(String, Vec<String>), E
     if whole(&parsed.plan) != whole(plan) {
         return Err(Error::invalid(EDIT_UNREADABLE));
     }
-    let raw = parsed.spans.steps.iter().map(|s| parsed.text[s.start..s.end].to_string()).collect();
+    let raw = parsed
+        .spans
+        .steps
+        .iter()
+        .map(|s| parsed.text[s.start..s.end].to_string())
+        .collect();
     Ok((body, raw))
 }
 
 /// The `plan_revisions` snapshot of `plan`, in the shape `tracker.sync_document` writes.
 fn snapshot(plan: &Plan, raw: &[String]) -> serde_json::Value {
-    let sections: Vec<_> = plan.sections.iter().map(|s| json!({"title": s.title, "body": s.body})).collect();
+    let sections: Vec<_> = plan
+        .sections
+        .iter()
+        .map(|s| json!({"title": s.title, "body": s.body}))
+        .collect();
     let steps: Vec<_> = plan
         .steps
         .iter()
@@ -274,7 +368,9 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &row.id, &caller, edit.on_behalf_of.clone()).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &row.id, &caller, edit.on_behalf_of.clone())
+            .await?;
         let on_behalf_of = id_of(&on_behalf_of);
         // Asked before the locks are taken; the render's keys are known only under them.
         let scope = self.read_scope(&caller, &held, &row.id).await?;
@@ -282,7 +378,10 @@ impl Projects {
         let db = |e: pgpipe::tokio_postgres::Error| internal(pgpipe::Error::Db(e));
         let mut conn = self.pipe.transaction().await.map_err(internal)?;
         let tx = conn.transaction().await.map_err(db)?;
-        let users: Vec<&String> = [&caller.id, &on_behalf_of].into_iter().filter(|u| !u.is_empty()).collect();
+        let users: Vec<&String> = [&caller.id, &on_behalf_of]
+            .into_iter()
+            .filter(|u| !u.is_empty())
+            .collect();
         let lock = tx
             .prepare_typed(
                 "SELECT out_status, out_detail FROM tracker.lock_plan($1::uuid, $2, $3::text[]::uuid[])",
@@ -307,7 +406,10 @@ impl Projects {
         let stored = plan.clone();
         // Stale is decided before the edit is read against the plan: a section the client saw may be gone.
         if edit.expected_version != stored.version {
-            return Err(Error::conflict(format!("expected_version: the document is at version {}", stored.version)));
+            return Err(Error::conflict(format!(
+                "expected_version: the document is at version {}",
+                stored.version
+            )));
         }
         let new = match &op {
             // The project is locked FOR NO KEY UPDATE, so no item takes the next number before the write.
@@ -323,7 +425,11 @@ impl Projects {
                     .map_err(db)?;
                 let r = tx.query_one(&read, &[&row.id, &document]).await.map_err(db)?;
                 let n: i64 = r.get(1);
-                Some(NewStep { used: r.get(2), key: format!("{}-{n}", r.get::<_, String>(0)), n })
+                Some(NewStep {
+                    used: r.get(2),
+                    key: format!("{}-{n}", r.get::<_, String>(0)),
+                    n,
+                })
             }
             _ => None,
         };
@@ -351,10 +457,21 @@ impl Projects {
         };
         let retire = matches!(op, Op::RemoveStep { .. });
         let closed = CLOSED_STATES.to_vec();
-        let (keys, ns) = body.as_deref().map(|b| mentioned(&mention_text(b), MAX_DOC_MENTIONS)).unwrap_or_default();
+        let (keys, ns) = body
+            .as_deref()
+            .map(|b| mentioned(&mention_text(b), MAX_DOC_MENTIONS))
+            .unwrap_or_default();
         let mentions = Mentions { keys, ns, scope };
-        let sections: Vec<DocSection> = plan.sections.iter().map(|s| DocSection { title: s.title.clone(), body: s.body.clone() }).collect();
-        let sections = serde_json::to_string(&sections).map_err(|e| Error::internal(format!("tracker: sections as json: {e}")))?;
+        let sections: Vec<DocSection> = plan
+            .sections
+            .iter()
+            .map(|s| DocSection {
+                title: s.title.clone(),
+                body: s.body.clone(),
+            })
+            .collect();
+        let sections =
+            serde_json::to_string(&sections).map_err(|e| Error::internal(format!("tracker: sections as json: {e}")))?;
         let steps: Vec<_> = plan.steps.iter().map(|s| json!({"id": s.id, "tags": s.tags})).collect();
         let steps = serde_json::Value::from(steps).to_string();
         let snapshot = snapshot(&plan, &raw).to_string();
@@ -411,7 +528,11 @@ impl Projects {
         let (status, detail, version): (String, Option<String>, i64) = (written.get(0), written.get(1), written.get(2));
         match status.as_str() {
             "ok" => {}
-            "stale" => return Err(Error::conflict(format!("expected_version: the document is at version {version}"))),
+            "stale" => {
+                return Err(Error::conflict(format!(
+                    "expected_version: the document is at version {version}"
+                )))
+            }
             // Only an added step checks the vocabulary: the type task and the plan's priority and area.
             other => match refusal(other) {
                 Some(Refusal::Type) => return Err(Error::invalid(TASK_TYPE_ARCHIVED)),

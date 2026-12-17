@@ -46,7 +46,9 @@ pub(crate) fn configured(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Resu
     let Some(raw) = env(ROLE_VAR) else {
         return Ok(None);
     };
-    let role = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {ROLE_VAR}: value is not valid UTF-8"))?;
+    let role = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {ROLE_VAR}: value is not valid UTF-8"))?;
     if role.trim().is_empty() {
         return Ok(None);
     }
@@ -88,8 +90,15 @@ impl DefaultRole {
         let Some(role) = &self.role else {
             return Ok(());
         };
-        let principal = Principal { kind: PrincipalKind::User, id: user_id.to_string() };
-        let Err(e) = self.write.grant_global_checked(KIND.into(), principal, None, role.clone()).await else {
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: user_id.to_string(),
+        };
+        let Err(e) = self
+            .write
+            .grant_global_checked(KIND.into(), principal, None, role.clone())
+            .await
+        else {
             tracing::info!(user = %user_id, role = %role, "lorehub: granted the default global role");
             return Ok(());
         };

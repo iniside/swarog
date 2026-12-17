@@ -335,10 +335,7 @@ pub(crate) fn render_v2_ddl(lock_timeout: &str) -> String {
 /// `raw_sql(..).execute(&Pool<DB>)` (the blanket impl every OTHER
 /// `SCHEMA_DDL` migration in this workspace uses) also doesn't have the
 /// problem, but does not admit holding one connection for the whole batch.
-pub(crate) async fn ensure_schema_with_lock_timeout(
-    pool: &PgPool,
-    lock_timeout: &str,
-) -> anyhow::Result<()> {
+pub(crate) async fn ensure_schema_with_lock_timeout(pool: &PgPool, lock_timeout: &str) -> anyhow::Result<()> {
     let ddl = render_v2_ddl(lock_timeout);
 
     let identity = control_identity(pool).await?;
@@ -390,11 +387,7 @@ pub(crate) async fn ensure_schema_with_lock_timeout(
         }
     }
 
-    if let Err(err) = sqlx::query(PLANE_META_SEED_SQL)
-        .bind(&identity)
-        .execute(&mut *tx)
-        .await
-    {
+    if let Err(err) = sqlx::query(PLANE_META_SEED_SQL).bind(&identity).execute(&mut *tx).await {
         let timed_out = matches!(
             &err,
             sqlx::Error::Database(db) if db.code().as_deref() == Some("55P03")
@@ -464,26 +457,21 @@ fn split_sql_statements(script: &str) -> Vec<String> {
 /// connection, so the seed and the event commit iff the producer's domain change
 /// commits. A drift raise aborts that transaction. Returns the stable `event_id`.
 /// This is the live call made from [`crate::transport::LogTransport::enqueue_tx`].
-pub async fn append(
-    conn: &mut PgConnection,
-    contract: &EventContract,
-    payload: &[u8],
-) -> Result<String, bus::Error> {
+pub async fn append(conn: &mut PgConnection, contract: &EventContract, payload: &[u8]) -> Result<String, bus::Error> {
     // Bind the payload as text so `::jsonb` parses it (the bus already
     // JSON-encoded it, so it is valid UTF-8).
     let text = std::str::from_utf8(payload).map_err(bus::Error::transport)?;
     let version = i32::try_from(contract.version).map_err(bus::Error::transport)?;
     let (policy, days) = policy_columns(contract.history);
-    let (event_id,): (String,) =
-        sqlx::query_as("SELECT asyncevents.emit_event($1, $2, $3, $4, $5::jsonb)")
-            .bind(contract.topic)
-            .bind(version)
-            .bind(policy)
-            .bind(days)
-            .bind(text)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(bus::Error::transport)?;
+    let (event_id,): (String,) = sqlx::query_as("SELECT asyncevents.emit_event($1, $2, $3, $4, $5::jsonb)")
+        .bind(contract.topic)
+        .bind(version)
+        .bind(policy)
+        .bind(days)
+        .bind(text)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(bus::Error::transport)?;
     Ok(event_id)
 }
 
@@ -492,9 +480,7 @@ pub async fn append(
 /// (7) purely to satisfy `NOT NULL` — retention never reads it for that policy.
 pub(crate) fn policy_columns(history: HistoryPolicy) -> (&'static str, i32) {
     match history {
-        HistoryPolicy::MinRetention { days } => {
-            ("min_retention", i32::try_from(days).unwrap_or(i32::MAX))
-        }
+        HistoryPolicy::MinRetention { days } => ("min_retention", i32::try_from(days).unwrap_or(i32::MAX)),
         HistoryPolicy::KeepForever => ("keep_forever", 7),
     }
 }
@@ -574,8 +560,8 @@ pub(crate) async fn startup_guards_on(conn: &mut PgConnection) -> anyhow::Result
         sqlx::query_scalar("SELECT system_identifier::text FROM asyncevents.plane_meta WHERE singleton")
             .fetch_optional(&mut *conn)
             .await?;
-    let recorded = recorded
-        .context("asyncevents: plane_meta is unseeded — the V2 migrate must run before the guards")?;
+    let recorded =
+        recorded.context("asyncevents: plane_meta is unseeded — the V2 migrate must run before the guards")?;
     if current != recorded {
         anyhow::bail!(
             "asyncevents: cluster system_identifier {current} does not match plane_meta \
@@ -616,11 +602,9 @@ async fn control_identity(pool: &PgPool) -> anyhow::Result<String> {
 }
 
 async fn control_identity_on(conn: &mut PgConnection) -> anyhow::Result<String> {
-    match sqlx::query_scalar::<_, String>(
-        "SELECT system_identifier::numeric::text FROM pg_control_system()",
-    )
-    .fetch_one(&mut *conn)
-    .await
+    match sqlx::query_scalar::<_, String>("SELECT system_identifier::numeric::text FROM pg_control_system()")
+        .fetch_one(&mut *conn)
+        .await
     {
         Ok(v) => Ok(v),
         Err(err) => {

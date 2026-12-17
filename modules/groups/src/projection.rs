@@ -111,11 +111,7 @@ pub(crate) struct PruneHandler {
 }
 
 impl TxHandler for PruneHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;
@@ -271,10 +267,7 @@ impl crate::Service {
     /// out of a durable handler is an `Err`, which backs the subscription off and pauses it
     /// after 20 failures, stranding every later user behind the cursor. It RESOLVES the
     /// last-admin invariant instead of reporting it.
-    pub(crate) async fn sweep_purged_users(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<(), BusError> {
+    pub(crate) async fn sweep_purged_users(&self, conn: &mut PgConnection) -> Result<(), BusError> {
         let started = std::time::Instant::now();
         let mut slots = GROUPS_PER_FIRE;
         let due = self
@@ -292,10 +285,7 @@ impl crate::Service {
                 .map_err(BusError::transport)?;
         }
         for user_id in &due {
-            match self
-                .purge_user_groups(conn, user_id, &mut slots, started)
-                .await?
-            {
+            match self.purge_user_groups(conn, user_id, &mut slots, started).await? {
                 UserOutcome::BudgetSpent => {
                     tracing::warn!(
                         elapsed_ms = started.elapsed().as_millis() as u64,
@@ -423,12 +413,7 @@ impl crate::Service {
     /// deleted along with every row still pointing at it. `groups.groups.creator_id` keeps
     /// naming the deleted user and is left alone — it is a plain id column with no live
     /// group behind it once this runs.
-    async fn purge_one_group(
-        &self,
-        conn: &mut PgConnection,
-        group_id: &str,
-        user_id: &str,
-    ) -> Result<(), BusError> {
+    async fn purge_one_group(&self, conn: &mut PgConnection, group_id: &str, user_id: &str) -> Result<(), BusError> {
         self.store
             .lock_group_tx(&mut *conn, group_id)
             .await
@@ -459,8 +444,7 @@ impl crate::Service {
                 },
             )
             .await?;
-        let dissolves = state == STATE_MEMBER
-            && (counts.members == 1 || (role == ROLE_ADMIN && counts.admins == 1));
+        let dissolves = state == STATE_MEMBER && (counts.members == 1 || (role == ROLE_ADMIN && counts.admins == 1));
         if !dissolves {
             return Ok(());
         }
@@ -494,11 +478,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;

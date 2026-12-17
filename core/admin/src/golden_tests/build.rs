@@ -3,19 +3,38 @@ use super::*;
 // ---- view-model builders -----------------------------------------------------------
 
 pub(super) fn cell(kind: CellKind, value: &str) -> Cell {
-    Cell { kind, value: value.to_string(), tone: None, link: None, bar: None, more: Vec::new(), row: false, label: None }
+    Cell {
+        kind,
+        value: value.to_string(),
+        tone: None,
+        link: None,
+        bar: None,
+        more: Vec::new(),
+        row: false,
+        label: None,
+    }
 }
 
 pub(super) fn toned(kind: CellKind, value: &str, tone: Tone) -> Cell {
-    Cell { tone: Some(tone), ..cell(kind, value) }
+    Cell {
+        tone: Some(tone),
+        ..cell(kind, value)
+    }
 }
 
 pub(super) fn bar(value: &str, pct: u8, tone: Option<Tone>) -> Cell {
-    Cell { bar: Some(pct), tone, ..cell(CellKind::Mono, value) }
+    Cell {
+        bar: Some(pct),
+        tone,
+        ..cell(CellKind::Mono, value)
+    }
 }
 
 pub(super) fn entity(kind: &str, id: &str) -> EntityRef {
-    EntityRef { kind: kind.to_string(), id: id.to_string() }
+    EntityRef {
+        kind: kind.to_string(),
+        id: id.to_string(),
+    }
 }
 
 fn column(key: &str, label: &str, align: Align) -> Column {
@@ -31,7 +50,11 @@ fn column(key: &str, label: &str, align: Align) -> Column {
 }
 
 pub(super) fn page_link(module: &str, page: &str) -> Link {
-    Link::Page { module: module.to_string(), page: page.to_string(), params: BTreeMap::new() }
+    Link::Page {
+        module: module.to_string(),
+        page: page.to_string(),
+        params: BTreeMap::new(),
+    }
 }
 
 pub(super) fn props(items: Vec<(&str, Cell)>) -> PropertyList {
@@ -89,7 +112,10 @@ pub(super) fn confirm(title: &str, tone: ConfirmTone) -> ConfirmSpec {
 }
 
 pub(super) fn operator(role: Role) -> Operator {
-    Operator { login: "golden".to_string(), role }
+    Operator {
+        login: "golden".to_string(),
+        role,
+    }
 }
 
 /// `d` as `routes::action_item` builds it for an operator of `role` on a module that `writes`,
@@ -100,7 +126,11 @@ pub(super) fn action(module: &str, d: &ActionDecl, role: Role, writes: bool) -> 
 
 /// A manifest declaring only `d`, writing when `writes`.
 pub(super) fn declaring(d: &ActionDecl, writes: bool) -> Manifest {
-    Manifest { writes, actions: vec![d.clone()], ..Manifest::default() }
+    Manifest {
+        writes,
+        actions: vec![d.clone()],
+        ..Manifest::default()
+    }
 }
 
 pub(super) fn tool(d: &ActionDecl) -> ActionItem {
@@ -160,7 +190,12 @@ impl PanelCase {
     }
 
     pub(super) fn tile(state: PanelState, body: Option<PanelBody>) -> PanelCase {
-        PanelCase { title: "Users online", icon: "users", mode: "tile", ..PanelCase::new(state, body) }
+        PanelCase {
+            title: "Users online",
+            icon: "users",
+            mode: "tile",
+            ..PanelCase::new(state, body)
+        }
     }
 
     pub(super) fn render(&self, env: &Environment<'_>) -> Result<String, minijinja::Error> {
@@ -258,7 +293,13 @@ pub(super) fn contribution(id: &str, point: Point, min_role: Role) -> Contributi
 /// The slot `routes::slot` builds for contribution `id` at `point` for a Viewer, so a higher
 /// `min_role` draws as denied.
 pub(super) fn point_slot(id: &str, point: Point, min_role: Role, tiles: bool) -> SlotView {
-    routes::slot(&operator(Role::Viewer), MODULE, &contribution(id, point, min_role), None, tiles)
+    routes::slot(
+        &operator(Role::Viewer),
+        MODULE,
+        &contribution(id, point, min_role),
+        None,
+        tiles,
+    )
 }
 
 /// The shell of a screen for a Viewer, with nothing in its nav, popovers or flash.
@@ -268,7 +309,10 @@ pub(super) fn shell_view(crumb: &str) -> ShellView {
         csrf: CSRF.to_string(),
         sections: Vec::new(),
         active: None,
-        crumbs: vec![Crumb { label: crumb.to_string(), href: None }],
+        crumbs: vec![Crumb {
+            label: crumb.to_string(),
+            href: None,
+        }],
         scopes: Vec::new(),
         flash: None,
         deployment: Some("emberline-prod".to_string()),
@@ -280,7 +324,11 @@ pub(super) fn shell_view(crumb: &str) -> ShellView {
 /// `view` drawn as screen `name` through `render::screen_page`, cut from the `.app` root to the
 /// end of `<main>`: what follows, the popovers and the search palette, and the document head
 /// before it are the same on every screen, pinned once by the uncut `screen_shell_page` case.
-pub(super) fn screen(env: &Environment<'_>, name: &str, view: &impl serde::Serialize) -> Result<String, minijinja::Error> {
+pub(super) fn screen(
+    env: &Environment<'_>,
+    name: &str,
+    view: &impl serde::Serialize,
+) -> Result<String, minijinja::Error> {
     let raw = render::screen_page(env, name, view)?;
     let (open, close) = ("<div class=\"app\"", "</main>");
     let start = raw.find(open).expect("the shell draws its app frame");
@@ -302,7 +350,11 @@ pub(super) fn kpi(delta: Option<Delta>) -> KpiTile {
 }
 
 pub(super) fn delta(value: &str, tone: Option<Tone>) -> Option<Delta> {
-    Some(Delta { value: value.to_string(), period: "vs yesterday".to_string(), tone })
+    Some(Delta {
+        value: value.to_string(),
+        period: "vs yesterday".to_string(),
+        tone,
+    })
 }
 
 fn service(name: &str, state: ServiceState, value: Option<&str>, note: Option<&str>) -> ServiceItem {
@@ -325,7 +377,12 @@ fn service(name: &str, state: ServiceState, value: Option<&str>, note: Option<&s
 pub(super) fn services(count: usize, columns: u8, value_label: Option<&str>) -> Primitive {
     let all = [
         service("gateway-svc", ServiceState::Running, Some("33 ms"), None),
-        service("billing-svc", ServiceState::Degraded, Some("lag 4 s"), Some("replica lagging")),
+        service(
+            "billing-svc",
+            ServiceState::Degraded,
+            Some("lag 4 s"),
+            Some("replica lagging"),
+        ),
         service("chat-svc", ServiceState::Restarting, None, None),
         service("mail-svc", ServiceState::Crashed, Some("—"), Some("exit 137")),
         service("lorehub-svc", ServiceState::Down, None, None),
@@ -368,9 +425,22 @@ pub(super) fn profile_form() -> FormSpec {
             field("level", "Level", FieldKind::Int, Some("12")),
             field("ratio", "Drop ratio", FieldKind::Float, Some("0.25")),
             field("muted", "Muted", FieldKind::Bool, Some("true")),
-            field("tier", "Tier", FieldKind::Enum(strings(&["free", "plus", "pro"])), Some("plus")),
-            field("regions", "Regions", FieldKind::Multi(strings(&["eu", "us", "asia"])), Some(r#"["eu","asia"]"#)),
-            Field { readonly: true, ..field("meta", "Meta", FieldKind::Json, Some(r#"{"v":1}"#)) },
+            field(
+                "tier",
+                "Tier",
+                FieldKind::Enum(strings(&["free", "plus", "pro"])),
+                Some("plus"),
+            ),
+            field(
+                "regions",
+                "Regions",
+                FieldKind::Multi(strings(&["eu", "us", "asia"])),
+                Some(r#"["eu","asia"]"#),
+            ),
+            Field {
+                readonly: true,
+                ..field("meta", "Meta", FieldKind::Json, Some(r#"{"v":1}"#))
+            },
             field("owner", "Owner", FieldKind::Ref("user".to_string()), Some("p-1001")),
             field(
                 "credit",
@@ -404,9 +474,15 @@ pub(super) fn moded_form() -> FormSpec {
     };
     FormSpec {
         fields: vec![
-            Field { required: true, ..field("user", "User", FieldKind::Ref("user".to_string()), None) },
+            Field {
+                required: true,
+                ..field("user", "User", FieldKind::Ref("user".to_string()), None)
+            },
             field("amount", "Amount", FieldKind::Money(strings(&["EMB", "GLD"])), None),
-            Field { required: true, ..field("reason", "Reason", FieldKind::String, None) },
+            Field {
+                required: true,
+                ..field("reason", "Reason", FieldKind::String, None)
+            },
             field("request_id", "Request id", FieldKind::RequestId, None),
         ],
         hidden: BTreeMap::new(),
@@ -426,7 +502,10 @@ pub(super) fn posted(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub(super) fn user_cell(id: &str) -> Cell {
-    Cell { link: Some(Link::Entity(entity("user", id))), ..cell(CellKind::User, id) }
+    Cell {
+        link: Some(Link::Entity(entity("user", id))),
+        ..cell(CellKind::User, id)
+    }
 }
 
 /// The users `DataTable` of the `table_*` cases.
@@ -438,7 +517,11 @@ pub(super) fn users_table(rows: Vec<Row>, total: Option<u64>, next: Option<&str>
             column("status", "Status", Align::Left),
         ],
         rows,
-        page: PageInfo { next_cursor: next.map(str::to_string), size: 25, total },
+        page: PageInfo {
+            next_cursor: next.map(str::to_string),
+            size: 25,
+            total,
+        },
         filters: vec![FilterDef {
             key: "status".to_string(),
             label: "Status".to_string(),
@@ -455,7 +538,11 @@ pub(super) fn users_table(rows: Vec<Row>, total: Option<u64>, next: Option<&str>
 pub(super) fn user_row(id: &str, level: &str, status: &str, highlight: bool) -> Row {
     Row {
         entity: Some(entity("user", id)),
-        cells: vec![user_cell(id), cell(CellKind::Number, level), cell(CellKind::Badge, status)],
+        cells: vec![
+            user_cell(id),
+            cell(CellKind::Number, level),
+            cell(CellKind::Badge, status),
+        ],
         highlight,
         item: None,
         actions: Vec::new(),
@@ -463,14 +550,22 @@ pub(super) fn user_row(id: &str, level: &str, status: &str, highlight: bool) -> 
 }
 
 fn list_column(module: &str, label: &str, align: Align, outcome: ColumnOutcome) -> ListColumn {
-    ListColumn { module: module.to_string(), label: label.to_string(), align, outcome }
+    ListColumn {
+        module: module.to_string(),
+        label: label.to_string(),
+        align,
+        outcome,
+    }
 }
 
 /// The users list page: sorted by level, its list columns inserted after the user
 /// column, counted in users. Rows: two users, a guild and one with no entity. Two
 /// `EntityListColumn`s for `user`: Rank answers p-1001 only, Guild failed.
 pub(super) fn table_list_columns_case() -> PanelCase {
-    let status = |value: &str, more: Vec<Cell>| Cell { more, ..cell(CellKind::Label, value) };
+    let status = |value: &str, more: Vec<Cell>| Cell {
+        more,
+        ..cell(CellKind::Label, value)
+    };
     let row = |entity: Option<EntityRef>, cells: Vec<Cell>| Row {
         entity,
         cells,
@@ -481,7 +576,10 @@ pub(super) fn table_list_columns_case() -> PanelCase {
     let table = DataTable {
         columns: vec![
             column("user", "User", Align::Left),
-            Column { sorted: Some(SortDir::Desc), ..column("level", "Level", Align::Right) },
+            Column {
+                sorted: Some(SortDir::Desc),
+                ..column("level", "Level", Align::Right)
+            },
             column("status", "Status", Align::Left),
         ],
         list_columns_for: Some("user".to_string()),
@@ -504,12 +602,27 @@ pub(super) fn table_list_columns_case() -> PanelCase {
         ),
         row(
             Some(entity("guild", "g-7")),
-            vec![cell(CellKind::Text, "Night Owls"), cell(CellKind::Number, "30"), status("guild", Vec::new())],
+            vec![
+                cell(CellKind::Text, "Night Owls"),
+                cell(CellKind::Number, "30"),
+                status("guild", Vec::new()),
+            ],
         ),
-        row(None, vec![cell(CellKind::Text, "system"), cell(CellKind::Number, "0"), status("ok", Vec::new())]),
+        row(
+            None,
+            vec![
+                cell(CellKind::Text, "system"),
+                cell(CellKind::Number, "0"),
+                status("ok", Vec::new()),
+            ],
+        ),
         row(
             Some(entity("user", "p-1002")),
-            vec![user_cell("p-1002"), cell(CellKind::Number, "40"), status("banned", Vec::new())],
+            vec![
+                user_cell("p-1002"),
+                cell(CellKind::Number, "40"),
+                status("banned", Vec::new()),
+            ],
         ),
     ];
     PanelCase {
@@ -523,16 +636,28 @@ pub(super) fn table_list_columns_case() -> PanelCase {
                     toned(CellKind::Badge, "gold", Tone::Ok),
                 )])),
             ),
-            list_column("guilds", "Guild", Align::Left, ColumnOutcome::Failed("connection refused".to_string())),
+            list_column(
+                "guilds",
+                "Guild",
+                Align::Left,
+                ColumnOutcome::Failed("connection refused".to_string()),
+            ),
         ],
-        ..PanelCase::new(PanelState::Ok, Some(body(Primitive::DataTable(DataTable { rows, ..table }))))
+        ..PanelCase::new(
+            PanelState::Ok,
+            Some(body(Primitive::DataTable(DataTable { rows, ..table }))),
+        )
     }
 }
 
 /// A users table filtered by a Select with `us` chosen, a Bool set to `true`, and a Range,
 /// a Ref and a second Select left unset.
 pub(super) fn table_filter_kinds_case() -> PanelCase {
-    let filter = |key: &str, label: &str, kind: FilterKind| FilterDef { key: key.to_string(), label: label.to_string(), kind };
+    let filter = |key: &str, label: &str, kind: FilterKind| FilterDef {
+        key: key.to_string(),
+        label: label.to_string(),
+        kind,
+    };
     let table = DataTable {
         filters: vec![
             filter("region", "Region", FilterKind::Select(strings(&["eu", "us", "asia"]))),
@@ -564,7 +689,10 @@ pub(super) fn labelled_case(mode: &'static str, primitive: Primitive) -> PanelCa
 /// A users table whose `p-1001` cell draws its label and whose `p-1002` cell, with no
 /// label, draws its id.
 pub(super) fn table_labelled_case() -> PanelCase {
-    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    let rows = vec![
+        user_row("p-1001", "12", "active", false),
+        user_row("p-1002", "40", "banned", false),
+    ];
     PanelCase {
         labels: Labels::from([(("user".to_string(), "p-1001".to_string()), "Anna#1001".to_string())]),
         ..PanelCase::new(PanelState::Ok, Some(body(users_table(rows, Some(2), None))))
@@ -573,13 +701,19 @@ pub(super) fn table_labelled_case() -> PanelCase {
 
 /// Two users of a table counted in users, with a next page.
 pub(super) fn noun_table(total: Option<u64>) -> Primitive {
-    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    let rows = vec![
+        user_row("p-1001", "12", "active", false),
+        user_row("p-1002", "40", "banned", false),
+    ];
     noun_table_of(rows, total, Some("c3"))
 }
 
 pub(super) fn noun_table_of(rows: Vec<Row>, total: Option<u64>, next: Option<&str>) -> Primitive {
     match users_table(rows, total, next) {
-        Primitive::DataTable(t) => Primitive::DataTable(DataTable { item_noun: Some(Noun::new("user", "users")), ..t }),
+        Primitive::DataTable(t) => Primitive::DataTable(DataTable {
+            item_noun: Some(Noun::new("user", "users")),
+            ..t
+        }),
         _ => unreachable!("users_table is a DataTable"),
     }
 }
@@ -597,7 +731,10 @@ pub(super) fn wrap_table(rows: Vec<Row>) -> Primitive {
 
 /// The users table ordered by level, lowest first.
 pub(super) fn sorted_ascending_table() -> Primitive {
-    let rows = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    let rows = vec![
+        user_row("p-1001", "12", "active", false),
+        user_row("p-1002", "40", "banned", false),
+    ];
     match users_table(rows, Some(2), None) {
         Primitive::DataTable(mut t) => {
             t.columns[1].sorted = Some(SortDir::Asc);
@@ -609,7 +746,10 @@ pub(super) fn sorted_ascending_table() -> Primitive {
 
 /// `d` drawn on each `Row` of [`CONTRIBUTION`] that lists it.
 fn table_row(d: ActionDecl) -> ActionDecl {
-    ActionDecl { point: ActionPoint::TableRow(CONTRIBUTION.to_string()), ..d }
+    ActionDecl {
+        point: ActionPoint::TableRow(CONTRIBUTION.to_string()),
+        ..d
+    }
 }
 
 /// A user's sessions tab: a detail table on the entity page of `user:p-1001` whose rows
@@ -620,12 +760,27 @@ pub(super) fn table_row_actions_case() -> PanelCase {
     let revoke = table_row(ActionDecl {
         danger: true,
         icon: String::new(),
-        ..decl("revoke", "Revoke", "", Then::Confirm(confirm("Revoke session?", ConfirmTone::Danger)))
+        ..decl(
+            "revoke",
+            "Revoke",
+            "",
+            Then::Confirm(confirm("Revoke session?", ConfirmTone::Danger)),
+        )
     });
-    let inspect =
-        table_row(ActionDecl { emphasis: Emphasis::Ghost, ..decl("inspect", "Inspect", "eye", Then::Invoke) });
-    let open = table_row(decl("open", "Open", "external", Then::Link(page_link("platform", "logs"))));
-    let wipe = table_row(ActionDecl { min_role: Role::Admin, ..decl("wipe", "Wipe", "trash", Then::Invoke) });
+    let inspect = table_row(ActionDecl {
+        emphasis: Emphasis::Ghost,
+        ..decl("inspect", "Inspect", "eye", Then::Invoke)
+    });
+    let open = table_row(decl(
+        "open",
+        "Open",
+        "external",
+        Then::Link(page_link("platform", "logs")),
+    ));
+    let wipe = table_row(ActionDecl {
+        min_role: Role::Admin,
+        ..decl("wipe", "Wipe", "trash", Then::Invoke)
+    });
     let row = |entity: Option<EntityRef>, item: &str, actions: &[&str]| Row {
         entity,
         cells: vec![cell(CellKind::Mono, item), cell(CellKind::Time, "2026-10-21 09:12")],
@@ -634,13 +789,20 @@ pub(super) fn table_row_actions_case() -> PanelCase {
         actions: strings(actions),
     };
     let table = DataTable {
-        columns: vec![column("session", "Session", Align::Left), column("seen", "Last seen", Align::Left)],
+        columns: vec![
+            column("session", "Session", Align::Left),
+            column("seen", "Last seen", Align::Left),
+        ],
         rows: vec![
             row(None, "sess-1", &["inspect", "revoke", "open", "wipe"]),
             row(Some(entity("device", "d-9")), "sess-2", &["inspect"]),
             row(None, "sess-3", &[]),
         ],
-        page: PageInfo { next_cursor: None, size: 25, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 25,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -665,9 +827,18 @@ pub(super) fn table_row_actions_case() -> PanelCase {
 /// `TableRow` action draws its icon alone with its label as the accessible name, enabled on
 /// the first row and refused as not implemented on the second.
 pub(super) fn table_row_icon_only_case() -> PanelCase {
-    let icon_only = |d: ActionDecl| table_row(ActionDecl { emphasis: Emphasis::Ghost, icon_only: true, ..d });
+    let icon_only = |d: ActionDecl| {
+        table_row(ActionDecl {
+            emphasis: Emphasis::Ghost,
+            icon_only: true,
+            ..d
+        })
+    };
     let download = icon_only(decl("download", "Download", "download", Then::Invoke));
-    let fetch = icon_only(ActionDecl { implemented: false, ..decl("fetch", "Fetch", "download", Then::Invoke) });
+    let fetch = icon_only(ActionDecl {
+        implemented: false,
+        ..decl("fetch", "Fetch", "download", Then::Invoke)
+    });
     let row = |slot: &str, action: &str| Row {
         entity: None,
         cells: vec![cell(CellKind::Mono, slot)],
@@ -678,7 +849,11 @@ pub(super) fn table_row_icon_only_case() -> PanelCase {
     let table = DataTable {
         columns: vec![column("slot", "Slot", Align::Left)],
         rows: vec![row("autosave", "download"), row("manual-1", "fetch")],
-        page: PageInfo { next_cursor: None, size: 25, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 25,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -699,11 +874,22 @@ pub(super) fn table_row_icon_only_case() -> PanelCase {
 /// the page entity, the invalid one only in its rows, and a row without an item draws no
 /// checkbox; a table that is not `selectable` draws no bulk bar and no checkboxes.
 pub(super) fn table_multi_bulk_case(role: Role, selectable: bool) -> PanelCase {
-    let multi = |d: ActionDecl| table_row(ActionDecl { multi: true, min_role: Role::Operator, ..d });
+    let multi = |d: ActionDecl| {
+        table_row(ActionDecl {
+            multi: true,
+            min_role: Role::Operator,
+            ..d
+        })
+    };
     let unlock = multi(ActionDecl {
         danger: true,
         prepare: true,
-        ..decl("unlock", "Force unlock", "unlock", Then::Confirm(confirm("Force unlock?", ConfirmTone::Danger)))
+        ..decl(
+            "unlock",
+            "Force unlock",
+            "unlock",
+            Then::Confirm(confirm("Force unlock?", ConfirmTone::Danger)),
+        )
     });
     let tag = multi(ActionDecl {
         prepare: true,
@@ -719,8 +905,16 @@ pub(super) fn table_multi_bulk_case(role: Role, selectable: bool) -> PanelCase {
     };
     let table = DataTable {
         columns: vec![column("file", "File", Align::Left)],
-        rows: vec![row("a.txt", Some("r1.b1.h1")), row("b.txt", Some("r1.b1.h2")), row("c.txt", None)],
-        page: PageInfo { next_cursor: None, size: 25, total: None },
+        rows: vec![
+            row("a.txt", Some("r1.b1.h1")),
+            row("b.txt", Some("r1.b1.h2")),
+            row("c.txt", None),
+        ],
+        page: PageInfo {
+            next_cursor: None,
+            size: 25,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable,
@@ -729,7 +923,11 @@ pub(super) fn table_multi_bulk_case(role: Role, selectable: bool) -> PanelCase {
         item_noun: None,
     };
     let actions = vec![unlock.clone(), tag.clone(), poke.clone()];
-    let manifest = Manifest { writes: true, actions, ..Manifest::default() };
+    let manifest = Manifest {
+        writes: true,
+        actions,
+        ..Manifest::default()
+    };
     let item = |d: &ActionDecl| routes::action_item(&operator(role), CSRF, MODULE, &manifest, d, None);
     PanelCase {
         entity: Some(entity("repository", "r1")),
@@ -743,7 +941,10 @@ pub(super) fn table_first_page_case() -> PanelCase {
     PanelCase::new(
         PanelState::Ok,
         Some(body(users_table(
-            vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)],
+            vec![
+                user_row("p-1001", "12", "active", false),
+                user_row("p-1002", "40", "banned", false),
+            ],
             Some(1234),
             Some("c2"),
         ))),
@@ -752,14 +953,32 @@ pub(super) fn table_first_page_case() -> PanelCase {
 
 /// `d` bound to each `QueueItem` of [`CONTRIBUTION`] that lists it.
 fn queue_row(d: ActionDecl) -> ActionDecl {
-    ActionDecl { point: ActionPoint::QueueRow(CONTRIBUTION.to_string()), ..d }
+    ActionDecl {
+        point: ActionPoint::QueueRow(CONTRIBUTION.to_string()),
+        ..d
+    }
 }
 
 fn queue_states() -> Vec<QueueState> {
     vec![
-        QueueState { key: "pending".to_string(), label: "Pending".to_string(), count: 12, tone: None },
-        QueueState { key: "failed".to_string(), label: "Failed".to_string(), count: 3, tone: Some(Tone::Err) },
-        QueueState { key: "sent".to_string(), label: "Sent".to_string(), count: 1204, tone: Some(Tone::Ok) },
+        QueueState {
+            key: "pending".to_string(),
+            label: "Pending".to_string(),
+            count: 12,
+            tone: None,
+        },
+        QueueState {
+            key: "failed".to_string(),
+            label: "Failed".to_string(),
+            count: 3,
+            tone: Some(Tone::Err),
+        },
+        QueueState {
+            key: "sent".to_string(),
+            label: "Sent".to_string(),
+            count: 1204,
+            tone: Some(Tone::Ok),
+        },
     ]
 }
 
@@ -787,7 +1006,11 @@ pub(super) fn work_queue(selected: &str, items: Vec<QueueItem>) -> WorkQueue {
         item_label: "Job".to_string(),
         item_noun: Noun::new("job", "jobs"),
         columns: Vec::new(),
-        page: PageInfo { next_cursor: None, size: 25, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 25,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -799,14 +1022,25 @@ fn retry_decl() -> ActionDecl {
 }
 
 fn drop_decl() -> ActionDecl {
-    ActionDecl { danger: true, ..decl("drop", "Drop", "trash", Then::Confirm(confirm("Drop job?", ConfirmTone::Danger))) }
+    ActionDecl {
+        danger: true,
+        ..decl(
+            "drop",
+            "Drop",
+            "trash",
+            Then::Confirm(confirm("Drop job?", ConfirmTone::Danger)),
+        )
+    }
 }
 
 /// `QueueRow` actions on each item: the first non-danger one labelled, the rest ghost icons;
 /// `purge`, refused to the operator's role, drawn disabled as a ghost icon.
 pub(super) fn queue_items_actions_case() -> PanelCase {
     let park = decl("park", "Park", "park", Then::Invoke);
-    let purge = ActionDecl { min_role: Role::Admin, ..decl("purge", "Purge", "trash", Then::Invoke) };
+    let purge = ActionDecl {
+        min_role: Role::Admin,
+        ..decl("purge", "Purge", "trash", Then::Invoke)
+    };
     PanelCase {
         actions: vec![
             tool(&queue_row(retry_decl())),
@@ -842,10 +1076,18 @@ pub(super) fn queue_panel_tool_case() -> PanelCase {
     let manifest = Manifest {
         module: MODULE.to_string(),
         actions: vec![
-            ActionDecl { implemented: false, ..decl("pause", "Pause sending", "pause", Then::Invoke) },
+            ActionDecl {
+                implemented: false,
+                ..decl("pause", "Pause sending", "pause", Then::Invoke)
+            },
             queue_row(ActionDecl {
                 danger: true,
-                ..decl("cancel", "Cancel", "x", Then::Confirm(confirm("Cancel message?", ConfirmTone::Danger)))
+                ..decl(
+                    "cancel",
+                    "Cancel",
+                    "x",
+                    Then::Confirm(confirm("Cancel message?", ConfirmTone::Danger)),
+                )
             }),
         ],
         writes: true,
@@ -878,10 +1120,18 @@ pub(super) fn queue_table_contract_case() -> PanelCase {
         }),
         ..cell(CellKind::User, email)
     };
-    let account = |id: &str| Cell { link: Some(Link::Entity(entity("account", id))), ..cell(CellKind::Ref, id) };
+    let account = |id: &str| Cell {
+        link: Some(Link::Entity(entity("account", id))),
+        ..cell(CellKind::Ref, id)
+    };
     let cancel = queue_row(ActionDecl {
         danger: true,
-        ..decl("cancel", "Cancel", "x", Then::Confirm(confirm("Cancel message?", ConfirmTone::Danger)))
+        ..decl(
+            "cancel",
+            "Cancel",
+            "x",
+            Then::Confirm(confirm("Cancel message?", ConfirmTone::Danger)),
+        )
     });
     let with_cells = |item: QueueItem, cells: Vec<Cell>| QueueItem { cells, ..item };
     PanelCase {
@@ -899,7 +1149,11 @@ pub(super) fn queue_table_contract_case() -> PanelCase {
                     column("template", "Template", Align::Left),
                     column("size", "Size", Align::Right),
                 ],
-                page: PageInfo { next_cursor: Some("c2".to_string()), size: 25, total: Some(309) },
+                page: PageInfo {
+                    next_cursor: Some("c2".to_string()),
+                    size: 25,
+                    total: Some(309),
+                },
                 filters: vec![FilterDef {
                     key: "template".to_string(),
                     label: "Template".to_string(),
@@ -956,7 +1210,10 @@ pub(super) fn queue_wrap_column_case() -> PanelCase {
     PanelCase::new(
         PanelState::Ok,
         Some(body(Primitive::WorkQueue(WorkQueue {
-            columns: vec![Column { wrap: true, ..column("reason", "Reason", Align::Left) }],
+            columns: vec![Column {
+                wrap: true,
+                ..column("reason", "Reason", Align::Left)
+            }],
             ..work_queue("pending", vec![item])
         }))),
     )
@@ -969,10 +1226,17 @@ pub(super) fn queue_later_page_case() -> PanelCase {
         ..PanelCase::new(
             PanelState::Ok,
             Some(body(Primitive::WorkQueue(WorkQueue {
-                page: PageInfo { next_cursor: None, size: 25, total: Some(27) },
+                page: PageInfo {
+                    next_cursor: None,
+                    size: 25,
+                    total: Some(27),
+                },
                 ..work_queue(
                     "pending",
-                    vec![queue_item("job-26", "pending", 0, 5, &[]), queue_item("job-27", "pending", 0, 5, &[])],
+                    vec![
+                        queue_item("job-26", "pending", 0, 5, &[]),
+                        queue_item("job-27", "pending", 0, 5, &[]),
+                    ],
                 )
             }))),
         )

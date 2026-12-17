@@ -15,7 +15,9 @@ pub fn assignment<'a>(script: &'a str, name: &str) -> Result<&'a str, String> {
         return Err(format!("the script assigns {name} on exactly one line: {lines:?}"));
     };
     let line = line.trim();
-    let at = line.find(&plain).ok_or_else(|| format!("{name} is assigned with =, not appended: {line}"))?;
+    let at = line
+        .find(&plain)
+        .ok_or_else(|| format!("{name} is assigned with =, not appended: {line}"))?;
     Ok(line[at + plain.len()..].trim())
 }
 

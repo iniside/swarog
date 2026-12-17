@@ -3,10 +3,10 @@ use reviewapi::{
     MAX_REVISION_COMMENTS_LIMIT, REVISION_LEN, SIDE_NEW, SIDE_OLD,
 };
 
-use super::*;
 use super::purge::{
     handle_repositories, reader, repository_changed, sweep, tombstone, user_deleted, user_swept, with_purge_cleanup,
 };
+use super::*;
 use crate::checks::{NO_REVISION_THREAD, REPLY_IS_NOT_A_THREAD};
 use crate::purge::MRS_PER_FIRE;
 
@@ -55,9 +55,17 @@ async fn revision_comments_round_trip_and_paginate_by_keyset() {
         f.directory.insert(&alice, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
 
-        let general = comment_rev(&f, &alice, &repository, &revision, "Overall looks solid", ("", 0, ""), "")
-            .await
-            .unwrap();
+        let general = comment_rev(
+            &f,
+            &alice,
+            &repository,
+            &revision,
+            "Overall looks solid",
+            ("", 0, ""),
+            "",
+        )
+        .await
+        .unwrap();
         assert_eq!(
             (
                 general.repository.as_str(),
@@ -84,15 +92,39 @@ async fn revision_comments_round_trip_and_paginate_by_keyset() {
         );
         assert!(!general.created_at.is_empty());
 
-        let file_level = comment_rev(&f, &bob, &repository, &revision, "Check imports", ("src/lib.rs", 0, ""), "")
-            .await
-            .unwrap();
-        let line_old = comment_rev(&f, &alice, &repository, &revision, "Removed check", ("src/lib.rs", 12, SIDE_OLD), "")
-            .await
-            .unwrap();
-        let line_new = comment_rev(&f, &bob, &repository, &revision, "Edge case here", ("src/lib.rs", 15, SIDE_NEW), "")
-            .await
-            .unwrap();
+        let file_level = comment_rev(
+            &f,
+            &bob,
+            &repository,
+            &revision,
+            "Check imports",
+            ("src/lib.rs", 0, ""),
+            "",
+        )
+        .await
+        .unwrap();
+        let line_old = comment_rev(
+            &f,
+            &alice,
+            &repository,
+            &revision,
+            "Removed check",
+            ("src/lib.rs", 12, SIDE_OLD),
+            "",
+        )
+        .await
+        .unwrap();
+        let line_new = comment_rev(
+            &f,
+            &bob,
+            &repository,
+            &revision,
+            "Edge case here",
+            ("src/lib.rs", 15, SIDE_NEW),
+            "",
+        )
+        .await
+        .unwrap();
         let reply = comment_rev(
             &f,
             &alice,
@@ -130,7 +162,13 @@ async fn revision_comments_round_trip_and_paginate_by_keyset() {
 
         let default_page = f
             .svc
-            .revision_comments(Identity::user(&bob), repository.clone(), revision.clone(), String::new(), 0)
+            .revision_comments(
+                Identity::user(&bob),
+                repository.clone(),
+                revision.clone(),
+                String::new(),
+                0,
+            )
             .await
             .unwrap();
         assert_eq!(default_page.items, expected);
@@ -173,10 +211,18 @@ async fn revision_comment_refuses_bad_thread_roots() {
         f.authz.grant_read(&author, &repo_b);
         f.directory.insert(&author, "Ann#0001");
 
-        let root = comment_rev(&f, &author, &repo_a, &rev_1, "root", ("", 0, ""), "").await.unwrap();
-        let reply = comment_rev(&f, &author, &repo_a, &rev_1, "reply", ("", 0, ""), &root.id).await.unwrap();
-        let other_rev = comment_rev(&f, &author, &repo_a, &rev_2, "other rev", ("", 0, ""), "").await.unwrap();
-        let other_repo = comment_rev(&f, &author, &repo_b, &rev_1, "other repo", ("", 0, ""), "").await.unwrap();
+        let root = comment_rev(&f, &author, &repo_a, &rev_1, "root", ("", 0, ""), "")
+            .await
+            .unwrap();
+        let reply = comment_rev(&f, &author, &repo_a, &rev_1, "reply", ("", 0, ""), &root.id)
+            .await
+            .unwrap();
+        let other_rev = comment_rev(&f, &author, &repo_a, &rev_2, "other rev", ("", 0, ""), "")
+            .await
+            .unwrap();
+        let other_repo = comment_rev(&f, &author, &repo_b, &rev_1, "other repo", ("", 0, ""), "")
+            .await
+            .unwrap();
 
         let cases = [
             (&other_rev.id, NO_REVISION_THREAD, "cross-revision thread_root"),
@@ -194,7 +240,16 @@ async fn revision_comment_refuses_bad_thread_roots() {
             );
         }
         assert_err(
-            comment_rev(&f, &author, &repo_a, &rev_1, "bad", ("", 0, ""), &"a".repeat(MAX_ID_BYTES + 1)).await,
+            comment_rev(
+                &f,
+                &author,
+                &repo_a,
+                &rev_1,
+                "bad",
+                ("", 0, ""),
+                &"a".repeat(MAX_ID_BYTES + 1),
+            )
+            .await,
             Status::Invalid,
             &id_over_cap("thread_root"),
             "oversized thread_root",
@@ -217,13 +272,55 @@ async fn revision_comment_ops_refuse_invalid_inputs_before_authz_and_not_found_o
         f.authz.set_mode(AuthzMode::Down);
 
         let bad_list_cases = [
-            ("short-repo".to_string(), revision.clone(), String::new(), 0, "bad repository id"),
-            ("A".repeat(LORE_ID_LEN), revision.clone(), String::new(), 0, "uppercase repository id"),
-            (repository.clone(), "deadbeef".to_string(), String::new(), 0, "short revision"),
-            (repository.clone(), "C".repeat(REVISION_LEN), String::new(), 0, "uppercase revision"),
-            (repository.clone(), revision.clone(), "!!".to_string(), 0, "malformed cursor"),
-            (repository.clone(), revision.clone(), "A".repeat(MAX_CURSOR_BYTES + 1), 0, "oversized cursor"),
-            (repository.clone(), revision.clone(), String::new(), -1, "negative limit"),
+            (
+                "short-repo".to_string(),
+                revision.clone(),
+                String::new(),
+                0,
+                "bad repository id",
+            ),
+            (
+                "A".repeat(LORE_ID_LEN),
+                revision.clone(),
+                String::new(),
+                0,
+                "uppercase repository id",
+            ),
+            (
+                repository.clone(),
+                "deadbeef".to_string(),
+                String::new(),
+                0,
+                "short revision",
+            ),
+            (
+                repository.clone(),
+                "C".repeat(REVISION_LEN),
+                String::new(),
+                0,
+                "uppercase revision",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "!!".to_string(),
+                0,
+                "malformed cursor",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "A".repeat(MAX_CURSOR_BYTES + 1),
+                0,
+                "oversized cursor",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                String::new(),
+                -1,
+                "negative limit",
+            ),
         ];
         for (repo, rev_sig, cursor, limit, what) in bad_list_cases {
             let err = f
@@ -235,18 +332,114 @@ async fn revision_comment_ops_refuse_invalid_inputs_before_authz_and_not_found_o
         }
 
         let bad_write_cases = [
-            ("bad-repo".to_string(), revision.clone(), "hi".into(), String::new(), 0, "", "bad repository id"),
-            (repository.clone(), "bad-rev".to_string(), "hi".into(), String::new(), 0, "", "bad revision"),
-            (repository.clone(), revision.clone(), String::new(), String::new(), 0, "", "empty body"),
-            (repository.clone(), revision.clone(), "b".repeat(MAX_BODY_BYTES + 1), String::new(), 0, "", "over-cap body"),
-            (repository.clone(), revision.clone(), "a\0b".into(), String::new(), 0, "", "NUL body"),
-            (repository.clone(), revision.clone(), "hi".into(), "f".repeat(MAX_FILE_BYTES + 1), 0, "", "over-cap file"),
-            (repository.clone(), revision.clone(), "hi".into(), "a\0b".into(), 0, "", "NUL file"),
-            (repository.clone(), revision.clone(), "hi".into(), "a.rs".into(), -1, "", "negative line"),
-            (repository.clone(), revision.clone(), "hi".into(), String::new(), 4, SIDE_NEW, "line without file"),
-            (repository.clone(), revision.clone(), "hi".into(), "a.rs".into(), 4, "", "line without side"),
-            (repository.clone(), revision.clone(), "hi".into(), "a.rs".into(), 4, "both", "unknown side"),
-            (repository.clone(), revision.clone(), "hi".into(), "a.rs".into(), 0, SIDE_OLD, "side without line"),
+            (
+                "bad-repo".to_string(),
+                revision.clone(),
+                "hi".into(),
+                String::new(),
+                0,
+                "",
+                "bad repository id",
+            ),
+            (
+                repository.clone(),
+                "bad-rev".to_string(),
+                "hi".into(),
+                String::new(),
+                0,
+                "",
+                "bad revision",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                String::new(),
+                String::new(),
+                0,
+                "",
+                "empty body",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "b".repeat(MAX_BODY_BYTES + 1),
+                String::new(),
+                0,
+                "",
+                "over-cap body",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "a\0b".into(),
+                String::new(),
+                0,
+                "",
+                "NUL body",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "f".repeat(MAX_FILE_BYTES + 1),
+                0,
+                "",
+                "over-cap file",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "a\0b".into(),
+                0,
+                "",
+                "NUL file",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "a.rs".into(),
+                -1,
+                "",
+                "negative line",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                String::new(),
+                4,
+                SIDE_NEW,
+                "line without file",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "a.rs".into(),
+                4,
+                "",
+                "line without side",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "a.rs".into(),
+                4,
+                "both",
+                "unknown side",
+            ),
+            (
+                repository.clone(),
+                revision.clone(),
+                "hi".into(),
+                "a.rs".into(),
+                0,
+                SIDE_OLD,
+                "side without line",
+            ),
         ];
         for (repo, rev_sig, body, file, line, side, what) in bad_write_cases {
             let err = comment_rev(&f, &reader_id, &repo, &rev_sig, &body, (&file, line, side), "")
@@ -257,7 +450,13 @@ async fn revision_comment_ops_refuse_invalid_inputs_before_authz_and_not_found_o
 
         assert_eq!(
             f.svc
-                .revision_comments(Identity::user(&reader_id), repository.clone(), revision.clone(), String::new(), 0)
+                .revision_comments(
+                    Identity::user(&reader_id),
+                    repository.clone(),
+                    revision.clone(),
+                    String::new(),
+                    0
+                )
                 .await
                 .unwrap_err()
                 .status,
@@ -274,7 +473,13 @@ async fn revision_comment_ops_refuse_invalid_inputs_before_authz_and_not_found_o
         f.authz.set_mode(AuthzMode::Up);
         assert_err(
             f.svc
-                .revision_comments(Identity::user(&stranger), repository.clone(), revision.clone(), String::new(), 0)
+                .revision_comments(
+                    Identity::user(&stranger),
+                    repository.clone(),
+                    revision.clone(),
+                    String::new(),
+                    0,
+                )
                 .await,
             Status::NotFound,
             NO_REPOSITORY,
@@ -326,7 +531,13 @@ async fn repository_purge_deletes_revision_comments_and_generation_refuses_rereg
         assert_eq!(rev_comment_count(&p, &kept).await, 1);
         let kept_list = f
             .svc
-            .revision_comments(Identity::user(&author), kept.clone(), revision.clone(), String::new(), 0)
+            .revision_comments(
+                Identity::user(&author),
+                kept.clone(),
+                revision.clone(),
+                String::new(),
+                0,
+            )
             .await
             .unwrap();
         assert_eq!(kept_list.items, vec![survivor]);
@@ -342,23 +553,39 @@ async fn repository_purge_deletes_revision_comments_and_generation_refuses_rereg
         assert_eq!(tombstone(&p, &repository).await, None);
 
         let mut cycling = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *cycling).await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *cycling)
+            .await
+            .unwrap();
         f.svc.store.lock_repository_tx(&mut cycling, &repository).await.unwrap();
         let racer = f.clone();
         let (r, a, rev_sig) = (repository.clone(), author.clone(), revision.clone());
-        let racing = tokio::spawn(async move {
-            comment_rev(&racer, &a, &r, &rev_sig, "raced", ("", 0, ""), "").await
-        });
+        let racing = tokio::spawn(async move { comment_rev(&racer, &a, &r, &rev_sig, "raced", ("", 0, ""), "").await });
         wait_blocked_by(&p, blocker, &racing, "comment_revision").await;
-        f.svc.store.plant_purged_repository_tx(&mut cycling, &repository).await.unwrap();
-        f.svc.store.clear_after_sweep_tx(&mut cycling, &repository).await.unwrap();
+        f.svc
+            .store
+            .plant_purged_repository_tx(&mut cycling, &repository)
+            .await
+            .unwrap();
+        f.svc
+            .store
+            .clear_after_sweep_tx(&mut cycling, &repository)
+            .await
+            .unwrap();
         f.svc.sweep_purged(&mut cycling, MRS_PER_FIRE).await.unwrap();
         cycling.commit().await.unwrap();
 
-        assert_err(racing.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "generation race");
+        assert_err(
+            racing.await.unwrap(),
+            Status::Unavailable,
+            REPOSITORY_PURGING,
+            "generation race",
+        );
         assert_eq!(rev_comment_count(&p, &repository).await, 0);
 
-        comment_rev(&f, &author, &repository, &revision, "fresh", ("", 0, ""), "").await.unwrap();
+        comment_rev(&f, &author, &repository, &revision, "fresh", ("", 0, ""), "")
+            .await
+            .unwrap();
         assert_eq!(rev_comment_count(&p, &repository).await, 1);
     })
     .await;
@@ -378,9 +605,17 @@ async fn user_purge_clears_author_handle_on_revision_comments_and_refuses_new_on
         f.directory.insert(&gone, "Gus#0003");
         let kept = reader(&f, &repository, "Ann#0001");
 
-        let by_gone = comment_rev(&f, &gone, &repository, &revision, "still kept body", ("src/a.rs", 9, SIDE_OLD), "")
-            .await
-            .unwrap();
+        let by_gone = comment_rev(
+            &f,
+            &gone,
+            &repository,
+            &revision,
+            "still kept body",
+            ("src/a.rs", 9, SIDE_OLD),
+            "",
+        )
+        .await
+        .unwrap();
         let by_kept = comment_rev(&f, &kept, &repository, &revision, "kept user", ("", 0, ""), "")
             .await
             .unwrap();
@@ -393,7 +628,13 @@ async fn user_purge_clears_author_handle_on_revision_comments_and_refuses_new_on
 
         let page = f
             .svc
-            .revision_comments(Identity::user(&kept), repository.clone(), revision.clone(), String::new(), 0)
+            .revision_comments(
+                Identity::user(&kept),
+                repository.clone(),
+                revision.clone(),
+                String::new(),
+                0,
+            )
             .await
             .unwrap();
         assert_eq!(page.items.len(), 2);

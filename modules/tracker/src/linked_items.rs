@@ -6,7 +6,9 @@
 use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
-use trackerapi::{LinkedItem, LinkedItems, LINK_IMPLEMENTED_BY, MAX_REF_BYTES, MAX_SHOWN, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION};
+use trackerapi::{
+    LinkedItem, LinkedItems, LINK_IMPLEMENTED_BY, MAX_REF_BYTES, MAX_SHOWN, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION,
+};
 
 use crate::commit_links::is_revision_ref;
 use crate::links::REVISION_REF;
@@ -21,7 +23,10 @@ const LINKED_LIMIT: i64 = MAX_SHOWN as i64 + 1;
 /// `to_kind` and `to` of a lookup, before any I/O.
 pub(crate) fn check_linked_to(to_kind: &str, to: &str) -> Result<(), Error> {
     if !LINKED_TO_KINDS.contains(&to_kind) {
-        return Err(Error::invalid(format!("to_kind: one of {}", LINKED_TO_KINDS.join(", "))));
+        return Err(Error::invalid(format!(
+            "to_kind: one of {}",
+            LINKED_TO_KINDS.join(", ")
+        )));
     }
     if to.is_empty() || to.len() > MAX_REF_BYTES {
         return Err(Error::invalid(format!("to: 1 to {MAX_REF_BYTES} bytes")));
@@ -35,7 +40,13 @@ pub(crate) fn check_linked_to(to_kind: &str, to: &str) -> Result<(), Error> {
 impl Projects {
     /// The items linked `implemented-by` to (`to_kind`, `to`) that `caller` reads, `project` being one it reads;
     /// `None` is the anonymous caller.
-    pub(crate) async fn linked_items(&self, caller: Option<&Principal>, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error> {
+    pub(crate) async fn linked_items(
+        &self,
+        caller: Option<&Principal>,
+        project: String,
+        to_kind: String,
+        to: String,
+    ) -> Result<LinkedItems, Error> {
         check_linked_to(&to_kind, &to)?;
         let (row, held) = self.visible_to(caller, &project).await?;
         if !row.granted {
@@ -70,7 +81,13 @@ impl Projects {
             .map_err(internal)?;
         let mut items: Vec<LinkedItem> = rows
             .iter()
-            .map(|r| LinkedItem { key: r.get(0), title: r.get(1), state: r.get(2), plan: r.get(3), step: r.get(4) })
+            .map(|r| LinkedItem {
+                key: r.get(0),
+                title: r.get(1),
+                state: r.get(2),
+                plan: r.get(3),
+                step: r.get(4),
+            })
             .collect();
         let more = items.len() > MAX_SHOWN;
         items.truncate(MAX_SHOWN);

@@ -46,11 +46,7 @@ pub(crate) fn coarse_now_secs() -> u64 {
 /// unready even if `cached` is `Ok`, so a dead probe task can't freeze a stale-green
 /// verdict; a `0` stamp falls through to `cached` (the fail-closed `Err("probe pending")`
 /// seed until the first probe completes).
-pub(crate) fn readiness_verdict(
-    cached: &Result<(), String>,
-    last_probe_at: u64,
-    now_secs: u64,
-) -> Result<(), String> {
+pub(crate) fn readiness_verdict(cached: &Result<(), String>, last_probe_at: u64, now_secs: u64) -> Result<(), String> {
     if last_probe_at != 0 && now_secs.saturating_sub(last_probe_at) > PROBE_STALL_MAX.as_secs() {
         return Err(format!(
             "stub probe stalled: no completed peer probe in >{}s (probe task may have died)",

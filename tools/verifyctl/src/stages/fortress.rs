@@ -53,11 +53,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
 fn package_name(path: &std::path::Path) -> Result<String> {
     let text = std::fs::read_to_string(path)?;
     text.lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix("name = \"")
-                .and_then(|v| v.strip_suffix('"'))
-        })
+        .find_map(|line| line.trim().strip_prefix("name = \"").and_then(|v| v.strip_suffix('"')))
         .map(str::to_owned)
         .with_context(|| format!("missing package name in {}", path.display()))
 }

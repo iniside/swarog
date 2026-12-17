@@ -34,7 +34,10 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
     let call = InvokeCall {
         module: "scheduler".to_string(),
         action: SCHEDULE_FIRE.to_string(),
-        entity: Some(EntityRef { kind: SCHEDULE_KIND.to_string(), id: "audit-prune".to_string() }),
+        entity: Some(EntityRef {
+            kind: SCHEDULE_KIND.to_string(),
+            id: "audit-prune".to_string(),
+        }),
         input: BTreeMap::from([("value".to_string(), "a".repeat(len))]),
         expected_revision: None,
         reason: None,

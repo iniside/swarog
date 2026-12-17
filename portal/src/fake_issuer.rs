@@ -158,7 +158,11 @@ impl FakeIssuer {
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        FakeIssuer { issuer: Url::parse(&issuer).unwrap(), fake, task }
+        FakeIssuer {
+            issuer: Url::parse(&issuer).unwrap(),
+            fake,
+            task,
+        }
     }
 
     pub(crate) fn set_faults(&self, faults: Faults) {
@@ -237,7 +241,10 @@ async fn jwks(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
 }
 
 fn record_forwarded(fake: &Fake, headers: &HeaderMap) {
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let forwarded = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     fake.forwarded.lock().unwrap().push(forwarded);
 }
 
@@ -269,7 +276,11 @@ fn refusal(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-async fn token(State(fake): State<Arc<Fake>>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+async fn token(
+    State(fake): State<Arc<Fake>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
     record_forwarded(&fake, &headers);
     let param = |name: &str| form.get(name).map(String::as_str);
     let anonymous =
@@ -329,7 +340,11 @@ fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     };
     let iat = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let faults = fake.faults.lock().unwrap();
-    let sid = if faults.omit_sid { None } else { Some(faults.sid.as_deref().unwrap_or(SESSION_ID)) };
+    let sid = if faults.omit_sid {
+        None
+    } else {
+        Some(faults.sid.as_deref().unwrap_or(SESSION_ID))
+    };
     let mut claims = json!({
         "iss": faults.issuer.as_deref().unwrap_or(&fake.issuer),
         "sub": faults.sub.as_deref().unwrap_or(USER_ID),
@@ -355,7 +370,9 @@ fn code_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
 fn refresh_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     fake.refreshes.fetch_add(1, Ordering::SeqCst);
     let faults = fake.faults.lock().unwrap();
-    let live = form.get("refresh_token").is_some_and(|token| fake.refresh_tokens.lock().unwrap().remove(token));
+    let live = form
+        .get("refresh_token")
+        .is_some_and(|token| fake.refresh_tokens.lock().unwrap().remove(token));
     if faults.refuse_refresh || !live {
         return refusal(StatusCode::BAD_REQUEST, "invalid_grant");
     }
@@ -390,7 +407,10 @@ fn exchange_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
 fn anonymous_grant(fake: &Fake, form: &HashMap<String, String>) -> Response {
     fake.anonymous.fetch_add(1, Ordering::SeqCst);
     let public = fake.public.lock().unwrap();
-    let granted = form.get("resource").and_then(|resource| resource_id(resource)).filter(|id| public.contains(*id));
+    let granted = form
+        .get("resource")
+        .and_then(|resource| resource_id(resource))
+        .filter(|id| public.contains(*id));
     let Some(id) = granted else {
         return refusal(StatusCode::BAD_REQUEST, "access_denied");
     };

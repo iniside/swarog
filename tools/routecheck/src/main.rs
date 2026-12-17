@@ -85,12 +85,11 @@ use std::sync::Arc;
 use bus::{AnyTx, Error as BusError, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler};
 use checkmodules::DeploymentProfile;
 use lifecycle::{App, Context};
-use opsapi::{Operation, parse_pattern, pattern_overlaps};
+use opsapi::{parse_pattern, pattern_overlaps, Operation};
 
 /// Dev-default DSN (mirrors CLAUDE.md). Only ever used to build a LAZY pool that
 /// never connects — `register`/`init` do no I/O.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// An explicit, hand-curated allowlist of the dev/feature gate env vars read
 /// during `register`/`init` that historically gated (or could plausibly gate)
@@ -119,12 +118,7 @@ struct NoopTransport;
 
 #[async_trait::async_trait]
 impl Transport for NoopTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        _contract: &EventContract,
-        _payload: &[u8],
-    ) -> Result<(), BusError> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), BusError> {
         Ok(())
     }
 
@@ -193,17 +187,15 @@ fn observe_profile(profile: &DeploymentProfile) -> anyhow::Result<Vec<ProcessRou
         let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
             .map_err(|e| anyhow::anyhow!("routecheck: {process_id}: build lazy pool: {e}"))?;
         let ctx = Arc::new(
-            Context::with_db_and_transport(pool, Arc::new(NoopTransport))
-                .with_pipe(pgpipe::Pipe::unreachable()),
+            Context::with_db_and_transport(pool, Arc::new(NoopTransport)).with_pipe(pgpipe::Pipe::unreachable()),
         );
 
         let mut app = App::new(ctx.clone());
         for m in mods {
             app.add(m);
         }
-        app.build().map_err(|e| {
-            anyhow::anyhow!("routecheck: {process_id}: lifecycle build failed: {e:#}")
-        })?;
+        app.build()
+            .map_err(|e| anyhow::anyhow!("routecheck: {process_id}: lifecycle build failed: {e:#}"))?;
 
         let ops: Vec<Operation> = ctx.contributions(opsapi::SLOT);
         let op_methods: BTreeSet<String> = ops.iter().map(|o| o.method.clone()).collect();
@@ -248,13 +240,10 @@ fn observe_profile(profile: &DeploymentProfile) -> anyhow::Result<Vec<ProcessRou
         // full `Operation`s (`describe_ops`), reconstructed via the SAME `opsapi::databind`
         // builder the D2 gateway uses — so FRONT-PARITY compares against the ACTUAL operations
         // the runtime gateway will front, not a re-derivation that could drift.
-        let describe_manifest = opsapi::DescribeManifest::concat(
-            ctx.contributions::<opsapi::DescribeManifest>(opsapi::DESCRIBE_SLOT),
-        );
-        let describe_methods: BTreeSet<String> =
-            describe_manifest.ops.iter().map(|o| o.method.clone()).collect();
-        let describe_ops: Vec<Operation> =
-            describe_manifest.ops.iter().map(opsapi::databind::operation).collect();
+        let describe_manifest =
+            opsapi::DescribeManifest::concat(ctx.contributions::<opsapi::DescribeManifest>(opsapi::DESCRIBE_SLOT));
+        let describe_methods: BTreeSet<String> = describe_manifest.ops.iter().map(|o| o.method.clone()).collect();
+        let describe_ops: Vec<Operation> = describe_manifest.ops.iter().map(opsapi::databind::operation).collect();
 
         out.push(ProcessRoutes {
             process: process_id,
@@ -376,8 +365,7 @@ fn check(label: &str, monolith: &[ProcessRoutes], split: &[ProcessRoutes]) -> Ve
         .filter(|p| p.process != "gateway-svc")
         .flat_map(|p| p.describe_ops.iter().cloned())
         .collect();
-    let split_front_methods: BTreeSet<String> =
-        split_front_ops.iter().map(|o| o.method.clone()).collect();
+    let split_front_methods: BTreeSet<String> = split_front_ops.iter().map(|o| o.method.clone()).collect();
 
     // 1. FRONT-PARITY — full-value symmetric diff: the monolith's LOCAL front ops
     // (`server.ops`, contributed at init) vs the split's DESCRIBE-UNION front ops. Same op
@@ -474,8 +462,7 @@ fn check(label: &str, monolith: &[ProcessRoutes], split: &[ProcessRoutes]) -> Ve
     // methods, which `__describe` deliberately excludes).
     let global_http = &server.op_methods;
     for p in split.iter() {
-        let served_http: BTreeSet<String> =
-            p.edge_methods.intersection(global_http).cloned().collect();
+        let served_http: BTreeSet<String> = p.edge_methods.intersection(global_http).cloned().collect();
         findings.extend(describe_completeness_findings(
             label,
             p.process,

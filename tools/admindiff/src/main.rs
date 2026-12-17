@@ -20,16 +20,25 @@ async fn main() -> ExitCode {
     let repo = repo_root();
     let result = match command {
         Command::Help => unreachable!("handled above"),
-        Command::Crawl { base_url, user, allow_errors, allow_empty } => {
+        Command::Crawl {
+            base_url,
+            user,
+            allow_errors,
+            allow_empty,
+        } => {
             if let Err(err) = admindiff::validated_mockup(&repo, &admindiff::pages::LISTS) {
                 eprintln!("admindiff: {err:#}");
                 return ExitCode::FAILURE;
             }
-            let run = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+            let run = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
             let cfg = crawl::Config {
                 base_url,
                 username: user,
-                password: std::env::var(admindiff::PASSWORD_ENV).unwrap_or_else(|_| admindiff::DEFAULT_PASSWORD.to_string()),
+                password: std::env::var(admindiff::PASSWORD_ENV)
+                    .unwrap_or_else(|_| admindiff::DEFAULT_PASSWORD.to_string()),
                 allow_errors,
                 allow_empty,
                 out: target_dir(&repo).join(format!("crawl-{run}")),

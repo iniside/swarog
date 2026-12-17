@@ -1,23 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{
-    check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment,
-    game_backend_monolith, EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec,
-    PgSessionCapacity, PoolBudget, ServiceSpec, HARNESS_RESERVE, PG_SESSION_BUDGET,
-    PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT, PROOF_GATEWAY_RATE_LIMIT_BURST,
-    PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE,
-    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
-    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, PROOF_LOREHUB_BRIDGE_CLIENT_ID,
-    PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL,
-    PROOF_LOREHUB_PUBLIC_CLIENT_ID,
-};
-use crate::fleet::{
-    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK,
-    EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX, MONOLITH_OVERRIDEABLE_ENV,
-};
-use accountsapi::{DEFAULT_OIDC_ISSUER, EPIC_ENV_KEYS, GOOGLE_ENV_KEYS};
 #[cfg(windows)]
 use crate::build_environment;
+use crate::fleet::{
+    ACCOUNTS_OVERRIDEABLE_ENV, DEV_ACCOUNTS_ISSUER_SPLIT, DEV_ACCOUNTS_SIGNING_KEK, EPIC_ENV_PREFIX, GOOGLE_ENV_PREFIX,
+    MONOLITH_OVERRIDEABLE_ENV,
+};
+use crate::{
+    check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment, game_backend_monolith,
+    EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec, PgSessionCapacity, PoolBudget, ServiceSpec,
+    HARNESS_RESERVE, PG_SESSION_BUDGET, PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT,
+    PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID,
+    PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS,
+    PROOF_LOREHUB_PUBLIC_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_GRPC_URL, PROOF_LORE_LOGIN_AUDIENCE,
+    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER,
+    PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS,
+};
+use accountsapi::{DEFAULT_OIDC_ISSUER, EPIC_ENV_KEYS, GOOGLE_ENV_KEYS};
 
 fn inputs() -> FleetInputs {
     FleetInputs {
@@ -30,12 +29,13 @@ fn inputs() -> FleetInputs {
 #[test]
 fn apple_toolchain_selection_is_preserved_only_in_build_environment() {
     let selected = [
-        ("DEVELOPER_DIR", "/operator-selected/Xcode Preview.app/Contents/Developer"),
+        (
+            "DEVELOPER_DIR",
+            "/operator-selected/Xcode Preview.app/Contents/Developer",
+        ),
         ("SDKROOT", "/operator-selected/SDKs/MacOSX.sdk"),
     ];
-    let environment = EnvironmentSnapshot::from_values(
-        selected.map(|(key, value)| (key.into(), value.into())),
-    );
+    let environment = EnvironmentSnapshot::from_values(selected.map(|(key, value)| (key.into(), value.into())));
     let build = environment.build_environment();
     let runtime = environment.runtime_environment();
 
@@ -47,10 +47,7 @@ fn apple_toolchain_selection_is_preserved_only_in_build_environment() {
 
 #[test]
 fn program_files_root_is_preserved_only_in_build_environment() {
-    let environment = EnvironmentSnapshot::from_values([(
-        "ProgramFiles".to_string(),
-        "C:\\Program Files".to_string(),
-    )]);
+    let environment = EnvironmentSnapshot::from_values([("ProgramFiles".to_string(), "C:\\Program Files".to_string())]);
     let build = environment.build_environment();
     let runtime = environment.runtime_environment();
 
@@ -79,24 +76,43 @@ fn inherited_application_overrides_are_explicit_and_cannot_rewire_topology() {
         ("EDGE_CA_KEY".into(), "attacker-key".into()),
         ("HTTP_PROXY".into(), "http://proxy".into()),
     ]);
-    let fleet = game_backend_fleet_with_environment(
-        &inputs(), FleetFlavor::Development, &environment,
-    );
+    let fleet = game_backend_fleet_with_environment(&inputs(), FleetFlavor::Development, &environment);
     let accounts = fleet.service("accounts-svc").unwrap();
-    assert_eq!(accounts.env.get("ACCOUNTS_OPEN_REGISTRATION").map(String::as_str), Some("0"));
+    assert_eq!(
+        accounts.env.get("ACCOUNTS_OPEN_REGISTRATION").map(String::as_str),
+        Some("0")
+    );
     // accounts-svc serves the browser cookie on plain http and trusts the gateway-svc host, as admin-svc does.
-    assert_eq!(accounts.env.get("ACCOUNTS_COOKIE_SECURE").map(String::as_str), Some("0"));
-    assert_eq!(accounts.env.get("TRUSTED_PROXY_CIDRS").map(String::as_str), Some("127.0.0.1/32"));
+    assert_eq!(
+        accounts.env.get("ACCOUNTS_COOKIE_SECURE").map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        accounts.env.get("TRUSTED_PROXY_CIDRS").map(String::as_str),
+        Some("127.0.0.1/32")
+    );
     assert_eq!(accounts.env.get("PORT").map(String::as_str), Some("127.0.0.1:8084"));
-    assert_eq!(accounts.env.get("EDGE_ADDR").map(String::as_str), Some("127.0.0.1:9003"));
-    assert_eq!(accounts.env.get("EDGE_CA_KEY").map(String::as_str), Some("run/edge-ca.key"));
+    assert_eq!(
+        accounts.env.get("EDGE_ADDR").map(String::as_str),
+        Some("127.0.0.1:9003")
+    );
+    assert_eq!(
+        accounts.env.get("EDGE_CA_KEY").map(String::as_str),
+        Some("run/edge-ca.key")
+    );
     assert!(!accounts.env.contains_key("HTTP_PROXY"));
 
     let monolith = game_backend_monolith(&inputs(), FleetFlavor::Development, &environment);
     assert_eq!((monolith.http_port, monolith.client_port), (8080, Some(9100)));
     assert_eq!(monolith.env.get("PORT").map(String::as_str), Some("127.0.0.1:8080"));
-    assert_eq!(monolith.env.get("CLIENT_EDGE_ADDR").map(String::as_str), Some("127.0.0.1:9100"));
-    assert_eq!(monolith.env.get("EDGE_CA_KEY").map(String::as_str), Some("run/edge-ca.key"));
+    assert_eq!(
+        monolith.env.get("CLIENT_EDGE_ADDR").map(String::as_str),
+        Some("127.0.0.1:9100")
+    );
+    assert_eq!(
+        monolith.env.get("EDGE_CA_KEY").map(String::as_str),
+        Some("run/edge-ca.key")
+    );
 }
 
 /// The Proof fleet's accounts-svc trusts the gateway-svc host, so the split proof's two
@@ -108,9 +124,15 @@ fn proof_fleet_accounts_trusts_the_gateway_host() {
     let environment = EnvironmentSnapshot::from_values([]);
     let fleet = game_backend_fleet_with_environment(&inputs(), FleetFlavor::Proof, &environment);
     let accounts = fleet.service("accounts-svc").unwrap();
-    assert_eq!(accounts.env.get("TRUSTED_PROXY_CIDRS").map(String::as_str), Some("127.0.0.1/32"));
+    assert_eq!(
+        accounts.env.get("TRUSTED_PROXY_CIDRS").map(String::as_str),
+        Some("127.0.0.1/32")
+    );
     // The hosted pages' cookies ride plain http in the proof.
-    assert_eq!(accounts.env.get("ACCOUNTS_COOKIE_SECURE").map(String::as_str), Some("0"));
+    assert_eq!(
+        accounts.env.get("ACCOUNTS_COOKIE_SECURE").map(String::as_str),
+        Some("0")
+    );
     // [BR2] bursts the JSON Epic start, which accounts mounts only with the confidential client.
     assert!(accounts.env.contains_key("EPIC_CLIENT_SECRET"));
 }
@@ -139,8 +161,18 @@ fn accounts_signing_env_in_both_topologies() {
     let split = Some(PROOF_ACCOUNTS_ISSUER_SPLIT);
     let mono = Some(PROOF_ACCOUNTS_ISSUER_MONOLITH);
     let cases = [
-        (&bare, FleetFlavor::Development, (dev, dev_split), (dev, Some(DEFAULT_OIDC_ISSUER))),
-        (&ambient, FleetFlavor::Development, (Some(KEK), Some(ISSUER)), (Some(KEK), Some(ISSUER))),
+        (
+            &bare,
+            FleetFlavor::Development,
+            (dev, dev_split),
+            (dev, Some(DEFAULT_OIDC_ISSUER)),
+        ),
+        (
+            &ambient,
+            FleetFlavor::Development,
+            (Some(KEK), Some(ISSUER)),
+            (Some(KEK), Some(ISSUER)),
+        ),
         (&bare, FleetFlavor::Proof, (dev, split), (dev, mono)),
         (&ambient, FleetFlavor::Proof, (dev, split), (dev, mono)),
     ];
@@ -149,7 +181,10 @@ fn accounts_signing_env_in_both_topologies() {
         // The split's front door is gateway-svc, whatever port it binds.
         let front = format!(":{}/accounts/oidc", fleet.service("gateway-svc").unwrap().http_port);
         let issuer = want_split.1.unwrap();
-        assert!(issuer == ISSUER || issuer.ends_with(&front), "{issuer} is not the gateway");
+        assert!(
+            issuer == ISSUER || issuer.ends_with(&front),
+            "{issuer} is not the gateway"
+        );
         let accounts = fleet.service("accounts-svc").unwrap();
         assert_eq!(signing_env(&accounts.env), want_split, "split {flavor:?}");
         let monolith = game_backend_monolith(&inputs(), flavor, environment);
@@ -159,7 +194,10 @@ fn accounts_signing_env_in_both_topologies() {
         // The monolith's front door is the port the server binds.
         let front = format!(":{}/accounts/oidc", monolith.http_port);
         let issuer = want_monolith.1.unwrap();
-        assert!(issuer == ISSUER || issuer.ends_with(&front), "{issuer} is not the monolith");
+        assert!(
+            issuer == ISSUER || issuer.ends_with(&front),
+            "{issuer} is not the monolith"
+        );
     }
 }
 
@@ -176,7 +214,14 @@ fn inherited_windows_baseline_lookup_is_case_insensitive() {
 }
 
 /// One service as this snapshot pins it: name, package, ports, and hard dependencies.
-type ServiceRow = (&'static str, &'static str, u16, Option<u16>, Option<u16>, Vec<&'static str>);
+type ServiceRow = (
+    &'static str,
+    &'static str,
+    u16,
+    Option<u16>,
+    Option<u16>,
+    Vec<&'static str>,
+);
 
 /// The canonical fleet, hand-written: deriving it from `FleetSpec` would make the test
 /// tautological. The per-service diff below is what a whole-vector `assert_eq!` cannot
@@ -201,9 +246,30 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
     let expected: Vec<ServiceRow> = vec![
         ("accounts-svc", "accounts-svc", 8084, Some(9003), None, vec![]),
         ("authz-svc", "authz-svc", 8100, Some(9018), None, vec!["accounts-svc"]),
-        ("lorehub-svc", "lorehub-svc", 8101, Some(9019), None, vec!["authz-svc", "accounts-svc"]),
-        ("review-svc", "review-svc", 8103, Some(9020), None, vec!["authz-svc", "lorehub-svc", "accounts-svc"]),
-        ("tracker-svc", "tracker-svc", 8104, Some(9021), None, vec!["authz-svc", "accounts-svc"]),
+        (
+            "lorehub-svc",
+            "lorehub-svc",
+            8101,
+            Some(9019),
+            None,
+            vec!["authz-svc", "accounts-svc"],
+        ),
+        (
+            "review-svc",
+            "review-svc",
+            8103,
+            Some(9020),
+            None,
+            vec!["authz-svc", "lorehub-svc", "accounts-svc"],
+        ),
+        (
+            "tracker-svc",
+            "tracker-svc",
+            8104,
+            Some(9021),
+            None,
+            vec!["authz-svc", "accounts-svc"],
+        ),
         ("apikeys-svc", "apikeys-svc", 8091, Some(9009), None, vec![]),
         ("audit-svc", "audit-svc", 8086, Some(9004), None, vec![]),
         ("scheduler-svc", "scheduler-svc", 8087, Some(9005), None, vec![]),
@@ -211,17 +277,92 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
         ("leaderboard-svc", "leaderboard-svc", 8090, Some(9008), None, vec![]),
         ("match-svc", "match-svc", 8088, Some(9006), None, vec!["rating-svc"]),
         ("config-svc", "config-svc", 8083, Some(9002), None, vec![]),
-        ("characters-svc", "characters-svc", 8080, Some(9000), None, vec!["config-svc"]),
-        ("inventory-svc", "inventory-svc", 8081, Some(9001), None, vec!["characters-svc", "config-svc"]),
-        ("wallet-svc", "wallet-svc", 8092, Some(9010), None, vec!["config-svc", "accounts-svc"]),
+        (
+            "characters-svc",
+            "characters-svc",
+            8080,
+            Some(9000),
+            None,
+            vec!["config-svc"],
+        ),
+        (
+            "inventory-svc",
+            "inventory-svc",
+            8081,
+            Some(9001),
+            None,
+            vec!["characters-svc", "config-svc"],
+        ),
+        (
+            "wallet-svc",
+            "wallet-svc",
+            8092,
+            Some(9010),
+            None,
+            vec!["config-svc", "accounts-svc"],
+        ),
         ("notifications-svc", "notifications-svc", 8093, Some(9011), None, vec![]),
         ("mail-svc", "mail-svc", 8094, Some(9012), None, vec![]),
-        ("friends-svc", "friends-svc", 8095, Some(9014), None, vec!["accounts-svc"]),
+        (
+            "friends-svc",
+            "friends-svc",
+            8095,
+            Some(9014),
+            None,
+            vec!["accounts-svc"],
+        ),
         ("groups-svc", "groups-svc", 8096, Some(9015), None, vec!["accounts-svc"]),
         ("storage-svc", "storage-svc", 8097, Some(9016), None, vec![]),
         ("party-svc", "party-svc", 8098, Some(9017), None, vec!["accounts-svc"]),
-        ("gateway-svc", "gateway-svc", 8082, Some(9013), Some(9100), vec!["characters-svc", "inventory-svc", "accounts-svc", "match-svc", "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lorehub-svc", "tracker-svc"]),
-        ("admin-svc", "admin-svc", 8085, None, None, vec!["characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc", "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc", "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lorehub-svc", "tracker-svc"]),
+        (
+            "gateway-svc",
+            "gateway-svc",
+            8082,
+            Some(9013),
+            Some(9100),
+            vec![
+                "characters-svc",
+                "inventory-svc",
+                "accounts-svc",
+                "match-svc",
+                "leaderboard-svc",
+                "apikeys-svc",
+                "wallet-svc",
+                "notifications-svc",
+                "friends-svc",
+                "groups-svc",
+                "storage-svc",
+                "party-svc",
+                "review-svc",
+                "lorehub-svc",
+                "tracker-svc",
+            ],
+        ),
+        (
+            "admin-svc",
+            "admin-svc",
+            8085,
+            None,
+            None,
+            vec![
+                "characters-svc",
+                "inventory-svc",
+                "config-svc",
+                "accounts-svc",
+                "audit-svc",
+                "scheduler-svc",
+                "apikeys-svc",
+                "wallet-svc",
+                "notifications-svc",
+                "mail-svc",
+                "friends-svc",
+                "groups-svc",
+                "storage-svc",
+                "authz-svc",
+                "lorehub-svc",
+                "tracker-svc",
+            ],
+        ),
     ];
 
     // Per-service diff, the shape `FleetSpec::validate_names` reports drift in: a reader
@@ -234,9 +375,7 @@ fn proof_fleet_matches_the_canonical_service_snapshot() {
                  game_backend_fleet without updating the snapshot?",
                 want.0
             )),
-            Some(got) if got != want => {
-                drift.push(format!("{}: snapshot says {want:?}, fleet says {got:?}", want.0))
-            }
+            Some(got) if got != want => drift.push(format!("{}: snapshot says {want:?}, fleet says {got:?}", want.0)),
             Some(_) => {}
         }
     }
@@ -325,7 +464,11 @@ fn split_gateway_lorehub_edge_is_lorehub_svc_edge_port() {
 fn proof_overlay_is_explicit_and_name_lookup_is_stable() {
     let development = game_backend_fleet(&inputs(), FleetFlavor::Development);
     let proof = game_backend_fleet(&inputs(), FleetFlavor::Proof);
-    assert!(!development.service("accounts-svc").unwrap().env.contains_key("EPIC_TOKEN_URL"));
+    assert!(!development
+        .service("accounts-svc")
+        .unwrap()
+        .env
+        .contains_key("EPIC_TOKEN_URL"));
     assert_eq!(
         proof
             .service("accounts-svc")
@@ -335,16 +478,33 @@ fn proof_overlay_is_explicit_and_name_lookup_is_stable() {
             .map(String::as_str),
         Some("http://127.0.0.1:8082/accounts/epic/callback")
     );
-    assert_eq!(proof.service("scheduler-svc").unwrap().env.get("SCHEDULER_ENABLED").map(String::as_str), Some("1"));
+    assert_eq!(
+        proof
+            .service("scheduler-svc")
+            .unwrap()
+            .env
+            .get("SCHEDULER_ENABLED")
+            .map(String::as_str),
+        Some("1")
+    );
     // `PUSH_PRESENCE` is default-off in `gateway::PushLimits` and stays off for the
     // Development fleet; only the Proof overlay turns it on, for `[PH5]`. Pinned both
     // ways so neither the knob nor the default can be quietly widened to make the
     // assertion pass.
     assert_eq!(
-        proof.service("gateway-svc").unwrap().env.get("PUSH_PRESENCE").map(String::as_str),
+        proof
+            .service("gateway-svc")
+            .unwrap()
+            .env
+            .get("PUSH_PRESENCE")
+            .map(String::as_str),
         Some("1")
     );
-    assert!(!development.service("gateway-svc").unwrap().env.contains_key("PUSH_PRESENCE"));
+    assert!(!development
+        .service("gateway-svc")
+        .unwrap()
+        .env
+        .contains_key("PUSH_PRESENCE"));
     // The front-door rate splitproof's sign-in bursts wait out is the one the Proof
     // gateway-svc actually runs with, not gateway-svc's default restated.
     let proof_gateway = &proof.service("gateway-svc").unwrap().env;
@@ -400,8 +560,7 @@ fn proof_gateway_rate_limit_survives_an_ambient_override() {
 /// a key outside its provider's prefix fails here, by name.
 #[test]
 fn provider_allowlists_match_the_accounts_provider_keys() {
-    let is_provider =
-        |key: &&str| key.starts_with(EPIC_ENV_PREFIX) || key.starts_with(GOOGLE_ENV_PREFIX);
+    let is_provider = |key: &&str| key.starts_with(EPIC_ENV_PREFIX) || key.starts_with(GOOGLE_ENV_PREFIX);
     let read: BTreeSet<&str> = EPIC_ENV_KEYS.iter().chain(GOOGLE_ENV_KEYS).copied().collect();
     for (name, allowlist) in [
         ("ACCOUNTS_OVERRIDEABLE_ENV", ACCOUNTS_OVERRIDEABLE_ENV),
@@ -434,8 +593,12 @@ fn provider_allowlists_match_the_accounts_provider_keys() {
 /// waits on accounts-svc and dials its edge for the token verifier and the user directory.
 #[test]
 fn lore_resource_server_env_in_both_topologies() {
-    let environment =
-        ambient(&["LORE_AUDIENCE", "LORE_RESOURCE_TEMPLATE", "LORE_ROOT_DOMAINS", "LORE_LOGIN_AUDIENCE"]);
+    let environment = ambient(&[
+        "LORE_AUDIENCE",
+        "LORE_RESOURCE_TEMPLATE",
+        "LORE_ROOT_DOMAINS",
+        "LORE_LOGIN_AUDIENCE",
+    ]);
     let pinned = [
         ("LORE_AUDIENCE", PROOF_LORE_AUDIENCE),
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE),
@@ -447,8 +610,16 @@ fn lore_resource_server_env_in_both_topologies() {
         let lore = &fleet.service("lorehub-svc").unwrap().env;
         let monolith = game_backend_monolith(&inputs(), flavor, &environment).env;
         for (key, value) in pinned {
-            assert_eq!(lore.get(key).map(String::as_str), Some(value), "{flavor:?} lorehub-svc {key}");
-            assert_eq!(monolith.get(key).map(String::as_str), Some(value), "{flavor:?} monolith {key}");
+            assert_eq!(
+                lore.get(key).map(String::as_str),
+                Some(value),
+                "{flavor:?} lorehub-svc {key}"
+            );
+            assert_eq!(
+                monolith.get(key).map(String::as_str),
+                Some(value),
+                "{flavor:?} monolith {key}"
+            );
         }
         let authz_edge = fleet.service("authz-svc").unwrap().edge_port.unwrap();
         let accounts = fleet.service("accounts-svc").unwrap();
@@ -468,7 +639,10 @@ fn lore_resource_server_env_in_both_topologies() {
             Some(&format!("127.0.0.1:{authz_edge}")),
             "{flavor:?} accounts-svc AUTHZ_EDGE_ADDR"
         );
-        assert!(accounts.dependencies.is_empty(), "{flavor:?}: accounts-svc must not wait on authz-svc");
+        assert!(
+            accounts.dependencies.is_empty(),
+            "{flavor:?}: accounts-svc must not wait on authz-svc"
+        );
     }
     let server = authzapi::ResourceServer {
         audience: PROOF_LORE_AUDIENCE.into(),
@@ -479,10 +653,19 @@ fn lore_resource_server_env_in_both_topologies() {
         actions: vec!["read".into()],
         root_domains: PROOF_LORE_ROOT_DOMAINS.split(',').map(String::from).collect(),
     };
-    server.validate().expect("the fleet's Lore env is a resource server authz accepts");
-    for (issuer, front) in [(PROOF_ACCOUNTS_ISSUER_SPLIT, "split"), (PROOF_ACCOUNTS_ISSUER_MONOLITH, "monolith")] {
+    server
+        .validate()
+        .expect("the fleet's Lore env is a resource server authz accepts");
+    for (issuer, front) in [
+        (PROOF_ACCOUNTS_ISSUER_SPLIT, "split"),
+        (PROOF_ACCOUNTS_ISSUER_MONOLITH, "monolith"),
+    ] {
         let host = issuer.split("://").nth(1).and_then(|rest| rest.split(':').next());
-        assert_eq!(host, Some(PROOF_LORE_ROOT_DOMAINS), "the root domain is the {front} front's host");
+        assert_eq!(
+            host,
+            Some(PROOF_LORE_ROOT_DOMAINS),
+            "the root domain is the {front} front's host"
+        );
     }
 }
 
@@ -491,7 +674,12 @@ fn lore_resource_server_env_in_both_topologies() {
 /// fleet dialing a fake nobody serves would fail its sweeps.
 #[test]
 fn lore_bridge_env_only_in_the_proof_flavor() {
-    let keys = ["LORE_GRPC_URL", "LOREHUB_BRIDGE_CLIENT_ID", "LOREHUB_BRIDGE_CLIENT_SECRET", "LOREHUB_BRIDGE_SWEEP_SECS"];
+    let keys = [
+        "LORE_GRPC_URL",
+        "LOREHUB_BRIDGE_CLIENT_ID",
+        "LOREHUB_BRIDGE_CLIENT_SECRET",
+        "LOREHUB_BRIDGE_SWEEP_SECS",
+    ];
     let environment = ambient(&keys);
     let pinned = [
         PROOF_LORE_GRPC_URL,
@@ -509,13 +697,21 @@ fn lore_bridge_env_only_in_the_proof_flavor() {
             assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
         }
         for svc in fleet.services().iter().filter(|svc| svc.name != "lorehub-svc") {
-            assert!(keys.iter().all(|key| !svc.env.contains_key(*key)), "{flavor:?} {} carries a bridge key", svc.name);
+            assert!(
+                keys.iter().all(|key| !svc.env.contains_key(*key)),
+                "{flavor:?} {} carries a bridge key",
+                svc.name
+            );
         }
     }
     let fleet = game_backend_fleet(&inputs(), FleetFlavor::Proof);
     let port = crate::proof_lore_grpc_port();
     for svc in fleet.services() {
-        assert!(svc.http_port != port && svc.edge_port != Some(port), "{} holds the fake loreserver's :{port}", svc.name);
+        assert!(
+            svc.http_port != port && svc.edge_port != Some(port),
+            "{} holds the fake loreserver's :{port}",
+            svc.name
+        );
     }
 }
 
@@ -532,15 +728,18 @@ fn lore_public_client_only_in_the_proof_flavor() {
         assert_eq!(monolith.get(key).map(String::as_str), want, "{flavor:?} monolith {key}");
         for svc in fleet.services() {
             let want = want.filter(|_| svc.name == "lorehub-svc");
-            assert_eq!(svc.env.get(key).map(String::as_str), want, "{flavor:?} {} {key}", svc.name);
+            assert_eq!(
+                svc.env.get(key).map(String::as_str),
+                want,
+                "{flavor:?} {} {key}",
+                svc.name
+            );
         }
     }
 }
 
 fn ambient(keys: &[&str]) -> EnvironmentSnapshot {
-    EnvironmentSnapshot::from_values(
-        keys.iter().map(|key| ((*key).into(), format!("ambient-{key}"))),
-    )
+    EnvironmentSnapshot::from_values(keys.iter().map(|key| ((*key).into(), format!("ambient-{key}"))))
 }
 
 fn ambient_google() -> EnvironmentSnapshot {
@@ -565,8 +764,11 @@ fn development_fleet_passes_every_google_key_to_accounts_in_both_topologies() {
 #[test]
 fn proof_monolith_drops_every_ambient_google_key() {
     let monolith = game_backend_monolith(&inputs(), FleetFlavor::Proof, &ambient_google());
-    let google: Vec<&String> =
-        monolith.env.keys().filter(|key| key.starts_with(GOOGLE_ENV_PREFIX)).collect();
+    let google: Vec<&String> = monolith
+        .env
+        .keys()
+        .filter(|key| key.starts_with(GOOGLE_ENV_PREFIX))
+        .collect();
     assert!(google.is_empty(), "monolith kept {google:?}");
 }
 
@@ -587,7 +789,10 @@ fn proof_split_pins_google_to_the_oidc_fixture_over_every_ambient_key() {
         ("GOOGLE_OAUTH_CLIENT_ID", PROOF_GOOGLE_CLIENT_ID),
         ("GOOGLE_JWKS_URL", PROOF_OIDC_JWKS_URL),
         ("GOOGLE_CLIENT_SECRET", "test"),
-        ("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8082/accounts/oidc/google/callback"),
+        (
+            "GOOGLE_REDIRECT_URI",
+            "http://127.0.0.1:8082/accounts/oidc/google/callback",
+        ),
         ("GOOGLE_TOKEN_URL", "http://127.0.0.1:1/token"),
     ]);
     assert_eq!(google, pinned);
@@ -619,8 +824,7 @@ fn proof_monolith_pins_epic_to_the_oidc_fixture_over_every_ambient_key() {
 /// survive the six pins beside it.
 #[test]
 fn proof_split_pins_epic_to_the_oidc_fixture_over_every_ambient_key() {
-    let fleet =
-        game_backend_fleet_with_environment(&inputs(), FleetFlavor::Proof, &ambient(EPIC_ENV_KEYS));
+    let fleet = game_backend_fleet_with_environment(&inputs(), FleetFlavor::Proof, &ambient(EPIC_ENV_KEYS));
     let pinned = BTreeMap::from([
         ("EPIC_CLIENT_ID", PROOF_OIDC_CLIENT_ID),
         ("EPIC_JWKS_URL", PROOF_OIDC_JWKS_URL),
@@ -637,7 +841,10 @@ fn disk_drift_compares_names_not_order() {
     let fleet = game_backend_fleet(&inputs(), FleetFlavor::Proof);
     let reversed = fleet.services().iter().rev().map(|service| service.name.to_string());
     assert!(fleet.validate_names(reversed).is_ok());
-    assert!(matches!(fleet.validate_names(["accounts-svc".to_string()]), Err(FleetError::DiskDrift { .. })));
+    assert!(matches!(
+        fleet.validate_names(["accounts-svc".to_string()]),
+        Err(FleetError::DiskDrift { .. })
+    ));
 }
 
 #[test]
@@ -651,7 +858,10 @@ fn hard_dependencies_must_appear_earlier_in_startup_order() {
         dependencies,
         env: BTreeMap::new(),
         overrideable_env: &[],
-        pool_budget: PoolBudget { pool_max: 0, dedicated: 0 },
+        pool_budget: PoolBudget {
+            pool_max: 0,
+            dedicated: 0,
+        },
     };
     let error = FleetSpec::new(vec![
         service("consumer-svc", vec!["provider-svc"]),
@@ -675,7 +885,10 @@ fn fleet_session_budget_is_enforced() {
         dependencies: vec![],
         env: BTreeMap::new(),
         overrideable_env: &[],
-        pool_budget: PoolBudget { pool_max: 150, dedicated: 150 },
+        pool_budget: PoolBudget {
+            pool_max: 150,
+            dedicated: 150,
+        },
     };
     let error = FleetSpec::new(vec![hog("a-svc"), hog("b-svc")]).unwrap_err();
     assert!(matches!(error, FleetError::PoolBudgetExceeded { total, .. } if total == 600));
@@ -737,7 +950,10 @@ fn pool_budget_dedicated_matches_exported_session_constants() {
         asyncevents::TRANSIENT_POISON_SESSIONS
     );
     assert_eq!(crate::fleet::PIPE_CLIENTS as usize, app::DEFAULT_PIPE_CLIENTS);
-    assert_eq!(crate::fleet::PIPE_TX_CONNECTIONS as usize, app::DEFAULT_PIPE_TX_CONNECTIONS);
+    assert_eq!(
+        crate::fleet::PIPE_TX_CONNECTIONS as usize,
+        app::DEFAULT_PIPE_TX_CONNECTIONS
+    );
 
     // And the per-service reservations are composed from those mirrors, asserted for
     // EVERY service in the fleet (a wrong count on any svc must be visible, not just
@@ -777,11 +993,7 @@ fn pool_budget_dedicated_matches_exported_session_constants() {
         }
     }
     // The monolith's single-process reservation follows the same composition.
-    let monolith = game_backend_monolith(
-        &inputs(),
-        FleetFlavor::Proof,
-        &EnvironmentSnapshot::from_values([]),
-    );
+    let monolith = game_backend_monolith(&inputs(), FleetFlavor::Proof, &EnvironmentSnapshot::from_values([]));
     assert_eq!(
         monolith.pool_budget.dedicated,
         plane + crate::fleet::SCHEDULER_FIRE_SESSIONS
@@ -826,7 +1038,10 @@ fn sanitized_build_path_contains_the_discovered_msvc_linker() {
     };
     let first = std::env::split_paths(path).next().expect("PATH is not empty");
     let parts = lower_components(&first);
-    assert!(first.join("link.exe").is_file(), "first PATH entry {first:?} has no link.exe");
+    assert!(
+        first.join("link.exe").is_file(),
+        "first PATH entry {first:?} has no link.exe"
+    );
     assert!(
         parts.windows(3).any(|window| window == ["vc", "tools", "msvc"]),
         "first PATH entry {first:?} is not under VC\\Tools\\MSVC"
@@ -846,7 +1061,9 @@ fn sanitized_build_path_contains_the_discovered_msvc_linker() {
         "sanitized build LIB must contain the MSVC lib\\x64 dir with msvcrt.lib"
     );
     assert!(
-        libraries.iter().any(|directory| directory.join("kernel32.lib").is_file()),
+        libraries
+            .iter()
+            .any(|directory| directory.join("kernel32.lib").is_file()),
         "sanitized build LIB must contain the Windows SDK libraries"
     );
     assert!(env.contains_key("INCLUDE"));
@@ -858,7 +1075,10 @@ fn sanitized_build_path_contains_the_discovered_msvc_linker() {
 // ============================================================================
 
 fn capacity(max_connections: u32, reserved: u32) -> PgSessionCapacity {
-    PgSessionCapacity { max_connections, reserved }
+    PgSessionCapacity {
+        max_connections,
+        reserved,
+    }
 }
 
 #[test]
@@ -936,8 +1156,7 @@ fn the_recommended_provisioning_admits_the_largest_reservation_any_entry_point_t
 
     check_pg_session_floor(stock, split + HARNESS_RESERVE)
         .expect("the recommended provisioning must admit the split fleet beside the harness");
-    check_pg_session_floor(stock, monolith_total)
-        .expect("and the monolith, which reserves far less");
+    check_pg_session_floor(stock, monolith_total).expect("and the monolith, which reserves far less");
     assert!(
         monolith_total < split,
         "a monolith rollout must be charged less than the split it is not spawning"

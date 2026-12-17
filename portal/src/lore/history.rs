@@ -88,12 +88,19 @@ pub(crate) struct Count {
 
 impl Count {
     fn of(history: &History) -> Count {
-        Count { revisions: history.revisions.len(), more: history.more }
+        Count {
+            revisions: history.revisions.len(),
+            more: history.more,
+        }
     }
 
     /// The count as a page shows it: `"3"`, or `"100+"` when the page had more.
     pub(crate) fn label(&self) -> String {
-        if self.more { format!("{}+", self.revisions) } else { self.revisions.to_string() }
+        if self.more {
+            format!("{}+", self.revisions)
+        } else {
+            self.revisions.to_string()
+        }
     }
 }
 
@@ -104,7 +111,6 @@ pub(crate) struct Divergence {
     pub(crate) ahead: Count,
     pub(crate) behind: Count,
 }
-
 
 impl Lore {
     /// The revision `at` names; an answer with no revision is a failure, not a not found: loreserver answers a
@@ -120,10 +126,18 @@ impl Lore {
         };
         let request = self.request(RevisionInfoRequest { query: Some(query) }, Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
-        let answer = self.bounded(async move { Ok(client.revision_info(request).await?.into_inner()) }).await?;
+        let answer = self
+            .bounded(async move { Ok(client.revision_info(request).await?.into_inner()) })
+            .await?;
         answer.revision.ok_or_else(|| {
-            tracing::warn!("loreserver answered RevisionInfo for repository {} with no revision", repository.hex());
-            LoreError::Failed { code: tonic::Code::Internal, message: "RevisionInfo answered with no revision".to_string() }
+            tracing::warn!(
+                "loreserver answered RevisionInfo for repository {} with no revision",
+                repository.hex()
+            );
+            LoreError::Failed {
+                code: tonic::Code::Internal,
+                message: "RevisionInfo answered with no revision".to_string(),
+            }
         })
     }
 
@@ -216,8 +230,13 @@ impl Lore {
         };
         let request = self.request(message, Some(repository), token)?;
         let mut client = RevisionServiceClient::new(self.channel.clone());
-        let answer = self.bounded(async move { Ok(client.branch_revision_list(request).await?.into_inner()) }).await?;
-        Ok(History { revisions: answer.revisions, more: answer.has_more })
+        let answer = self
+            .bounded(async move { Ok(client.branch_revision_list(request).await?.into_inner()) })
+            .await?;
+        Ok(History {
+            revisions: answer.revisions,
+            more: answer.has_more,
+        })
     }
 
     /// How far `branch` has moved from `default` since it forked from it, each side counted from
@@ -231,20 +250,31 @@ impl Lore {
         branch: &Branch,
         default: &Branch,
     ) -> Result<Option<Divergence>, LoreError> {
-        let Some(fork) = branch.stack.first() else { return Ok(None) };
+        let Some(fork) = branch.stack.first() else {
+            return Ok(None);
+        };
         if branch.id == default.id || fork.branch_id != default.id {
             return Ok(None);
         }
-        let ahead = HistoryQuery { branch: Some(branch.id.clone()), limit: HISTORY_PAGE, ..Default::default() };
+        let ahead = HistoryQuery {
+            branch: Some(branch.id.clone()),
+            limit: HISTORY_PAGE,
+            ..Default::default()
+        };
         let behind = HistoryQuery {
             source: Some(default.latest.clone()),
             target: Some(fork.revision_signature.clone()),
             limit: HISTORY_PAGE,
             ..Default::default()
         };
-        let (ahead, behind) =
-            tokio::try_join!(self.history(repository, token, ahead), self.history(repository, token, behind))?;
-        Ok(Some(Divergence { ahead: Count::of(&ahead), behind: Count::of(&behind) }))
+        let (ahead, behind) = tokio::try_join!(
+            self.history(repository, token, ahead),
+            self.history(repository, token, behind)
+        )?;
+        Ok(Some(Divergence {
+            ahead: Count::of(&ahead),
+            behind: Count::of(&behind),
+        }))
     }
 
     /// The header of `ContentDiff` of the contents at `from` and `to`, 3-way over `base` when there is one: whether
@@ -271,7 +301,9 @@ impl Lore {
             let mut stream = client.content_diff(request).await?.into_inner();
             match stream.message().await?.and_then(|answer| answer.payload) {
                 Some(ContentPayload::Header(header)) => Ok(header),
-                _ => Err(tonic::Status::data_loss("loreserver ContentDiff: the stream did not start with its header").into()),
+                _ => Err(
+                    tonic::Status::data_loss("loreserver ContentDiff: the stream did not start with its header").into(),
+                ),
             }
         })
         .await

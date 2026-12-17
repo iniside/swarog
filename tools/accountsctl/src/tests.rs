@@ -4,9 +4,23 @@ use accounts::ClientField;
 #[test]
 fn create_client_flags_build_the_spec() {
     let flags = [
-        "--name", "Lore portal", "--confidential", "--grant", "authorization_code", "--grant", "refresh_token",
-        "--audience", "lore-cli", "--redirect-uri", "https://lore.example/callback", "--scope", "openid",
-        "--root-domain", "lore.example", "--default-audience", "https://lore.example",
+        "--name",
+        "Lore portal",
+        "--confidential",
+        "--grant",
+        "authorization_code",
+        "--grant",
+        "refresh_token",
+        "--audience",
+        "lore-cli",
+        "--redirect-uri",
+        "https://lore.example/callback",
+        "--scope",
+        "openid",
+        "--root-domain",
+        "lore.example",
+        "--default-audience",
+        "https://lore.example",
     ];
     let spec = create_client_spec(&flags).unwrap();
     assert_eq!(spec.display_name, "Lore portal");
@@ -28,15 +42,23 @@ fn create_client_flags_build_the_spec() {
 fn malformed_create_client_flags_are_refused() {
     let refused: [(&[&str], &str); 7] = [
         (&["--grant", "refresh_token", "--public"], "--name is required"),
-        (&["--name", "n", "--grant", "refresh_token"], "give one of --confidential and --public"),
+        (
+            &["--name", "n", "--grant", "refresh_token"],
+            "give one of --confidential and --public",
+        ),
         (&["--name", "n", "--public", "--confidential"], "once"),
         (&["--name", "n", "--public", "--name", "m"], "--name is given twice"),
         (&["--name", "n", "--public", "--grant"], "--grant needs a value"),
         (&["--name", "n", "--public", "--client-secret", "s"], "unknown flag"),
-        (&["--name", "n", "--public", "--audience", "a", "--audience", "b"], "--audience is given twice"),
+        (
+            &["--name", "n", "--public", "--audience", "a", "--audience", "b"],
+            "--audience is given twice",
+        ),
     ];
     for (flags, says) in refused {
-        let err = create_client_spec(flags).err().unwrap_or_else(|| panic!("{flags:?} is refused"));
+        let err = create_client_spec(flags)
+            .err()
+            .unwrap_or_else(|| panic!("{flags:?} is refused"));
         assert!(err.contains(says), "{flags:?}: {err:?} names {says:?}");
     }
 }
@@ -56,6 +78,9 @@ fn client_exists_exit_code_separates_absent_from_error() {
 
 #[test]
 fn created_client_prints_the_secret_only_when_it_has_one() {
-    assert_eq!(created_lines("c1", Some("s3cret")), ["client_id=c1", "client_secret=s3cret"]);
+    assert_eq!(
+        created_lines("c1", Some("s3cret")),
+        ["client_id=c1", "client_secret=s3cret"]
+    );
     assert_eq!(created_lines("c2", None), ["client_id=c2"]);
 }

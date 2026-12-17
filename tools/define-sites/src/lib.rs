@@ -36,7 +36,14 @@ fn load_workspace(workspace_root: &Path) -> Workspace {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let manifest = workspace_root.join("Cargo.toml");
     let out = Command::new(cargo)
-        .args(["metadata", "--no-deps", "--offline", "--format-version", "1", "--manifest-path"])
+        .args([
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
         .arg(&manifest)
         .output()
         .unwrap_or_else(|e| panic!("failed to run cargo metadata for {}: {e}", manifest.display()));
@@ -55,13 +62,19 @@ fn load_workspace(workspace_root: &Path) -> Workspace {
 /// malformed document and on a member that renames the `bus` dependency: the renamed
 /// name would reach `define` under a path the scan cannot tell from any other crate.
 fn workspace_from_metadata(meta: &serde_json::Value) -> Workspace {
-    let root = meta["workspace_root"].as_str().expect("cargo metadata has workspace_root");
-    let packages = meta["packages"].as_array().expect("cargo metadata has a packages array");
+    let root = meta["workspace_root"]
+        .as_str()
+        .expect("cargo metadata has workspace_root");
+    let packages = meta["packages"]
+        .as_array()
+        .expect("cargo metadata has a packages array");
     let mut members = Vec::new();
     for pkg in packages {
         let name = pkg["name"].as_str().expect("a package has a name");
         let manifest = pkg["manifest_path"].as_str().expect("a package has a manifest_path");
-        let deps = pkg["dependencies"].as_array().expect("a package has a dependencies array");
+        let deps = pkg["dependencies"]
+            .as_array()
+            .expect("a package has a dependencies array");
         for dep in deps {
             if dep["name"] != "bus" {
                 continue;
@@ -74,10 +87,19 @@ fn workspace_from_metadata(meta: &serde_json::Value) -> Workspace {
             }
         }
         let dir = Path::new(manifest).parent().expect("a manifest has a directory");
-        members.push(Member { name: name.to_string(), dir: dir.to_path_buf() });
+        members.push(Member {
+            name: name.to_string(),
+            dir: dir.to_path_buf(),
+        });
     }
-    assert!(!members.is_empty(), "cargo metadata for {root} lists no workspace member");
-    Workspace { root: PathBuf::from(root), members }
+    assert!(
+        !members.is_empty(),
+        "cargo metadata for {root} lists no workspace member"
+    );
+    Workspace {
+        root: PathBuf::from(root),
+        members,
+    }
 }
 
 /// One call to `bus::define` in a source file: its 1-based line and its arguments.
@@ -173,7 +195,11 @@ impl Binder<'_> {
         if full != "self" {
             path.push(full);
         }
-        let local = if local == "self" { path.last().cloned().unwrap_or_default() } else { local };
+        let local = if local == "self" {
+            path.last().cloned().unwrap_or_default()
+        } else {
+            local
+        };
         self.bind_path(&path, local);
     }
 
@@ -428,12 +454,19 @@ impl<'ast> syn::visit::Visit<'ast> for CallFinder<'_> {
 /// Every non-test `bus::define` call in one source file. Every non-test `use` item of the
 /// file is bound before any call is matched, so an import below a call still counts.
 fn define_calls(file_label: &str, text: &str) -> Vec<DefineCall> {
-    let file = syn::parse_file(text)
-        .unwrap_or_else(|e| panic!("{file_label}: not parseable as Rust: {e}"));
-    let mut binder =
-        Binder { file_label, line: 0, public: false, bindings: Bindings::default() };
+    let file = syn::parse_file(text).unwrap_or_else(|e| panic!("{file_label}: not parseable as Rust: {e}"));
+    let mut binder = Binder {
+        file_label,
+        line: 0,
+        public: false,
+        bindings: Bindings::default(),
+    };
     syn::visit::Visit::visit_file(&mut binder, &file);
-    let mut finder = CallFinder { file_label, bindings: &binder.bindings, calls: Vec::new() };
+    let mut finder = CallFinder {
+        file_label,
+        bindings: &binder.bindings,
+        calls: Vec::new(),
+    };
     syn::visit::Visit::visit_file(&mut finder, &file);
     finder.calls
 }
@@ -452,12 +485,18 @@ fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
     let mut sites: BTreeSet<(String, u32)> = BTreeSet::new();
     for DefineCall { line, args } in define_calls(file_label, text) {
         let at = format!("{file_label}:{line}");
-        let Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(topic), .. })) = args.first()
+        let Some(syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(topic),
+            ..
+        })) = args.first()
         else {
             panic!("{at}: a `define` call's topic is not a string literal");
         };
         let topic = topic.value();
-        let Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(version), .. })) = args.get(1)
+        let Some(syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(version),
+            ..
+        })) = args.get(1)
         else {
             panic!("{at}: `define(\"{topic}\", ...)` version argument is not an integer literal");
         };
@@ -469,9 +508,9 @@ fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
                  decimal integer literal"
             );
         }
-        let version: u32 = written.parse().unwrap_or_else(|e| {
-            panic!("{at}: version literal {written:?} failed to parse as u32: {e}")
-        });
+        let version: u32 = written
+            .parse()
+            .unwrap_or_else(|e| panic!("{at}: version literal {written:?} failed to parse as u32: {e}"));
         if !sites.insert((topic.clone(), version)) {
             panic!(
                 "{at}: (topic, version) = ({topic:?}, {version}) is defined more than once -- \
@@ -485,9 +524,7 @@ fn parse_define_sites(file_label: &str, text: &str) -> BTreeSet<(String, u32)> {
 /// Union of define-sites across files, panicking on a `(topic, version)` pair defined in
 /// two different files -- the cross-file half of the duplicate-define tripwire. Names BOTH
 /// files.
-fn union_define_sites<'a>(
-    files: impl IntoIterator<Item = (&'a str, &'a str)>,
-) -> BTreeSet<(String, u32)> {
+fn union_define_sites<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> BTreeSet<(String, u32)> {
     let mut origin: BTreeMap<(String, u32), String> = BTreeMap::new();
     for (label, text) in files {
         for site in parse_define_sites(label, text) {
@@ -526,8 +563,12 @@ fn is_scan_source(path: &Path) -> bool {
 /// Every non-test `.rs` file under the directory of each member of `ws`, sorted, skipping
 /// `target/`, `tests/`, dot directories and the `bus` crate (which defines `define`).
 fn define_scan_files(ws: &Workspace) -> BTreeSet<PathBuf> {
-    let bus_dirs: Vec<&Path> =
-        ws.members.iter().filter(|m| m.name == "bus").map(|m| m.dir.as_path()).collect();
+    let bus_dirs: Vec<&Path> = ws
+        .members
+        .iter()
+        .filter(|m| m.name == "bus")
+        .map(|m| m.dir.as_path())
+        .collect();
     let mut pending: Vec<PathBuf> = ws
         .members
         .iter()
@@ -536,8 +577,7 @@ fn define_scan_files(ws: &Workspace) -> BTreeSet<PathBuf> {
         .collect();
     let mut files = BTreeSet::new();
     while let Some(dir) = pending.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
         for entry in entries {
             let path = entry.expect("readable dir entry").path();
             if path.is_dir() {
@@ -559,11 +599,10 @@ fn workspace_define_sites(ws: &Workspace) -> BTreeSet<(String, u32)> {
     let mut homes: Vec<(String, String)> = Vec::new();
     let mut strays: Vec<String> = Vec::new();
     for path in define_scan_files(ws) {
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
-        let rel = path.strip_prefix(&ws.root).unwrap_or_else(|_| {
-            panic!("{} is outside the workspace root {}", path.display(), ws.root.display())
-        });
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+        let rel = path
+            .strip_prefix(&ws.root)
+            .unwrap_or_else(|_| panic!("{} is outside the workspace root {}", path.display(), ws.root.display()));
         let label = rel.display().to_string();
         if is_define_home(rel) {
             homes.push((label, text));
@@ -580,7 +619,11 @@ fn workspace_define_sites(ws: &Workspace) -> BTreeSet<(String, u32)> {
         strays.join(", ")
     );
     let sites = union_define_sites(homes.iter().map(|(l, t)| (l.as_str(), t.as_str())));
-    assert!(!sites.is_empty(), "expected at least one event define site under {}", ws.root.display());
+    assert!(
+        !sites.is_empty(),
+        "expected at least one event define site under {}",
+        ws.root.display()
+    );
     sites
 }
 

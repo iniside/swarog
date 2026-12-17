@@ -17,10 +17,7 @@ use crate::IpLimiter;
 /// A request to `path` with `peer` injected as the connection info (as
 /// `into_make_service_with_connect_info` does in production).
 fn req(path: &str, peer: &str) -> HttpRequest<Body> {
-    let mut r = HttpRequest::builder()
-        .uri(path)
-        .body(Body::empty())
-        .unwrap();
+    let mut r = HttpRequest::builder().uri(path).body(Body::empty()).unwrap();
     let addr: SocketAddr = peer.parse().unwrap();
     r.extensions_mut().insert(ConnectInfo(addr));
     r
@@ -75,7 +72,10 @@ async fn a_trusted_proxy_client_is_keyed_by_every_forwarded_line() {
         }
         app.clone().oneshot(r)
     };
-    assert_eq!(status(&["1.2.3.4", "203.0.113.7"]).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        status(&["1.2.3.4", "203.0.113.7"]).await.unwrap().status(),
+        StatusCode::OK
+    );
     assert_eq!(
         status(&["5.6.7.8", "203.0.113.7"]).await.unwrap().status(),
         StatusCode::TOO_MANY_REQUESTS,

@@ -21,13 +21,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use devctl::supervisor::{
-    run_transient, spawn_managed, teardown, teardown_with, wait_healthy, StepOutcome,
-    TransientOutcome,
+    run_transient, spawn_managed, teardown, teardown_with, wait_healthy, StepOutcome, TransientOutcome,
 };
 use processctl::{
-    observe_process_identity, FleetState, FleetStatus, ManagedProcess, OutputDestination,
-    OwnedChild, PoolBudget, ProcessGroupPolicy, ServiceSpec, ShutdownPolicy, SpawnSpec, StateStore,
-    WorkspaceLayout,
+    observe_process_identity, FleetState, FleetStatus, ManagedProcess, OutputDestination, OwnedChild, PoolBudget,
+    ProcessGroupPolicy, ServiceSpec, ShutdownPolicy, SpawnSpec, StateStore, WorkspaceLayout,
 };
 
 fn main() -> ExitCode {
@@ -83,10 +81,7 @@ fn main() -> ExitCode {
             }
         }
     }
-    println!(
-        "supervised: {passed}/{} passed",
-        cases.len()
-    );
+    println!("supervised: {passed}/{} passed", cases.len());
     if ok {
         ExitCode::SUCCESS
     } else {
@@ -101,14 +96,8 @@ fn transient_children_obey_cancellation_and_deadline() {
         executable: std::env::current_exe().unwrap(),
         args: Vec::new(),
         env: BTreeMap::from([
-            (
-                OsString::from("DEVCTL_TRANSIENT_CHILD"),
-                OsString::from("1"),
-            ),
-            (
-                OsString::from("DEVCTL_TRANSIENT_READY"),
-                ready.as_os_str().to_owned(),
-            ),
+            (OsString::from("DEVCTL_TRANSIENT_CHILD"), OsString::from("1")),
+            (OsString::from("DEVCTL_TRANSIENT_READY"), ready.as_os_str().to_owned()),
         ]),
         cwd: std::env::current_dir().unwrap(),
         stdout: OutputDestination::Null,
@@ -140,14 +129,9 @@ fn transient_children_obey_cancellation_and_deadline() {
     assert!(observe_process_identity(pid).is_err());
 
     let store = StateStore::new(directory.join("build-state.json"));
-    let state = Arc::new(Mutex::new(
-        FleetState::new("build-stop", "monolith").unwrap(),
-    ));
+    let state = Arc::new(Mutex::new(FleetState::new("build-stop", "monolith").unwrap()));
     teardown(&store, &state, &mut [], false).unwrap();
-    assert_eq!(
-        store.load().unwrap().unwrap().status(),
-        FleetStatus::Stopped
-    );
+    assert_eq!(store.load().unwrap().unwrap().status(), FleetStatus::Stopped);
 
     let running = AtomicBool::new(false);
     assert!(run_transient(
@@ -188,10 +172,7 @@ fn requested_stop_during_health_finishes_stopped_and_reaps_child() {
         StepOutcome::RequestedStop
     );
     teardown(&store, &state, &mut children, false).unwrap();
-    assert_eq!(
-        store.load().unwrap().unwrap().status(),
-        FleetStatus::Stopped
-    );
+    assert_eq!(store.load().unwrap().unwrap().status(), FleetStatus::Stopped);
     assert!(observe_process_identity(identity.pid).is_err());
 }
 
@@ -263,22 +244,11 @@ fn missing_service_executable_records_spawn_and_reaps_prefix() {
     let missing = fake_service("missing-svc", "definitely-missing", 65_001);
 
     let layout = WorkspaceLayout::from_root(directory.clone(), &std::collections::BTreeMap::new());
-    let primary = spawn_managed(
-        &layout,
-        &directory,
-        &missing,
-        &store,
-        &state,
-        &mut children,
-    )
-    .unwrap_err();
+    let primary = spawn_managed(&layout, &directory, &missing, &store, &state, &mut children).unwrap_err();
     assert!(primary.to_string().contains("start missing-svc"));
     let checkpointed = store.load().unwrap().unwrap();
     assert_eq!(checkpointed.failure().unwrap().stage(), "spawn");
-    assert_eq!(
-        checkpointed.failure().unwrap().process(),
-        Some("missing-svc")
-    );
+    assert_eq!(checkpointed.failure().unwrap().process(), Some("missing-svc"));
 
     teardown(&store, &state, &mut children, true).unwrap();
     let terminal = store.load().unwrap().unwrap();
@@ -294,14 +264,8 @@ fn fake_child_spec(ready: &std::path::Path) -> SpawnSpec {
         executable: std::env::current_exe().unwrap(),
         args: Vec::new(),
         env: BTreeMap::from([
-            (
-                OsString::from("DEVCTL_TRANSIENT_CHILD"),
-                OsString::from("1"),
-            ),
-            (
-                OsString::from("DEVCTL_TRANSIENT_READY"),
-                ready.as_os_str().to_owned(),
-            ),
+            (OsString::from("DEVCTL_TRANSIENT_CHILD"), OsString::from("1")),
+            (OsString::from("DEVCTL_TRANSIENT_READY"), ready.as_os_str().to_owned()),
         ]),
         cwd: std::env::current_dir().unwrap(),
         stdout: OutputDestination::Null,
@@ -310,11 +274,7 @@ fn fake_child_spec(ready: &std::path::Path) -> SpawnSpec {
     }
 }
 
-fn fake_service(
-    name: &'static str,
-    executable_package: &'static str,
-    http_port: u16,
-) -> ServiceSpec {
+fn fake_service(name: &'static str, executable_package: &'static str, http_port: u16) -> ServiceSpec {
     ServiceSpec {
         name,
         executable_package,
@@ -324,17 +284,17 @@ fn fake_service(
         dependencies: vec![],
         env: Default::default(),
         overrideable_env: &[],
-        pool_budget: PoolBudget { pool_max: 0, dedicated: 0 },
+        pool_budget: PoolBudget {
+            pool_max: 0,
+            dedicated: 0,
+        },
     }
 }
 
 fn wait_for_file(path: &std::path::Path) {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while !path.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "fake child did not become ready"
-        );
+        assert!(std::time::Instant::now() < deadline, "fake child did not become ready");
         std::thread::sleep(Duration::from_millis(5));
     }
 }

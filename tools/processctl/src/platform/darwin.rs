@@ -208,15 +208,7 @@ pub(crate) fn observe_process_identity(pid: u32) -> std::io::Result<ProcessIdent
 pub(crate) fn proc_start_marker(pid: libc::c_int) -> std::io::Result<u64> {
     let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
     let size = mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    let n = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
     if n != size {
         return Err(std::io::Error::last_os_error());
     }

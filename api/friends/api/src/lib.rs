@@ -147,15 +147,25 @@ pub trait User: Send + Sync {
     /// [`opsapi::Status::Unavailable`] (503) and the edge is NOT accepted: the
     /// `friend.accepted` event carries both parties' handles, so it cannot be emitted —
     /// and the relation must not change — while they are unresolvable.
-    #[http(verb = "POST", path = "/friends/requests/{id}/accept", auth = "user",
-           success = 204, path_args(edge_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/friends/requests/{id}/accept",
+        auth = "user",
+        success = 204,
+        path_args(edge_id = "id")
+    )]
     async fn accept(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
     /// Refuses the pending request named by `edge_id`, dropping the relation. Same party
     /// rule, same replay behaviour, same 404 and same directory-outage 503 as
     /// [`User::accept`].
-    #[http(verb = "POST", path = "/friends/requests/{id}/decline", auth = "user",
-           success = 204, path_args(edge_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/friends/requests/{id}/decline",
+        auth = "user",
+        success = 204,
+        path_args(edge_id = "id")
+    )]
     async fn decline(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
     /// Drops the relation named by `edge_id`. EITHER party may remove, in either state,
@@ -163,8 +173,13 @@ pub trait User: Send + Sync {
     /// a replay after a successful removal is a [`opsapi::Status::NotFound`] (404),
     /// exactly like `notificationsapi::User::delete`. Same directory-outage 503 as
     /// [`User::accept`], and for the same reason.
-    #[http(verb = "DELETE", path = "/friends/{id}", auth = "user",
-           success = 204, path_args(edge_id = "id"))]
+    #[http(
+        verb = "DELETE",
+        path = "/friends/{id}",
+        auth = "user",
+        success = 204,
+        path_args(edge_id = "id")
+    )]
     async fn remove(&self, identity: Identity, edge_id: String) -> Result<(), Error>;
 
     /// The caller's ACCEPTED friends, newest first. An empty `cursor` starts at the

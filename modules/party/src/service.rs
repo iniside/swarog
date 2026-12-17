@@ -4,15 +4,15 @@ use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
 use async_trait::async_trait;
 use opsapi::{Error, Identity};
 use partyapi::{
-    HeartbeatView, InviteList, InviteView, MemberView, PartyView, User, INVITE_TTL_SECS,
-    MAX_MEMBERS, NOT_READY, PUSH_INVITE_TOPIC, PUSH_STATE_TOPIC, READY,
+    HeartbeatView, InviteList, InviteView, MemberView, PartyView, User, INVITE_TTL_SECS, MAX_MEMBERS, NOT_READY,
+    PUSH_INVITE_TOPIC, PUSH_STATE_TOPIC, READY,
 };
 use push::{Message, Push, Target};
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::internal;
-use crate::sweep::{SWEEP_ACQUIRE_DEADLINE, SWEEP_LOOKUP_TIMEOUT, SWEEP_STATEMENT_TIMEOUT};
 use crate::store::{is_unique_violation, Accepted, Created, InviteRow, Removal, Store, ViewRow};
+use crate::sweep::{SWEEP_ACQUIRE_DEADLINE, SWEEP_LOOKUP_TIMEOUT, SWEEP_STATEMENT_TIMEOUT};
 
 /// The ONE answer for a party, invite or member the caller may not see or act on: a 403
 /// would confirm the id names something real.
@@ -46,9 +46,7 @@ fn validate_state(state: &str) -> Result<&'static str, Error> {
     match state {
         READY => Ok(READY),
         NOT_READY => Ok(NOT_READY),
-        _ => Err(Error::invalid(format!(
-            "state must be {READY} or {NOT_READY}"
-        ))),
+        _ => Err(Error::invalid(format!("state must be {READY} or {NOT_READY}"))),
     }
 }
 
@@ -147,21 +145,14 @@ impl Service {
     /// Opens a transaction holding the lock of the caller's party, re-read under that lock;
     /// `None` when the caller is in no party. Under the lock the caller's membership of that
     /// party cannot change, since every removal from it takes the same lock.
-    async fn begin_locked(
-        &self,
-        me: &str,
-    ) -> Result<Option<(Transaction<'static, Postgres>, String)>, Error> {
+    async fn begin_locked(&self, me: &str) -> Result<Option<(Transaction<'static, Postgres>, String)>, Error> {
         for _ in 0..MEMBERSHIP_ATTEMPTS {
             let mut tx = self.store.pool.begin().await.map_err(internal)?;
-            let Some(party_id) = self.store.party_of_tx(&mut tx, me).await.map_err(internal)?
-            else {
+            let Some(party_id) = self.store.party_of_tx(&mut tx, me).await.map_err(internal)? else {
                 tx.rollback().await.map_err(internal)?;
                 return Ok(None);
             };
-            self.store
-                .lock_party_tx(&mut tx, &party_id)
-                .await
-                .map_err(internal)?;
+            self.store.lock_party_tx(&mut tx, &party_id).await.map_err(internal)?;
             let again = self.store.party_of_tx(&mut tx, me).await.map_err(internal)?;
             if again.as_deref() == Some(party_id.as_str()) {
                 return Ok(Some((tx, party_id)));
@@ -227,12 +218,7 @@ impl Service {
 
     /// The members' push of a committed snapshot `row` and the removed users' "no party"
     /// views, with handles from ONE directory call bounded by `lookup` when given.
-    async fn fan_out(
-        &self,
-        row: Option<ViewRow>,
-        removal: Option<&Removal>,
-        lookup: Option<std::time::Duration>,
-    ) {
+    async fn fan_out(&self, row: Option<ViewRow>, removal: Option<&Removal>, lookup: Option<std::time::Duration>) {
         let ids = row.as_ref().map(|r| r.member_ids.clone()).unwrap_or_default();
         let summaries = match lookup {
             None => self.summaries(ids).await,
@@ -282,11 +268,7 @@ impl Service {
     /// permanent `party.purged_users` tombstone under the user lock (so `create` and `accept`
     /// refuse the user from then on), stamps the party, drops every invite to or from the
     /// user and the user's revision row. No push — this runs inside the delivery transaction.
-    pub(crate) async fn purge_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), bus::Error> {
+    pub(crate) async fn purge_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
         if !is_uuid_text(user_id) {
             tracing::warn!(user_id, "party: user.deleted names no uuid; nothing to purge");
             return Ok(());
@@ -296,10 +278,7 @@ impl Service {
         self.store.lock_user_tx(conn, &user_id).await.map_err(db)?;
         self.store.plant_purged_user_tx(conn, &user_id).await.map_err(db)?;
         if let Some(party_id) = self.store.party_of_tx(conn, &user_id).await.map_err(db)? {
-            self.store
-                .lock_party_tx(conn, &party_id)
-                .await
-                .map_err(db)?;
+            self.store.lock_party_tx(conn, &party_id).await.map_err(db)?;
             if self
                 .store
                 .remove_member_tx(conn, &party_id, &user_id)
@@ -316,10 +295,7 @@ impl Service {
             .delete_invites_involving_tx(conn, &user_id)
             .await
             .map_err(db)?;
-        self.store
-            .delete_user_revision_tx(conn, &user_id)
-            .await
-            .map_err(db)?;
+        self.store.delete_user_revision_tx(conn, &user_id).await.map_err(db)?;
         Ok(())
     }
 
@@ -343,8 +319,7 @@ impl Service {
             self.store.party_view_tx(&mut tx, party_id).await?
         };
         tx.commit().await?;
-        self.fan_out(row, Some(&removal), Some(SWEEP_LOOKUP_TIMEOUT))
-            .await;
+        self.fan_out(row, Some(&removal), Some(SWEEP_LOOKUP_TIMEOUT)).await;
         Ok(true)
     }
 
@@ -352,11 +327,7 @@ impl Service {
         let Some((mut tx, party_id)) = self.begin_locked(me).await? else {
             return Err(Error::not_found(NOT_FOUND));
         };
-        let led = self
-            .store
-            .led_party_tx(&mut tx, me)
-            .await
-            .map_err(internal)?;
+        let led = self.store.led_party_tx(&mut tx, me).await.map_err(internal)?;
         if led.as_deref() != Some(party_id.as_str()) {
             tx.rollback().await.map_err(internal)?;
             return Err(Error::not_found(NOT_FOUND));
@@ -402,9 +373,7 @@ impl User for Service {
     async fn invite(&self, identity: Identity, target_handle: String) -> Result<InviteView, Error> {
         let me = Service::caller(&identity)?;
         if target_handle.len() > MAX_HANDLE_BYTES {
-            return Err(Error::invalid(format!(
-                "handle exceeds {MAX_HANDLE_BYTES} bytes"
-            )));
+            return Err(Error::invalid(format!("handle exceeds {MAX_HANDLE_BYTES} bytes")));
         }
         // Pre-checked before the directory call so a caller who may not invite cannot use
         // this op as a handle-existence probe; re-made under the party lock below.
@@ -420,15 +389,8 @@ impl User for Service {
         }
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store
-            .lock_party_tx(&mut tx, &party_id)
-            .await
-            .map_err(internal)?;
-        let led = self
-            .store
-            .led_party_tx(&mut tx, &me)
-            .await
-            .map_err(internal)?;
+        self.store.lock_party_tx(&mut tx, &party_id).await.map_err(internal)?;
+        let led = self.store.led_party_tx(&mut tx, &me).await.map_err(internal)?;
         if led.as_deref() != Some(party_id.as_str()) {
             tx.rollback().await.map_err(internal)?;
             return Err(Error::not_found(NOT_FOUND));
@@ -515,12 +477,8 @@ impl User for Service {
             .map_err(write_error)?
         {
             Accepted::Joined => {}
-            Accepted::Purged | Accepted::NoInvite => {
-                return Err(Error::not_found(INVITE_NOT_FOUND))
-            }
-            Accepted::Full => {
-                return Err(Error::conflict(format!("party is full ({MAX_MEMBERS} members)")))
-            }
+            Accepted::Purged | Accepted::NoInvite => return Err(Error::not_found(INVITE_NOT_FOUND)),
+            Accepted::Full => return Err(Error::conflict(format!("party is full ({MAX_MEMBERS} members)"))),
         }
         self.respond(
             &me,
@@ -535,10 +493,7 @@ impl User for Service {
     async fn decline(&self, identity: Identity, invite_id: String) -> Result<(), Error> {
         let me = Service::caller(&identity)?;
         let invite_id = uuid_arg("invite_id", &invite_id)?;
-        self.store
-            .renew(&me, self.lease_secs)
-            .await
-            .map_err(internal)?;
+        self.store.renew(&me, self.lease_secs).await.map_err(internal)?;
         if !self.store.decline(&invite_id, &me).await.map_err(internal)? {
             return Err(Error::not_found(INVITE_NOT_FOUND));
         }
@@ -658,10 +613,7 @@ impl User for Service {
             tx.rollback().await.map_err(internal)?;
             return Err(internal("membership vanished while the party was locked"));
         }
-        self.store
-            .stamp_tx(&mut tx, &party_id, None)
-            .await
-            .map_err(internal)?;
+        self.store.stamp_tx(&mut tx, &party_id, None).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         self.respond(
             &me,

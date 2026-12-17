@@ -23,9 +23,9 @@ use crate::lore::browse::BrowseError;
 use crate::lore::RepositoryId;
 use crate::pages::RepoView;
 use crate::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER, MEMBER_CHANGED,
-    NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING, PUBLIC_ROLE_TOO_BROAD,
-    ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_BRANCH, MALFORMED_DESCRIPTION, MALFORMED_NAME, MAY_NOT_REGISTER,
+    MEMBER_CHANGED, NAME_MISMATCH, NAME_TAKEN, NO_SUCH_BRANCH, PUBLIC_NOT_CONFIGURED, PUBLIC_ROLE_MISSING,
+    PUBLIC_ROLE_TOO_BROAD, ROLE_NOT_HELD, SEVERAL_BRANCHES, UNKNOWN_HANDLE, VISIBILITY_CHANGED, VISIBILITY_UNCHANGED,
 };
 use crate::session::Session;
 use crate::tracker_pages::{banner_of, valid_project_key};
@@ -60,7 +60,12 @@ pub(crate) struct Banner {
 
 impl Banner {
     pub(crate) fn err(text: impl Into<String>) -> Banner {
-        Banner { class: "err", lead: "", name: None, tail: text.into() }
+        Banner {
+            class: "err",
+            lead: "",
+            name: None,
+            tail: text.into(),
+        }
     }
 }
 
@@ -248,10 +253,7 @@ pub(crate) fn csrf_ok(session: &Session, csrf: Option<&str>) -> bool {
     csrf.is_some_and(|csrf| same(csrf, &session.csrf))
 }
 
-async fn new_page(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-) -> Response {
+async fn new_page(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
     let model = NewPage {
         title: "New repository",
         user: signed_in(&portal, Some(&session)).await,
@@ -275,18 +277,21 @@ fn create_refused(error: &OpError, name: &str) -> Option<(StatusCode, Banner)> {
             };
             (StatusCode::CONFLICT, banner)
         }
-        OpError::Invalid(reason) if reason == MALFORMED_NAME => {
-            (StatusCode::BAD_REQUEST, Banner::err("Name may contain only lowercase letters, digits and dashes."))
-        }
+        OpError::Invalid(reason) if reason == MALFORMED_NAME => (
+            StatusCode::BAD_REQUEST,
+            Banner::err("Name may contain only lowercase letters, digits and dashes."),
+        ),
         OpError::Invalid(reason) if reason == MALFORMED_DESCRIPTION => {
             (StatusCode::BAD_REQUEST, Banner::err(MALFORMED_DESCRIPTION))
         }
-        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
-            (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
-        }
-        OpError::Forbidden(reason) if reason == MAY_NOT_REGISTER => {
-            (StatusCode::FORBIDDEN, Banner::err("You are not allowed to create repositories."))
-        }
+        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => (
+            StatusCode::BAD_REQUEST,
+            Banner::err("Public repositories are not available on this server."),
+        ),
+        OpError::Forbidden(reason) if reason == MAY_NOT_REGISTER => (
+            StatusCode::FORBIDDEN,
+            Banner::err("You are not allowed to create repositories."),
+        ),
         OpError::Unavailable(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Banner::err("Repository creation is unavailable right now. Try again later."),
@@ -314,7 +319,11 @@ async fn create(
     }
     let public = form.visibility == "public";
     let token = session.login.lock().await.access_token.clone();
-    let (status, banner) = match portal.gateway.create(&token, &form.name, &form.description, public).await {
+    let (status, banner) = match portal
+        .gateway
+        .create(&token, &form.name, &form.description, public)
+        .await
+    {
         Ok(created) if RepositoryId::parse(&created.id).is_none() => {
             let error = BrowseError::Failed(format!("lorehub.create answered the id {:?}", created.id));
             return failed(&portal, Some(&session), &error).await;
@@ -323,12 +332,21 @@ async fn create(
             return Redirect::to(&format!("/r/{}", created.id)).into_response();
         }
         Ok(created) => {
-            tracing::warn!("repository {} was created but not public: {:?}", created.id, created.visibility);
+            tracing::warn!(
+                "repository {} was created but not public: {:?}",
+                created.id,
+                created.visibility
+            );
             let tail = match created.visibility {
                 Visibility::Unknown => " was created but its visibility is unknown. Check it in its Settings.",
                 _ => " was created but could not be made public. It stays private. Change it in its Settings.",
             };
-            let banner = Banner { class: "warn", lead: "Repository ", name: Some(created.name), tail: tail.to_string() };
+            let banner = Banner {
+                class: "warn",
+                lead: "Repository ",
+                name: Some(created.name),
+                tail: tail.to_string(),
+            };
             (StatusCode::OK, banner)
         }
         Err(error) => match create_refused(&error, &form.name) {
@@ -369,16 +387,14 @@ fn member_rows(members: &Members, user_id: &str) -> Vec<MemberRow> {
     members
         .members
         .iter()
-        .map(|member| {
-            MemberRow {
-                user: member.user.clone(),
-                handle: member.handle.clone(),
-                role: member.role.clone(),
-                badge: badge(&member.role),
-                you: member.user == user_id,
-                changeable: members.grantable.contains(&member.role),
-                choices: members.grantable.clone(),
-            }
+        .map(|member| MemberRow {
+            user: member.user.clone(),
+            handle: member.handle.clone(),
+            role: member.role.clone(),
+            badge: badge(&member.role),
+            you: member.user == user_id,
+            changeable: members.grantable.contains(&member.role),
+            choices: members.grantable.clone(),
         })
         .collect()
 }
@@ -515,9 +531,10 @@ fn member_refused(error: &OpError, role: Option<&str>) -> Option<(StatusCode, Ba
         (OpError::Forbidden(reason), Some(role)) if reason == ROLE_NOT_HELD => {
             (StatusCode::FORBIDDEN, may_not_grant(role))
         }
-        (OpError::Conflict(reason), _) if reason == LAST_OWNER => {
-            (StatusCode::CONFLICT, Banner::err("The last holder of owner cannot be removed or demoted."))
-        }
+        (OpError::Conflict(reason), _) if reason == LAST_OWNER => (
+            StatusCode::CONFLICT,
+            Banner::err("The last holder of owner cannot be removed or demoted."),
+        ),
         (OpError::Conflict(reason), _) if reason == MEMBER_CHANGED => (
             StatusCode::CONFLICT,
             Banner::err("The member's role changed since you loaded this page. Reload and try again."),
@@ -559,7 +576,11 @@ async fn add_member(
         Err(response) => return *response,
     };
     let token = session.login.lock().await.access_token.clone();
-    let error = match portal.gateway.add_member(&token, &repository, &form.handle, &form.role).await {
+    let error = match portal
+        .gateway
+        .add_member(&token, &repository, &form.handle, &form.role)
+        .await
+    {
         Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
         Err(error) => error,
     };
@@ -567,7 +588,12 @@ async fn add_member(
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("add member on {id} refused: {error}");
-    let forms = Forms { add_banner: Some(banner), add_handle: form.handle, add_role: form.role, ..Forms::default() };
+    let forms = Forms {
+        add_banner: Some(banner),
+        add_handle: form.handle,
+        add_role: form.role,
+        ..Forms::default()
+    };
     settings_page(&portal, &session, &id, forms, status).await
 }
 
@@ -579,12 +605,16 @@ async fn change_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "change member").await {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "change member").await
+    {
         Ok(write) => write,
         Err(response) => return *response,
     };
     let token = session.login.lock().await.access_token.clone();
-    let changed = portal.gateway.change_member(&token, &repository, &form.user, &form.role, &form.shown_role).await;
+    let changed = portal
+        .gateway
+        .change_member(&token, &repository, &form.user, &form.role, &form.shown_role)
+        .await;
     member_answered(&portal, &session, &id, &repository, changed, Some(&form.role)).await
 }
 
@@ -596,12 +626,16 @@ async fn remove_member(
     Path(id): Path<String>,
     Form(form): Form<MemberForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "remove member").await {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "remove member").await
+    {
         Ok(write) => write,
         Err(response) => return *response,
     };
     let token = session.login.lock().await.access_token.clone();
-    let removed = portal.gateway.remove_member(&token, &repository, &form.user, &form.shown_role).await;
+    let removed = portal
+        .gateway
+        .remove_member(&token, &repository, &form.user, &form.shown_role)
+        .await;
     member_answered(&portal, &session, &id, &repository, removed, None).await
 }
 
@@ -622,25 +656,44 @@ async fn member_answered(
         return failed(portal, Some(session), &BrowseError::from(error)).await;
     };
     tracing::warn!("a member write on {id} refused: {error}");
-    settings_page(portal, session, id, Forms { member_banner: Some(banner), ..Forms::default() }, status).await
+    settings_page(
+        portal,
+        session,
+        id,
+        Forms {
+            member_banner: Some(banner),
+            ..Forms::default()
+        },
+        status,
+    )
+    .await
 }
 
 /// The banner and status of a refused protect or unprotect of `branch`; `None` for an error that
 /// is the error page.
 fn protect_refused(error: &OpError, branch: &str) -> Option<(StatusCode, Banner)> {
-    let named = |lead: &'static str| Banner { class: "err", lead, name: Some(branch.to_string()), tail: ".".to_string() };
+    let named = |lead: &'static str| Banner {
+        class: "err",
+        lead,
+        name: Some(branch.to_string()),
+        tail: ".".to_string(),
+    };
     Some(match error {
         OpError::Invalid(reason) if reason == NO_SUCH_BRANCH => {
             (StatusCode::BAD_REQUEST, named("No branch of this repository is named "))
         }
-        OpError::Invalid(reason) if reason == SEVERAL_BRANCHES => {
-            (StatusCode::BAD_REQUEST, named("Several branches of this repository are named "))
+        OpError::Invalid(reason) if reason == SEVERAL_BRANCHES => (
+            StatusCode::BAD_REQUEST,
+            named("Several branches of this repository are named "),
+        ),
+        OpError::Invalid(reason) if reason == MALFORMED_BRANCH => {
+            (StatusCode::BAD_REQUEST, Banner::err("Type a branch name."))
         }
-        OpError::Invalid(reason) if reason == MALFORMED_BRANCH => (StatusCode::BAD_REQUEST, Banner::err("Type a branch name.")),
         // Without a loreserver lorehub answers every protect Unavailable.
-        OpError::Unavailable(_) => {
-            (StatusCode::SERVICE_UNAVAILABLE, Banner::err("Protection is unavailable right now. Try again later."))
-        }
+        OpError::Unavailable(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Banner::err("Protection is unavailable right now. Try again later."),
+        ),
         _ => return None,
     })
 }
@@ -662,7 +715,11 @@ async fn protect(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let token = session.login.lock().await.access_token.clone();
-    let error = match portal.gateway.protect(&token, &repository, &form.branch, protected).await {
+    let error = match portal
+        .gateway
+        .protect(&token, &repository, &form.branch, protected)
+        .await
+    {
         Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
         Err(error) => error,
     };
@@ -670,7 +727,11 @@ async fn protect(
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("protect on {id} refused: {error}");
-    let forms = Forms { protect_banner: Some(banner), branch: form.branch, ..Forms::default() };
+    let forms = Forms {
+        protect_banner: Some(banner),
+        branch: form.branch,
+        ..Forms::default()
+    };
     settings_page(&portal, &session, &id, forms, status).await
 }
 
@@ -682,16 +743,20 @@ fn visibility_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
             StatusCode::CONFLICT,
             Banner::err("The visibility changed since you loaded this page. Reload and try again."),
         ),
-        OpError::Invalid(reason) if reason == VISIBILITY_UNCHANGED => {
-            (StatusCode::BAD_REQUEST, Banner::err("Choose the other visibility to change it."))
-        }
+        OpError::Invalid(reason) if reason == VISIBILITY_UNCHANGED => (
+            StatusCode::BAD_REQUEST,
+            Banner::err("Choose the other visibility to change it."),
+        ),
         OpError::Invalid(reason) if reason == PUBLIC_ROLE_MISSING || reason == PUBLIC_ROLE_TOO_BROAD => (
             StatusCode::BAD_REQUEST,
-            Banner::err("Making a repository public is refused right now: an operator must fix lorehub's public-viewer role."),
+            Banner::err(
+                "Making a repository public is refused right now: an operator must fix lorehub's public-viewer role.",
+            ),
         ),
-        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => {
-            (StatusCode::BAD_REQUEST, Banner::err("Public repositories are not available on this server."))
-        }
+        OpError::Invalid(reason) if reason == PUBLIC_NOT_CONFIGURED => (
+            StatusCode::BAD_REQUEST,
+            Banner::err("Public repositories are not available on this server."),
+        ),
         _ => return None,
     })
 }
@@ -704,7 +769,8 @@ async fn set_visibility(
     Path(id): Path<String>,
     Form(form): Form<VisibilityForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set visibility").await {
+    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set visibility").await
+    {
         Ok(write) => write,
         Err(response) => return *response,
     };
@@ -721,7 +787,11 @@ async fn set_visibility(
         return StatusCode::BAD_REQUEST.into_response();
     };
     let token = session.login.lock().await.access_token.clone();
-    let error = match portal.gateway.set_visibility(&token, &repository, public, shown_public).await {
+    let error = match portal
+        .gateway
+        .set_visibility(&token, &repository, public, shown_public)
+        .await
+    {
         Ok(()) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
         Err(error) => error,
     };
@@ -729,19 +799,34 @@ async fn set_visibility(
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("set visibility on {id} refused: {error}");
-    settings_page(&portal, &session, &id, Forms { visibility_banner: Some(banner), ..Forms::default() }, status).await
+    settings_page(
+        &portal,
+        &session,
+        &id,
+        Forms {
+            visibility_banner: Some(banner),
+            ..Forms::default()
+        },
+        status,
+    )
+    .await
 }
 
 /// The banner and status of a refused save of the merge rules; `None` for an error that is the error page.
 fn rules_refused(error: &OpError) -> Option<(StatusCode, Banner)> {
     Some(match error {
-        OpError::Conflict(_) => {
-            (StatusCode::CONFLICT, Banner::err("The merge rules changed since you loaded this page. Reload and try again."))
-        }
-        OpError::Forbidden(_) => {
-            (StatusCode::FORBIDDEN, Banner::err("Only a lorehub admin or owner may change the merge rules."))
-        }
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(format!("The merge rules are refused: {reason}."))),
+        OpError::Conflict(_) => (
+            StatusCode::CONFLICT,
+            Banner::err("The merge rules changed since you loaded this page. Reload and try again."),
+        ),
+        OpError::Forbidden(_) => (
+            StatusCode::FORBIDDEN,
+            Banner::err("Only a lorehub admin or owner may change the merge rules."),
+        ),
+        OpError::Invalid(reason) => (
+            StatusCode::BAD_REQUEST,
+            Banner::err(format!("The merge rules are refused: {reason}.")),
+        ),
         _ => return None,
     })
 }
@@ -754,13 +839,16 @@ async fn set_rules(
     Path(id): Path<String>,
     Form(form): Form<RulesForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "set merge rules").await {
-        Ok(write) => write,
-        Err(response) => return *response,
-    };
-    let (Some(revision), Ok(round_limit), Ok(approvals_required)) =
-        (form.shown_revision, form.round_limit.trim().parse::<i64>(), form.approvals_required.trim().parse::<i64>())
-    else {
+    let (session, repository) =
+        match checked_write(&portal, session, form.csrf.as_deref(), &id, "set merge rules").await {
+            Ok(write) => write,
+            Err(response) => return *response,
+        };
+    let (Some(revision), Ok(round_limit), Ok(approvals_required)) = (
+        form.shown_revision,
+        form.round_limit.trim().parse::<i64>(),
+        form.approvals_required.trim().parse::<i64>(),
+    ) else {
         tracing::warn!("set merge rules on {id} refused: the form does not carry the shown revision and two numbers");
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -772,7 +860,12 @@ async fn set_rules(
         revision: 0,
     };
     let token = session.login.lock().await.access_token.clone();
-    let error = match portal.gateway.review(&token).set_rules(&repository.hex(), &rules, revision).await {
+    let error = match portal
+        .gateway
+        .review(&token)
+        .set_rules(&repository.hex(), &rules, revision)
+        .await
+    {
         Ok(_) => return Redirect::to(&format!("/r/{}/settings", repository.hex())).into_response(),
         Err(error) => error,
     };
@@ -780,7 +873,17 @@ async fn set_rules(
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("set merge rules on {id} refused: {error}");
-    settings_page(&portal, &session, &id, Forms { rules_banner: Some(banner), ..Forms::default() }, status).await
+    settings_page(
+        &portal,
+        &session,
+        &id,
+        Forms {
+            rules_banner: Some(banner),
+            ..Forms::default()
+        },
+        status,
+    )
+    .await
 }
 
 /// Creates the repository's tracker project with the key the form names, the repository's name, and its visibility
@@ -792,10 +895,11 @@ async fn create_tracker(
     Path(id): Path<String>,
     Form(form): Form<TrackerCreateForm>,
 ) -> Response {
-    let (session, repository) = match checked_write(&portal, session, form.csrf.as_deref(), &id, "create tracker project").await {
-        Ok(write) => write,
-        Err(response) => return *response,
-    };
+    let (session, repository) =
+        match checked_write(&portal, session, form.csrf.as_deref(), &id, "create tracker project").await {
+            Ok(write) => write,
+            Err(response) => return *response,
+        };
     let opened = match browse_pages::open(&portal, Some(&session), &id).await {
         Ok(opened) => opened,
         Err(error) => return failed(&portal, Some(&session), &error).await,
@@ -808,7 +912,11 @@ async fn create_tracker(
     let public = opened.visibility_known() && opened.public();
     let token = session.login.lock().await.access_token.clone();
     let key = form.key.trim();
-    let created = portal.gateway.tracker(Some(&token)).create_project(key, &name, "", public, &repository.hex()).await;
+    let created = portal
+        .gateway
+        .tracker(Some(&token))
+        .create_project(key, &name, "", public, &repository.hex())
+        .await;
     let error = match created {
         Ok(created) if valid_project_key(&created.key) => {
             return Redirect::to(&format!("/r/{}/issues", repository.hex())).into_response();
@@ -819,11 +927,18 @@ async fn create_tracker(
         }
         Err(error) => error,
     };
-    let Some((status, banner)) = banner_of(&error, "Creating the project is unavailable right now. Try again later.") else {
+    let Some((status, banner)) = banner_of(
+        &error,
+        "Creating the project is unavailable right now. Try again later.",
+    ) else {
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("create tracker project on {id} refused: {error}");
-    let forms = Forms { tracker_banner: Some(banner), tracker_key: form.key, ..Forms::default() };
+    let forms = Forms {
+        tracker_banner: Some(banner),
+        tracker_key: form.key,
+        ..Forms::default()
+    };
     settings_page(&portal, &session, &id, forms, status).await
 }
 
@@ -846,14 +961,19 @@ async fn delete(
     let token = session.login.lock().await.access_token.clone();
     let (status, error) = match portal.gateway.delete(&token, &repository, &form.confirm_name).await {
         Ok(()) => return Redirect::to("/repositories").into_response(),
-        Err(OpError::Invalid(reason)) if reason == NAME_MISMATCH || reason == MALFORMED_NAME => {
-            (StatusCode::BAD_REQUEST, "Type the repository name exactly to delete it.".to_string())
-        }
+        Err(OpError::Invalid(reason)) if reason == NAME_MISMATCH || reason == MALFORMED_NAME => (
+            StatusCode::BAD_REQUEST,
+            "Type the repository name exactly to delete it.".to_string(),
+        ),
         Err(OpError::Conflict(reason)) => (StatusCode::CONFLICT, reason),
         Err(error) => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
     tracing::warn!("delete of {id} refused: {error}");
-    let forms = Forms { delete_error: Some(error), confirm: form.confirm_name, ..Forms::default() };
+    let forms = Forms {
+        delete_error: Some(error),
+        confirm: form.confirm_name,
+        ..Forms::default()
+    };
     settings_page(&portal, &session, &id, forms, status).await
 }
 

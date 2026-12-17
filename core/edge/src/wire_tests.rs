@@ -41,7 +41,12 @@ fn response_ok_and_error_roundtrip() {
     assert!(back.ok);
     assert_eq!(back.payload.unwrap().get(), r#"{"id":"c1"}"#);
 
-    let err = Response { ok: false, payload: None, error: Some("boom".into()), code: None };
+    let err = Response {
+        ok: false,
+        payload: None,
+        error: Some("boom".into()),
+        code: None,
+    };
     let s = serde_json::to_string(&err).unwrap();
     assert!(!s.contains("payload"), "err response omits payload: {s}");
     assert!(!s.contains("code"), "err response omits absent code: {s}");

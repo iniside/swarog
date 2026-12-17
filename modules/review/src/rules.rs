@@ -36,7 +36,10 @@ impl Service {
         if !held.iter().any(|action| action == READ_ACTION) {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        if !held.iter().any(|action| action == ADMIN_ACTION || action == OWNER_ACTION) {
+        if !held
+            .iter()
+            .any(|action| action == ADMIN_ACTION || action == OWNER_ACTION)
+        {
             return Err(Error::forbidden(MAY_NOT_SET_RULES));
         }
 
@@ -45,11 +48,24 @@ impl Service {
         if !purged.is_empty() {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        self.store.lock_repository_tx(&mut tx, repository).await.map_err(internal)?;
-        if self.store.repository_purged_tx(&mut tx, repository).await.map_err(internal)? {
+        self.store
+            .lock_repository_tx(&mut tx, repository)
+            .await
+            .map_err(internal)?;
+        if self
+            .store
+            .repository_purged_tx(&mut tx, repository)
+            .await
+            .map_err(internal)?
+        {
             return Err(Error::not_found(NO_REPOSITORY));
         }
-        let Some(stored) = self.store.set_rules_tx(&mut tx, repository, rules, revision, caller).await.map_err(internal)? else {
+        let Some(stored) = self
+            .store
+            .set_rules_tx(&mut tx, repository, rules, revision, caller)
+            .await
+            .map_err(internal)?
+        else {
             return Err(Error::conflict(RULES_MOVED));
         };
         tx.commit().await.map_err(internal)?;
@@ -62,7 +78,9 @@ fn check_rules(rules: &RepositoryRules, revision: i64) -> Result<(), Error> {
         return Err(Error::invalid(format!("round_limit must be 1 to {MAX_ROUND_LIMIT}")));
     }
     if !(0..=MAX_APPROVALS_REQUIRED).contains(&rules.approvals_required) {
-        return Err(Error::invalid(format!("approvals_required must be 0 to {MAX_APPROVALS_REQUIRED}")));
+        return Err(Error::invalid(format!(
+            "approvals_required must be 0 to {MAX_APPROVALS_REQUIRED}"
+        )));
     }
     if revision < 0 {
         return Err(Error::invalid("revision must not be negative"));
@@ -72,7 +90,10 @@ fn check_rules(rules: &RepositoryRules, revision: i64) -> Result<(), Error> {
 
 /// The reviewers who approved the current source head.
 pub(crate) fn approvals_at_head(reviewers: &[Reviewer]) -> i64 {
-    reviewers.iter().filter(|r| r.current && r.state == REVIEWER_APPROVED).count() as i64
+    reviewers
+        .iter()
+        .filter(|r| r.current && r.state == REVIEWER_APPROVED)
+        .count() as i64
 }
 
 /// How an answer names a user whose handle is empty: a purged user keeps only an id, and an id is not
@@ -109,8 +130,14 @@ pub(crate) fn merge_blockers(
     if overridden || !rules.review_required || reviewers.iter().any(|r| r.rounds >= rules.round_limit) {
         return blockers;
     }
-    for reviewer in reviewers.iter().filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED) {
-        blockers.push(format!("{} requested changes at the current head", user_label(&reviewer.handle)));
+    for reviewer in reviewers
+        .iter()
+        .filter(|r| r.current && r.state == REVIEWER_CHANGES_REQUESTED)
+    {
+        blockers.push(format!(
+            "{} requested changes at the current head",
+            user_label(&reviewer.handle)
+        ));
     }
     let approvals = approvals_at_head(reviewers);
     if approvals < rules.approvals_required {

@@ -32,7 +32,13 @@ pub(crate) struct PanelCharacter {
 }
 
 fn to_character((id, user_id, name, class, created_at): Row) -> Character {
-    Character { id, user_id, name, class, created_at }
+    Character {
+        id,
+        user_id,
+        name,
+        class,
+        created_at,
+    }
 }
 
 /// `true` for a Postgres "invalid text representation" (22P02) — a malformed uuid in
@@ -127,7 +133,12 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, class, created)| PanelCharacter { id, name, class, created })
+            .map(|(id, name, class, created)| PanelCharacter {
+                id,
+                name,
+                class,
+                created,
+            })
             .collect())
     }
 
@@ -179,10 +190,7 @@ impl Store {
     /// Each user ref's character count, keyed by the ref exactly as given, 0 for a user
     /// with none. The refs bind as one `text[]` parameter; `characters_user_idx` serves the
     /// join. A malformed ref fails the whole read with 22P02. The caller bounds `refs`.
-    pub(crate) async fn counts_by_user(
-        &self,
-        refs: &[String],
-    ) -> Result<BTreeMap<String, i64>, sqlx::Error> {
+    pub(crate) async fn counts_by_user(&self, refs: &[String]) -> Result<BTreeMap<String, i64>, sqlx::Error> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             "SELECT r.id, count(c.id)::bigint \
              FROM unnest($1::text[]) AS r(id) \
@@ -198,10 +206,7 @@ impl Store {
     /// Each character ref's name, keyed by the ref exactly as given. A ref that is not a
     /// uuid, or names no character, is left out rather than failing the batch. The caller
     /// bounds `refs`.
-    pub(crate) async fn names_by_id(
-        &self,
-        refs: &[String],
-    ) -> Result<BTreeMap<String, String>, sqlx::Error> {
+    pub(crate) async fn names_by_id(&self, refs: &[String]) -> Result<BTreeMap<String, String>, sqlx::Error> {
         let refs: Vec<&str> = refs.iter().map(String::as_str).filter(|r| is_uuid(r)).collect();
         if refs.is_empty() {
             return Ok(BTreeMap::new());
@@ -221,26 +226,17 @@ impl Store {
     /// tx) so the count runs AFTER and UNDER the per-user advisory lock, within the
     /// same snapshot as the subsequent insert — the cap gate is only race-safe if this
     /// count and the `create_tx` insert share one serialized transaction.
-    pub(crate) async fn count_owned_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<i64, sqlx::Error> {
-        let (n,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_one(&mut *conn)
-                .await?;
+    pub(crate) async fn count_owned_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<i64, sqlx::Error> {
+        let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await?;
         Ok(n)
     }
 
     /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
     /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -251,16 +247,11 @@ impl Store {
     /// `true` once this user's deletion tombstone is committed. A plain read: its caller
     /// holds [`Store::lock_user_tx`] first, so the sweep either committed before the read
     /// or waits for the caller's transaction.
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM characters.purged_users WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM characters.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(found.is_some())
     }
 

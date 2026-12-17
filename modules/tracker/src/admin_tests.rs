@@ -5,16 +5,15 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use controlplane::{
-    ActionPoint, CellKind, FieldKind, InvokeCall, InvokeOutcome, Layout, PanelBody, PanelQuery,
-    PrepareCall, Primitive, Provider, Role, Then, Tone,
+    ActionPoint, CellKind, FieldKind, InvokeCall, InvokeOutcome, Layout, PanelBody, PanelQuery, PrepareCall, Primitive,
+    Provider, Role, Then, Tone,
 };
 use opsapi::{Error, Status};
 use pgpipe::tokio_postgres::types::Type;
 
 use crate::admin::{
-    action_id, answer, manifest, panel_of, row_item, vocabulary_body, Target, TrackerAdmin, Verb,
-    FIELD_DESCRIPTION, FIELD_NAME, FIELD_NEW_NAME, FIELD_POSITION, FIELD_TARGET, FLAGS, MODULE,
-    NO_TARGET, PAGE, PRIORITIES, TYPES,
+    action_id, answer, manifest, panel_of, row_item, vocabulary_body, Target, TrackerAdmin, Verb, FIELD_DESCRIPTION,
+    FIELD_NAME, FIELD_NEW_NAME, FIELD_POSITION, FIELD_TARGET, FLAGS, MODULE, NO_TARGET, PAGE, PRIORITIES, TYPES,
 };
 use crate::test_support::{fixture, new_item, Fixture, ALICE};
 use crate::vocabulary_store::{self, Kind, Outcome, ValueRow};
@@ -43,10 +42,7 @@ fn table(body: PanelBody) -> controlplane::DataTable {
 
 impl Fixture {
     async fn clear_panel_values(&self) {
-        self.pipe
-            .execute("DELETE FROM tracker.items", &[])
-            .await
-            .unwrap();
+        self.pipe.execute("DELETE FROM tracker.items", &[]).await.unwrap();
         for table in ["tracker.types", "tracker.flags", "tracker.priorities"] {
             self.pipe
                 .execute(&format!("DELETE FROM {table} WHERE name LIKE 'vp-%'"), &[])
@@ -56,15 +52,12 @@ impl Fixture {
     }
 
     async fn insert_panel_value(&self, table: &str, name: &str, position: i16, archived: bool) {
-        let sql = format!("INSERT INTO {table} (name, description, position, archived) VALUES ($1, 'panel test', $2, $3)");
+        let sql =
+            format!("INSERT INTO {table} (name, description, position, archived) VALUES ($1, 'panel test', $2, $3)");
         self.pipe
             .execute(
                 &sql,
-                &[
-                    (&name, Type::TEXT),
-                    (&position, Type::INT2),
-                    (&archived, Type::BOOL),
-                ],
+                &[(&name, Type::TEXT), (&position, Type::INT2), (&archived, Type::BOOL)],
             )
             .await
             .unwrap();
@@ -76,17 +69,11 @@ fn the_manifest_declares_one_stack_page_of_three_viewer_panels_and_writes() {
     let m = manifest();
     assert_eq!(m.entries.len(), 1);
     assert_eq!(m.entries[0].section, "platform");
-    assert_eq!(
-        m.entries[0].order,
-        controlplane::order::platform_nav::TRACKER
-    );
+    assert_eq!(m.entries[0].order, controlplane::order::platform_nav::TRACKER);
     assert_eq!(m.pages.len(), 1);
     assert_eq!(m.pages[0].id, PAGE);
     match &m.pages[0].layout {
-        Layout::Stack(ids) => assert_eq!(
-            ids,
-            &[TYPES.to_string(), FLAGS.to_string(), PRIORITIES.to_string()]
-        ),
+        Layout::Stack(ids) => assert_eq!(ids, &[TYPES.to_string(), FLAGS.to_string(), PRIORITIES.to_string()]),
         other => panic!("expected a stack, got {other:?}"),
     }
     assert_eq!(m.contributions.len(), 3);
@@ -99,16 +86,11 @@ async fn the_panels_list_every_value_by_position_then_name_with_exact_item_count
     let f = fixture().await;
     f.clear_panel_values().await;
     // Positions 1000 and up sort after every seeded value; "vp-b" ties "vp-a" at 1001 and sorts after it.
-    f.insert_panel_value("tracker.types", "vp-ty-late", 1002, true)
-        .await;
-    f.insert_panel_value("tracker.types", "vp-ty", 1000, false)
-        .await;
-    f.insert_panel_value("tracker.flags", "vp-fl-b", 1001, false)
-        .await;
-    f.insert_panel_value("tracker.flags", "vp-fl-a", 1001, false)
-        .await;
-    f.insert_panel_value("tracker.priorities", "vp-pr", 1000, false)
-        .await;
+    f.insert_panel_value("tracker.types", "vp-ty-late", 1002, true).await;
+    f.insert_panel_value("tracker.types", "vp-ty", 1000, false).await;
+    f.insert_panel_value("tracker.flags", "vp-fl-b", 1001, false).await;
+    f.insert_panel_value("tracker.flags", "vp-fl-a", 1001, false).await;
+    f.insert_panel_value("tracker.priorities", "vp-pr", 1000, false).await;
     let project = f.create(ALICE, "VPPROJ", false).await.unwrap().id;
     let mut first = new_item(&project, "first");
     first.item_type = "vp-ty".into();
@@ -122,10 +104,7 @@ async fn the_panels_list_every_value_by_position_then_name_with_exact_item_count
 
     // An archived value can no longer be written, so the flag is archived after its item holds it.
     f.pipe
-        .execute(
-            "UPDATE tracker.flags SET archived = true WHERE name = 'vp-fl-a'",
-            &[],
-        )
+        .execute("UPDATE tracker.flags SET archived = true WHERE name = 'vp-fl-a'", &[])
         .await
         .unwrap();
     let admin = TrackerAdmin::new(f.pipe.clone());
@@ -166,10 +145,7 @@ async fn the_panels_list_every_value_by_position_then_name_with_exact_item_count
     let row = |n: &str, c: &str, s: &str| (n.to_string(), c.to_string(), s.to_string());
     assert_eq!(
         mine(&types),
-        [
-            row("vp-ty", "2", "live"),
-            row("vp-ty-late", "0", "archived")
-        ]
+        [row("vp-ty", "2", "live"), row("vp-ty-late", "0", "archived")]
     );
     assert_eq!(
         mine(&flags),
@@ -184,11 +160,7 @@ async fn the_panels_list_every_value_by_position_then_name_with_exact_item_count
         .expect("seeded type");
     assert_eq!(seeded.cells[3].value, "0");
     assert_eq!(seeded.cells[4].tone, Some(Tone::Ok));
-    let archived = types
-        .rows
-        .iter()
-        .find(|r| r.cells[0].value == "vp-ty-late")
-        .unwrap();
+    let archived = types.rows.iter().find(|r| r.cells[0].value == "vp-ty-late").unwrap();
     assert_eq!(archived.cells[4].tone, Some(Tone::Warn));
 }
 
@@ -198,20 +170,12 @@ async fn the_panels_list_every_value_by_position_then_name_with_exact_item_count
 
 const OPERATOR: &str = "ops-alice";
 
-fn call(
-    action: String,
-    item: Option<String>,
-    revision: Option<u64>,
-    input: &[(&str, &str)],
-) -> InvokeCall {
+fn call(action: String, item: Option<String>, revision: Option<u64>, input: &[(&str, &str)]) -> InvokeCall {
     InvokeCall {
         module: MODULE.to_string(),
         action,
         entity: None,
-        input: input
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect(),
+        input: input.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         expected_revision: revision,
         reason: None,
         operator: OPERATOR.to_string(),
@@ -238,10 +202,7 @@ fn message(outcome: Result<InvokeOutcome, Error>) -> String {
 impl Fixture {
     /// Removes every `va-` value this file's action tests add, items first (they reference them).
     async fn clear_action_values(&self) {
-        self.pipe
-            .execute("DELETE FROM tracker.items", &[])
-            .await
-            .unwrap();
+        self.pipe.execute("DELETE FROM tracker.items", &[]).await.unwrap();
         for table in ["tracker.types", "tracker.flags", "tracker.priorities"] {
             self.pipe
                 .execute(&format!("DELETE FROM {table} WHERE name LIKE 'va-%'"), &[])
@@ -282,8 +243,7 @@ fn every_write_is_an_operator_action_one_per_panel_with_valid_forms() {
         // The portal refuses a Viewer every action whose min_role is Operator.
         assert_eq!(a.min_role, Role::Operator, "{}", a.id);
         assert!(a.implemented, "{}", a.id);
-        let danger =
-            a.id.contains(".rename.") || a.id.contains(".remap.") || a.id.contains(".delete.");
+        let danger = a.id.contains(".rename.") || a.id.contains(".remap.") || a.id.contains(".delete.");
         assert_eq!(a.danger, danger, "{}", a.id);
         assert_eq!(a.prepare, !a.id.contains(".add."), "{}", a.id);
         if let Then::Form(spec) = &a.then {
@@ -296,24 +256,14 @@ fn every_write_is_an_operator_action_one_per_panel_with_valid_forms() {
         }
     }
     for kind in Kind::ALL {
-        let add = m
-            .actions
-            .iter()
-            .find(|a| a.id == action_id(Verb::Add, kind))
-            .unwrap();
-        assert_eq!(
-            add.point,
-            ActionPoint::PanelTool(panel_of(kind).to_string())
-        );
+        let add = m.actions.iter().find(|a| a.id == action_id(Verb::Add, kind)).unwrap();
+        assert_eq!(add.point, ActionPoint::PanelTool(panel_of(kind).to_string()));
         let rename = m
             .actions
             .iter()
             .find(|a| a.id == action_id(Verb::Rename, kind))
             .unwrap();
-        assert_eq!(
-            rename.point,
-            ActionPoint::TableRow(panel_of(kind).to_string())
-        );
+        assert_eq!(rename.point, ActionPoint::TableRow(panel_of(kind).to_string()));
     }
     assert_eq!(m.entries[0].icon, "list");
 }
@@ -333,17 +283,9 @@ fn a_live_row_offers_rename_an_archived_one_remap_and_delete_and_both_carry_the_
         &HashMap::new(),
     );
     let t = table(body);
-    let ids = |verbs: &[Verb]| {
-        verbs
-            .iter()
-            .map(|v| action_id(*v, Kind::Flag))
-            .collect::<Vec<_>>()
-    };
+    let ids = |verbs: &[Verb]| verbs.iter().map(|v| action_id(*v, Kind::Flag)).collect::<Vec<_>>();
     assert_eq!(t.rows[0].item.as_deref(), Some("va-live@3"));
-    assert_eq!(
-        t.rows[0].actions,
-        ids(&[Verb::Edit, Verb::Archive, Verb::Rename])
-    );
+    assert_eq!(t.rows[0].actions, ids(&[Verb::Edit, Verb::Archive, Verb::Rename]));
     assert_eq!(t.rows[1].item.as_deref(), Some("va-old@7"));
     assert_eq!(
         t.rows[1].actions,
@@ -397,10 +339,7 @@ fn each_store_outcome_maps_to_its_portal_answer() {
         only(FIELD_TARGET, "Pick a value other than va-old.")
     );
     // A confirm has no field: the refusal is keyed by the value, drawn as "va-old: ...".
-    assert_eq!(
-        errors(Verb::Delete, Outcome::Live),
-        only("va-old", "Archive it first.")
-    );
+    assert_eq!(errors(Verb::Delete, Outcome::Live), only("va-old", "Archive it first."));
     assert_eq!(
         errors(Verb::Delete, Outcome::InUse),
         only(
@@ -410,9 +349,7 @@ fn each_store_outcome_maps_to_its_portal_answer() {
     );
     assert_eq!(
         answer(&t(Verb::Edit), Ok(Outcome::Stale(4))).unwrap(),
-        InvokeOutcome::Conflict {
-            current_revision: 4
-        }
+        InvokeOutcome::Conflict { current_revision: 4 }
     );
     assert_eq!(
         answer(&t(Verb::Archive), Ok(Outcome::NoOp)).unwrap(),
@@ -421,9 +358,7 @@ fn each_store_outcome_maps_to_its_portal_answer() {
         }
     );
     assert_eq!(
-        answer(&t(Verb::Edit), Ok(Outcome::Gone))
-            .unwrap_err()
-            .status,
+        answer(&t(Verb::Edit), Ok(Outcome::Gone)).unwrap_err().status,
         Status::NotFound
     );
     let busy = answer(&t(Verb::Remap), Ok(Outcome::Busy)).unwrap_err();
@@ -444,14 +379,8 @@ fn each_store_outcome_maps_to_its_portal_answer() {
         "{}",
         before_remap.msg
     );
-    assert_eq!(
-        message(answer(&t(Verb::Rename), Ok(Outcome::Ok))),
-        "Done: va-old"
-    );
-    assert_eq!(
-        message(answer(&t(Verb::Remap), Ok(Outcome::Ok))),
-        "Done: va-old"
-    );
+    assert_eq!(message(answer(&t(Verb::Rename), Ok(Outcome::Ok))), "Done: va-old");
+    assert_eq!(message(answer(&t(Verb::Remap), Ok(Outcome::Ok))), "Done: va-old");
     assert_eq!(
         message(answer(&t(Verb::Unarchive), Ok(Outcome::Ok))),
         "Unarchived va-old"
@@ -474,16 +403,9 @@ fn each_store_outcome_maps_to_its_portal_answer() {
     let failed = answer(&t(Verb::Delete), Err(pgpipe::Error::Config(raw.clone()))).unwrap_err();
     assert_eq!(
         (failed.status, failed.msg.as_str()),
-        (
-            Status::Unavailable,
-            "The delete of flag va-old failed: retry"
-        )
+        (Status::Unavailable, "The delete of flag va-old failed: retry")
     );
-    let after_remap = answer(
-        &t(Verb::Rename),
-        Ok(cut(Some(2), Outcome::Unexpected(raw.clone()))),
-    )
-    .unwrap_err();
+    let after_remap = answer(&t(Verb::Rename), Ok(cut(Some(2), Outcome::Unexpected(raw.clone())))).unwrap_err();
     assert_eq!(after_remap.status, Status::Unavailable);
     assert!(
         after_remap
@@ -499,8 +421,7 @@ fn each_store_outcome_maps_to_its_portal_answer() {
 }
 
 #[tokio::test]
-async fn a_call_is_refused_before_the_store_for_an_unknown_action_a_bad_item_no_revision_or_an_over_cap_value(
-) {
+async fn a_call_is_refused_before_the_store_for_an_unknown_action_a_bad_item_no_revision_or_an_over_cap_value() {
     let f = fixture().await;
     let admin = TrackerAdmin::new(f.pipe.clone());
     let edit = action_id(Verb::Edit, Kind::Type);
@@ -523,12 +444,7 @@ async fn a_call_is_refused_before_the_store_for_an_unknown_action_a_bad_item_no_
         assert_eq!(e.status, Status::Invalid, "{item:?}");
     }
     let e = admin
-        .invoke(call(
-            edit.clone(),
-            Some("bug@1".into()),
-            None,
-            &[(FIELD_POSITION, "1")],
-        ))
+        .invoke(call(edit.clone(), Some("bug@1".into()), None, &[(FIELD_POSITION, "1")]))
         .await
         .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
@@ -581,10 +497,7 @@ async fn add_edit_archive_and_delete_map_their_outcomes_and_a_stale_revision_is_
             ],
         )
     };
-    assert_eq!(
-        message(admin.invoke(add("va-chore")).await),
-        "Added type va-chore"
-    );
+    assert_eq!(message(admin.invoke(add("va-chore")).await), "Added type va-chore");
     assert_eq!(
         field_errors(admin.invoke(add("va-chore")).await)[FIELD_NAME],
         "A value with this name already exists."
@@ -599,35 +512,22 @@ async fn add_edit_archive_and_delete_map_their_outcomes_and_a_stale_revision_is_
             &[(FIELD_DESCRIPTION, description), (FIELD_POSITION, "901")],
         )
     };
-    assert_eq!(
-        message(admin.invoke(edit(1, "second")).await),
-        "Saved va-chore"
-    );
+    assert_eq!(message(admin.invoke(edit(1, "second")).await), "Saved va-chore");
     assert_eq!(
         admin.invoke(edit(1, "third")).await.unwrap(),
-        InvokeOutcome::Conflict {
-            current_revision: 2
-        }
+        InvokeOutcome::Conflict { current_revision: 2 }
     );
 
     // Archive and delete are confirms: the version rides the row's item.
-    let row_call = |verb: Verb, version: i32| {
-        call(
-            action_id(verb, kind),
-            Some(row_item("va-chore", version)),
-            None,
-            &[],
-        )
-    };
+    let row_call =
+        |verb: Verb, version: i32| call(action_id(verb, kind), Some(row_item("va-chore", version)), None, &[]);
     assert_eq!(
         field_errors(admin.invoke(row_call(Verb::Delete, 2)).await)["va-chore"],
         "Archive it first."
     );
     assert_eq!(
         admin.invoke(row_call(Verb::Archive, 1)).await.unwrap(),
-        InvokeOutcome::Conflict {
-            current_revision: 2
-        }
+        InvokeOutcome::Conflict { current_revision: 2 }
     );
     assert_eq!(
         message(admin.invoke(row_call(Verb::Archive, 2)).await),
@@ -651,20 +551,14 @@ async fn add_edit_archive_and_delete_map_their_outcomes_and_a_stale_revision_is_
     // An item holds the archived type: Delete is refused until a remap moves it.
     let project = f.create(ALICE, "VAPROJ", false).await.unwrap().id;
     f.pipe
-        .execute(
-            "UPDATE tracker.types SET archived = false WHERE name = 'va-chore'",
-            &[],
-        )
+        .execute("UPDATE tracker.types SET archived = false WHERE name = 'va-chore'", &[])
         .await
         .unwrap();
     let mut held = new_item(&project, "va-held");
     held.item_type = "va-chore".into();
     f.create_item(ALICE, held).await.unwrap();
     f.pipe
-        .execute(
-            "UPDATE tracker.types SET archived = true WHERE name = 'va-chore'",
-            &[],
-        )
+        .execute("UPDATE tracker.types SET archived = true WHERE name = 'va-chore'", &[])
         .await
         .unwrap();
     let version = f.version_of("tracker.types", "va-chore").await.unwrap();
@@ -686,10 +580,7 @@ async fn add_edit_archive_and_delete_map_their_outcomes_and_a_stale_revision_is_
     let history = f.last_history("va-held").await;
     f.clear_action_values().await;
     assert_eq!(message(moved), "1 item moved");
-    assert_eq!(
-        history,
-        (Some(OPERATOR.to_string()), "remap".to_string(), true)
-    );
+    assert_eq!(history, (Some(OPERATOR.to_string()), "remap".to_string(), true));
     assert_eq!(message(deleted), "Deleted va-chore");
     assert_eq!(after, None);
     assert_eq!(gone.unwrap_err().status, Status::NotFound);
@@ -709,10 +600,7 @@ async fn rename_moves_the_items_writes_the_operator_and_a_full_table_refuses_it_
             &[(FIELD_NAME, name), (FIELD_POSITION, "900")],
         )
     };
-    assert_eq!(
-        message(admin.invoke(add("va-p0")).await),
-        "Added priority va-p0"
-    );
+    assert_eq!(message(admin.invoke(add("va-p0")).await), "Added priority va-p0");
     let project = f.create(ALICE, "VAREN", false).await.unwrap().id;
     let mut item = new_item(&project, "va-ranked");
     item.priority = "va-p0".into();
@@ -726,10 +614,7 @@ async fn rename_moves_the_items_writes_the_operator_and_a_full_table_refuses_it_
             &[(FIELD_NEW_NAME, to)],
         )
     };
-    assert_eq!(
-        field_errors(admin.invoke(rename("Bad Name")).await).len(),
-        1
-    );
+    assert_eq!(field_errors(admin.invoke(rename("Bad Name")).await).len(), 1);
     let renamed = admin.invoke(rename("va-p1")).await;
     let history = f.last_history("va-ranked").await;
     let old = f.version_of("tracker.priorities", "va-p0").await;
@@ -748,8 +633,7 @@ async fn rename_moves_the_items_writes_the_operator_and_a_full_table_refuses_it_
             format!("Added priority va-fill-{n}")
         );
     }
-    let full =
-        "The table is full (16 priorities; archived rows count): delete an archived value first.";
+    let full = "The table is full (16 priorities; archived rows count): delete an archived value first.";
     let add_refused = field_errors(admin.invoke(add("va-extra")).await);
     let rename_refused = field_errors(
         admin
@@ -763,10 +647,7 @@ async fn rename_moves_the_items_writes_the_operator_and_a_full_table_refuses_it_
     );
     f.clear_action_values().await;
     assert_eq!(message(renamed), "1 item moved");
-    assert_eq!(
-        history,
-        (Some(OPERATOR.to_string()), "rename".to_string(), true)
-    );
+    assert_eq!(history, (Some(OPERATOR.to_string()), "rename".to_string(), true));
     assert_eq!((old, new.is_some()), (None, true));
     assert_eq!(add_refused[FIELD_NAME], full);
     assert_eq!(rename_refused[FIELD_NEW_NAME], full);
@@ -822,12 +703,7 @@ async fn remap_to_none_clears_a_flag_and_a_priority_and_is_refused_on_a_type() {
         (Kind::Priority, "tracker.priorities", "va-p0"),
     ] {
         let archived = admin
-            .invoke(call(
-                action_id(Verb::Archive, kind),
-                Some(row_item(name, 1)),
-                None,
-                &[],
-            ))
+            .invoke(call(action_id(Verb::Archive, kind), Some(row_item(name, 1)), None, &[]))
             .await;
         let version = f.version_of(table, name).await.unwrap();
         let remapped = admin
@@ -847,12 +723,7 @@ async fn remap_to_none_clears_a_flag_and_a_priority_and_is_refused_on_a_type() {
             .await
             .unwrap();
         let state: (Option<String>, Vec<String>) = (row.get(0), row.get(1));
-        cleared.push((
-            archived,
-            remapped,
-            state,
-            f.last_history("va-cleared").await,
-        ));
+        cleared.push((archived, remapped, state, f.last_history("va-cleared").await));
     }
     let type_refused = admin
         .invoke(call(
@@ -907,18 +778,10 @@ async fn prepare_draws_the_edit_values_and_the_live_remap_targets_with_the_row_v
         items: Vec::new(),
         operator: OPERATOR.to_string(),
     };
-    let edit = admin
-        .prepare(prepare(Verb::Edit, Kind::Flag, "va-old@5"))
-        .await;
-    let remap = admin
-        .prepare(prepare(Verb::Remap, Kind::Flag, "va-old@5"))
-        .await;
-    let type_remap = admin
-        .prepare(prepare(Verb::Remap, Kind::Type, "bug@1"))
-        .await;
-    let missing = admin
-        .prepare(prepare(Verb::Edit, Kind::Flag, "va-none@1"))
-        .await;
+    let edit = admin.prepare(prepare(Verb::Edit, Kind::Flag, "va-old@5")).await;
+    let remap = admin.prepare(prepare(Verb::Remap, Kind::Flag, "va-old@5")).await;
+    let type_remap = admin.prepare(prepare(Verb::Remap, Kind::Type, "bug@1")).await;
+    let missing = admin.prepare(prepare(Verb::Edit, Kind::Flag, "va-none@1")).await;
     f.clear_action_values().await;
     let Ok(Then::Form(edit)) = edit else {
         panic!("expected a form, got {edit:?}")
@@ -931,10 +794,7 @@ async fn prepare_draws_the_edit_values_and_the_live_remap_targets_with_the_row_v
         .collect();
     assert_eq!(
         defaults,
-        [
-            (FIELD_DESCRIPTION, Some("gone soon")),
-            (FIELD_POSITION, Some("77"))
-        ]
+        [(FIELD_DESCRIPTION, Some("gone soon")), (FIELD_POSITION, Some("77"))]
     );
     let Ok(Then::Form(remap)) = remap else {
         panic!("expected a form, got {remap:?}")
@@ -943,10 +803,7 @@ async fn prepare_draws_the_edit_values_and_the_live_remap_targets_with_the_row_v
     let FieldKind::Enum(targets) = &remap.fields[0].kind else {
         panic!("expected an enum")
     };
-    assert!(
-        !targets.iter().any(|t| t == "va-old" || t == "va-dead"),
-        "{targets:?}"
-    );
+    assert!(!targets.iter().any(|t| t == "va-old" || t == "va-dead"), "{targets:?}");
     assert_eq!(targets.last().map(String::as_str), Some(NO_TARGET));
     let Ok(Then::Form(type_remap)) = type_remap else {
         panic!("expected a form")
@@ -954,9 +811,6 @@ async fn prepare_draws_the_edit_values_and_the_live_remap_targets_with_the_row_v
     let FieldKind::Enum(types) = &type_remap.fields[0].kind else {
         panic!("expected an enum")
     };
-    assert!(
-        !types.iter().any(|t| t == NO_TARGET || t == "bug"),
-        "{types:?}"
-    );
+    assert!(!types.iter().any(|t| t == NO_TARGET || t == "bug"), "{types:?}");
     assert_eq!(missing.unwrap_err().status, Status::NotFound);
 }

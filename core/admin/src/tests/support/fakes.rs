@@ -9,7 +9,10 @@ pub(in crate::tests) struct RecordingVerifier {
 
 impl PasswordVerifier for RecordingVerifier {
     fn verify(&self, encoded: &str, password: &str) -> bool {
-        self.calls.lock().unwrap().push((encoded.to_string(), password.to_string()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((encoded.to_string(), password.to_string()));
         false
     }
 }
@@ -64,7 +67,14 @@ impl Recording {
         let answers = answers.iter().map(|(id, a)| (id.to_string(), a.clone())).collect();
         let (answers, calls, invokes) = (Mutex::new(answers), Mutex::new(Vec::new()), AtomicU32::new(0));
         let (hits, invoked) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
-        Arc::new(Recording { manifest, answers, calls, hits, invokes, invoked })
+        Arc::new(Recording {
+            manifest,
+            answers,
+            calls,
+            hits,
+            invokes,
+            invoked,
+        })
     }
 
     pub(in crate::tests) fn hits(&self, hits: Vec<SearchHit>) {
@@ -81,7 +91,12 @@ impl Recording {
 
     /// The action of every invoke, in order.
     pub(in crate::tests) fn invoked_actions(&self) -> Vec<String> {
-        self.invoked.lock().unwrap().iter().map(|call| call.action.clone()).collect()
+        self.invoked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call.action.clone())
+            .collect()
     }
 }
 
@@ -138,8 +153,13 @@ impl controlplane::Provider for Hung {
 /// A `user` list column, the only contribution of module `name`, that never answers
 /// within its 50 ms deadline.
 pub(in crate::tests) fn hung_column(name: &str, order: i32) -> Arc<dyn controlplane::Provider> {
-    let decl = ContributionDecl { deadline_ms: 50, ..list_column(name, "user", name, Role::Viewer, order) };
-    Arc::new(Hung { manifest: module(name, vec![decl], Vec::new(), false) })
+    let decl = ContributionDecl {
+        deadline_ms: 50,
+        ..list_column(name, "user", name, Role::Viewer, order)
+    };
+    Arc::new(Hung {
+        manifest: module(name, vec![decl], Vec::new(), false),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -163,14 +183,25 @@ pub(in crate::tests) const CHUNKED_DEADLINE: Duration = Duration::from_millis(10
 
 impl Chunked {
     pub(in crate::tests) fn new(plan: &[(&str, Duration, ChunkAnswer)]) -> Arc<Chunked> {
-        let decl = ContributionDecl { deadline_ms: 100, ..list_column("level", "user", "Level", Role::Viewer, 0) };
+        let decl = ContributionDecl {
+            deadline_ms: 100,
+            ..list_column("level", "user", "Level", Role::Viewer, 0)
+        };
         Chunked::serving(module("levels", vec![decl], Vec::new(), false), plan)
     }
 
     /// The provider of `manifest`, answering each of its contributions as `new`'s column.
     pub(in crate::tests) fn serving(manifest: Manifest, plan: &[(&str, Duration, ChunkAnswer)]) -> Arc<Chunked> {
-        let plan = plan.iter().map(|(id, delay, answer)| (id.to_string(), (*delay, *answer))).collect();
-        Arc::new(Chunked { manifest, plan, calls: Mutex::new(Vec::new()), starts: Mutex::new(Vec::new()) })
+        let plan = plan
+            .iter()
+            .map(|(id, delay, answer)| (id.to_string(), (*delay, *answer)))
+            .collect();
+        Arc::new(Chunked {
+            manifest,
+            plan,
+            calls: Mutex::new(Vec::new()),
+            starts: Mutex::new(Vec::new()),
+        })
     }
 
     pub(in crate::tests) fn starts(&self) -> Vec<tokio::time::Instant> {
@@ -192,7 +223,11 @@ impl controlplane::Provider for Chunked {
         self.calls.lock().unwrap().push(req.refs.clone());
         self.starts.lock().unwrap().push(tokio::time::Instant::now());
         let first = req.refs.first().cloned().unwrap_or_default();
-        let (delay, answer) = self.plan.get(&first).copied().unwrap_or((Duration::ZERO, ChunkAnswer::Cells));
+        let (delay, answer) = self
+            .plan
+            .get(&first)
+            .copied()
+            .unwrap_or((Duration::ZERO, ChunkAnswer::Cells));
         tokio::time::sleep(delay).await;
         match answer {
             ChunkAnswer::Cells => {
@@ -247,8 +282,14 @@ impl controlplane::ControlPlane for Flaky {
 
 /// A face over `modules`, one provider each, that the test can take down.
 pub(in crate::tests) fn flaky(modules: Vec<Arc<Recording>>) -> Arc<Flaky> {
-    let providers = modules.into_iter().map(|m| m as Arc<dyn controlplane::Provider>).collect();
-    Arc::new(Flaky { inner: controlplane::LocalFace::new(providers), down: std::sync::atomic::AtomicBool::new(false) })
+    let providers = modules
+        .into_iter()
+        .map(|m| m as Arc<dyn controlplane::Provider>)
+        .collect();
+    Arc::new(Flaky {
+        inner: controlplane::LocalFace::new(providers),
+        down: std::sync::atomic::AtomicBool::new(false),
+    })
 }
 
 /// A provider whose invokes all answer `outcome`, recorded in order; a set `failure` is the
@@ -293,7 +334,10 @@ impl Held {
     /// The `request_id` of the last invoke.
     pub(in crate::tests) fn last_request_id(&self) -> String {
         let calls = self.calls();
-        calls.last().and_then(|c| c.request_id.clone()).expect("an invoke with a request id")
+        calls
+            .last()
+            .and_then(|c| c.request_id.clone())
+            .expect("an invoke with a request id")
     }
 
     /// Waits until a held invoke has started; a guard, not a clock: the wait ends on the signal.
@@ -305,7 +349,11 @@ impl Held {
 }
 
 pub(in crate::tests) fn done(message: &str) -> InvokeOutcome {
-    InvokeOutcome::Ok { message: message.to_string(), reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message: message.to_string(),
+        reveal: None,
+        redirect: None,
+    }
 }
 
 #[async_trait::async_trait]

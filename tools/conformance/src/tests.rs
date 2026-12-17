@@ -6,15 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::model::{
-    ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, Stance,
-};
+use crate::model::{ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, Stance};
 
 use crate::checks::{
-    argon_parity_findings, completeness_findings, control_plane_cap_findings,
-    credential_cap_findings, drift_findings, eval_cap_case,
-    input_policy_case_findings, input_policy_prose_findings,
-    CORE_INFRA_MODULES, CREDENTIAL_METHODS, PROVEN_ELSEWHERE,
+    argon_parity_findings, completeness_findings, control_plane_cap_findings, credential_cap_findings, drift_findings,
+    eval_cap_case, input_policy_case_findings, input_policy_prose_findings, CORE_INFRA_MODULES, CREDENTIAL_METHODS,
+    PROVEN_ELSEWHERE,
 };
 use crate::input_inventory::{Exposure, InputKey};
 
@@ -83,9 +80,7 @@ fn drift_on_disk_module_without_entry_fails_with_the_add_hint() {
     );
     // The monolith leg reports it too — per-entry, one line per mismatch.
     assert!(
-        findings
-            .iter()
-            .any(|f| f.starts_with("monolith module \"foo\"")),
+        findings.iter().any(|f| f.starts_with("monolith module \"foo\"")),
         "expected the monolith-leg line too, got: {findings:?}"
     );
 }
@@ -145,12 +140,18 @@ fn cap_case(name: &'static str, cap: usize) -> CapCase {
 
 /// A `cp.invoke` input-value case marked as the proof of `writer`'s cap.
 fn writer_case(name: &'static str, writer: &'static str, cap: usize) -> CapCase {
-    CapCase { writer: Some(writer), ..cap_case(name, cap) }
+    CapCase {
+        writer: Some(writer),
+        ..cap_case(name, cap)
+    }
 }
 
 /// A case bound by `CapCase::credential` to `provider`'s credential cap through `method`.
 fn credential_case(method: &'static str, provider: &'static str, cap: usize) -> CapCase {
-    CapCase { credential: Some((method, provider)), ..cap_case("credential case", cap) }
+    CapCase {
+        credential: Some((method, provider)),
+        ..cap_case("credential case", cap)
+    }
 }
 
 /// The registry `checks::CREDENTIAL_CAPS` states today: `epic`/`google` at 65536,
@@ -181,7 +182,10 @@ fn credential_cases_without(without: &[(&str, &str)]) -> Vec<CapCase> {
 fn accounts_caps_entry(cases: Vec<CapCase>) -> Entry {
     Entry {
         module: "accounts",
-        stances: vec![(Convention::InputByteCaps, Stance::Applies(Fixture::InputByteCaps(cases)))],
+        stances: vec![(
+            Convention::InputByteCaps,
+            Stance::Applies(Fixture::InputByteCaps(cases)),
+        )],
     }
 }
 
@@ -193,7 +197,10 @@ fn clean_accounts_entry() -> Entry {
 /// The "never executed" findings, by the `(method, provider)` pair each names.
 fn never_executed(findings: &[String]) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
-    for finding in findings.iter().filter(|f| f.contains("credential cap is never executed")) {
+    for finding in findings
+        .iter()
+        .filter(|f| f.contains("credential cap is never executed"))
+    {
         for method in CREDENTIAL_METHODS {
             for provider in CLEAN_KNOWN {
                 if finding.contains(&format!("(\"{method}\", \"{provider}\")")) {
@@ -208,8 +215,7 @@ fn never_executed(findings: &[String]) -> Vec<(String, String)> {
 /// registry == table == probed → clean.
 #[test]
 fn credential_cap_findings_all_three_sources_agree_is_clean() {
-    let findings =
-        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[clean_accounts_entry()]);
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[clean_accounts_entry()]);
     assert!(findings.is_empty(), "{findings:?}");
 }
 
@@ -246,9 +252,9 @@ fn credential_cap_findings_unlisted_registry_provider_gets_the_add_hint() {
     let known: Vec<&str> = CLEAN_KNOWN.iter().copied().chain(["facebook"]).collect();
     let findings = credential_cap_findings(&registry, &known, &[clean_accounts_entry()]);
     assert!(
-        findings.iter().any(|f| f.contains("facebook")
-            && f.contains("4096")
-            && f.contains("add (\"facebook\", 4096)")),
+        findings
+            .iter()
+            .any(|f| f.contains("facebook") && f.contains("4096") && f.contains("add (\"facebook\", 4096)")),
         "{findings:?}"
     );
 }
@@ -281,9 +287,9 @@ fn credential_cap_findings_known_but_unbuilt_provider_gets_the_two_cause_finding
     let known: Vec<&str> = CLEAN_KNOWN.iter().copied().chain(["apple"]).collect();
     let findings = credential_cap_findings(&clean_registry(), &known, &[clean_accounts_entry()]);
     assert!(
-        findings.iter().any(|f| f.contains("apple")
-            && f.contains("does not configure apple")
-            && f.contains("never registers it")),
+        findings
+            .iter()
+            .any(|f| f.contains("apple") && f.contains("does not configure apple") && f.contains("never registers it")),
         "{findings:?}"
     );
 }
@@ -318,7 +324,10 @@ fn credential_cap_findings_case_for_only_one_op_flags_the_other() {
         vec![("accounts.loginFederated".to_string(), "guest".to_string())],
         "{findings:?}"
     );
-    assert!(findings.iter().all(|f| !f.contains("\"accounts.link\", \"guest\"")), "{findings:?}");
+    assert!(
+        findings.iter().all(|f| !f.contains("\"accounts.link\", \"guest\"")),
+        "{findings:?}"
+    );
 }
 
 /// THE regression the typed binding exists to catch: matching by case NAME (or by
@@ -342,15 +351,16 @@ fn credential_cap_findings_ignores_names_and_numbers() {
         credential: Some(("accounts.link", "epic")),
         ..cap_case("accounts link google credential", 65_536)
     });
-    let findings =
-        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
     assert_eq!(
         never_executed(&findings),
         vec![("accounts.link".to_string(), "google".to_string())],
         "{findings:?}"
     );
     assert!(
-        findings.iter().any(|f| f.contains("2 accounts CapCases bind (\"accounts.link\", \"epic\")")),
+        findings
+            .iter()
+            .any(|f| f.contains("2 accounts CapCases bind (\"accounts.link\", \"epic\")")),
         "{findings:?}"
     );
 }
@@ -360,8 +370,7 @@ fn credential_cap_findings_ignores_names_and_numbers() {
 fn credential_cap_findings_case_at_the_wrong_cap_is_named() {
     let mut cases = credential_cases_without(&[("accounts.link", "guest")]);
     cases.push(credential_case("accounts.link", "guest", 65_536));
-    let findings =
-        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(
         findings[0].contains("guest")
@@ -379,16 +388,18 @@ fn credential_cap_findings_foreign_op_or_unbuilt_provider_case_is_stale() {
     let mut cases = credential_cases_without(&[]);
     cases.push(credential_case("accounts.login", "guest", 128));
     cases.push(credential_case("accounts.link", "apple", 128));
-    let findings =
-        credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
+    let findings = credential_cap_findings(&clean_registry(), CLEAN_KNOWN, &[accounts_caps_entry(cases)]);
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert!(
-        findings.iter().any(|f| f.contains("accounts.login,")
-            && f.contains("not in checks::CREDENTIAL_METHODS")),
+        findings
+            .iter()
+            .any(|f| f.contains("accounts.login,") && f.contains("not in checks::CREDENTIAL_METHODS")),
         "{findings:?}"
     );
     assert!(
-        findings.iter().any(|f| f.contains("apple") && f.contains("remove the stale case")),
+        findings
+            .iter()
+            .any(|f| f.contains("apple") && f.contains("remove the stale case")),
         "{findings:?}"
     );
 }
@@ -446,13 +457,7 @@ fn blank_basis_or_rationale_is_a_finding() {
         exposure: Exposure::External,
     };
     let policies = vec![
-        (
-            key("a"),
-            InputPolicy::Validated {
-                cap: 8,
-                basis: "   ",
-            },
-        ),
+        (key("a"), InputPolicy::Validated { cap: 8, basis: "   " }),
         (key("b"), InputPolicy::Opaque { rationale: "" }),
         (
             key("c"),
@@ -696,10 +701,7 @@ fn real_policy_has_no_known_input_cap_gaps() {
             })
         })
         .collect();
-    assert!(
-        gaps.is_empty(),
-        "known module-level input-cap gaps: {gaps:?}"
-    );
+    assert!(gaps.is_empty(), "known module-level input-cap gaps: {gaps:?}");
 }
 
 /// The real hand list matches `modules/*` on disk and the monolith module set —
@@ -707,16 +709,10 @@ fn real_policy_has_no_known_input_cap_gaps() {
 /// plain constructors need neither env flips nor a runtime.
 #[test]
 fn real_entries_match_disk_and_monolith() {
-    let disk: BTreeSet<String> = rpc_contract_model::module_dirs(&crate::modules_dir())
-        .expect("list module crate dirs under modules/");
-    assert!(
-        !disk.is_empty(),
-        "modules/ scan found nothing — harness path bug"
-    );
-    let entry_names: BTreeSet<String> = crate::policy::entries()
-        .iter()
-        .map(|e| e.module.to_string())
-        .collect();
+    let disk: BTreeSet<String> =
+        rpc_contract_model::module_dirs(&crate::modules_dir()).expect("list module crate dirs under modules/");
+    assert!(!disk.is_empty(), "modules/ scan found nothing — harness path bug");
+    let entry_names: BTreeSet<String> = crate::policy::entries().iter().map(|e| e.module.to_string()).collect();
     let monolith = crate::monolith_module_names();
     let findings = drift_findings(&disk, &entry_names, &monolith);
     assert!(findings.is_empty(), "drift findings: {findings:?}");
@@ -726,10 +722,7 @@ fn real_entries_match_disk_and_monolith() {
 fn real_rpc_input_inventory_is_exactly_covered_and_matches_golden() {
     let discovered = crate::input_inventory::discover(&crate::input_inventory::workspace_root()).unwrap();
     let policies = crate::policy::input_policies();
-    let policy_keys = policies
-        .iter()
-        .map(|(key, _)| key.clone())
-        .collect::<Vec<_>>();
+    let policy_keys = policies.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
     let findings = crate::input_inventory::policy_key_findings(&discovered, &policy_keys);
     assert!(findings.is_empty(), "input policy findings: {findings:?}");
 
@@ -750,8 +743,7 @@ fn real_input_policy_gaps_are_exactly_the_reported_set() {
     let gaps = crate::policy::input_policies()
         .into_iter()
         .filter_map(|(key, policy)| {
-            matches!(policy, InputPolicy::KnownGap { .. })
-                .then_some(crate::input_inventory::render_key(&key))
+            matches!(policy, InputPolicy::KnownGap { .. }).then_some(crate::input_inventory::render_key(&key))
         })
         .collect::<Vec<_>>();
     let expected: [String; 0] = [];
@@ -799,13 +791,19 @@ fn invoke_row(cap: usize) -> (InputKey, InputPolicy) {
 fn caps_entry(module: &'static str, cases: Vec<CapCase>) -> Entry {
     Entry {
         module,
-        stances: vec![(Convention::InputByteCaps, Stance::Applies(Fixture::InputByteCaps(cases)))],
+        stances: vec![(
+            Convention::InputByteCaps,
+            Stance::Applies(Fixture::InputByteCaps(cases)),
+        )],
     }
 }
 
 #[test]
 fn a_writer_with_its_cp_invoke_case_at_the_row_cap_is_clean() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 4096)],
+    )];
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[invoke_row(4096)]);
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -818,14 +816,20 @@ fn a_writer_without_a_marked_cp_invoke_case_is_a_finding() {
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[invoke_row(4096)]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("mail declares `writes: true`"), "{findings:?}");
-    assert!(findings[0].contains("no executable input-byte-caps CapCase"), "{findings:?}");
+    assert!(
+        findings[0].contains("no executable input-byte-caps CapCase"),
+        "{findings:?}"
+    );
 }
 
 /// The link is the typed field, not the name: a case renamed to mention neither
 /// `cp.invoke` nor its writer still proves that writer.
 #[test]
 fn a_renamed_marked_case_still_matches_its_writer() {
-    let entries = [caps_entry("mail", vec![writer_case("operator form value bound", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("operator form value bound", "mail", 4096)],
+    )];
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[invoke_row(4096)]);
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -836,12 +840,18 @@ fn a_renamed_marked_case_still_matches_its_writer() {
 fn a_case_marked_for_a_non_writer_is_a_finding() {
     let entries = [
         caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)]),
-        caps_entry("wallet", vec![writer_case("cp.invoke wallet input value", "wallet", 4096)]),
+        caps_entry(
+            "wallet",
+            vec![writer_case("cp.invoke wallet input value", "wallet", 4096)],
+        ),
     ];
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[invoke_row(4096)]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("case of wallet"), "{findings:?}");
-    assert!(findings[0].contains("no monolith manifest named wallet"), "{findings:?}");
+    assert!(
+        findings[0].contains("no monolith manifest named wallet"),
+        "{findings:?}"
+    );
 }
 
 /// A marked case carried by another module's entry neither proves its writer nor
@@ -849,7 +859,10 @@ fn a_case_marked_for_a_non_writer_is_a_finding() {
 #[test]
 fn a_marked_case_in_another_writers_entry_is_a_finding() {
     let entries = [
-        caps_entry("mail", vec![writer_case("cp.invoke wallet input value", "wallet", 4096)]),
+        caps_entry(
+            "mail",
+            vec![writer_case("cp.invoke wallet input value", "wallet", 4096)],
+        ),
         caps_entry("wallet", Vec::new()),
     ];
     let findings = control_plane_cap_findings(&writers(&["wallet"]), &entries, &[invoke_row(4096)]);
@@ -860,7 +873,10 @@ fn a_marked_case_in_another_writers_entry_is_a_finding() {
 
 #[test]
 fn a_cp_invoke_case_whose_cap_differs_from_the_validated_row_is_a_finding() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 2048)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 2048)],
+    )];
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[invoke_row(4096)]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("cap 2048"), "{findings:?}");
@@ -869,7 +885,10 @@ fn a_cp_invoke_case_whose_cap_differs_from_the_validated_row_is_a_finding() {
 
 #[test]
 fn writers_with_no_validated_cp_invoke_row_is_a_finding() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 4096)],
+    )];
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("is not Validated"), "{findings:?}");
@@ -879,9 +898,18 @@ fn writers_with_no_validated_cp_invoke_row_is_a_finding() {
 /// cap: the writers are a finding, even though the case's cap equals its planned cap.
 #[test]
 fn a_known_gap_cp_invoke_row_is_not_validated() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 4096)],
+    )];
     let (key, _) = invoke_row(4096);
-    let gap = (key, InputPolicy::KnownGap { planned_cap: 4096, remediation: "fixture" });
+    let gap = (
+        key,
+        InputPolicy::KnownGap {
+            planned_cap: 4096,
+            remediation: "fixture",
+        },
+    );
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[gap]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("is not Validated"), "{findings:?}");
@@ -890,7 +918,10 @@ fn a_known_gap_cp_invoke_row_is_not_validated() {
 /// A Validated `cp.invoke` row on another wire field is not the `req.input.<value>` row.
 #[test]
 fn a_validated_cp_invoke_row_on_another_field_is_not_the_invoke_row() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 4096)],
+    )];
     let (mut key, policy) = invoke_row(4096);
     key.wire_field_name = "req.module".into();
     let findings = control_plane_cap_findings(&writers(&["mail"]), &entries, &[(key, policy)]);
@@ -911,14 +942,20 @@ fn core_events_maps_to_the_admin_entry() {
     assert!(findings.is_empty(), "{findings:?}");
     let findings = control_plane_cap_findings(&events, &[], &[invoke_row(4096)]);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert!(findings[0].contains("conformance entry admin does not exist"), "{findings:?}");
+    assert!(
+        findings[0].contains("conformance entry admin does not exist"),
+        "{findings:?}"
+    );
 }
 
 /// With no writers at all, a marked case is still checked: it names a module that
 /// declares no `writes: true` manifest.
 #[test]
 fn a_marked_case_with_no_writers_is_a_finding() {
-    let entries = [caps_entry("mail", vec![writer_case("cp.invoke mail input value", "mail", 4096)])];
+    let entries = [caps_entry(
+        "mail",
+        vec![writer_case("cp.invoke mail input value", "mail", 4096)],
+    )];
     let findings = control_plane_cap_findings(&writers(&[]), &entries, &[]);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("no monolith manifest named mail"), "{findings:?}");
@@ -936,11 +973,7 @@ fn real_control_plane_writer_caps_match_the_invoke_row() {
         .map(|manifest| manifest.module)
         .collect();
     assert!(!writers.is_empty(), "the monolith declares no control-plane writer");
-    let findings = control_plane_cap_findings(
-        &writers,
-        &crate::policy::entries(),
-        &crate::policy::input_policies(),
-    );
+    let findings = control_plane_cap_findings(&writers, &crate::policy::entries(), &crate::policy::input_policies());
     assert!(findings.is_empty(), "control-plane writer cap findings: {findings:?}");
 }
 
@@ -951,12 +984,11 @@ fn real_control_plane_writer_caps_match_the_invoke_row() {
 // under test vary.
 
 /// A case proving `proves` at `cap`.
-fn proving_case(
-    name: &'static str,
-    cap: usize,
-    proves: &'static [(&'static str, &'static str)],
-) -> CapCase {
-    CapCase { proves, ..cap_case(name, cap) }
+fn proving_case(name: &'static str, cap: usize, proves: &'static [(&'static str, &'static str)]) -> CapCase {
+    CapCase {
+        proves,
+        ..cap_case(name, cap)
+    }
 }
 
 fn policy_row(method: &str, field: &str, policy: InputPolicy) -> (InputKey, InputPolicy) {
@@ -976,16 +1008,20 @@ fn validated(method: &str, field: &str, cap: usize) -> (InputKey, InputPolicy) {
 
 /// The carved-out rows, Validated, plus `rows`.
 fn carved_rows(rows: Vec<(InputKey, InputPolicy)>) -> Vec<(InputKey, InputPolicy)> {
-    let mut policies: Vec<_> =
-        PROVEN_ELSEWHERE.iter().map(|(method, field, _)| validated(method, field, 4096)).collect();
+    let mut policies: Vec<_> = PROVEN_ELSEWHERE
+        .iter()
+        .map(|(method, field, _)| validated(method, field, 4096))
+        .collect();
     policies.extend(rows);
     policies
 }
 
 #[test]
 fn a_validated_row_proven_by_a_case_at_its_cap_is_clean() {
-    let entries =
-        [caps_entry("storage", vec![proving_case("renamed", 64, &[("storage.put", "key")])])];
+    let entries = [caps_entry(
+        "storage",
+        vec![proving_case("renamed", 64, &[("storage.put", "key")])],
+    )];
     let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
     let findings = input_policy_case_findings(&entries, &policies);
     assert!(findings.is_empty(), "{findings:?}");
@@ -999,7 +1035,10 @@ fn a_validated_row_with_no_proving_case_is_a_finding() {
     let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
     let findings = input_policy_case_findings(&entries, &policies);
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert!(findings[0].starts_with("storage.put\tkey\twire: Validated at 64"), "{findings:?}");
+    assert!(
+        findings[0].starts_with("storage.put\tkey\twire: Validated at 64"),
+        "{findings:?}"
+    );
     assert!(findings[0].contains("nothing executes this row"), "{findings:?}");
 }
 
@@ -1007,18 +1046,27 @@ fn a_validated_row_with_no_proving_case_is_a_finding() {
 /// row stays unproven.
 #[test]
 fn a_case_at_the_wrong_cap_is_a_finding_and_proves_nothing() {
-    let entries = [caps_entry("storage", vec![proving_case("k", 128, &[("storage.put", "key")])])];
+    let entries = [caps_entry(
+        "storage",
+        vec![proving_case("k", 128, &[("storage.put", "key")])],
+    )];
     let policies = carved_rows(vec![validated("storage.put", "key", 64)]);
     let findings = input_policy_case_findings(&entries, &policies);
     assert_eq!(findings.len(), 2, "{findings:?}");
-    assert!(findings[0].contains("at cap 128, but the row is Validated at 64"), "{findings:?}");
+    assert!(
+        findings[0].contains("at cap 128, but the row is Validated at 64"),
+        "{findings:?}"
+    );
     assert!(findings[1].contains("nothing executes this row"), "{findings:?}");
 }
 
 /// A pair naming no row (a renamed wire field) is a stale key.
 #[test]
 fn a_stale_key_is_a_finding() {
-    let entries = [caps_entry("storage", vec![proving_case("k", 64, &[("storage.put", "gone")])])];
+    let entries = [caps_entry(
+        "storage",
+        vec![proving_case("k", 64, &[("storage.put", "gone")])],
+    )];
     let findings = input_policy_case_findings(&entries, &carved_rows(vec![]));
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert!(findings[0].contains("proves storage.put gone"), "{findings:?}");
@@ -1028,8 +1076,10 @@ fn a_stale_key_is_a_finding() {
 /// An Opaque (or KnownGap) row has no byte cap for a case to prove.
 #[test]
 fn a_key_naming_an_opaque_row_is_a_finding() {
-    let entries =
-        [caps_entry("storage", vec![proving_case("k", 64, &[("storage.get", "owner_id")])])];
+    let entries = [caps_entry(
+        "storage",
+        vec![proving_case("k", 64, &[("storage.get", "owner_id")])],
+    )];
     let opaque = InputPolicy::Opaque { rationale: "fixture" };
     let policies = carved_rows(vec![policy_row("storage.get", "owner_id", opaque)]);
     let findings = input_policy_case_findings(&entries, &policies);
@@ -1040,7 +1090,10 @@ fn a_key_naming_an_opaque_row_is_a_finding() {
 /// Two rows sharing one `(method, field)` pair (two exposures) make the pair ambiguous.
 #[test]
 fn a_pair_two_rows_share_is_a_finding() {
-    let entries = [caps_entry("storage", vec![proving_case("k", 64, &[("storage.put", "key")])])];
+    let entries = [caps_entry(
+        "storage",
+        vec![proving_case("k", 64, &[("storage.put", "key")])],
+    )];
     let (mut external, policy) = validated("storage.put", "key", 64);
     external.exposure = Exposure::External;
     let policies = carved_rows(vec![validated("storage.put", "key", 64), (external, policy)]);
@@ -1065,7 +1118,10 @@ fn the_credential_carve_out_is_by_key_and_not_blanket() {
     )];
     let findings = input_policy_case_findings(&entries, &carved_rows(vec![]));
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert!(findings[0].contains("a row proven elsewhere (credential_cap_findings"), "{findings:?}");
+    assert!(
+        findings[0].contains("a row proven elsewhere (credential_cap_findings"),
+        "{findings:?}"
+    );
 }
 
 /// A carve-out whose row is gone or not Validated is stale, not silently satisfied.
@@ -1073,13 +1129,15 @@ fn the_credential_carve_out_is_by_key_and_not_blanket() {
 fn a_stale_carve_out_is_a_finding() {
     let findings = input_policy_case_findings(&[], &[]);
     assert_eq!(findings.len(), PROVEN_ELSEWHERE.len(), "{findings:?}");
-    assert!(findings.iter().all(|f| f.contains("remove the stale carve-out")), "{findings:?}");
+    assert!(
+        findings.iter().all(|f| f.contains("remove the stale carve-out")),
+        "{findings:?}"
+    );
 }
 
 /// The real entries and the real input policies — the same phase the binary runs.
 #[test]
 fn real_input_policy_rows_are_each_proven_by_a_case() {
-    let findings =
-        input_policy_case_findings(&crate::policy::entries(), &crate::policy::input_policies());
+    let findings = input_policy_case_findings(&crate::policy::entries(), &crate::policy::input_policies());
     assert!(findings.is_empty(), "input policy case findings: {findings:?}");
 }

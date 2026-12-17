@@ -95,9 +95,17 @@ mod tests {
     const PINNED: &[(&str, &str, &str)] = &[
         ("NAME_TAKEN", portal::NAME_TAKEN, super::NAME_TAKEN),
         ("MALFORMED_NAME", portal::MALFORMED_NAME, super::MALFORMED_NAME),
-        ("MALFORMED_DESCRIPTION", portal::MALFORMED_DESCRIPTION, super::MALFORMED_DESCRIPTION),
+        (
+            "MALFORMED_DESCRIPTION",
+            portal::MALFORMED_DESCRIPTION,
+            super::MALFORMED_DESCRIPTION,
+        ),
         ("MAY_NOT_REGISTER", portal::MAY_NOT_REGISTER, super::MAY_NOT_REGISTER),
-        ("PUBLIC_NOT_CONFIGURED", portal::PUBLIC_NOT_CONFIGURED, super::PUBLIC_NOT_CONFIGURED),
+        (
+            "PUBLIC_NOT_CONFIGURED",
+            portal::PUBLIC_NOT_CONFIGURED,
+            super::PUBLIC_NOT_CONFIGURED,
+        ),
         ("NAME_MISMATCH", portal::NAME_MISMATCH, super::NAME_MISMATCH),
         ("UNKNOWN_HANDLE", portal::UNKNOWN_HANDLE, super::UNKNOWN_HANDLE),
         ("ALREADY_MEMBER", portal::ALREADY_MEMBER, super::ALREADY_MEMBER),
@@ -107,10 +115,26 @@ mod tests {
         ("NO_SUCH_BRANCH", portal::NO_SUCH_BRANCH, super::NO_SUCH_BRANCH),
         ("SEVERAL_BRANCHES", portal::SEVERAL_BRANCHES, super::SEVERAL_BRANCHES),
         ("MALFORMED_BRANCH", portal::MALFORMED_BRANCH, super::MALFORMED_BRANCH),
-        ("VISIBILITY_CHANGED", portal::VISIBILITY_CHANGED, super::VISIBILITY_CHANGED),
-        ("VISIBILITY_UNCHANGED", portal::VISIBILITY_UNCHANGED, super::VISIBILITY_UNCHANGED),
-        ("PUBLIC_ROLE_MISSING", portal::PUBLIC_ROLE_MISSING, super::PUBLIC_ROLE_MISSING),
-        ("PUBLIC_ROLE_TOO_BROAD", portal::PUBLIC_ROLE_TOO_BROAD, super::PUBLIC_ROLE_TOO_BROAD),
+        (
+            "VISIBILITY_CHANGED",
+            portal::VISIBILITY_CHANGED,
+            super::VISIBILITY_CHANGED,
+        ),
+        (
+            "VISIBILITY_UNCHANGED",
+            portal::VISIBILITY_UNCHANGED,
+            super::VISIBILITY_UNCHANGED,
+        ),
+        (
+            "PUBLIC_ROLE_MISSING",
+            portal::PUBLIC_ROLE_MISSING,
+            super::PUBLIC_ROLE_MISSING,
+        ),
+        (
+            "PUBLIC_ROLE_TOO_BROAD",
+            portal::PUBLIC_ROLE_TOO_BROAD,
+            super::PUBLIC_ROLE_TOO_BROAD,
+        ),
     ];
 
     /// The names of the `&str` constants `source` declares, in order. Any other line declaring a
@@ -127,7 +151,10 @@ mod tests {
             if code == "pub(crate) const REASON_TEXT: usize = 200;" {
                 continue;
             }
-            match code.strip_prefix("pub(crate) const ").and_then(|rest| rest.split_once(": &str = ")) {
+            match code
+                .strip_prefix("pub(crate) const ")
+                .and_then(|rest| rest.split_once(": &str = "))
+            {
                 Some((name, _)) if name.chars().all(|c| c.is_ascii_uppercase() || c == '_') => names.push(name),
                 _ => return Err(format!("not a reason this test can pin: {line:?}")),
             }
@@ -157,11 +184,20 @@ mod tests {
         let source = include_str!("../../../../portal/src/reasons.rs");
         let declared = declared(source).unwrap();
         let pinned: Vec<&str> = PINNED.iter().map(|(name, _, _)| *name).collect();
-        assert_eq!(declared, pinned, "every reason in portal/src/reasons.rs is pinned here, in file order");
-        assert!(!source.lines().any(|line| line.trim_start().starts_with("use ")), "the portal file imports nothing");
+        assert_eq!(
+            declared, pinned,
+            "every reason in portal/src/reasons.rs is pinned here, in file order"
+        );
+        assert!(
+            !source.lines().any(|line| line.trim_start().starts_with("use ")),
+            "the portal file imports nothing"
+        );
         for (name, copy, contract) in PINNED {
             assert_eq!(copy, contract, "{name}");
-            assert!(copy.chars().count() <= portal::REASON_TEXT, "the portal cuts {name} before comparing it");
+            assert!(
+                copy.chars().count() <= portal::REASON_TEXT,
+                "the portal cuts {name} before comparing it"
+            );
         }
     }
 }

@@ -64,7 +64,9 @@ async fn random_payloads_survive_roundtrip() {
     // A cheap deterministic LCG — no extra dev-dep, reproducible.
     let mut state: u64 = 0x9E3779B97F4A7C15;
     let mut next = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (state >> 33) as u32
     };
     for _ in 0..200 {
@@ -136,7 +138,10 @@ async fn budgeted_read_rejects_oversize_before_waiting() {
     let budget = Arc::new(Semaphore::new(0));
     let framed = frame_bytes(&[0u8; 10]).unwrap();
     let mut src: &[u8] = &framed;
-    let err = read_frame_budgeted(&mut src, 5, &budget).now_or_never().expect("must not wait").unwrap_err();
+    let err = read_frame_budgeted(&mut src, 5, &budget)
+        .now_or_never()
+        .expect("must not wait")
+        .unwrap_err();
     assert!(matches!(err, Error::FrameTooLarge { size: 10, max: 5 }), "{err:?}");
 }
 

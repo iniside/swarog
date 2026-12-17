@@ -6,13 +6,13 @@
 //! the holding row whole. Neither emits an event.
 
 use async_trait::async_trait;
+use controlplane::order;
 use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Emphasis, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome,
     Manifest, Noun, PageInfo, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row,
     SearchHit, SearchQuery, Then, DEFAULT_PANEL_DEADLINE_MS,
 };
-use controlplane::order;
 use opsapi::Error;
 use sqlx::PgConnection;
 use std::collections::BTreeMap;
@@ -87,7 +87,11 @@ impl InventoryAdmin {
         };
         let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let filter = HoldingsFilter { owner_type, kind, needle };
+        let filter = HoldingsFilter {
+            owner_type,
+            kind,
+            needle,
+        };
         let mut page = self
             .inner
             .store
@@ -106,8 +110,17 @@ impl InventoryAdmin {
     /// The tab count: every holding of the user and its characters, unfiltered.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
         let id = user_id(req)?;
-        let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
-        let page = self.inner.store.user_holdings_page(id, &all, None, 0).await.map_err(read_error)?;
+        let all = HoldingsFilter {
+            owner_type: None,
+            kind: None,
+            needle: None,
+        };
+        let page = self
+            .inner
+            .store
+            .user_holdings_page(id, &all, None, 0)
+            .await
+            .map_err(read_error)?;
         Ok(page.total)
     }
 
@@ -157,18 +170,32 @@ impl InventoryAdmin {
         fields: &GrantFields<'_>,
     ) -> Result<InvokeOutcome, Error> {
         let store = &self.inner.store;
-        if !store.claim_operator_grant_exec(conn, request_id).await.map_err(crate::internal)? {
-            return Ok(InvokeOutcome::NoOp { message: "This grant was already applied".to_string() });
+        if !store
+            .claim_operator_grant_exec(conn, request_id)
+            .await
+            .map_err(crate::internal)?
+        {
+            return Ok(InvokeOutcome::NoOp {
+                message: "This grant was already applied".to_string(),
+            });
         }
         store.lock_user_tx(conn, user).await.map_err(crate::internal)?;
         if store.is_user_purged_tx(conn, user).await.map_err(read_error)? {
             return Err(Error::conflict(format!("{MODULE}: the user has been deleted")));
         }
         lock_character(conn, fields.character).await.map_err(crate::internal)?;
-        if !store.is_character_of_exec(conn, fields.character, user).await.map_err(read_error)? {
+        if !store
+            .is_character_of_exec(conn, fields.character, user)
+            .await
+            .map_err(read_error)?
+        {
             return Ok(field_error(FIELD_CHARACTER, "Not a character of this user"));
         }
-        if !store.item_exists_exec(conn, fields.item).await.map_err(crate::internal)? {
+        if !store
+            .item_exists_exec(conn, fields.item)
+            .await
+            .map_err(crate::internal)?
+        {
             return Ok(field_error(FIELD_ITEM, "No such item"));
         }
         store
@@ -192,7 +219,9 @@ impl InventoryAdmin {
         let removed = store.delete_holding_exec(&mut tx, &key).await.map_err(read_error)?;
         if removed == 0 {
             tx.rollback().await.map_err(crate::internal)?;
-            return Ok(InvokeOutcome::NoOp { message: "That holding is already gone".to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: "That holding is already gone".to_string(),
+            });
         }
         tx.commit().await.map_err(crate::internal)?;
         Ok(done("Item revoked".to_string()))
@@ -204,7 +233,9 @@ impl InventoryAdmin {
         let user = bound_user(req.entity.as_ref())?;
         let characters = self.inner.store.user_characters(user).await.map_err(read_error)?;
         if characters.is_empty() {
-            return Err(Error::invalid(format!("{MODULE}: the user has no character to grant an item to")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the user has no character to grant an item to"
+            )));
         }
         let items = self.inner.store.item_ids().await.map_err(crate::internal)?;
         Ok(Then::Form(grant_form(characters, items)))
@@ -241,15 +272,25 @@ pub(crate) fn grant_fields(input: &BTreeMap<String, String>) -> Result<GrantFiel
     let mut errors = BTreeMap::new();
     let character = get(FIELD_CHARACTER);
     if !is_uuid(character) {
-        errors.insert(FIELD_CHARACTER.to_string(), "Pick one of the user's characters".to_string());
+        errors.insert(
+            FIELD_CHARACTER.to_string(),
+            "Pick one of the user's characters".to_string(),
+        );
     }
     let item = get(FIELD_ITEM);
     if item.is_empty() {
         errors.insert(FIELD_ITEM.to_string(), "Pick an item".to_string());
     }
-    let qty = get(FIELD_QUANTITY).trim().parse::<i64>().ok().and_then(|q| validate_quantity(q).ok());
+    let qty = get(FIELD_QUANTITY)
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .and_then(|q| validate_quantity(q).ok());
     if qty.is_none() {
-        errors.insert(FIELD_QUANTITY.to_string(), format!("A whole number from 1 to {MAX_HOLDING_QTY}"));
+        errors.insert(
+            FIELD_QUANTITY.to_string(),
+            format!("A whole number from 1 to {MAX_HOLDING_QTY}"),
+        );
     }
     match qty {
         Some(qty) if errors.is_empty() => Ok(GrantFields { character, item, qty }),
@@ -262,7 +303,11 @@ fn field_error(key: &str, message: &str) -> InvokeOutcome {
 }
 
 fn done(message: String) -> InvokeOutcome {
-    InvokeOutcome::Ok { message, reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message,
+        reveal: None,
+        redirect: None,
+    }
 }
 
 /// The canonical uuid spelling: 36 bytes, hyphens at 8, 13, 18 and 23, hex elsewhere.
@@ -339,7 +384,11 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<HoldingKey, Error> {
     if !OWNER_TYPES.contains(&owner_type) || !is_uuid(owner_id) || item_id.is_empty() || item_id.contains('\0') {
         return Err(invalid());
     }
-    Ok(HoldingKey { owner_type: owner_type.to_string(), owner_id: owner_id.to_string(), item_id: item_id.to_string() })
+    Ok(HoldingKey {
+        owner_type: owner_type.to_string(),
+        owner_id: owner_id.to_string(),
+        item_id: item_id.to_string(),
+    })
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -377,7 +426,10 @@ pub(crate) fn count_cell(n: i64) -> Cell {
 pub(crate) fn owner_cell(key: &HoldingKey) -> Cell {
     if key.owner_type == CHARACTER_KIND {
         Cell {
-            label: Some(EntityRef { kind: CHARACTER_KIND.to_string(), id: key.owner_id.clone() }),
+            label: Some(EntityRef {
+                kind: CHARACTER_KIND.to_string(),
+                id: key.owner_id.clone(),
+            }),
             ..text(CellKind::Mono, key.owner_id.clone())
         }
     } else {
@@ -387,7 +439,10 @@ pub(crate) fn owner_cell(key: &HoldingKey) -> Cell {
 
 fn holding_row(h: &AdminHolding) -> Row {
     Row {
-        entity: Some(EntityRef { kind: HOLDING_KIND.to_string(), id: holding_id(&h.key) }),
+        entity: Some(EntityRef {
+            kind: HOLDING_KIND.to_string(),
+            id: holding_id(&h.key),
+        }),
         cells: vec![
             text(CellKind::Text, h.item_name.clone()),
             text(CellKind::Ref, h.kind.clone()),
@@ -455,7 +510,12 @@ pub(crate) fn inventory_body(
 
 /// The "Inventory purges pending" attention item over inventory's purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Inventory purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Inventory purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {
@@ -511,8 +571,14 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool, help: Option<S
 pub(crate) fn grant_form(characters: Vec<String>, items: Vec<String>) -> FormSpec {
     FormSpec {
         fields: vec![
-            Field { mono: true, ..field(FIELD_CHARACTER, "Character", FieldKind::Enum(characters), true, None) },
-            Field { mono: true, ..field(FIELD_ITEM, "Item", FieldKind::Enum(items), true, None) },
+            Field {
+                mono: true,
+                ..field(FIELD_CHARACTER, "Character", FieldKind::Enum(characters), true, None)
+            },
+            Field {
+                mono: true,
+                ..field(FIELD_ITEM, "Item", FieldKind::Enum(items), true, None)
+            },
             Field {
                 default: Some("1".to_string()),
                 ..field(
@@ -523,7 +589,10 @@ pub(crate) fn grant_form(characters: Vec<String>, items: Vec<String>) -> FormSpe
                     Some(format!("1 to {MAX_HOLDING_QTY}, added to the character's stack")),
                 )
             },
-            Field { mono: true, ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false, None) },
+            Field {
+                mono: true,
+                ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false, None)
+            },
         ],
         hidden: BTreeMap::new(),
         submit_label: "Grant".to_string(),

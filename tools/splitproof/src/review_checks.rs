@@ -168,7 +168,11 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &F
         failed => failed,
     };
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[RV0{tag}] the review pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[RV0{tag}] the review pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
@@ -193,7 +197,11 @@ async fn cleanup_review(pool: &PgPool, repo: &str) -> Result<()> {
         "DELETE FROM review.merge_checks WHERE repository = $1",
         "DELETE FROM authz.grants WHERE kind = 'lorehub' AND resource = $1",
     ] {
-        sqlx::query(sql).bind(repo).execute(pool).await.with_context(|| format!("clean up: {sql}"))?;
+        sqlx::query(sql)
+            .bind(repo)
+            .execute(pool)
+            .await
+            .with_context(|| format!("clean up: {sql}"))?;
     }
     Ok(())
 }
@@ -227,12 +235,23 @@ async fn reviewers(pool: &PgPool, id: &str) -> Result<Vec<(String, String, Strin
 
 /// How many calls named `method` the fake answered for `repository` with a bearer.
 fn calls(fake: &FakeLore, repository: &[u8], method: &str) -> usize {
-    fake.seen(repository).iter().filter(|seen| seen.method == method && seen.bearer.is_some()).count()
+    fake.seen(repository)
+        .iter()
+        .filter(|seen| seen.method == method && seen.bearer.is_some())
+        .count()
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front: &str, nonce: &str, repository: &[u8],
-    tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    fake: &FakeLore,
+    front: &str,
+    nonce: &str,
+    repository: &[u8],
+    tag: &str,
+) -> Result<()> {
     let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .fetch_all(pool)
@@ -253,7 +272,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let a = friends_user(ctx, front, &format!("rv-a-{nonce}@test.local"), &format!("RvA{nonce}")).await?;
     let b = friends_user(ctx, front, &format!("rv-b-{nonce}@test.local"), &format!("RvB{nonce}")).await?;
     let repo = hex(repository);
-    let (main, feature, other) = (id(&format!("rv-main-{nonce}")), id(&format!("rv-feature-{nonce}")), id(&format!("rv-other-{nonce}")));
+    let (main, feature, other) = (
+        id(&format!("rv-main-{nonce}")),
+        id(&format!("rv-feature-{nonce}")),
+        id(&format!("rv-other-{nonce}")),
+    );
     let t0 = revision([&NONE, &NONE], &format!("rv-t0-{nonce}"));
     let s1 = revision([&t0.0, &NONE], &format!("rv-s1-{nonce}"));
     let s2 = revision([&t0.0, &NONE], &format!("rv-s2-{nonce}"));
@@ -263,17 +286,23 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     fake.set(
         repository,
         Repo {
-            branches: vec![wire_branch(&main, "main", &t0.0), wire_branch(&feature, "feature", &s1.0), wire_branch(&other, "other", &s2.0)],
+            branches: vec![
+                wire_branch(&main, "main", &t0.0),
+                wire_branch(&feature, "feature", &s1.0),
+                wire_branch(&other, "other", &s2.0),
+            ],
             revisions: vec![t0.clone(), s1.clone(), s2.clone()],
             ..Default::default()
         },
     );
-    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
-        .bind(repository)
-        .bind(format!("{NAME_PREFIX}{nonce}"))
-        .execute(pool)
-        .await
-        .context("register the pass's repository")?;
+    sqlx::query(
+        "INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)",
+    )
+    .bind(repository)
+    .bind(format!("{NAME_PREFIX}{nonce}"))
+    .execute(pool)
+    .await
+    .context("register the pass's repository")?;
     for user in [&a, &b] {
         sqlx::query(
             "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) \
@@ -300,10 +329,24 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
             "description": "opened by the split proof", "draft": 0, "labels": ["splitproof"], "reviewers": reviewers,
         })
     };
-    let (mr1_code, mr1_body) = friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests",
-        Some(create(&feature, "Merge feature", vec![b.handle.clone()]))).await?;
-    let (mr2_code, mr2_body) = friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests",
-        Some(create(&other, "Merge other", vec![]))).await?;
+    let (mr1_code, mr1_body) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        "/review/merge-requests",
+        Some(create(&feature, "Merge feature", vec![b.handle.clone()])),
+    )
+    .await?;
+    let (mr2_code, mr2_body) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        "/review/merge-requests",
+        Some(create(&other, "Merge other", vec![])),
+    )
+    .await?;
     let (mr1, mr2) = (text(&mr1_body, "/id").to_string(), text(&mr2_body, "/id").to_string());
     let mr1_row = merge_request(pool, &mr1).await?;
     let mr2_row = merge_request(pool, &mr2).await?;
@@ -311,7 +354,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let opened = poll_events(pool, "review.opened", &repo, 2).await?;
     let opened_mr1 = opened.iter().find(|(_, e)| text(e, "/merge_request_id") == mr1);
     let branch_gets = calls(fake, repository, "BranchGet");
-    let row = |source: &[u8]| Some((STATE_OPEN.to_string(), hex(source), hex(&t0.0), a.user_id.clone(), false));
+    let row = |source: &[u8]| {
+        Some((
+            STATE_OPEN.to_string(),
+            hex(source),
+            hex(&t0.0),
+            a.user_id.clone(),
+            false,
+        ))
+    };
     p.check(
         &format!("[RV1{tag}] the author opens two merge requests into main -> 201 each, rows with the source heads and base head the fake answers over BranchGet, the named reviewer requested, two review.opened, and lorehub read the heads with a bearer"),
         mr1_code == 201
@@ -353,13 +404,27 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     );
 
     // ---- [RV3] an approval with a body, then the author's read ---------------------------------
-    let (review_code, review_body) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr1}/review"),
-        Some(json!({ "verdict": VERDICT_APPROVE, "body": "Looks good" }))).await?;
+    let (review_code, review_body) = friends_call(
+        ctx,
+        front,
+        &b.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr1}/review"),
+        Some(json!({ "verdict": VERDICT_APPROVE, "body": "Looks good" })),
+    )
+    .await?;
     let approved = reviewers(pool, &mr1).await?;
     let reviewed = poll_events(pool, "review.reviewed", &repo, 1).await?;
     let commented_after = events(pool, "review.commented", &repo).await?;
-    let (get_code, view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
-        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (get_code, view) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 })),
+    )
+    .await?;
     let view_comments = view["comments"].as_array().map_or(0, Vec::len);
     p.check(
         &format!("[RV3{tag}] the reviewer approves with a body -> 200 approved, the reviewer row approved, one review.reviewed and still one review.commented; the author's get answers MR1 open with 1 approval and both comments"),
@@ -378,11 +443,25 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     );
 
     // ---- [RV4] close and reopen MR2 ------------------------------------------------------------
-    let (close_code, close_body) =
-        friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/close"), None).await?;
+    let (close_code, close_body) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr2}/close"),
+        None,
+    )
+    .await?;
     let closed_row = merge_request(pool, &mr2).await?.map(|row| row.0);
-    let (reopen_code, reopen_body) =
-        friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/reopen"), None).await?;
+    let (reopen_code, reopen_body) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr2}/reopen"),
+        None,
+    )
+    .await?;
     let reopened_row = merge_request(pool, &mr2).await?.map(|row| row.0);
     let closed = poll_events(pool, "review.closed", &repo, 1).await?;
     let reopened = poll_events(pool, "review.reopened", &repo, 1).await?;
@@ -422,7 +501,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     fake.set(
         repository,
         Repo {
-            branches: vec![wire_branch(&main, "main", &m.0), wire_branch(&feature, "feature", &s1.0), wire_branch(&other, "other", &s2.0)],
+            branches: vec![
+                wire_branch(&main, "main", &m.0),
+                wire_branch(&feature, "feature", &s1.0),
+                wire_branch(&other, "other", &s2.0),
+            ],
             revisions: vec![t0.clone(), s1.clone(), s2.clone(), m.clone()],
             ..Default::default()
         },
@@ -441,8 +524,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     }
     let mr2_after = merge_request(pool, &mr2).await?.map(|row| row.0);
     let revision_lists = calls(fake, repository, "RevisionList");
-    let (merged_get_code, merged_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
-        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (merged_get_code, merged_view) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 })),
+    )
+    .await?;
     p.check(
         &format!("[RV5{tag}] the fake's main moves T0 -> M (parents T0, S1) -> one lorehub.branch_pushed delivered to review.branch-pushed.v1, exactly one review.merged naming MR1 (source S1, target head M), MR1 merged with merged_at, the decoy MR2 (S2) still open, lorehub walked RevisionList with a bearer, and get through the front door answers merged"),
         pushed.len() == 1
@@ -470,7 +560,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let (b_code, b_rows) = inbox(ctx, front, &b).await?;
     let requested: Vec<&Row> = b_rows.iter().filter(|row| row.0 == "review.requested").collect();
     let want_requested = (
-        "review.requested".to_string(), mr1.clone(), a.handle.clone(), repo.clone(), "Merge feature".to_string(), String::new(),
+        "review.requested".to_string(),
+        mr1.clone(),
+        a.handle.clone(),
+        repo.clone(),
+        "Merge feature".to_string(),
+        String::new(),
     );
     p.check(
         &format!("[RV6{tag}] MR1 opened (not a draft) naming B -> notifications delivered review.opened and B's /notifications/list holds exactly one review.requested row: subject MR1, A's handle, the repository, MR1's title"),
@@ -482,11 +577,20 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     // A is MR2's author, so the comment's fan names A as a participant: only the actor rule keeps
     // A's inbox free of it. B is no reviewer of MR2, so B's one row comes from the mention alone.
     let mention = format!("@{} can you check the lighting?", b.handle);
-    let (mention_code, mention_body) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/comments"),
-        Some(json!({ "body": &mention, "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" }))).await?;
+    let (mention_code, mention_body) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr2}/comments"),
+        Some(json!({ "body": &mention, "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" })),
+    )
+    .await?;
     let mention_comment = text(&mention_body, "/id").to_string();
     let commented_all = poll_events(pool, "review.commented", &repo, 2).await?;
-    let mention_event = commented_all.iter().find(|(_, e)| !mention_comment.is_empty() && text(e, "/comment_id") == mention_comment);
+    let mention_event = commented_all
+        .iter()
+        .find(|(_, e)| !mention_comment.is_empty() && text(e, "/comment_id") == mention_comment);
     let mention_delivered = match mention_event {
         Some((event_id, _)) => inbox_delivered(pool, "notifications.review-commented.v1", event_id).await,
         None => 0,
@@ -501,9 +605,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let (a_code, a_rows) = inbox(ctx, front, &a).await?;
     let b_on_mr2: Vec<&Row> = b_rows.iter().filter(|row| row.1 == mr2).collect();
     let a_on_mr2: Vec<&Row> = a_rows.iter().filter(|row| row.1 == mr2).collect();
-    let a_commented_mr1 = a_rows.iter().filter(|row| row.0 == "review.commented" && row.1 == mr1 && row.2 == b.handle).count();
-    let want_mentioned =
-        ("review.mentioned".to_string(), mr2.clone(), a.handle.clone(), repo.clone(), "Merge other".to_string(), mention.clone());
+    let a_commented_mr1 = a_rows
+        .iter()
+        .filter(|row| row.0 == "review.commented" && row.1 == mr1 && row.2 == b.handle)
+        .count();
+    let want_mentioned = (
+        "review.mentioned".to_string(),
+        mr2.clone(),
+        a.handle.clone(),
+        repo.clone(),
+        "Merge other".to_string(),
+        mention.clone(),
+    );
     p.check(
         &format!("[RV7{tag}] A comments on MR2 mentioning B -> 201, notifications delivered the review.commented (mentioned_ids [B]); B's list holds exactly one MR2 row, review.mentioned with A's handle and the comment, and A's list none for MR2 (A, the author, is the actor) while it holds B's RV2 review.commented on MR1"),
         mention_code == 201
@@ -551,8 +664,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     let every_repository =
         || json!({ "repository": "", "state": "", "author_id": "", "reviewer_id": "", "cursor": "", "limit": 0 });
     let ids = |page: &Value| {
-        let mut ids: Vec<String> =
-            page["items"].as_array().into_iter().flatten().map(|item| text(item, "/id").to_string()).collect();
+        let mut ids: Vec<String> = page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| text(item, "/id").to_string())
+            .collect();
         ids.sort();
         ids
     };
@@ -561,10 +678,24 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         ids
     };
     let counts = |open: i64, merged: i64| json!({ "open": open, "draft": 0, "closed": 0, "merged": merged });
-    let (a_list_code, a_list) =
-        friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests/list", Some(every_repository())).await?;
-    let (b_list_code, b_list) =
-        friends_call(ctx, front, &b.token, Method::POST, "/review/merge-requests/list", Some(every_repository())).await?;
+    let (a_list_code, a_list) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        "/review/merge-requests/list",
+        Some(every_repository()),
+    )
+    .await?;
+    let (b_list_code, b_list) = friends_call(
+        ctx,
+        front,
+        &b.token,
+        Method::POST,
+        "/review/merge-requests/list",
+        Some(every_repository()),
+    )
+    .await?;
     p.check(
         &format!("[RV8{tag}] review.list with no repository: A, who reads only the pass's repository, gets MR1 and MR2 and counts open 1, merged 1, without the merge request of the repository only B reads; B's list holds all three and counts it"),
         a_list_code == 200
@@ -588,10 +719,24 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
         pairs.sort();
         pairs
     };
-    let (a_counts_code, a_counts) =
-        friends_call(ctx, front, &a.token, Method::POST, "/review/merge-requests/open-counts", Some(both())).await?;
-    let (b_counts_code, b_counts) =
-        friends_call(ctx, front, &b.token, Method::POST, "/review/merge-requests/open-counts", Some(both())).await?;
+    let (a_counts_code, a_counts) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        "/review/merge-requests/open-counts",
+        Some(both()),
+    )
+    .await?;
+    let (b_counts_code, b_counts) = friends_call(
+        ctx,
+        front,
+        &b.token,
+        Method::POST,
+        "/review/merge-requests/open-counts",
+        Some(both()),
+    )
+    .await?;
     let mut b_want = vec![(repo.clone(), 1), (unread.clone(), 1)];
     b_want.sort();
     p.check(
@@ -605,13 +750,37 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
 
     // ---- [RV10] the author edits MR2, another reader may not ----------------------------------
     let edit_path = format!("/review/merge-requests/{mr2}/edit");
-    let (title, description) = (format!("Merge other, edited {nonce}"), "edited by the split proof".to_string());
-    let (a_edit_code, a_edit) = friends_call(ctx, front, &a.token, Method::POST, &edit_path,
-        Some(json!({ "title": &title, "description": &description }))).await?;
-    let (b_edit_code, b_edit) = friends_call(ctx, front, &b.token, Method::POST, &edit_path,
-        Some(json!({ "title": "taken over by B", "description": "B is no author" }))).await?;
-    let (edited_get_code, edited_view) = friends_call(ctx, front, &b.token, Method::POST, &format!("/review/merge-requests/{mr2}/get"),
-        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (title, description) = (
+        format!("Merge other, edited {nonce}"),
+        "edited by the split proof".to_string(),
+    );
+    let (a_edit_code, a_edit) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &edit_path,
+        Some(json!({ "title": &title, "description": &description })),
+    )
+    .await?;
+    let (b_edit_code, b_edit) = friends_call(
+        ctx,
+        front,
+        &b.token,
+        Method::POST,
+        &edit_path,
+        Some(json!({ "title": "taken over by B", "description": "B is no author" })),
+    )
+    .await?;
+    let (edited_get_code, edited_view) = friends_call(
+        ctx,
+        front,
+        &b.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr2}/get"),
+        Some(json!({ "cursor": "", "limit": 0 })),
+    )
+    .await?;
     p.check(
         &format!("[RV10{tag}] the author edits MR2's title and description -> 200 with both; B, MR1's reviewer, who reads the repository, edits MR2 -> 403; B's get reads back the author's title and description"),
         a_edit_code == 200
@@ -639,12 +808,31 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, fake: &FakeLore, front:
     };
     let (new_side, old_side) = (side_of(comment.clone()).await?, side_of(old_comment.clone()).await?);
     let viewed_side = |view: &Value, id: &str| {
-        view["comments"].as_array().into_iter().flatten().find(|c| text(c, "/id") == id).map(|c| text(c, "/side").to_string())
+        view["comments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| text(c, "/id") == id)
+            .map(|c| text(c, "/side").to_string())
     };
-    let (mr1_get_code, mr1_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr1}/get"),
-        Some(json!({ "cursor": "", "limit": 0 }))).await?;
-    let (mr2_get_code, mr2_view) = friends_call(ctx, front, &a.token, Method::POST, &format!("/review/merge-requests/{mr2}/get"),
-        Some(json!({ "cursor": "", "limit": 0 }))).await?;
+    let (mr1_get_code, mr1_view) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr1}/get"),
+        Some(json!({ "cursor": "", "limit": 0 })),
+    )
+    .await?;
+    let (mr2_get_code, mr2_view) = friends_call(
+        ctx,
+        front,
+        &a.token,
+        Method::POST,
+        &format!("/review/merge-requests/{mr2}/get"),
+        Some(json!({ "cursor": "", "limit": 0 })),
+    )
+    .await?;
     let (new_read, old_read) = (viewed_side(&mr1_view, &comment), viewed_side(&mr2_view, &old_comment));
     p.check(
         &format!("[RV11{tag}] B comments on MR2's line 3 on side old -> 201; review.comments holds side new for RV2's comment and old for this one, and A's get of MR1 and MR2 reads each back"),
@@ -693,8 +881,14 @@ async fn inbox(ctx: &Ctx, front: &str, user: &FriendUser) -> Result<(u16, Vec<Ro
     let rows = items
         .iter()
         .map(|item| {
-            (field(item, "kind"), field(item, "subject"), field(item, "actor_handle"), field(item, "repository"), field(item, "title"),
-                field(item, "body"))
+            (
+                field(item, "kind"),
+                field(item, "subject"),
+                field(item, "actor_handle"),
+                field(item, "repository"),
+                field(item, "title"),
+                field(item, "body"),
+            )
         })
         .collect();
     Ok((code, rows))
@@ -777,8 +971,15 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendUser, t: &FriendUser, ta
 /// `[DL16]`: `s`'s merge request and viewed file gone, `s`'s comment and reviewer row on `t`'s
 /// merge request kept with the handle cleared, `t`'s rows untouched, the tombstone planted and
 /// swept, and both cursors at or past the event that drove them. Deletes the fixture.
-pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendUser, &FriendUser), repo: &str,
-    (planted, swept): (bool, bool), (deleted, fire): (&str, &str), tag: &str) -> Result<()> {
+pub(super) async fn check_purge(
+    pool: &PgPool,
+    p: &mut Proof,
+    (s, t): (&FriendUser, &FriendUser),
+    repo: &str,
+    (planted, swept): (bool, bool),
+    (deleted, fire): (&str, &str),
+    tag: &str,
+) -> Result<()> {
     let authored: Vec<(String, i64)> = sqlx::query_as(
         "SELECT author_id, count(*) FROM review.merge_requests WHERE repository = $1 GROUP BY author_id ORDER BY author_id",
     )

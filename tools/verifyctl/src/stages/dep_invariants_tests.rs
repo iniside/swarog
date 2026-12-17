@@ -33,7 +33,10 @@ fn with_package(lock: &str, name: &str, version: &str) -> String {
 fn one_axum_and_no_aws_lc_hold() {
     assert_eq!(lock_findings(ONE_AXUM), Vec::<String>::new());
     // The same version listed twice (two sources) is still one version.
-    assert_eq!(lock_findings(&with_package(ONE_AXUM, "axum", "0.7.9")), Vec::<String>::new());
+    assert_eq!(
+        lock_findings(&with_package(ONE_AXUM, "axum", "0.7.9")),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -82,7 +85,10 @@ fn a_failing_cargo_tree_is_red() {
     for stdout in ["", TREE] {
         let findings = tree_findings(false, stdout, stderr);
         assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].contains("failed") && findings[0].contains("--locked"), "{findings:?}");
+        assert!(
+            findings[0].contains("failed") && findings[0].contains("--locked"),
+            "{findings:?}"
+        );
     }
 }
 
@@ -101,9 +107,11 @@ fn workspace_root() -> std::path::PathBuf {
 
 #[test]
 fn the_workspace_lock_holds_the_invariants() {
-    let lock =
-        std::fs::read_to_string(workspace_root().join("Cargo.lock")).expect("read Cargo.lock");
-    assert!(lock_packages(&lock).iter().any(|(name, _)| *name == "tonic"), "lock parse");
+    let lock = std::fs::read_to_string(workspace_root().join("Cargo.lock")).expect("read Cargo.lock");
+    assert!(
+        lock_packages(&lock).iter().any(|(name, _)| *name == "tonic"),
+        "lock parse"
+    );
     assert_eq!(lock_findings(&lock), Vec::<String>::new());
 }
 

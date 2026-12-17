@@ -39,7 +39,11 @@ fn sequence(position: &str) -> Result<Option<u64>, (StatusCode, &'static str)> {
     if position.is_empty() {
         return Ok(None);
     }
-    position.strip_prefix('n').and_then(|n| n.parse().ok()).map(Some).ok_or((INVALID, "malformed cursor"))
+    position
+        .strip_prefix('n')
+        .and_then(|n| n.parse().ok())
+        .map(Some)
+        .ok_or((INVALID, "malformed cursor"))
 }
 
 impl Inbox {
@@ -61,7 +65,11 @@ impl Inbox {
             "file": "",
             "line": 0,
         });
-        self.rows.push(Row { seq, user_id: user_id.to_string(), value: value.clone() });
+        self.rows.push(Row {
+            seq,
+            user_id: user_id.to_string(),
+            value: value.clone(),
+        });
         value
     }
 
@@ -69,7 +77,11 @@ impl Inbox {
     /// one of `merge_requests` also sets that merge request's `number` unless `fields` sets one, as notifications
     /// copies it from the event.
     pub(crate) fn amend(&mut self, id: &str, fields: Value, merge_requests: &[Value]) {
-        let row = self.rows.iter_mut().find(|r| r.value["id"] == id).expect("no such notification");
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| r.value["id"] == id)
+            .expect("no such notification");
         let fields = fields.as_object().expect("an object");
         if let Some(subject) = fields.get("subject") {
             if let Some(mr) = merge_requests.iter().find(|m| &m["id"] == subject) {
@@ -104,7 +116,11 @@ impl Inbox {
             _ => return Err((INVALID, "unread_only must be 0 or 1")),
         };
         let after = sequence(&text(body, "cursor"))?;
-        let unread = self.rows.iter().filter(|r| r.user_id == caller && r.value["read_at"] == "").count();
+        let unread = self
+            .rows
+            .iter()
+            .filter(|r| r.user_id == caller && r.value["read_at"] == "")
+            .count();
         let mut rows: Vec<&Row> = self
             .matching(caller, body)
             .into_iter()
@@ -113,10 +129,17 @@ impl Inbox {
             .collect();
         let has_more = rows.len() > limit;
         rows.truncate(limit);
-        let next_cursor = rows.last().filter(|_| has_more).map(|r| position(r.seq)).unwrap_or_default();
+        let next_cursor = rows
+            .last()
+            .filter(|_| has_more)
+            .map(|r| position(r.seq))
+            .unwrap_or_default();
         let newest = rows.first().map(|r| position(r.seq)).unwrap_or_default();
         let items: Vec<&Value> = rows.iter().map(|r| &r.value).collect();
-        Ok(Json(json!({ "items": items, "next_cursor": next_cursor, "newest": newest, "unread": unread })).into_response())
+        Ok(
+            Json(json!({ "items": items, "next_cursor": next_cursor, "newest": newest, "unread": unread }))
+                .into_response(),
+        )
     }
 
     fn mark_all_read(&mut self, caller: &str, body: &Value) -> Answer {
@@ -137,7 +160,10 @@ impl Inbox {
 
     /// An id that is not uuid text, or another user's, names no row: NotFound, never Forbidden.
     fn mark_read(&mut self, caller: &str, id: &str) -> Answer {
-        let row = self.rows.iter_mut().find(|r| is_uuid_text(id) && r.user_id == caller && r.value["id"] == id);
+        let row = self
+            .rows
+            .iter_mut()
+            .find(|r| is_uuid_text(id) && r.user_id == caller && r.value["id"] == id);
         let row = row.ok_or((StatusCode::NOT_FOUND, ""))?;
         if row.value["read_at"] == "" {
             row.value["read_at"] = json!(NOW);

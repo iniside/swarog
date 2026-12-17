@@ -14,20 +14,16 @@ use sqlx::PgPool;
 use crate::projection::GROUPS_USERS_PER_FIRE;
 use crate::service::{NO_SUCH_USER, USER_DELETED};
 use crate::store::Store;
-use crate::tests::{
-    cleanup_groups, fixed_uuid, test_pool, with_cleanup, wired, FakeDirectory, DB_LOCK,
-};
+use crate::tests::{cleanup_groups, fixed_uuid, test_pool, wired, with_cleanup, FakeDirectory, DB_LOCK};
 use crate::Service;
 
 async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
-    sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM groups.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-    .map(|(s,)| s)
+    sqlx::query_as::<_, (Option<String>,)>("SELECT swept_at::text FROM groups.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .map(|(s,)| s)
 }
 
 async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
@@ -55,15 +51,13 @@ async fn group_exists(pool: &PgPool, group_id: &str) -> bool {
 }
 
 async fn membership_exists(pool: &PgPool, group_id: &str, user_id: &str) -> bool {
-    sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM groups.memberships WHERE group_id = $1::uuid AND user_id = $2::uuid",
-    )
-    .bind(group_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-    .is_some()
+    sqlx::query_scalar::<_, i32>("SELECT 1 FROM groups.memberships WHERE group_id = $1::uuid AND user_id = $2::uuid")
+        .bind(group_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .is_some()
 }
 
 async fn member_left_count(pool: &PgPool, user_id: &str, reason: &str) -> i64 {
@@ -89,19 +83,27 @@ async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let pid = fixed_uuid(0x01);
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
 
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM groups.purged_users WHERE user_id = $1::uuid")
-            .bind(&pid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM groups.purged_users WHERE user_id = $1::uuid")
+        .bind(&pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -140,14 +142,12 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
     svc.join(Identity::user(&two_admin_b), two_group.clone()).await.unwrap();
     // Promote the second member to admin directly — this test targets the SWEEP's
     // dissolution logic, not the promote contract.
-    sqlx::query(
-        "UPDATE groups.memberships SET role = 'admin' WHERE group_id = $1::uuid AND user_id = $2::uuid",
-    )
-    .bind(&two_group)
-    .bind(&two_admin_b)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE groups.memberships SET role = 'admin' WHERE group_id = $1::uuid AND user_id = $2::uuid")
+        .bind(&two_group)
+        .bind(&two_admin_b)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let group_ids = vec![solo_group.clone(), two_group.clone()];
     with_cleanup(&pool, group_ids, {
@@ -160,8 +160,14 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
         let two_group = two_group.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &solo_admin, "SoloAdmin#0001").await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &two_admin_a, "TwoAdminA#0002").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &solo_admin, "SoloAdmin#0001")
+                .await
+                .unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &two_admin_a, "TwoAdminA#0002")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &solo_admin).await;
             assert_claimed_by_the_next_fire(&pool, &two_admin_a).await;
@@ -170,7 +176,10 @@ async fn sweep_dissolves_a_sole_admins_group_but_not_a_two_admin_group() {
             svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            assert!(!group_exists(&pool, &solo_group).await, "a sole admin's group must be DISSOLVED");
+            assert!(
+                !group_exists(&pool, &solo_group).await,
+                "a sole admin's group must be DISSOLVED"
+            );
             assert!(
                 group_exists(&pool, &two_group).await,
                 "a group with a SURVIVING second admin must NOT be dissolved"
@@ -241,7 +250,10 @@ async fn sweep_never_dissolves_a_group_over_a_purged_users_pending_relation() {
         let group_id = group_id.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pending, "PendingGuest#0002").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pending, "PendingGuest#0002")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pending).await;
 
@@ -313,7 +325,10 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
         let group_ids = group_ids.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &user, "CapUser#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &user, "CapUser#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &user).await;
 
@@ -321,14 +336,15 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
             svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            let (remaining,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM groups.groups WHERE id = ANY($1::uuid[])",
-            )
-            .bind(&group_ids)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(remaining, 1, "one fire must dissolve exactly GROUPS_PER_FIRE groups, not all");
+            let (remaining,): (i64,) = sqlx::query_as("SELECT count(*) FROM groups.groups WHERE id = ANY($1::uuid[])")
+                .bind(&group_ids)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                remaining, 1,
+                "one fire must dissolve exactly GROUPS_PER_FIRE groups, not all"
+            );
             assert!(
                 purge_swept_at(&pool, &user).await.flatten().is_none(),
                 "the per-fire cap must leave the tombstone UNSTAMPED"
@@ -338,13 +354,11 @@ async fn sweep_hits_the_per_fire_group_cap_leaving_swept_at_null_until_the_next_
             svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
 
-            let (remaining2,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM groups.groups WHERE id = ANY($1::uuid[])",
-            )
-            .bind(&group_ids)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            let (remaining2,): (i64,) = sqlx::query_as("SELECT count(*) FROM groups.groups WHERE id = ANY($1::uuid[])")
+                .bind(&group_ids)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
             assert_eq!(remaining2, 0, "the next fire must finish the last group");
             assert!(
                 purge_swept_at(&pool, &user).await.flatten().is_some(),
@@ -372,7 +386,10 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
     dir.insert(&other, "Other#0002");
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &purged, "Purged#0001")
+        .await
+        .unwrap();
     drop(conn);
 
     let e = svc
@@ -419,7 +436,11 @@ async fn assert_next_fire_claims_only(pool: &PgPool, ours: &[String], expected_l
         claimed.iter().all(|id| ours.contains(id)),
         "precondition: the next fire claims a foreign tombstone: {claimed:?}"
     );
-    assert_eq!(claimed.len(), expected_len, "precondition: the next fire claims {claimed:?}");
+    assert_eq!(
+        claimed.len(),
+        expected_len,
+        "precondition: the next fire claims {claimed:?}"
+    );
 }
 
 async fn unstamped_tombstones(pool: &PgPool, ids: &[String]) -> Vec<String> {
@@ -467,13 +488,11 @@ where
     }
     if !matches!(outcome, Ok(Ok(()))) {
         for app in &apps {
-            sqlx::query(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-            )
-            .bind(app)
-            .execute(pool)
-            .await
-            .unwrap();
+            sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1")
+                .bind(app)
+                .execute(pool)
+                .await
+                .unwrap();
         }
     }
     cleanup_users(pool, &users).await;
@@ -548,21 +567,11 @@ async fn parked_on_advisory<T>(
     }
 }
 
-async fn wait_advisory_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    key: i64,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_advisory_parked<T>(pool: &PgPool, app: &str, key: i64, racer: &tokio::task::JoinHandle<T>) -> bool {
     parked_on_advisory(pool, app, &[key], racer).await.is_some()
 }
 
-async fn wait_xact_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    xid: &str,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_xact_parked<T>(pool: &PgPool, app: &str, xid: &str, racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -639,7 +648,10 @@ async fn taken_group_key(pool: &PgPool, svc: &Service, group_id: &str) -> i64 {
 
 async fn plant(svc: &Service, pool: &PgPool, user_id: &str, handle: &str) {
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, user_id, handle).await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, user_id, handle)
+        .await
+        .unwrap();
 }
 
 async fn swept(pool: &PgPool, user_id: &str) -> bool {
@@ -664,13 +676,21 @@ async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let hex = canon.replace('-', "");
 
     let key = taken_user_key(&pool, &svc, canon).await;
-    assert_eq!(key, taken_user_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &canon.to_uppercase()).await,
+        "case must not change the key"
+    );
     assert_eq!(
         key,
         taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphens must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &hex).await,
+        "hyphens must not change the key"
+    );
     assert_ne!(
         key,
         taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
@@ -719,8 +739,7 @@ async fn sweep_waits_for_an_in_flight_create_and_dissolves_its_group() {
                 }
             });
             assert!(
-                wait_advisory_parked(&pool, &create_app, asyncevents::store::WRITER_LOCK_KEY, &create)
-                    .await,
+                wait_advisory_parked(&pool, &create_app, asyncevents::store::WRITER_LOCK_KEY, &create).await,
                 "create must be held at its event append, past its guard and its INSERTs"
             );
 
@@ -735,9 +754,15 @@ async fn sweep_waits_for_an_in_flight_create_and_dissolves_its_group() {
                 .expect("the create passed its guard before the tombstone");
             assert_eq!(finish("race-1 sweep", sweep).await, Ok(()));
 
-            assert!(!group_exists(&pool, &group.id).await, "the in-flight create's group survived the erasure");
+            assert!(
+                !group_exists(&pool, &group.id).await,
+                "the in-flight create's group survived the erasure"
+            );
             assert!(!membership_exists(&pool, &group.id, &pid).await);
-            assert_eq!(member_left_count(&pool, &pid, groupsevents::REASON_ACCOUNT_DELETED).await, 1);
+            assert_eq!(
+                member_left_count(&pool, &pid, groupsevents::REASON_ACCOUNT_DELETED).await,
+                1
+            );
             assert!(swept(&pool, &pid).await, "the fire must stamp swept_at");
             assert!(parked, "the sweep must have parked on the user's advisory lock");
         }
@@ -807,8 +832,14 @@ async fn sweep_waits_for_an_in_flight_join_and_purges_its_membership() {
                 "the in-flight join's membership survived the erasure"
             );
             assert!(membership_exists(&pool, &group_id, &owner).await, "the owner must stay");
-            assert!(group_exists(&pool, &group_id).await, "a group with its admin left must stay");
-            assert_eq!(member_left_count(&pool, &joiner, groupsevents::REASON_ACCOUNT_DELETED).await, 1);
+            assert!(
+                group_exists(&pool, &group_id).await,
+                "a group with its admin left must stay"
+            );
+            assert_eq!(
+                member_left_count(&pool, &joiner, groupsevents::REASON_ACCOUNT_DELETED).await,
+                1
+            );
             assert!(swept(&pool, &joiner).await, "the fire must stamp swept_at");
             assert!(parked, "the sweep must have parked on the joiner's advisory lock");
         }
@@ -877,7 +908,10 @@ async fn sweep_waits_for_an_in_flight_invite_and_purges_the_invitation() {
                 "the in-flight invitation survived the erasure"
             );
             assert!(group_exists(&pool, &group_id).await);
-            assert_eq!(member_left_count(&pool, &target, groupsevents::REASON_ACCOUNT_DELETED).await, 1);
+            assert_eq!(
+                member_left_count(&pool, &target, groupsevents::REASON_ACCOUNT_DELETED).await,
+                1
+            );
             assert!(swept(&pool, &target).await, "the fire must stamp swept_at");
             assert!(parked, "the sweep must have parked on the target's advisory lock");
         }
@@ -914,13 +948,12 @@ async fn join_parks_behind_an_open_sweep_then_answers_user_deleted() {
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
             svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
-            let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid",
-            )
-            .bind(&joiner)
-            .fetch_one(&mut *sweep_tx)
-            .await
-            .unwrap();
+            let stamped: bool =
+                sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid")
+                    .bind(&joiner)
+                    .fetch_one(&mut *sweep_tx)
+                    .await
+                    .unwrap();
             assert!(stamped, "the open sweep must have locked and swept this user");
 
             let join = tokio::spawn({
@@ -935,14 +968,20 @@ async fn join_parks_behind_an_open_sweep_then_answers_user_deleted() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &join_app, lock_key, &join).await;
-            assert!(parked, "the join must park on the joiner's lock while the sweep is open");
+            assert!(
+                parked,
+                "the join must park on the joiner's lock while the sweep is open"
+            );
 
             sweep_tx.commit().await.unwrap();
             assert_eq!(
                 finish("race-2 join", join).await,
                 Err((Status::Conflict, USER_DELETED.to_string()))
             );
-            assert!(!membership_exists(&pool, &group_id, &joiner).await, "the refused join must add no row");
+            assert!(
+                !membership_exists(&pool, &group_id, &joiner).await,
+                "the refused join must add no row"
+            );
         }
     })
     .await;
@@ -977,13 +1016,12 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_user() {
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
             svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
-            let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid",
-            )
-            .bind(&target)
-            .fetch_one(&mut *sweep_tx)
-            .await
-            .unwrap();
+            let stamped: bool =
+                sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM groups.purged_users WHERE user_id = $1::uuid")
+                    .bind(&target)
+                    .fetch_one(&mut *sweep_tx)
+                    .await
+                    .unwrap();
             assert!(stamped, "the open sweep must have locked and swept this user");
 
             let invite = tokio::spawn({
@@ -997,7 +1035,10 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_user() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &invite_app, lock_key, &invite).await;
-            assert!(parked, "the invite must park on the target's lock while the sweep is open");
+            assert!(
+                parked,
+                "the invite must park on the target's lock while the sweep is open"
+            );
 
             sweep_tx.commit().await.unwrap();
             assert_eq!(
@@ -1005,7 +1046,10 @@ async fn invite_parks_behind_an_open_sweep_then_answers_no_such_user() {
                 Err((Status::NotFound, NO_SUCH_USER.to_string())),
                 "a purged target must get exactly the directory-miss answer"
             );
-            assert!(!membership_exists(&pool, &group_id, &target).await, "the refused invite must add no row");
+            assert!(
+                !membership_exists(&pool, &group_id, &target).await,
+                "the refused invite must add no row"
+            );
         }
     })
     .await;
@@ -1026,7 +1070,11 @@ async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
     with_purge_cleanup(&pool, apps, vec![pid.clone()], {
         let (pool, svc) = (pool.clone(), svc.clone());
         async move {
-            assert_eq!(purge_swept_at(&pool, &pid).await, None, "precondition: no tombstone yet");
+            assert_eq!(
+                purge_swept_at(&pool, &pid).await,
+                None,
+                "precondition: no tombstone yet"
+            );
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
             svc.store.lock_user_tx(&mut gate, &pid).await.unwrap();
@@ -1043,7 +1091,10 @@ async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the user's lock before its tombstone read");
+            assert!(
+                parked,
+                "the create must park on the user's lock before its tombstone read"
+            );
 
             plant(&svc, &pool, &pid, "Guard#0001").await;
             gate.rollback().await.unwrap();
@@ -1052,14 +1103,15 @@ async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
                 finish("guard-order create", create).await,
                 Err((Status::Conflict, USER_DELETED.to_string()))
             );
-            let created: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM groups.groups WHERE creator_id = $1::uuid",
-            )
-            .bind(&pid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(created, 0, "a create that read the tombstone before the lock would insert after the release");
+            let created: i64 = sqlx::query_scalar("SELECT count(*) FROM groups.groups WHERE creator_id = $1::uuid")
+                .bind(&pid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                created, 0,
+                "a create that read the tombstone before the lock would insert after the release"
+            );
         }
     })
     .await;
@@ -1088,7 +1140,11 @@ async fn join_takes_the_user_lock_before_it_reads_the_tombstone() {
                 .await
                 .unwrap()
                 .id;
-            assert_eq!(purge_swept_at(&pool, &joiner).await, None, "precondition: no tombstone yet");
+            assert_eq!(
+                purge_swept_at(&pool, &joiner).await,
+                None,
+                "precondition: no tombstone yet"
+            );
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
             svc.store.lock_user_tx(&mut gate, &joiner).await.unwrap();
@@ -1105,7 +1161,10 @@ async fn join_takes_the_user_lock_before_it_reads_the_tombstone() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &join_app, lock_key, &join).await;
-            assert!(parked, "the join must park on the joiner's lock before its tombstone read");
+            assert!(
+                parked,
+                "the join must park on the joiner's lock before its tombstone read"
+            );
 
             plant(&svc, &pool, &joiner, "GuardJoiner#0002").await;
             gate.rollback().await.unwrap();
@@ -1146,7 +1205,11 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
                 .await
                 .unwrap()
                 .id;
-            assert_eq!(purge_swept_at(&pool, &target).await, None, "precondition: no tombstone yet");
+            assert_eq!(
+                purge_swept_at(&pool, &target).await,
+                None,
+                "precondition: no tombstone yet"
+            );
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
             svc.store.lock_user_tx(&mut gate, &target).await.unwrap();
@@ -1162,7 +1225,10 @@ async fn invite_takes_the_target_lock_before_it_reads_the_target_tombstone() {
                 }
             });
             let parked = wait_advisory_parked(&pool, &invite_app, lock_key, &invite).await;
-            assert!(parked, "the invite must park on the target's lock before its tombstone read");
+            assert!(
+                parked,
+                "the invite must park on the target's lock before its tombstone read"
+            );
 
             plant(&svc, &pool, &target, "GuardTarget#0002").await;
             gate.rollback().await.unwrap();
@@ -1252,10 +1318,17 @@ async fn sweep_takes_every_user_lock_before_a_group_lock() {
                 (Ok(()), Err((Status::Conflict, USER_DELETED.to_string()))),
                 "neither side may fail with a deadlock (40P01)"
             );
-            assert_eq!(parked_on, Some(b_key), "the join must park on b's lock, taken before G1");
+            assert_eq!(
+                parked_on,
+                Some(b_key),
+                "the join must park on b's lock, taken before G1"
+            );
             assert!(!group_exists(&pool, &g1).await, "a's purge must dissolve G1");
             assert!(!membership_exists(&pool, &g1, &b).await);
-            assert!(swept(&pool, &a).await && swept(&pool, &b).await, "both users must be purged");
+            assert!(
+                swept(&pool, &a).await && swept(&pool, &b).await,
+                "both users must be purged"
+            );
         }
     })
     .await;
@@ -1299,7 +1372,10 @@ async fn invite_to_a_full_group_answers_no_such_user_for_a_purged_target() {
                 .unwrap_err();
             assert_eq!(
                 (full.status, full.msg.as_str()),
-                (Status::Conflict, format!("group is full at {MAX_MEMBERS} members").as_str()),
+                (
+                    Status::Conflict,
+                    format!("group is full at {MAX_MEMBERS} members").as_str()
+                ),
                 "control: the group must be full"
             );
 
@@ -1366,7 +1442,10 @@ async fn skipped_at(pool: &PgPool, user_id: &str) -> Option<String> {
 
 async fn sweep_under_lock_timeout(pool: &PgPool, svc: &Service) {
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL lock_timeout = '200ms'").execute(&mut *tx).await.unwrap();
+    sqlx::query("SET LOCAL lock_timeout = '200ms'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     svc.sweep_purged_users(&mut tx).await.unwrap();
     tx.commit().await.unwrap();
 }
@@ -1409,7 +1488,10 @@ async fn a_skipped_user_rotates_behind_fresh_tombstones_and_is_purged_later() {
             let first_skip = skipped_at(&pool, &skipped).await;
             assert!(first_skip.is_some(), "a group error must stamp skipped_at");
             assert!(!swept(&pool, &skipped).await, "a skipped user must stay unswept");
-            assert!(group_exists(&pool, &group_id).await, "the failed group must be rolled back");
+            assert!(
+                group_exists(&pool, &group_id).await,
+                "the failed group must be rolled back"
+            );
 
             for (i, id) in fresh.iter().enumerate() {
                 plant(&svc, &pool, id, &format!("Rotation#{:04}", i + 1)).await;
@@ -1624,18 +1706,30 @@ async fn invite_releases_both_locks_before_it_answers_a_purged_target() {
     let mut control = racer.store.pool.begin().await.unwrap();
     racer.store.lock_user_tx(&mut control, &target).await.unwrap();
     racer.store.lock_group_tx(&mut control, &group_id).await.unwrap();
-    let seen = (probe_holds_advisory(&app, user_key), probe_holds_advisory(&app, group_key));
+    let seen = (
+        probe_holds_advisory(&app, user_key),
+        probe_holds_advisory(&app, group_key),
+    );
     control.rollback().await.unwrap();
 
     let invited = racer
         .invite(Identity::user(&admin), group_id.clone(), "ReleaseTarget#0002".into())
         .await;
-    let held = (probe_holds_advisory(&app, user_key), probe_holds_advisory(&app, group_key));
+    let held = (
+        probe_holds_advisory(&app, user_key),
+        probe_holds_advisory(&app, group_key),
+    );
     drop(racer);
     cleanup_users(&pool, &[admin.clone(), target.clone()]).await;
 
     assert_eq!(seen, (true, true), "the probe must see the racer's held locks");
-    let Err(e) = invited else { panic!("an invite of a purged target must be refused") };
+    let Err(e) = invited else {
+        panic!("an invite of a purged target must be refused")
+    };
     assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NO_SUCH_USER));
-    assert_eq!(held, (false, false), "a refused invite must not leave its transaction's locks held");
+    assert_eq!(
+        held,
+        (false, false),
+        "a refused invite must not leave its transaction's locks held"
+    );
 }

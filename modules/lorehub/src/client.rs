@@ -25,12 +25,15 @@ use hyper_util::rt::TokioIo;
 use lore_wire::lore::model::v1::Address;
 use lore_wire::lore::notification::notification_service_client::NotificationServiceClient;
 use lore_wire::lore::notification::{Event, SubscribeRequest};
+use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
+use lore_wire::lore::repository::v1::{
+    repository_get_request, RepositoryCreateRequest, RepositoryDeleteRequest, RepositoryGetRequest,
+};
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{
-    branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse, RevisionListRequest,
+    branch_get_request, revision_list_request, BranchGetRequest, BranchListRequest, BranchListResponse,
+    RevisionListRequest,
 };
-use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
-use lore_wire::lore::repository::v1::{repository_get_request, RepositoryCreateRequest, RepositoryDeleteRequest, RepositoryGetRequest};
 use lore_wire::lore::storage::v1::storage_service_client::StorageServiceClient;
 use lore_wire::lore::storage::v1::GetResponse;
 use lore_wire::urc::lock::lock_service_client::LockServiceClient;
@@ -160,7 +163,10 @@ impl LoreClient {
         // its scheme and authority, not the plain URI's (tonic's AddOrigin rewrites each request).
         let plain: Uri = format!("http://{authority}").parse()?;
         let connector = Connector {
-            tls: config.tls.as_ref().map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
+            tls: config
+                .tls
+                .as_ref()
+                .map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
         };
         let channel = Endpoint::from(plain)
             .origin(config.url.clone())
@@ -169,16 +175,25 @@ impl LoreClient {
             .keep_alive_timeout(KEEPALIVE_TIMEOUT)
             .keep_alive_while_idle(true)
             .connect_with_connector_lazy(connector);
-        Ok(LoreClient { channel, tokens, deadline })
+        Ok(LoreClient {
+            channel,
+            tokens,
+            deadline,
+        })
     }
 
     /// The event stream of `repository`, once loreserver answered its headers. Only the wait for
     /// the headers has the deadline; the stream itself has none.
     pub(crate) async fn subscribe(&self, repository: &RepositoryId) -> anyhow::Result<Streaming<Event>> {
         self.authorized("Subscribe", |token| async move {
-            let message = SubscribeRequest { repository: Bytes::copy_from_slice(repository) };
+            let message = SubscribeRequest {
+                repository: Bytes::copy_from_slice(repository),
+            };
             let request = self.request(message, Some(repository), &token, None)?;
-            Ok(NotificationServiceClient::new(self.channel.clone()).subscribe(request).await?.into_inner())
+            Ok(NotificationServiceClient::new(self.channel.clone())
+                .subscribe(request)
+                .await?
+                .into_inner())
         })
         .await
     }
@@ -186,14 +201,22 @@ impl LoreClient {
     /// Releases the lock on `path` (`hash`) of `branch` in `repository` whoever holds it:
     /// loreserver skips the owner check for a caller holding `owner` or `admin` there, which the
     /// service client's global lorehub role gives. The resource is sent as the lock `Query` answered it.
-    pub(crate) async fn unlock(&self, repository: &RepositoryId, branch: &[u8], hash: &[u8], path: &str) -> anyhow::Result<()> {
+    pub(crate) async fn unlock(
+        &self,
+        repository: &RepositoryId,
+        branch: &[u8],
+        hash: &[u8],
+        path: &str,
+    ) -> anyhow::Result<()> {
         self.authorized("Unlock", |token| async move {
             let resource = Resource {
                 branch: Bytes::copy_from_slice(branch),
                 hash: Bytes::copy_from_slice(hash),
                 description: path.to_owned(),
             };
-            let message = UnlockRequest { resources: vec![resource] };
+            let message = UnlockRequest {
+                resources: vec![resource],
+            };
             let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
             LockServiceClient::new(self.channel.clone()).unlock(request).await?;
             Ok(())
@@ -209,10 +232,20 @@ impl LoreClient {
             let branch = Bytes::copy_from_slice(branch);
             let mut client = LegacyRevisionServiceClient::new(self.channel.clone());
             if on {
-                let request = self.request(BranchProtectRequest { branch }, Some(repository), &token, Some(self.deadline))?;
+                let request = self.request(
+                    BranchProtectRequest { branch },
+                    Some(repository),
+                    &token,
+                    Some(self.deadline),
+                )?;
                 client.branch_protect(request).await?;
             } else {
-                let request = self.request(BranchUnprotectRequest { branch }, Some(repository), &token, Some(self.deadline))?;
+                let request = self.request(
+                    BranchUnprotectRequest { branch },
+                    Some(repository),
+                    &token,
+                    Some(self.deadline),
+                )?;
                 client.branch_unprotect(request).await?;
             }
             Ok(())
@@ -235,7 +268,9 @@ impl LoreClient {
                 creator: None,
             };
             let request = self.request(message, None, &token, Some(self.deadline))?;
-            RepositoryServiceClient::new(self.channel.clone()).repository_create(request).await?;
+            RepositoryServiceClient::new(self.channel.clone())
+                .repository_create(request)
+                .await?;
             Ok(())
         })
         .await
@@ -246,9 +281,13 @@ impl LoreClient {
     /// one the client may not reach, is `NOT_FOUND` in [`Answered`].
     pub(crate) async fn delete_repository(&self, repository: &RepositoryId) -> anyhow::Result<()> {
         self.authorized("RepositoryDelete", |token| async move {
-            let message = RepositoryDeleteRequest { id: Bytes::copy_from_slice(repository) };
+            let message = RepositoryDeleteRequest {
+                id: Bytes::copy_from_slice(repository),
+            };
             let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-            RepositoryServiceClient::new(self.channel.clone()).repository_delete(request).await?;
+            RepositoryServiceClient::new(self.channel.clone())
+                .repository_delete(request)
+                .await?;
             Ok(())
         })
         .await
@@ -263,7 +302,10 @@ impl LoreClient {
                 let query = repository_get_request::Query::Id(Bytes::copy_from_slice(repository));
                 let message = RepositoryGetRequest { query: Some(query) };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                match RepositoryServiceClient::new(self.channel.clone()).repository_get(request).await {
+                match RepositoryServiceClient::new(self.channel.clone())
+                    .repository_get(request)
+                    .await
+                {
                     Ok(answer) => Ok(answer.into_inner().repository),
                     Err(status) if status.code() == Code::NotFound => Ok(None),
                     Err(status) => Err(status),
@@ -281,7 +323,10 @@ impl LoreClient {
                 let query = branch_get_request::Query::Id(Bytes::copy_from_slice(branch));
                 let message = BranchGetRequest { query: Some(query) };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                match RevisionServiceClient::new(self.channel.clone()).branch_get(request).await {
+                match RevisionServiceClient::new(self.channel.clone())
+                    .branch_get(request)
+                    .await
+                {
                     Ok(answer) => Ok(answer.into_inner().branch),
                     Err(status) if status.code() == Code::NotFound => Ok(None),
                     Err(status) => Err(status),
@@ -309,7 +354,10 @@ impl LoreClient {
                 let start = revision_list_request::Start::Signature(Bytes::copy_from_slice(signature));
                 let message = RevisionListRequest { start: Some(start) };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                match RevisionServiceClient::new(self.channel.clone()).revision_list(request).await {
+                match RevisionServiceClient::new(self.channel.clone())
+                    .revision_list(request)
+                    .await
+                {
                     Ok(answer) => Ok(Some(answer.into_inner().items)),
                     Err(status) if status.code() == Code::NotFound => Ok(None),
                     Err(status) => Err(status),
@@ -340,7 +388,11 @@ impl LoreClient {
     /// fetched or does not decode ([`metadata::decode`]); a failed fetch gives `None` for every
     /// hash, so a caller never fails on metadata. Each failure is logged.
     pub(crate) async fn revision_metadata(&self, repository: &RepositoryId, hashes: &[Vec<u8>]) -> Vec<Option<Meta>> {
-        let stored: Vec<Vec<u8>> = hashes.iter().filter(|hash| hash.iter().any(|b| *b != 0)).cloned().collect();
+        let stored: Vec<Vec<u8>> = hashes
+            .iter()
+            .filter(|hash| hash.iter().any(|b| *b != 0))
+            .cloned()
+            .collect();
         let mut blobs = match self.fetch_blobs(repository, &stored).await {
             Ok(blobs) => blobs.into_iter(),
             Err(e) => {
@@ -389,10 +441,21 @@ impl LoreClient {
             .authorized("Get", |token| async move {
                 let addresses: Vec<Address> = wanted
                     .iter()
-                    .map(|hash| Address { hash: Bytes::copy_from_slice(hash), context: Bytes::new() })
+                    .map(|hash| Address {
+                        hash: Bytes::copy_from_slice(hash),
+                        context: Bytes::new(),
+                    })
                     .collect();
-                let request = self.request(futures::stream::iter(addresses), Some(repository), &token, Some(self.deadline))?;
-                let mut stream = StorageServiceClient::new(self.channel.clone()).get(request).await?.into_inner();
+                let request = self.request(
+                    futures::stream::iter(addresses),
+                    Some(repository),
+                    &token,
+                    Some(self.deadline),
+                )?;
+                let mut stream = StorageServiceClient::new(self.channel.clone())
+                    .get(request)
+                    .await?
+                    .into_inner();
                 let mut answers: HashMap<Vec<u8>, GetResponse> = HashMap::new();
                 while answers.len() < wanted.len() {
                     let answer = match stream.message().await {
@@ -401,11 +464,20 @@ impl LoreClient {
                         Err(status) if answers.is_empty() => return Err(status),
                         Err(status) => {
                             let code = status.code();
-                            tracing::warn!(answered = answers.len(), ?code, "lorehub: Get: the stream broke after an answer: {}", status.message());
+                            tracing::warn!(
+                                answered = answers.len(),
+                                ?code,
+                                "lorehub: Get: the stream broke after an answer: {}",
+                                status.message()
+                            );
                             break;
                         }
                     };
-                    let hash = answer.address.as_ref().map(|address| address.hash.to_vec()).unwrap_or_default();
+                    let hash = answer
+                        .address
+                        .as_ref()
+                        .map(|address| address.hash.to_vec())
+                        .unwrap_or_default();
                     if wanted.binary_search(&hash.as_slice()).is_ok() {
                         answers.insert(hash, answer);
                     }
@@ -452,7 +524,9 @@ impl LoreClient {
     ) -> Result<Request<M>, tonic::Status> {
         let mut request = Request::new(message);
         if let Some(repository) = repository {
-            request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
+            request
+                .metadata_mut()
+                .insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
         }
         let mut bearer = AsciiMetadataValue::try_from(format!("Bearer {}", token.expose()))
             .map_err(|_| tonic::Status::internal("the service token is no valid header value"))?;
@@ -484,7 +558,12 @@ impl LoreClient {
                     }
                     Err(status) if status.code() == Code::Unauthenticated => {
                         self.tokens.refuse(&token).await;
-                        let refused = format!("lorehub: {what}: {:?}: {}{}", status.code(), status.message(), causes(&status));
+                        let refused = format!(
+                            "lorehub: {what}: {:?}: {}{}",
+                            status.code(),
+                            status.message(),
+                            causes(&status)
+                        );
                         return Err(SetupError(refused).into());
                     }
                     Err(status) => return Err(answered(what, &status).into()),
@@ -502,9 +581,15 @@ impl LoreReads for LoreClient {
     async fn branches(&self, repository: &RepositoryId) -> anyhow::Result<Vec<Branch>> {
         let listed = self
             .authorized("BranchList", |token| async move {
-                let message = BranchListRequest { creator: None, include_deleted: false };
+                let message = BranchListRequest {
+                    creator: None,
+                    include_deleted: false,
+                };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                let mut stream = RevisionServiceClient::new(self.channel.clone()).branch_list(request).await?.into_inner();
+                let mut stream = RevisionServiceClient::new(self.channel.clone())
+                    .branch_list(request)
+                    .await?
+                    .into_inner();
                 let mut listed = Vec::new();
                 while let Some(item) = stream.message().await? {
                     listed.push(item);
@@ -512,15 +597,26 @@ impl LoreReads for LoreClient {
                 Ok(listed)
             })
             .await?;
-        Ok(listed.into_iter().filter_map(|item| branch_of(repository, item)).collect())
+        Ok(listed
+            .into_iter()
+            .filter_map(|item| branch_of(repository, item))
+            .collect())
     }
 
     async fn locks(&self, repository: &RepositoryId) -> anyhow::Result<Vec<Lock>> {
         let locks = self
             .authorized("lock Query", |token| async move {
-                let message = QueryRequest { branch: None, owner: None, description: None };
+                let message = QueryRequest {
+                    branch: None,
+                    owner: None,
+                    description: None,
+                };
                 let request = self.request(message, Some(repository), &token, Some(self.deadline))?;
-                Ok(LockServiceClient::new(self.channel.clone()).query(request).await?.into_inner().result)
+                Ok(LockServiceClient::new(self.channel.clone())
+                    .query(request)
+                    .await?
+                    .into_inner()
+                    .result)
             })
             .await?;
         Ok(locks.into_iter().filter_map(|lock| lock_of(repository, lock)).collect())
@@ -542,7 +638,11 @@ impl LoreReads for LoreClient {
     }
 
     async fn default_branch_id(&self, repository: &RepositoryId) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(self.default_branch(repository).await?.map(|(id, _)| id).filter(|id| !id.is_empty()))
+        Ok(self
+            .default_branch(repository)
+            .await?
+            .map(|(id, _)| id)
+            .filter(|id| !id.is_empty()))
     }
 }
 
@@ -570,7 +670,12 @@ fn blob_of(hash: &[u8], answer: &GetResponse) -> anyhow::Result<Option<Vec<u8>>>
 pub(crate) fn answered(what: &str, status: &tonic::Status) -> Answered {
     Answered {
         code: status.code(),
-        shown: format!("lorehub: {what}: {:?}: {}{}", status.code(), status.message(), causes(status)),
+        shown: format!(
+            "lorehub: {what}: {:?}: {}{}",
+            status.code(),
+            status.message(),
+            causes(status)
+        ),
     }
 }
 
@@ -600,13 +705,22 @@ fn branch_of(repository: &RepositoryId, item: BranchListResponse) -> Option<Bran
         );
         return None;
     }
-    Some(Branch { fork_point: fork_point(&branch), id: branch.id.to_vec(), name: branch.name, head: branch.latest.to_vec() })
+    Some(Branch {
+        fork_point: fork_point(&branch),
+        id: branch.id.to_vec(),
+        name: branch.name,
+        head: branch.latest.to_vec(),
+    })
 }
 
 /// The revision `branch` forked from: `stack[0]`, parent-first, its immediate parent; `None` for an
 /// empty stack or an empty signature.
 fn fork_point(branch: &lore_wire::lore::model::v1::Branch) -> Option<Vec<u8>> {
-    branch.stack.first().map(|point| point.revision_signature.to_vec()).filter(|signature| !signature.is_empty())
+    branch
+        .stack
+        .first()
+        .map(|point| point.revision_signature.to_vec())
+        .filter(|signature| !signature.is_empty())
 }
 
 /// A held lock, or `None` (logged) when it has no resource or its branch id is not 16 bytes.
@@ -658,12 +772,21 @@ pub(crate) fn micros(seconds: i64, nanos: i32) -> Option<i64> {
 pub(crate) async fn health(target: &HealthTarget) -> anyhow::Result<u16> {
     let probe = async {
         let mut connector = Connector {
-            tls: target.tls.as_ref().map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
+            tls: target
+                .tls
+                .as_ref()
+                .map(|tls| (TlsConnector::from(tls.config.clone()), tls.server_name.clone())),
         };
         let io = connector.call(target.url.clone()).await?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake::<_, String>(io).await?;
-        let host = target.url.authority().map(|a| a.as_str().to_owned()).unwrap_or_default();
-        let request = hyper::Request::get(HEALTH_PATH).header(hyper::header::HOST, host).body(String::new())?;
+        let host = target
+            .url
+            .authority()
+            .map(|a| a.as_str().to_owned())
+            .unwrap_or_default();
+        let request = hyper::Request::get(HEALTH_PATH)
+            .header(hyper::header::HOST, host)
+            .body(String::new())?;
         // The connection is driven until the answer's head arrives, then dropped with it. A server
         // that closes right after answering ends the connection first, with the answer delivered.
         let mut connection = std::pin::pin!(connection);

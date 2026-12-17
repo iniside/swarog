@@ -50,7 +50,9 @@ pub fn assemble(doc: Vec<Node>, fragments: Vec<Vec<Node>>) -> Result<Vec<Node>> 
     }
     for node in oob {
         let Node::Element(e) = node else { continue };
-        let Some(id) = e.attr("id").map(str::to_string) else { bail!("an hx-swap-oob <{}> has no id", e.tag) };
+        let Some(id) = e.attr("id").map(str::to_string) else {
+            bail!("an hx-swap-oob <{}> has no id", e.tag)
+        };
         let mut target = Some(e);
         swap_by_id(&mut doc, &id, &mut target);
         if target.is_some() {
@@ -65,7 +67,9 @@ fn replace(nodes: Vec<Node>, queue: &mut impl Iterator<Item = Vec<Node>>) -> Res
     for node in nodes {
         match node {
             Node::Element(e) if is_pending_slot(&e) => {
-                let Some(fragment) = queue.next() else { bail!("a pending slot has no fragment") };
+                let Some(fragment) = queue.next() else {
+                    bail!("a pending slot has no fragment")
+                };
                 out.extend(fragment);
             }
             Node::Element(mut e) => {

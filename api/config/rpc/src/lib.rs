@@ -156,8 +156,7 @@ impl configapi::Config for CachedConfig {
 /// bindings.
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
     vec![Box::new(|ctx, caller| {
-        let client: Arc<dyn configapi::ConfigSnapshot> =
-            Arc::new(config_snapshot_rpc::Client::new(caller));
+        let client: Arc<dyn configapi::ConfigSnapshot> = Arc::new(config_snapshot_rpc::Client::new(caller));
         let cached = Arc::new(CachedConfig::new(client));
 
         // (2) registry swap: the sync reader other modules require.

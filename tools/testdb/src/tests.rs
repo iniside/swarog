@@ -43,9 +43,7 @@ fn block_on_test_pool() -> std::thread::Result<Option<PgPool>> {
         .unwrap();
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        runtime.block_on(test_pool())
-    }));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(test_pool())));
     std::panic::set_hook(hook);
     outcome
 }

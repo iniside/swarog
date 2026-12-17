@@ -4,7 +4,10 @@
 
 use opsapi::{Error, Status};
 use sqlx::PgPool;
-use trackerapi::{Item, Items, LinkedItem, LinkedItems, CONTRIBUTOR_ROLE, MAX_REF_BYTES, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION, SOURCE_COMMIT, SOURCE_REVIEW};
+use trackerapi::{
+    Item, Items, LinkedItem, LinkedItems, CONTRIBUTOR_ROLE, MAX_REF_BYTES, OBJECT_LORE_REVIEW, OBJECT_LORE_REVISION,
+    SOURCE_COMMIT, SOURCE_REVIEW,
+};
 
 use crate::links::REVISION_REF;
 use crate::service::UNKNOWN_PROJECT;
@@ -28,7 +31,11 @@ async fn item(f: &Fixture, project: &str, title: &str) -> Item {
 
 /// An `implemented-by` link from `item` to (`to_kind`, `to`), as the review and commit subscriptions write it.
 async fn implemented_by(pool: &PgPool, item: &str, to_kind: &str, to: &str) {
-    let source = if to_kind == OBJECT_LORE_REVIEW { SOURCE_REVIEW } else { SOURCE_COMMIT };
+    let source = if to_kind == OBJECT_LORE_REVIEW {
+        SOURCE_REVIEW
+    } else {
+        SOURCE_COMMIT
+    };
     sqlx::query(
         "INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, source_ref) \
          VALUES (gen_random_uuid(), 'item', $1, 'implemented-by', $2, $3, $4, 'abc123')",
@@ -43,15 +50,25 @@ async fn implemented_by(pool: &PgPool, item: &str, to_kind: &str, to: &str) {
 }
 
 async fn linked(f: &Fixture, user: &str, project: &str, to_kind: &str, to: &str) -> Result<LinkedItems, Error> {
-    items(f).items_linked_to(who(user), project.into(), to_kind.into(), to.into()).await
+    items(f)
+        .items_linked_to(who(user), project.into(), to_kind.into(), to.into())
+        .await
 }
 
 async fn public_linked(f: &Fixture, project: &str, to_kind: &str, to: &str) -> Result<LinkedItems, Error> {
-    items(f).public_items_linked_to(project.into(), to_kind.into(), to.into()).await
+    items(f)
+        .public_items_linked_to(project.into(), to_kind.into(), to.into())
+        .await
 }
 
 fn shown(item: &Item) -> LinkedItem {
-    LinkedItem { key: item.key.clone(), title: item.title.clone(), state: item.state.clone(), plan: String::new(), step: String::new() }
+    LinkedItem {
+        key: item.key.clone(),
+        title: item.title.clone(),
+        state: item.state.clone(),
+        plan: String::new(),
+        step: String::new(),
+    }
 }
 
 #[tokio::test]
@@ -68,10 +85,20 @@ async fn a_merge_request_named_by_two_items_answers_both_with_their_state_and_no
     implemented_by(&pool, &other.id, OBJECT_LORE_REVISION, REV).await;
 
     let got = linked(&f, BOB, "SWG", OBJECT_LORE_REVIEW, MR).await.unwrap();
-    assert_eq!(got, LinkedItems { items: vec![shown(&a), shown(&b)], more: false });
+    assert_eq!(
+        got,
+        LinkedItems {
+            items: vec![shown(&a), shown(&b)],
+            more: false
+        }
+    );
     assert!(got.items.iter().all(|i| i.state == "open"), "{got:?}");
     let by_revision = linked(&f, BOB, &swg, OBJECT_LORE_REVISION, REV).await.unwrap();
-    assert_eq!(by_revision.items, vec![shown(&other)], "a revision is looked up by its own value, the project by id");
+    assert_eq!(
+        by_revision.items,
+        vec![shown(&other)],
+        "a revision is looked up by its own value, the project by id"
+    );
 }
 
 #[tokio::test]
@@ -85,10 +112,22 @@ async fn a_caller_who_cannot_read_the_project_is_not_found_and_items_of_unread_p
     implemented_by(&pool, &a.id, OBJECT_LORE_REVIEW, MR).await;
     implemented_by(&pool, &hidden.id, OBJECT_LORE_REVIEW, MR).await;
 
-    assert_refused(linked(&f, CAROL, "SWG", OBJECT_LORE_REVIEW, MR).await, Status::NotFound, UNKNOWN_PROJECT);
-    assert_refused(linked(&f, BOB, "HID", OBJECT_LORE_REVIEW, MR).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        linked(&f, CAROL, "SWG", OBJECT_LORE_REVIEW, MR).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
+    assert_refused(
+        linked(&f, BOB, "HID", OBJECT_LORE_REVIEW, MR).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
     let got = linked(&f, BOB, "SWG", OBJECT_LORE_REVIEW, MR).await.unwrap();
-    assert_eq!(got.items, vec![shown(&a)], "the item of a project BOB cannot read is left out");
+    assert_eq!(
+        got.items,
+        vec![shown(&a)],
+        "the item of a project BOB cannot read is left out"
+    );
     let all = linked(&f, ALICE, "SWG", OBJECT_LORE_REVIEW, MR).await.unwrap();
     assert_eq!(all.items, vec![shown(&hidden), shown(&a)], "ALICE reads both projects");
 }
@@ -105,9 +144,17 @@ async fn the_public_variant_answers_only_for_a_public_project_and_only_its_publi
 
     let got = public_linked(&f, "OPN", OBJECT_LORE_REVIEW, MR).await.unwrap();
     assert_eq!(got.items, vec![shown(&a)], "an item of a private project never shows");
-    assert_refused(public_linked(&f, "CLS", OBJECT_LORE_REVIEW, MR).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        public_linked(&f, "CLS", OBJECT_LORE_REVIEW, MR).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
     let pending = f.pending("PND", true).await;
-    assert_refused(public_linked(&f, &pending.id, OBJECT_LORE_REVIEW, MR).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        public_linked(&f, &pending.id, OBJECT_LORE_REVIEW, MR).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 }
 
 #[tokio::test]
@@ -117,7 +164,22 @@ async fn a_step_task_answers_its_plan_slug_and_step_id() {
     let (body, steps, sections) = plan_body("A plan", "", "", "", &[("3a", "", "Do it", "the step")]);
     let none = String::new;
     let synced = items(&f)
-        .sync_document(who(ALICE), swg.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, none(), none(), none(), none(), sections)
+        .sync_document(
+            who(ALICE),
+            swg.clone(),
+            "a-plan".into(),
+            "plan".into(),
+            "draft".into(),
+            "A plan".into(),
+            body,
+            steps,
+            0,
+            none(),
+            none(),
+            none(),
+            none(),
+            sections,
+        )
         .await
         .unwrap();
     let key = synced.steps[0].key.clone();
@@ -129,7 +191,14 @@ async fn a_step_task_answers_its_plan_slug_and_step_id() {
 
     let got = linked(&f, ALICE, "SWG", OBJECT_LORE_REVIEW, MR).await.unwrap();
     assert_eq!(got.items.len(), 1, "{got:?}");
-    assert_eq!((got.items[0].key.as_str(), got.items[0].plan.as_str(), got.items[0].step.as_str()), (key.as_str(), "a-plan", "3a"));
+    assert_eq!(
+        (
+            got.items[0].key.as_str(),
+            got.items[0].plan.as_str(),
+            got.items[0].step.as_str()
+        ),
+        (key.as_str(), "a-plan", "3a")
+    );
 }
 
 #[tokio::test]
@@ -142,8 +211,24 @@ async fn an_unknown_to_kind_or_a_malformed_target_is_invalid_before_any_io() {
         assert_refused(public_linked(&f, "NOPE", to_kind, MR).await, Status::Invalid, &kinds);
     }
     let bytes = format!("to: 1 to {MAX_REF_BYTES} bytes");
-    assert_refused(linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, "").await, Status::Invalid, &bytes);
-    assert_refused(linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, &"a".repeat(MAX_REF_BYTES + 1)).await, Status::Invalid, &bytes);
-    assert_refused(linked(&f, BOB, "NOPE", OBJECT_LORE_REVISION, MR).await, Status::Invalid, REVISION_REF);
-    assert_refused(linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, &"a".repeat(MAX_REF_BYTES)).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, "").await,
+        Status::Invalid,
+        &bytes,
+    );
+    assert_refused(
+        linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, &"a".repeat(MAX_REF_BYTES + 1)).await,
+        Status::Invalid,
+        &bytes,
+    );
+    assert_refused(
+        linked(&f, BOB, "NOPE", OBJECT_LORE_REVISION, MR).await,
+        Status::Invalid,
+        REVISION_REF,
+    );
+    assert_refused(
+        linked(&f, BOB, "NOPE", OBJECT_LORE_REVIEW, &"a".repeat(MAX_REF_BYTES)).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 }

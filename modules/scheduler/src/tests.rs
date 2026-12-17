@@ -14,8 +14,7 @@ use bus::{AnyTx, Bus, Error as BusError, Transport, TxHandler};
 
 use super::*;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// Tests that drive a global due scan/run loop must not see each other's temporary
 /// schedules. Direct per-name `fire` tests do not need this serialization.
@@ -112,20 +111,13 @@ impl FakeTransport {
 
 #[async_trait::async_trait]
 impl Transport for FakeTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        contract: &bus::EventContract,
-        payload: &[u8],
-    ) -> Result<(), BusError> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, contract: &bus::EventContract, payload: &[u8]) -> Result<(), BusError> {
         self.rows
             .lock()
             .unwrap()
             .push((contract.topic.to_string(), payload.to_vec()));
         let fired = serde_json::from_slice::<schedulerevents::Fired>(payload).ok();
-        if let (Some(fired), Some((name, stop))) =
-            (fired, self.stop_after.lock().unwrap().as_ref())
-        {
+        if let (Some(fired), Some((name, stop))) = (fired, self.stop_after.lock().unwrap().as_ref()) {
             if fired.name == *name {
                 let _ = stop.send(true);
             }
@@ -197,14 +189,8 @@ fn liveness_check_transitions() {
         !stalled_from(990, 1_000, false, max),
         "10s-old stamp is within the 30s window"
     );
-    assert!(
-        stalled_from(900, 1_000, false, max),
-        "100s-old stamp must read stalled"
-    );
-    assert!(
-        !stalled_from(900, 1_000, true, max),
-        "a controlled stop is not a stall"
-    );
+    assert!(stalled_from(900, 1_000, false, max), "100s-old stamp must read stalled");
+    assert!(!stalled_from(900, 1_000, true, max), "a controlled stop is not a stall");
 }
 
 /// `lock_key` is stable per name (so two replicas derive the SAME advisory key and
@@ -233,7 +219,10 @@ fn contract_schedule_names() -> Vec<String> {
         .find("pub mod schedule_names {")
         .expect("api/scheduler/events/src/lib.rs no longer has `pub mod schedule_names {`");
     let block: Vec<&str> = SRC[start..].lines().skip(1).take_while(|l| *l != "}").collect();
-    let declared = block.iter().filter(|l| l.trim_start().starts_with("pub const ")).count();
+    let declared = block
+        .iter()
+        .filter(|l| l.trim_start().starts_with("pub const "))
+        .count();
     let names: Vec<String> = block
         .iter()
         .filter_map(|l| {
@@ -279,9 +268,7 @@ fn due_checks_filter_out_of_bounds_intervals() {
         "INTERVAL_SECONDS_CEILING drifted from the PG18-verified make_interval ceiling"
     );
     assert!(
-        SCHEMA_DDL.contains(&format!(
-            "interval_seconds <= {INTERVAL_SECONDS_CEILING}"
-        )),
+        SCHEMA_DDL.contains(&format!("interval_seconds <= {INTERVAL_SECONDS_CEILING}")),
         "SCHEMA_DDL's CHECK no longer bounds interval_seconds to the make_interval ceiling"
     );
     let filter = format!("interval_seconds BETWEEN 1 AND {INTERVAL_SECONDS_CEILING}");
@@ -324,13 +311,11 @@ async fn zero_interval_insert_violates_check() {
     };
     let name = unique_name(&pool).await;
 
-    let err = sqlx::query(
-        "INSERT INTO scheduler.schedules (name, interval_seconds) VALUES ($1, 0)",
-    )
-    .bind(&name)
-    .execute(&pool)
-    .await
-    .expect_err("interval_seconds = 0 must violate the CHECK constraint");
+    let err = sqlx::query("INSERT INTO scheduler.schedules (name, interval_seconds) VALUES ($1, 0)")
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .expect_err("interval_seconds = 0 must violate the CHECK constraint");
 
     let db_err = err.as_database_error().expect("expected a database error");
     assert_eq!(
@@ -354,14 +339,12 @@ async fn huge_interval_insert_violates_check() {
     };
     let name = unique_name(&pool).await;
 
-    let err = sqlx::query(
-        "INSERT INTO scheduler.schedules (name, interval_seconds) VALUES ($1, $2)",
-    )
-    .bind(&name)
-    .bind(INTERVAL_SECONDS_CEILING + 1)
-    .execute(&pool)
-    .await
-    .expect_err("interval_seconds one above the ceiling must violate the CHECK constraint");
+    let err = sqlx::query("INSERT INTO scheduler.schedules (name, interval_seconds) VALUES ($1, $2)")
+        .bind(&name)
+        .bind(INTERVAL_SECONDS_CEILING + 1)
+        .execute(&pool)
+        .await
+        .expect_err("interval_seconds one above the ceiling must violate the CHECK constraint");
 
     let db_err = err.as_database_error().expect("expected a database error");
     assert_eq!(
@@ -488,10 +471,7 @@ async fn fire_exactly_once_under_concurrency() {
 
     // last_fired moved off the epoch exactly once (now not due).
     let due = due_schedules(&pool1, TICK_DEADLINE).await.unwrap();
-    assert!(
-        !due.contains(&name),
-        "schedule {name:?} still due after firing"
-    );
+    assert!(!due.contains(&name), "schedule {name:?} still due after firing");
 
     cleanup(&pool1, &name).await;
 }
@@ -577,8 +557,14 @@ async fn forced_fire_skips_only_the_due_recheck() {
     .await
     .unwrap();
     assert!(stamped_before >= 59.0, "not due yet: {stamped_before}");
-    assert_eq!(fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(), FireOutcome::Fired);
-    assert_eq!(fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(), FireOutcome::Fired);
+    assert_eq!(
+        fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(),
+        FireOutcome::Fired
+    );
+    assert_eq!(
+        fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(),
+        FireOutcome::Fired
+    );
     assert_eq!(ft.count(&name), 2, "a repeat forced fire fires again");
     let stamped_after: f64 = sqlx::query_scalar(
         "SELECT extract(epoch FROM now() - last_fired)::float8 FROM scheduler.schedules WHERE name = $1",
@@ -587,7 +573,10 @@ async fn forced_fire_skips_only_the_due_recheck() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(stamped_after < 30.0, "the forced fire stamped last_fired: {stamped_after}");
+    assert!(
+        stamped_after < 30.0,
+        "the forced fire stamped last_fired: {stamped_after}"
+    );
 
     let mut holder = PgConnection::connect(&dsn()).await.expect("connect lock holder");
     let held: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
@@ -596,13 +585,20 @@ async fn forced_fire_skips_only_the_due_recheck() {
         .await
         .unwrap();
     assert!(held);
-    assert_eq!(fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(), FireOutcome::LockHeld);
+    assert_eq!(
+        fire(&pool, &bus, &name, TICK_DEADLINE, Due::Forced).await.unwrap(),
+        FireOutcome::LockHeld
+    );
     assert_eq!(ft.count(&name), 2, "a held lock fires nothing");
     holder.close().await.unwrap();
 
     cleanup(&pool, &name).await;
     for due in [Due::Forced, Due::Recheck] {
-        assert_eq!(fire(&pool, &bus, &name, TICK_DEADLINE, due).await.unwrap(), FireOutcome::Missing, "{due:?}");
+        assert_eq!(
+            fire(&pool, &bus, &name, TICK_DEADLINE, due).await.unwrap(),
+            FireOutcome::Missing,
+            "{due:?}"
+        );
     }
     assert_eq!(ft.count(&name), 2, "a missing schedule fires nothing");
 }
@@ -664,10 +660,7 @@ async fn wedged_fire_errors_via_statement_timeout_and_leaks_nothing() {
         .fetch_one(&mut probe)
         .await
         .expect("probe try-lock");
-    assert!(
-        free,
-        "advisory lock for {name:?} leaked after the timed-out fire"
-    );
+    assert!(free, "advisory lock for {name:?} leaked after the timed-out fire");
     sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(key)
         .execute(&mut probe)
@@ -714,13 +707,7 @@ async fn wedged_tick_flips_scheduler_readyz_and_recovers() {
         tick_interval: Duration::from_millis(100),
         tick_deadline: Duration::from_millis(300),
     };
-    let task = tokio::spawn(run_loop(
-        pool.clone(),
-        bus.clone(),
-        liveness.clone(),
-        cfg,
-        stop_rx,
-    ));
+    let task = tokio::spawn(run_loop(pool.clone(), bus.clone(), liveness.clone(), cfg, stop_rx));
 
     // Every tick errors (fire's UPDATE hits the 300ms statement_timeout), so the stamp
     // seeded at loop entry ages past the 1s stall window and the check flips.
@@ -731,10 +718,7 @@ async fn wedged_tick_flips_scheduler_readyz_and_recovers() {
         "the scheduler readyz check never flipped while ticks were wedged"
     );
     let err = liveness.check(stall_max).unwrap_err();
-    assert!(
-        err.contains("no healthy scheduler tick"),
-        "unexpected verdict: {err}"
-    );
+    assert!(err.contains("no healthy scheduler tick"), "unexpected verdict: {err}");
     // The loop is still ALIVE — bounded, not dead: the hang became an error, the
     // future was never dropped, and no panic killed the task.
     assert!(!task.is_finished(), "the emission loop died under the wedge");
@@ -748,10 +732,7 @@ async fn wedged_tick_flips_scheduler_readyz_and_recovers() {
     btx.rollback().await.expect("release competing lock");
     let recovered = wait_until(|| liveness.check(stall_max).is_ok(), Duration::from_secs(20)).await;
     assert!(recovered, "readyz never recovered after the wedge lifted");
-    assert!(
-        ft.count(&name) >= 1,
-        "the schedule never fired after the wedge lifted"
-    );
+    assert!(ft.count(&name) >= 1, "the schedule never fired after the wedge lifted");
 
     stop_tx.send(true).expect("signal stop");
     task.await.expect("loop task join");
@@ -795,14 +776,7 @@ async fn exhausted_tick_budget_skips_remaining_schedules() {
     let mut cursor = None;
     // Already-exhausted aggregate deadline; the due-scan itself keeps a healthy budget.
     let exhausted = Instant::now() - Duration::from_secs(1);
-    let err = tick(
-        &pool,
-        &bus,
-        TICK_DEADLINE,
-        exhausted,
-        &stop_rx,
-        &mut cursor,
-    )
+    let err = tick(&pool, &bus, TICK_DEADLINE, exhausted, &stop_rx, &mut cursor)
         .await
         .expect_err("an exhausted tick budget must report the tick as errored");
     assert!(
@@ -884,7 +858,10 @@ async fn successive_ticks_rotate_past_a_budget_consuming_schedule() {
     assert!(first.is_err(), "the wedged first tick must report failure");
     assert_eq!(first_cursor.as_deref(), Some(slow.as_str()));
     assert_eq!(next_after_first, 0, "tick one must leave the successor unattempted");
-    assert!(second.is_ok(), "controlled stop after the successor is healthy: {second:?}");
+    assert!(
+        second.is_ok(),
+        "controlled stop after the successor is healthy: {second:?}"
+    );
     assert_eq!(next_after_second, 1, "tick two must emit the lexical successor once");
 }
 

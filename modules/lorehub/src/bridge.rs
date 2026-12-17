@@ -81,7 +81,9 @@ pub(crate) struct Tls {
 
 impl fmt::Debug for Tls {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tls").field("server_name", &self.server_name).finish_non_exhaustive()
+        f.debug_struct("Tls")
+            .field("server_name", &self.server_name)
+            .finish_non_exhaustive()
     }
 }
 
@@ -167,7 +169,9 @@ pub(crate) fn config_trusting(
     server: Option<&ResourceServer>,
     system: &SystemTrust,
 ) -> anyhow::Result<Option<BridgeConfig>> {
-    let url = var(env, GRPC_URL_VAR)?.map(|raw| parse_url(GRPC_URL_VAR, &raw)).transpose()?;
+    let url = var(env, GRPC_URL_VAR)?
+        .map(|raw| parse_url(GRPC_URL_VAR, &raw))
+        .transpose()?;
     let client_id = var(env, CLIENT_ID_VAR)?.map(parse_client_id).transpose()?;
     let client_secret = var(env, CLIENT_SECRET_VAR)?.map(parse_client_secret).transpose()?;
     let anchor = var(env, CA_FILE_VAR)?.map(|path| read_ca(&path)).transpose()?;
@@ -201,7 +205,13 @@ pub(crate) fn config_trusting(
         );
     };
     let tls = if url.scheme_str() == Some("https") {
-        Some(tls(GRPC_URL_VAR, &url, anchor.map_or(Trust::System, Trust::Anchor), system, b"h2")?)
+        Some(tls(
+            GRPC_URL_VAR,
+            &url,
+            anchor.map_or(Trust::System, Trust::Anchor),
+            system,
+            b"h2",
+        )?)
     } else {
         if anchor.is_some() {
             anyhow::bail!("{CA_FILE_VAR} is set but {GRPC_URL_VAR} is http://, which uses no TLS");
@@ -224,7 +234,10 @@ pub(crate) fn config_trusting(
 
 fn var(env: &dyn Fn(&str) -> Option<OsString>, name: &str) -> anyhow::Result<Option<String>> {
     env(name)
-        .map(|raw| raw.into_string().map_err(|_| anyhow::anyhow!("invalid {name}: value is not valid UTF-8")))
+        .map(|raw| {
+            raw.into_string()
+                .map_err(|_| anyhow::anyhow!("invalid {name}: value is not valid UTF-8"))
+        })
         .transpose()
 }
 
@@ -293,9 +306,9 @@ fn read_ca(path: &str) -> anyhow::Result<RootCertStore> {
     }
     let mut roots = RootCertStore::empty();
     for cert in certs {
-        roots
-            .add(cert)
-            .map_err(|e| anyhow::anyhow!("invalid {CA_FILE_VAR}: {path} holds a certificate that is no trust anchor: {e}"))?;
+        roots.add(cert).map_err(|e| {
+            anyhow::anyhow!("invalid {CA_FILE_VAR}: {path} holds a certificate that is no trust anchor: {e}")
+        })?;
     }
     Ok(roots)
 }
@@ -310,7 +323,11 @@ fn parse_sweep(raw: &str) -> anyhow::Result<Duration> {
 /// The client TLS of `url`, the value of `name`: the ring provider, ALPN `alpn`, verified against
 /// `trust`; `system` is asked only for `Trust::System`.
 fn tls(name: &str, url: &Uri, trust: Trust, system: &SystemTrust, alpn: &[u8]) -> anyhow::Result<Tls> {
-    let host = url.host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
+    let host = url
+        .host()
+        .unwrap_or_default()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
     let server_name = ServerName::try_from(host.to_owned())
         .map_err(|e| anyhow::anyhow!("invalid {name}: {host} is no TLS server name: {e}"))?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -326,5 +343,8 @@ fn tls(name: &str, url: &Uri, trust: Trust, system: &SystemTrust, alpn: &[u8]) -
     };
     let mut config = builder.with_no_client_auth();
     config.alpn_protocols = vec![alpn.to_vec()];
-    Ok(Tls { config: Arc::new(config), server_name })
+    Ok(Tls {
+        config: Arc::new(config),
+        server_name,
+    })
 }

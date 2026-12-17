@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use controlplane::{EntityRef, Link};
 use super::*;
+use controlplane::{EntityRef, Link};
 
 // ---------------------------------------------------------------------------
 // URLs
@@ -27,7 +27,12 @@ pub(crate) fn entity_url(entity: &EntityRef) -> String {
 /// `entity`'s page on `tab`, with `params` after the tab; a `tab` key in `params` is dropped.
 pub(crate) fn entity_tab_url(entity: &EntityRef, tab: &str, params: &BTreeMap<String, String>) -> String {
     let query: Vec<(String, String)> = std::iter::once((QUERY_TAB.to_string(), tab.to_string()))
-        .chain(params.iter().filter(|(k, _)| *k != QUERY_TAB).map(|(k, v)| (k.clone(), v.clone())))
+        .chain(
+            params
+                .iter()
+                .filter(|(k, _)| *k != QUERY_TAB)
+                .map(|(k, v)| (k.clone(), v.clone())),
+        )
         .collect();
     with_param(&entity_url(entity), &query, "", None)
 }
@@ -39,7 +44,10 @@ pub(crate) fn link_url(link: &Link) -> String {
         Link::EntityTab { entity, tab, params } => entity_tab_url(entity, tab, params),
         Link::Page { module, page, params } => {
             let mut url = format!("/admin/p/{}/{}", encode(module), encode(page));
-            let query: Vec<String> = params.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect();
+            let query: Vec<String> = params
+                .iter()
+                .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+                .collect();
             if !query.is_empty() {
                 url.push('?');
                 url.push_str(&query.join("&"));
@@ -93,7 +101,10 @@ mod tests {
     use controlplane::{EntityRef, Link};
 
     fn repo() -> EntityRef {
-        EntityRef { kind: "repository".to_string(), id: "ab 12".to_string() }
+        EntityRef {
+            kind: "repository".to_string(),
+            id: "ab 12".to_string(),
+        }
     }
 
     /// The tab comes first, then each param encoded, and a `tab` param never overrides the tab.
@@ -103,10 +114,25 @@ mod tests {
             ("branch".to_string(), "feat/x&y".to_string()),
             ("tab".to_string(), "locks".to_string()),
         ]);
-        let link = Link::EntityTab { entity: repo(), tab: "branches".to_string(), params };
-        assert_eq!(super::link_url(&link), "/admin/e/repository/ab%2012?tab=branches&branch=feat%2Fx%26y");
-        let bare = Link::EntityTab { entity: repo(), tab: "branches".to_string(), params: BTreeMap::new() };
+        let link = Link::EntityTab {
+            entity: repo(),
+            tab: "branches".to_string(),
+            params,
+        };
+        assert_eq!(
+            super::link_url(&link),
+            "/admin/e/repository/ab%2012?tab=branches&branch=feat%2Fx%26y"
+        );
+        let bare = Link::EntityTab {
+            entity: repo(),
+            tab: "branches".to_string(),
+            params: BTreeMap::new(),
+        };
         assert_eq!(super::link_url(&bare), "/admin/e/repository/ab%2012?tab=branches");
-        assert_eq!(super::link_url(&Link::Entity(repo())), "/admin/e/repository/ab%2012", "an entity link has no query");
+        assert_eq!(
+            super::link_url(&Link::Entity(repo())),
+            "/admin/e/repository/ab%2012",
+            "an entity link has no query"
+        );
     }
 }

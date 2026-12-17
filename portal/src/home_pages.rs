@@ -125,9 +125,18 @@ impl Show {
     /// The empty state's title and detail.
     fn empty(self) -> (&'static str, &'static str) {
         match self {
-            Show::All => ("No recent activity", "Nothing was pushed or reviewed in your repositories yet."),
-            Show::Agents => ("No agent activity", "No agent pushed or reviewed in your repositories recently."),
-            Show::People => ("No activity by people", "No person pushed or reviewed in your repositories recently."),
+            Show::All => (
+                "No recent activity",
+                "Nothing was pushed or reviewed in your repositories yet.",
+            ),
+            Show::Agents => (
+                "No agent activity",
+                "No agent pushed or reviewed in your repositories recently.",
+            ),
+            Show::People => (
+                "No activity by people",
+                "No person pushed or reviewed in your repositories recently.",
+            ),
         }
     }
 }
@@ -241,12 +250,17 @@ fn held(lock: &Lock, now: u64) -> String {
         return String::new();
     };
     let ago = ago(at, now);
-    ago.strip_suffix(" ago").map_or_else(|| "under a minute".to_string(), str::to_string)
+    ago.strip_suffix(" ago")
+        .map_or_else(|| "under a minute".to_string(), str::to_string)
 }
 
 fn locks(page: LockPage, now: u64) -> Locks {
     let count = page.locks.len();
-    let held_count = if page.next.is_empty() { count.to_string() } else { format!("{count}+") };
+    let held_count = if page.next.is_empty() {
+        count.to_string()
+    } else {
+        format!("{count}+")
+    };
     let rows = page
         .locks
         .into_iter()
@@ -290,7 +304,11 @@ fn empty_row(time: String, tone: &'static str, actor: Actor, kind: &'static str,
 
 /// A push or a branch of `lorehub.activity`.
 fn branch_row(event: ActivityEvent, at: Option<u64>) -> ActivityRow {
-    let actor = actor(&event.actor_kind, event.actor_handle.as_deref(), event.agent_of_handle.as_deref());
+    let actor = actor(
+        &event.actor_kind,
+        event.actor_handle.as_deref(),
+        event.agent_of_handle.as_deref(),
+    );
     let time = at.map(clock).unwrap_or_default();
     let (kind, verb) = match event.kind.as_str() {
         "pushed" => {
@@ -316,7 +334,11 @@ fn branch_row(event: ActivityEvent, at: Option<u64>) -> ActivityRow {
 
 /// A merge request event of `review.activity`.
 fn review_row(event: ReviewActivityEvent, at: Option<u64>) -> ActivityRow {
-    let actor = actor(&event.actor_kind, Some(&event.actor_handle), event.agent_of_handle.as_deref());
+    let actor = actor(
+        &event.actor_kind,
+        Some(&event.actor_handle),
+        event.agent_of_handle.as_deref(),
+    );
     let time = at.map(clock).unwrap_or_default();
     let (tone, verb, after) = match (event.kind.as_str(), event.verdict.as_str()) {
         ("reviewed", "approve") => ("accent", "approved", ""),
@@ -331,7 +353,11 @@ fn review_row(event: ReviewActivityEvent, at: Option<u64>) -> ActivityRow {
         _ => ("info", "updated", ""),
     };
     let mut row = empty_row(time, tone, actor, "merge_request", verb.to_string());
-    row.href = format!("/r/{}/mr/{}", segment(&event.repository), segment(&event.merge_request_id));
+    row.href = format!(
+        "/r/{}/mr/{}",
+        segment(&event.repository),
+        segment(&event.merge_request_id)
+    );
     row.title = event.title;
     row.number = event.number;
     row.after = after;
@@ -340,7 +366,12 @@ fn review_row(event: ReviewActivityEvent, at: Option<u64>) -> ActivityRow {
 
 /// The activity panel: both reads merged newest first, the newest [`ACTIVITY_ROWS`] kept, then filtered by `show`;
 /// none when both reads failed. A row with no time read sorts last.
-fn activity(branches: Option<ActivityPage>, reviews: Option<ReviewActivityPage>, show: Show, now: u64) -> Option<Activity> {
+fn activity(
+    branches: Option<ActivityPage>,
+    reviews: Option<ReviewActivityPage>,
+    show: Show,
+    now: u64,
+) -> Option<Activity> {
     let partial = match (&branches, &reviews) {
         (None, None) => return None,
         (Some(_), None) => Some("Merge request activity could not be read, so only pushes and branches are shown."),
@@ -361,16 +392,35 @@ fn activity(branches: Option<ActivityPage>, reviews: Option<ReviewActivityPage>,
     // Stable: rows of one time keep their source's order.
     rows.sort_by(|(a, ..), (b, ..)| b.cmp(a));
     rows.truncate(ACTIVITY_ROWS);
-    let unknown = rows.iter().filter(|(_, kind, _)| kind != ACTOR_AGENT && kind != ACTOR_PERSON).count();
+    let unknown = rows
+        .iter()
+        .filter(|(_, kind, _)| kind != ACTOR_AGENT && kind != ACTOR_PERSON)
+        .count();
     let left_out = (show != Show::All && unknown > 0).then(|| match unknown {
         1 => "1 row whose actor is unknown is left out. All shows it.".to_string(),
         n => format!("{n} rows whose actor is unknown are left out. All shows them."),
     });
     let kept = rows.into_iter().filter(|(_, kind, _)| show.keeps(kind));
     let days = days(kept.map(|(at, _, row)| (at.map(|us| day_label(us / 1000, now)).unwrap_or_default(), row)));
-    let seg = Show::EACH.iter().map(|&each| Seg { label: each.label(), href: each.href(), on: each == show }).collect();
+    let seg = Show::EACH
+        .iter()
+        .map(|&each| Seg {
+            label: each.label(),
+            href: each.href(),
+            on: each == show,
+        })
+        .collect();
     let (empty_title, empty_detail) = show.empty();
-    Some(Activity { last: ACTIVITY_ROWS, seg, days, partial, retry: show.href(), left_out, empty_title, empty_detail })
+    Some(Activity {
+        last: ACTIVITY_ROWS,
+        seg,
+        days,
+        partial,
+        retry: show.href(),
+        left_out,
+        empty_title,
+        empty_detail,
+    })
 }
 
 /// Unix microseconds of an RFC3339 UTC time of the shape [`rfc3339_ms`] reads; digits past the sixth are dropped.
@@ -384,12 +434,17 @@ fn rfc3339_us(text: &str) -> Option<u64> {
 
 /// The pinned panel's repositories: the pins, else the first list page's repositories by last push (newest first, then
 /// by name), [`ROWS`] at most.
-fn pinned_or_pushed(pins: Vec<ListedRepository>, first: Option<&[ListedRepository]>) -> Option<(bool, Vec<ListedRepository>)> {
+fn pinned_or_pushed(
+    pins: Vec<ListedRepository>,
+    first: Option<&[ListedRepository]>,
+) -> Option<(bool, Vec<ListedRepository>)> {
     if !pins.is_empty() {
         return Some((true, pins));
     }
-    let mut pushed: Vec<(Option<u64>, ListedRepository)> =
-        first?.iter().map(|r| (r.last_push_at.as_deref().and_then(rfc3339_us), r.clone())).collect();
+    let mut pushed: Vec<(Option<u64>, ListedRepository)> = first?
+        .iter()
+        .map(|r| (r.last_push_at.as_deref().and_then(rfc3339_us), r.clone()))
+        .collect();
     pushed.sort_by(|(a_at, a), (b_at, b)| b_at.cmp(a_at).then_with(|| a.name.cmp(&b.name)));
     Some((false, pushed.into_iter().take(ROWS as usize).map(|(_, r)| r).collect()))
 }
@@ -401,8 +456,14 @@ fn pin_row(repository: &ListedRepository, open: &HashMap<String, i64>, now: u64)
         href: format!("/r/{hex}"),
         unpin: format!("/r/{hex}/unpin"),
         description: repository.description.clone(),
-        pushed: repository.last_push_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)),
-        open: open.get(&hex).map(|&n| format!("{n} open merge request{}", if n == 1 { "" } else { "s" })),
+        pushed: repository
+            .last_push_at
+            .as_deref()
+            .and_then(rfc3339_ms)
+            .map(|at| ago(at, now)),
+        open: open
+            .get(&hex)
+            .map(|&n| format!("{n} open merge request{}", if n == 1 { "" } else { "s" })),
     }
 }
 
@@ -420,8 +481,18 @@ async fn home(
     let review = portal.gateway.review(&token);
     let me = session.user_id.as_str();
     // Both panels draw reviewer columns, so both lists carry each row's review state.
-    let asked = ListFilter { state: "open", reviewer_id: me, with_review_state: true, ..ListFilter::default() };
-    let mine = ListFilter { state: "open", author_id: me, with_review_state: true, ..ListFilter::default() };
+    let asked = ListFilter {
+        state: "open",
+        reviewer_id: me,
+        with_review_state: true,
+        ..ListFilter::default()
+    };
+    let mine = ListFilter {
+        state: "open",
+        author_id: me,
+        with_review_state: true,
+        ..ListFilter::default()
+    };
     let limit = ACTIVITY_ROWS as u32;
     let (asked, mine, held, first, user, branch_events, review_events, pins) = tokio::join!(
         review.list(&asked, "", ROWS),
@@ -450,8 +521,12 @@ async fn home(
         Err(error) => (None, Err(error)),
     };
     let (mut names, readable) = readable(names, &format!("{}'s home", session.user_id));
-    let branch_events = branch_events.map_err(|error| read_budget::failed(&whose("push and branch activity"), &error)).ok();
-    let review_events = review_events.map_err(|error| read_budget::failed(&whose("merge request activity"), &error)).ok();
+    let branch_events = branch_events
+        .map_err(|error| read_budget::failed(&whose("push and branch activity"), &error))
+        .ok();
+    let review_events = review_events
+        .map_err(|error| read_budget::failed(&whose("merge request activity"), &error))
+        .ok();
     let shown_pins = match pins {
         Ok(pins) => pinned_or_pushed(pins, first.as_deref()),
         Err(error) => {
@@ -459,7 +534,10 @@ async fn home(
             None
         }
     };
-    let pin_ids: Vec<String> = shown_pins.iter().flat_map(|(_, rows)| rows.iter().map(|r| r.id.hex())).collect();
+    let pin_ids: Vec<String> = shown_pins
+        .iter()
+        .flat_map(|(_, rows)| rows.iter().map(|r| r.id.hex()))
+        .collect();
     let listed = || asked.iter().chain(mine.iter()).flat_map(|listed| &listed.items);
     let named = names.complete(&portal, &session, listed().map(|mr| mr.repository.as_str()));
     let ((), branches, open) = tokio::join!(
@@ -471,7 +549,11 @@ async fn home(
     let now = now_ms();
     // A row's review state is found by its merge request id; a row the list sent none for keeps empty columns.
     let panel = |listed: MergeRequestPage, except: Option<&str>| {
-        let states: HashMap<&str, _> = listed.review_states.iter().map(|state| (state.merge_request_id.as_str(), state)).collect();
+        let states: HashMap<&str, _> = listed
+            .review_states
+            .iter()
+            .map(|state| (state.merge_request_id.as_str(), state))
+            .collect();
         let rows = listed.items.iter().map(|mr| {
             let shown = row(mr, Some(names.name_of(&mr.repository)), &branch, now);
             match states.get(mr.id.as_str()) {
@@ -479,7 +561,10 @@ async fn home(
                 None => shown,
             }
         });
-        Panel { open: listed.counts.open, rows: rows.collect() }
+        Panel {
+            open: listed.counts.open,
+            rows: rows.collect(),
+        }
     };
     let locks = match held {
         Ok(held) => Some(locks(held, now)),
@@ -488,7 +573,10 @@ async fn home(
             None
         }
     };
-    let pins = shown_pins.map(|(pinned, rows)| Pins { pinned, rows: rows.iter().map(|r| pin_row(r, &open, now)).collect() });
+    let pins = shown_pins.map(|(pinned, rows)| Pins {
+        pinned,
+        rows: rows.iter().map(|r| pin_row(r, &open, now)).collect(),
+    });
     let model = HomePage {
         title: "Home",
         user,

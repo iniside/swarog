@@ -39,7 +39,9 @@ async fn profile_fixture(sid: Option<&str>) -> ProfileFixture {
     let fake = FakeLore::default();
     {
         let mut state = fake.state.lock().unwrap();
-        let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO_HEX[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let id: Vec<u8> = (0..16)
+            .map(|i| u8::from_str_radix(&REPO_HEX[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
         state.repositories = vec![Repository {
             id: Bytes::from(id),
             name: "ashfall-game".to_string(),
@@ -77,7 +79,12 @@ async fn profile_fixture(sid: Option<&str>) -> ProfileFixture {
 }
 
 impl ProfileFixture {
-    async fn send(&self, request: axum::http::request::Builder, body: Body, with_cookie: bool) -> (StatusCode, Option<String>, String) {
+    async fn send(
+        &self,
+        request: axum::http::request::Builder,
+        body: Body,
+        with_cookie: bool,
+    ) -> (StatusCode, Option<String>, String) {
         let request = if with_cookie {
             request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie))
         } else {
@@ -124,7 +131,10 @@ async fn anonymous_get_profile_redirects_to_login() {
     let f = profile_fixture(None).await;
     let (status, location, _) = f.send(Request::get("/profile"), Body::empty(), false).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
-    assert!(location.as_deref().is_some_and(|l| l.starts_with("/login")), "{location:?}");
+    assert!(
+        location.as_deref().is_some_and(|l| l.starts_with("/login")),
+        "{location:?}"
+    );
     assert!(f.account_calls().is_empty());
 }
 
@@ -135,9 +145,13 @@ async fn get_profile_renders_identity_sessions_with_this_browser_and_pats_with_r
         let mut state = f.gateway.state.lock().unwrap();
         state.profile.profile_name = Some("Aiko Tanaka".to_string());
         state.profile.show_profile_name = true;
-        state.profile.add_session("sess-current", "Lore Portal", "authorization_code");
+        state
+            .profile
+            .add_session("sess-current", "Lore Portal", "authorization_code");
         state.profile.add_session("sess-cli", "Lore CLI", "device_code");
-        state.profile.add_pat("build-agent", "read", Some(&format!("urc-{REPO_HEX}")));
+        state
+            .profile
+            .add_pat("build-agent", "read", Some(&format!("urc-{REPO_HEX}")));
         state.profile.add_pat("global-script", "write", None);
     }
 
@@ -150,7 +164,10 @@ async fn get_profile_renders_identity_sessions_with_this_browser_and_pats_with_r
     assert!(!page.contains("<dt>Groups</dt>"), "Groups stays excluded: {page}");
 
     assert!(page.contains("this browser"), "{page}");
-    assert!(page.contains(r#"<button class="btn sm" type="button" disabled>Revoke</button>"#), "{page}");
+    assert!(
+        page.contains(r#"<button class="btn sm" type="button" disabled>Revoke</button>"#),
+        "{page}"
+    );
     assert!(page.contains(r##"href="#revoke-session-sess-cli""##), "{page}");
     assert!(page.contains("Revoke session on"), "{page}");
 
@@ -164,22 +181,36 @@ async fn get_profile_renders_identity_sessions_with_this_browser_and_pats_with_r
 async fn post_profile_updates_display_name_and_sidebar_and_renders_refusal_banner() {
     let f = profile_fixture(None).await;
     let (status, location, _) = f
-        .post_profile("/profile", &format!("profile_name={}&show_as=profile", encoded("Aiko T")), true)
+        .post_profile(
+            "/profile",
+            &format!("profile_name={}&show_as=profile", encoded("Aiko T")),
+            true,
+        )
         .await;
     assert_eq!((status, location.as_deref()), (StatusCode::SEE_OTHER, Some("/profile")));
     assert_eq!(f.session.profile_name().as_deref(), Some("Aiko T"));
 
     let (status, page) = f.get_profile().await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("<div><b>Aiko T</b></div>"), "sidebar foot reflects new profile_name: {page}");
+    assert!(
+        page.contains("<div><b>Aiko T</b></div>"),
+        "sidebar foot reflects new profile_name: {page}"
+    );
 
     f.gateway.state.lock().unwrap().profile.profile_write_status =
         Some((StatusCode::BAD_REQUEST, "profile name is invalid".to_string()));
     let (status, _, page) = f
-        .post_profile("/profile", &format!("profile_name={}&show_as=handle", encoded("Bad\nName")), true)
+        .post_profile(
+            "/profile",
+            &format!("profile_name={}&show_as=handle", encoded("Bad\nName")),
+            true,
+        )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
-    assert!(page.contains("Updating your profile was refused: profile name is invalid"), "{page}");
+    assert!(
+        page.contains("Updating your profile was refused: profile name is invalid"),
+        "{page}"
+    );
 }
 
 #[tokio::test]
@@ -187,7 +218,9 @@ async fn post_profile_sessions_revoke_revokes_and_redirects_303() {
     let f = profile_fixture(Some("sess-current")).await;
     {
         let mut state = f.gateway.state.lock().unwrap();
-        state.profile.add_session("sess-current", "Lore Portal", "authorization_code");
+        state
+            .profile
+            .add_session("sess-current", "Lore Portal", "authorization_code");
         state.profile.add_session("sess-cli", "Lore CLI", "device_code");
     }
 
@@ -196,7 +229,10 @@ async fn post_profile_sessions_revoke_revokes_and_redirects_303() {
         .await;
     assert_eq!((status, location.as_deref()), (StatusCode::SEE_OTHER, Some("/profile")));
     assert_eq!(f.gateway.state.lock().unwrap().profile.sessions.len(), 1);
-    assert_eq!(f.gateway.state.lock().unwrap().profile.sessions[0]["id"], "sess-current");
+    assert_eq!(
+        f.gateway.state.lock().unwrap().profile.sessions[0]["id"],
+        "sess-current"
+    );
 }
 
 #[tokio::test]
@@ -212,8 +248,14 @@ async fn post_profile_pats_maps_repo_and_all_shows_secret_once_and_lists_summary
         .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains("Token nightly-check created"), "{page}");
-    assert!(page.contains("lore_pat_fake0001secret_1"), "plaintext token rendered: {page}");
-    assert!(page.contains("write <span class=\"mono\">ashfall-game</span>"), "{page}");
+    assert!(
+        page.contains("lore_pat_fake0001secret_1"),
+        "plaintext token rendered: {page}"
+    );
+    assert!(
+        page.contains("write <span class=\"mono\">ashfall-game</span>"),
+        "{page}"
+    );
 
     let create_call = f
         .account_calls()
@@ -226,11 +268,18 @@ async fn post_profile_pats_maps_repo_and_all_shows_secret_once_and_lists_summary
 
     let (status, next_page) = f.get_profile().await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!next_page.contains("lore_pat_fake0001secret_1"), "secret must never reappear on GET: {next_page}");
+    assert!(
+        !next_page.contains("lore_pat_fake0001secret_1"),
+        "secret must never reappear on GET: {next_page}"
+    );
     assert!(next_page.contains("nightly-check"), "{next_page}");
 
     let (status, _, all_page) = f
-        .post_profile("/profile/pats", "name=all-repos&resource=all&access=read&expires_in_days=30", true)
+        .post_profile(
+            "/profile/pats",
+            "name=all-repos&resource=all&access=read&expires_in_days=30",
+            true,
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{all_page}");
     assert!(all_page.contains("lore_pat_fake0002secret_2"), "{all_page}");
@@ -247,7 +296,10 @@ async fn post_profile_pats_revoke_revokes_and_redirects_303() {
     let f = profile_fixture(None).await;
     let pat_id = {
         let mut state = f.gateway.state.lock().unwrap();
-        state.profile.add_pat("ci-bot", "read", None)["id"].as_str().unwrap().to_string()
+        state.profile.add_pat("ci-bot", "read", None)["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
     };
 
     let (status, location, _) = f

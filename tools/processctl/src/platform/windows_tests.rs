@@ -42,11 +42,7 @@ fn environment_block_is_case_insensitively_sorted_and_double_terminated() {
 
 #[test]
 fn command_line_and_environment_reject_nul_injection() {
-    assert!(command_line(
-        Path::new("fixture.exe"),
-        &[OsString::from_wide(&[b'x' as u16, 0])]
-    )
-    .is_err());
+    assert!(command_line(Path::new("fixture.exe"), &[OsString::from_wide(&[b'x' as u16, 0])]).is_err());
     let mut environment = BTreeMap::new();
     environment.insert(OsString::from("BAD=KEY"), OsString::from("value"));
     assert!(environment_block(&environment).is_err());

@@ -23,13 +23,17 @@ pub(crate) fn check_patterns(patterns: &[String]) -> Result<(), Error> {
     }
     for (i, pattern) in patterns.iter().enumerate() {
         if pattern.is_empty() || pattern.len() > MAX_AREA_PATH_BYTES {
-            return Err(Error::invalid(format!("patterns[{i}]: 1 to {MAX_AREA_PATH_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "patterns[{i}]: 1 to {MAX_AREA_PATH_BYTES} bytes"
+            )));
         }
         if !is_relative(pattern) {
             return Err(Error::invalid(format!("patterns[{i}]: a repository-relative path")));
         }
         if pattern.contains('\\') {
-            return Err(Error::invalid(format!("patterns[{i}]: a backslash; paths are /-separated")));
+            return Err(Error::invalid(format!(
+                "patterns[{i}]: a backslash; paths are /-separated"
+            )));
         }
         if pattern.split('/').any(|segment| segment == "..") {
             return Err(Error::invalid(format!("patterns[{i}]: a .. segment")));
@@ -61,7 +65,11 @@ impl Projects {
             .pipe
             .query_one(
                 "SELECT tracker.set_area_paths($1::uuid, $2::uuid, $3)",
-                &[(&row.id, Type::TEXT), (&area, Type::TEXT), (&patterns, Type::TEXT_ARRAY)],
+                &[
+                    (&row.id, Type::TEXT),
+                    (&area, Type::TEXT),
+                    (&patterns, Type::TEXT_ARRAY),
+                ],
             )
             .await
             .map_err(internal)?
@@ -72,7 +80,9 @@ impl Projects {
             "archived" => return Err(Error::invalid(AREA_ARCHIVED)),
             other => {
                 tracing::error!(answer = %other, "tracker: an area paths write answered an unknown status");
-                return Err(Error::internal("tracker: an area paths write answered an unknown status"));
+                return Err(Error::internal(
+                    "tracker: an area paths write answered an unknown status",
+                ));
             }
         }
         tracing::info!(project = %row.id, by = %caller.id, area = %area, "tracker: area paths set");
@@ -122,16 +132,25 @@ impl Projects {
             "purged" => return Err(purged(&detail.unwrap_or_default(), &caller, &[])),
             "gone" => return Err(Error::not_found(UNKNOWN_PROJECT)),
             "conflict" => {
-                return Err(Error::conflict(format!("from_mode: the project is {}", detail.unwrap_or_default())));
+                return Err(Error::conflict(format!(
+                    "from_mode: the project is {}",
+                    detail.unwrap_or_default()
+                )));
             }
             other => {
                 tracing::error!(answer = %other, "tracker: a scope mode write answered an unknown status");
-                return Err(Error::internal("tracker: a scope mode write answered an unknown status"));
+                return Err(Error::internal(
+                    "tracker: a scope mode write answered an unknown status",
+                ));
             }
         }
         let handles = self.handles(vec![caller.id.clone()]).await?;
         tracing::info!(project = %row.id, by = %caller.id, mode = %mode, "tracker: scope mode set");
-        Ok(ScopeMode { mode, updated_by: shown(&handles, &Some(caller.id.clone())), updated_at: answer.get(2) })
+        Ok(ScopeMode {
+            mode,
+            updated_by: shown(&handles, &Some(caller.id.clone())),
+            updated_at: answer.get(2),
+        })
     }
 
     pub(crate) async fn scope_read(&self, caller: Principal, project: String) -> Result<StepScope, Error> {
@@ -158,17 +177,31 @@ impl Projects {
             .await
             .map_err(internal)?;
         let mode = match stored {
-            None => ScopeMode { mode: DEFAULT_SCOPE_MODE.to_string(), ..ScopeMode::default() },
+            None => ScopeMode {
+                mode: DEFAULT_SCOPE_MODE.to_string(),
+                ..ScopeMode::default()
+            },
             Some(stored) => {
                 let by: Option<String> = stored.get(1);
                 let handles = match &by {
                     Some(id) => self.handles(vec![id.clone()]).await?,
                     None => Default::default(),
                 };
-                ScopeMode { mode: stored.get(0), updated_by: shown(&handles, &by), updated_at: stored.get(2) }
+                ScopeMode {
+                    mode: stored.get(0),
+                    updated_by: shown(&handles, &by),
+                    updated_at: stored.get(2),
+                }
             }
         };
-        let areas = areas.iter().map(|a| AreaScope { area: a.get(0), name: a.get(1), patterns: a.get(2) }).collect();
+        let areas = areas
+            .iter()
+            .map(|a| AreaScope {
+                area: a.get(0),
+                name: a.get(1),
+                patterns: a.get(2),
+            })
+            .collect();
         Ok(StepScope { mode, areas })
     }
 }

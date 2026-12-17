@@ -22,7 +22,10 @@ pub(crate) async fn collect(ctx: &Context) -> (Vec<Source>, Option<Vec<Manifest>
             None
         }
     };
-    let local = Source { peer: LOCAL_PEER.to_string(), face: Arc::new(face) };
+    let local = Source {
+        peer: LOCAL_PEER.to_string(),
+        face: Arc::new(face),
+    };
     let mut sources = vec![local];
     sources.extend(ctx.contributions(SOURCE_SLOT));
     (sources, manifests)

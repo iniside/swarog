@@ -18,25 +18,16 @@ use super::support::*;
 
 #[test]
 fn env_rate_pair_reject_explicit_rps_and_zero_burst_fails_naming_both_vars() {
-    with_env_vars(
-        [
-            ("T13_GW_RPS_A", Some("5")),
-            ("T13_GW_BURST_A", Some("0")),
-        ],
-        || {
-            let err = env_rate_pair(
-                "T13_GW_RPS_A",
-                "T13_GW_BURST_A",
-                20.0,
-                40,
-                RateZeroPolicy::Reject,
-            )
+    with_env_vars([("T13_GW_RPS_A", Some("5")), ("T13_GW_BURST_A", Some("0"))], || {
+        let err = env_rate_pair("T13_GW_RPS_A", "T13_GW_BURST_A", 20.0, 40, RateZeroPolicy::Reject)
             .expect_err("positive rps paired with an explicit zero burst must fail");
-            let msg = format!("{err:#}");
-            assert!(msg.contains("T13_GW_RPS_A"), "message should name the rps var: {msg}");
-            assert!(msg.contains("T13_GW_BURST_A"), "message should name the burst var: {msg}");
-        },
-    );
+        let msg = format!("{err:#}");
+        assert!(msg.contains("T13_GW_RPS_A"), "message should name the rps var: {msg}");
+        assert!(
+            msg.contains("T13_GW_BURST_A"),
+            "message should name the burst var: {msg}"
+        );
+    });
 }
 
 #[test]
@@ -45,14 +36,8 @@ fn env_rate_pair_reject_unset_rps_nonzero_default_and_zero_burst_still_fails() {
     // gateway's always-on 20.0) while only BURST is explicitly zeroed — the exact
     // shape of DEFECT 1 (a lone `RATE_LIMIT_BURST=0` beside an always-on rps).
     with_env_vars([("T13_GW_BURST_B", Some("0"))], || {
-        let err = env_rate_pair(
-            "T13_GW_RPS_B",
-            "T13_GW_BURST_B",
-            20.0,
-            40,
-            RateZeroPolicy::Reject,
-        )
-        .expect_err("an effective nonzero rps (from the default) with a zero burst must fail");
+        let err = env_rate_pair("T13_GW_RPS_B", "T13_GW_BURST_B", 20.0, 40, RateZeroPolicy::Reject)
+            .expect_err("an effective nonzero rps (from the default) with a zero burst must fail");
         let msg = format!("{err:#}");
         assert!(msg.contains("T13_GW_RPS_B"));
         assert!(msg.contains("T13_GW_BURST_B"));
@@ -66,14 +51,8 @@ fn env_rate_pair_reject_lone_rps_zero_warns_and_defaults_unchanged() {
     // burst is left at its own (nonzero) default. This pins that the new pair check
     // did not change the pre-existing single-value policy.
     with_env_vars([("T13_GW_RPS_C", Some("0"))], || {
-        let (rps, burst) = env_rate_pair(
-            "T13_GW_RPS_C",
-            "T13_GW_BURST_C",
-            20.0,
-            40,
-            RateZeroPolicy::Reject,
-        )
-        .expect("a lone explicit rps=0 must still warn+default, not fail");
+        let (rps, burst) = env_rate_pair("T13_GW_RPS_C", "T13_GW_BURST_C", 20.0, 40, RateZeroPolicy::Reject)
+            .expect("a lone explicit rps=0 must still warn+default, not fail");
         assert_eq!(rps, 20.0, "explicit zero rps under Reject falls back to the default");
         assert_eq!(burst, 40, "burst is untouched and keeps its own default");
     });
@@ -86,25 +65,13 @@ fn env_rate_pair_reject_explicit_rps_zero_and_burst_zero_still_fails() {
     // so an operator who sets BOTH knobs to 0 hoping to turn the front's limiter off
     // still ends up with an effective rps>0 + burst==0 — the capacity-0 bucket — and
     // must get the pair failure, not a silently mounted block-all limiter.
-    with_env_vars(
-        [
-            ("T13_GW_RPS_E", Some("0")),
-            ("T13_GW_BURST_E", Some("0")),
-        ],
-        || {
-            let err = env_rate_pair(
-                "T13_GW_RPS_E",
-                "T13_GW_BURST_E",
-                20.0,
-                40,
-                RateZeroPolicy::Reject,
-            )
+    with_env_vars([("T13_GW_RPS_E", Some("0")), ("T13_GW_BURST_E", Some("0"))], || {
+        let err = env_rate_pair("T13_GW_RPS_E", "T13_GW_BURST_E", 20.0, 40, RateZeroPolicy::Reject)
             .expect_err("rps=0 falls back to the nonzero default, so burst=0 must still fail");
-            let msg = format!("{err:#}");
-            assert!(msg.contains("T13_GW_RPS_E"));
-            assert!(msg.contains("T13_GW_BURST_E"));
-        },
-    );
+        let msg = format!("{err:#}");
+        assert!(msg.contains("T13_GW_RPS_E"));
+        assert!(msg.contains("T13_GW_BURST_E"));
+    });
 }
 
 #[test]
@@ -112,10 +79,7 @@ fn env_rate_pair_allow_zero_burst_passes_through_as_disable() {
     // The client plane's own semantics: `burst==0` under `Allow` is that plane's
     // "disable this layer" signal and must pass through unchanged, never rejected.
     with_env_vars(
-        [
-            ("T13_CLIENT_RPS_D", Some("10")),
-            ("T13_CLIENT_BURST_D", Some("0")),
-        ],
+        [("T13_CLIENT_RPS_D", Some("10")), ("T13_CLIENT_BURST_D", Some("0"))],
         || {
             let (rps, burst) = env_rate_pair(
                 "T13_CLIENT_RPS_D",
@@ -157,8 +121,7 @@ async fn run_fails_startup_when_invalidation_poll_interval_is_zero() {
     let _guard = RUN_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let _restore = EnvRestore::set("INVALIDATION_POLL_INTERVAL_MS", "0");
 
-    let mut cfg =
-        Config::from_values(Some(dsn), None, None, None, None, None, None, None, None, None);
+    let mut cfg = Config::from_values(Some(dsn), None, None, None, None, None, None, None, None, None);
     cfg.listen_addr = format!("127.0.0.1:{}", free_port());
 
     tokio::select! {
@@ -176,4 +139,3 @@ async fn run_fails_startup_when_invalidation_poll_interval_is_zero() {
         }
     }
 }
-

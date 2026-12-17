@@ -46,7 +46,8 @@ use controlplane::{
     ContributionDecl, DataTable, DeclaredEnum, Delta, Emphasis, EntityHeader, EntityRef, Field, FieldKind, FilterDef,
     FilterKind, FormSpec, KpiTile, Layout, Link, Manifest, Noun, PageInfo, Palette, PanelBody, Point, Primitive,
     PropertyList, QueueItem, QueueState, ReasonReq, Role, Row, SearchHit, SecretReveal, Series, ServiceItem,
-    ServiceState, ServiceStatus, Severity, SortDir, Then, TimeRange, TimeSeriesChart, Timeline, TimelineEntry, Tone, Variants, WorkQueue,
+    ServiceState, ServiceStatus, Severity, SortDir, Then, TimeRange, TimeSeriesChart, Timeline, TimelineEntry, Tone,
+    Variants, WorkQueue,
 };
 use minijinja::Environment;
 
@@ -62,21 +63,21 @@ use crate::render::{
 };
 use crate::routes;
 
-mod harness;
-mod view_tests;
 mod build;
 mod cases;
-mod variant_coverage;
-mod macros;
 mod declared;
-mod selftests;
+mod harness;
+mod macros;
 mod refusals;
+mod selftests;
+mod variant_coverage;
+mod view_tests;
 
-use self::harness::*;
 use self::build::*;
 use self::cases::*;
-use self::variant_coverage::*;
+use self::harness::*;
 use self::macros::*;
+use self::variant_coverage::*;
 pub(crate) use self::view_tests::table_grid;
 
 const CSRF: &str = "csrf-golden";
@@ -125,7 +126,16 @@ fn plain(name: &'static str, result: Result<String, minijinja::Error>) -> Render
     let none = render::asked::Asked::new;
     let seen = render::seen::Record::new();
     let refused = render::refused::Refused::new();
-    Rendered { name, result, primitive: None, state: None, seen, refs: none(), asked: none(), refused }
+    Rendered {
+        name,
+        result,
+        primitive: None,
+        state: None,
+        seen,
+        refs: none(),
+        asked: none(),
+        refused,
+    }
 }
 
 /// `f`'s case with what the render path converted, the refs it looked a label up for and the
@@ -133,12 +143,20 @@ fn plain(name: &'static str, result: Result<String, minijinja::Error>) -> Render
 fn scoped(f: impl FnOnce() -> Rendered) -> Rendered {
     let (((rendered, asked), refused), seen) =
         render::seen::collect(|| render::refused::collect(|| render::asked::collect(f)));
-    Rendered { seen, asked, refused, ..rendered }
+    Rendered {
+        seen,
+        asked,
+        refused,
+        ..rendered
+    }
 }
 
 /// Each ref `labels::refs` collects from `body`, as `(kind, id)`.
 fn collected(body: &Primitive) -> render::asked::Asked {
-    labels::refs(body).into_iter().flat_map(|(kind, ids)| ids.into_iter().map(move |id| (kind.clone(), id))).collect()
+    labels::refs(body)
+        .into_iter()
+        .flat_map(|(kind, ids)| ids.into_iter().map(move |id| (kind.clone(), id)))
+        .collect()
 }
 
 fn goldens(cases: &[Case]) -> Vec<(String, String)> {

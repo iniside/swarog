@@ -12,8 +12,8 @@ use rpc_macro::rpc;
 
 use crate::{
     Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep, DocumentDetail,
-    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage, LinkedItems,
-    RevisionPage,
+    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage,
+    LinkedItems, RevisionPage,
 };
 
 pub const STATE_OPEN: &str = "open";
@@ -100,12 +100,19 @@ pub const OBJECT_GIT_COMMIT: &str = "git-commit";
 /// A document of the tracker, stored by id and shown by its slug.
 pub const OBJECT_DOCUMENT: &str = "document";
 /// Every kind a link end may be: an item, a document, or an external value stored as given and never resolved.
-pub const OBJECT_KINDS: [&str; 5] =
-    [OBJECT_ITEM, OBJECT_LORE_REVISION, OBJECT_LORE_REVIEW, OBJECT_GIT_COMMIT, OBJECT_DOCUMENT];
+pub const OBJECT_KINDS: [&str; 5] = [
+    OBJECT_ITEM,
+    OBJECT_LORE_REVISION,
+    OBJECT_LORE_REVIEW,
+    OBJECT_GIT_COMMIT,
+    OBJECT_DOCUMENT,
+];
 /// Every (from kind, link kind, to kind) a link with a document end takes. A document sync writes them;
 /// [`Items::link`] and [`Items::unlink`] refuse their kinds, which no pair of [`LINK_PAIRS`] names.
-pub const DOC_LINK_PAIRS: [(&str, &str, &str); 2] =
-    [(OBJECT_ITEM, LINK_PART_OF, OBJECT_DOCUMENT), (OBJECT_DOCUMENT, LINK_ADDRESSES, OBJECT_ITEM)];
+pub const DOC_LINK_PAIRS: [(&str, &str, &str); 2] = [
+    (OBJECT_ITEM, LINK_PART_OF, OBJECT_DOCUMENT),
+    (OBJECT_DOCUMENT, LINK_ADDRESSES, OBJECT_ITEM),
+];
 /// Every (link kind, `to` kind) a link from an item may take.
 pub const LINK_PAIRS: [(&str, &str); 12] = [
     (LINK_DUPLICATES, OBJECT_ITEM),
@@ -139,10 +146,29 @@ pub const DEFAULT_CLAIM_TTL_SECS: i64 = 900;
 pub const MAX_CLAIM_TOKEN_BYTES: usize = 36;
 /// The fields a list query filters on as `field:value`; `owner`, `delegate`, `claimed_for` and
 /// `on_behalf_of` take a handle, `area` an area id or name.
-pub const QUERY_FIELDS: [&str; 10] =
-    ["state", "type", "priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"];
+pub const QUERY_FIELDS: [&str; 10] = [
+    "state",
+    "type",
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "claimed_for",
+    "on_behalf_of",
+    "model",
+];
 /// The fields a list query names in `no:field` and `has:field`.
-pub const PRESENCE_FIELDS: [&str; 8] = ["priority", "flag", "area", "owner", "delegate", "claimed_for", "on_behalf_of", "model"];
+pub const PRESENCE_FIELDS: [&str; 8] = [
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "claimed_for",
+    "on_behalf_of",
+    "model",
+];
 /// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
 pub const SUMMARY_FIELDS: [&str; 21] = [
     "id",
@@ -168,7 +194,15 @@ pub const SUMMARY_FIELDS: [&str; 21] = [
     "claim_expires_at",
 ];
 /// The fields a list that selects none answers.
-pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
+pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = [
+    "title",
+    "item_type",
+    "priority",
+    "state",
+    "owner",
+    "delegate",
+    "updated_at",
+];
 /// The fields [`Items::ready`] and [`Items::my_claims`] answer.
 pub const CLAIM_SUMMARY_FIELDS: [&str; 12] = [
     "title",
@@ -226,8 +260,13 @@ pub trait Items: Send + Sync {
     /// Invalid) names an unlapsed claim the caller holds
     /// on an item they read, and the new item gets a [`LINK_DISCOVERED_FROM`] link to that item with
     /// source [`SOURCE_DISCOVERED`]; a token naming no such claim is Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/items", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/items",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn create_item(
         &self,
         identity: Identity,
@@ -249,62 +288,114 @@ pub trait Items: Send + Sync {
     /// The item `key` (`SWG-12`) with its comments and links; one the caller cannot read, or no
     /// item, is NotFound. A link whose other end is an item the caller cannot read is left out and
     /// never counted.
-    #[http(verb = "POST", path = "/tracker/items/{key}/get", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/get",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn get_item(&self, identity: Identity, key: String) -> Result<ItemDetail, Error>;
 
     /// The item `key` as [`Self::get_item`] answers it to a caller holding no grant: an item of a
     /// private or pending project is NotFound, and a link whose other end is an item of such a
     /// project is left out and never counted.
-    #[http(verb = "POST", path = "/tracker/public/items/{key}/get", auth = "none", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/items/{key}/get",
+        auth = "none",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn public_item(&self, key: String) -> Result<ItemDetail, Error>;
 
     /// The history entries of item `key`, newest version first; one the caller cannot read is NotFound.
     /// Paged as at [`Self::list_items`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/history", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/history",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
-    async fn item_history(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error>;
+    async fn item_history(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemHistoryPage, Error>;
 
     /// The history entries of item `key` as [`Self::item_history`] answers them to a caller holding
     /// no grant; an item of a private or pending project is NotFound, and `"links"` entries to
     /// items or documents of such projects are left out.
-    #[http(verb = "POST", path = "/tracker/public/items/{key}/history", auth = "none", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/items/{key}/history",
+        auth = "none",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn public_item_history(&self, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error>;
 
     /// Comments on item `key`, oldest first within each page while paging from newest to older
     /// (matching [`ItemDetail::comments`] and [`ItemDetail::next_comments`]). One the caller cannot
     /// read is NotFound. Paged as at [`Self::list_items`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/comments/list", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/comments/list",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
-    async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error>;
+    async fn item_comments(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommentPage, Error>;
 
     /// Comments on item `key` as [`Self::item_comments`] answers them to a caller holding no grant;
     /// an item of a private or pending project is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/items/{key}/comments/list", auth = "none", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/items/{key}/comments/list",
+        auth = "none",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn public_item_comments(&self, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error>;
 
     /// Links of item `key` both ways whose other end the caller can read, oldest first (matching
     /// [`ItemDetail::links`] and [`ItemDetail::next_links`]); one the caller cannot read is NotFound.
     /// Paged as at [`Self::list_items`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/links/list", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/links/list",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn item_links(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
 
     /// Links of item `key` both ways whose other end is public or external, oldest first, as
     /// [`Self::item_links`] answers them to a caller holding no grant; an item of a private or
     /// pending project is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/items/{key}/links/list", auth = "none", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/items/{key}/links/list",
+        auth = "none",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
     async fn public_item_links(&self, key: String, cursor: String, limit: i64) -> Result<LinkPage, Error>;
 
@@ -314,15 +405,31 @@ pub trait Items: Send + Sync {
     /// the caller reads, else NotFound; the items answered are those of the projects the caller reads, as
     /// [`Self::item_links`] keeps a link's other end. Another `to_kind`, a `to` empty or over [`MAX_REF_BYTES`], or a
     /// `lore-revision` value of another shape is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/items/linked", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/items/linked",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
-    async fn items_linked_to(&self, identity: Identity, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error>;
+    async fn items_linked_to(
+        &self,
+        identity: Identity,
+        project: String,
+        to_kind: String,
+        to: String,
+    ) -> Result<LinkedItems, Error>;
 
     /// [`Self::items_linked_to`] as a caller holding no grant gets it: a private or pending `project` is NotFound,
     /// and only items of public projects are answered.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/items/linked", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/items/linked",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_items_linked_to(&self, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error>;
 
@@ -338,8 +445,13 @@ pub trait Items: Send + Sync {
     /// [`crate::DEFAULT_PAGE_LIMIT`], at most [`crate::MAX_PAGE_LIMIT`], negative Invalid) and
     /// `cursor` (at most [`MAX_CURSOR_BYTES`]) is the `next` of the page before; one malformed or of
     /// another project is Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/items/list", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/items/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn list_items(
         &self,
@@ -354,8 +466,13 @@ pub trait Items: Send + Sync {
     /// The items of `project` as [`Self::list_items`] answers them to a caller holding no grant,
     /// the same `query`, `fields`, `cursor` and `limit`: a private or pending project is NotFound,
     /// and `linked:` never matches through an item of such a project.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/items/list", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/items/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_items(
         &self,
@@ -372,8 +489,13 @@ pub trait Items: Send + Sync {
     /// source ref, unless the item already links to it; a new link bumps the item's version and writes
     /// one history entry. [`Self::create_item`] and [`Self::set_fields`] link the keys of a body given
     /// the same way, in their own history entry.
-    #[http(verb = "POST", path = "/tracker/items/{key}/comment", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/comment",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn comment(
         &self,
         identity: Identity,
@@ -387,8 +509,13 @@ pub trait Items: Send + Sync {
     /// `decided_by` user (a handle, checked as an `on_behalf_of` is; empty for the caller), with the
     /// `quote` it was given in (at most [`MAX_DECISION_BYTES`]). The item's state, version and history
     /// are unchanged. Access is as at [`Self::set_fields`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/decision", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/decision",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn record_decision(
         &self,
         identity: Identity,
@@ -405,8 +532,13 @@ pub trait Items: Send + Sync {
     /// [`Self::record_decision`]; the answer carries the slug in `document` and no `item`. The document's version
     /// and revisions are unchanged. The caller needs [`crate::WRITE`] on the project (else Forbidden). A `slug`
     /// outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/decision", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/decision",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn document_decision(
         &self,
         identity: Identity,
@@ -427,8 +559,13 @@ pub trait Items: Send + Sync {
     /// the project (else Forbidden), and [`crate::ADMIN`] for a move to `in progress` or from `in progress` or `done` (else
     /// Forbidden): approval is the project admin's. A `slug` outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid
     /// before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/status", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/status",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn set_document_status(
         &self,
         identity: Identity,
@@ -447,8 +584,13 @@ pub trait Items: Send + Sync {
     /// token must hold. Any other token, a key of another project or a handle no user has is Invalid
     /// naming it. `limit` is as at [`Self::list_items`] and `cursor` (at most [`MAX_CURSOR_BYTES`]) is
     /// the `next` of the page before; one malformed, of another op or of another project is Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/decisions", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/decisions",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn decisions(
         &self,
@@ -462,8 +604,13 @@ pub trait Items: Send + Sync {
     /// The decisions on the items and documents of `project` (its id or its key), newest first, as
     /// [`Self::decisions`] answers them to a caller holding no grant; a private or pending project
     /// is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/decisions", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/decisions",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_decisions(
         &self,
@@ -478,8 +625,13 @@ pub trait Items: Send + Sync {
     /// naming them; [`LINK_IMPLEMENTED_BY`] and the kinds of [`DOC_LINK_PAIRS`] are Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
     /// read both items (else NotFound); a link to the item itself, or one already there, is Invalid.
     /// It bumps the item's version and writes one history entry.
-    #[http(verb = "POST", path = "/tracker/items/{key}/link", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/link",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn link(
         &self,
         identity: Identity,
@@ -494,8 +646,13 @@ pub trait Items: Send + Sync {
     /// Removes the link [`Self::link`] names, whatever wrote it; no such link is NotFound, a kind of
     /// [`DOC_LINK_PAIRS`] Invalid. Access,
     /// the version and the history are as there. A removed mention returns at the next save of its text.
-    #[http(verb = "POST", path = "/tracker/items/{key}/unlink", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/unlink",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn unlink(
         &self,
         identity: Identity,
@@ -514,8 +671,13 @@ pub trait Items: Send + Sync {
     /// caller needs [`crate::WRITE`] on the item's project (else Forbidden) and an item it cannot
     /// read is NotFound. An `expected_version` other than the item's is Conflict, and a write
     /// that changes nothing is Invalid.
-    #[http(verb = "POST", path = "/tracker/items/{key}/fields", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/fields",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn set_fields(
         &self,
         identity: Identity,
@@ -545,8 +707,13 @@ pub trait Items: Send + Sync {
     /// other move is Invalid. [`STATE_DUPLICATE`] needs an outgoing `duplicates` link and
     /// [`STATE_BLOCKED`] an incoming `blocks` link from an item, Invalid without. Access, `expected_version`
     /// and the named users are as at [`Self::set_fields`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/state", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/state",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn set_state(
         &self,
         identity: Identity,
@@ -565,8 +732,13 @@ pub trait Items: Send + Sync {
     /// no claim or a lapsed one, by the position of their priority in the vocabulary (none last)
     /// then by key number, with the fields of [`CLAIM_SUMMARY_FIELDS`]. At most `limit` items as at
     /// [`Self::list_items`]; `next` is always empty. A project the caller cannot read is NotFound.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/items/ready", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/items/ready",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn ready(&self, identity: Identity, project: String, limit: i64) -> Result<ItemPage, Error>;
 
@@ -579,8 +751,13 @@ pub trait Items: Send + Sync {
     /// [`Self::set_fields`]. An item in another state than [`STATE_OPEN`] or [`STATE_IN_PROGRESS`] is
     /// Invalid; one with an unlapsed lease is Conflict, so of two claims one wins. A claim over a
     /// lapsed lease takes it over with a new token.
-    #[http(verb = "POST", path = "/tracker/items/{key}/claim", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/claim",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn claim(
         &self,
         identity: Identity,
@@ -593,8 +770,13 @@ pub trait Items: Send + Sync {
     /// Extends the lease `token` (a canonical lowercase uuid, else Invalid) on the item `key` to `ttl_secs`
     /// from now, as at [`Self::claim`]; a lapsed lease renews until it is taken over. Another token
     /// is Conflict. It changes neither the version nor the history. Access is as at [`Self::set_fields`].
-    #[http(verb = "POST", path = "/tracker/items/{key}/renew", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/renew",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn renew(&self, identity: Identity, key: String, token: String, ttl_secs: i64) -> Result<Item, Error>;
 
     /// Releases the claim on the item `key`, moving it to [`STATE_OPEN`] and bumping its version with
@@ -602,8 +784,13 @@ pub trait Items: Send + Sync {
     /// [`crate::WRITE`] and the lease's token (else
     /// Conflict); without, the caller must be the `claimed_for` user or a project admin (else
     /// Forbidden). An item without a claim is Invalid; one the caller cannot read NotFound.
-    #[http(verb = "POST", path = "/tracker/items/{key}/unclaim", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/unclaim",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     async fn unclaim(&self, identity: Identity, key: String, token: String) -> Result<Item, Error>;
 
     /// The claimed items, lapsed leases included, that the caller holds or that are held for them,
@@ -699,8 +886,13 @@ pub trait Items: Send + Sync {
     /// area that is unknown or archived (an area of another project is unknown) is Invalid naming the live ones and
     /// nothing is written. A `priority` over [`MAX_TITLE_BYTES`] or an `area` over [`crate::MAX_AREA_NAME_BYTES`]
     /// is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn sync_document(
         &self,
         identity: Identity,
@@ -725,16 +917,26 @@ pub trait Items: Send + Sync {
     /// or whose `Task:` is one of the steps' tasks, each once, newest first, at most [`crate::MAX_DOC_COMMITS`]
     /// (`more_commits` when there are more; [`Self::commits`] with `plan` reads the rest). A `slug`
     /// outside its grammar ([`crate::MAX_SLUG_BYTES`]) is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/get", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/get",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn get_document(&self, identity: Identity, project: String, slug: String) -> Result<DocumentDetail, Error>;
 
     /// The document `slug` of `project` (its id or its key) as [`Self::get_document`] answers it
     /// to a caller holding no grant; a private or pending project, or unknown document, is NotFound,
     /// and `addresses` entries in private or pending projects are left out.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/get", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/documents/get",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_document(&self, project: String, slug: String) -> Result<DocumentDetail, Error>;
 
@@ -744,8 +946,13 @@ pub trait Items: Send + Sync {
     /// and the first 262144 characters of whose body hold every word; a query with no word (punctuation only) matches
     /// nothing. Paged as at [`Self::list_items`]; a cursor malformed, of another op or of another project is
     /// Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/list", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn list_documents(
         &self,
@@ -759,8 +966,13 @@ pub trait Items: Send + Sync {
 
     /// The documents of `project` (its id or its key) as [`Self::list_documents`] answers them to
     /// a caller holding no grant; a private or pending project is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/list", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/documents/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_documents(
         &self,
@@ -775,8 +987,13 @@ pub trait Items: Send + Sync {
     /// title and body; NotFound and Invalid as at [`Self::get_document`]. A page holds `limit` revisions (0
     /// or over [`crate::MAX_REVISION_PAGE`] is that cap, negative Invalid); a cursor malformed or of another
     /// document is Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/revisions", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/revisions",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn document_revisions(
         &self,
@@ -790,8 +1007,13 @@ pub trait Items: Send + Sync {
     /// The stored revisions of the document `slug` of `project` as [`Self::document_revisions`]
     /// answers them to a caller holding no grant; a private or pending project, or unknown
     /// document, is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/documents/revisions", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/documents/revisions",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_document_revisions(
         &self,

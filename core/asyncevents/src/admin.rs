@@ -68,7 +68,9 @@ pub struct SkipOutcome {
 pub enum SkipResult {
     Skipped(Box<SkipOutcome>),
     /// Nothing moved. `healthy` is true when the subscription is active with no failures.
-    AlreadyResolved { healthy: bool },
+    AlreadyResolved {
+        healthy: bool,
+    },
 }
 
 /// Every subscription with its lag (events + oldest age past the cursor). Powers both
@@ -203,7 +205,10 @@ impl std::fmt::Display for VerbError {
                  use retry)"
             ),
             VerbError::NothingToSkip { id } => {
-                write!(f, "eventctl: no eligible event past {id:?}'s cursor to skip — nothing to do")
+                write!(
+                    f,
+                    "eventctl: no eligible event past {id:?}'s cursor to skip — nothing to do"
+                )
             }
             VerbError::Db(error) => write!(f, "{error:#}"),
         }
@@ -311,12 +316,7 @@ pub async fn retire(pool: &PgPool, id: &str) -> Result<(StateSnapshot, StateSnap
 /// on the locked row and finds `consecutive_failures = 0`, so skip REFUSES instead of
 /// rewinding the checkpoint — the correct outcome. A retired subscription, read on the
 /// locked row, is [`VerbError::Retired`] whatever `expected` is.
-pub async fn skip(
-    pool: &PgPool,
-    id: &str,
-    reason: &str,
-    expected: Option<&str>,
-) -> Result<SkipResult, VerbError> {
+pub async fn skip(pool: &PgPool, id: &str, reason: &str, expected: Option<&str>) -> Result<SkipResult, VerbError> {
     // Cosmetic before/after reads stay pool-side; the real work is the tx below.
     let before = snapshot(pool, id).await?;
 
@@ -345,7 +345,9 @@ pub async fn skip(
     let failures: i32 = sub.get("consecutive_failures");
 
     if state == "retired" {
-        tx.rollback().await.context("eventctl: rollback skip of a retired subscription")?;
+        tx.rollback()
+            .await
+            .context("eventctl: rollback skip of a retired subscription")?;
         return Err(VerbError::Retired { id: id.to_string() });
     }
 
@@ -420,11 +422,10 @@ pub async fn skip(
 /// `bump-generation`: fence the current log generation (offline operator action; see
 /// [`crate::store::bump_generation`]). Returns `(before, after)` generations.
 pub async fn bump_generation(pool: &PgPool) -> Result<(i64, i64)> {
-    let before: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(pool)
-            .await
-            .context("eventctl: read current generation")?;
+    let before: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(pool)
+        .await
+        .context("eventctl: read current generation")?;
     let after = crate::store::bump_generation(pool)
         .await
         .context("eventctl: bump generation")?;

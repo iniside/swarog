@@ -42,7 +42,9 @@ pub(crate) async fn revoke(State(web): State<Arc<Web>>, headers: HeaderMap, body
 
 async fn revoke_token(svc: &Service, headers: &HeaderMap, form: &HashMap<String, String>) -> Result<(), TokenError> {
     let client = authenticate_client(svc, headers, form).await?;
-    let Some(token) = form.get("token") else { return Err(TokenError::InvalidRequest) };
+    let Some(token) = form.get("token") else {
+        return Err(TokenError::InvalidRequest);
+    };
     // `token_type_hint` is only a hint (RFC 7009 section 2.1), and both kinds are tried.
     match locate(svc, &client, token).await? {
         Some(target) => revoke_family(svc, &client, &target).await,
@@ -56,20 +58,33 @@ async fn locate(svc: &Service, client: &TokenClient, token: &str) -> Result<Opti
     if token.len() > MAX_ACCESS_TOKEN_BYTES {
         return Ok(None);
     }
-    let mut conn = svc.store.pool.acquire().await.map_err(|e| unavailable("revoke connection", e))?;
-    let row = svc.store.refresh_row_tx(&mut conn, token).await.map_err(|e| unavailable("refresh token lookup", e))?;
+    let mut conn = svc
+        .store
+        .pool
+        .acquire()
+        .await
+        .map_err(|e| unavailable("revoke connection", e))?;
+    let row = svc
+        .store
+        .refresh_row_tx(&mut conn, token)
+        .await
+        .map_err(|e| unavailable("refresh token lookup", e))?;
     drop(conn);
     if let Some(row) = row {
-        return Ok(Some(Target { user_id: row.user_id, family_id: row.family_id }));
+        return Ok(Some(Target {
+            user_id: row.user_id,
+            family_id: row.family_id,
+        }));
     }
     let claims = svc
         .tokens
         .verify_signed(token, &client.audience)
         .await
         .map_err(|e| unavailable("access token verify", e))?;
-    Ok(claims
-        .filter(|c| c.client_id == client.client_id)
-        .map(|c| Target { user_id: c.sub, family_id: c.sid }))
+    Ok(claims.filter(|c| c.client_id == client.client_id).map(|c| Target {
+        user_id: c.sub,
+        family_id: c.sid,
+    }))
 }
 
 /// Kills the family when it is the client's: the user row first (a refresh takes it before

@@ -6,7 +6,11 @@ use crate::client::tests::{canned, canned_with_bodies};
 use crate::report::Got;
 
 fn client() -> Client {
-    Client { nonce: "n0".to_string(), index: 0, timeout: Duration::from_secs(1) }
+    Client {
+        nonce: "n0".to_string(),
+        index: 0,
+        timeout: Duration::from_secs(1),
+    }
 }
 
 fn gateway_on(base: &str) -> Gateway {
@@ -19,7 +23,11 @@ fn guest(id: &'static str) -> (u16, &'static str) {
 
 // Answers of the deletion of one account: ticket, receipt for `receipt`, then 401 on `me`.
 fn deletion(receipt: &'static str) -> [(u16, &'static str); 3] {
-    [(200, r#"{"ticket":"k","expires_at":"t"}"#), (200, receipt), (401, "unauthorized")]
+    [
+        (200, r#"{"ticket":"k","expires_at":"t"}"#),
+        (200, receipt),
+        (401, "unauthorized"),
+    ]
 }
 
 const GUEST_A: &str =
@@ -41,15 +49,30 @@ fn happy_answers() -> Vec<(u16, &'static str)> {
         guest(GUEST_A),
         guest(GUEST_B),
         guest(GUEST_C),
-        (200, r#"{"user_id":"pa","token":"ta1","refresh_token":"ra1","access_expires_in_secs":900}"#),
-        (200, r#"{"user_id":"pa","token":"ta2","refresh_token":"ra2","access_expires_in_secs":900}"#),
-        (200, r#"{"user_id":"pa","display_name":"guest:a","handle":"ga#1","identities":[]}"#),
+        (
+            200,
+            r#"{"user_id":"pa","token":"ta1","refresh_token":"ra1","access_expires_in_secs":900}"#,
+        ),
+        (
+            200,
+            r#"{"user_id":"pa","token":"ta2","refresh_token":"ra2","access_expires_in_secs":900}"#,
+        ),
+        (
+            200,
+            r#"{"user_id":"pa","display_name":"guest:a","handle":"ga#1","identities":[]}"#,
+        ),
         (200, r#"{"handle":"ga#1"}"#),
         (200, r#"{"handle":"gb#1"}"#),
         (200, r#"{"handle":"gc#1"}"#),
         // D registers, logs in and reads its profile.
-        (201, r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
-        (200, r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
+        (
+            201,
+            r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#,
+        ),
+        (
+            200,
+            r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#,
+        ),
         (200, r#"{"handle":"Sim 0#1"}"#),
         // Characters and inventory.
         (200, "{}"),
@@ -68,9 +91,15 @@ fn happy_answers() -> Vec<(u16, &'static str)> {
         (204, ""),
         (201, r#"{"edge_id":"e2","state":"pending"}"#),
         (204, ""),
-        (200, r#"{"items":[{"id":"n1","kind":"friend.accepted","created_at":"t","read_at":""}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"id":"n1","kind":"friend.accepted","created_at":"t","read_at":""}],"next_cursor":""}"#,
+        ),
         (204, ""),
-        (200, r#"{"items":[{"id":"n2","kind":"friend.requested","created_at":"t","read_at":""}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"id":"n2","kind":"friend.requested","created_at":"t","read_at":""}],"next_cursor":""}"#,
+        ),
         (204, ""),
         (204, ""),
         // Groups: open, invite, request.
@@ -91,17 +120,35 @@ fn happy_answers() -> Vec<(u16, &'static str)> {
         // Match.
         (202, ""),
         // Party.
-        (201, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"}]}"#),
+        (
+            201,
+            r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"}]}"#,
+        ),
         (201, r#"{"invite_id":"i1"}"#),
         (201, r#"{"invite_id":"i2"}"#),
         (200, r#"{"invites":[{"invite_id":"i1"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"not_ready"}]}"#),
+        (
+            200,
+            r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"not_ready"}]}"#,
+        ),
         (204, ""),
         (200, r#"{"lease_until":"t","revision":2}"#),
-        (200, r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#),
-        (200, r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#),
+        (
+            200,
+            r#"{"party_id":"py","leader_id":"pa","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#,
+        ),
+        (
+            200,
+            r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pa","ready":"not_ready"},{"user_id":"pb","ready":"ready"}]}"#,
+        ),
+        (
+            200,
+            r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#,
+        ),
+        (
+            200,
+            r#"{"party_id":"py","leader_id":"pb","members":[{"user_id":"pb","ready":"ready"}]}"#,
+        ),
         (200, r#"{"party_id":"","leader_id":"","members":[]}"#),
     ];
     for receipt in [RECEIPT_A, RECEIPT_B, RECEIPT_C, RECEIPT_D] {
@@ -117,10 +164,20 @@ fn received(lines: &mpsc::Receiver<String>) -> Vec<String> {
 fn assert_deletions_last(lines: &[String], accounts: usize) {
     let tail = &lines[lines.len() - 3 * accounts..];
     for (index, line) in tail.iter().enumerate() {
-        let want = ["POST /accounts/delete/begin ", "POST /accounts/delete ", "GET /accounts/me "][index % 3];
-        assert!(line.starts_with(want), "call {index} of the deletion tail is {line:?}, want {want:?}");
+        let want = [
+            "POST /accounts/delete/begin ",
+            "POST /accounts/delete ",
+            "GET /accounts/me ",
+        ][index % 3];
+        assert!(
+            line.starts_with(want),
+            "call {index} of the deletion tail is {line:?}, want {want:?}"
+        );
     }
-    let deletions = lines.iter().filter(|line| line.starts_with("POST /accounts/delete/begin ")).count();
+    let deletions = lines
+        .iter()
+        .filter(|line| line.starts_with("POST /accounts/delete/begin "))
+        .count();
     assert_eq!(deletions, accounts, "every deletion is in the tail");
 }
 
@@ -138,7 +195,10 @@ async fn a_scenario_that_loses_nothing_covers_every_op_the_seed_can_skip_and_del
     assert_eq!(lines.len(), total, "{lines:#?}");
     assert_deletions_last(&lines, 4);
     // The refresh runs once, on the federated sign-in's refresh token, never on an older one.
-    let refreshes: Vec<&String> = lines.iter().filter(|line| line.starts_with("POST /accounts/refresh ")).collect();
+    let refreshes: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.starts_with("POST /accounts/refresh "))
+        .collect();
     assert_eq!(refreshes.len(), 1, "{refreshes:?}");
     assert!(refreshes[0].contains(r#""refresh_token":"ra1""#), "{}", refreshes[0]);
     // Only the seed's own reads are left for the seeded phases: every op that a re-run of the
@@ -169,8 +229,14 @@ fn without_guest_a(first: (u16, &'static str)) -> Vec<(u16, &'static str)> {
         guest(GUEST_C),
         (200, r#"{"handle":"gb#1"}"#),
         (200, r#"{"handle":"gc#1"}"#),
-        (201, r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#),
-        (200, r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#),
+        (
+            201,
+            r#"{"user_id":"pd","token":"td0","refresh_token":"rd0","access_expires_in_secs":900}"#,
+        ),
+        (
+            200,
+            r#"{"user_id":"pd","token":"td1","refresh_token":"rd1","access_expires_in_secs":900}"#,
+        ),
         (200, r#"{"handle":"Sim 0#1"}"#),
     ];
     for receipt in [RECEIPT_B, RECEIPT_C, RECEIPT_D] {
@@ -204,9 +270,15 @@ async fn b_must_find_the_request_in_its_pending_list_before_it_declines() {
         (200, r#"{"items":[],"next_cursor":""}"#),
         (201, r#"{"edge_id":"e2","state":"pending"}"#),
         (204, ""),
-        (200, r#"{"items":[{"id":"n1","kind":"friend.accepted","created_at":"t","read_at":""}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"id":"n1","kind":"friend.accepted","created_at":"t","read_at":""}],"next_cursor":""}"#,
+        ),
         (204, ""),
-        (200, r#"{"items":[{"id":"n2","kind":"friend.requested","created_at":"t","read_at":""}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"id":"n2","kind":"friend.requested","created_at":"t","read_at":""}],"next_cursor":""}"#,
+        ),
         (204, ""),
         (204, ""),
     ]);
@@ -238,7 +310,10 @@ async fn a_lost_guest_skips_the_steps_that_need_it_and_still_deletes_the_others(
     run_client(&gateway, &client()).await;
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!((report.errors[0].op, &report.errors[0].got), ("accounts.createGuest", &Got::Status(500)));
+    assert_eq!(
+        (report.errors[0].op, &report.errors[0].got),
+        ("accounts.createGuest", &Got::Status(500))
+    );
     let skipped: Vec<&str> = report.skipped.iter().map(|s| s.cause.as_str()).collect();
     assert_eq!(
         skipped,
@@ -261,9 +336,16 @@ async fn a_profile_read_that_still_answers_after_the_delete_is_an_error() {
         (200, r#"{"handle":"ga#1"}"#),
     ]);
     let gateway = gateway_on(&base);
-    let account = Held { label: "A", user_id: "pa".to_string(), token: "ta".to_string() };
+    let account = Held {
+        label: "A",
+        user_id: "pa".to_string(),
+        token: "ta".to_string(),
+    };
     delete_account(&gateway, &account).await;
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!((report.errors[0].op, &report.errors[0].got), ("accounts.me", &Got::Status(200)));
+    assert_eq!(
+        (report.errors[0].op, &report.errors[0].got),
+        ("accounts.me", &Got::Status(200))
+    );
 }

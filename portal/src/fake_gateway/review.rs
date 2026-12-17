@@ -105,7 +105,12 @@ pub(super) fn text(body: &Value, key: &str) -> String {
 }
 
 fn texts(body: &Value, key: &str) -> Vec<String> {
-    body[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+    body[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The page of `rows` after the offset `cursor` names, `limit` 0 taking 50 and clamped to 100; a cursor that is
@@ -121,7 +126,11 @@ pub(super) fn page(rows: Vec<Value>, body: &Value) -> Result<(Vec<Value>, String
         limit => limit.min(100) as usize,
     };
     let end = (start + limit).min(rows.len());
-    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    let next = if end < rows.len() {
+        end.to_string()
+    } else {
+        String::new()
+    };
     Ok((rows[start.min(end)..end].to_vec(), next))
 }
 
@@ -137,14 +146,32 @@ pub(crate) fn is_lore_id(text: &str) -> bool {
 
 /// reviewapi's id check: any id that is not uuid text names no merge request, before any other rule.
 pub(super) fn is_uuid_text(id: &str) -> bool {
-    id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
 }
 
 impl Reviews {
     /// Adds a merge request as `review.create` would, by `author_id` and in `state`, and answers it; `source` and
     /// `target` are branch ids, as review keeps them.
-    pub(crate) fn add(&mut self, repository: &str, source: &str, target: &str, title: &str, author_id: &str, state: &str) -> Value {
-        assert!(is_lore_id(source) && is_lore_id(target), "branch ids, not names: {source:?} {target:?}");
+    pub(crate) fn add(
+        &mut self,
+        repository: &str,
+        source: &str,
+        target: &str,
+        title: &str,
+        author_id: &str,
+        state: &str,
+    ) -> Value {
+        assert!(
+            is_lore_id(source) && is_lore_id(target),
+            "branch ids, not names: {source:?} {target:?}"
+        );
         let id = self.next_uuid();
         self.last_number += 1;
         let number = self.last_number;
@@ -197,7 +224,11 @@ impl Reviews {
     }
 
     pub(super) fn handle_of(&self, user_id: &str) -> String {
-        self.users.iter().find(|(id, _)| id == user_id).map(|(_, handle)| handle.clone()).unwrap_or_default()
+        self.users
+            .iter()
+            .find(|(id, _)| id == user_id)
+            .map(|(_, handle)| handle.clone())
+            .unwrap_or_default()
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Value, (StatusCode, &'static str)> {
@@ -239,7 +270,12 @@ impl Reviews {
     }
 
     /// The reviewers `handles` name, each keeping its state in `before`.
-    fn named(&self, handles: &[String], author_id: &str, before: &[Value]) -> Result<Vec<Value>, (StatusCode, &'static str)> {
+    fn named(
+        &self,
+        handles: &[String],
+        author_id: &str,
+        before: &[Value],
+    ) -> Result<Vec<Value>, (StatusCode, &'static str)> {
         let mut reviewers: Vec<Value> = Vec::new();
         for handle in handles {
             let Some((user_id, handle)) = self.users.iter().find(|(_, h)| h == handle) else {
@@ -253,8 +289,13 @@ impl Reviews {
             }
             let prev = before.iter().find(|r| r["user_id"] == user_id.as_str());
             let state = prev.map_or("requested".into(), |r| r["state"].clone());
-            let verdict_comment = prev.and_then(|r| r.get("verdict_comment")).cloned().unwrap_or_else(|| json!(""));
-            reviewers.push(json!({ "user_id": user_id, "handle": handle, "state": state, "verdict_comment": verdict_comment }));
+            let verdict_comment = prev
+                .and_then(|r| r.get("verdict_comment"))
+                .cloned()
+                .unwrap_or_else(|| json!(""));
+            reviewers.push(
+                json!({ "user_id": user_id, "handle": handle, "state": state, "verdict_comment": verdict_comment }),
+            );
         }
         Ok(reviewers)
     }
@@ -270,7 +311,10 @@ impl Reviews {
             .filter(|m| author.is_empty() || m["author_id"] == author.as_str())
             .filter(|m| {
                 reviewer.is_empty()
-                    || self.reviewers.get(text(m, "id").as_str()).is_some_and(|r| r.iter().any(|r| r["user_id"] == reviewer.as_str()))
+                    || self
+                        .reviewers
+                        .get(text(m, "id").as_str())
+                        .is_some_and(|r| r.iter().any(|r| r["user_id"] == reviewer.as_str()))
             })
             .cloned()
             .collect();
@@ -282,14 +326,18 @@ impl Reviews {
         };
         let count = |s: &str| kept.iter().filter(|m| in_state(m, s)).count();
         let counts = json!({ "open": count("open"), "draft": count("draft"), "merged": count("merged"), "closed": count("closed") });
-        let kept = kept.into_iter().filter(|m| state.is_empty() || in_state(m, &state)).collect();
+        let kept = kept
+            .into_iter()
+            .filter(|m| state.is_empty() || in_state(m, &state))
+            .collect();
         let (items, next_cursor) = page(kept, body)?;
         let review_states: Vec<Value> = if body["with_review_state"] == true {
             items.iter().map(|m| self.review_state(m)).collect()
         } else {
             Vec::new()
         };
-        let page = json!({ "items": items, "next_cursor": next_cursor, "counts": counts, "review_states": review_states });
+        let page =
+            json!({ "items": items, "next_cursor": next_cursor, "counts": counts, "review_states": review_states });
         Ok(Json(page).into_response())
     }
 
@@ -297,7 +345,10 @@ impl Reviews {
     fn review_state(&self, merge_request: &Value) -> Value {
         let id = text(merge_request, "id");
         let reviewers = self.reviewers.get(&id).cloned().unwrap_or_default();
-        let approvals = reviewers.iter().filter(|r| r["state"] == "approved" && r["current"] == true).count();
+        let approvals = reviewers
+            .iter()
+            .filter(|r| r["state"] == "approved" && r["current"] == true)
+            .count();
         let merge_allowed = self.blockers(merge_request, &reviewers, approvals).is_empty();
         json!({ "merge_request_id": id, "reviewers": reviewers, "approvals": approvals, "merge_allowed": merge_allowed })
     }
@@ -308,15 +359,26 @@ impl Reviews {
         asked.retain(|id| readable.contains(id) && !self.unreadable.contains(id));
         asked.sort();
         asked.dedup();
-        let open = |id: &str| self.merge_requests.iter().filter(|m| m["repository"] == id && m["state"] == "open").count();
-        let counts: Vec<Value> = asked.iter().map(|id| json!({ "repository": id, "open": open(id) })).collect();
+        let open = |id: &str| {
+            self.merge_requests
+                .iter()
+                .filter(|m| m["repository"] == id && m["state"] == "open")
+                .count()
+        };
+        let counts: Vec<Value> = asked
+            .iter()
+            .map(|id| json!({ "repository": id, "open": open(id) }))
+            .collect();
         Ok(Json(json!(counts)).into_response())
     }
 
     fn get(&mut self, id: &str, body: &Value) -> Answer {
         let merge_request = self.find(id)?.clone();
         let reviewers = self.reviewers.get(id).cloned().unwrap_or_default();
-        let approvals = reviewers.iter().filter(|r| r["state"] == "approved" && r["current"] == true).count();
+        let approvals = reviewers
+            .iter()
+            .filter(|r| r["state"] == "approved" && r["current"] == true)
+            .count();
         let blockers = self.blockers(&merge_request, &reviewers, approvals);
         let (comments, next_cursor) = page(self.comments.get(id).cloned().unwrap_or_default(), body)?;
         let view = json!({
@@ -336,7 +398,10 @@ impl Reviews {
     /// first, then, unless a reviewer's rounds reached the limit, the current change requests and the approvals.
     fn blockers(&self, merge_request: &Value, reviewers: &[Value], approvals: usize) -> Vec<String> {
         if merge_request["state"] != "open" {
-            return vec![format!("the merge request is {}", merge_request["state"].as_str().unwrap_or_default())];
+            return vec![format!(
+                "the merge request is {}",
+                merge_request["state"].as_str().unwrap_or_default()
+            )];
         }
         let mut blockers = Vec::new();
         if merge_request["draft"] == 1 {
@@ -345,21 +410,38 @@ impl Reviews {
         let rules = self.rules.clone().unwrap_or_else(default_rules);
         let round_limit = rules["round_limit"].as_i64().unwrap_or(2);
         let required = rules["approvals_required"].as_i64().unwrap_or(1);
-        if rules["review_required"] == false || reviewers.iter().any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit) {
+        if rules["review_required"] == false
+            || reviewers
+                .iter()
+                .any(|r| r["rounds"].as_i64().unwrap_or(0) >= round_limit)
+        {
             return blockers;
         }
-        for r in reviewers.iter().filter(|r| r["state"] == "changes_requested" && r["current"] == true) {
-            let who = r["handle"].as_str().filter(|h| !h.is_empty()).or(r["user_id"].as_str()).unwrap_or_default();
+        for r in reviewers
+            .iter()
+            .filter(|r| r["state"] == "changes_requested" && r["current"] == true)
+        {
+            let who = r["handle"]
+                .as_str()
+                .filter(|h| !h.is_empty())
+                .or(r["user_id"].as_str())
+                .unwrap_or_default();
             blockers.push(format!("{who} requested changes at the current head"));
         }
         if (approvals as i64) < required {
-            blockers.push(format!("{approvals} of {required} required approvals at the current head"));
+            blockers.push(format!(
+                "{approvals} of {required} required approvals at the current head"
+            ));
         }
         blockers
     }
 
     fn create(&mut self, body: &Value) -> Answer {
-        let (repository, source, target) = (text(body, "repository"), text(body, "source_branch"), text(body, "target_branch"));
+        let (repository, source, target) = (
+            text(body, "repository"),
+            text(body, "source_branch"),
+            text(body, "target_branch"),
+        );
         if !is_lore_id(&source) {
             return Err(SOURCE_NOT_ID);
         }
@@ -369,7 +451,11 @@ impl Reviews {
         if source == target || text(body, "title").is_empty() {
             return Err((INVALID, "the same branch twice or an empty title"));
         }
-        let pair = |m: &&Value| m["repository"] == repository.as_str() && m["source_branch"] == source.as_str() && m["target_branch"] == target.as_str();
+        let pair = |m: &&Value| {
+            m["repository"] == repository.as_str()
+                && m["source_branch"] == source.as_str()
+                && m["target_branch"] == target.as_str()
+        };
         if self.merge_requests.iter().filter(pair).any(|m| m["state"] == "open") {
             return Err((StatusCode::CONFLICT, OPEN_EXISTS));
         }
@@ -462,7 +548,11 @@ impl Reviews {
             root["resolved_by_handle"] = json!(handle);
         }
         if changed {
-            let detail = if file.is_empty() { comment_id.as_str() } else { file.as_str() };
+            let detail = if file.is_empty() {
+                comment_id.as_str()
+            } else {
+                file.as_str()
+            };
             self.push_timeline(id, "resolved", &caller, &handle, detail);
         }
         Ok(StatusCode::NO_CONTENT.into_response())
@@ -522,8 +612,14 @@ impl Reviews {
         };
         self.open(id)?;
         let key = (id.to_string(), file);
-        if viewed && !self.viewed.contains_key(&key) && self.viewed.keys().filter(|(mr, _)| mr == id).count() >= MAX_VIEWED_FILES {
-            return Err((StatusCode::CONFLICT, "too many files marked viewed on this merge request"));
+        if viewed
+            && !self.viewed.contains_key(&key)
+            && self.viewed.keys().filter(|(mr, _)| mr == id).count() >= MAX_VIEWED_FILES
+        {
+            return Err((
+                StatusCode::CONFLICT,
+                "too many files marked viewed on this merge request",
+            ));
         }
         let (id, file) = key;
         if viewed {
@@ -641,7 +737,11 @@ impl Reviews {
                     if !reviewers.iter().any(|n| n["user_id"] == r["user_id"]) {
                         let label = {
                             let h = text(r, "handle");
-                            if h.is_empty() { text(r, "user_id") } else { h }
+                            if h.is_empty() {
+                                text(r, "user_id")
+                            } else {
+                                h
+                            }
                         };
                         detail_parts.push(format!("-{label}"));
                     }
@@ -702,7 +802,11 @@ impl Reviews {
                     return Err((StatusCode::CONFLICT, "merge request is not closed"));
                 }
                 let pair = ["repository", "source_branch", "target_branch"];
-                if self.merge_requests.iter().any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k])) {
+                if self
+                    .merge_requests
+                    .iter()
+                    .any(|m| m["state"] == "open" && pair.iter().all(|k| m[k] == merge_request[k]))
+                {
                     return Err((StatusCode::CONFLICT, OPEN_EXISTS));
                 }
                 let caller = self.caller_id.clone();
@@ -751,7 +855,10 @@ pub(super) async fn read_fault(fake: &FakeGateway, uri: &Uri, head: &Head, body:
         let state = fake.state.lock().unwrap();
         let applies = state.review_status_when.is_none_or(|when| when(body));
         let delays = state.review_delay_when.is_none_or(|when| when(body));
-        (state.review_status.clone().filter(|_| applies), state.review_delay.filter(|_| delays))
+        (
+            state.review_status.clone().filter(|_| applies),
+            state.review_delay.filter(|_| delays),
+        )
     };
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
@@ -781,16 +888,25 @@ async fn activity(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Jso
     }
     // 0 stays 0: `page` reads it as `DEFAULT_PAGE_LIMIT` (50), which is `MAX_ACTIVITY_LIMIT` too.
     body["limit"] = json!(limit.min(crate::gateway::review::MAX_ACTIVITY_LIMIT));
-    answer(page(state.reviews.activity.clone(), &body).map(|(items, next_cursor)| {
-        Json(json!({ "items": items, "next_cursor": next_cursor })).into_response()
-    }))
+    answer(
+        page(state.reviews.activity.clone(), &body)
+            .map(|(items, next_cursor)| Json(json!({ "items": items, "next_cursor": next_cursor })).into_response()),
+    )
 }
 
 async fn open_counts(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
     if let Some(fault) = read_fault(&fake, &uri, &head, &body).await {
         return fault;
     }
-    let readable: Vec<String> = fake.lore.state.lock().unwrap().repositories.iter().filter_map(super::hex).collect();
+    let readable: Vec<String> = fake
+        .lore
+        .state
+        .lock()
+        .unwrap()
+        .repositories
+        .iter()
+        .filter_map(super::hex)
+        .collect();
     answer(fake.state.lock().unwrap().reviews.open_counts(&body, &readable))
 }
 
@@ -838,7 +954,10 @@ async fn set_rules(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Js
     if let Some(refusal) = state.reviews.rules_refusal {
         return refusal.into_response();
     }
-    let (limit, approvals) = (body["rules"]["round_limit"].as_i64(), body["rules"]["approvals_required"].as_i64());
+    let (limit, approvals) = (
+        body["rules"]["round_limit"].as_i64(),
+        body["rules"]["approvals_required"].as_i64(),
+    );
     if !limit.is_some_and(|n| (1..=20).contains(&n)) {
         return (StatusCode::BAD_REQUEST, "round_limit must be 1 to 20").into_response();
     }
@@ -906,7 +1025,11 @@ fn clear_user_ids(value: &mut Value) {
 fn reviewers_detail_without_ids(detail: &str) -> String {
     let token = |token: &str| {
         let label = token.trim_start_matches(['+', '-']);
-        if is_uuid_text(label) { format!("{}{UNKNOWN_USER}", &token[..token.len() - label.len()]) } else { token.to_string() }
+        if is_uuid_text(label) {
+            format!("{}{UNKNOWN_USER}", &token[..token.len() - label.len()])
+        } else {
+            token.to_string()
+        }
     };
     detail.split(',').map(token).collect::<Vec<_>>().join(",")
 }

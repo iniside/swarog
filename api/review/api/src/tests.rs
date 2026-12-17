@@ -52,9 +52,14 @@ fn describe_covers_exactly_the_user_ops() {
         .filter(|o| o.auth == AuthReq::None)
         .map(|o| o.method)
         .collect();
-    assert_eq!(public, PUBLIC_READS.iter().map(|m| m.to_string()).collect::<BTreeSet<_>>());
-    let routed: BTreeSet<String> =
-        user_rpc::route_bindings().into_iter().map(|b| b.operation.method).collect();
+    assert_eq!(
+        public,
+        PUBLIC_READS.iter().map(|m| m.to_string()).collect::<BTreeSet<_>>()
+    );
+    let routed: BTreeSet<String> = user_rpc::route_bindings()
+        .into_iter()
+        .map(|b| b.operation.method)
+        .collect();
     let all: BTreeSet<String> = expected.union(&public).cloned().collect();
     assert_eq!(routed, all);
 }
@@ -64,8 +69,11 @@ fn only_reads_are_retry_safe() {
     let reads: BTreeSet<&str> = READS.into_iter().collect();
     let overlap: Vec<&str> = MUTATIONS.into_iter().filter(|m| reads.contains(m)).collect();
     assert!(overlap.is_empty(), "listed as both a read and a mutation: {overlap:?}");
-    let by_method: BTreeMap<String, RetryMode> =
-        user_rpc::describe().ops.into_iter().map(|o| (o.method, o.retry_mode)).collect();
+    let by_method: BTreeMap<String, RetryMode> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|o| (o.method, o.retry_mode))
+        .collect();
     let expected: BTreeMap<String, RetryMode> = READS
         .iter()
         .chain(PUBLIC_READS.iter())
@@ -92,8 +100,19 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
             } else {
                 assert_eq!(path_args.len(), 1, "{}", op.method);
                 assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
-                let wildcard = if op.method == "review.publicGet" { "id" } else { "merge_request_id" };
-                assert_eq!(path_args[0].source, ArgSource::Path { wildcard: wildcard.into() }, "{}", op.method);
+                let wildcard = if op.method == "review.publicGet" {
+                    "id"
+                } else {
+                    "merge_request_id"
+                };
+                assert_eq!(
+                    path_args[0].source,
+                    ArgSource::Path {
+                        wildcard: wildcard.into()
+                    },
+                    "{}",
+                    op.method
+                );
                 assert!(op.path.starts_with("/review/public/merge-requests/{"), "{}", op.path);
             }
             continue;
@@ -117,41 +136,87 @@ fn every_op_is_a_user_post_and_ids_ride_the_path() {
         if ["review.revisionComments", "review.commentRevision"].contains(&op.method.as_str()) {
             assert_eq!(path_args.len(), 2, "{}", op.method);
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
-            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "repository".into() }, "{}", op.method);
+            assert_eq!(
+                path_args[0].source,
+                ArgSource::Path {
+                    wildcard: "repository".into()
+                },
+                "{}",
+                op.method
+            );
             assert_eq!(path_args[1].param, "revision", "{}", op.method);
-            assert_eq!(path_args[1].source, ArgSource::Path { wildcard: "revision".into() }, "{}", op.method);
-            assert!(op.path.starts_with("/review/repositories/{repository}/revisions/{revision}/comments"), "{}", op.path);
+            assert_eq!(
+                path_args[1].source,
+                ArgSource::Path {
+                    wildcard: "revision".into()
+                },
+                "{}",
+                op.method
+            );
+            assert!(
+                op.path
+                    .starts_with("/review/repositories/{repository}/revisions/{revision}/comments"),
+                "{}",
+                op.path
+            );
             continue;
         }
         assert_eq!(path_args.len(), 1, "{}", op.method);
         if op.method == "review.byMergeRevisions" {
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
-            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "repository".into() }, "{}", op.method);
+            assert_eq!(
+                path_args[0].source,
+                ArgSource::Path {
+                    wildcard: "repository".into()
+                },
+                "{}",
+                op.method
+            );
             assert_eq!(op.path, "/review/repositories/{repository}/merge-revisions");
             continue;
         }
         if op.method == "review.timeline" {
             assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
-            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "merge_request_id".into() }, "{}", op.method);
+            assert_eq!(
+                path_args[0].source,
+                ArgSource::Path {
+                    wildcard: "merge_request_id".into()
+                },
+                "{}",
+                op.method
+            );
             assert_eq!(op.path, "/review/merge-requests/{merge_request_id}/timeline");
             continue;
         }
         if ["review.rules", "review.setRules"].contains(&op.method.as_str()) {
             assert_eq!(path_args[0].param, "repository", "{}", op.method);
-            assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
+            assert_eq!(
+                path_args[0].source,
+                ArgSource::Path { wildcard: "id".into() },
+                "{}",
+                op.method
+            );
             assert!(op.path.starts_with("/review/repositories/{id}/rules"), "{}", op.path);
             continue;
         }
         assert_eq!(path_args[0].param, "merge_request_id", "{}", op.method);
-        assert_eq!(path_args[0].source, ArgSource::Path { wildcard: "id".into() }, "{}", op.method);
+        assert_eq!(
+            path_args[0].source,
+            ArgSource::Path { wildcard: "id".into() },
+            "{}",
+            op.method
+        );
         assert!(op.path.starts_with("/review/merge-requests/{id}/"), "{}", op.path);
     }
 }
 
 #[test]
 fn every_op_answers_its_success_code() {
-    let success: BTreeMap<String, u16> =
-        user_rpc::describe().ops.into_iter().map(|o| (o.method, o.success)).collect();
+    let success: BTreeMap<String, u16> = user_rpc::describe()
+        .ops
+        .into_iter()
+        .map(|o| (o.method, o.success))
+        .collect();
     let expected: BTreeMap<String, u16> = [
         ("review.activity", 200),
         ("review.byMergeRevisions", 200),
@@ -189,7 +254,11 @@ fn every_op_answers_its_success_code() {
 fn viewed_cursor_cap_holds_the_cursor_of_a_longest_path() {
     let path = "a".repeat(MAX_FILE_BYTES);
     let cursor = URL_SAFE_NO_PAD.encode(path.as_bytes());
-    assert!(cursor.len() <= MAX_VIEWED_CURSOR_BYTES, "{} > {MAX_VIEWED_CURSOR_BYTES}", cursor.len());
+    assert!(
+        cursor.len() <= MAX_VIEWED_CURSOR_BYTES,
+        "{} > {MAX_VIEWED_CURSOR_BYTES}",
+        cursor.len()
+    );
 }
 
 /// The portal may depend on no workspace crate (archcheck rule 24), so its client keeps its own copy of the
@@ -197,16 +266,29 @@ fn viewed_cursor_cap_holds_the_cursor_of_a_longest_path() {
 #[test]
 fn the_portal_open_counts_client_is_the_contract() {
     let source = include_str!("../../../../portal/src/gateway/review.rs");
-    let op = user_rpc::describe().ops.into_iter().find(|o| o.method == "review.openCounts").unwrap();
+    let op = user_rpc::describe()
+        .ops
+        .into_iter()
+        .find(|o| o.method == "review.openCounts")
+        .unwrap();
     let path = op.path.trim_start_matches('/');
-    assert!(source.contains(&format!("self.call(\"{path}\", ")), "the portal calls {path}");
+    assert!(
+        source.contains(&format!("self.call(\"{path}\", ")),
+        "the portal calls {path}"
+    );
     let params: Vec<&str> = op.args.iter().map(|a| a.param.as_str()).collect();
     assert_eq!(params, ["repositories"]);
-    assert!(source.contains("serde_json::json!({ \"repositories\": ids })"), "the portal names the ids repositories");
+    assert!(
+        source.contains("serde_json::json!({ \"repositories\": ids })"),
+        "the portal names the ids repositories"
+    );
 
     let cap = source
         .lines()
-        .find_map(|line| line.trim_start().strip_prefix("pub(crate) const MAX_COUNTED_REPOSITORIES: usize = "))
+        .find_map(|line| {
+            line.trim_start()
+                .strip_prefix("pub(crate) const MAX_COUNTED_REPOSITORIES: usize = ")
+        })
         .expect("the portal keeps a MAX_COUNTED_REPOSITORIES copy");
     let cap: usize = cap.trim_end_matches(';').replace('_', "").parse().unwrap();
     assert_eq!(cap, MAX_COUNTED_REPOSITORIES);
@@ -214,7 +296,10 @@ fn the_portal_open_counts_client_is_the_contract() {
     let fields = serde_json::to_value(RepositoryCount::default()).unwrap();
     let mut contract: Vec<String> = fields.as_object().unwrap().keys().cloned().collect();
     contract.sort();
-    let body = source.split_once("pub(crate) struct RepositoryCount {").expect("the portal copies RepositoryCount").1;
+    let body = source
+        .split_once("pub(crate) struct RepositoryCount {")
+        .expect("the portal copies RepositoryCount")
+        .1;
     let body = body.split_once('}').unwrap().0;
     let mut copied: Vec<String> = body
         .lines()
@@ -222,5 +307,8 @@ fn the_portal_open_counts_client_is_the_contract() {
         .map(|field| field.split_once(':').unwrap().0.to_string())
         .collect();
     copied.sort();
-    assert_eq!(copied, contract, "the portal's RepositoryCount fields are the contract's");
+    assert_eq!(
+        copied, contract,
+        "the portal's RepositoryCount fields are the contract's"
+    );
 }

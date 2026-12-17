@@ -14,12 +14,12 @@ use super::review::{answer, text, Answer, NOW};
 use super::{record, FakeGateway, Head};
 use crate::gateway::tracker_types::MAX_SHOWN;
 
-#[path = "tracker_ops.rs"]
-mod ops;
 #[path = "tracker_doc_ops.rs"]
 mod doc_ops;
 #[path = "tracker_linked_ops.rs"]
 mod linked_ops;
+#[path = "tracker_ops.rs"]
+mod ops;
 
 pub(super) const INVALID: StatusCode = StatusCode::BAD_REQUEST;
 pub(super) const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -130,7 +130,12 @@ pub(super) fn next_uuid(next_id: &mut u64) -> String {
 }
 
 pub(super) fn texts(body: &Value, key: &str) -> Vec<String> {
-    body[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+    body[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 
 impl Tracker {
@@ -161,7 +166,12 @@ impl Tracker {
     }
 
     pub(crate) fn add_item(&mut self, project: &str, title: &str, item_type: &str, state: &str) -> Value {
-        let proj = self.projects.iter().find(|p| p["id"] == project || p["key"] == project).expect("project").clone();
+        let proj = self
+            .projects
+            .iter()
+            .find(|p| p["id"] == project || p["key"] == project)
+            .expect("project")
+            .clone();
         let pid = text(&proj, "id");
         let pkey = text(&proj, "key");
         let seq = self.item_seq.entry(pid.clone()).or_insert(0);
@@ -264,23 +274,45 @@ impl Tracker {
         for (id, title) in [("1", "First"), ("2", "Second")] {
             let item = self.add_item(project, &format!("{id}: {title}"), "task", "open");
             let key = text(&item, "key");
-            steps.push((Step { id: id.into(), key: Some(key), title: title.into(), tags: vec!["core".into()], body: format!("{id} text.") }, item));
+            steps.push((
+                Step {
+                    id: id.into(),
+                    key: Some(key),
+                    title: title.into(),
+                    tags: vec!["core".into()],
+                    body: format!("{id} text."),
+                },
+                item,
+            ));
         }
         let body = planmarkdown::render(&Plan {
             title: "Plan".into(),
             priority: String::new(),
             area: String::new(),
             version: 1,
-            sections: vec![Section { title: "Why".into(), body: "Old.".into() }, Section { title: "Steps".into(), body: String::new() }],
+            sections: vec![
+                Section {
+                    title: "Why".into(),
+                    body: "Old.".into(),
+                },
+                Section {
+                    title: "Steps".into(),
+                    body: String::new(),
+                },
+            ],
             steps: steps.iter().map(|(s, _)| s.clone()).collect(),
         });
         let doc = self.add_document(project, slug, "plan", "draft", "Plan", &body);
         self.documents.last_mut().expect("the document just added").1["structured"] = json!(true);
         for (i, (step, item)) in steps.iter().enumerate() {
-            self.add_doc_step(project, slug, json!({
-                "id": step.id, "key": step.key, "title": item["title"], "state": "open", "claimed_for": null,
-                "position": i + 1, "tags": step.tags,
-            }));
+            self.add_doc_step(
+                project,
+                slug,
+                json!({
+                    "id": step.id, "key": step.key, "title": item["title"], "state": "open", "claimed_for": null,
+                    "position": i + 1, "tags": step.tags,
+                }),
+            );
         }
         doc
     }
@@ -318,7 +350,10 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/projects/{id}/scope", post(step_scope))
         .route("/tracker/vocabulary", post(vocabulary))
         .route("/tracker/public/projects/list", post(public_projects))
-        .route("/tracker/public/projects/by-repository", post(public_project_by_repository))
+        .route(
+            "/tracker/public/projects/by-repository",
+            post(public_project_by_repository),
+        )
         .route("/tracker/public/projects/{id}/get", post(public_project))
         .route("/tracker/public/projects/{id}/areas/list", post(public_areas))
         .route("/tracker/public/vocabulary", post(public_vocabulary))
@@ -346,7 +381,10 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/projects/{id}/documents/list", post(list_documents))
         .route("/tracker/projects/{id}/documents/revisions", post(document_revisions))
         .route("/tracker/projects/{id}/items/linked", post(items_linked_to))
-        .route("/tracker/public/projects/{id}/items/linked", post(public_items_linked_to))
+        .route(
+            "/tracker/public/projects/{id}/items/linked",
+            post(public_items_linked_to),
+        )
         .route("/tracker/public/items/{key}/get", post(public_item))
         .route("/tracker/public/items/{key}/history", post(public_item_history))
         .route("/tracker/public/items/{key}/comments/list", post(public_item_comments))
@@ -356,10 +394,20 @@ pub(super) fn routes() -> Router<FakeGateway> {
         .route("/tracker/public/commits", post(public_commits))
         .route("/tracker/public/projects/{id}/documents/get", post(public_document))
         .route("/tracker/public/projects/{id}/documents/list", post(public_documents))
-        .route("/tracker/public/projects/{id}/documents/revisions", post(public_document_revisions))
+        .route(
+            "/tracker/public/projects/{id}/documents/revisions",
+            post(public_document_revisions),
+        )
 }
 
-async fn preflight(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value, is_write: bool, require_auth: bool) -> Option<Response> {
+async fn preflight(
+    fake: &FakeGateway,
+    uri: &Uri,
+    head: &Head,
+    body: &Value,
+    is_write: bool,
+    require_auth: bool,
+) -> Option<Response> {
     let path = uri.path().to_string();
     let global = record(fake, path.clone(), head, body);
     let (status, delay) = {
@@ -367,9 +415,13 @@ async fn preflight(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value, is_
         let t = &state.tracker;
         let applies = t.status_when.is_none_or(|when| when(&path, body));
         let delays = t.delay_when.is_none_or(|when| when(&path, body));
-        let st = global
-            .or_else(|| t.status.clone().filter(|_| applies))
-            .or_else(|| if is_write { t.write_status.clone() } else { None });
+        let st = global.or_else(|| t.status.clone().filter(|_| applies)).or_else(|| {
+            if is_write {
+                t.write_status.clone()
+            } else {
+                None
+            }
+        });
         (st, t.delay.filter(|_| delays))
     };
     if let Some(delay) = delay {
@@ -384,14 +436,35 @@ async fn preflight(fake: &FakeGateway, uri: &Uri, head: &Head, body: &Value, is_
     None
 }
 
-async fn run_read(fake: FakeGateway, uri: Uri, head: Head, body: Value, f: impl FnOnce(&Tracker) -> Answer) -> Response {
-    if let Some(resp) = preflight(&fake, &uri, &head, &body, false, !uri.path().starts_with("/tracker/public/")).await {
+async fn run_read(
+    fake: FakeGateway,
+    uri: Uri,
+    head: Head,
+    body: Value,
+    f: impl FnOnce(&Tracker) -> Answer,
+) -> Response {
+    if let Some(resp) = preflight(
+        &fake,
+        &uri,
+        &head,
+        &body,
+        false,
+        !uri.path().starts_with("/tracker/public/"),
+    )
+    .await
+    {
         return resp;
     }
     answer(f(&fake.state.lock().unwrap().tracker))
 }
 
-async fn run_write(fake: FakeGateway, uri: Uri, head: Head, body: Value, f: impl FnOnce(&mut Tracker) -> Answer) -> Response {
+async fn run_write(
+    fake: FakeGateway,
+    uri: Uri,
+    head: Head,
+    body: Value,
+    f: impl FnOnce(&mut Tracker) -> Answer,
+) -> Response {
     if let Some(resp) = preflight(&fake, &uri, &head, &body, true, true).await {
         return resp;
     }
@@ -410,58 +483,171 @@ async fn public_projects(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json
 async fn project_by_repository(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.project_by_repo(&b, false)).await
 }
-async fn public_project_by_repository(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_project_by_repository(
+    Extract(f): Extract<FakeGateway>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.project_by_repo(&b, true)).await
 }
-async fn get_project(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
-    run_read(f, u, h, b, |t| t.readable_project(&id, false).map(|p| Json(p).into_response())).await
+async fn get_project(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
+    run_read(f, u, h, b, |t| {
+        t.readable_project(&id, false).map(|p| Json(p).into_response())
+    })
+    .await
 }
-async fn public_project(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
-    run_read(f, u, h, b, |t| t.readable_project(&id, true).map(|p| Json(p).into_response())).await
+async fn public_project(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
+    run_read(f, u, h, b, |t| {
+        t.readable_project(&id, true).map(|p| Json(p).into_response())
+    })
+    .await
 }
-async fn delete_project(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn delete_project(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.delete_project(&id, &b)).await
 }
-async fn set_visibility(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_visibility(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_visibility(&id, &b)).await
 }
-async fn set_repository(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_repository(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_repository(&id, &b)).await
 }
-async fn members(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn members(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.members(&id)).await
 }
-async fn add_member(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn add_member(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.add_member(&id, &b)).await
 }
-async fn change_member(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn change_member(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.change_member(&id, &b)).await
 }
-async fn remove_member(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn remove_member(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.remove_member(&id, &b)).await
 }
-async fn areas(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn areas(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.areas(&id, false)).await
 }
-async fn public_areas(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_areas(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.areas(&id, true)).await
 }
-async fn add_area(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn add_area(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.add_area_op(&id, &b)).await
 }
-async fn rename_area(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn rename_area(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.rename_area(&id, &b)).await
 }
-async fn archive_area(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn archive_area(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.archive_area(&id, &b)).await
 }
-async fn set_area_paths(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_area_paths(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_area_paths(&id, &b)).await
 }
-async fn set_scope_mode(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_scope_mode(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_scope_mode(&id, &b)).await
 }
-async fn step_scope(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn step_scope(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.step_scope(&id)).await
 }
 async fn vocabulary(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
@@ -470,82 +656,238 @@ async fn vocabulary(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): 
 async fn public_vocabulary(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b, |t| Ok(Json(t.vocabulary.clone()).into_response())).await
 }
-async fn create_item(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn create_item(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.create_item(&id, &b)).await
 }
-async fn list_items(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn list_items(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.list_items(&id, &b, false)).await
 }
-async fn public_items(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_items(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.list_items(&id, &b, true)).await
 }
-async fn get_item(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn get_item(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.get_item(&k, false)).await
 }
-async fn public_item(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_item(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b, |t| t.get_item(&k, true)).await
 }
-async fn item_history(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn item_history(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_history(&k, &b, false)).await
 }
-async fn public_item_history(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_item_history(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_history(&k, &b, true)).await
 }
-async fn step_events(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn step_events(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.step_events(&k, &b)).await
 }
-async fn item_comments(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn item_comments(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_comments(&k, &b, false)).await
 }
-async fn public_item_comments(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_item_comments(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_comments(&k, &b, true)).await
 }
-async fn item_links(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn item_links(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_links(&k, &b, false)).await
 }
-async fn public_item_links(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_item_links(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.item_links(&k, &b, true)).await
 }
-async fn items_linked_to(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn items_linked_to(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.items_linked_to(&id, &b, false)).await
 }
-async fn public_items_linked_to(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_items_linked_to(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.items_linked_to(&id, &b, true)).await
 }
-async fn comment(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn comment(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.comment(&k, &b)).await
 }
-async fn record_decision(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn record_decision(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.record_decision(&k, &b)).await
 }
-async fn document_decision(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn document_decision(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.document_decision(&id, &b)).await
 }
-async fn set_document_status(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_document_status(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_document_status(&id, &b)).await
 }
-async fn edit_plan(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn edit_plan(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.edit_plan(&id, &b)).await
 }
-async fn decisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn decisions(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.decisions(&id, &b, false)).await
 }
-async fn public_decisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_decisions(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.decisions(&id, &b, true)).await
 }
-async fn link(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn link(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.link(&k, &b)).await
 }
-async fn unlink(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn unlink(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.unlink(&k, &b)).await
 }
-async fn set_fields(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_fields(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_fields(&k, &b)).await
 }
-async fn set_state(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn set_state(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.set_state(&k, &b)).await
 }
-async fn unclaim(Extract(f): Extract<FakeGateway>, Path(k): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn unclaim(
+    Extract(f): Extract<FakeGateway>,
+    Path(k): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_write(f, u, h, b.clone(), |t| t.unclaim(&k, &b)).await
 }
 async fn my_claims(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
@@ -557,21 +899,57 @@ async fn commits(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Jso
 async fn public_commits(Extract(f): Extract<FakeGateway>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
     run_read(f, u, h, b.clone(), |t| t.commits(&b, true)).await
 }
-async fn get_document(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn get_document(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.get_document(&id, &b, false)).await
 }
-async fn public_document(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_document(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.get_document(&id, &b, true)).await
 }
-async fn list_documents(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn list_documents(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.list_documents(&id, &b, false)).await
 }
-async fn public_documents(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_documents(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.list_documents(&id, &b, true)).await
 }
-async fn document_revisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn document_revisions(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.document_revisions(&id, &b, false)).await
 }
-async fn public_document_revisions(Extract(f): Extract<FakeGateway>, Path(id): Path<String>, u: Uri, h: Head, Json(b): Json<Value>) -> Response {
+async fn public_document_revisions(
+    Extract(f): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    u: Uri,
+    h: Head,
+    Json(b): Json<Value>,
+) -> Response {
     run_read(f, u, h, b.clone(), |t| t.document_revisions(&id, &b, true)).await
 }

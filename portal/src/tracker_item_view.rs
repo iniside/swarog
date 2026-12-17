@@ -7,8 +7,8 @@ use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::{clock, date};
-use crate::tracker_item_detail::mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 use crate::tracker_item_detail::item_project_key;
+use crate::tracker_item_detail::mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 use crate::tracker_pages::{encode_key, ProjectChrome};
 use crate::views::User;
 
@@ -321,7 +321,11 @@ pub(crate) fn live_vocab_names(values: &[VocabularyValue]) -> Vec<String> {
 pub(crate) fn select_options(values: Vec<String>, selected_value: &str) -> Vec<SelectOption> {
     let mut out: Vec<SelectOption> = values
         .into_iter()
-        .map(|v| SelectOption { selected: v == selected_value, label: v.clone(), value: v })
+        .map(|v| SelectOption {
+            selected: v == selected_value,
+            label: v.clone(),
+            value: v,
+        })
         .collect();
     if !selected_value.is_empty() && !out.iter().any(|opt| opt.selected) {
         out.push(SelectOption {
@@ -343,7 +347,11 @@ pub(crate) fn area_options(areas: &Areas, selected_id: &str) -> Vec<SelectOption
     live.sort_by(|a, b| a.1.cmp(b.1));
     let mut out: Vec<SelectOption> = live
         .into_iter()
-        .map(|(id, name)| SelectOption { value: id.to_string(), label: name.to_string(), selected: id == selected_id })
+        .map(|(id, name)| SelectOption {
+            value: id.to_string(),
+            label: name.to_string(),
+            selected: id == selected_id,
+        })
         .collect();
     if !selected_id.is_empty() && !out.iter().any(|opt| opt.selected) {
         let label = areas
@@ -351,7 +359,11 @@ pub(crate) fn area_options(areas: &Areas, selected_id: &str) -> Vec<SelectOption
             .iter()
             .find(|a| a.id == selected_id)
             .map_or_else(|| selected_id.to_string(), |a| a.name.clone());
-        out.push(SelectOption { value: selected_id.to_string(), label, selected: true });
+        out.push(SelectOption {
+            value: selected_id.to_string(),
+            label,
+            selected: true,
+        });
     }
     out
 }
@@ -391,7 +403,10 @@ pub(crate) fn claim_view(detail: &ItemDetail, now: u64) -> Option<ClaimView> {
 }
 
 fn valid_slug(slug: &str) -> bool {
-    !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    !slug.is_empty()
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
 pub(super) fn revision_href(value: &str) -> Option<String> {
@@ -418,11 +433,7 @@ fn inverse_kind(kind: &str) -> String {
     }
 }
 
-pub(crate) fn build_link_groups(
-    links: Vec<Link>,
-    item_key: &str,
-    chrome: &ProjectChrome,
-) -> Vec<LinkGroup> {
+pub(crate) fn build_link_groups(links: Vec<Link>, item_key: &str, chrome: &ProjectChrome) -> Vec<LinkGroup> {
     let mut item_rows = Vec::new();
     let mut doc_rows = Vec::new();
     let mut lore_rows = Vec::new();
@@ -430,8 +441,16 @@ pub(crate) fn build_link_groups(
 
     for link in links {
         let is_outgoing = link.from == item_key;
-        let display_kind = if is_outgoing { link.kind.clone() } else { inverse_kind(&link.kind) };
-        let target_label = if is_outgoing { link.to.clone() } else { link.from.clone() };
+        let display_kind = if is_outgoing {
+            link.kind.clone()
+        } else {
+            inverse_kind(&link.kind)
+        };
+        let target_label = if is_outgoing {
+            link.to.clone()
+        } else {
+            link.from.clone()
+        };
         let removable = is_outgoing && link.kind != "part-of" && link.kind != "addresses";
         let source = if link.source.is_empty() || link.source == "manual" {
             String::new()
@@ -532,11 +551,7 @@ fn val_text(val: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join(", "),
+        Some(Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", "),
         Some(other) => other.to_string(),
     }
 }
@@ -564,11 +579,19 @@ pub(crate) fn step_log_row(event: StepEvent, now: u64) -> StepLogRow {
         extensions: event
             .extensions
             .into_iter()
-            .map(|e| StepExtensionRow { kind: e.kind, value: e.value, why: e.why })
+            .map(|e| StepExtensionRow {
+                kind: e.kind,
+                value: e.value,
+                why: e.why,
+            })
             .collect(),
         when,
         command: event.command,
-        actor: if event.recorded_by.is_empty() { "a deleted user".to_string() } else { event.recorded_by },
+        actor: if event.recorded_by.is_empty() {
+            "a deleted user".to_string()
+        } else {
+            event.recorded_by
+        },
         on_behalf_of: event.on_behalf_of,
         model: event.model,
         exit_code: event.exit_code,

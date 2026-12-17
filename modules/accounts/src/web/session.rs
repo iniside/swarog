@@ -39,10 +39,7 @@ pub(crate) fn digest(token: &str) -> Vec<u8> {
 
 impl Store {
     #[cfg(test)]
-    pub async fn create_browser_session(
-        &self,
-        user_id: &str,
-    ) -> Result<Option<NewBrowserSession>, sqlx::Error> {
+    pub async fn create_browser_session(&self, user_id: &str) -> Result<Option<NewBrowserSession>, sqlx::Error> {
         let mut conn = self.pool.acquire().await?;
         self.create_browser_session_tx(&mut conn, user_id).await
     }
@@ -79,10 +76,7 @@ impl Store {
     }
 
     /// The live session `token` names; an expired, unknown or over-cap token is `None`.
-    pub async fn browser_session(
-        &self,
-        token: &str,
-    ) -> Result<Option<BrowserSession>, sqlx::Error> {
+    pub async fn browser_session(&self, token: &str) -> Result<Option<BrowserSession>, sqlx::Error> {
         if !crate::opaque_token_within_cap(token) {
             return Ok(None);
         }

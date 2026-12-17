@@ -39,8 +39,7 @@ fn describe_reflects_delete_path_wildcard() {
 /// all three `#[http]` ops with their bindings, none of the leading `Identity` params.
 #[test]
 fn describe_covers_all_user_http_ops() {
-    let methods: std::collections::BTreeSet<String> =
-        user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
+    let methods: std::collections::BTreeSet<String> = user_rpc::describe().ops.into_iter().map(|o| o.method).collect();
     assert_eq!(
         methods,
         ["characters.create", "characters.delete", "characters.list"]
@@ -71,7 +70,8 @@ fn describe_carries_per_op_retry_mode() {
     for b in user_rpc::route_bindings() {
         assert_eq!(
             by_method[&b.operation.method], b.operation.retry_mode,
-            "method {}", b.operation.method
+            "method {}",
+            b.operation.method
         );
     }
 }
@@ -92,10 +92,8 @@ fn describe_covers_exactly_the_route_bindings() {
         (user_rpc::describe(), user_rpc::route_bindings()),
         (ownership_rpc::describe(), ownership_rpc::route_bindings()),
     ] {
-        let d: std::collections::BTreeSet<String> =
-            described.ops.into_iter().map(|o| o.method).collect();
-        let r: std::collections::BTreeSet<String> =
-            routed.into_iter().map(|b| b.operation.method).collect();
+        let d: std::collections::BTreeSet<String> = described.ops.into_iter().map(|o| o.method).collect();
+        let r: std::collections::BTreeSet<String> = routed.into_iter().map(|b| b.operation.method).collect();
         assert_eq!(d, r);
     }
 }

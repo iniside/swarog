@@ -16,7 +16,11 @@ pub(crate) struct AreaRow {
 
 impl AreaRow {
     fn from_row(row: &Row) -> AreaRow {
-        AreaRow { id: row.get(0), name: row.get(1), archived: row.get(2) }
+        AreaRow {
+            id: row.get(0),
+            name: row.get(1),
+            archived: row.get(2),
+        }
     }
 }
 
@@ -33,13 +37,17 @@ pub(crate) async fn insert(pipe: &Pipe, project: &str, name: &str) -> Result<Opt
         "INSERT INTO tracker.areas (id, project_id, name) \
          SELECT gen_random_uuid(), id, $2 FROM tracker.projects WHERE id = $1::uuid AND granted RETURNING {COLUMNS}"
     );
-    let row = pipe.query_opt(&sql, &[(&project, Type::TEXT), (&name, Type::TEXT)]).await?;
+    let row = pipe
+        .query_opt(&sql, &[(&project, Type::TEXT), (&name, Type::TEXT)])
+        .await?;
     Ok(row.as_ref().map(AreaRow::from_row))
 }
 
 pub(crate) async fn by_id(pipe: &Pipe, project: &str, area: &str) -> Result<Option<AreaRow>, Error> {
     let sql = format!("SELECT {COLUMNS} FROM tracker.areas WHERE id = $2::uuid AND project_id = $1::uuid");
-    let row = pipe.query_opt(&sql, &[(&project, Type::TEXT), (&area, Type::TEXT)]).await?;
+    let row = pipe
+        .query_opt(&sql, &[(&project, Type::TEXT), (&area, Type::TEXT)])
+        .await?;
     Ok(row.as_ref().map(AreaRow::from_row))
 }
 
@@ -49,7 +57,12 @@ pub(crate) async fn rename(pipe: &Pipe, project: &str, area: &str, name: &str) -
         "UPDATE tracker.areas SET name = $3 WHERE id = $2::uuid AND project_id = $1::uuid AND NOT archived \
          RETURNING {COLUMNS}"
     );
-    let row = pipe.query_opt(&sql, &[(&project, Type::TEXT), (&area, Type::TEXT), (&name, Type::TEXT)]).await?;
+    let row = pipe
+        .query_opt(
+            &sql,
+            &[(&project, Type::TEXT), (&area, Type::TEXT), (&name, Type::TEXT)],
+        )
+        .await?;
     Ok(row.as_ref().map(AreaRow::from_row))
 }
 

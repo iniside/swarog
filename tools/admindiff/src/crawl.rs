@@ -59,7 +59,8 @@ use reqwest::{Client, StatusCode};
 use crate::assemble::{assemble, pending_slots};
 use crate::html::{self, find_all, find_in, Element, Node};
 use crate::pages::{
-    compared_hosts, excluded_menu_id, validate_excluded_modals, validate_mock_modal_hosts, with_tab, Lists, Menu, MockModalExclusion, Modal, Page, PortalModal, Route, LISTS,
+    compared_hosts, excluded_menu_id, validate_excluded_modals, validate_mock_modal_hosts, with_tab, Lists, Menu,
+    MockModalExclusion, Modal, Page, PortalModal, Route, LISTS,
 };
 use crate::skeleton::{MENU_CLASS, MODAL_CLASS, ROOT_CLASS};
 
@@ -212,7 +213,9 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
         let Some(first) = rows.first() else {
             println!("EMPTY {page}: {list} lists no row to follow, nothing to crawl");
             if !cfg.allow_empty {
-                failures.push(format!("{page}: {list} lists no row to follow (--allow-empty skips it)"));
+                failures.push(format!(
+                    "{page}: {list} lists no row to follow (--allow-empty skips it)"
+                ));
             }
             skipped.push(page);
             continue;
@@ -225,7 +228,12 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
             Some(tab) => {
                 // An exclusion the followed tab does not draw fails as stale, so a row whose
                 // data hides one (a group row with no member to promote) is no row to compare.
-                let claimed: Vec<&str> = lists.excluded_modals.iter().filter(|(h, _, _)| *h == page).map(|(_, a, _)| *a).collect();
+                let claimed: Vec<&str> = lists
+                    .excluded_modals
+                    .iter()
+                    .filter(|(h, _, _)| *h == page)
+                    .map(|(_, a, _)| *a)
+                    .collect();
                 let qualifies = |d: &[Node]| {
                     let drawn = modal_actions(d);
                     lists_rows(d) && claimed.iter().all(|a| drawn.iter().any(|(x, _)| x == a))
@@ -257,7 +265,9 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
                 fragments += n;
                 if let Some(tab) = entry.tab {
                     if !selects_tab(&doc, tab) {
-                        failures.push(format!("{page} ({route}): the page does not select tab {tab}; the portal has no such tab"));
+                        failures.push(format!(
+                            "{page} ({route}): the page does not select tab {tab}; the portal has no such tab"
+                        ));
                     }
                 }
                 crawled.push((page, doc));
@@ -283,12 +293,18 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
             if !matches!(entry.host().route, Route::FirstRow(_)) && !lists_rows(doc) {
                 println!("EMPTY {id}: {host} lists no row, nothing to crawl");
                 if !cfg.allow_empty {
-                    failures.push(format!("{id}: {host} lists no row and draws no {} menu (--allow-empty skips it)", menu.kind));
+                    failures.push(format!(
+                        "{id}: {host} lists no row and draws no {} menu (--allow-empty skips it)",
+                        menu.kind
+                    ));
                 }
                 skipped.push(id);
                 continue;
             }
-            failures.push(format!("{id}: {host} draws no {} menu; the portal has no such menu", menu.kind));
+            failures.push(format!(
+                "{id}: {host} draws no {} menu; the portal has no such menu",
+                menu.kind
+            ));
             continue;
         };
         println!("menu {id}  {url}");
@@ -316,7 +332,9 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
         let Some(url) = first_modal_url(doc, &action) else {
             println!("EMPTY {id}: {host} draws no {action} opener, nothing to crawl");
             if !cfg.allow_empty {
-                failures.push(format!("{id}: {host} draws no {action} opener (--allow-empty skips it)"));
+                failures.push(format!(
+                    "{id}: {host} draws no {action} opener (--allow-empty skips it)"
+                ));
             }
             skipped.push(id);
             continue;
@@ -327,7 +345,16 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
         }
     }
     let mut unchecked = Vec::new();
-    check_modal_actions(&client, cfg, lists, &crawled, &menu_bodies, &mut failures, &mut unchecked).await;
+    check_modal_actions(
+        &client,
+        cfg,
+        lists,
+        &crawled,
+        &menu_bodies,
+        &mut failures,
+        &mut unchecked,
+    )
+    .await;
     if fragments == 0 {
         failures.push("no page loaded a fragment".to_string());
     }
@@ -340,7 +367,11 @@ async fn run_with(cfg: &Config, lists: &Lists<'_>) -> Result<Outcome> {
             println!("crawl: {pages} page(s), {fragments} fragment(s), clean");
         }
     }
-    Ok(Outcome { failures, empty: skipped, unchecked })
+    Ok(Outcome {
+        failures,
+        empty: skipped,
+        unchecked,
+    })
 }
 
 /// Logs in and returns the dashboard it lands on; anything but the dashboard shell fails.
@@ -351,11 +382,22 @@ async fn login(client: &Client, cfg: &Config) -> Result<Vec<Node>> {
         .send()
         .await
         .context("POST /admin/login")?;
-    let location = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let location = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     if resp.status() != StatusCode::SEE_OTHER || location != "/admin" {
-        bail!("login failed: POST /admin/login answered {} (location {location:?}); expected 303 to /admin", resp.status());
+        bail!(
+            "login failed: POST /admin/login answered {} (location {location:?}); expected 303 to /admin",
+            resp.status()
+        );
     }
-    let resp = client.get(format!("{}/admin", cfg.base_url)).send().await.context("GET /admin")?;
+    let resp = client
+        .get(format!("{}/admin", cfg.base_url))
+        .send()
+        .await
+        .context("GET /admin")?;
     let status = resp.status();
     let body = resp.text().await.context("read /admin")?;
     if status != StatusCode::OK {
@@ -363,7 +405,9 @@ async fn login(client: &Client, cfg: &Config) -> Result<Vec<Node>> {
     }
     let doc = html::parse(&body).context("parse /admin")?;
     let shell = find_in(&doc, &|e| e.tag == "aside" && e.has_class("sidebar")).is_some();
-    let title = find_in(&doc, &|e| e.has_class("page-head")).and_then(|h| h.find(&|e| e.tag == "h1")).map(Element::text);
+    let title = find_in(&doc, &|e| e.has_class("page-head"))
+        .and_then(|h| h.find(&|e| e.tag == "h1"))
+        .map(Element::text);
     if !shell || title.as_deref() != Some("Dashboard") {
         bail!("login did not land on the dashboard shell (sidebar: {shell}, page title: {title:?})");
     }
@@ -374,8 +418,15 @@ async fn login(client: &Client, cfg: &Config) -> Result<Vec<Node>> {
 /// The `data-href` of every `tr.clickable` in `doc`, in document order.
 fn row_hrefs(doc: &[Node]) -> Vec<String> {
     let mut rows = Vec::new();
-    find_all(doc, &|e| e.tag == "tr" && e.has_class("clickable") && e.attr("data-href").is_some(), &mut rows);
-    rows.iter().filter_map(|tr| tr.attr("data-href")).map(str::to_string).collect()
+    find_all(
+        doc,
+        &|e| e.tag == "tr" && e.has_class("clickable") && e.attr("data-href").is_some(),
+        &mut rows,
+    );
+    rows.iter()
+        .filter_map(|tr| tr.attr("data-href"))
+        .map(str::to_string)
+        .collect()
 }
 
 /// `route` with its slots loaded as htmx loads them, or `None` when a request answers non-2xx
@@ -418,7 +469,8 @@ fn selects_tab(doc: &[Node], tab: &str) -> bool {
     find_in(doc, &|e| {
         e.has_class("tab")
             && e.has_class("on")
-            && e.attr("data-href").is_some_and(|h| h.ends_with(&want) && h[..h.len() - want.len()].ends_with(['?', '&']))
+            && e.attr("data-href")
+                .is_some_and(|h| h.ends_with(&want) && h[..h.len() - want.len()].ends_with(['?', '&']))
     })
     .is_some()
 }
@@ -426,9 +478,11 @@ fn selects_tab(doc: &[Node], tab: &str) -> bool {
 /// The `data-menu-url` of the first element in `doc` that opens a `kind` menu.
 fn first_menu_url(doc: &[Node], kind: &str) -> Option<String> {
     let prefix = format!("/admin/_menu/{kind}/");
-    find_in(doc, &|e| e.attr("data-menu-url").is_some_and(|u| u.starts_with(&prefix)))
-        .and_then(|e| e.attr("data-menu-url"))
-        .map(str::to_string)
+    find_in(doc, &|e| {
+        e.attr("data-menu-url").is_some_and(|u| u.starts_with(&prefix))
+    })
+    .and_then(|e| e.attr("data-menu-url"))
+    .map(str::to_string)
 }
 
 /// Each menu kind `doc` draws, once, with the first `data-menu-url` of that kind: the
@@ -436,7 +490,11 @@ fn first_menu_url(doc: &[Node], kind: &str) -> Option<String> {
 fn menu_kinds(doc: &[Node]) -> Vec<(String, String)> {
     const PREFIX: &str = "/admin/_menu/";
     let mut openers = Vec::new();
-    find_all(doc, &|e| e.attr("data-menu-url").is_some_and(|u| u.starts_with(PREFIX)), &mut openers);
+    find_all(
+        doc,
+        &|e| e.attr("data-menu-url").is_some_and(|u| u.starts_with(PREFIX)),
+        &mut openers,
+    );
     let mut kinds: Vec<(String, String)> = Vec::new();
     for o in openers {
         let url = o.attr("data-menu-url").unwrap_or_default();
@@ -457,7 +515,11 @@ const ACTION_PREFIX: &str = "/admin/_action/";
 /// (`primitives.html.tmpl` `hx_action`).
 fn modal_actions(doc: &[Node]) -> Vec<(String, String)> {
     let mut openers = Vec::new();
-    find_all(doc, &|e| e.attr("hx-get").is_some_and(|u| u.starts_with(ACTION_PREFIX)), &mut openers);
+    find_all(
+        doc,
+        &|e| e.attr("hx-get").is_some_and(|u| u.starts_with(ACTION_PREFIX)),
+        &mut openers,
+    );
     let mut actions: Vec<(String, String)> = Vec::new();
     for o in openers {
         let url = o.attr("hx-get").unwrap_or_default();
@@ -472,7 +534,10 @@ fn modal_actions(doc: &[Node]) -> Vec<(String, String)> {
 /// The URL of the first opener of `action` (`<module>/<action>`) in `doc`, with the
 /// `?entity=`/`?item=` the portal bound it to.
 fn first_modal_url(doc: &[Node], action: &str) -> Option<String> {
-    modal_actions(doc).into_iter().find(|(a, _)| a == action).map(|(_, url)| url)
+    modal_actions(doc)
+        .into_iter()
+        .find(|(a, _)| a == action)
+        .map(|(_, url)| url)
 }
 
 /// The `data-refusal` of a control the portal draws disabled because its action is declared not
@@ -485,11 +550,15 @@ const NOT_IMPLEMENTED: &str = "not-implemented";
 fn refusals_of(doc: &[Node], action: &str) -> Vec<String> {
     let mut controls = Vec::new();
     let disabled = |e: &Element| {
-        let control = (e.tag == "button" && e.attr("disabled").is_some()) || (e.has_class("menu-item") && e.has_class("disabled"));
+        let control = (e.tag == "button" && e.attr("disabled").is_some())
+            || (e.has_class("menu-item") && e.has_class("disabled"));
         control && e.attr("data-refused-action") == Some(action)
     };
     find_all(doc, &disabled, &mut controls);
-    controls.iter().map(|e| e.attr("data-refusal").unwrap_or_default().to_string()).collect()
+    controls
+        .iter()
+        .map(|e| e.attr("data-refusal").unwrap_or_default().to_string())
+        .collect()
 }
 
 /// Whether `doc` lists a row: a `tr` in a `tbody`. An empty portal table draws an empty
@@ -516,12 +585,19 @@ async fn check_menu_kinds(
     failures: &mut Vec<String>,
     empty: &mut Vec<String>,
 ) -> MenuBodies {
-    let Lists { page_map, excluded_menus, .. } = *lists;
+    let Lists {
+        page_map,
+        excluded_menus,
+        ..
+    } = *lists;
     let mut bodies = MenuBodies::default();
     let hosts = compared_hosts(page_map);
     // A FirstRow host, a tab entry included, exists only because its list had a row.
-    let first_row_hosts: Vec<String> =
-        page_map.iter().filter(|p| p.is_compared_host() && matches!(p.route, Route::FirstRow(_))).map(Page::id).collect();
+    let first_row_hosts: Vec<String> = page_map
+        .iter()
+        .filter(|p| p.is_compared_host() && matches!(p.route, Route::FirstRow(_)))
+        .map(Page::id)
+        .collect();
     for (page, doc) in crawled.iter().filter(|(p, _)| !hosts.contains(p)) {
         for (kind, url) in menu_kinds(doc) {
             println!("menu {page} {kind}  {url}  (status only)");
@@ -535,15 +611,21 @@ async fn check_menu_kinds(
     let mut drawn: Vec<(String, String)> = Vec::new();
     for host in &hosts {
         // A page that was not crawled has failed or been skipped already.
-        let Some((_, doc)) = crawled.iter().find(|(p, _)| p == host) else { continue };
+        let Some((_, doc)) = crawled.iter().find(|(p, _)| p == host) else {
+            continue;
+        };
         for (kind, url) in menu_kinds(doc) {
-            let mapped = page_map.iter().any(|p| p.is_menu() && p.menu.is_some_and(|m| m.kind == kind) && p.host().id() == *host);
+            let mapped = page_map
+                .iter()
+                .any(|p| p.is_menu() && p.menu.is_some_and(|m| m.kind == kind) && p.host().id() == *host);
             let excluded = excluded_menus.iter().any(|(h, k, _)| h == host && *k == kind);
             match (mapped, excluded) {
-                (false, false) => {
-                    failures.push(format!("{host} draws a {kind} menu, which is in neither PAGE_MAP nor EXCLUDED_MENUS"))
-                }
-                (true, true) => failures.push(format!("{host} menu {kind} is listed in PAGE_MAP and again in EXCLUDED_MENUS")),
+                (false, false) => failures.push(format!(
+                    "{host} draws a {kind} menu, which is in neither PAGE_MAP nor EXCLUDED_MENUS"
+                )),
+                (true, true) => failures.push(format!(
+                    "{host} menu {kind} is listed in PAGE_MAP and again in EXCLUDED_MENUS"
+                )),
                 (false, true) => {
                     println!("menu {host} {kind}  {url}  (excluded)");
                     let id = excluded_menu_id(host, &kind);
@@ -560,31 +642,41 @@ async fn check_menu_kinds(
     let mut seen = BTreeSet::new();
     for (host, kind, why) in excluded_menus {
         if !seen.insert((*host, *kind)) {
-            failures.push(format!("{host} menu {kind} is listed in EXCLUDED_MENUS and again in EXCLUDED_MENUS"));
+            failures.push(format!(
+                "{host} menu {kind} is listed in EXCLUDED_MENUS and again in EXCLUDED_MENUS"
+            ));
         }
         if why.trim().is_empty() {
             failures.push(format!("EXCLUDED_MENUS {host} menu {kind} has no reason"));
         }
         if !hosts.iter().any(|h| h == host) {
-            failures.push(format!("EXCLUDED_MENUS lists {host} menu {kind}, and {host} is no PAGE_MAP page or tab that is not pending"));
+            failures.push(format!(
+                "EXCLUDED_MENUS lists {host} menu {kind}, and {host} is no PAGE_MAP page or tab that is not pending"
+            ));
             continue;
         }
         if drawn.iter().any(|(h, k)| h == host && k == kind) {
             continue;
         }
         // A page that was not crawled, skipped or failed, has nothing to compare it with.
-        let Some((_, doc)) = crawled.iter().find(|(p, _)| p == host) else { continue };
+        let Some((_, doc)) = crawled.iter().find(|(p, _)| p == host) else {
+            continue;
+        };
         // A FirstRow host exists only because its list had a row, so it has no empty state.
         if !first_row_hosts.iter().any(|h| h == host) && !lists_rows(doc) {
             if cfg.allow_empty {
                 println!("EMPTY EXCLUDED_MENUS {host} menu {kind}: {host} lists no row");
                 empty.push(excluded_menu_id(host, kind));
             } else {
-                failures.push(format!("EXCLUDED_MENUS lists {host} menu {kind}, and {host} lists no row (--allow-empty skips it)"));
+                failures.push(format!(
+                    "EXCLUDED_MENUS lists {host} menu {kind}, and {host} lists no row (--allow-empty skips it)"
+                ));
             }
             continue;
         }
-        failures.push(format!("EXCLUDED_MENUS lists {host} menu {kind}, which {host} does not draw"));
+        failures.push(format!(
+            "EXCLUDED_MENUS lists {host} menu {kind}, which {host} does not draw"
+        ));
     }
     bodies
 }
@@ -614,7 +706,12 @@ async fn check_modal_actions(
     failures: &mut Vec<String>,
     unchecked: &mut Vec<String>,
 ) {
-    let Lists { page_map, excluded_modals, excluded_mock_modals, .. } = *lists;
+    let Lists {
+        page_map,
+        excluded_modals,
+        excluded_mock_modals,
+        ..
+    } = *lists;
     let pages = compared_hosts(page_map);
     let (compared, status): (Vec<_>, Vec<_>) = crawled.iter().partition(|(p, _)| pages.contains(p));
     let compared: Vec<&(String, Vec<Node>)> = compared.into_iter().chain(&menus.compared).collect();
@@ -630,9 +727,15 @@ async fn check_modal_actions(
     let mut drawn: Vec<(String, String)> = Vec::new();
     for (host, doc) in compared.iter().copied() {
         for (action, url) in modal_actions(doc) {
-            let mapped = page_map.iter().any(|p| p.modal.is_some_and(|m| m.action_path() == action) && p.host().id() == *host);
+            let mapped = page_map
+                .iter()
+                .any(|p| p.modal.is_some_and(|m| m.action_path() == action) && p.host().id() == *host);
             let excluded = excluded_modals.iter().any(|(h, a, _)| h == host && *a == action);
-            let claims = || excluded_mock_modals.iter().filter(|x| x.host == host && x.portal.action() == Some(action.as_str()));
+            let claims = || {
+                excluded_mock_modals
+                    .iter()
+                    .filter(|x| x.host == host && x.portal.action() == Some(action.as_str()))
+            };
             if excluded {
                 println!("modal {host} {action}  {url}  (excluded)");
                 let raw = format!("{host}.excluded-modal.{}", action.replace('/', "."));
@@ -661,9 +764,14 @@ async fn check_modal_actions(
         if !compared.iter().any(|(p, _)| p == host) {
             continue;
         }
-        failures.push(format!("EXCLUDED_MODALS lists {host} modal {action}, which {host} does not draw"));
+        failures.push(format!(
+            "EXCLUDED_MODALS lists {host} modal {action}, which {host} does not draw"
+        ));
     }
-    for MockModalExclusion { host, opener, portal, .. } in excluded_mock_modals {
+    for MockModalExclusion {
+        host, opener, portal, ..
+    } in excluded_mock_modals
+    {
         let claim = format!("EXCLUDED_MOCK_MODALS {host} {opener}");
         // A host that was not fetched, skipped or failed, has nothing to compare it with.
         let Some((_, doc)) = compared.iter().copied().find(|(p, _)| p == host) else {
@@ -701,7 +809,12 @@ async fn check_modal_actions(
 /// refusal: a first element carrying `data-toast`) and a body whose first element is no
 /// `.scrim` or holds no `.modal` (`modal.html.tmpl`).
 async fn fetch_modal(client: &Client, cfg: &Config, raw: &str, url: &str) -> Result<String> {
-    let resp = client.get(format!("{}{url}", cfg.base_url)).header("HX-Request", "true").send().await.context("GET")?;
+    let resp = client
+        .get(format!("{}{url}", cfg.base_url))
+        .header("HX-Request", "true")
+        .send()
+        .await
+        .context("GET")?;
     let status = resp.status();
     let body = resp.text().await.context("read body")?;
     write(&cfg.out.join("raw").join(format!("{raw}.html")), &body)?;
@@ -710,7 +823,9 @@ async fn fetch_modal(client: &Client, cfg: &Config, raw: &str, url: &str) -> Res
         Node::Element(e) => Some(e),
         _ => None,
     });
-    let toast = root.filter(|r| r.attr("data-toast").is_some()).map(|r| html::collapse(&r.text()));
+    let toast = root
+        .filter(|r| r.attr("data-toast").is_some())
+        .map(|r| html::collapse(&r.text()));
     if !status.is_success() {
         match toast {
             Some(text) => bail!("answered {status}, a toast: {text:?}"),
@@ -720,7 +835,9 @@ async fn fetch_modal(client: &Client, cfg: &Config, raw: &str, url: &str) -> Res
     if let Some(text) = toast {
         bail!("the portal answers a toast, not a modal: {text:?}");
     }
-    let Some(root) = root.filter(|r| r.has_class("scrim")) else { bail!("the modal answers no .scrim root") };
+    let Some(root) = root.filter(|r| r.has_class("scrim")) else {
+        bail!("the modal answers no .scrim root")
+    };
     if root.find(&|e| e.has_class(MODAL_CLASS)).is_none() {
         bail!("the .scrim holds no .{MODAL_CLASS}");
     }
@@ -741,7 +858,12 @@ async fn crawl_modal(client: &Client, cfg: &Config, id: &str, url: &str) -> Resu
 /// missing or neither `ok` nor `error`, and, unless `--allow-errors`, a group whose module
 /// is down (`data-state="error"`): the menu answers 200 either way.
 async fn fetch_menu(client: &Client, cfg: &Config, raw: &str, url: &str) -> Result<(String, Vec<Node>)> {
-    let resp = client.get(format!("{}{url}", cfg.base_url)).header("HX-Request", "true").send().await.context("GET")?;
+    let resp = client
+        .get(format!("{}{url}", cfg.base_url))
+        .header("HX-Request", "true")
+        .send()
+        .await
+        .context("GET")?;
     let status = resp.status();
     let body = resp.text().await.context("read body")?;
     write(&cfg.out.join("raw").join(format!("{raw}.html")), &body)?;
@@ -753,7 +875,9 @@ async fn fetch_menu(client: &Client, cfg: &Config, raw: &str, url: &str) -> Resu
         Node::Element(e) => Some(e),
         _ => None,
     });
-    let Some(root) = root.filter(|r| r.has_class(MENU_CLASS)) else { bail!("the menu answers no .{MENU_CLASS} root") };
+    let Some(root) = root.filter(|r| r.has_class(MENU_CLASS)) else {
+        bail!("the menu answers no .{MENU_CLASS} root")
+    };
     root_state(cfg, root, "menu")?;
     let mut groups = Vec::new();
     find_all(&nodes, &|e| e.has_class("menu-group"), &mut groups);
@@ -808,7 +932,11 @@ async fn crawl_page(
     route: &str,
     failures: &mut Vec<String>,
 ) -> Result<(usize, Vec<Node>)> {
-    let resp = client.get(format!("{}{route}", cfg.base_url)).send().await.context("GET")?;
+    let resp = client
+        .get(format!("{}{route}", cfg.base_url))
+        .send()
+        .await
+        .context("GET")?;
     let status = resp.status();
     let body = resp.text().await.context("read body")?;
     write(&cfg.out.join("raw").join(format!("{page}.html")), &body)?;
@@ -848,7 +976,12 @@ async fn crawl_page(
             write(&frag_dir.join(format!("{count:03}.html")), &body)?;
             let nodes = html::parse(&body).with_context(|| format!("parse {url}"))?;
             let (state, title) = describe(&nodes);
-            println!("  {} {:<9} {}  {url}", status.as_u16(), state.as_deref().unwrap_or("-"), title);
+            println!(
+                "  {} {:<9} {}  {url}",
+                status.as_u16(),
+                state.as_deref().unwrap_or("-"),
+                title
+            );
             if !status.is_success() {
                 failures.push(format!("{page}: {url} answered {status}"));
             } else {
@@ -869,7 +1002,10 @@ async fn crawl_page(
     }
     let mut palettes = Vec::new();
     find_all(&doc, &|e| e.attr("data-palette").is_some(), &mut palettes);
-    let scrims = palettes.iter().filter(|e| e.has_class("scrim") && e.attr("hidden").is_some()).count();
+    let scrims = palettes
+        .iter()
+        .filter(|e| e.has_class("scrim") && e.attr("hidden").is_some())
+        .count();
     if palettes.len() != 1 || scrims != 1 {
         failures.push(format!(
             "{page}: the page holds {} [data-palette], {scrims} of them a hidden .scrim; the shell draws exactly one, a hidden .scrim",

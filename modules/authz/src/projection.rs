@@ -127,11 +127,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), bus::Error>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), bus::Error>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(bus::Error::from)?;

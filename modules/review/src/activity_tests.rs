@@ -3,8 +3,8 @@
 //! lookup never failing the page.
 
 use reviewapi::{
-    ReviewActivityEvent, ACTOR_AGENT, ACTOR_PERSON, ACTOR_UNKNOWN, MAX_ACTIVITY_LIMIT, TIMELINE_CLOSED, TIMELINE_OPENED,
-    TIMELINE_READY, TIMELINE_REVIEWED,
+    ReviewActivityEvent, ACTOR_AGENT, ACTOR_PERSON, ACTOR_UNKNOWN, MAX_ACTIVITY_LIMIT, TIMELINE_CLOSED,
+    TIMELINE_OPENED, TIMELINE_READY, TIMELINE_REVIEWED,
 };
 
 use super::*;
@@ -19,7 +19,11 @@ async fn events_of(f: &Fixture, caller: &str, merge_request_id: &str) -> Vec<Rev
     let mut cursor = String::new();
     for _ in 0..200 {
         let page = activity(f, caller, &cursor, MAX_ACTIVITY_LIMIT).await.unwrap();
-        found.extend(page.items.into_iter().filter(|e| e.merge_request_id == merge_request_id));
+        found.extend(
+            page.items
+                .into_iter()
+                .filter(|e| e.merge_request_id == merge_request_id),
+        );
         if page.next_cursor.is_empty() {
             return found;
         }
@@ -56,7 +60,10 @@ async fn an_unreadable_repositorys_event_is_absent() {
         assert_eq!(opened.actor_kind, ACTOR_PERSON);
         assert_eq!(opened.agent_of_handle, None);
         assert_eq!(opened.verdict, "");
-        assert!(events_of(&f, &author, &unseen.id).await.len() == 1, "the author reads the other one");
+        assert!(
+            events_of(&f, &author, &unseen.id).await.len() == 1,
+            "the author reads the other one"
+        );
     })
     .await;
 }
@@ -76,15 +83,26 @@ async fn an_unregistered_repositorys_event_is_absent_before_the_purge_fire() {
         f.directory.insert(&author, "Ann#0001");
         let unregistered = create_with(&f, &author, &gone, &target, 0, &[]).await;
         let registered = create_with(&f, &author, &kept, &target, 0, &[]).await;
-        assert_eq!(events_of(&f, &reader, &unregistered.id).await.len(), 1, "shown before the tombstone");
+        assert_eq!(
+            events_of(&f, &reader, &unregistered.id).await.len(),
+            1,
+            "shown before the tombstone"
+        );
 
         sqlx::query("INSERT INTO review.purged_repositories (repository) VALUES ($1)")
             .bind(&gone)
             .execute(&p)
             .await
             .unwrap();
-        assert!(events_of(&f, &reader, &unregistered.id).await.is_empty(), "a tombstoned repository is left out with read on every one");
-        assert_eq!(events_of(&f, &reader, &registered.id).await.len(), 1, "the other repository stays");
+        assert!(
+            events_of(&f, &reader, &unregistered.id).await.is_empty(),
+            "a tombstoned repository is left out with read on every one"
+        );
+        assert_eq!(
+            events_of(&f, &reader, &registered.id).await.len(),
+            1,
+            "the other repository stays"
+        );
         assert_eq!(rows_in(&p, &gone).await, 1, "the rows wait for the purge fire");
     })
     .await;
@@ -104,7 +122,16 @@ async fn an_agents_approval_names_the_agent_and_its_owner() {
         f.directory.insert(&owner, "Own#0003");
         f.agents.insert(&agent, &owner);
         let mr = create_with(&f, &author, &repository, &target, 0, &["Bot#0002"]).await;
-        f.svc.review(Identity::user(&agent), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
+        f.svc
+            .review(
+                Identity::user(&agent),
+                mr.id.clone(),
+                "approve".into(),
+                String::new(),
+                String::new(),
+            )
+            .await
+            .unwrap();
 
         let page = activity(&f, &author, "", 0).await.unwrap();
         let kinds: Vec<&str> = page.items.iter().map(|e| e.kind.as_str()).collect();
@@ -135,13 +162,26 @@ async fn accounts_down_labels_every_actor_unknown() {
         f.directory.insert(&owner, "Own#0003");
         f.agents.insert(&agent, &owner);
         let mr = create_with(&f, &author, &repository, &target, 0, &["Bot#0002"]).await;
-        f.svc.review(Identity::user(&agent), mr.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
+        f.svc
+            .review(
+                Identity::user(&agent),
+                mr.id.clone(),
+                "approve".into(),
+                String::new(),
+                String::new(),
+            )
+            .await
+            .unwrap();
 
         *f.agents.down.lock().unwrap() = true;
         let page = activity(&f, &author, "", 0).await.unwrap();
         assert_eq!(page.items.len(), 2);
         for event in &page.items {
-            assert_eq!(event.actor_kind, ACTOR_UNKNOWN, "{}: no person without the parents lookup", event.kind);
+            assert_eq!(
+                event.actor_kind, ACTOR_UNKNOWN,
+                "{}: no person without the parents lookup",
+                event.kind
+            );
             assert_eq!(event.agent_of_handle, None);
             assert!(!event.actor_handle.is_empty(), "the stored handle stays");
         }
@@ -149,7 +189,10 @@ async fn accounts_down_labels_every_actor_unknown() {
 
         *f.directory.down.lock().unwrap() = true;
         let page = activity(&f, &author, "", 0).await.unwrap();
-        assert!(page.items.iter().all(|e| e.actor_kind == ACTOR_UNKNOWN), "no person without the handles lookup");
+        assert!(
+            page.items.iter().all(|e| e.actor_kind == ACTOR_UNKNOWN),
+            "no person without the handles lookup"
+        );
         *f.directory.down.lock().unwrap() = false;
 
         // An actor accounts no longer knows, with a blank stored handle, is unknown and stays blank.
@@ -165,7 +208,14 @@ async fn accounts_down_labels_every_actor_unknown() {
         .unwrap();
         let page = activity(&f, &author, "", 0).await.unwrap();
         let closed = &page.items[0];
-        assert_eq!((closed.kind.as_str(), closed.actor_kind.as_str(), closed.actor_handle.as_str()), (TIMELINE_CLOSED, ACTOR_UNKNOWN, ""));
+        assert_eq!(
+            (
+                closed.kind.as_str(),
+                closed.actor_kind.as_str(),
+                closed.actor_handle.as_str()
+            ),
+            (TIMELINE_CLOSED, ACTOR_UNKNOWN, "")
+        );
         assert_eq!(page.items[1].actor_kind, ACTOR_AGENT);
     })
     .await;
@@ -216,7 +266,11 @@ async fn the_keyset_splits_events_at_an_equal_created_at() {
             cursor = page.next_cursor;
         }
         let kinds: Vec<&str> = seen.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(kinds, vec![TIMELINE_READY, TIMELINE_CLOSED, TIMELINE_READY, TIMELINE_OPENED], "each once, by id at one instant");
+        assert_eq!(
+            kinds,
+            vec![TIMELINE_READY, TIMELINE_CLOSED, TIMELINE_READY, TIMELINE_OPENED],
+            "each once, by id at one instant"
+        );
         assert!(seen[..3].iter().all(|(_, a)| a == at));
     })
     .await;
@@ -228,6 +282,13 @@ async fn a_negative_limit_or_a_malformed_cursor_is_invalid() {
     let (_ctx, f) = wired(&pool).await;
     let caller = user();
     assert_eq!(activity(&f, &caller, "", -1).await.unwrap_err().status, Status::Invalid);
-    assert_eq!(activity(&f, &caller, "!!", 1).await.unwrap_err().status, Status::Invalid);
-    assert_eq!(activity(&f, &caller, "", 0).await.unwrap(), reviewapi::ReviewActivityPage::default(), "reads nothing");
+    assert_eq!(
+        activity(&f, &caller, "!!", 1).await.unwrap_err().status,
+        Status::Invalid
+    );
+    assert_eq!(
+        activity(&f, &caller, "", 0).await.unwrap(),
+        reviewapi::ReviewActivityPage::default(),
+        "reads nothing"
+    );
 }

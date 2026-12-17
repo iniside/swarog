@@ -56,19 +56,19 @@ use lore_wire::lore::repository::v1::repository_service_server::{RepositoryServi
 use lore_wire::lore::repository::v1::{
     repository_get_request, RepositoryCreateRequest, RepositoryCreateResponse, RepositoryDeleteRequest,
     RepositoryDeleteResponse, RepositoryGetRequest, RepositoryGetResponse, RepositoryListRequest,
-    RepositoryListResponse, RepositoryMetadataGetRequest, RepositoryMetadataGetResponse,
-    RepositoryMetadataSetRequest, RepositoryMetadataSetResponse, RepositoryRenameRequest, RepositoryRenameResponse,
-    ScopeArchiveRequest, ScopeArchiveResponse, ScopeCreateRequest, ScopeCreateResponse, ScopeGetRequest,
-    ScopeGetResponse, ScopeRenameRequest, ScopeRenameResponse,
+    RepositoryListResponse, RepositoryMetadataGetRequest, RepositoryMetadataGetResponse, RepositoryMetadataSetRequest,
+    RepositoryMetadataSetResponse, RepositoryRenameRequest, RepositoryRenameResponse, ScopeArchiveRequest,
+    ScopeArchiveResponse, ScopeCreateRequest, ScopeCreateResponse, ScopeGetRequest, ScopeGetResponse,
+    ScopeRenameRequest, ScopeRenameResponse,
 };
 use lore_wire::lore::revision::v1::revision_service_server::{RevisionService, RevisionServiceServer};
 use lore_wire::lore::revision::v1::*;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::storage::v1::{
     CopyRequest, CopyResponse, GetResolvedRequest, GetResolvedResponse, GetResponse, MutableCompareAndSwapRequest,
-    MutableCompareAndSwapResponse, MutableLoadRequest, MutableLoadResponse, MutableStoreRequest,
-    MutableStoreResponse, PutRequest, PutResolvedRequest, PutResolvedResponse, PutResponse,
-    QueryRequest as StorageQueryRequest, QueryResponse as StorageQueryResponse, VerifyRequest, VerifyResponse,
+    MutableCompareAndSwapResponse, MutableLoadRequest, MutableLoadResponse, MutableStoreRequest, MutableStoreResponse,
+    PutRequest, PutResolvedRequest, PutResolvedResponse, PutResponse, QueryRequest as StorageQueryRequest,
+    QueryResponse as StorageQueryResponse, VerifyRequest, VerifyResponse,
 };
 use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
 use lore_wire::urc::lock::{
@@ -76,7 +76,7 @@ use lore_wire::urc::lock::{
     Resource, StatusRequest, StatusResponse, UnlockRequest, UnlockResponse,
 };
 use processctl::{
-    proof_lore_grpc_port, PROOF_LORE_AUDIENCE, PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET,
+    proof_lore_grpc_port, PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LORE_AUDIENCE,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -159,11 +159,23 @@ impl FakeLore {
         use lore_wire::lore::storage::v1::storage_service_server::SERVICE_NAME as STORAGE;
         use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         axum::Router::new()
-            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
+            .route_service(
+                &format!("/{REVISION}/{{*method}}"),
+                RevisionServiceServer::new(self.clone()),
+            )
             .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()))
-            .route_service(&format!("/{NOTIFICATION}/{{*method}}"), NotificationServiceServer::new(self.clone()))
-            .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
-            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
+            .route_service(
+                &format!("/{NOTIFICATION}/{{*method}}"),
+                NotificationServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{REPOSITORY}/{{*method}}"),
+                RepositoryServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{STORAGE}/{{*method}}"),
+                StorageServiceServer::new(self.clone()),
+            )
     }
 
     /// Binds `PROOF_LORE_GRPC_URL`'s port before the fleet starts. Not best-effort, like the
@@ -191,7 +203,11 @@ impl FakeLore {
 
     fn notifier(&self, repository: &[u8]) -> broadcast::Sender<Event> {
         let mut state = self.state.lock().unwrap();
-        state.notifiers.entry(repository.to_vec()).or_insert_with(|| broadcast::channel(32).0).clone()
+        state
+            .notifiers
+            .entry(repository.to_vec())
+            .or_insert_with(|| broadcast::channel(32).0)
+            .clone()
     }
 
     /// Emits a `BranchPushed` notification on `repository`'s `Subscribe` stream.
@@ -214,26 +230,49 @@ impl FakeLore {
     /// Whether at least one `Subscribe` stream is currently listening on `repository`.
     #[allow(dead_code)] // Used by [TR7] in tracker_checks.
     pub(super) fn has_subscriber(&self, repository: &[u8]) -> bool {
-        self.state.lock().unwrap().notifiers.get(repository).is_some_and(|tx| tx.receiver_count() > 0)
+        self.state
+            .lock()
+            .unwrap()
+            .notifiers
+            .get(repository)
+            .is_some_and(|tx| tx.receiver_count() > 0)
     }
 
     fn repo(&self, request_partition: Option<&[u8]>) -> Repo {
         let state = self.state.lock().unwrap();
-        request_partition.and_then(|p| state.repos.get(p)).cloned().unwrap_or_default()
+        request_partition
+            .and_then(|p| state.repos.get(p))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// The calls naming `repository` as their partition.
     pub(super) fn seen(&self, repository: &[u8]) -> Vec<Seen> {
         let state = self.state.lock().unwrap();
-        state.seen.iter().filter(|seen| seen.partition.as_deref() == Some(repository)).cloned().collect()
+        state
+            .seen
+            .iter()
+            .filter(|seen| seen.partition.as_deref() == Some(repository))
+            .cloned()
+            .collect()
     }
 
     /// Records the call; answers its partition.
     fn record<M>(&self, method: &'static str, request: &Request<M>) -> Option<Vec<u8>> {
         let metadata = request.metadata();
-        let partition = metadata.get_bin(PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec());
-        let bearer = metadata.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
-        self.state.lock().unwrap().seen.push(Seen { method, partition: partition.clone(), bearer });
+        let partition = metadata
+            .get_bin(PARTITION_KEY)
+            .and_then(|v| v.to_bytes().ok())
+            .map(|b| b.to_vec());
+        let bearer = metadata
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        self.state.lock().unwrap().seen.push(Seen {
+            method,
+            partition: partition.clone(),
+            bearer,
+        });
         partition
     }
 }
@@ -272,7 +311,9 @@ impl RevisionService for FakeLore {
     async fn branch_list(&self, request: Request<BranchListRequest>) -> Answer<Self::BranchListStream> {
         let partition = self.record("BranchList", &request);
         let branches = self.repo(partition.as_deref()).branches;
-        Ok(Response::new(Box::pin(futures::stream::iter(branches.into_iter().map(Ok)))))
+        Ok(Response::new(Box::pin(futures::stream::iter(
+            branches.into_iter().map(Ok),
+        ))))
     }
 
     async fn branch_push(&self, _: Request<BranchPushRequest>) -> Answer<BranchPushResponse> {
@@ -305,7 +346,10 @@ impl RevisionService for FakeLore {
             .into_iter()
             .rev()
             .map(|(signature, state)| {
-                let metadata = revision_metadata.get(&signature).map(|h| Bytes::copy_from_slice(h)).unwrap_or_default();
+                let metadata = revision_metadata
+                    .get(&signature)
+                    .map(|h| Bytes::copy_from_slice(h))
+                    .unwrap_or_default();
                 RevisionItem {
                     signature: Bytes::from(signature),
                     metadata,
@@ -314,7 +358,10 @@ impl RevisionService for FakeLore {
                 }
             })
             .collect();
-        Ok(Response::new(RevisionListResponse { items, ..Default::default() }))
+        Ok(Response::new(RevisionListResponse {
+            items,
+            ..Default::default()
+        }))
     }
 }
 
@@ -326,7 +373,9 @@ impl LockService for FakeLore {
 
     async fn query(&self, request: Request<QueryRequest>) -> Answer<QueryResponse> {
         let partition = self.record("Query", &request);
-        Ok(Response::new(QueryResponse { result: self.repo(partition.as_deref()).locks }))
+        Ok(Response::new(QueryResponse {
+            result: self.repo(partition.as_deref()).locks,
+        }))
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Answer<StatusResponse> {
@@ -463,9 +512,13 @@ impl StorageService for FakeLore {
         let answers: Vec<Result<GetResponse, GrpcStatus>> = asked
             .into_iter()
             .map(|address| {
-                let mut answer = GetResponse { address: Some(address.clone()), ..Default::default() };
-                if let Some(payload) =
-                    <[u8; 32]>::try_from(address.hash.as_ref()).ok().and_then(|hash| repo.metadata_blobs.get(&hash))
+                let mut answer = GetResponse {
+                    address: Some(address.clone()),
+                    ..Default::default()
+                };
+                if let Some(payload) = <[u8; 32]>::try_from(address.hash.as_ref())
+                    .ok()
+                    .and_then(|hash| repo.metadata_blobs.get(&hash))
                 {
                     answer.fragment = Some(Fragment {
                         flags: 0,
@@ -473,9 +526,15 @@ impl StorageService for FakeLore {
                         size_content: payload.len() as u64,
                     });
                     answer.payload = Bytes::copy_from_slice(payload);
-                    answer.status = Some(ItemStatus { code: Code::Ok as u32, message: String::new() });
+                    answer.status = Some(ItemStatus {
+                        code: Code::Ok as u32,
+                        message: String::new(),
+                    });
                 } else {
-                    answer.status = Some(ItemStatus { code: Code::NotFound as u32, message: "fake: no such blob".into() });
+                    answer.status = Some(ItemStatus {
+                        code: Code::NotFound as u32,
+                        message: "fake: no such blob".into(),
+                    });
                 }
                 Ok(answer)
             })
@@ -642,31 +701,53 @@ pub(super) async fn assertions(pool: &PgPool, p: &mut Proof, fake: &FakeLore, is
         .map(|_| ())
         .context("delete the pass's repository");
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LB0{tag}] the lorehub bridge pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LB0{tag}] the lorehub bridge pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
-async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, nonce: &str, repository: &[u8], tag: &str)
-    -> Result<()> {
+async fn checks(
+    pool: &PgPool,
+    p: &mut Proof,
+    fake: &FakeLore,
+    issuer: &str,
+    nonce: &str,
+    repository: &[u8],
+    tag: &str,
+) -> Result<()> {
     sqlx::query("DELETE FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .execute(pool)
         .await
         .context("delete a repository an earlier run left behind")?;
     let branch = id(&format!("lb-branch-{nonce}"));
-    let (h1, h2) = (Sha256::digest(format!("lb-h1-{nonce}")).to_vec(), Sha256::digest(format!("lb-h2-{nonce}")).to_vec());
+    let (h1, h2) = (
+        Sha256::digest(format!("lb-h1-{nonce}")).to_vec(),
+        Sha256::digest(format!("lb-h2-{nonce}")).to_vec(),
+    );
     let lock_hash = Sha256::digest(format!("lb-lock-{nonce}")).to_vec();
     let (path, owner) = ("Content/Maps/Splitproof.umap", format!("artist-{nonce}"));
     let repo = hex(repository);
 
     // ---- [LB1] the first sighting, read with the bridge's service token ---------------------
-    fake.set(repository, Repo { branches: vec![wire_branch(&branch, "main", &h1)], ..Default::default() });
-    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
-        .bind(repository)
-        .bind(format!("{NAME_PREFIX}{nonce}"))
-        .execute(pool)
-        .await
-        .context("register the pass's repository")?;
+    fake.set(
+        repository,
+        Repo {
+            branches: vec![wire_branch(&branch, "main", &h1)],
+            ..Default::default()
+        },
+    );
+    sqlx::query(
+        "INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)",
+    )
+    .bind(repository)
+    .bind(format!("{NAME_PREFIX}{nonce}"))
+    .execute(pool)
+    .await
+    .context("register the pass's repository")?;
     let created = poll_events(pool, "lorehub.branch_created", &repo, 1).await?;
     let pushed_early = events(pool, "lorehub.branch_pushed", &repo).await?;
     // The stream and the reconcile of a new repository race (the sweep may reconcile first), so
@@ -724,12 +805,13 @@ async fn checks(pool: &PgPool, p: &mut Proof, fake: &FakeLore, issuer: &str, non
     );
     let pushed = poll_events(pool, "lorehub.branch_pushed", &repo, 1).await?;
     let locked = poll_events(pool, "lorehub.lock_changed", &repo, 1).await?;
-    let head: Option<Vec<u8>> = sqlx::query_scalar("SELECT head FROM lorehub.branch_heads WHERE repository = $1 AND branch = $2")
-        .bind(repository)
-        .bind(&branch[..])
-        .fetch_optional(pool)
-        .await
-        .context("read the branch head")?;
+    let head: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT head FROM lorehub.branch_heads WHERE repository = $1 AND branch = $2")
+            .bind(repository)
+            .bind(&branch[..])
+            .fetch_optional(pool)
+            .await
+            .context("read the branch head")?;
     let lock_row: Option<(String, String)> =
         sqlx::query_as("SELECT path, owner FROM lorehub.locks WHERE repository = $1 AND branch = $2 AND hash = $3")
             .bind(repository)
@@ -812,11 +894,19 @@ pub(super) async fn events(pool: &PgPool, topic: &str, repository: &str) -> Resu
     .fetch_all(pool)
     .await
     .with_context(|| format!("read the {topic} events"))?;
-    Ok(rows.into_iter().map(|(id, payload)| (id, serde_json::from_str(&payload).unwrap_or(Value::Null))).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, payload)| (id, serde_json::from_str(&payload).unwrap_or(Value::Null)))
+        .collect())
 }
 
 /// [`events`] once at least `want` are there, or what is there after [`WAIT`].
-pub(super) async fn poll_events(pool: &PgPool, topic: &str, repository: &str, want: usize) -> Result<Vec<(String, Value)>> {
+pub(super) async fn poll_events(
+    pool: &PgPool,
+    topic: &str,
+    repository: &str,
+    want: usize,
+) -> Result<Vec<(String, Value)>> {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = events(pool, topic, repository).await?;
@@ -835,12 +925,13 @@ async fn audited(pool: &PgPool, topic: &str, event: Option<&(String, Value)>) ->
     };
     let deadline = Instant::now() + WAIT;
     loop {
-        let row: Option<String> = sqlx::query_scalar("SELECT payload::text FROM audit.log WHERE topic = $1 AND event_id = $2")
-            .bind(topic)
-            .bind(event_id)
-            .fetch_optional(pool)
-            .await
-            .with_context(|| format!("read audit's {topic} row"))?;
+        let row: Option<String> =
+            sqlx::query_scalar("SELECT payload::text FROM audit.log WHERE topic = $1 AND event_id = $2")
+                .bind(topic)
+                .bind(event_id)
+                .fetch_optional(pool)
+                .await
+                .with_context(|| format!("read audit's {topic} row"))?;
         if let Some(payload) = row {
             return Ok(serde_json::from_str(&payload).ok());
         }

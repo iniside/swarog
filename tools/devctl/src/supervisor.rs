@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use processctl::{
-    game_backend_fleet_with_environment, game_backend_monolith, observe_process_identity,
-    rollout_lock_path, EnvironmentSnapshot, FleetFlavor, FleetInputs, FleetState, FleetStatus,
-    ManagedProcess, ManagedStatus, OutputDestination, OwnedChild, ProcessGroupPolicy, RolloutLock,
-    ServiceSpec, ShutdownPolicy, SpawnSpec, StateStore, WorkspaceLayout,
+    game_backend_fleet_with_environment, game_backend_monolith, observe_process_identity, rollout_lock_path,
+    EnvironmentSnapshot, FleetFlavor, FleetInputs, FleetState, FleetStatus, ManagedProcess, ManagedStatus,
+    OutputDestination, OwnedChild, ProcessGroupPolicy, RolloutLock, ServiceSpec, ShutdownPolicy, SpawnSpec, StateStore,
+    WorkspaceLayout,
 };
 use rand::RngCore as _;
 
@@ -51,10 +51,7 @@ pub fn execute(command: Command) -> Result<()> {
         }
         Command::Status => client_command(&store, "status"),
         Command::Down => client_command(&store, "down"),
-        Command::Up {
-            topology,
-            skip_build,
-        } => {
+        Command::Up { topology, skip_build } => {
             std::fs::create_dir_all(&run_dir).context("create devctl run directory")?;
             supervise(&root, &run_dir, &store, topology, skip_build)
         }
@@ -75,18 +72,15 @@ pub(crate) fn client_command(store: &StateStore, command: &str) -> Result<()> {
             return Ok(());
         }
         FleetStatus::Failed => {
-            let failure = state
-                .failure()
-                .context("failed devctl state has no failure record")?;
+            let failure = state.failure().context("failed devctl state has no failure record")?;
             let unreaped: Vec<_> = state
                 .processes()
                 .iter()
                 .filter(|process| !matches!(process.status(), ManagedStatus::Exited { .. }))
                 .map(|process| process.label())
                 .collect();
-            let cleanup_uncertain = failure.stage() == "cleanup"
-                || failure.stage().starts_with("checkpoint")
-                || !unreaped.is_empty();
+            let cleanup_uncertain =
+                failure.stage() == "cleanup" || failure.stage().starts_with("checkpoint") || !unreaped.is_empty();
             if cleanup_uncertain {
                 bail!(
                     "devctl: last {} run failed at {}; cleanup is not proven; unreaped entries: {unreaped:?}",
@@ -111,12 +105,8 @@ pub(crate) fn client_command(store: &StateStore, command: &str) -> Result<()> {
         }
         FleetStatus::Starting | FleetStatus::Running | FleetStatus::Stopping => {}
     }
-    let endpoint = state
-        .control_endpoint()
-        .context("state has no control endpoint")?;
-    let supervisor = state
-        .supervisor()
-        .context("state has no supervisor identity")?;
+    let endpoint = state.control_endpoint().context("state has no control endpoint")?;
+    let supervisor = state.supervisor().context("state has no supervisor identity")?;
     let message = control::request(endpoint, command, supervisor)?;
     if command != "down" {
         println!("{message}");
@@ -132,9 +122,7 @@ pub(crate) fn wait_for_terminal(
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        let state = store
-            .load()?
-            .context("devctl state disappeared during shutdown")?;
+        let state = store.load()?.context("devctl state disappeared during shutdown")?;
         match state.status() {
             FleetStatus::Stopped => {
                 println!(
@@ -168,13 +156,7 @@ pub(crate) fn wait_for_terminal(
     }
 }
 
-fn supervise(
-    root: &Path,
-    run_dir: &Path,
-    store: &StateStore,
-    topology: Topology,
-    skip_build: bool,
-) -> Result<()> {
+fn supervise(root: &Path, run_dir: &Path, store: &StateStore, topology: Topology, skip_build: bool) -> Result<()> {
     let environment = EnvironmentSnapshot::capture();
     // One authority for artifact lookup, built from the SAME frozen build env the
     // build step spawns cargo with (honors CARGO_TARGET_DIR). cwd stays `root`.
@@ -182,8 +164,7 @@ fn supervise(
     install_signal_handler()?;
     INTERRUPTED.store(false, Ordering::SeqCst);
     let run_id = run_id();
-    let _lease = RolloutLock::acquire_exclusive(rollout_lock_path(root), &run_id)
-        .context("acquire rollout lock")?;
+    let _lease = RolloutLock::acquire_exclusive(rollout_lock_path(root), &run_id).context("acquire rollout lock")?;
     let db_url = environment
         .value("DATABASE_URL")
         .filter(|value| !value.trim().is_empty())
@@ -197,10 +178,7 @@ fn supervise(
     // exhaustion somewhere in the middle of a boot. devctl hosts no assertion harness
     // and its adminctl seed runs to completion before the first spawn, so the fleet's
     // own reservation is the whole peak.
-    let required: u32 = services
-        .iter()
-        .map(|service| service.pool_budget.sessions())
-        .sum();
+    let required: u32 = services.iter().map(|service| service.pool_budget.sessions()).sum();
     processctl::require_pg_session_floor(&db_url, required)?;
     let endpoint = control_endpoint(run_dir, &run_id);
     let mut initial = FleetState::new(&run_id, topology.name())?;
@@ -261,10 +239,7 @@ fn supervise(
             if stop_requested(&stop) {
                 return Ok(());
             }
-            println!(
-                "devctl: starting {} on :{}",
-                service.name, service.http_port
-            );
+            println!("devctl: starting {} on :{}", service.name, service.http_port);
             spawn_managed(&layout, run_dir, service, store, &state, &mut children)?;
             match wait_healthy(service, children.last_mut().expect("just pushed"), &stop) {
                 Ok(StepOutcome::Completed) => {}
@@ -279,16 +254,10 @@ fn supervise(
                             .set_status(ManagedStatus::Failed);
                         state.record_failure("health", Some(service.name))?;
                     }
-                    if let Err(checkpoint_error) = checkpoint(
-                        store,
-                        &state,
-                        &mut children,
-                        "health-failure",
-                        Some(service.name),
-                    ) {
-                        bail!(
-                            "{error:#}; failed-state checkpoint also failed: {checkpoint_error:#}"
-                        );
+                    if let Err(checkpoint_error) =
+                        checkpoint(store, &state, &mut children, "health-failure", Some(service.name))
+                    {
+                        bail!("{error:#}; failed-state checkpoint also failed: {checkpoint_error:#}");
                     }
                     return Err(error);
                 }
@@ -308,22 +277,15 @@ fn supervise(
             .expect("state mutex poisoned")
             .set_status(FleetStatus::Running);
         checkpoint(store, &state, &mut children, "running", None)?;
-        println!(
-            "devctl: {} running; press Ctrl-C or run `devctl down`",
-            topology.name()
-        );
+        println!("devctl: {} running; press Ctrl-C or run `devctl down`", topology.name());
         if let Some((index, status)) = monitor(&mut children, &stop)? {
             let label = services[index].name;
             {
                 let mut state = state.lock().expect("state mutex poisoned");
-                state.processes_mut()[index].set_status(ManagedStatus::Exited {
-                    code: status.code(),
-                });
+                state.processes_mut()[index].set_status(ManagedStatus::Exited { code: status.code() });
                 state.record_failure("unexpected-exit", Some(label))?;
             }
-            if let Err(checkpoint_error) =
-                checkpoint(store, &state, &mut children, "unexpected-exit", Some(label))
-            {
+            if let Err(checkpoint_error) = checkpoint(store, &state, &mut children, "unexpected-exit", Some(label)) {
                 bail!("{label} exited unexpectedly with {status}; failed-state checkpoint also failed: {checkpoint_error:#}");
             }
             bail!("{label} exited unexpectedly with {status}");
@@ -356,16 +318,10 @@ pub(crate) fn service_specs(
         edge_ca_key: key.into(),
     };
     match topology {
-        Topology::Split => {
-            game_backend_fleet_with_environment(&inputs, FleetFlavor::Development, environment)
-                .services()
-                .to_vec()
-        }
-        Topology::Monolith => vec![game_backend_monolith(
-            &inputs,
-            FleetFlavor::Development,
-            environment,
-        )],
+        Topology::Split => game_backend_fleet_with_environment(&inputs, FleetFlavor::Development, environment)
+            .services()
+            .to_vec(),
+        Topology::Monolith => vec![game_backend_monolith(&inputs, FleetFlavor::Development, environment)],
     }
 }
 
@@ -376,10 +332,7 @@ fn build(
     environment: &EnvironmentSnapshot,
     stop: &AtomicBool,
 ) -> Result<StepOutcome> {
-    let mut packages: Vec<&str> = services
-        .iter()
-        .map(|service| service.executable_package)
-        .collect();
+    let mut packages: Vec<&str> = services.iter().map(|service| service.executable_package).collect();
     packages.extend(["adminctl", "clientcli", "csharp-client-gen"]);
     packages.sort_unstable();
     packages.dedup();
@@ -433,9 +386,7 @@ fn seed_admin(
         stderr: OutputDestination::Null,
         process_group: ProcessGroupPolicy::Owned,
     };
-    match run_transient(spec, Some(b"admin\n"), stop, ADMIN_TIMEOUT)
-        .context("seed development admin user")?
-    {
+    match run_transient(spec, Some(b"admin\n"), stop, ADMIN_TIMEOUT).context("seed development admin user")? {
         TransientOutcome::Completed => Ok(StepOutcome::Completed),
         TransientOutcome::Cancelled => Ok(StepOutcome::RequestedStop),
     }
@@ -462,16 +413,9 @@ pub fn run_transient(
         let interrupted = stop_requested(stop);
         let timed_out = Instant::now() >= deadline;
         if interrupted || timed_out {
-            let cleanup = child
-                .shutdown(SHUTDOWN)
-                .err()
-                .map(|error| error.to_string());
+            let cleanup = child.shutdown(SHUTDOWN).err().map(|error| error.to_string());
             if let Some(cleanup) = cleanup {
-                let reason = if interrupted {
-                    "cancelled"
-                } else {
-                    "timed out"
-                };
+                let reason = if interrupted { "cancelled" } else { "timed out" };
                 bail!("transient child {reason}; cleanup also failed: {cleanup}");
             }
             if interrupted {
@@ -498,9 +442,7 @@ pub fn spawn_managed(
                 .lock()
                 .expect("state mutex poisoned")
                 .record_failure("spawn", Some(service.name))?;
-            if let Err(checkpoint_error) =
-                checkpoint(store, state, children, "spawn-failure", Some(service.name))
-            {
+            if let Err(checkpoint_error) = checkpoint(store, state, children, "spawn-failure", Some(service.name)) {
                 bail!(
                     "start {}: {error}; cleanup checkpoint also failed: {checkpoint_error:#}",
                     service.name
@@ -521,12 +463,8 @@ pub fn spawn_managed(
                 .lock()
                 .expect("state mutex poisoned")
                 .record_failure("spawn", Some(service.name))?;
-            let cleanup = child
-                .shutdown(SHUTDOWN)
-                .err()
-                .map(|error| error.to_string());
-            let checkpoint_error =
-                checkpoint(store, state, children, "spawn-failure", Some(service.name)).err();
+            let cleanup = child.shutdown(SHUTDOWN).err().map(|error| error.to_string());
+            let checkpoint_error = checkpoint(store, state, children, "spawn-failure", Some(service.name)).err();
             match (cleanup, checkpoint_error) {
                 (None, None) => return Err(error.into()),
                 (cleanup, checkpoint) => bail!(
@@ -537,10 +475,7 @@ pub fn spawn_managed(
         }
     };
     children.push(child);
-    state
-        .lock()
-        .expect("state mutex poisoned")
-        .push_process(process);
+    state.lock().expect("state mutex poisoned").push_process(process);
     checkpoint(store, state, children, "spawn", Some(service.name))
 }
 
@@ -557,11 +492,7 @@ fn spawn_spec(layout: &WorkspaceLayout, run_dir: &Path, service: &ServiceSpec) -
     }
 }
 
-pub fn wait_healthy(
-    service: &ServiceSpec,
-    child: &mut OwnedChild,
-    stop: &AtomicBool,
-) -> Result<StepOutcome> {
+pub fn wait_healthy(service: &ServiceSpec, child: &mut OwnedChild, stop: &AtomicBool) -> Result<StepOutcome> {
     let deadline = Instant::now() + HEALTH_TIMEOUT;
     while Instant::now() < deadline {
         if stop_requested(stop) {
@@ -575,11 +506,7 @@ pub fn wait_healthy(
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    bail!(
-        "{} did not become healthy on :{}",
-        service.name,
-        service.http_port
-    )
+    bail!("{} did not become healthy on :{}", service.name, service.http_port)
 }
 
 fn ready(port: u16) -> bool {
@@ -604,10 +531,7 @@ fn ready(port: u16) -> bool {
     response[..read].starts_with(b"HTTP/1.1 200") || response[..read].starts_with(b"HTTP/1.0 200")
 }
 
-fn monitor(
-    children: &mut [OwnedChild],
-    stop: &AtomicBool,
-) -> Result<Option<(usize, std::process::ExitStatus)>> {
+fn monitor(children: &mut [OwnedChild], stop: &AtomicBool) -> Result<Option<(usize, std::process::ExitStatus)>> {
     loop {
         if stop_requested(stop) {
             return Ok(None);
@@ -629,11 +553,7 @@ pub fn teardown(
 ) -> Result<()> {
     teardown_with(store, state, children, failed, |child| {
         child.shutdown(SHUTDOWN)?;
-        Ok(child
-            .try_wait()
-            .ok()
-            .flatten()
-            .and_then(|status| status.code()))
+        Ok(child.try_wait().ok().flatten().and_then(|status| status.code()))
     })
 }
 
@@ -654,14 +574,12 @@ where
     let mut checkpoint_error = checkpoint(store, state, children, "stopping", None).err();
     let mut cleanup_failures = Vec::new();
     for index in (0..children.len()).rev() {
-        state.lock().expect("state mutex poisoned").processes_mut()[index]
-            .set_status(ManagedStatus::Stopping);
+        state.lock().expect("state mutex poisoned").processes_mut()[index].set_status(ManagedStatus::Stopping);
         if checkpoint_error.is_none() {
             let label = state.lock().expect("state mutex poisoned").processes()[index]
                 .label()
                 .to_string();
-            checkpoint_error =
-                checkpoint(store, state, children, "process-stopping", Some(&label)).err();
+            checkpoint_error = checkpoint(store, state, children, "process-stopping", Some(&label)).err();
         }
         let status = match shutdown(&mut children[index]) {
             Ok(code) => ManagedStatus::Exited { code },
@@ -683,8 +601,7 @@ where
             let label = state.lock().expect("state mutex poisoned").processes()[index]
                 .label()
                 .to_string();
-            checkpoint_error =
-                checkpoint(store, state, children, "process-reaped", Some(&label)).err();
+            checkpoint_error = checkpoint(store, state, children, "process-reaped", Some(&label)).err();
         }
     }
     state.lock().expect("state mutex poisoned").set_status(
@@ -721,11 +638,7 @@ fn checkpoint(
     stage: &'static str,
     process: Option<&str>,
 ) -> Result<()> {
-    if let Err(error) = store.checkpoint_or_rollback(
-        &state.lock().expect("state mutex poisoned"),
-        children,
-        SHUTDOWN,
-    ) {
+    if let Err(error) = store.checkpoint_or_rollback(&state.lock().expect("state mutex poisoned"), children, SHUTDOWN) {
         state
             .lock()
             .expect("state mutex poisoned")
@@ -744,9 +657,7 @@ fn os_env(env: BTreeMap<String, String>) -> BTreeMap<OsString, OsString> {
 }
 
 fn executable_on_path(name: &str, env: &BTreeMap<String, String>) -> Result<PathBuf> {
-    let path = env
-        .get("PATH")
-        .context("PATH is absent from build environment")?;
+    let path = env.get("PATH").context("PATH is absent from build environment")?;
     let extensions: Vec<&str> = if cfg!(windows) {
         env.get("PATHEXT")
             .map(|v| v.split(';').collect())
@@ -801,8 +712,7 @@ fn install_signal_handler() -> Result<()> {
         INTERRUPTED.store(true, Ordering::SeqCst);
         1
     }
-    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handler), 1) } == 0
-    {
+    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(handler), 1) } == 0 {
         return Err(std::io::Error::last_os_error()).context("install Ctrl-C handler");
     }
     Ok(())

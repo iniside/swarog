@@ -67,7 +67,11 @@ fn check_tags(tags: &[&str]) -> Result<(), Fail> {
 fn check_against(tags: &[&str], allowed: Option<&[String]>) -> Result<(), Fail> {
     let Some(allowed) = allowed else { return Ok(()) };
     match tags.iter().find(|tag| !allowed.iter().any(|a| a == **tag)) {
-        Some(tag) => Err(Fail::usage(format!("tag `{tag}` is not in {}: {}", plan::TAGS_FILE, allowed.join(", ")))),
+        Some(tag) => Err(Fail::usage(format!(
+            "tag `{tag}` is not in {}: {}",
+            plan::TAGS_FILE,
+            allowed.join(", ")
+        ))),
         None => Ok(()),
     }
 }
@@ -91,7 +95,10 @@ fn build(kind: Kind, args: &Args, words: &[&str]) -> Result<Value, Fail> {
     if matches!(kind, Kind::AddStep | Kind::Tags) {
         let tags = args.values("tag");
         if tags.is_empty() {
-            return Err(Fail::usage(format!("plan {} needs at least one --tag", kind.op().replace('_', "-"))));
+            return Err(Fail::usage(format!(
+                "plan {} needs at least one --tag",
+                kind.op().replace('_', "-")
+            )));
         }
         check_tags(&tags)?;
         edit.insert("tags".into(), json!(tags));
@@ -112,7 +119,11 @@ pub fn run(kind: Kind, ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
     args.only(&allowed)?;
     let (slug, words) = rest.split_first().ok_or_else(|| Fail::usage("expected a plan slug"))?;
     if words.len() != kind.words().len() {
-        return Err(Fail::usage(format!("plan {} takes a slug and {}", kind.op().replace('_', "-"), kind.words().join(" and "))));
+        return Err(Fail::usage(format!(
+            "plan {} takes a slug and {}",
+            kind.op().replace('_', "-"),
+            kind.words().join(" and ")
+        )));
     }
     let edit = build(kind, args, words)?;
     let session = Session::open(ctx)?;
@@ -120,8 +131,15 @@ pub fn run(kind: Kind, ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
     let version = match args::int(args, "expected-version")? {
         Some(version) => version,
         None => {
-            let current = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": slug }))?;
-            current["document"]["version"].as_i64().ok_or_else(|| Fail::failed(format!("document {slug} in {project} has no version")))?
+            let current = projects::call(
+                &session,
+                &project,
+                route("tracker.getDocument"),
+                &json!({ "slug": slug }),
+            )?;
+            current["document"]["version"]
+                .as_i64()
+                .ok_or_else(|| Fail::failed(format!("document {slug} in {project} has no version")))?
         }
     };
     let request = json!({
@@ -132,11 +150,20 @@ pub fn run(kind: Kind, ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
         "model": model(ctx, args)?,
     });
     let answer = match projects::call(&session, &project, route("tracker.editPlan"), &request) {
-        Err(Fail::Failed { status: Some(409), message }) if message.starts_with("expected_version:") => {
-            return Err(Fail::failed(format!("plan {slug} changed since version {version}; read it again (tracker doc export) and retry: {message}")))
+        Err(Fail::Failed {
+            status: Some(409),
+            message,
+        }) if message.starts_with("expected_version:") => {
+            return Err(Fail::failed(format!(
+                "plan {slug} changed since version {version}; read it again (tracker doc export) and retry: {message}"
+            )))
         }
         other => other?,
     };
-    let text = format!("plan {slug}: {} done in {project} (version {})", kind.op().replace('_', "-"), answer["version"]);
+    let text = format!(
+        "plan {slug}: {} done in {project} (version {})",
+        kind.op().replace('_', "-"),
+        answer["version"]
+    );
     emit(ctx, out, &text, &answer)
 }

@@ -18,8 +18,7 @@ use sqlx::PgPool;
 pub mod drift;
 
 /// Fallback DSN when `DATABASE_URL` is unset — the workspace default.
-pub const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// The one spelling of the opt-out. Unset (or any non-truthy value) means STRICT.
 pub const SKIP_ENV: &str = "TESTDB_ALLOW_SKIP";
@@ -176,8 +175,7 @@ impl Bound {
     }
 }
 
-
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 mod drift_tests;
+#[cfg(test)]
+mod tests;

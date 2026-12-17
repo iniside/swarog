@@ -61,18 +61,36 @@ const STREAM_PENDING_FRIEND: u64 = 5;
 pub const PENDING_FRIEND_REQUESTS: usize = 4;
 
 const DISPLAY_NAMES: &[&str] = &[
-    "Aldric", "Brynja", "Cassian", "Dagny", "Eirik", "Freya", "Gunnar", "Hilda", "Ivar",
-    "Jorunn", "Kael", "Liv", "Magnus", "Nessa", "Orrin", "Petra", "Quill", "Ragna", "Soren",
-    "Thyra", "Ulric", "Vala", "Wulf", "Xenia", "Yrsa", "Zoran", "Ansel", "Birgit", "Corvin",
-    "Desna",
+    "Aldric", "Brynja", "Cassian", "Dagny", "Eirik", "Freya", "Gunnar", "Hilda", "Ivar", "Jorunn", "Kael", "Liv",
+    "Magnus", "Nessa", "Orrin", "Petra", "Quill", "Ragna", "Soren", "Thyra", "Ulric", "Vala", "Wulf", "Xenia", "Yrsa",
+    "Zoran", "Ansel", "Birgit", "Corvin", "Desna",
 ];
 const CHARACTER_NAMES: &[&str] = &[
-    "Ashblade", "Briarthorn", "Cinderfall", "Duskwhisper", "Emberlynn", "Frostmane",
-    "Grimward", "Hollowstep", "Ironbark", "Jadefang", "Kestrel", "Lumenveil", "Mosshide",
-    "Nightbloom", "Oakenshield", "Pyrewing",
+    "Ashblade",
+    "Briarthorn",
+    "Cinderfall",
+    "Duskwhisper",
+    "Emberlynn",
+    "Frostmane",
+    "Grimward",
+    "Hollowstep",
+    "Ironbark",
+    "Jadefang",
+    "Kestrel",
+    "Lumenveil",
+    "Mosshide",
+    "Nightbloom",
+    "Oakenshield",
+    "Pyrewing",
 ];
 const CLASSES: &[&str] = &["warrior", "mage", "rogue", "cleric", "ranger", "paladin"];
-const ZONES: &[&str] = &["Emberfields", "Frostvale", "Sunken Keep", "Whispering Wood", "Ashen Pass"];
+const ZONES: &[&str] = &[
+    "Emberfields",
+    "Frostvale",
+    "Sunken Keep",
+    "Whispering Wood",
+    "Ashen Pass",
+];
 // (name, join policy, join requests left undecided). The undecided ones keep a pending row in
 // the admin view; they draw from the group's stream after its members, so adding them left
 // every earlier draw unchanged.
@@ -306,7 +324,11 @@ pub fn plan(users: usize, matches: usize) -> SeedPlan {
                 if loser >= winner {
                     loser += 1;
                 }
-                MatchPlan { report_id: format!("demo-match-{m:04}"), winner, loser }
+                MatchPlan {
+                    report_id: format!("demo-match-{m:04}"),
+                    winner,
+                    loser,
+                }
             })
             .collect();
         let mut seen = BTreeSet::new();
@@ -346,10 +368,24 @@ pub fn plan(users: usize, matches: usize) -> SeedPlan {
             let owner = (g * 7) % users;
             let others: Vec<usize> = (0..users).filter(|&p| p != owner).collect();
             let size = 3 + rng.below(5);
-            let members: Vec<usize> = rng.distinct(others.len(), size).into_iter().map(|i| others[i]).collect();
+            let members: Vec<usize> = rng
+                .distinct(others.len(), size)
+                .into_iter()
+                .map(|i| others[i])
+                .collect();
             let rest: Vec<usize> = others.into_iter().filter(|p| !members.contains(p)).collect();
-            let pending = rng.distinct(rest.len(), *undecided).into_iter().map(|i| rest[i]).collect();
-            GroupPlan { name: name.to_string(), join_policy: policy.to_string(), owner, members, pending }
+            let pending = rng
+                .distinct(rest.len(), *undecided)
+                .into_iter()
+                .map(|i| rest[i])
+                .collect();
+            GroupPlan {
+                name: name.to_string(),
+                join_policy: policy.to_string(),
+                owner,
+                members,
+                pending,
+            }
         })
         .collect();
     seed_plan
@@ -372,11 +408,20 @@ fn plan_user(index: usize) -> UserPlan {
         })
         .collect();
     let mut items = vec![
-        ItemTarget { item_id: "coin".to_string(), qty: rng.range(100, 5000) },
-        ItemTarget { item_id: "health_potion".to_string(), qty: rng.range(1, 20) },
+        ItemTarget {
+            item_id: "coin".to_string(),
+            qty: rng.range(100, 5000),
+        },
+        ItemTarget {
+            item_id: "health_potion".to_string(),
+            qty: rng.range(1, 20),
+        },
     ];
     if rng.below(2) == 0 {
-        items.push(ItemTarget { item_id: "starter_sword".to_string(), qty: 1 });
+        items.push(ItemTarget {
+            item_id: "starter_sword".to_string(),
+            qty: 1,
+        });
     }
     let save_value = json!({
         "level": rng.range(1, 60),
@@ -385,7 +430,8 @@ fn plan_user(index: usize) -> UserPlan {
     })
     .to_string();
     // Drawn last, so every earlier draw (and the pinned golden) is unchanged by it.
-    let public_value = json!({"display_name": display_name, "favorite_zone": ZONES[rng.below(ZONES.len())]}).to_string();
+    let public_value =
+        json!({"display_name": display_name, "favorite_zone": ZONES[rng.below(ZONES.len())]}).to_string();
     UserPlan {
         email: format!("demo-{index:02}@demo.local"),
         display_name,
@@ -418,7 +464,10 @@ pub fn top_winner(seed: &SeedPlan) -> Option<usize> {
     for planned in &seed.matches {
         wins[planned.winner] += 1;
     }
-    let (index, &most) = wins.iter().enumerate().max_by_key(|&(index, &w)| (w, std::cmp::Reverse(index)))?;
+    let (index, &most) = wins
+        .iter()
+        .enumerate()
+        .max_by_key(|&(index, &w)| (w, std::cmp::Reverse(index)))?;
     (most > 0).then_some(index)
 }
 
@@ -427,7 +476,10 @@ pub fn inventory_shortfall(target: i64, held: i64) -> i64 {
 }
 
 pub fn missing_characters<'a>(planned: &'a [CharacterPlan], existing: &[String]) -> Vec<&'a CharacterPlan> {
-    planned.iter().filter(|c| !existing.iter().any(|name| name == &c.name)).collect()
+    planned
+        .iter()
+        .filter(|c| !existing.iter().any(|name| name == &c.name))
+        .collect()
 }
 
 pub fn friend_needs_accept(state: &str) -> Result<bool> {
@@ -525,7 +577,13 @@ pub async fn run(config: &Config) -> Result<Report> {
     let mut tasks = JoinSet::new();
     for index in 0..seed.users.len() {
         let gateway = gateway.scenario(format!("user {}", seed.users[index].email));
-        if !users_seeded(&gateway, &seed, &sessions, &[index], "characters, inventory, saves and wallet") {
+        if !users_seeded(
+            &gateway,
+            &seed,
+            &sessions,
+            &[index],
+            "characters, inventory, saves and wallet",
+        ) {
             continue;
         }
         let (seed, sessions) = (Arc::clone(&seed), Arc::clone(&sessions));
@@ -553,12 +611,23 @@ pub async fn run(config: &Config) -> Result<Report> {
     for index in 0..seed.matches.len() {
         let planned = &seed.matches[index];
         let gateway = gateway.scenario(format!("match {}", planned.report_id));
-        if !users_seeded(&gateway, &seed, &sessions, &[planned.winner, planned.loser], "the report") {
+        if !users_seeded(
+            &gateway,
+            &seed,
+            &sessions,
+            &[planned.winner, planned.loser],
+            "the report",
+        ) {
             tasks.spawn(async move { (index, false) });
             continue;
         }
         let (seed, sessions) = (Arc::clone(&seed), Arc::clone(&sessions));
-        tasks.spawn(async move { (index, seed_match(&gateway, &seed.matches[index], &sessions).await.is_some()) });
+        tasks.spawn(async move {
+            (
+                index,
+                seed_match(&gateway, &seed.matches[index], &sessions).await.is_some(),
+            )
+        });
     }
     let reported: Vec<(usize, bool)> = join_all(tasks).await;
     let top = top_winner(&seed);
@@ -574,7 +643,10 @@ pub async fn run(config: &Config) -> Result<Report> {
             .map(|&(index, _)| seed.matches[index].report_id.as_str())
             .collect();
         if !lost.is_empty() {
-            gateway.skip(format!("leaderboard read skipped: the top winner's reports failed: {}", lost.join(", ")));
+            gateway.skip(format!(
+                "leaderboard read skipped: the top winner's reports failed: {}",
+                lost.join(", ")
+            ));
         } else if let Some(winner) = sessions[top].as_ref() {
             readback::leaderboard(&gateway, &winner.user_id, timeout).await;
         }
@@ -601,15 +673,24 @@ pub async fn run(config: &Config) -> Result<Report> {
     }
 
     let mut tasks = JoinSet::new();
-    let planned_pairs =
-        seed.friendships.iter().map(|f| (f, true)).chain(seed.pending_friendships.iter().map(|f| (f, false)));
+    let planned_pairs = seed
+        .friendships
+        .iter()
+        .map(|f| (f, true))
+        .chain(seed.pending_friendships.iter().map(|f| (f, false)));
     for (friendship, accept) in planned_pairs {
         let kind = if accept { "friendship" } else { "pending friendship" };
         let gateway = gateway.scenario(format!(
             "{kind} {} -> {}",
             seed.users[friendship.requester].email, seed.users[friendship.target].email
         ));
-        if !users_seeded(&gateway, &seed, &sessions, &[friendship.requester, friendship.target], "the friendship") {
+        if !users_seeded(
+            &gateway,
+            &seed,
+            &sessions,
+            &[friendship.requester, friendship.target],
+            "the friendship",
+        ) {
             continue;
         }
         let (friendship, sessions) = (friendship.clone(), Arc::clone(&sessions));
@@ -658,7 +739,9 @@ pub async fn run(config: &Config) -> Result<Report> {
         tasks.spawn(async move {
             let session = sessions[index].as_ref().expect("checked above");
             readback::inbox(&gateway, session, baseline, fresh, timeout).await;
-            let Some(reader) = public_save_reader(index, seed.users.len()) else { return };
+            let Some(reader) = public_save_reader(index, seed.users.len()) else {
+                return;
+            };
             match sessions[reader].as_ref() {
                 Some(reader) if public_saved => {
                     readback::public_save(&gateway, &seed.users[index].public_save, session, reader).await;
@@ -676,7 +759,11 @@ pub async fn run(config: &Config) -> Result<Report> {
     let nonce = run_nonce();
     let mut tasks = JoinSet::new();
     for index in 0..config.clients {
-        let client = scenarios::Client { nonce: nonce.clone(), index, timeout };
+        let client = scenarios::Client {
+            nonce: nonce.clone(),
+            index,
+            timeout,
+        };
         let gateway = gateway.scenario(client.name());
         tasks.spawn(async move { scenarios::run_client(&gateway, &client).await });
     }
@@ -712,12 +799,18 @@ async fn join_all<T: 'static>(mut tasks: JoinSet<T>) -> Vec<T> {
 /// True when every named user holds a session; otherwise records the skip of what on the
 /// scenario, naming the users whose seed failed.
 fn users_seeded(gateway: &Gateway, seed: &SeedPlan, sessions: &[Option<Session>], users: &[usize], what: &str) -> bool {
-    let failed: Vec<&str> =
-        users.iter().filter(|&&p| sessions[p].is_none()).map(|&p| seed.users[p].email.as_str()).collect();
+    let failed: Vec<&str> = users
+        .iter()
+        .filter(|&&p| sessions[p].is_none())
+        .map(|&p| seed.users[p].email.as_str())
+        .collect();
     if failed.is_empty() {
         return true;
     }
-    gateway.skip(format!("{what} skipped: the account seed failed for {}", failed.join(", ")));
+    gateway.skip(format!(
+        "{what} skipped: the account seed failed for {}",
+        failed.join(", ")
+    ));
     false
 }
 
@@ -732,23 +825,51 @@ fn or_skip<T>(gateway: &Gateway, value: Option<T>, skipped: &str) -> Option<T> {
 
 async fn seed_user(gateway: &Gateway, user: &UserPlan) -> Option<Session> {
     let register = json!({"email": user.email, "password": PASSWORD, "displayName": user.display_name, "clientId": accountsapi::DEV_GAME_CLIENT_ID});
-    let registered =
-        gateway.call(ops::ACCOUNTS_REGISTER, &[], Caller::Anonymous, Some(&register), expect::ACCOUNTS_REGISTER).await.ok();
-    let (status, _) = or_skip(gateway, registered, "login and profile read skipped: the registration failed")?;
+    let registered = gateway
+        .call(
+            ops::ACCOUNTS_REGISTER,
+            &[],
+            Caller::Anonymous,
+            Some(&register),
+            expect::ACCOUNTS_REGISTER,
+        )
+        .await
+        .ok();
+    let (status, _) = or_skip(
+        gateway,
+        registered,
+        "login and profile read skipped: the registration failed",
+    )?;
     gateway.tally(|s| s.users.record(Outcome::from_status(status)));
     let login = json!({"email": user.email, "password": PASSWORD, "clientId": accountsapi::DEV_GAME_CLIENT_ID});
     let session = gateway
-        .call(ops::ACCOUNTS_LOGIN, &[], Caller::Anonymous, Some(&login), expect::ACCOUNTS_LOGIN)
+        .call(
+            ops::ACCOUNTS_LOGIN,
+            &[],
+            Caller::Anonymous,
+            Some(&login),
+            expect::ACCOUNTS_LOGIN,
+        )
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<SessionBody>(ops::ACCOUNTS_LOGIN, body));
     let session = or_skip(gateway, session, "profile read skipped: the login failed")?;
     let (_, body) = gateway
-        .call(ops::ACCOUNTS_ME, &[], Caller::User(&session.token), None, expect::ACCOUNTS_ME)
+        .call(
+            ops::ACCOUNTS_ME,
+            &[],
+            Caller::User(&session.token),
+            None,
+            expect::ACCOUNTS_ME,
+        )
         .await
         .ok()?;
     let me: MeBody = gateway.typed(ops::ACCOUNTS_ME, body)?;
-    Some(Session { user_id: session.user_id, token: session.token, handle: me.handle })
+    Some(Session {
+        user_id: session.user_id,
+        token: session.token,
+        handle: me.handle,
+    })
 }
 
 /// Creates the planned characters the list does not show and returns every planned one that
@@ -764,11 +885,22 @@ async fn seed_characters(gateway: &Gateway, user: &UserPlan, session: &Session) 
     let existing: Vec<String> = listed.iter().map(|c| c.name.clone()).collect();
     let missing = missing_characters(&user.characters, &existing);
     gateway.tally(|s| s.characters.existing += user.characters.len() - missing.len());
-    let mut present: Vec<CharacterRow> =
-        listed.into_iter().filter(|c| user.characters.iter().any(|p| p.name == c.name)).collect();
+    let mut present: Vec<CharacterRow> = listed
+        .into_iter()
+        .filter(|c| user.characters.iter().any(|p| p.name == c.name))
+        .collect();
     for character in missing {
         let body = json!({"name": character.name, "class": character.class});
-        let created = gateway.call(ops::CHARACTERS_CREATE, &[], caller, Some(&body), expect::CHARACTERS_CREATE).await.ok();
+        let created = gateway
+            .call(
+                ops::CHARACTERS_CREATE,
+                &[],
+                caller,
+                Some(&body),
+                expect::CHARACTERS_CREATE,
+            )
+            .await
+            .ok();
         if let Some((status, body)) = created {
             gateway.tally(|s| s.characters.record(Outcome::from_status(status)));
             present.extend(gateway.typed::<CharacterRow>(ops::CHARACTERS_CREATE, body));
@@ -796,8 +928,10 @@ async fn seed_inventory(gateway: &Gateway, user: &UserPlan, session: &Session) -
             continue;
         }
         let body = json!({"item_id": target.item_id, "qty": shortfall});
-        if let Some((status, _)) =
-            gateway.call(ops::INVENTORY_GRANT, &[], caller, Some(&body), expect::INVENTORY_GRANT).await.ok()
+        if let Some((status, _)) = gateway
+            .call(ops::INVENTORY_GRANT, &[], caller, Some(&body), expect::INVENTORY_GRANT)
+            .await
+            .ok()
         {
             gateway.tally(|s| s.grants.record(Outcome::from_status(status)));
         }
@@ -809,7 +943,13 @@ async fn seed_save(gateway: &Gateway, save: &SavePlan, session: &Session) -> Opt
     let params = [("collection", save.collection.as_str()), ("key", save.key.as_str())];
     let body = json!({"value": save.value, "expected_version": 0, "acl": save.acl});
     let (status, _) = gateway
-        .call(ops::STORAGE_PUT, &params, Caller::User(&session.token), Some(&body), expect::STORAGE_PUT)
+        .call(
+            ops::STORAGE_PUT,
+            &params,
+            Caller::User(&session.token),
+            Some(&body),
+            expect::STORAGE_PUT,
+        )
         .await
         .ok()?;
     gateway.tally(|s| s.saves.record(Outcome::from_status(status)));
@@ -820,7 +960,16 @@ async fn seed_match(gateway: &Gateway, planned: &MatchPlan, sessions: &[Option<S
     let winner = sessions[planned.winner].as_ref()?;
     let loser = sessions[planned.loser].as_ref()?;
     let body = json!({"ReportId": planned.report_id, "Winner": winner.user_id, "Loser": loser.user_id});
-    let (status, _) = gateway.call(ops::MATCH_REPORT, &[], Caller::Server, Some(&body), expect::MATCH_REPORT).await.ok()?;
+    let (status, _) = gateway
+        .call(
+            ops::MATCH_REPORT,
+            &[],
+            Caller::Server,
+            Some(&body),
+            expect::MATCH_REPORT,
+        )
+        .await
+        .ok()?;
     gateway.tally(|s| s.matches.record(Outcome::from_status(status)));
     Some(())
 }
@@ -831,7 +980,13 @@ async fn seed_match(gateway: &Gateway, planned: &MatchPlan, sessions: &[Option<S
 async fn seed_friendship(gateway: &Gateway, requester: &Session, target: &Session, accept: bool) -> Option<bool> {
     let body = json!({"target_handle": target.handle});
     let friend = gateway
-        .call(ops::FRIENDS_REQUEST, &[], Caller::User(&requester.token), Some(&body), expect::FRIENDS_REQUEST)
+        .call(
+            ops::FRIENDS_REQUEST,
+            &[],
+            Caller::User(&requester.token),
+            Some(&body),
+            expect::FRIENDS_REQUEST,
+        )
         .await
         .ok()
         .and_then(|(_, friend)| gateway.typed::<FriendBody>(ops::FRIENDS_REQUEST, friend));
@@ -848,7 +1003,11 @@ async fn seed_friendship(gateway: &Gateway, requester: &Session, target: &Sessio
         // A re-run finds an accepted edge, which no pending list shows, so only an edge this
         // run saw pending is looked for.
         let listed = readback::incoming_request(gateway, target, &friend.edge_id).await;
-        or_skip(gateway, listed, "friend accept skipped: the pending request is not in the target's list")?;
+        or_skip(
+            gateway,
+            listed,
+            "friend accept skipped: the pending request is not in the target's list",
+        )?;
     }
     if !accept {
         return Some(false);
@@ -856,7 +1015,13 @@ async fn seed_friendship(gateway: &Gateway, requester: &Session, target: &Sessio
     let accepted_now = if pending {
         let id = [("edge_id", friend.edge_id.as_str())];
         let (status, _) = gateway
-            .call(ops::FRIENDS_ACCEPT, &id, Caller::User(&target.token), None, expect::FRIENDS_ACCEPT)
+            .call(
+                ops::FRIENDS_ACCEPT,
+                &id,
+                Caller::User(&target.token),
+                None,
+                expect::FRIENDS_ACCEPT,
+            )
             .await
             .ok()?;
         gateway.tally(|s| s.friendships.record(Outcome::from_status(status)));
@@ -881,7 +1046,13 @@ async fn seed_group(gateway: &Gateway, seed: &SeedPlan, group: &GroupPlan, sessi
         Some(None) => {
             let body = json!({"name": group.name, "join_policy": group.join_policy});
             let created = gateway
-                .call(ops::GROUPS_CREATE, &[], Caller::User(&owner.token), Some(&body), expect::GROUPS_CREATE)
+                .call(
+                    ops::GROUPS_CREATE,
+                    &[],
+                    Caller::User(&owner.token),
+                    Some(&body),
+                    expect::GROUPS_CREATE,
+                )
                 .await
                 .ok()
                 .and_then(|(_, body)| gateway.typed::<GroupRow>(ops::GROUPS_CREATE, body));
@@ -904,7 +1075,10 @@ async fn seed_group(gateway: &Gateway, seed: &SeedPlan, group: &GroupPlan, sessi
     let mut joined = vec![owner];
     for &member in &group.members {
         let Some(session) = sessions[member].as_ref() else {
-            gateway.skip(format!("membership skipped: the account seed failed for {}", seed.users[member].email));
+            gateway.skip(format!(
+                "membership skipped: the account seed failed for {}",
+                seed.users[member].email
+            ));
             continue;
         };
         if let Some(outcome) = seed_membership(gateway, group, &group_id, owner, session).await {
@@ -915,7 +1089,10 @@ async fn seed_group(gateway: &Gateway, seed: &SeedPlan, group: &GroupPlan, sessi
     let mut requested = Vec::new();
     for &asker in &group.pending {
         let Some(session) = sessions[asker].as_ref() else {
-            gateway.skip(format!("join request skipped: the account seed failed for {}", seed.users[asker].email));
+            gateway.skip(format!(
+                "join request skipped: the account seed failed for {}",
+                seed.users[asker].email
+            ));
             continue;
         };
         if join(gateway, &group_id, session).await.is_some() {
@@ -937,10 +1114,20 @@ async fn seed_membership(
     match group.join_policy.as_str() {
         "open" => join(gateway, group_id, member).await,
         "request" => {
-            or_skip(gateway, join(gateway, group_id, member).await, "join decision skipped: the join request failed")?;
+            or_skip(
+                gateway,
+                join(gateway, group_id, member).await,
+                "join decision skipped: the join request failed",
+            )?;
             let body = json!({"subject_id": member.user_id, "decision": "accept"});
             let (status, _) = gateway
-                .call(ops::GROUPS_DECIDE, &id, Caller::User(&owner.token), Some(&body), expect::GROUPS_DECIDE)
+                .call(
+                    ops::GROUPS_DECIDE,
+                    &id,
+                    Caller::User(&owner.token),
+                    Some(&body),
+                    expect::GROUPS_DECIDE,
+                )
                 .await
                 .ok()?;
             Some(Outcome::from_status(status))
@@ -948,12 +1135,23 @@ async fn seed_membership(
         "invite" => {
             let body = json!({"target_handle": member.handle});
             let invited = gateway
-                .call(ops::GROUPS_INVITE, &id, Caller::User(&owner.token), Some(&body), expect::GROUPS_INVITE)
+                .call(
+                    ops::GROUPS_INVITE,
+                    &id,
+                    Caller::User(&owner.token),
+                    Some(&body),
+                    expect::GROUPS_INVITE,
+                )
                 .await
                 .ok();
             or_skip(gateway, invited, "invite response skipped: the invite failed")?;
             let found = find_mine(gateway, member, |row| row.id == group_id).await;
-            let Some(row) = or_skip(gateway, found, "invite response skipped: the invitee's group list failed")? else {
+            let Some(row) = or_skip(
+                gateway,
+                found,
+                "invite response skipped: the invitee's group list failed",
+            )?
+            else {
                 gateway.shape_error(
                     ops::GROUPS_LIST_MINE,
                     format!("invitee {} holds no row for the group after the invite", member.handle),
@@ -965,7 +1163,13 @@ async fn seed_membership(
                 Ok(true) => {
                     let body = json!({"decision": "accept"});
                     let (status, _) = gateway
-                        .call(ops::GROUPS_RESPOND, &id, Caller::User(&member.token), Some(&body), expect::GROUPS_RESPOND)
+                        .call(
+                            ops::GROUPS_RESPOND,
+                            &id,
+                            Caller::User(&member.token),
+                            Some(&body),
+                            expect::GROUPS_RESPOND,
+                        )
                         .await
                         .ok()?;
                     Some(Outcome::from_status(status))
@@ -987,7 +1191,13 @@ async fn seed_membership(
 
 async fn join(gateway: &Gateway, group_id: &str, member: &Session) -> Option<Outcome> {
     let (status, _) = gateway
-        .call(ops::GROUPS_JOIN, &[("group_id", group_id)], Caller::User(&member.token), Some(&json!({})), expect::GROUPS_JOIN)
+        .call(
+            ops::GROUPS_JOIN,
+            &[("group_id", group_id)],
+            Caller::User(&member.token),
+            Some(&json!({})),
+            expect::GROUPS_JOIN,
+        )
         .await
         .ok()?;
     Some(Outcome::from_status(status))
@@ -995,12 +1205,22 @@ async fn join(gateway: &Gateway, group_id: &str, member: &Session) -> Option<Out
 
 /// Pages the caller's groups for the first row matching; the outer `None` means a page failed
 /// (already recorded), the inner one that no row matched.
-async fn find_mine(gateway: &Gateway, session: &Session, matches: impl Fn(&GroupRow) -> bool) -> Option<Option<GroupRow>> {
+async fn find_mine(
+    gateway: &Gateway,
+    session: &Session,
+    matches: impl Fn(&GroupRow) -> bool,
+) -> Option<Option<GroupRow>> {
     let mut cursor = String::new();
     for _ in 0..MAX_PAGES {
         let body = json!({"cursor": cursor, "limit": PAGE_LIMIT});
         let (_, page) = gateway
-            .call(ops::GROUPS_LIST_MINE, &[], Caller::User(&session.token), Some(&body), expect::GROUPS_LIST_MINE)
+            .call(
+                ops::GROUPS_LIST_MINE,
+                &[],
+                Caller::User(&session.token),
+                Some(&body),
+                expect::GROUPS_LIST_MINE,
+            )
             .await
             .ok()?;
         let page: GroupPageBody = gateway.typed(ops::GROUPS_LIST_MINE, page)?;
@@ -1012,7 +1232,10 @@ async fn find_mine(gateway: &Gateway, session: &Session, matches: impl Fn(&Group
         }
         cursor = page.next_cursor;
     }
-    gateway.shape_error(ops::GROUPS_LIST_MINE, format!("more than {MAX_PAGES} pages for one user"));
+    gateway.shape_error(
+        ops::GROUPS_LIST_MINE,
+        format!("more than {MAX_PAGES} pages for one user"),
+    );
     None
 }
 

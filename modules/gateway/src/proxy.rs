@@ -152,11 +152,13 @@ impl ProxyTable {
     /// [`from_routes`](Self::from_routes): a blank origin drops the prefix, a bare
     /// `host:port` gets `http://`, longest prefix first.
     pub fn with_grpc_routes(mut self, routes: Vec<(String, String)>) -> ProxyTable {
-        self.grpc_routes.extend(routes.into_iter().filter_map(|(prefix, origin)| {
-            let origin = origin.trim();
-            (!origin.is_empty()).then(|| (prefix, normalize_origin(origin)))
-        }));
-        self.grpc_routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
+        self.grpc_routes
+            .extend(routes.into_iter().filter_map(|(prefix, origin)| {
+                let origin = origin.trim();
+                (!origin.is_empty()).then(|| (prefix, normalize_origin(origin)))
+            }));
+        self.grpc_routes
+            .sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
         self
     }
 
@@ -202,11 +204,7 @@ impl ProxyTable {
         let path = parts.uri.path();
 
         // origin + path + query, preserved verbatim (Go's target URL has no base path).
-        let tail = parts
-            .uri
-            .path_and_query()
-            .map(|pq| pq.as_str())
-            .unwrap_or(path);
+        let tail = parts.uri.path_and_query().map(|pq| pq.as_str()).unwrap_or(path);
         let url = format!("{origin}{tail}");
 
         let mut headers = parts.headers.clone();
@@ -247,13 +245,7 @@ impl ProxyTable {
     /// route. The response relays frame by frame, trailers included, through
     /// [`GrpcRelayBody`]. A dial failure, an origin that answers no head within
     /// `grpc_idle`, or a bad origin URL answers a trailers-only UNAVAILABLE.
-    async fn forward_grpc(
-        &self,
-        origin: &str,
-        parts: Parts,
-        body: Body,
-        peer: Option<SocketAddr>,
-    ) -> Response {
+    async fn forward_grpc(&self, origin: &str, parts: Parts, body: Body, peer: Option<SocketAddr>) -> Response {
         let tail = parts
             .uri
             .path_and_query()
@@ -269,9 +261,8 @@ impl ProxyTable {
         }
 
         let wants_trailers = parts.headers.get_all("te").iter().any(|v| {
-            v.to_str().is_ok_and(|v| {
-                v.split(',').any(|tok| tok.trim().eq_ignore_ascii_case("trailers"))
-            })
+            v.to_str()
+                .is_ok_and(|v| v.split(',').any(|tok| tok.trim().eq_ignore_ascii_case("trailers")))
         });
         let mut headers = parts.headers.clone();
         strip_hop_by_hop(&mut headers);
@@ -342,7 +333,11 @@ struct CappedBody {
 
 impl CappedBody {
     fn new(inner: Body, over_cap: Arc<AtomicBool>) -> CappedBody {
-        CappedBody { inner, seen: 0, over_cap }
+        CappedBody {
+            inner,
+            seen: 0,
+            over_cap,
+        }
     }
 }
 
@@ -350,10 +345,7 @@ impl http_body::Body for CappedBody {
     type Data = Bytes;
     type Error = axum::Error;
 
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         let this = self.get_mut();
         if this.over_cap.load(Ordering::Relaxed) {
             return Poll::Ready(Some(Err(axum::Error::new("request body too large"))));
@@ -431,12 +423,7 @@ struct GrpcRelayBody {
 }
 
 impl GrpcRelayBody {
-    fn new(
-        inner: hyper::body::Incoming,
-        idle: Duration,
-        url: String,
-        over_cap: Arc<AtomicBool>,
-    ) -> GrpcRelayBody {
+    fn new(inner: hyper::body::Incoming, idle: Duration, url: String, over_cap: Arc<AtomicBool>) -> GrpcRelayBody {
         GrpcRelayBody {
             inner,
             idle,
@@ -452,10 +439,7 @@ impl http_body::Body for GrpcRelayBody {
     type Data = Bytes;
     type Error = std::convert::Infallible;
 
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         let this = self.get_mut();
         if this.done {
             return Poll::Ready(None);
@@ -508,9 +492,7 @@ fn relay_response(upstream: reqwest::Response) -> Response {
     }
     builder
         .body(Body::from_stream(upstream.bytes_stream()))
-        .unwrap_or_else(|_| {
-            (StatusCode::BAD_GATEWAY, "bad upstream response").into_response()
-        })
+        .unwrap_or_else(|_| (StatusCode::BAD_GATEWAY, "bad upstream response").into_response())
 }
 
 /// Removes hop-by-hop headers from `headers` in place: first every header NAMED as a
@@ -545,7 +527,11 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 /// ASCII is an unparsable hop: the chain left of it is the client's own, so none of the
 /// incoming chain is forwarded, only the peer.
 fn build_xff(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<HeaderValue> {
-    let lines: Option<Vec<&str>> = headers.get_all("x-forwarded-for").iter().map(|v| v.to_str().ok()).collect();
+    let lines: Option<Vec<&str>> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .map(|v| v.to_str().ok())
+        .collect();
     let lines = lines.unwrap_or_default();
     let existing = (!lines.is_empty()).then(|| lines.join(", "));
     let peer_ip = peer.map(|p| p.ip().to_string());
@@ -561,7 +547,8 @@ fn build_xff(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<HeaderValu
 /// Whether `prefix` serves `path`: the exact path or its subtree (`/admin`, `/admin/…`),
 /// never a longer sibling word (`/administrator`).
 fn prefix_matches(prefix: &str, path: &str) -> bool {
-    path.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// Prepends `http://` to a bare `host:port` origin; leaves a full URL (with scheme)

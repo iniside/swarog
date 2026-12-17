@@ -114,7 +114,10 @@ fn parse_flags(flags: &[&str], allowed: &[&str]) -> Result<Vec<Option<String>>, 
             .iter()
             .position(|a| a == flag)
             .ok_or_else(|| format!("unknown argument {flag}"))?;
-        let value = it.next().filter(|v| !v.is_empty()).ok_or_else(|| format!("{flag} needs a value"))?;
+        let value = it
+            .next()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("{flag} needs a value"))?;
         if values[slot].replace(value.to_string()).is_some() {
             return Err(format!("{flag} given twice"));
         }
@@ -137,7 +140,10 @@ const KEY_FLAGS: [&str; 3] = ["--name", "--role", "--out"];
 fn role_args(flags: &[&str]) -> Result<Role, String> {
     let mut v = parse_flags(flags, &ROLE_FLAGS)?.into_iter();
     let (name, policy) = (v.next().flatten(), v.next().flatten());
-    Ok(Role { name: required(name, "--name")?, policy: required(policy, "--policy")? })
+    Ok(Role {
+        name: required(name, "--name")?,
+        policy: required(policy, "--policy")?,
+    })
 }
 
 /// Parses `--name <r> --from <shown> --policy <p>` in any order.
@@ -155,7 +161,11 @@ fn policy_args(flags: &[&str]) -> Result<PolicySet, String> {
 fn key_args(flags: &[&str]) -> Result<Key, String> {
     let mut v = parse_flags(flags, &KEY_FLAGS)?.into_iter();
     let (name, role, out) = (v.next().flatten(), v.next().flatten(), v.next().flatten());
-    Ok(Key { name: required(name, "--name")?, role: required(role, "--role")?, out: out.map(PathBuf::from) })
+    Ok(Key {
+        name: required(name, "--name")?,
+        role: required(role, "--role")?,
+        out: out.map(PathBuf::from),
+    })
 }
 
 async fn connect() -> Result<PgPool, String> {
@@ -186,7 +196,10 @@ fn role_report(role: &Role, ensured: &RoleEnsured) -> String {
     match ensured {
         RoleEnsured::Created => format!("role {} created with policy {}\n", role.name, role.policy),
         RoleEnsured::Present { policy } => {
-            format!("role {} exists; its stored policy {policy} is kept\nstored_policy={policy}\n", role.name)
+            format!(
+                "role {} exists; its stored policy {policy} is kept\nstored_policy={policy}\n",
+                role.name
+            )
         }
     }
 }
@@ -194,9 +207,15 @@ fn role_report(role: &Role, ensured: &RoleEnsured) -> String {
 /// Sets the role's policy while it still holds `--from`, through apikeys' own checks; the exit
 /// code, with the refusal on stderr.
 async fn set_policy(pool: &PgPool, set: &PolicySet) -> u8 {
-    match Service::new(pool.clone()).replace_policy(&set.name, &set.from, &set.policy).await {
+    match Service::new(pool.clone())
+        .replace_policy(&set.name, &set.from, &set.policy)
+        .await
+    {
         Ok(()) => {
-            println!("role {} now holds the policy {} (was {})", set.name, set.policy, set.from);
+            println!(
+                "role {} now holds the policy {} (was {})",
+                set.name, set.policy, set.from
+            );
             0
         }
         Err(e) => refused(&e),
@@ -219,7 +238,10 @@ async fn create_key(pool: &PgPool, key: &Key) -> u8 {
         },
         None => None,
     };
-    let secret = match Service::new(pool.clone()).create_key(&key.name, &key.role, CREATOR).await {
+    let secret = match Service::new(pool.clone())
+        .create_key(&key.name, &key.role, CREATOR)
+        .await
+    {
         Ok((secret, _prefix)) => secret,
         Err(e) => {
             if let Some((path, file)) = out.take() {
@@ -236,7 +258,12 @@ async fn create_key(pool: &PgPool, key: &Key) -> u8 {
         }
         Some((path, mut file)) => match writeln!(file, "{secret}").and_then(|()| file.sync_all()) {
             Ok(()) => {
-                println!("key {} created under role {}; its secret is in {}", key.name, key.role, path.display());
+                println!(
+                    "key {} created under role {}; its secret is in {}",
+                    key.name,
+                    key.role,
+                    path.display()
+                );
                 0
             }
             Err(e) => {

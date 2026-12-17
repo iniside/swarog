@@ -12,8 +12,7 @@ use super::*;
 const NOTHING_TO_PRINT: &str = "warning: nothing to print.\n";
 
 /// Real cargo's stderr for a crate that is not in the lock at all.
-const NO_MATCH: &str =
-    "error: package ID specification `libsqlite3-sys` did not match any packages\n";
+const NO_MATCH: &str = "error: package ID specification `libsqlite3-sys` did not match any packages\n";
 
 /// An inverted tree: the crate is compiled.
 const TREE: &str = "libsqlite3-sys v0.30.1\n└── sqlx-sqlite v0.8.6\n";
@@ -33,16 +32,10 @@ fn a_lock_only_crate_justifies_the_ignore() {
 #[test]
 fn a_compiled_crate_fails_even_beside_the_warning() {
     let finding = finding_of(true, TREE, "");
-    assert!(
-        finding.starts_with("libsqlite3-sys is compiled;"),
-        "{finding}"
-    );
+    assert!(finding.starts_with("libsqlite3-sys is compiled;"), "{finding}");
     // The tree wins over a "nothing to print" that also appears on stderr.
     let finding = finding_of(true, TREE, NOTHING_TO_PRINT);
-    assert!(
-        finding.starts_with("libsqlite3-sys is compiled;"),
-        "{finding}"
-    );
+    assert!(finding.starts_with("libsqlite3-sys is compiled;"), "{finding}");
 }
 
 #[test]
@@ -76,7 +69,10 @@ fn real_cargo_tree_on_a_crate_absent_from_the_lock_reads_as_stale() {
         .map(|&arg| if arg == SQLITE_CRATE { ABSENT_CRATE } else { arg })
         .chain(["--offline"])
         .collect();
-    assert!(args.contains(&ABSENT_CRATE), "the premise argv lost its crate: {args:?}");
+    assert!(
+        args.contains(&ABSENT_CRATE),
+        "the premise argv lost its crate: {args:?}"
+    );
 
     let workspace = RemovedOnDrop(
         super::super::temp_dir(&std::env::temp_dir(), "verifyctl-premise-probe")
@@ -92,8 +88,7 @@ fn real_cargo_tree_on_a_crate_absent_from_the_lock_reads_as_stale() {
     std::fs::write(workspace.0.join("src/lib.rs"), "").expect("write src/lib.rs");
 
     // `--locked` refuses to create a lock, so the lock is generated first, offline.
-    let (status, stdout, stderr) =
-        run_cargo_bounded(&workspace.0, &["generate-lockfile", "--offline"]);
+    let (status, stdout, stderr) = run_cargo_bounded(&workspace.0, &["generate-lockfile", "--offline"]);
     assert!(
         status.success(),
         "generate-lockfile: {status}\nstdout:\n{stdout}\nstderr:\n{stderr}"
@@ -119,10 +114,7 @@ impl Drop for RemovedOnDrop {
 
 /// Runs the cargo that runs this test in `dir` and returns its exit and output,
 /// draining both pipes on their own threads so a full pipe cannot stall it.
-fn run_cargo_bounded(
-    dir: &std::path::Path,
-    args: &[&str],
-) -> (std::process::ExitStatus, String, String) {
+fn run_cargo_bounded(dir: &std::path::Path, args: &[&str]) -> (std::process::ExitStatus, String, String) {
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};

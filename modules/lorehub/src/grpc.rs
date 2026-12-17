@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use accountsapi::{Directory, UserSummary, SubjectKind, TokenVerifier};
+use accountsapi::{Directory, SubjectKind, TokenVerifier, UserSummary};
 use authzapi::{Principal, PrincipalKind};
 use axum::Router;
 use futures::Stream;
@@ -115,17 +115,25 @@ impl Api {
         if partition.is_empty() {
             return Ok(Scope::Own);
         }
-        let id: RepositoryId = partition.try_into().map_err(|_| tonic::Status::invalid_argument(MALFORMED_PARTITION))?;
+        let id: RepositoryId = partition
+            .try_into()
+            .map_err(|_| tonic::Status::invalid_argument(MALFORMED_PARTITION))?;
         if id == RepositoryId::default() {
             return Ok(Scope::Own);
         }
         let (access, repository) = (&*self.access, to_hex(&id));
         let (store, query) = (&access.store, &*access.query);
-        if reads_granted(store, query, Some(caller.clone()), &id, repository.clone()).await.map_err(status)? {
+        if reads_granted(store, query, Some(caller.clone()), &id, repository.clone())
+            .await
+            .map_err(status)?
+        {
             return Ok(Scope::Repository);
         }
         let public = anonymous(access.public_client.as_ref());
-        if reads_granted(store, query, public, &id, repository).await.map_err(status)? {
+        if reads_granted(store, query, public, &id, repository)
+            .await
+            .map_err(status)?
+        {
             return Ok(Scope::Repository);
         }
         Err(tonic::Status::permission_denied(MAY_NOT_READ_PARTITION))
@@ -194,7 +202,11 @@ impl RepositoryRegistryService for Api {
         request: Request<RepositoryListRequest>,
     ) -> Result<Response<ListStream>, tonic::Status> {
         let caller = self.caller(&request).await?;
-        let first = self.svc.list(caller.clone(), None, MAX_PAGE_LIMIT).await.map_err(status)?;
+        let first = self
+            .svc
+            .list(caller.clone(), None, MAX_PAGE_LIMIT)
+            .await
+            .map_err(status)?;
         let pages = Pages {
             svc: self.svc.clone(),
             caller,

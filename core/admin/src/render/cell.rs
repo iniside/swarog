@@ -1,7 +1,7 @@
-use controlplane::{CellKind, EntityRef, Point, Tone};
-use serde::Serialize;
 use super::*;
 use crate::engine::labels::{self, Labels};
+use controlplane::{CellKind, EntityRef, Point, Tone};
+use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct CellView {
@@ -45,7 +45,10 @@ pub(crate) fn cell(c: &controlplane::Cell, labels: Option<&Labels>) -> CellView 
         more.push(one_cell(next, labels));
         pending.extend(next.more.iter().rev());
     }
-    CellView { more, ..one_cell(c, labels) }
+    CellView {
+        more,
+        ..one_cell(c, labels)
+    }
 }
 
 /// The label `labels` holds for `e`.
@@ -60,7 +63,9 @@ pub(super) fn label_of<'a>(labels: &'a Labels, e: &EntityRef) -> Option<&'a str>
 /// the entity's label.
 fn one_cell(c: &controlplane::Cell, labels: Option<&Labels>) -> CellView {
     seen::record(&c.kind);
-    let label = labels.zip(labels::drawn_ref(c)).and_then(|(labels, e)| label_of(labels, e));
+    let label = labels
+        .zip(labels::drawn_ref(c))
+        .and_then(|(labels, e)| label_of(labels, e));
     let value = label.unwrap_or(&c.value);
     let kind = match c.kind {
         CellKind::Text => "text",

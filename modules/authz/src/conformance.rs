@@ -41,14 +41,20 @@ fn long(len: usize) -> String {
 }
 
 fn user() -> Principal {
-    Principal { kind: PrincipalKind::User, id: PROBE_USER.to_string() }
+    Principal {
+        kind: PrincipalKind::User,
+        id: PROBE_USER.to_string(),
+    }
 }
 
 /// A principal whose id is `len` bytes: a `Client`, whose id a write and a query take as
 /// given and the stand-in client directory knows, so only the byte cap can refuse it (a `User`
 /// id of any length but a uuid's is malformed).
 fn client_of(len: usize) -> Principal {
-    Principal { kind: PrincipalKind::Client, id: long(len) }
+    Principal {
+        kind: PrincipalKind::Client,
+        id: long(len),
+    }
 }
 
 fn probe_actions() -> Vec<String> {
@@ -67,7 +73,10 @@ pub fn conformance_declare_kind_owner_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_declare_kind_action_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.declare_kind(PROBE_KIND.into(), PROBE_OWNER.into(), vec![long(len)]).await })
+    rejected(|s| async move {
+        s.declare_kind(PROBE_KIND.into(), PROBE_OWNER.into(), vec![long(len)])
+            .await
+    })
 }
 
 /// `count` distinct valid actions.
@@ -114,14 +123,21 @@ pub fn conformance_declare_roles_action_count_rejected(count: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_declare_roles_count_rejected(count: usize) -> bool {
-    let roles: Vec<RoleDecl> =
-        (0..count).map(|i| RoleDecl { name: format!("r{i}"), actions: probe_actions() }).collect();
+    let roles: Vec<RoleDecl> = (0..count)
+        .map(|i| RoleDecl {
+            name: format!("r{i}"),
+            actions: probe_actions(),
+        })
+        .collect();
     rejected(|s| async move { s.declare_roles(PROBE_KIND.into(), PROBE_OWNER.into(), roles).await })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_kind_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.grant(long(len), PROBE_RESOURCE.into(), user(), PROBE_ROLE.into()).await })
+    rejected(|s| async move {
+        s.grant(long(len), PROBE_RESOURCE.into(), user(), PROBE_ROLE.into())
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -131,7 +147,10 @@ pub fn conformance_grant_resource_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_grant_role_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.grant(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), long(len)).await })
+    rejected(|s| async move {
+        s.grant(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), long(len))
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -157,13 +176,22 @@ pub fn conformance_revoke_resource_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_grant_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into()).await
+        s.grant(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            client_of(len),
+            PROBE_ROLE.into(),
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_creator_principal_id_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.grant_creator(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len)).await })
+    rejected(|s| async move {
+        s.grant_creator(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len))
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -189,14 +217,30 @@ pub fn conformance_grant_checked_kind_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_grant_checked_resource_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), long(len), user(), Some(PROBE_ROLE.into()), PROBE_ROLE.into(), None).await
+        s.grant_checked(
+            PROBE_KIND.into(),
+            long(len),
+            user(),
+            Some(PROBE_ROLE.into()),
+            PROBE_ROLE.into(),
+            None,
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_checked_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), None, PROBE_ROLE.into(), None).await
+        s.grant_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            client_of(len),
+            None,
+            PROBE_ROLE.into(),
+            None,
+        )
+        .await
     })
 }
 
@@ -233,69 +277,99 @@ pub fn conformance_grant_checked_role_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_grant_checked_keep_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), None, PROBE_ROLE.into(), Some(long(len)))
-            .await
+        s.grant_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            user(),
+            None,
+            PROBE_ROLE.into(),
+            Some(long(len)),
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_kind_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.revoke_checked(long(len), PROBE_RESOURCE.into(), user(), PROBE_ROLE.into(), None).await
+        s.revoke_checked(long(len), PROBE_RESOURCE.into(), user(), PROBE_ROLE.into(), None)
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_resource_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.revoke_checked(PROBE_KIND.into(), long(len), user(), PROBE_ROLE.into(), None).await })
+    rejected(|s| async move {
+        s.revoke_checked(PROBE_KIND.into(), long(len), user(), PROBE_ROLE.into(), None)
+            .await
+    })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), client_of(len), PROBE_ROLE.into(), None).await
+        s.revoke_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            client_of(len),
+            PROBE_ROLE.into(),
+            None,
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_shown_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), long(len), None).await
+        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), long(len), None)
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_revoke_checked_keep_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.revoke_checked(PROBE_KIND.into(), PROBE_RESOURCE.into(), user(), PROBE_ROLE.into(), Some(long(len))).await
+        s.revoke_checked(
+            PROBE_KIND.into(),
+            PROBE_RESOURCE.into(),
+            user(),
+            PROBE_ROLE.into(),
+            Some(long(len)),
+        )
+        .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_global_checked_kind_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_global_checked(long(len), user(), Some(PROBE_ROLE.into()), PROBE_ROLE.into()).await
+        s.grant_global_checked(long(len), user(), Some(PROBE_ROLE.into()), PROBE_ROLE.into())
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_global_checked_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_global_checked(PROBE_KIND.into(), client_of(len), None, PROBE_ROLE.into()).await
+        s.grant_global_checked(PROBE_KIND.into(), client_of(len), None, PROBE_ROLE.into())
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_global_checked_expected_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_global_checked(PROBE_KIND.into(), user(), Some(long(len)), PROBE_ROLE.into()).await
+        s.grant_global_checked(PROBE_KIND.into(), user(), Some(long(len)), PROBE_ROLE.into())
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_grant_global_checked_role_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.grant_global_checked(PROBE_KIND.into(), user(), Some(PROBE_ROLE.into()), long(len)).await
+        s.grant_global_checked(PROBE_KIND.into(), user(), Some(PROBE_ROLE.into()), long(len))
+            .await
     })
 }
 
@@ -306,7 +380,10 @@ pub fn conformance_revoke_global_checked_kind_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_revoke_global_checked_principal_id_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.revoke_global_checked(PROBE_KIND.into(), client_of(len), PROBE_ROLE.into()).await })
+    rejected(|s| async move {
+        s.revoke_global_checked(PROBE_KIND.into(), client_of(len), PROBE_ROLE.into())
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -352,14 +429,16 @@ pub fn conformance_resources_for_action_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_resources_for_principal_id_rejected(len: usize) -> bool {
     rejected(|s| async move {
-        s.resources_for(client_of(len), PROBE_KIND.into(), PROBE_ACTION.into(), None, 1).await
+        s.resources_for(client_of(len), PROBE_KIND.into(), PROBE_ACTION.into(), None, 1)
+            .await
     })
 }
 
 #[doc(hidden)]
 pub fn conformance_resources_for_cursor_rejected(len: usize) -> bool {
     cursor_rejected(|s| async move {
-        s.resources_for(user(), PROBE_KIND.into(), PROBE_ACTION.into(), Some(long(len)), 1).await
+        s.resources_for(user(), PROBE_KIND.into(), PROBE_ACTION.into(), Some(long(len)), 1)
+            .await
     })
 }
 
@@ -400,7 +479,10 @@ pub fn conformance_holders_resource_rejected(len: usize) -> bool {
 
 #[doc(hidden)]
 pub fn conformance_holders_cursor_rejected(len: usize) -> bool {
-    cursor_rejected(|s| async move { s.holders(PROBE_KIND.into(), PROBE_RESOURCE.into(), Some(long(len)), 1).await })
+    cursor_rejected(|s| async move {
+        s.holders(PROBE_KIND.into(), PROBE_RESOURCE.into(), Some(long(len)), 1)
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -444,17 +526,26 @@ fn padded(head: &str, len: usize, tail: &str) -> String {
 fn server_rejected(set: impl FnOnce(&mut ResourceServer)) -> bool {
     let mut server = probe_server();
     set(&mut server);
-    rejected(|s| async move { s.declare_resource_server(PROBE_KIND.into(), PROBE_OWNER.into(), server).await })
+    rejected(|s| async move {
+        s.declare_resource_server(PROBE_KIND.into(), PROBE_OWNER.into(), server)
+            .await
+    })
 }
 
 #[doc(hidden)]
 pub fn conformance_declare_resource_server_kind_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.declare_resource_server(long(len), PROBE_OWNER.into(), probe_server()).await })
+    rejected(|s| async move {
+        s.declare_resource_server(long(len), PROBE_OWNER.into(), probe_server())
+            .await
+    })
 }
 
 #[doc(hidden)]
 pub fn conformance_declare_resource_server_owner_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.declare_resource_server(PROBE_KIND.into(), long(len), probe_server()).await })
+    rejected(|s| async move {
+        s.declare_resource_server(PROBE_KIND.into(), long(len), probe_server())
+            .await
+    })
 }
 
 #[doc(hidden)]
@@ -481,7 +572,9 @@ pub fn conformance_declare_resource_server_resource_wildcard_rejected(len: usize
 /// [`authzapi::root_domain_refusal`] refuses it, and alone it is within the list's byte cap.
 #[doc(hidden)]
 pub fn conformance_declare_resource_server_root_domain_rejected(len: usize) -> bool {
-    let domain = (0..len).map(|i| if i % 32 == 31 && i + 1 < len { '.' } else { 'a' }).collect();
+    let domain = (0..len)
+        .map(|i| if i % 32 == 31 && i + 1 < len { '.' } else { 'a' })
+        .collect();
     server_rejected(|server| server.root_domains = vec![domain])
 }
 
@@ -511,14 +604,20 @@ pub fn conformance_declare_resource_server_action_count_rejected(count: usize) -
 
 #[doc(hidden)]
 pub fn conformance_resource_access_principal_id_rejected(len: usize) -> bool {
-    rejected(|s| async move { s.resource_access(client_of(len), "https://probe.example/r/0".into()).await })
+    rejected(|s| async move {
+        s.resource_access(client_of(len), "https://probe.example/r/0".into())
+            .await
+    })
 }
 
 /// True iff `resource_access` answers NotAResource for a `len`-byte resource: over the cap it
 /// answers before any statement, within it the resource reaches the pool.
 #[doc(hidden)]
 pub fn conformance_resource_access_resource_not_a_resource(len: usize) -> bool {
-    matches!(answer(|s| async move { s.resource_access(user(), long(len)).await }), Ok(ResourceAccess::NotAResource))
+    matches!(
+        answer(|s| async move { s.resource_access(user(), long(len)).await }),
+        Ok(ResourceAccess::NotAResource)
+    )
 }
 
 #[doc(hidden)]
@@ -539,7 +638,10 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
         let call = InvokeCall {
             module: "authz".to_string(),
             action: ROLE_DELETE.to_string(),
-            entity: Some(EntityRef { kind: KIND.to_string(), id: PROBE_KIND.to_string() }),
+            entity: Some(EntityRef {
+                kind: KIND.to_string(),
+                id: PROBE_KIND.to_string(),
+            }),
             input: BTreeMap::from([("value".to_string(), long(len))]),
             expected_revision: None,
             reason: None,
@@ -561,7 +663,10 @@ impl accountsapi::Directory for EveryUser {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         Ok(ids
             .into_iter()
-            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary {
+                user_id,
+                ..Default::default()
+            })
             .collect())
     }
 
@@ -577,7 +682,10 @@ struct EveryClient;
 #[async_trait]
 impl accountsapi::ClientDirectory for EveryClient {
     async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
-        Ok(Some(accountsapi::ClientSummary { client_id, ..Default::default() }))
+        Ok(Some(accountsapi::ClientSummary {
+            client_id,
+            ..Default::default()
+        }))
     }
 }
 

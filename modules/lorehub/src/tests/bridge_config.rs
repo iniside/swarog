@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::bridge::{
-    config, config_trusting, health_target, health_target_trusting, BridgeConfig, Secret, SystemTrust, CA_FILE_VAR, CLIENT_ID_VAR,
-    CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR, HTTP_URL_VAR, SWEEP_SECS_VAR,
+    config, config_trusting, health_target, health_target_trusting, BridgeConfig, Secret, SystemTrust, CA_FILE_VAR,
+    CLIENT_ID_VAR, CLIENT_SECRET_VAR, DEFAULT_SWEEP, GRPC_URL_VAR, HTTP_URL_VAR, SWEEP_SECS_VAR,
 };
 use accountsapi::{ServiceToken, ServiceTokens};
 
@@ -52,7 +52,10 @@ pub(super) fn config_of(vars: &[(&str, String)]) -> anyhow::Result<Option<Bridge
 }
 
 /// [`config_of`] with `system` standing in for the OS trust store.
-pub(super) fn config_trusting_of(vars: &[(&str, String)], system: &SystemTrust) -> anyhow::Result<Option<BridgeConfig>> {
+pub(super) fn config_trusting_of(
+    vars: &[(&str, String)],
+    system: &SystemTrust,
+) -> anyhow::Result<Option<BridgeConfig>> {
     let pairs: Vec<(&str, &str)> = vars.iter().map(|(var, value)| (*var, value.as_str())).collect();
     let env = env(&pairs);
     let server = catalog::resource_server(&*env)?;
@@ -80,9 +83,12 @@ fn refused(vars: &[(&str, String)], expect: &str) {
 #[test]
 fn no_bridge_variable_is_no_bridge() {
     assert!(config_of(&[]).unwrap().is_none());
-    assert!(config_of(&[(AUDIENCE_VAR, AUDIENCE.into()), (RESOURCE_TEMPLATE_VAR, format!("{AUDIENCE}/{{id}}"))])
-        .unwrap()
-        .is_none());
+    assert!(config_of(&[
+        (AUDIENCE_VAR, AUDIENCE.into()),
+        (RESOURCE_TEMPLATE_VAR, format!("{AUDIENCE}/{{id}}"))
+    ])
+    .unwrap()
+    .is_none());
 }
 
 #[test]
@@ -94,7 +100,9 @@ fn a_complete_http_bridge_takes_the_audience_and_the_default_sweep() {
     assert_eq!(config.client_secret.expose(), SECRET);
     assert_eq!(config.audience, AUDIENCE);
     assert_eq!(config.sweep, DEFAULT_SWEEP);
-    let config = config_of(&with(&bridge_vars("http://lore.internal"), SWEEP_SECS_VAR, "5")).unwrap().unwrap();
+    let config = config_of(&with(&bridge_vars("http://lore.internal"), SWEEP_SECS_VAR, "5"))
+        .unwrap()
+        .unwrap();
     assert_eq!(config.url.port_u16(), Some(80));
     assert_eq!(config.sweep, Duration::from_secs(5));
 }
@@ -123,16 +131,40 @@ fn the_secret_never_shows_in_debug() {
 fn each_malformed_value_is_refused_before_the_combination() {
     // Each alone, with no LORE_AUDIENCE: its own refusal wins over the missing audience.
     let cases: &[(&str, &str, &str)] = &[
-        (GRPC_URL_VAR, "ftp://lore.internal", "invalid LORE_GRPC_URL: the scheme must be http or https"),
+        (
+            GRPC_URL_VAR,
+            "ftp://lore.internal",
+            "invalid LORE_GRPC_URL: the scheme must be http or https",
+        ),
         (GRPC_URL_VAR, "lore.internal:41337", "invalid LORE_GRPC_URL"),
-        (GRPC_URL_VAR, "http://lore.internal/grpc", "invalid LORE_GRPC_URL: a path or query is not allowed"),
-        (GRPC_URL_VAR, "http://user:pw@lore.internal", "invalid LORE_GRPC_URL: credentials in the URL are not allowed"),
+        (
+            GRPC_URL_VAR,
+            "http://lore.internal/grpc",
+            "invalid LORE_GRPC_URL: a path or query is not allowed",
+        ),
+        (
+            GRPC_URL_VAR,
+            "http://user:pw@lore.internal",
+            "invalid LORE_GRPC_URL: credentials in the URL are not allowed",
+        ),
         (CLIENT_ID_VAR, "   ", "invalid LOREHUB_BRIDGE_CLIENT_ID: blank"),
-        (CLIENT_ID_VAR, " lore-bridge", "invalid LOREHUB_BRIDGE_CLIENT_ID: surrounding whitespace"),
+        (
+            CLIENT_ID_VAR,
+            " lore-bridge",
+            "invalid LOREHUB_BRIDGE_CLIENT_ID: surrounding whitespace",
+        ),
         (CLIENT_SECRET_VAR, "   ", "invalid LOREHUB_BRIDGE_CLIENT_SECRET: blank"),
-        (CLIENT_SECRET_VAR, "s3cret-value\n", "invalid LOREHUB_BRIDGE_CLIENT_SECRET: surrounding whitespace"),
+        (
+            CLIENT_SECRET_VAR,
+            "s3cret-value\n",
+            "invalid LOREHUB_BRIDGE_CLIENT_SECRET: surrounding whitespace",
+        ),
         (CA_FILE_VAR, "   ", "invalid LORE_GRPC_CA_FILE: blank"),
-        (CA_FILE_VAR, "no/such/lore-ca.pem", "invalid LORE_GRPC_CA_FILE: cannot read"),
+        (
+            CA_FILE_VAR,
+            "no/such/lore-ca.pem",
+            "invalid LORE_GRPC_CA_FILE: cannot read",
+        ),
         (SWEEP_SECS_VAR, "0", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
         (SWEEP_SECS_VAR, "sixty", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
         (SWEEP_SECS_VAR, "86401", "invalid LOREHUB_BRIDGE_SWEEP_SECS"),
@@ -140,7 +172,10 @@ fn each_malformed_value_is_refused_before_the_combination() {
     for (var, value, expect) in cases {
         refused(&[(var, value.to_string())], expect);
     }
-    refused(&[(CLIENT_ID_VAR, "c".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1))], "invalid LOREHUB_BRIDGE_CLIENT_ID: over");
+    refused(
+        &[(CLIENT_ID_VAR, "c".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1))],
+        "invalid LOREHUB_BRIDGE_CLIENT_ID: over",
+    );
     refused(
         &[(CLIENT_SECRET_VAR, "s".repeat(accountsapi::MAX_CLIENT_SECRET_BYTES + 1))],
         "invalid LOREHUB_BRIDGE_CLIENT_SECRET: over",
@@ -151,18 +186,27 @@ fn each_malformed_value_is_refused_before_the_combination() {
 fn a_ca_file_that_holds_no_certificate_is_refused() {
     let file = TempFile::new("garbage-ca.pem", b"this is no certificate\n");
     refused(&[(CA_FILE_VAR, file.path().into())], "holds no PEM certificate");
-    let file = TempFile::new("broken-ca.pem", b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n");
+    let file = TempFile::new(
+        "broken-ca.pem",
+        b"-----BEGIN CERTIFICATE-----\n!!!!\n-----END CERTIFICATE-----\n",
+    );
     refused(&[(CA_FILE_VAR, file.path().into())], "invalid LORE_GRPC_CA_FILE");
 }
 
 #[test]
 fn a_bridge_without_lore_audience_is_refused() {
     for var in [GRPC_URL_VAR, CLIENT_ID_VAR, CLIENT_SECRET_VAR] {
-        let vars = without(&without(&bridge_vars("http://lore.internal:41337"), AUDIENCE_VAR), RESOURCE_TEMPLATE_VAR);
+        let vars = without(
+            &without(&bridge_vars("http://lore.internal:41337"), AUDIENCE_VAR),
+            RESOURCE_TEMPLATE_VAR,
+        );
         let only: Vec<_> = vars.into_iter().filter(|(name, _)| *name == var).collect();
         refused(&only, &format!("{var} is set but LORE_AUDIENCE is not"));
     }
-    let vars = without(&without(&bridge_vars("http://lore.internal:41337"), AUDIENCE_VAR), RESOURCE_TEMPLATE_VAR);
+    let vars = without(
+        &without(&bridge_vars("http://lore.internal:41337"), AUDIENCE_VAR),
+        RESOURCE_TEMPLATE_VAR,
+    );
     refused(&vars, "is set but LORE_AUDIENCE is not");
 }
 
@@ -180,8 +224,14 @@ fn a_partial_bridge_is_refused() {
 fn a_ca_file_or_sweep_without_a_bridge_is_refused() {
     let ca = test_ca("alone");
     let file = TempFile::new("alone-ca.pem", ca.cert.pem().as_bytes());
-    refused(&[(CA_FILE_VAR, file.path().into())], "LORE_GRPC_CA_FILE is set but the lorehub bridge is not");
-    refused(&[(SWEEP_SECS_VAR, "60".into())], "LOREHUB_BRIDGE_SWEEP_SECS is set but the lorehub bridge is not");
+    refused(
+        &[(CA_FILE_VAR, file.path().into())],
+        "LORE_GRPC_CA_FILE is set but the lorehub bridge is not",
+    );
+    refused(
+        &[(SWEEP_SECS_VAR, "60".into())],
+        "LOREHUB_BRIDGE_SWEEP_SECS is set but the lorehub bridge is not",
+    );
 }
 
 #[test]
@@ -202,15 +252,28 @@ fn health_of(vars: &[(&str, &str)]) -> anyhow::Result<Option<crate::bridge::Heal
 #[test]
 fn the_health_target_needs_no_bridge_and_refuses_a_malformed_url() {
     assert!(health_of(&[]).unwrap().is_none(), "unset is no health check");
-    let target = health_of(&[(HTTP_URL_VAR, "http://lore.internal")]).unwrap().expect("set without the bridge");
+    let target = health_of(&[(HTTP_URL_VAR, "http://lore.internal")])
+        .unwrap()
+        .expect("set without the bridge");
     assert_eq!(target.url, "http://lore.internal:80");
     assert!(target.tls.is_none());
     for (value, expect) in [
-        ("ftp://lore.internal", "invalid LORE_HTTP_URL: the scheme must be http or https"),
-        ("http://lore.internal/health_check", "invalid LORE_HTTP_URL: a path or query is not allowed"),
-        ("http://user:pw@lore.internal", "invalid LORE_HTTP_URL: credentials in the URL are not allowed"),
+        (
+            "ftp://lore.internal",
+            "invalid LORE_HTTP_URL: the scheme must be http or https",
+        ),
+        (
+            "http://lore.internal/health_check",
+            "invalid LORE_HTTP_URL: a path or query is not allowed",
+        ),
+        (
+            "http://user:pw@lore.internal",
+            "invalid LORE_HTTP_URL: credentials in the URL are not allowed",
+        ),
     ] {
-        let e = health_of(&[(HTTP_URL_VAR, value)]).err().unwrap_or_else(|| panic!("{value} is refused"));
+        let e = health_of(&[(HTTP_URL_VAR, value)])
+            .err()
+            .unwrap_or_else(|| panic!("{value} is refused"));
         assert!(e.to_string().contains(expect), "{value}: {e}");
     }
 }
@@ -224,12 +287,18 @@ fn an_https_health_target_speaks_http1_and_trusts_the_bridge_ca() {
     let target = health_target_trusting(&*env(&pairs), refuse_system).unwrap().unwrap();
     assert_eq!(target.url.port_u16(), Some(443));
     let tls = target.tls.expect("https takes TLS");
-    assert_eq!(tls.config.alpn_protocols, vec![b"http/1.1".to_vec()], "the health listener is HTTP/1.1, not gRPC's h2");
+    assert_eq!(
+        tls.config.alpn_protocols,
+        vec![b"http/1.1".to_vec()],
+        "the health listener is HTTP/1.1, not gRPC's h2"
+    );
 }
 
 #[tokio::test]
 async fn init_fails_on_a_malformed_lore_http_url() {
-    let e = try_wired(Arc::new(Silent), env(&[(HTTP_URL_VAR, "lore.internal")])).err().expect("init refuses it");
+    let e = try_wired(Arc::new(Silent), env(&[(HTTP_URL_VAR, "lore.internal")]))
+        .err()
+        .expect("init refuses it");
     assert!(format!("{e:#}").contains("invalid LORE_HTTP_URL"), "{e:#}");
 }
 
@@ -246,15 +315,27 @@ impl ServiceTokens for NoMint {
 #[tokio::test]
 async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     let pairs = |vars: &[(&'static str, String)]| -> Env {
-        let vars: HashMap<String, OsString> = vars.iter().map(|(var, value)| (var.to_string(), value.into())).collect();
+        let vars: HashMap<String, OsString> = vars
+            .iter()
+            .map(|(var, value)| (var.to_string(), value.into()))
+            .collect();
         Box::new(move |var| vars.get(var).cloned())
     };
     let (ctx, _) = try_wired(Arc::new(Silent), pairs(&[])).unwrap();
-    assert!(ready_checks(&ctx, crate::leader::READY_CHECK).is_empty(), "no bridge, no lorehub-bridge check");
-    let e = try_wired(Arc::new(Silent), pairs(&[(GRPC_URL_VAR, "http://lore.internal:41337".into())]))
-        .err()
-        .expect("a bridge without LORE_AUDIENCE fails init");
-    assert!(format!("{e:#}").contains("LORE_GRPC_URL is set but LORE_AUDIENCE is not"), "{e:#}");
+    assert!(
+        ready_checks(&ctx, crate::leader::READY_CHECK).is_empty(),
+        "no bridge, no lorehub-bridge check"
+    );
+    let e = try_wired(
+        Arc::new(Silent),
+        pairs(&[(GRPC_URL_VAR, "http://lore.internal:41337".into())]),
+    )
+    .err()
+    .expect("a bridge without LORE_AUDIENCE fails init");
+    assert!(
+        format!("{e:#}").contains("LORE_GRPC_URL is set but LORE_AUDIENCE is not"),
+        "{e:#}"
+    );
 
     let ctx = Context::with_db_and_transport(lazy_pool(), asyncevents::testing::transport(lazy_pool()).handle());
     let registry = ctx.registry();
@@ -272,14 +353,28 @@ async fn init_fails_on_a_refused_bridge_and_wires_a_valid_one() {
     let bridge = &module.bridge.get().expect("init keeps the bridge").session.bridge;
     assert_eq!(bridge.config.audience, AUDIENCE);
     assert_eq!(Arc::strong_count(&bridge.tokens), 1);
-    assert_eq!(Arc::strong_count(bridge), 4, "the bridge's session, the admin provider, Revisions and the user ops share it");
-    assert_eq!(ready_checks(&ctx, crate::leader::READY_CHECK).len(), 1, "a configured bridge contributes lorehub-bridge");
+    assert_eq!(
+        Arc::strong_count(bridge),
+        4,
+        "the bridge's session, the admin provider, Revisions and the user ops share it"
+    );
+    assert_eq!(
+        ready_checks(&ctx, crate::leader::READY_CHECK).len(),
+        1,
+        "a configured bridge contributes lorehub-bridge"
+    );
     let streams = super::admin::provider(&ctx)
         .panel(super::admin::server_query(crate::admin::SERVER_STREAMS))
         .await
         .expect("the provider knows the bridge's lead");
-    let controlplane::Primitive::Empty { title, .. } = &streams.primitive else { panic!("{streams:?}") };
-    assert_eq!(title, crate::admin::NOT_LEADER, "a bridge that never led shows no streams");
+    let controlplane::Primitive::Empty { title, .. } = &streams.primitive else {
+        panic!("{streams:?}")
+    };
+    assert_eq!(
+        title,
+        crate::admin::NOT_LEADER,
+        "a bridge that never led shows no streams"
+    );
 }
 
 /// A test CA and its key, minted by rcgen.
@@ -291,7 +386,9 @@ pub(super) struct TestCa {
 pub(super) fn test_ca(name: &str) -> TestCa {
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    params.distinguished_name.push(rcgen::DnType::CommonName, format!("lorehub bridge test CA {name}"));
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, format!("lorehub bridge test CA {name}"));
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign, rcgen::KeyUsagePurpose::CrlSign];
     let cert = params.self_signed(&key).unwrap();

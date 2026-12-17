@@ -77,7 +77,11 @@ impl Projects {
         }
         let before = decode_cursor(&list.cursor, &row.id)?.unwrap_or(i64::MAX);
         let (linked_keys, linked_ns): (Vec<String>, Vec<i64>) = parsed.linked.into_iter().unzip();
-        let scope = if linked_keys.is_empty() { Scope::default() } else { self.read_scope_to(caller, &held, &row.id).await? };
+        let scope = if linked_keys.is_empty() {
+            Scope::default()
+        } else {
+            self.read_scope_to(caller, &held, &row.id).await?
+        };
         let filter = ListFilter {
             owners: self.user_ids("owner", parsed.owners).await?,
             delegates: self.user_ids("delegate", parsed.delegates).await?,
@@ -95,21 +99,43 @@ impl Projects {
             linked_ns,
             words: parsed.words.join(" "),
         };
-        let mut rows = item_store::list(&self.pipe, &row, &filter, &scope, before, limit + 1, fields.contains(&"body"))
-            .await
-            .map_err(internal)?;
+        let mut rows = item_store::list(
+            &self.pipe,
+            &row,
+            &filter,
+            &scope,
+            before,
+            limit + 1,
+            fields.contains(&"body"),
+        )
+        .await
+        .map_err(internal)?;
         let next = if rows.len() as i64 > limit {
             rows.truncate(limit as usize);
             rows.last().map(|(n, _)| encode_cursor(&row.id, *n)).unwrap_or_default()
         } else {
             String::new()
         };
-        let users = ["owner", "delegate", "created_by", "on_behalf_of", "claimed_by", "claimed_for"];
+        let users = [
+            "owner",
+            "delegate",
+            "created_by",
+            "on_behalf_of",
+            "claimed_by",
+            "claimed_for",
+        ];
         let handles = if users.iter().any(|field| fields.contains(field)) {
             let mut ids: Vec<String> = rows
                 .iter()
                 .flat_map(|(_, item)| {
-                    [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
+                    [
+                        &item.owner,
+                        &item.delegate,
+                        &item.created_by,
+                        &item.on_behalf_of,
+                        &item.claimed_by,
+                        &item.claimed_for,
+                    ]
                 })
                 .flatten()
                 .cloned()
@@ -120,7 +146,10 @@ impl Projects {
         } else {
             HashMap::new()
         };
-        let items = rows.into_iter().map(|(_, item)| summary_of(item_of(item, &handles), &fields)).collect();
+        let items = rows
+            .into_iter()
+            .map(|(_, item)| summary_of(item_of(item, &handles), &fields))
+            .collect();
         Ok(ItemPage { items, next })
     }
 }

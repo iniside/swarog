@@ -323,7 +323,10 @@ pub(crate) struct Review<'a> {
 impl Gateway {
     /// The review ops as the user whose access token is `bearer`.
     pub(crate) fn review<'a>(&'a self, bearer: &'a str) -> Review<'a> {
-        Review { gateway: self, bearer: Some(bearer) }
+        Review {
+            gateway: self,
+            bearer: Some(bearer),
+        }
     }
 
     /// The review ops as the signed-in user (`Some(bearer)`) or anonymously (`None`: only the `auth = "none"` reads of
@@ -341,7 +344,10 @@ fn merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
 
 /// The public path of op `op` of merge request `id`, as [`merge_request_path`] builds the user one.
 fn public_merge_request_path(id: &str, op: &str) -> Result<String, OpError> {
-    Ok(format!("review/public/merge-requests/{}/{op}", super::encode_segment(id)?))
+    Ok(format!(
+        "review/public/merge-requests/{}/{op}",
+        super::encode_segment(id)?
+    ))
 }
 
 impl Review<'_> {
@@ -354,13 +360,21 @@ impl Review<'_> {
     }
 
     async fn send(&self, path: &str, body: &serde_json::Value) -> Result<(), OpError> {
-        self.gateway.send(path, Some(self.require_bearer()?), body).await.map(drop)
+        self.gateway
+            .send(path, Some(self.require_bearer()?), body)
+            .await
+            .map(drop)
     }
 
     /// The page after `cursor` (empty: the first) of the merge requests `filter` keeps (`review.list`).
     /// Anonymous, it reads one repository (`review.publicList`) and refuses an author or reviewer filter, or no
     /// repository, as Unauthorized before any call.
-    pub(crate) async fn list(&self, filter: &ListFilter<'_>, cursor: &str, limit: u32) -> Result<MergeRequestPage, OpError> {
+    pub(crate) async fn list(
+        &self,
+        filter: &ListFilter<'_>,
+        cursor: &str,
+        limit: u32,
+    ) -> Result<MergeRequestPage, OpError> {
         if self.bearer.is_none() {
             if filter.repository.is_empty() || !filter.author_id.is_empty() || !filter.reviewer_id.is_empty() {
                 return Err(OpError::Unauthorized);
@@ -371,7 +385,10 @@ impl Review<'_> {
                 "cursor": cursor,
                 "limit": limit,
             });
-            return self.gateway.call("review/public/merge-requests/list", None, &body).await;
+            return self
+                .gateway
+                .call("review/public/merge-requests/list", None, &body)
+                .await;
         }
         let mut body = serde_json::json!({
             "repository": filter.repository,
@@ -390,11 +407,16 @@ impl Review<'_> {
     /// The page after `cursor` (empty: the first) of the merge request lifecycle events in the repositories the user
     /// reads, newest first, `limit` at most ([`MAX_ACTIVITY_LIMIT`] clamps a larger one; `review.activity`).
     pub(crate) async fn activity(&self, cursor: &str, limit: i64) -> Result<ReviewActivityPage, OpError> {
-        self.call("review/activity", &serde_json::json!({ "cursor": cursor, "limit": limit })).await
+        self.call(
+            "review/activity",
+            &serde_json::json!({ "cursor": cursor, "limit": limit }),
+        )
+        .await
     }
 
     /// The open merge requests of each repository of `ids` the bearer's user may read; the answer leaves out the
     /// others (`review.openCounts`).
+    #[rustfmt::skip]
     pub(crate) async fn open_counts(&self, ids: &[String]) -> Result<Vec<RepositoryCount>, OpError> {
         self.call("review/merge-requests/open-counts", &serde_json::json!({ "repositories": ids })).await
     }
@@ -405,7 +427,11 @@ impl Review<'_> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         match self.bearer {
             Some(_) => self.call(&merge_request_path(id, "get")?, &body).await,
-            None => self.gateway.call(&public_merge_request_path(id, "get")?, None, &body).await,
+            None => {
+                self.gateway
+                    .call(&public_merge_request_path(id, "get")?, None, &body)
+                    .await
+            }
         }
     }
 
@@ -426,7 +452,8 @@ impl Review<'_> {
 
     /// Marks draft `id` ready for review (`review.ready`, author only).
     pub(crate) async fn ready(&self, id: &str) -> Result<MergeRequest, OpError> {
-        self.call(&merge_request_path(id, "ready")?, &serde_json::json!({})).await
+        self.call(&merge_request_path(id, "ready")?, &serde_json::json!({}))
+            .await
     }
 
     /// Replaces the title and description of `id` (`review.edit`, author only).
@@ -489,7 +516,12 @@ impl Review<'_> {
 
     /// Replaces the merge rules of `repository` by `rules` (its `revision` is ignored) when the stored revision is
     /// still `revision`, the one the form showed; Conflict otherwise (`review.setRules`, lorehub admin or owner).
-    pub(crate) async fn set_rules(&self, repository: &str, rules: &RepositoryRules, revision: i64) -> Result<RepositoryRules, OpError> {
+    pub(crate) async fn set_rules(
+        &self,
+        repository: &str,
+        rules: &RepositoryRules,
+        revision: i64,
+    ) -> Result<RepositoryRules, OpError> {
         let path = format!("review/repositories/{}/rules", super::encode_segment(repository)?);
         let body = serde_json::json!({
             "rules": {
@@ -506,17 +538,26 @@ impl Review<'_> {
 
     /// Closes `id` (`review.close`).
     pub(crate) async fn close(&self, id: &str) -> Result<MergeRequest, OpError> {
-        self.call(&merge_request_path(id, "close")?, &serde_json::json!({})).await
+        self.call(&merge_request_path(id, "close")?, &serde_json::json!({}))
+            .await
     }
 
     /// Reopens `id` (`review.reopen`).
     pub(crate) async fn reopen(&self, id: &str) -> Result<MergeRequest, OpError> {
-        self.call(&merge_request_path(id, "reopen")?, &serde_json::json!({})).await
+        self.call(&merge_request_path(id, "reopen")?, &serde_json::json!({}))
+            .await
     }
 
     /// Merge requests in `repository` whose `merge_revision` is in `revisions` (`review.byMergeRevisions`).
-    pub(crate) async fn by_merge_revisions(&self, repository: &str, revisions: &[String]) -> Result<Vec<MergeRevisionRef>, OpError> {
-        let path = format!("review/repositories/{}/merge-revisions", super::encode_segment(repository)?);
+    pub(crate) async fn by_merge_revisions(
+        &self,
+        repository: &str,
+        revisions: &[String],
+    ) -> Result<Vec<MergeRevisionRef>, OpError> {
+        let path = format!(
+            "review/repositories/{}/merge-revisions",
+            super::encode_segment(repository)?
+        );
         self.call(&path, &serde_json::json!({ "revisions": revisions })).await
     }
 
@@ -526,7 +567,11 @@ impl Review<'_> {
         let body = serde_json::json!({ "cursor": cursor, "limit": limit });
         match self.bearer {
             Some(_) => self.call(&merge_request_path(id, "timeline")?, &body).await,
-            None => self.gateway.call(&public_merge_request_path(id, "timeline")?, None, &body).await,
+            None => {
+                self.gateway
+                    .call(&public_merge_request_path(id, "timeline")?, None, &body)
+                    .await
+            }
         }
     }
 
@@ -542,7 +587,8 @@ impl Review<'_> {
             super::encode_segment(repository)?,
             super::encode_segment(revision)?,
         );
-        self.call(&path, &serde_json::json!({ "cursor": cursor, "limit": limit })).await
+        self.call(&path, &serde_json::json!({ "cursor": cursor, "limit": limit }))
+            .await
     }
 
     pub(crate) async fn comment_revision(

@@ -11,7 +11,8 @@ use accountsapi::agent_accounts_rpc::{
 };
 use accountsapi::grant_types::{PASSWORD, REFRESH_TOKEN};
 use accountsapi::{
-    AgentAccounts as _, AgentSummary, SuspendedBy, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_CLIENT_ID_BYTES, MAX_DISPLAY_NAME_BYTES,
+    AgentAccounts as _, AgentSummary, SuspendedBy, ACCOUNT_SUSPENDED, MAX_AGENTS_PER_PARENT, MAX_CLIENT_ID_BYTES,
+    MAX_DISPLAY_NAME_BYTES,
 };
 use opsapi::Status;
 
@@ -21,10 +22,15 @@ use crate::providers::ProviderConfig;
 const OPERATOR: &str = "operator:ops";
 
 async fn parent(svc: &Service, name: &str) -> String {
-    svc.register(format!("agent-ops-{name}-{}@test.local", suffix()), "pw".into(), name.into(), test_client())
-        .await
-        .unwrap()
-        .user_id
+    svc.register(
+        format!("agent-ops-{name}-{}@test.local", suffix()),
+        "pw".into(),
+        name.into(),
+        test_client(),
+    )
+    .await
+    .unwrap()
+    .user_id
 }
 
 /// Deletes `parent_id`'s agents, then the parent (the RESTRICT key refuses the reverse).
@@ -107,18 +113,31 @@ async fn a_parent_creates_and_lists_its_agent() {
 
     let created = created.expect("create_agent");
     assert_eq!(created.display_name, "AgOpsBot");
-    assert!(created.handle.starts_with("AgOpsBot#") && created.handle.len() == "AgOpsBot#0000".len(), "{}", created.handle);
+    assert!(
+        created.handle.starts_with("AgOpsBot#") && created.handle.len() == "AgOpsBot#0000".len(),
+        "{}",
+        created.handle
+    );
     assert!(!created.created_at.is_empty() && !created.suspended);
     assert_eq!(created.suspended_by, SuspendedBy::None);
     assert_eq!(listed.unwrap(), vec![created]);
-    assert_eq!(other_listed.unwrap(), Vec::<AgentSummary>::new(), "another user lists none of them");
-    assert_eq!((events, ids), (0, 0), "an agent emits no user.registered and holds no identity");
+    assert_eq!(
+        other_listed.unwrap(),
+        Vec::<AgentSummary>::new(),
+        "another user lists none of them"
+    );
+    assert_eq!(
+        (events, ids),
+        (0, 0),
+        "an agent emits no user.registered and holds no identity"
+    );
 }
 
 /// `SuspendedBy` is on the wire as the lowercase names the CLI and the portal copy.
 #[test]
 fn suspended_by_wire_names_are_lowercase() {
-    let names = [SuspendedBy::None, SuspendedBy::Parent, SuspendedBy::Operator].map(|by| serde_json::to_value(by).unwrap());
+    let names =
+        [SuspendedBy::None, SuspendedBy::Parent, SuspendedBy::Operator].map(|by| serde_json::to_value(by).unwrap());
     assert_eq!(names, ["none", "parent", "operator"].map(serde_json::Value::from));
     let parsed: SuspendedBy = serde_json::from_str("\"operator\"").unwrap();
     assert_eq!(parsed, SuspendedBy::Operator);
@@ -149,12 +168,33 @@ async fn an_agent_caller_is_forbidden_and_a_suspended_parent_cannot_create() {
     let forbidden = (Status::Forbidden, AGENT_OWNS_NO_AGENTS.to_string());
     assert_eq!(status(agent_create), forbidden, "an agent creating an agent");
     assert_eq!(status(agent_list), forbidden, "an agent listing agents");
-    let flags = |agents: &[AgentSummary]| agents.iter().map(|a| (a.id.clone(), (a.suspended, a.suspended_by))).collect::<BTreeMap<_, _>>();
-    let (operator, by_parent_account, live) = ((true, SuspendedBy::Operator), (true, SuspendedBy::None), (false, SuspendedBy::None));
-    assert_eq!(flags(&one_suspended), BTreeMap::from([(first.id.clone(), operator), (second.id.clone(), live)]));
-    assert_eq!(status(suspended_create), (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string()));
-    assert_eq!(flags(&all_suspended), BTreeMap::from([(first.id, operator), (second.id, by_parent_account)]));
-    assert!(after_enable.is_ok(), "enable lets the parent create again: {after_enable:?}");
+    let flags = |agents: &[AgentSummary]| {
+        agents
+            .iter()
+            .map(|a| (a.id.clone(), (a.suspended, a.suspended_by)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (operator, by_parent_account, live) = (
+        (true, SuspendedBy::Operator),
+        (true, SuspendedBy::None),
+        (false, SuspendedBy::None),
+    );
+    assert_eq!(
+        flags(&one_suspended),
+        BTreeMap::from([(first.id.clone(), operator), (second.id.clone(), live)])
+    );
+    assert_eq!(
+        status(suspended_create),
+        (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string())
+    );
+    assert_eq!(
+        flags(&all_suspended),
+        BTreeMap::from([(first.id, operator), (second.id, by_parent_account)])
+    );
+    assert!(
+        after_enable.is_ok(),
+        "enable lets the parent create again: {after_enable:?}"
+    );
 }
 
 /// The cap is Conflict past MAX_AGENTS_PER_PARENT; a missing or over-cap display name is
@@ -166,14 +206,22 @@ async fn the_cap_and_the_display_name_refuse_a_create() {
     let pid = parent(&svc, "AgOpsCap").await;
 
     let empty = svc.create_agent(Identity::user(&pid), String::new()).await;
-    let long = svc.create_agent(Identity::user(&pid), "a".repeat(MAX_DISPLAY_NAME_BYTES + 1)).await;
-    let at_cap = svc.create_agent(Identity::user(&pid), "a".repeat(MAX_DISPLAY_NAME_BYTES)).await;
+    let long = svc
+        .create_agent(Identity::user(&pid), "a".repeat(MAX_DISPLAY_NAME_BYTES + 1))
+        .await;
+    let at_cap = svc
+        .create_agent(Identity::user(&pid), "a".repeat(MAX_DISPLAY_NAME_BYTES))
+        .await;
     for i in 1..MAX_AGENTS_PER_PARENT {
-        svc.create_agent(Identity::user(&pid), format!("AgOpsCap{i}")).await.unwrap();
+        svc.create_agent(Identity::user(&pid), format!("AgOpsCap{i}"))
+            .await
+            .unwrap();
     }
     let past = svc.create_agent(Identity::user(&pid), "AgOpsCapOver".into()).await;
     let listed = svc.list_agents(Identity::user(&pid)).await.unwrap().len();
-    let unknown = svc.create_agent(Identity::user("00000000-0000-4000-8000-000000000000"), "AgNone".into()).await;
+    let unknown = svc
+        .create_agent(Identity::user("00000000-0000-4000-8000-000000000000"), "AgNone".into())
+        .await;
     let anonymous = svc.list_agents(Identity::none()).await;
     cleanup_family(&pool, &pid).await;
 
@@ -213,7 +261,10 @@ async fn an_exhausted_display_name_is_conflict() {
         .await
         .unwrap();
 
-    assert_eq!(status(created), (Status::Conflict, "display name has no free handle".to_string()));
+    assert_eq!(
+        status(created),
+        (Status::Conflict, "display name has no free handle".to_string())
+    );
     assert_eq!(listed, 0, "the refused create leaves no agent");
 }
 
@@ -229,14 +280,19 @@ async fn the_monolith_serves_and_describes_both_ops() {
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();
-    accounts.init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER).unwrap();
+    accounts
+        .init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER)
+        .unwrap();
     let pid = parent(&minter, "AgOpsLocal").await;
 
     let local: Vec<opsapi::LocalOp> = ctx.contributions(opsapi::LOCAL_SLOT);
     let invoke = |method: &str| local.iter().find(|op| op.method == method).map(|op| op.invoke.clone());
     let create = invoke(METHOD_CREATE_AGENT).expect("createAgent is in LOCAL_SLOT");
     let list = invoke(METHOD_LIST_AGENTS).expect("listAgents is in LOCAL_SLOT");
-    let body = serde_json::to_vec(&CreateAgentRequest { display_name: "AgOpsLocalBot".into() }).unwrap();
+    let body = serde_json::to_vec(&CreateAgentRequest {
+        display_name: "AgOpsLocalBot".into(),
+    })
+    .unwrap();
     let created = create(Identity::user(&pid), body).await;
     let listed = list(Identity::user(&pid), b"{}".to_vec()).await;
     cleanup_family(&pool, &pid).await;
@@ -259,12 +315,19 @@ async fn the_monolith_serves_and_describes_both_ops() {
     assert_eq!(
         routes,
         vec![
-            (METHOD_CREATE_AGENT.to_string(), "POST".to_string(), "/accounts/agents".to_string()),
-            (METHOD_LIST_AGENTS.to_string(), "GET".to_string(), "/accounts/agents".to_string()),
+            (
+                METHOD_CREATE_AGENT.to_string(),
+                "POST".to_string(),
+                "/accounts/agents".to_string()
+            ),
+            (
+                METHOD_LIST_AGENTS.to_string(),
+                "GET".to_string(),
+                "/accounts/agents".to_string()
+            ),
         ]
     );
 }
-
 
 /// A parent issues independent sessions for its agent; disable cuts the agent once (a repeat
 /// writes no second revocation) and refuses its sessions; enable lets it mint again.
@@ -274,7 +337,10 @@ async fn disable_cuts_an_agent_once_and_enable_lets_it_mint_again() {
     let (_ctx, svc) = wired(&pool).await;
     let pid = parent(&svc, "AgOpsDis").await;
     let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
-    let agent = svc.create_agent(Identity::user(&pid), "AgOpsDisBot".into()).await.unwrap();
+    let agent = svc
+        .create_agent(Identity::user(&pid), "AgOpsDisBot".into())
+        .await
+        .unwrap();
     let issue = || svc.issue_agent_session(Identity::user(&pid), agent.id.clone(), client.clone());
 
     let first = issue().await;
@@ -293,17 +359,38 @@ async fn disable_cuts_an_agent_once_and_enable_lets_it_mint_again() {
 
     let first = first.expect("issue");
     let second = second.expect("issue after enable");
-    assert_eq!((first.user_id.as_str(), second.user_id.as_str()), (agent.id.as_str(), agent.id.as_str()));
-    assert!(!first.token.is_empty() && !first.refresh_token.is_empty(), "the client lists refresh_token");
+    assert_eq!(
+        (first.user_id.as_str(), second.user_id.as_str()),
+        (agent.id.as_str(), agent.id.as_str())
+    );
+    assert!(
+        !first.token.is_empty() && !first.refresh_token.is_empty(),
+        "the client lists refresh_token"
+    );
     assert_ne!(first.refresh_token, second.refresh_token);
-    assert_eq!(family_count, 2, "each issue is its own family; the refused one wrote none");
+    assert_eq!(
+        family_count, 2,
+        "each issue is its own family; the refused one wrote none"
+    );
     let by = |s: AgentSummary| (s.suspended, s.suspended_by);
-    assert_eq!((by(disabled.unwrap()), by(again.unwrap())), ((true, SuspendedBy::Parent), (true, SuspendedBy::Parent)));
+    assert_eq!(
+        (by(disabled.unwrap()), by(again.unwrap())),
+        ((true, SuspendedBy::Parent), (true, SuspendedBy::Parent))
+    );
     assert!(after_disable >= 1, "disable writes the agent's revocation");
-    assert_eq!(after_repeat, after_disable, "a repeat disable writes no second revocation");
+    assert_eq!(
+        after_repeat, after_disable,
+        "a repeat disable writes no second revocation"
+    );
     assert_eq!(status(refused), (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string()));
-    assert_eq!(listed.into_iter().map(by).collect::<Vec<_>>(), vec![(true, SuspendedBy::Parent)]);
-    assert_eq!((by(enabled.unwrap()), by(enabled_again.unwrap())), ((false, SuspendedBy::None), (false, SuspendedBy::None)));
+    assert_eq!(
+        listed.into_iter().map(by).collect::<Vec<_>>(),
+        vec![(true, SuspendedBy::Parent)]
+    );
+    assert_eq!(
+        (by(enabled.unwrap()), by(enabled_again.unwrap())),
+        ((false, SuspendedBy::None), (false, SuspendedBy::None))
+    );
 }
 
 /// An operator's suspension of an agent is Forbidden to its parent's enable and kept by its
@@ -314,37 +401,75 @@ async fn enable_refuses_an_operator_suspension_and_a_suspended_parent() {
     let (_ctx, svc) = wired(&pool).await;
     let pid = parent(&svc, "AgOpsEn").await;
     let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
-    let by_operator = svc.create_agent(Identity::user(&pid), "AgOpsEnOp".into()).await.unwrap();
-    let by_parent = svc.create_agent(Identity::user(&pid), "AgOpsEnPa".into()).await.unwrap();
-    let live = svc.create_agent(Identity::user(&pid), "AgOpsEnLive".into()).await.unwrap();
+    let by_operator = svc
+        .create_agent(Identity::user(&pid), "AgOpsEnOp".into())
+        .await
+        .unwrap();
+    let by_parent = svc
+        .create_agent(Identity::user(&pid), "AgOpsEnPa".into())
+        .await
+        .unwrap();
+    let live = svc
+        .create_agent(Identity::user(&pid), "AgOpsEnLive".into())
+        .await
+        .unwrap();
 
     svc.suspend_user(&by_operator.id, OPERATOR).await.unwrap();
     let operator_enable = svc.enable_agent(Identity::user(&pid), by_operator.id.clone()).await;
     let parent_disable = svc.disable_agent(Identity::user(&pid), by_operator.id.clone()).await;
     let operator_enable_again = svc.enable_agent(Identity::user(&pid), by_operator.id.clone()).await;
-    svc.disable_agent(Identity::user(&pid), by_parent.id.clone()).await.unwrap();
+    svc.disable_agent(Identity::user(&pid), by_parent.id.clone())
+        .await
+        .unwrap();
     let listed = svc.list_agents(Identity::user(&pid)).await.unwrap();
     svc.suspend_user(&pid, OPERATOR).await.unwrap();
     let suspended_enable = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
-    let suspended_issue = svc.issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone()).await;
+    let suspended_issue = svc
+        .issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone())
+        .await;
     let live_families = families(&pool, &live.id).await;
     svc.enable_user(&pid).await.unwrap();
     let enabled = svc.enable_agent(Identity::user(&pid), by_parent.id.clone()).await;
-    let live_issue = svc.issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone()).await;
+    let live_issue = svc
+        .issue_agent_session(Identity::user(&pid), live.id.clone(), client.clone())
+        .await;
     cleanup_family(&pool, &pid).await;
     delete_client(&pool, &client).await;
 
     let operator = (Status::Forbidden, "an operator suspended this agent".to_string());
     assert_eq!(status(operator_enable), operator);
     let parent_disable = parent_disable.unwrap();
-    assert_eq!((parent_disable.suspended, parent_disable.suspended_by), (true, SuspendedBy::Operator), "a parent's disable leaves the operator's suspension");
-    let listed: BTreeMap<_, _> = listed.into_iter().map(|a| (a.id, (a.suspended, a.suspended_by))).collect();
-    let expected = [(by_operator.id.clone(), (true, SuspendedBy::Operator)), (by_parent.id.clone(), (true, SuspendedBy::Parent)), (live.id.clone(), (false, SuspendedBy::None))];
-    assert_eq!(listed, BTreeMap::from(expected), "the list names who holds each suspension");
-    assert_eq!(status(operator_enable_again), operator, "the operator's suspension survives the parent's disable");
+    assert_eq!(
+        (parent_disable.suspended, parent_disable.suspended_by),
+        (true, SuspendedBy::Operator),
+        "a parent's disable leaves the operator's suspension"
+    );
+    let listed: BTreeMap<_, _> = listed
+        .into_iter()
+        .map(|a| (a.id, (a.suspended, a.suspended_by)))
+        .collect();
+    let expected = [
+        (by_operator.id.clone(), (true, SuspendedBy::Operator)),
+        (by_parent.id.clone(), (true, SuspendedBy::Parent)),
+        (live.id.clone(), (false, SuspendedBy::None)),
+    ];
+    assert_eq!(
+        listed,
+        BTreeMap::from(expected),
+        "the list names who holds each suspension"
+    );
+    assert_eq!(
+        status(operator_enable_again),
+        operator,
+        "the operator's suspension survives the parent's disable"
+    );
     let suspended = (Status::Unauthorized, ACCOUNT_SUSPENDED.to_string());
     assert_eq!(status(suspended_enable), suspended);
-    assert_eq!(status(suspended_issue), suspended, "a suspended parent's agent mints nothing");
+    assert_eq!(
+        status(suspended_issue),
+        suspended,
+        "a suspended parent's agent mints nothing"
+    );
     assert_eq!(live_families, 0);
     let enabled = enabled.unwrap();
     assert_eq!((enabled.suspended, enabled.suspended_by), (false, SuspendedBy::None));
@@ -368,14 +493,20 @@ async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_clie
         .execute(&pool)
         .await
         .unwrap();
-    let agent = svc.create_agent(Identity::user(&pid), "AgOpsRefBot".into()).await.unwrap();
+    let agent = svc
+        .create_agent(Identity::user(&pid), "AgOpsRefBot".into())
+        .await
+        .unwrap();
 
     let mut not_found = Vec::new();
     for id in [agent.id.clone(), "not-a-uuid".to_string()] {
         let caller = if id == agent.id { other.clone() } else { pid.clone() };
         not_found.push(status(svc.disable_agent(Identity::user(&caller), id.clone()).await));
         not_found.push(status(svc.enable_agent(Identity::user(&caller), id.clone()).await));
-        not_found.push(status(svc.issue_agent_session(Identity::user(&caller), id, client.clone()).await));
+        not_found.push(status(
+            svc.issue_agent_session(Identity::user(&caller), id, client.clone())
+                .await,
+        ));
     }
     let foreign_writes = (suspensions(&pool, &agent.id).await, revocations(&pool, &agent.id).await);
     svc.disable_agent(Identity::user(&pid), agent.id.clone()).await.unwrap();
@@ -383,14 +514,23 @@ async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_clie
     let foreign_enable = status(svc.enable_agent(Identity::user(&other), agent.id.clone()).await);
     let after_foreign_enable = (suspensions(&pool, &agent.id).await, revocations(&pool, &agent.id).await);
     svc.enable_agent(Identity::user(&pid), agent.id.clone()).await.unwrap();
-    let agent_caller = svc.issue_agent_session(Identity::user(&agent.id), agent.id.clone(), client.clone()).await;
+    let agent_caller = svc
+        .issue_agent_session(Identity::user(&agent.id), agent.id.clone(), client.clone())
+        .await;
     let agent_disable = svc.disable_agent(Identity::user(&agent.id), agent.id.clone()).await;
     let issue = |client_id: String| svc.issue_agent_session(Identity::user(&pid), agent.id.clone(), client_id);
     let mut invalid = Vec::new();
-    for client_id in [format!("t-none-{}", suffix()), "a".repeat(MAX_CLIENT_ID_BYTES + 1), no_refresh.clone(), confidential.clone()] {
+    for client_id in [
+        format!("t-none-{}", suffix()),
+        "a".repeat(MAX_CLIENT_ID_BYTES + 1),
+        no_refresh.clone(),
+        confidential.clone(),
+    ] {
         invalid.push(status(issue(client_id).await));
     }
-    let anonymous = svc.issue_agent_session(Identity::none(), agent.id.clone(), client.clone()).await;
+    let anonymous = svc
+        .issue_agent_session(Identity::none(), agent.id.clone(), client.clone())
+        .await;
     let family_count = families(&pool, &agent.id).await;
     let suspended = svc.list_agents(Identity::user(&pid)).await.unwrap()[0].suspended;
     cleanup_family(&pool, &pid).await;
@@ -401,9 +541,16 @@ async fn agent_ops_refuse_a_foreign_agent_an_agent_caller_and_an_ineligible_clie
 
     let missing = (Status::NotFound, AGENT_NOT_FOUND.to_string());
     assert_eq!(not_found, vec![missing.clone(); 6]);
-    assert_eq!(foreign_writes, (0, 0), "another user's disable wrote a suspension or a revocation");
+    assert_eq!(
+        foreign_writes,
+        (0, 0),
+        "another user's disable wrote a suspension or a revocation"
+    );
     assert_eq!(foreign_enable, missing);
-    assert_eq!(after_foreign_enable, disabled, "another user's enable lifted the parent's suspension");
+    assert_eq!(
+        after_foreign_enable, disabled,
+        "another user's enable lifted the parent's suspension"
+    );
     let forbidden = (Status::Forbidden, AGENT_OWNS_NO_AGENTS.to_string());
     assert_eq!(status(agent_caller), forbidden);
     assert_eq!(status(agent_disable), forbidden);

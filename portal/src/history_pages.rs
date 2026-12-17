@@ -31,12 +31,12 @@ use crate::lore::history::{Divergence, HistoryQuery, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages;
-use crate::read_budget;
-use crate::revision_comments::{self, Kept, RevisionParams, Target};
 use crate::pages_history::{
     self, BranchCounts, BranchInput, BranchesInput, HistoryInput, MergedRequest, OpenSources, Read, RevisionInput,
     SourceOf, BRANCH_PAGE, DIFF_TIME, MAX_DIFFS,
 };
+use crate::read_budget;
+use crate::revision_comments::{self, Kept, RevisionParams, Target};
 use crate::session::Session;
 use crate::Portal;
 
@@ -53,10 +53,7 @@ const HEAD_SCAN_CAP: usize = 200;
 
 /// The outputs of `reads`, at most [`READS_AT_ONCE`] in flight, in order, until all are done or
 /// `deadline` passes; `true` with them when it passed first.
-pub(crate) async fn gather<T>(
-    reads: Vec<impl Future<Output = T>>,
-    deadline: tokio::time::Instant,
-) -> (Vec<T>, bool) {
+pub(crate) async fn gather<T>(reads: Vec<impl Future<Output = T>>, deadline: tokio::time::Instant) -> (Vec<T>, bool) {
     let mut pending = stream::iter(reads).buffered(READS_AT_ONCE);
     let mut done = Vec::new();
     loop {
@@ -103,7 +100,11 @@ async fn history(
         };
         // A trail without `older` names no page: the first page continues from nothing.
         let from = older.as_deref().map(pages_history::hex);
-        let trail = if from.is_none() { Vec::new() } else { trail_of(params.trail.as_deref().unwrap_or_default()) };
+        let trail = if from.is_none() {
+            Vec::new()
+        } else {
+            trail_of(params.trail.as_deref().unwrap_or_default())
+        };
         let trail = trail
             .iter()
             .map(|text| pages_history::unhex(text).map(|bytes| pages_history::hex(&bytes)))
@@ -135,7 +136,10 @@ async fn history(
             merge_revisions(&portal, session.as_deref(), &repository, &listed.revisions),
         );
         let path = params.path.as_deref().filter(|p| !p.is_empty());
-        let route = path.map_or_else(|| "/history".to_string(), |p| format!("/history?path={}", pages::encode_path(p)));
+        let route = path.map_or_else(
+            || "/history".to_string(),
+            |p| format!("/history?path={}", pages::encode_path(p)),
+        );
         Ok::<_, Opening>(pages_history::history(HistoryInput {
             user: signed_in(&portal, session.as_deref()).await,
             repo: view_at(&opened, &portal, &route),
@@ -180,7 +184,12 @@ async fn revision(
             .ok()
             .and_then(|Query(params)| {
                 let line = params.line.parse().ok()?;
-                Some(Kept::Placed(Target { file: params.file, line, side: params.side, body: String::new() }))
+                Some(Kept::Placed(Target {
+                    file: params.file,
+                    line,
+                    side: params.side,
+                    body: String::new(),
+                }))
             })
             .unwrap_or(Kept::None)
     } else {
@@ -201,7 +210,8 @@ pub(crate) async fn render_revision(
     let deadline = tokio::time::Instant::now() + READS_TIME;
     let built = async {
         let signature = Bytes::from(
-            pages_history::unhex(signature).ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
+            pages_history::unhex(signature)
+                .ok_or_else(|| not_found(format_args!("revision {signature:?} is not hex")))?,
         );
         let opened = open(portal, session, id).await?;
         let revision = opened.repo.revision(RevisionRef::Signature(signature)).await?;
@@ -218,8 +228,11 @@ pub(crate) async fn render_revision(
             None => None,
         };
         let changes = diff.as_ref().map(pages_history::file_changes).unwrap_or_default();
-        let paths: Vec<(String, String)> =
-            changes.iter().take(MAX_DIFFS).map(|c| (c.path.clone(), c.path_from.clone())).collect();
+        let paths: Vec<(String, String)> = changes
+            .iter()
+            .take(MAX_DIFFS)
+            .map(|c| (c.path.clone(), c.path_from.clone()))
+            .collect();
         // Collected first: a lazy iterator held across the awaits would make the handler not Send.
         let pairs: Vec<_> = changes
             .into_iter()
@@ -243,7 +256,11 @@ pub(crate) async fn render_revision(
         if late {
             read_budget::late("the diffs of the revision's files", READS_TIME);
         }
-        let (user, repo, known) = (signed_in(portal, session).await, opened.view(portal), opened.known.clone());
+        let (user, repo, known) = (
+            signed_in(portal, session).await,
+            opened.view(portal),
+            opened.known.clone(),
+        );
         let signed = user.is_some();
         let now = now_ms();
         // The line diffs are CPU work bounded by DIFF_TIME: off the runtime's worker threads.
@@ -264,7 +281,8 @@ pub(crate) async fn render_revision(
             revision_comments::apply(&mut model, &paths, &comments, more_comments, kept, banner, signed, now);
             model
         });
-        page.await.map_err(|error| BrowseError::Failed(format!("the revision page was not built: {error}")))
+        page.await
+            .map_err(|error| BrowseError::Failed(format!("the revision page was not built: {error}")))
     }
     .await;
     match built {
@@ -340,7 +358,11 @@ async fn merge_revision_of(
         branch_names::name_past_the_cut(&opened.repo, &mut names, [matched.target_branch.as_str()]).await;
     }
     let target = branch_names::name_in(Some(&names), &matched.target_branch);
-    Some(MergedRequest { id: matched.merge_request_id, number: matched.number, target })
+    Some(MergedRequest {
+        id: matched.merge_request_id,
+        number: matched.number,
+        target,
+    })
 }
 
 /// The open merge requests of repository `hex` by source branch ([`OpenSources`]): one `review.list` page of the open
@@ -350,19 +372,42 @@ async fn merge_requests(portal: &Portal, session: Option<&Session>, hex: &str) -
     let session = session?;
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let open = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
-    let draft = ListFilter { repository: hex, state: "draft", ..ListFilter::default() };
-    let both = async { tokio::try_join!(review.list(&open, "", REVIEW_PAGE), review.list(&draft, "", REVIEW_PAGE)) };
+    let open = ListFilter {
+        repository: hex,
+        state: "open",
+        ..ListFilter::default()
+    };
+    let draft = ListFilter {
+        repository: hex,
+        state: "draft",
+        ..ListFilter::default()
+    };
+    let both = async {
+        tokio::try_join!(
+            review.list(&open, "", REVIEW_PAGE),
+            review.list(&draft, "", REVIEW_PAGE)
+        )
+    };
     let (open, draft) = read_budget::within(COUNT_BUDGET, "the open merge requests of the branches", both).await?;
     let complete = open.next_cursor.is_empty() && draft.next_cursor.is_empty();
     let mut newest: HashMap<String, (String, SourceOf)> = HashMap::new();
     for mr in open.items.into_iter().chain(draft.items) {
         if newest.get(&mr.source_branch).is_none_or(|(at, _)| *at < mr.created_at) {
-            let source = SourceOf { id: mr.id, number: mr.number, draft: mr.draft };
+            let source = SourceOf {
+                id: mr.id,
+                number: mr.number,
+                draft: mr.draft,
+            };
             newest.insert(mr.source_branch.clone(), (mr.created_at, source));
         }
     }
-    Some(OpenSources { by_branch: newest.into_iter().map(|(branch, (_, source))| (branch, source)).collect(), complete })
+    Some(OpenSources {
+        by_branch: newest
+            .into_iter()
+            .map(|(branch, (_, source))| (branch, source))
+            .collect(),
+        complete,
+    })
 }
 
 /// What the head read of one branch found: its head revision, none for a branch nothing was pushed to (it names no
@@ -375,9 +420,12 @@ async fn head_of(repo: &Repo<'_>, branch: &Branch) -> HeadRead {
     if crate::lore::unpushed(&branch.latest) {
         return Ok(None);
     }
-    repo.revision(RevisionRef::Signature(branch.latest.clone())).await.map(Some).map_err(|error| {
-        read_budget::failed(&format!("the head of {:?}", branch.name), &error);
-    })
+    repo.revision(RevisionRef::Signature(branch.latest.clone()))
+        .await
+        .map(Some)
+        .map_err(|error| {
+            read_budget::failed(&format!("the head of {:?}", branch.name), &error);
+        })
 }
 
 /// How far `branch` moved from `default` since it forked; none when it did not fork from it (an answer), or when the
@@ -436,118 +484,143 @@ async fn branches(
         show => show,
     };
     let from = params.from.unwrap_or(0);
-    let built = async {
-        let opened = open(&portal, session, &id).await?;
-        let now = now_ms();
-        let needle = query.trim().to_lowercase();
-        let listed: Vec<&Branch> = opened
-            .branches
-            .entries
-            .iter()
-            .filter(|branch| needle.is_empty() || branch.name.to_lowercase().contains(&needle))
-            .collect();
-        let mine = |branch: &Branch| session.is_some_and(|s| !branch.creator.is_empty() && branch.creator.eq_ignore_ascii_case(&s.user_id));
-        // Past HEAD_SCAN_CAP the list is not sorted by age: no Active or Stale segment, and a link to one lists all.
-        let aged = listed.len() <= HEAD_SCAN_CAP;
-        let show = if aged { show } else { match show { pages_history::Show::Active | pages_history::Show::Stale => pages_history::Show::All, show => show } };
-        let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
-        let deadline = tokio::time::Instant::now() + READS_TIME;
-        let (repo, default) = (&opened.repo, &opened.default_branch);
-        // Active and Stale read the head of every branch the filter keeps: the page's reads when the segment needs
-        // them to pick its rows, a count under COUNT_BUDGET otherwise, read beside the page's own rows; none past
-        // HEAD_SCAN_CAP.
-        let (heads, selected, divergences, late, open_sources) = if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
-            let reads = listed.iter().map(|branch| head_of(repo, branch)).collect();
-            let ((heads, late), open_sources) = tokio::join!(heads_by(reads, deadline), merge_requests(&portal, session, &repository));
-            let wanted = show == pages_history::Show::Stale;
-            let selected: Vec<usize> = (0..listed.len())
+    let built =
+        async {
+            let opened = open(&portal, session, &id).await?;
+            let now = now_ms();
+            let needle = query.trim().to_lowercase();
+            let listed: Vec<&Branch> = opened
+                .branches
+                .entries
+                .iter()
+                .filter(|branch| needle.is_empty() || branch.name.to_lowercase().contains(&needle))
+                .collect();
+            let mine = |branch: &Branch| {
+                session.is_some_and(|s| !branch.creator.is_empty() && branch.creator.eq_ignore_ascii_case(&s.user_id))
+            };
+            // Past HEAD_SCAN_CAP the list is not sorted by age: no Active or Stale segment, and a link to one lists all.
+            let aged = listed.len() <= HEAD_SCAN_CAP;
+            let show = if aged {
+                show
+            } else {
+                match show {
+                    pages_history::Show::Active | pages_history::Show::Stale => pages_history::Show::All,
+                    show => show,
+                }
+            };
+            let repository = RepositoryId::parse(&id).map(|id| id.hex()).unwrap_or_default();
+            let deadline = tokio::time::Instant::now() + READS_TIME;
+            let (repo, default) = (&opened.repo, &opened.default_branch);
+            // Active and Stale read the head of every branch the filter keeps: the page's reads when the segment needs
+            // them to pick its rows, a count under COUNT_BUDGET otherwise, read beside the page's own rows; none past
+            // HEAD_SCAN_CAP.
+            let (heads, selected, divergences, late, open_sources) =
+                if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
+                    let reads = listed.iter().map(|branch| head_of(repo, branch)).collect();
+                    let ((heads, late), open_sources) =
+                        tokio::join!(heads_by(reads, deadline), merge_requests(&portal, session, &repository));
+                    let wanted = show == pages_history::Show::Stale;
+                    let selected: Vec<usize> = (0..listed.len())
                 .filter(|&i| matches!(&heads[i], Ok(Some(revision)) if pages_history::stale(revision, now) == wanted))
                 .collect();
-            let shown = selected.iter().skip(from).take(BRANCH_PAGE).map(|&i| divergence_of(repo, listed[i], default)).collect();
-            let (mut divergences, late_moves) = gather(shown, deadline).await;
-            divergences.resize_with(selected.len().saturating_sub(from).min(BRANCH_PAGE), || None);
-            (heads, selected, divergences, late || late_moves, open_sources)
-        } else {
-            let selected: Vec<usize> =
-                (0..listed.len()).filter(|&i| show != pages_history::Show::Mine || mine(listed[i])).collect();
+                    let shown = selected
+                        .iter()
+                        .skip(from)
+                        .take(BRANCH_PAGE)
+                        .map(|&i| divergence_of(repo, listed[i], default))
+                        .collect();
+                    let (mut divergences, late_moves) = gather(shown, deadline).await;
+                    divergences.resize_with(selected.len().saturating_sub(from).min(BRANCH_PAGE), || None);
+                    (heads, selected, divergences, late || late_moves, open_sources)
+                } else {
+                    let selected: Vec<usize> = (0..listed.len())
+                        .filter(|&i| show != pages_history::Show::Mine || mine(listed[i]))
+                        .collect();
+                    let shown: Vec<usize> = selected.iter().skip(from).take(BRANCH_PAGE).copied().collect();
+                    let details = shown
+                        .iter()
+                        .map(|&i| {
+                            let branch = listed[i];
+                            async move { tokio::join!(head_of(repo, branch), divergence_of(repo, branch, default)) }
+                        })
+                        .collect();
+                    let others: Vec<usize> = if aged {
+                        (0..listed.len()).filter(|i| !shown.contains(i)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let counting = others.iter().map(|&i| head_of(repo, listed[i])).collect();
+                    let ((mut details, late), (counted, _), open_sources) = tokio::join!(
+                        gather(details, deadline),
+                        heads_by(counting, tokio::time::Instant::now() + COUNT_BUDGET),
+                        merge_requests(&portal, session, &repository),
+                    );
+                    details.resize_with(shown.len(), || (Err(()), None));
+                    let mut heads: Vec<HeadRead> = (0..listed.len()).map(|_| Err(())).collect();
+                    for (i, head) in others.into_iter().zip(counted) {
+                        heads[i] = head;
+                    }
+                    let mut divergences = Vec::with_capacity(shown.len());
+                    for (i, (head, divergence)) in shown.into_iter().zip(details) {
+                        heads[i] = head;
+                        divergences.push(divergence);
+                    }
+                    (heads, selected, divergences, late, open_sources)
+                };
+            let unread = if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
+                heads.iter().filter(|head| head.is_err()).count()
+            } else {
+                0
+            };
+            let activity = activity(&heads, now).filter(|_| aged);
+            if aged && activity.is_none() {
+                read_budget::missed("the Active and Stale counts");
+            }
+            // The page's own notice says what the deadline left out; the shell's banner marks the page partial too.
+            if late {
+                read_budget::late("the branches' heads and movement", READS_TIME);
+            }
+            let counts = BranchCounts {
+                all: listed.len(),
+                mine: session.map(|_| listed.iter().filter(|branch| mine(branch)).count()),
+                active: activity.map(|(active, _)| active),
+                stale: activity.map(|(_, stale)| stale),
+                aged,
+            };
             let shown: Vec<usize> = selected.iter().skip(from).take(BRANCH_PAGE).copied().collect();
-            let details = shown
+            let inputs = shown
                 .iter()
-                .map(|&i| {
-                    let branch = listed[i];
-                    async move { tokio::join!(head_of(repo, branch), divergence_of(repo, branch, default)) }
+                .zip(&divergences)
+                .map(|(&i, divergence)| BranchInput {
+                    branch: listed[i],
+                    head: heads[i].as_ref().ok().and_then(Option::as_ref),
+                    divergence: *divergence,
                 })
-                .collect();
-            let others: Vec<usize> = if aged { (0..listed.len()).filter(|i| !shown.contains(i)).collect() } else { Vec::new() };
-            let counting = others.iter().map(|&i| head_of(repo, listed[i])).collect();
-            let ((mut details, late), (counted, _), open_sources) = tokio::join!(
-                gather(details, deadline),
-                heads_by(counting, tokio::time::Instant::now() + COUNT_BUDGET),
-                merge_requests(&portal, session, &repository),
-            );
-            details.resize_with(shown.len(), || (Err(()), None));
-            let mut heads: Vec<HeadRead> = (0..listed.len()).map(|_| Err(())).collect();
-            for (i, head) in others.into_iter().zip(counted) {
-                heads[i] = head;
-            }
-            let mut divergences = Vec::with_capacity(shown.len());
-            for (i, (head, divergence)) in shown.into_iter().zip(details) {
-                heads[i] = head;
-                divergences.push(divergence);
-            }
-            (heads, selected, divergences, late, open_sources)
-        };
-        let unread = if matches!(show, pages_history::Show::Active | pages_history::Show::Stale) {
-            heads.iter().filter(|head| head.is_err()).count()
-        } else {
-            0
-        };
-        let activity = activity(&heads, now).filter(|_| aged);
-        if aged && activity.is_none() {
-            read_budget::missed("the Active and Stale counts");
+                .collect::<Vec<_>>();
+            let authors = inputs
+                .iter()
+                .filter_map(|input| input.head)
+                .map(|r| r.created_by.as_str());
+            let names = opened.accounts(&portal, session).await.names(authors).await;
+            Ok::<_, BrowseError>(pages_history::branches(BranchesInput {
+                user: signed_in(&portal, session).await,
+                repo: opened.view(&portal),
+                default,
+                inputs: &inputs,
+                query: &query,
+                show,
+                counts,
+                total: selected.len(),
+                from,
+                unread,
+                cut: opened.branches.cut,
+                late,
+                names: &names,
+                merge_requests: open_sources.as_ref(),
+                now_ms: now,
+            }))
         }
-        // The page's own notice says what the deadline left out; the shell's banner marks the page partial too.
-        if late {
-            read_budget::late("the branches' heads and movement", READS_TIME);
-        }
-        let counts = BranchCounts {
-            all: listed.len(),
-            mine: session.map(|_| listed.iter().filter(|branch| mine(branch)).count()),
-            active: activity.map(|(active, _)| active),
-            stale: activity.map(|(_, stale)| stale),
-            aged,
-        };
-        let shown: Vec<usize> = selected.iter().skip(from).take(BRANCH_PAGE).copied().collect();
-        let inputs = shown
-            .iter()
-            .zip(&divergences)
-            .map(|(&i, divergence)| BranchInput {
-                branch: listed[i],
-                head: heads[i].as_ref().ok().and_then(Option::as_ref),
-                divergence: *divergence,
-            })
-            .collect::<Vec<_>>();
-        let authors = inputs.iter().filter_map(|input| input.head).map(|r| r.created_by.as_str());
-        let names = opened.accounts(&portal, session).await.names(authors).await;
-        Ok::<_, BrowseError>(pages_history::branches(BranchesInput {
-            user: signed_in(&portal, session).await,
-            repo: opened.view(&portal),
-            default,
-            inputs: &inputs,
-            query: &query,
-            show,
-            counts,
-            total: selected.len(),
-            from,
-            unread,
-            cut: opened.branches.cut,
-            late,
-            names: &names,
-            merge_requests: open_sources.as_ref(),
-            now_ms: now,
-        }))
-    }
-    .await;
+        .await;
     match built {
         Ok(model) => page(&portal, "branches.html", &model),
         Err(error) => failed(&portal, session, &error).await,
@@ -555,8 +628,8 @@ async fn branches(
 }
 
 #[cfg(test)]
-#[path = "history_pages_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "revision_comments_tests.rs"]
 mod revision_comments_tests;
+#[cfg(test)]
+#[path = "history_pages_tests.rs"]
+mod tests;

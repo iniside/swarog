@@ -20,7 +20,10 @@ async fn pool_of_one_and_observer() -> (PgPool, PgConnection) {
     let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None);
     cfg.db_pool_max = 1;
     let dsn = testdb::dsn();
-    let pool = pool_options(&cfg).connect(&dsn).await.expect("connect the pool under test");
+    let pool = pool_options(&cfg)
+        .connect(&dsn)
+        .await
+        .expect("connect the pool under test");
     let observer = PgConnection::connect(&dsn).await.expect("connect the observer");
     (pool, observer)
 }
@@ -66,7 +69,11 @@ async fn release_rolls_back_a_dropped_transaction_before_the_connection_idles() 
     wait_until_released(&pool).await;
 
     let (state, _) = backend_state(&mut observer, pid).await;
-    assert_eq!(state.as_deref(), Some("idle"), "the dropped transaction is still open on {pid}");
+    assert_eq!(
+        state.as_deref(),
+        Some("idle"),
+        "the dropped transaction is still open on {pid}"
+    );
     let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
         .bind(LOCK_KEY)
         .fetch_one(&mut observer)
@@ -96,7 +103,10 @@ async fn release_drains_a_dropped_stream_before_the_connection_idles() {
         let mut rows = sqlx::query("SELECT repeat('x', 1024) FROM generate_series(1, $1)")
             .bind(WIDE_ROWS)
             .fetch(&mut *conn);
-        rows.try_next().await.expect("first row").expect("the rowset is not empty");
+        rows.try_next()
+            .await
+            .expect("first row")
+            .expect("the rowset is not empty");
     }
     drop(conn);
     wait_until_released(&pool).await;

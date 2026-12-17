@@ -10,6 +10,7 @@ pub struct Route {
     pub path: &'static str,
 }
 
+#[rustfmt::skip]
 pub const ROUTES: &[Route] = &[
     Route { wire: "accounts.createAgent", method: Method::Post, path: "/accounts/agents" },
     Route { wire: "accounts.listAgents", method: Method::Get, path: "/accounts/agents" },
@@ -74,7 +75,10 @@ pub const ROUTES: &[Route] = &[
 ];
 
 pub fn route(wire: &str) -> &'static Route {
-    ROUTES.iter().find(|route| route.wire == wire).unwrap_or_else(|| panic!("tracker-cli: no route for {wire}"))
+    ROUTES
+        .iter()
+        .find(|route| route.wire == wire)
+        .unwrap_or_else(|| panic!("tracker-cli: no route for {wire}"))
 }
 
 #[cfg(test)]

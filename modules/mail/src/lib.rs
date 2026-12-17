@@ -199,9 +199,7 @@ impl Module for MailModule {
         // no DNS), and a host the transport cannot represent must fail the boot rather
         // than every send.
         if let Some(settings) = &cfg.provider {
-            let sender = settings
-                .provider
-                .sender(&settings.from, cfg.send_timeout)?;
+            let sender = settings.provider.sender(&settings.from, cfg.send_timeout)?;
             let _ = self.sender.set(sender);
         }
         self.cfg
@@ -211,9 +209,7 @@ impl Module for MailModule {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("mail requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("mail requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -244,8 +240,7 @@ impl Module for MailModule {
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
 
-        let provider: Arc<dyn controlplane::Provider> =
-            Arc::new(admin::MailAdmin::new(svc.clone(), &self.cfg()));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::MailAdmin::new(svc.clone(), &self.cfg()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
 
         // Contributed UNCONDITIONALLY, provider or not: the ingress is the same code in
@@ -273,9 +268,7 @@ impl Module for MailModule {
             tracing::warn!("mail: {NO_PROVIDER_READY}");
             ctx.contribute(
                 httpmw::READINESS_SLOT,
-                httpmw::ReadyCheck::new("mail", || async {
-                    Err(NO_PROVIDER_READY.to_string())
-                }),
+                httpmw::ReadyCheck::new("mail", || async { Err(NO_PROVIDER_READY.to_string()) }),
             );
         } else {
             let liveness = self.liveness.clone();
@@ -301,15 +294,12 @@ impl Module for MailModule {
         };
         // Never a silent return: a configured provider whose sender is missing would leave
         // the channel undrained behind a readiness check that reports drain health.
-        let sender = self.sender.get().ok_or_else(|| {
-            anyhow::anyhow!("mail.register must build a sender for a configured provider")
-        })?;
+        let sender = self
+            .sender
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("mail.register must build a sender for a configured provider"))?;
         let drain = worker::Drain {
-            pool: self
-                .pool
-                .get()
-                .expect("mail.register must run before start")
-                .clone(),
+            pool: self.pool.get().expect("mail.register must run before start").clone(),
             sender: sender.clone(),
             from: settings.from.clone(),
             send_timeout: cfg.send_timeout,

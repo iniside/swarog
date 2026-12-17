@@ -108,7 +108,13 @@ fn wire_methods_are_distinct_with_their_retry_modes() {
     served.sort_unstable_by_key(|(method, _)| *method);
     // Sorted and strictly increasing on both sides: the methods are distinct and the two lists
     // are equal row for row, a missing row, an extra op and a wrong mode alike.
-    assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "the table is sorted and distinct");
-    assert!(served.windows(2).all(|w| w[0].0 < w[1].0), "a wire method is served twice");
+    assert!(
+        table.windows(2).all(|w| w[0].0 < w[1].0),
+        "the table is sorted and distinct"
+    );
+    assert!(
+        served.windows(2).all(|w| w[0].0 < w[1].0),
+        "a wire method is served twice"
+    );
     assert_eq!(served, table);
 }

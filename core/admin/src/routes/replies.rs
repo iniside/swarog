@@ -38,10 +38,16 @@ pub(super) fn screen_with<V: Serialize>(p: &Portal, status: StatusCode, name: &s
 /// A toast always lands in `#modal-root`, whatever the request targeted, so it never
 /// replaces a panel form.
 pub(super) fn toast_as(p: &Portal, status: StatusCode, text: String, tone: &'static str) -> Response {
-    let view = ActionResultView { modal: None, toast: Some(text), tone };
+    let view = ActionResultView {
+        modal: None,
+        toast: Some(text),
+        tone,
+    };
     let mut resp = html(status, render::fragment(&p.st.env, "modal.html", "result", &view));
-    resp.headers_mut().insert("hx-retarget", HeaderValue::from_static("#modal-root"));
-    resp.headers_mut().insert("hx-reswap", HeaderValue::from_static("innerHTML"));
+    resp.headers_mut()
+        .insert("hx-retarget", HeaderValue::from_static("#modal-root"));
+    resp.headers_mut()
+        .insert("hx-reswap", HeaderValue::from_static("innerHTML"));
     resp
 }
 
@@ -79,7 +85,10 @@ pub(super) async fn missing_page(
             status => toast(p, status, miss.detail),
         };
     }
-    let crumbs = vec![Crumb { label: miss.title.to_string(), href: None }];
+    let crumbs = vec![Crumb {
+        label: miss.title.to_string(),
+        href: None,
+    }];
     let view = MissingView {
         shell: shell(p, ctx, snapshot, query, None, crumbs).await,
         title: miss.title.to_string(),

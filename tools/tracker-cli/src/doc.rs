@@ -7,9 +7,9 @@ use serde_json::json;
 
 use crate::args::{self, Args};
 use crate::http::Session;
+use crate::items::{model, on_behalf_of};
 use crate::plan::{self, Plan, Step, StepSpan};
 use crate::routes::route;
-use crate::items::{model, on_behalf_of};
 use crate::{emit, projects, Ctx, Fail};
 
 /// Reads and parses a plan file with no call to the server; every error is `<file>:<line>: <message>`, a usage error.
@@ -26,7 +26,9 @@ pub fn load(file: &str) -> Result<Plan, Fail> {
 fn in_server_format(file: &str, parsed: &Plan) -> Result<(), Fail> {
     match planmarkdown::format_difference(&parsed.markdown.text, &parsed.markdown.plan) {
         None => Ok(()),
-        Some(difference) => Err(Fail::usage(format!("{file}: not in the server's plan format, {difference}"))),
+        Some(difference) => Err(Fail::usage(format!(
+            "{file}: not in the server's plan format, {difference}"
+        ))),
     }
 }
 
@@ -39,7 +41,12 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     if !keyed.is_empty() {
         let session = Session::open(ctx)?;
         let project = projects::key(args, &session)?;
-        let answer = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": parsed.slug }))?;
+        let answer = projects::call(
+            &session,
+            &project,
+            route("tracker.getDocument"),
+            &json!({ "slug": parsed.slug }),
+        )?;
         let known: Vec<(&str, &str)> = answer["steps"]
             .as_array()
             .map(Vec::as_slice)
@@ -55,8 +62,14 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
                     return None;
                 }
                 Some(match known.iter().find(|(_, k)| *k == key) {
-                    Some((id, _)) => format!("{file}:{}: {key} is on step {id} of document {} in {project}, not step {}", span.line, parsed.slug, step.id),
-                    None => format!("{file}:{}: {key} is not a step of document {} in {project}", span.line, parsed.slug),
+                    Some((id, _)) => format!(
+                        "{file}:{}: {key} is on step {id} of document {} in {project}, not step {}",
+                        span.line, parsed.slug, step.id
+                    ),
+                    None => format!(
+                        "{file}:{}: {key} is not a step of document {} in {project}",
+                        span.line, parsed.slug
+                    ),
                 })
             })
             .collect();
@@ -69,7 +82,8 @@ pub fn check(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     for warning in &parsed.warnings {
         text.push_str(&format!("\nwarning: {warning}"));
     }
-    let document = json!({ "file": file, "slug": parsed.slug, "steps": steps, "keyed": keyed.len(), "warnings": parsed.warnings });
+    let document =
+        json!({ "file": file, "slug": parsed.slug, "steps": steps, "keyed": keyed.len(), "warnings": parsed.warnings });
     emit(ctx, out, &text, &document)
 }
 
@@ -92,7 +106,11 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
             json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end, "tags": step.tags })
         })
         .collect();
-    let sections: Vec<serde_json::Value> = plan.sections.iter().map(|section| json!({ "title": section.title, "body": section.body })).collect();
+    let sections: Vec<serde_json::Value> = plan
+        .sections
+        .iter()
+        .map(|section| json!({ "title": section.title, "body": section.body }))
+        .collect();
     let request = json!({
         "slug": parsed.slug,
         "doc_type": parsed.doc_type,
@@ -109,10 +127,16 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         "model": model(ctx, args)?,
     });
     let answer = match projects::call(&session, &project, route("tracker.syncDocument"), &request) {
-        Err(Fail::Failed { status: Some(409), message }) if message.contains(planmarkdown::PLAN_APPROVED) => {
+        Err(Fail::Failed {
+            status: Some(409),
+            message,
+        }) if message.contains(planmarkdown::PLAN_APPROVED) => {
             return Err(Fail::failed(format!("{file}: {message}")));
         }
-        Err(Fail::Failed { status: Some(409), message }) => {
+        Err(Fail::Failed {
+            status: Some(409),
+            message,
+        }) => {
             return Err(Fail::failed(format!(
                 "{file}: the file is behind the server (it was synced at version {version}); re-pull the plan and apply your edits to it: {message}"
             )));
@@ -129,7 +153,12 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let new_keys: Vec<(&StepSpan, &Step, &str)> = parsed
         .steps()
         .filter(|(step, _)| step.key.is_none())
-        .filter_map(|(step, span)| given.iter().find(|(id, _)| *id == step.id).map(|(_, key)| (span, step, *key)))
+        .filter_map(|(step, span)| {
+            given
+                .iter()
+                .find(|(id, _)| *id == step.id)
+                .map(|(_, key)| (span, step, *key))
+        })
         .collect();
     let new_version = answer["version"].as_i64();
     let wrote = match new_version {
@@ -144,10 +173,21 @@ pub fn sync(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
             ids.join(", ")
         )));
     }
-    let mut lines = vec![format!("{file}: synced {} in {project} (version {}, {} keys written)", parsed.slug, answer["version"], new_keys.len())];
+    let mut lines = vec![format!(
+        "{file}: synced {} in {project} (version {}, {} keys written)",
+        parsed.slug,
+        answer["version"],
+        new_keys.len()
+    )];
     lines.extend(parsed.warnings.iter().map(|warning| format!("warning: {warning}")));
     for (label, name) in [("obsoleted", "obsoleted"), ("kept", "kept")] {
-        let keys: Vec<&str> = answer[name].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(|k| k.as_str()).collect();
+        let keys: Vec<&str> = answer[name]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|k| k.as_str())
+            .collect();
         if !keys.is_empty() {
             lines.push(format!("{label}: {}", keys.join(" ")));
         }
@@ -167,27 +207,43 @@ fn split_ending(line: &str) -> (&str, &str) {
 fn insert_keys(text: &str, plan: &Plan, keys: &[(&StepSpan, &Step, &str)], version: i64) -> Result<String, String> {
     let mut lines: Vec<std::borrow::Cow<str>> = text.split_inclusive('\n').map(std::borrow::Cow::Borrowed).collect();
     for (span, step, key) in keys {
-        let line = lines.get(span.line - 1).ok_or_else(|| format!("line {} is gone", span.line))?;
+        let line = lines
+            .get(span.line - 1)
+            .ok_or_else(|| format!("line {} is gone", span.line))?;
         let marker = format!("Step {}", step.id);
-        let at = line.find(&marker).filter(|_| line.starts_with("###")).map(|at| at + marker.len());
+        let at = line
+            .find(&marker)
+            .filter(|_| line.starts_with("###"))
+            .map(|at| at + marker.len());
         match at {
             Some(at) if line[at..].starts_with(':') => {
                 let new = format!("{} ({key}){}", &line[..at], &line[at..]);
                 lines[span.line - 1] = new.into();
             }
-            _ => return Err(format!("line {} is no longer the heading of step {}", span.line, step.id)),
+            _ => {
+                return Err(format!(
+                    "line {} is no longer the heading of step {}",
+                    span.line, step.id
+                ))
+            }
         }
     }
     match plan.markdown.spans.version_line {
         Some(line) => {
-            let old = lines.get(line - 1).filter(|old| old.starts_with("Version:")).ok_or("the Version: line is gone")?;
+            let old = lines
+                .get(line - 1)
+                .filter(|old| old.starts_with("Version:"))
+                .ok_or("the Version: line is gone")?;
             let (_, old_ending) = split_ending(old);
             let new = format!("Version: {version}{old_ending}");
             lines[line - 1] = new.into();
         }
         None => {
             let title_line = plan.markdown.spans.title_line;
-            let title = lines.get(title_line.wrapping_sub(1)).filter(|line| line.starts_with("# ")).ok_or("the title line is gone")?;
+            let title = lines
+                .get(title_line.wrapping_sub(1))
+                .filter(|line| line.starts_with("# "))
+                .ok_or("the title line is gone")?;
             // The title line always has a newline: the `## Steps` section follows it.
             let ending = split_ending(title).1.to_string();
             lines.insert(title_line, format!("Version: {version}{ending}").into());

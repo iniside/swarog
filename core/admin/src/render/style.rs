@@ -1,5 +1,5 @@
-use controlplane::Tone;
 use super::*;
+use controlplane::Tone;
 
 // ---------------------------------------------------------------------------
 // Atoms
@@ -26,7 +26,10 @@ pub(crate) fn avatar_color(seed: &str) -> &'static str {
 
 /// The mockup's `initials` (`bundle.js:100`).
 pub(crate) fn initials(name: &str) -> String {
-    let kept: String = name.chars().filter(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '.' | '_')).collect();
+    let kept: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '.' | '_'))
+        .collect();
     let out: String = kept
         .split([' ', '.', '_'])
         .filter(|p| !p.is_empty())

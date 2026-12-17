@@ -5,13 +5,13 @@ use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use accountsapi::PublicJwk;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use lifecycle::Ddl;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
-use accountsapi::PublicJwk;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -26,9 +26,8 @@ pub(crate) const JWKS_CACHE_TTL: Duration = Duration::from_secs(60);
 /// How old a key's `created_at` must be before the signer uses it: a verifier may hold a
 /// snapshot up to [`accountsapi::TOKEN_STATE_MAX_AGE`] old, pulled through a JWKS read up to
 /// [`JWKS_CACHE_TTL`] old, and never refreshes on an unknown `kid`; 30 s of margin on top.
-pub(crate) const PUBLISH_WINDOW: Duration = Duration::from_secs(
-    accountsapi::TOKEN_STATE_MAX_AGE.as_secs() + JWKS_CACHE_TTL.as_secs() + 30,
-);
+pub(crate) const PUBLISH_WINDOW: Duration =
+    Duration::from_secs(accountsapi::TOKEN_STATE_MAX_AGE.as_secs() + JWKS_CACHE_TTL.as_secs() + 30);
 
 /// How old the active key's `created_at` (the rotation time) must be before the prune retires
 /// every `retiring` key: the old key signs until the new one is [`PUBLISH_WINDOW`] old and a
@@ -57,8 +56,7 @@ CREATE TABLE IF NOT EXISTS {schema}.signing_keys (
 	created_at timestamptz NOT NULL DEFAULT now()
 );";
 
-const SIGNING_KEYS_ONE_ACTIVE_DDL: &str =
-    "CREATE UNIQUE INDEX signing_keys_one_active_idx \
+const SIGNING_KEYS_ONE_ACTIVE_DDL: &str = "CREATE UNIQUE INDEX signing_keys_one_active_idx \
      ON {schema}.signing_keys (status) WHERE status = 'active'";
 
 /// Every column of `signing_keys` and its `information_schema` data type, by name.
@@ -115,7 +113,9 @@ pub(crate) fn kek_from(raw: Option<OsString>) -> anyhow::Result<Option<SigningKe
 
 fn kek_from_as(env: &str, raw: Option<OsString>) -> anyhow::Result<Option<SigningKek>> {
     let Some(raw) = raw else { return Ok(None) };
-    let raw = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {env}: not UTF-8"))?;
+    let raw = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {env}: not UTF-8"))?;
     SigningKek::parse(env, &raw).map(Some)
 }
 
@@ -136,7 +136,9 @@ fn required_kek_as(env: &str, raw: Option<OsString>) -> anyhow::Result<SigningKe
 /// The OIDC issuer an env value names: unset is [`accountsapi::DEFAULT_OIDC_ISSUER`]; any
 /// other value must be a canonical absolute http(s) URL whose path is exactly `/accounts/oidc`.
 pub(crate) fn oidc_issuer(raw: Option<OsString>) -> anyhow::Result<String> {
-    let Some(raw) = raw else { return Ok(accountsapi::DEFAULT_OIDC_ISSUER.to_string()) };
+    let Some(raw) = raw else {
+        return Ok(accountsapi::DEFAULT_OIDC_ISSUER.to_string());
+    };
     let raw = raw
         .into_string()
         .map_err(|_| anyhow::anyhow!("invalid {ISSUER_ENV}: not UTF-8"))?;
@@ -178,7 +180,12 @@ impl NewKey {
         let kid = thumbprint(&x, &y);
         let public_jwk = serde_json::to_value(es256_jwk(x, y, kid.clone()))?;
         let (nonce, sealed_key) = seal(kek, &kid, pkcs8.as_ref())?;
-        Ok(NewKey { kid, sealed_key, nonce, public_jwk })
+        Ok(NewKey {
+            kid,
+            sealed_key,
+            nonce,
+            public_jwk,
+        })
     }
 }
 
@@ -211,7 +218,12 @@ pub(crate) struct SigningKeys {
 
 impl SigningKeys {
     pub(crate) fn with_clock(pool: sqlx::PgPool, schema: &str, now: Clock) -> SigningKeys {
-        SigningKeys { pool, schema: schema.to_string(), now, cached: tokio::sync::Mutex::new(None) }
+        SigningKeys {
+            pool,
+            schema: schema.to_string(),
+            now,
+            cached: tokio::sync::Mutex::new(None),
+        }
     }
 
     pub(crate) async fn jwks(&self) -> anyhow::Result<Arc<JwkSet>> {
@@ -252,7 +264,10 @@ impl SigningKeys {
         .bind(KEYS_SHOWN)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(|(kid, status, created)| KeyRow { kid, status, created }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(kid, status, created)| KeyRow { kid, status, created })
+            .collect())
     }
 }
 
@@ -270,9 +285,7 @@ pub(crate) struct KeyRow {
 /// The base64url `x` and `y` of an uncompressed SEC1 P-256 point.
 fn point_coordinates(point: &[u8]) -> anyhow::Result<(String, String)> {
     match point {
-        [0x04, xy @ ..] if xy.len() == 64 => {
-            Ok((URL_SAFE_NO_PAD.encode(&xy[..32]), URL_SAFE_NO_PAD.encode(&xy[32..])))
-        }
+        [0x04, xy @ ..] if xy.len() == 64 => Ok((URL_SAFE_NO_PAD.encode(&xy[..32]), URL_SAFE_NO_PAD.encode(&xy[32..]))),
         _ => anyhow::bail!("accounts: the signing key's public point is not uncompressed P-256"),
     }
 }
@@ -285,11 +298,7 @@ pub(crate) fn thumbprint(x: &str, y: &str) -> String {
 }
 
 /// Seals `plaintext` under a fresh random nonce with `kid` as the AAD: `(nonce, ciphertext)`.
-pub(crate) fn seal(
-    kek: &SigningKek,
-    kid: &str,
-    plaintext: &[u8],
-) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+pub(crate) fn seal(kek: &SigningKek, kid: &str, plaintext: &[u8]) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
     let mut nonce = [0u8; NONCE_LEN];
     SystemRandom::new()
         .fill(&mut nonce)
@@ -310,17 +319,16 @@ pub(crate) fn seal(
 pub(crate) fn open(kek: &SigningKek, kid: &str, nonce: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
     let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
     let mut buf = sealed.to_vec();
-    let plain = kek.aead().open_in_place(nonce, Aad::from(kid.as_bytes()), &mut buf).ok()?;
+    let plain = kek
+        .aead()
+        .open_in_place(nonce, Aad::from(kid.as_bytes()), &mut buf)
+        .ok()?;
     Some(plain.to_vec())
 }
 
 /// Creates `{schema}.signing_keys` and its one-active index after refusing a table of
 /// another shape, then guarantees one active key and opens every live key under `kek`.
-pub(crate) async fn migrate_signing_keys(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    kek: &SigningKek,
-) -> anyhow::Result<()> {
+pub(crate) async fn migrate_signing_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
     refuse_stale_signing_keys(pool, schema).await?;
     Ddl::new(pool)
         .sql(on_schema(SIGNING_KEYS_DDL, schema))
@@ -382,23 +390,22 @@ pub(crate) struct Rotated {
 /// so two concurrent rotations both succeed, one after the other. The new key's `created_at`
 /// is read after the lock, so a later rotation's key is always the newer one. A table with no
 /// active row is an error and writes nothing.
-pub(crate) async fn rotate_signing_key(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    kek: &SigningKek,
-) -> anyhow::Result<Rotated> {
+pub(crate) async fn rotate_signing_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<Rotated> {
     let key = NewKey::generate(kek)?;
     let mut tx = pool.begin().await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"
+    )))
+    .execute(&mut *tx)
+    .await?;
     let retiring: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET status = 'retiring' WHERE status = 'active' RETURNING kid"
     )))
     .fetch_all(&mut *tx)
     .await?;
-    let [(retiring_kid,)] = <[(String,); 1]>::try_from(retiring).map_err(|rows| {
-        RotateRefusal::NotOneActive { schema: schema.to_string(), active: rows.len() }
+    let [(retiring_kid,)] = <[(String,); 1]>::try_from(retiring).map_err(|rows| RotateRefusal::NotOneActive {
+        schema: schema.to_string(),
+        active: rows.len(),
     })?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys \
@@ -412,7 +419,10 @@ pub(crate) async fn rotate_signing_key(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Rotated { retiring_kid, active_kid: key.kid })
+    Ok(Rotated {
+        retiring_kid,
+        active_kid: key.kid,
+    })
 }
 
 /// What [`reseal_signing_keys`] did: `kids` it re-sealed from the old KEK to the new one and
@@ -455,9 +465,11 @@ pub(crate) async fn reseal_in(
         );
     }
     let mut tx = pool.begin().await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"
+    )))
+    .execute(&mut *tx)
+    .await?;
     let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, sealed_key, nonce FROM {schema}.signing_keys ORDER BY kid COLLATE \"C\""
     )))
@@ -490,15 +502,15 @@ pub(crate) async fn reseal_in(
         .await?;
     }
     tx.commit().await?;
-    Ok(Resealed { kids: resealed.into_iter().map(|(kid, _, _)| kid).collect(), already })
+    Ok(Resealed {
+        kids: resealed.into_iter().map(|(kid, _, _)| kid).collect(),
+        already,
+    })
 }
 
 /// Turns every `retiring` key older than the active key `retired` once the active key's
 /// `created_at` is older than [`RETIRE_AFTER`]; the number of keys retired.
-pub(crate) async fn retire_signing_keys(
-    conn: &mut sqlx::PgConnection,
-    schema: &str,
-) -> sqlx::Result<u64> {
+pub(crate) async fn retire_signing_keys(conn: &mut sqlx::PgConnection, schema: &str) -> sqlx::Result<u64> {
     let retired = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys r SET status = 'retired' WHERE r.status = 'retiring' \
          AND EXISTS (SELECT 1 FROM {schema}.signing_keys a WHERE a.status = 'active' \
@@ -513,11 +525,7 @@ pub(crate) async fn retire_signing_keys(
 
 /// Inserts a new active ES256 key; does nothing when another boot's active row already holds
 /// the one-active index.
-async fn insert_active_key(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    kek: &SigningKek,
-) -> anyhow::Result<()> {
+async fn insert_active_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
     let key = NewKey::generate(kek)?;
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
@@ -534,11 +542,7 @@ async fn insert_active_key(
 
 /// Opens every `active` and `retiring` row of `{schema}.signing_keys` under `kek`, failing
 /// with the remedy on the first that does not open; the number of `active` rows.
-async fn open_live_keys(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    kek: &SigningKek,
-) -> anyhow::Result<usize> {
+async fn open_live_keys(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<usize> {
     let rows: Vec<(String, Vec<u8>, Vec<u8>, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT kid, sealed_key, nonce, status FROM {schema}.signing_keys \
          WHERE status IN ('active', 'retiring')"
@@ -547,9 +551,8 @@ async fn open_live_keys(
     .await?;
     let rng = SystemRandom::new();
     for (kid, sealed, nonce, _) in &rows {
-        let opened = open(kek, kid, nonce, sealed).filter(|der| {
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der, &rng).is_ok()
-        });
+        let opened = open(kek, kid, nonce, sealed)
+            .filter(|der| EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der, &rng).is_ok());
         if opened.is_none() {
             anyhow::bail!(
                 "accounts: signing key {kid} in {schema}.signing_keys does not open under \
@@ -563,20 +566,14 @@ async fn open_live_keys(
 
 /// Inserts an ES256 key only when every live row opens under `kek` and none is active, then
 /// re-reads and opens again: a boot whose insert lost the race opens the winner's key.
-async fn ensure_active_key(
-    pool: &sqlx::PgPool,
-    schema: &str,
-    kek: &SigningKek,
-) -> anyhow::Result<()> {
+async fn ensure_active_key(pool: &sqlx::PgPool, schema: &str, kek: &SigningKek) -> anyhow::Result<()> {
     let mut active = open_live_keys(pool, schema, kek).await?;
     if active == 0 {
         insert_active_key(pool, schema, kek).await?;
         active = open_live_keys(pool, schema, kek).await?;
     }
     if active != 1 {
-        anyhow::bail!(
-            "accounts: {schema}.signing_keys holds {active} active keys after boot ensured one"
-        );
+        anyhow::bail!("accounts: {schema}.signing_keys holds {active} active keys after boot ensured one");
     }
     Ok(())
 }

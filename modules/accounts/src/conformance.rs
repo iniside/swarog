@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use accountsapi::{AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ServiceTokens as _, TokenVerifier as _};
+use accountsapi::{
+    AgentAccounts as _, Agents as _, Auth as _, ClientDirectory as _, Directory as _, Profile as _, ServiceTokens as _,
+    TokenVerifier as _,
+};
 use controlplane::{EntityRef, InvokeCall, Provider as _};
 use opsapi::Identity;
 use sqlx::PgPool;
@@ -64,8 +67,7 @@ fn fixture_vars() -> std::collections::BTreeMap<String, String> {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
-    let families: std::collections::BTreeSet<&str> =
-        vars.keys().map(|key| env_family(key)).collect();
+    let families: std::collections::BTreeSet<&str> = vars.keys().map(|key| env_family(key)).collect();
     for key in crate::providers::provider_env_keys() {
         assert!(
             families.contains(env_family(key)),
@@ -112,8 +114,7 @@ fn with_lazy_pool<T>(f: impl FnOnce(&PgPool) -> T) -> T {
     f(&pool)
 }
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 fn service_without_providers() -> Service {
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
@@ -225,7 +226,11 @@ pub fn conformance_credential_rejected(op: CredentialOp, provider: &str, len: us
     let outcome = rt.block_on(async {
         match op {
             CredentialOp::Link => svc
-                .link(Identity::user("conformance-credential-probe"), provider.into(), credential)
+                .link(
+                    Identity::user("conformance-credential-probe"),
+                    provider.into(),
+                    credential,
+                )
                 .await
                 .map(drop),
             CredentialOp::LoginFederated => svc
@@ -251,7 +256,10 @@ where
         .expect("current-thread runtime");
     let svc = {
         let _guard = rt.enter();
-        Service { open_registration: true, ..service_on(dead_pool()) }
+        Service {
+            open_registration: true,
+            ..service_on(dead_pool())
+        }
     };
     rt.block_on(op(svc))
 }
@@ -262,9 +270,7 @@ where
 /// reaches the dead store and answers `Internal`. Delete a cap from the login path and the
 /// over-cap value reaches the store too, turning its case red.
 fn login_refused(email: String, password: String) -> bool {
-    let outcome = on_dead_service(|svc| async move {
-        svc.login(email, password, "c".to_string()).await.map(drop)
-    });
+    let outcome = on_dead_service(|svc| async move { svc.login(email, password, "c".to_string()).await.map(drop) });
     matches!(
         outcome,
         Err(error) if error.status == opsapi::Status::Unauthorized && error.msg == "invalid credentials"
@@ -276,7 +282,9 @@ fn login_refused(email: String, password: String) -> bool {
 /// hashed and reaches the dead store as `Internal`: only the cap under test answers `msg`.
 fn register_refused(email: String, password: String, display_name: String, msg: &str) -> bool {
     let outcome = on_dead_service(|svc| async move {
-        svc.register(email, password, display_name, "c".to_string()).await.map(drop)
+        svc.register(email, password, display_name, "c".to_string())
+            .await
+            .map(drop)
     });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == msg)
 }
@@ -296,7 +304,12 @@ pub fn conformance_login_password_rejected(len: usize) -> bool {
 /// `accounts.register`'s email cap, executed through the op.
 #[doc(hidden)]
 pub fn conformance_register_email_rejected(len: usize) -> bool {
-    register_refused("a".repeat(len), "pw".to_string(), "Cap".to_string(), "email or password too long")
+    register_refused(
+        "a".repeat(len),
+        "pw".to_string(),
+        "Cap".to_string(),
+        "email or password too long",
+    )
 }
 
 /// `accounts.register`'s password cap, executed through the op.
@@ -396,7 +409,10 @@ pub(crate) fn client_id_outcome(op: ClientIdOp, len: usize) -> Result<(), opsapi
         .expect("current-thread runtime");
     let svc = {
         let _guard = rt.enter();
-        Service { open_registration: true, ..service_on(dead_pool()) }
+        Service {
+            open_registration: true,
+            ..service_on(dead_pool())
+        }
     };
     let client_id = "c".repeat(len);
     rt.block_on(async {
@@ -405,12 +421,14 @@ pub(crate) fn client_id_outcome(op: ClientIdOp, len: usize) -> Result<(), opsapi
                 .register("cap@test.local".into(), "pw".into(), "Cap".into(), client_id)
                 .await
                 .map(drop),
-            ClientIdOp::Login => {
-                svc.login("cap@test.local".into(), "pw".into(), client_id).await.map(drop)
-            }
-            ClientIdOp::LoginFederated => {
-                svc.login_federated(GUEST.into(), "credential".into(), client_id).await.map(drop)
-            }
+            ClientIdOp::Login => svc
+                .login("cap@test.local".into(), "pw".into(), client_id)
+                .await
+                .map(drop),
+            ClientIdOp::LoginFederated => svc
+                .login_federated(GUEST.into(), "credential".into(), client_id)
+                .await
+                .map(drop),
             ClientIdOp::CreateGuest => svc.create_guest(client_id).await.map(drop),
         }
     })
@@ -486,7 +504,10 @@ fn revoke_refused(input: BTreeMap<String, String>, user: String, family: String)
     let call = InvokeCall {
         module: "accounts".to_string(),
         action: REVOKE_SESSION.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: user }),
+        entity: Some(EntityRef {
+            kind: "user".to_string(),
+            id: user,
+        }),
         input,
         expected_revision: None,
         reason: None,
@@ -563,7 +584,11 @@ pub fn conformance_admin_create_email_rejected(len: usize) -> bool {
 /// The display-name cap of the admin's Create account, on the same authority.
 #[doc(hidden)]
 pub fn conformance_admin_create_display_name_rejected(len: usize) -> bool {
-    create_field_refused(FIELD_DISPLAY_NAME, "probe@conformance.local".to_string(), "a".repeat(len))
+    create_field_refused(
+        FIELD_DISPLAY_NAME,
+        "probe@conformance.local".to_string(),
+        "a".repeat(len),
+    )
 }
 
 /// Whether `accountsapi::Auth::delete_account` rejects a ticket of `len` bytes, driven
@@ -582,10 +607,8 @@ pub fn conformance_delete_ticket_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         service_on(dead_pool())
     };
-    let outcome = rt.block_on(svc.delete_account(
-        Identity::user("00000000-0000-0000-0000-000000000000"),
-        "a".repeat(len),
-    ));
+    let outcome =
+        rt.block_on(svc.delete_account(Identity::user("00000000-0000-0000-0000-000000000000"), "a".repeat(len)));
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)
 }
 
@@ -637,7 +660,8 @@ pub fn conformance_find_client_rejected(len: usize) -> bool {
 pub fn conformance_verify_token_rejected(len: usize) -> bool {
     let token = "t".repeat(len);
     let outcome = on_dead_service(|svc| async move {
-        svc.verify_access_token(token, vec!["https://lore.example".to_string()]).await
+        svc.verify_access_token(token, vec!["https://lore.example".to_string()])
+            .await
     });
     matches!(outcome, Ok(None))
 }
@@ -665,7 +689,12 @@ fn mint_refused(client_id: String, secret: String, audience: String, status: ops
 #[doc(hidden)]
 pub fn conformance_mint_client_id_rejected(len: usize) -> bool {
     let audience = "https://lore.example".to_string();
-    mint_refused("c".repeat(len), "cs_secret".to_string(), audience, opsapi::Status::Unauthorized)
+    mint_refused(
+        "c".repeat(len),
+        "cs_secret".to_string(),
+        audience,
+        opsapi::Status::Unauthorized,
+    )
 }
 
 /// `accountsapi::MAX_CLIENT_SECRET_BYTES`, executed through `ServiceTokens::mint_service_token`.
@@ -674,7 +703,12 @@ pub fn conformance_mint_client_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_mint_client_secret_rejected(len: usize) -> bool {
     let audience = "https://lore.example".to_string();
-    mint_refused("c_svc".to_string(), "s".repeat(len), audience, opsapi::Status::Unauthorized)
+    mint_refused(
+        "c_svc".to_string(),
+        "s".repeat(len),
+        audience,
+        opsapi::Status::Unauthorized,
+    )
 }
 
 /// `authzapi::MAX_RESOURCE_AUDIENCE_BYTES`, executed through `ServiceTokens::mint_service_token`
@@ -684,7 +718,12 @@ pub fn conformance_mint_client_secret_rejected(len: usize) -> bool {
 pub fn conformance_mint_audience_rejected(len: usize) -> bool {
     let prefix = "https://lore.example/";
     let audience = format!("{prefix}{}", "a".repeat(len.saturating_sub(prefix.len())));
-    mint_refused("c_svc".to_string(), "cs_secret".to_string(), audience, opsapi::Status::Invalid)
+    mint_refused(
+        "c_svc".to_string(),
+        "cs_secret".to_string(),
+        audience,
+        opsapi::Status::Invalid,
+    )
 }
 
 /// `accountsapi::MAX_LOOKUP_IDS`, an ITEM count, executed through `Agents::parents_of` itself with
@@ -692,7 +731,9 @@ pub fn conformance_mint_audience_rejected(len: usize) -> bool {
 /// store as `Internal`; over the cap only the batch bound answers `Invalid`.
 #[doc(hidden)]
 pub fn conformance_parents_of_rejected(count: usize) -> bool {
-    let ids: Vec<String> = (0..count).map(|i| format!("00000000-0000-4000-8000-{i:012x}")).collect();
+    let ids: Vec<String> = (0..count)
+        .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+        .collect();
     directory_rejected(|svc| async move { svc.parents_of(ids).await })
 }
 
@@ -734,8 +775,7 @@ pub fn conformance_opaque_token_rejected(len: usize) -> bool {
 /// KnownButUnconfigured arm — the 503 this case pins, distinct from the 400 an
 /// unknown name gets.
 #[doc(hidden)]
-pub async fn conformance_login_federated_unconfigured_provider(
-) -> Result<accountsapi::Session, opsapi::Error> {
+pub async fn conformance_login_federated_unconfigured_provider() -> Result<accountsapi::Session, opsapi::Error> {
     service_without_providers()
         .login_federated(
             EPIC.to_string(),
@@ -767,12 +807,9 @@ pub fn conformance_update_profile_name_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_revoke_session_family_id_rejected(len: usize) -> bool {
     let outcome = on_dead_service(|svc| async move {
-        svc.revoke_session(
-            Identity::user("00000000-0000-4000-8000-000000000000"),
-            uuid_shaped(len),
-        )
-        .await
-        .map(drop)
+        svc.revoke_session(Identity::user("00000000-0000-4000-8000-000000000000"), uuid_shaped(len))
+            .await
+            .map(drop)
     });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid session id")
 }
@@ -818,12 +855,9 @@ pub fn conformance_create_pat_resource_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_revoke_pat_id_rejected(len: usize) -> bool {
     let outcome = on_dead_service(|svc| async move {
-        svc.revoke_pat(
-            Identity::user("00000000-0000-4000-8000-000000000000"),
-            uuid_shaped(len),
-        )
-        .await
-        .map(drop)
+        svc.revoke_pat(Identity::user("00000000-0000-4000-8000-000000000000"), uuid_shaped(len))
+            .await
+            .map(drop)
     });
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid && error.msg == "invalid pat id")
 }

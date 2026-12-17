@@ -17,8 +17,15 @@ fn resource_audience() -> String {
 }
 
 fn granted(audience: &str) -> Answer {
-    let grant = ResourceGrant { resource_id: "urc-*".to_string(), permission: vec!["read".to_string()] };
-    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant })
+    let grant = ResourceGrant {
+        resource_id: "urc-*".to_string(),
+        permission: vec!["read".to_string()],
+    };
+    Answer::Access(ResourceAccess::Granted {
+        audience: audience.to_string(),
+        root_domains: Vec::new(),
+        grant,
+    })
 }
 
 /// A wired service asking `fake` and a confidential client listing only the grant.
@@ -31,8 +38,14 @@ async fn setup(pool: &PgPool, answer: Answer) -> (Context, Arc<Service>, Arc<Fak
     (ctx, svc, fake, client_id)
 }
 
-async fn mint(svc: &Service, client_id: &str, secret: &str, audience: &str) -> Result<accountsapi::ServiceToken, Error> {
-    svc.mint_service_token(client_id.to_string(), secret.to_string(), audience.to_string()).await
+async fn mint(
+    svc: &Service,
+    client_id: &str,
+    secret: &str,
+    audience: &str,
+) -> Result<accountsapi::ServiceToken, Error> {
+    svc.mint_service_token(client_id.to_string(), secret.to_string(), audience.to_string())
+        .await
 }
 
 /// A client holding a global lorehub role gets the service token `/token` mints: of the client
@@ -46,16 +59,31 @@ async fn a_granted_client_gets_a_verifiable_service_token_for_the_audience() {
 
     let minted = mint(&svc, &client_id, SECRET, &audience).await.unwrap();
     let claims = unverified_claims(&minted.token);
-    let verified = svc.verify_access_token(minted.token.clone(), vec![audience.clone()]).await.unwrap();
+    let verified = svc
+        .verify_access_token(minted.token.clone(), vec![audience.clone()])
+        .await
+        .unwrap();
     delete_client(&pool, &client_id).await;
 
     assert_eq!(minted.expires_in_secs, ACCESS_TTL_SECS);
     assert_eq!(claims["aud"], audience.as_str());
     assert_eq!(claims["sub"], client_id.as_str());
     assert_eq!(claims["is_service_account"], true);
-    assert_eq!(claims["resources"], serde_json::json!([{ "resource_id": "urc-*", "permission": ["read"] }]));
-    assert_eq!(verified, Some(VerifiedSubject { kind: SubjectKind::Client, id: client_id.clone() }));
-    let principal = authzapi::Principal { kind: authzapi::PrincipalKind::Client, id: client_id };
+    assert_eq!(
+        claims["resources"],
+        serde_json::json!([{ "resource_id": "urc-*", "permission": ["read"] }])
+    );
+    assert_eq!(
+        verified,
+        Some(VerifiedSubject {
+            kind: SubjectKind::Client,
+            id: client_id.clone()
+        })
+    );
+    let principal = authzapi::Principal {
+        kind: authzapi::PrincipalKind::Client,
+        id: client_id,
+    };
     assert_eq!(fake.asked_audience(), [(principal, audience)]);
 }
 
@@ -71,7 +99,9 @@ async fn a_client_refusal_is_one_unauthorized_before_authz() {
 
     let refusals = [
         mint(&svc, &client_id, "cs_wrong", &audience).await.unwrap_err(),
-        mint(&svc, &format!("t-unknown-{}", suffix()), SECRET, &audience).await.unwrap_err(),
+        mint(&svc, &format!("t-unknown-{}", suffix()), SECRET, &audience)
+            .await
+            .unwrap_err(),
         mint(&svc, &unlisted, SECRET, &audience).await.unwrap_err(),
         mint(&svc, &public, SECRET, &audience).await.unwrap_err(),
     ];
@@ -80,9 +110,16 @@ async fn a_client_refusal_is_one_unauthorized_before_authz() {
     }
 
     for refusal in &refusals {
-        assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
+        assert_eq!(
+            (refusal.status, refusal.msg.as_str()),
+            (Status::Unauthorized, "client refused")
+        );
     }
-    assert!(fake.asked_audience().is_empty() && fake.asked().is_empty(), "authz asked: {:?}", fake.asked_audience());
+    assert!(
+        fake.asked_audience().is_empty() && fake.asked().is_empty(),
+        "authz asked: {:?}",
+        fake.asked_audience()
+    );
 }
 
 /// A client deleted through the service is refused like an unknown one.
@@ -94,7 +131,10 @@ async fn a_deleted_client_is_refused() {
     assert!(svc.delete_client(&client_id).await.unwrap(), "the client is deleted");
 
     let refusal = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
-    assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
+    assert_eq!(
+        (refusal.status, refusal.msg.as_str()),
+        (Status::Unauthorized, "client refused")
+    );
 }
 
 /// A client holding no lorehub role authz admits, or one authz lets only list, gets no token, so no
@@ -107,22 +147,37 @@ async fn a_client_without_access_or_an_unknown_audience_gets_no_token() {
     let (_ctx, svc, fake, client_id) = setup(&pool, Answer::Access(ResourceAccess::Denied)).await;
 
     let denied = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
-    fake.answer(Answer::Access(ResourceAccess::Listing { audience: audience.clone(), root_domains: Vec::new() }));
+    fake.answer(Answer::Access(ResourceAccess::Listing {
+        audience: audience.clone(),
+        root_domains: Vec::new(),
+    }));
     let listed = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
     fake.answer(Answer::Access(ResourceAccess::NotAResource));
     let unknown = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
     let asked = fake.asked_audience().len();
-    let padded = mint(&svc, &client_id, SECRET, &format!(" {audience}")).await.unwrap_err();
-    let belled = mint(&svc, &client_id, SECRET, &format!("{audience}\u{7}")).await.unwrap_err();
+    let padded = mint(&svc, &client_id, SECRET, &format!(" {audience}"))
+        .await
+        .unwrap_err();
+    let belled = mint(&svc, &client_id, SECRET, &format!("{audience}\u{7}"))
+        .await
+        .unwrap_err();
     let asked_after = fake.asked_audience().len();
     delete_client(&pool, &client_id).await;
 
     assert_eq!(denied.status, Status::Forbidden);
-    assert_eq!(listed.status, Status::Forbidden, "a list-only answer is no token for the bridge");
+    assert_eq!(
+        listed.status,
+        Status::Forbidden,
+        "a list-only answer is no token for the bridge"
+    );
     assert_eq!(unknown.status, Status::Invalid);
     assert_eq!(padded.status, Status::Invalid);
     assert_eq!(belled.status, Status::Invalid);
-    assert_eq!((asked, asked_after), (3, 3), "a padded or control-character audience never reaches authz");
+    assert_eq!(
+        (asked, asked_after),
+        (3, 3),
+        "a padded or control-character audience never reaches authz"
+    );
 }
 
 /// authz is asked outside the mint's transaction, which re-checks the client: a client deleted
@@ -136,14 +191,24 @@ async fn a_client_deleted_while_authz_answers_is_refused() {
     fake.during(Arc::new(move || {
         let (svc, client_id) = (hook_svc.clone(), hook_client.clone());
         Box::pin(async move {
-            assert!(svc.delete_client(&client_id).await.unwrap(), "the client is deleted while authz answers");
+            assert!(
+                svc.delete_client(&client_id).await.unwrap(),
+                "the client is deleted while authz answers"
+            );
         })
     }));
 
     let refusal = mint(&svc, &client_id, SECRET, &audience).await.unwrap_err();
 
-    assert_eq!(fake.asked_audience().len(), 1, "authz answered before the mint's re-check");
-    assert_eq!((refusal.status, refusal.msg.as_str()), (Status::Unauthorized, "client refused"));
+    assert_eq!(
+        fake.asked_audience().len(),
+        1,
+        "authz answered before the mint's re-check"
+    );
+    assert_eq!(
+        (refusal.status, refusal.msg.as_str()),
+        (Status::Unauthorized, "client refused")
+    );
 }
 
 /// An authz that cannot answer, or a process that resolved no authz query, is `Unavailable`,

@@ -17,8 +17,21 @@ fn commits_rejected(model: String, agent_type: String, kind: String, cursor: Str
 
 fn commits_plan_rejected(model: String, agent_type: String, kind: String, plan: String, cursor: String) -> bool {
     invalid(|svc, id| async move {
-        svc.commits(id, NO_PROJECT.into(), String::new(), model, agent_type, kind, String::new(), String::new(), String::new(), plan, cursor, 0)
-            .await
+        svc.commits(
+            id,
+            NO_PROJECT.into(),
+            String::new(),
+            model,
+            agent_type,
+            kind,
+            String::new(),
+            String::new(),
+            String::new(),
+            plan,
+            cursor,
+            0,
+        )
+        .await
     })
 }
 
@@ -36,7 +49,10 @@ pub fn conformance_get_document_slug_rejected(len: usize) -> bool {
 
 /// `Items::list_documents` of `NO_PROJECT` with the `doc_type`, `query` and `cursor` given.
 fn list_documents_rejected(doc_type: String, query: String, cursor: String) -> bool {
-    invalid(|svc, id| async move { svc.list_documents(id, NO_PROJECT.into(), doc_type, query, cursor, 0).await })
+    invalid(|svc, id| async move {
+        svc.list_documents(id, NO_PROJECT.into(), doc_type, query, cursor, 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_DOC_TYPE_BYTES`, through `Items::list_documents`.
@@ -121,11 +137,34 @@ fn sync_document_rejected(set: impl FnOnce(&mut SyncDocument)) -> bool {
     set(&mut d);
     invalid(|svc, id| async move {
         let SyncDocument {
-            project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area, sections,
+            project,
+            slug,
+            doc_type,
+            title,
+            body,
+            steps,
+            expected_version,
+            on_behalf_of,
+            model,
+            priority,
+            area,
+            sections,
         } = d;
         svc.sync_document(
-            id, project, slug, doc_type, String::new(), title, body, steps, expected_version, on_behalf_of, model, priority,
-            area, sections,
+            id,
+            project,
+            slug,
+            doc_type,
+            String::new(),
+            title,
+            body,
+            steps,
+            expected_version,
+            on_behalf_of,
+            model,
+            priority,
+            area,
+            sections,
         )
         .await
     })
@@ -166,7 +205,11 @@ pub fn conformance_sync_document_on_behalf_of_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
     sync_document_rejected(|d| {
-        d.steps = vec![trackerapi::DocStep { id: "1".into(), title: filler(len), ..Default::default() }]
+        d.steps = vec![trackerapi::DocStep {
+            id: "1".into(),
+            title: filler(len),
+            ..Default::default()
+        }]
     })
 }
 
@@ -174,20 +217,35 @@ pub fn conformance_sync_document_step_title_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_sync_document_step_tag_rejected(len: usize) -> bool {
     sync_document_rejected(|d| {
-        d.steps = vec![trackerapi::DocStep { id: "1".into(), title: "t".into(), tags: vec![filler(len)], ..Default::default() }]
+        d.steps = vec![trackerapi::DocStep {
+            id: "1".into(),
+            title: "t".into(),
+            tags: vec![filler(len)],
+            ..Default::default()
+        }]
     })
 }
 
 /// `trackerapi::MAX_TITLE_BYTES`, through `Items::sync_document`'s one section title.
 #[doc(hidden)]
 pub fn conformance_sync_document_section_title_rejected(len: usize) -> bool {
-    sync_document_rejected(|d| d.sections = vec![trackerapi::DocSection { title: filler(len), body: String::new() }])
+    sync_document_rejected(|d| {
+        d.sections = vec![trackerapi::DocSection {
+            title: filler(len),
+            body: String::new(),
+        }]
+    })
 }
 
 /// `trackerapi::MAX_DOC_BODY_BYTES`, through `Items::sync_document`'s one section body.
 #[doc(hidden)]
 pub fn conformance_sync_document_section_body_rejected(len: usize) -> bool {
-    sync_document_rejected(|d| d.sections = vec![trackerapi::DocSection { title: "Context".into(), body: filler(len) }])
+    sync_document_rejected(|d| {
+        d.sections = vec![trackerapi::DocSection {
+            title: "Context".into(),
+            body: filler(len),
+        }]
+    })
 }
 
 /// `trackerapi::MAX_DOC_STEPS`, through `Items::sync_document` with `len` steps `1`, `2`…, each an empty text at the
@@ -196,7 +254,11 @@ pub fn conformance_sync_document_section_body_rejected(len: usize) -> bool {
 pub fn conformance_sync_document_steps_rejected(len: usize) -> bool {
     sync_document_rejected(|d| {
         d.steps = (1..=len)
-            .map(|n| trackerapi::DocStep { id: n.to_string(), title: "t".into(), ..Default::default() })
+            .map(|n| trackerapi::DocStep {
+                id: n.to_string(),
+                title: "t".into(),
+                ..Default::default()
+            })
             .collect()
     })
 }
@@ -225,8 +287,14 @@ fn edit_plan_rejected(set: impl FnOnce(&mut PlanEditProbe)) -> bool {
     };
     set(&mut p);
     invalid(|svc, id| async move {
-        let PlanEditProbe { slug, edit, on_behalf_of, model } = p;
-        svc.edit_plan(id, NO_PROJECT.into(), slug, 0, edit, on_behalf_of, model).await
+        let PlanEditProbe {
+            slug,
+            edit,
+            on_behalf_of,
+            model,
+        } = p;
+        svc.edit_plan(id, NO_PROJECT.into(), slug, 0, edit, on_behalf_of, model)
+            .await
     })
 }
 
@@ -316,8 +384,17 @@ fn document_decision_rejected(set: impl FnOnce(&mut DocumentDecision)) -> bool {
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model } = write;
-        svc.document_decision(id, project, slug, decided_by, what, quote, on_behalf_of, model).await
+        let DocumentDecision {
+            project,
+            slug,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        } = write;
+        svc.document_decision(id, project, slug, decided_by, what, quote, on_behalf_of, model)
+            .await
     })
 }
 
@@ -369,8 +446,16 @@ fn set_document_status_rejected(set: impl FnOnce(&mut SetDocumentStatus)) -> boo
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let SetDocumentStatus { project, slug, from_status, status, on_behalf_of, model } = write;
-        svc.set_document_status(id, project, slug, from_status, status, on_behalf_of, model).await
+        let SetDocumentStatus {
+            project,
+            slug,
+            from_status,
+            status,
+            on_behalf_of,
+            model,
+        } = write;
+        svc.set_document_status(id, project, slug, from_status, status, on_behalf_of, model)
+            .await
     })
 }
 
@@ -404,8 +489,16 @@ fn record_decision_rejected(set: impl FnOnce(&mut RecordDecision)) -> bool {
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let RecordDecision { key, decided_by, what, quote, on_behalf_of, model } = write;
-        svc.record_decision(id, key, decided_by, what, quote, on_behalf_of, model).await
+        let RecordDecision {
+            key,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        } = write;
+        svc.record_decision(id, key, decided_by, what, quote, on_behalf_of, model)
+            .await
     })
 }
 
@@ -480,7 +573,10 @@ pub fn conformance_decisions_query_rejected(len: usize) -> bool {
 /// project is read, so an at-cap filler reaches `visible` and answers NotFound.
 #[doc(hidden)]
 pub fn conformance_decisions_cursor_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.decisions(id, NO_PROJECT.into(), String::new(), filler(len), 0).await })
+    invalid(|svc, id| async move {
+        svc.decisions(id, NO_PROJECT.into(), String::new(), filler(len), 0)
+            .await
+    })
 }
 
 /// `ID_HEX_BYTES`, through `User::project_by_repository` (the filler is lowercase hex): at the one
@@ -529,7 +625,10 @@ pub fn conformance_public_decisions_query_rejected(len: usize) -> bool {
 /// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_decisions`.
 #[doc(hidden)]
 pub fn conformance_public_decisions_cursor_rejected(len: usize) -> bool {
-    invalid(|svc, _| async move { svc.public_decisions(NO_PROJECT.into(), String::new(), filler(len), 0).await })
+    invalid(|svc, _| async move {
+        svc.public_decisions(NO_PROJECT.into(), String::new(), filler(len), 0)
+            .await
+    })
 }
 
 fn public_commits_rejected(model: String, agent_type: String, kind: String, plan: String, cursor: String) -> bool {
@@ -602,13 +701,19 @@ pub fn conformance_public_item_links_cursor_rejected(len: usize) -> bool {
 /// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::items_linked_to` with `to_kind` `lore-review`.
 #[doc(hidden)]
 pub fn conformance_items_linked_to_to_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.items_linked_to(id, NO_PROJECT.into(), "lore-review".into(), filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.items_linked_to(id, NO_PROJECT.into(), "lore-review".into(), filler(len))
+            .await
+    })
 }
 
 /// `trackerapi::MAX_REF_BYTES` on `to`, through `Items::public_items_linked_to` with `to_kind` `lore-review`.
 #[doc(hidden)]
 pub fn conformance_public_items_linked_to_to_rejected(len: usize) -> bool {
-    invalid(|svc, _| async move { svc.public_items_linked_to(NO_PROJECT.into(), "lore-review".into(), filler(len)).await })
+    invalid(|svc, _| async move {
+        svc.public_items_linked_to(NO_PROJECT.into(), "lore-review".into(), filler(len))
+            .await
+    })
 }
 
 /// `trackerapi::MAX_SLUG_BYTES`, through `Items::public_document`.
@@ -618,7 +723,10 @@ pub fn conformance_public_document_slug_rejected(len: usize) -> bool {
 }
 
 fn public_documents_rejected(doc_type: String, query: String, cursor: String) -> bool {
-    invalid(|svc, _| async move { svc.public_documents(NO_PROJECT.into(), doc_type, query, cursor, 0).await })
+    invalid(|svc, _| async move {
+        svc.public_documents(NO_PROJECT.into(), doc_type, query, cursor, 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_DOC_TYPE_BYTES`, through `Items::public_documents`.
@@ -658,32 +766,65 @@ pub fn conformance_public_document_revisions_cursor_rejected(len: usize) -> bool
 /// `trackerapi::MAX_AREA_PATH_BYTES` on one pattern, through `User::set_area_paths`.
 #[doc(hidden)]
 pub fn conformance_set_area_paths_pattern_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), vec![filler(len)]).await })
+    invalid(|svc, id| async move {
+        svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), vec![filler(len)])
+            .await
+    })
 }
 
 /// `trackerapi::MAX_AREA_PATHS` distinct patterns, through `User::set_area_paths`.
 #[doc(hidden)]
 pub fn conformance_set_area_paths_pattern_count_rejected(len: usize) -> bool {
     let patterns = (0..len).map(|i| format!("p{i}")).collect();
-    invalid(|svc, id| async move { svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), patterns).await })
+    invalid(|svc, id| async move {
+        svc.set_area_paths(id, NO_PROJECT.into(), NO_PROJECT.into(), patterns)
+            .await
+    })
 }
 
 /// `User::record_step_event` on `NO_ITEM` with a valid command and exit code and the given values; past its guards
 /// the op answers NotFound for the item.
-fn step_event_rejected(state: String, detail: serde_json::Value, extensions: Vec<trackerapi::StepExtension>, model: String, on_behalf_of: String) -> bool {
+fn step_event_rejected(
+    state: String,
+    detail: serde_json::Value,
+    extensions: Vec<trackerapi::StepExtension>,
+    model: String,
+    on_behalf_of: String,
+) -> bool {
     invalid(|svc, id| async move {
-        svc.record_step_event(id, NO_ITEM.into(), "start".into(), 0, state, detail, extensions, model, on_behalf_of).await
+        svc.record_step_event(
+            id,
+            NO_ITEM.into(),
+            "start".into(),
+            0,
+            state,
+            detail,
+            extensions,
+            model,
+            on_behalf_of,
+        )
+        .await
     })
 }
 
 fn step_extension(value: String, why: String) -> Vec<trackerapi::StepExtension> {
-    vec![trackerapi::StepExtension { kind: "path".into(), value, why }]
+    vec![trackerapi::StepExtension {
+        kind: "path".into(),
+        value,
+        why,
+    }]
 }
 
 /// `trackerapi::MAX_STEP_STATE_BYTES`, through `User::record_step_event`.
 #[doc(hidden)]
 pub fn conformance_record_step_event_state_rejected(len: usize) -> bool {
-    step_event_rejected(filler(len), serde_json::json!({}), Vec::new(), String::new(), String::new())
+    step_event_rejected(
+        filler(len),
+        serde_json::json!({}),
+        Vec::new(),
+        String::new(),
+        String::new(),
+    )
 }
 
 /// `trackerapi::MAX_STEP_DETAIL_BYTES` of compact JSON (an object holding one string), through `User::record_step_event`.
@@ -697,31 +838,61 @@ pub fn conformance_record_step_event_detail_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_record_step_event_extensions_rejected(len: usize) -> bool {
     let extensions = (0..len).flat_map(|_| step_extension("a".into(), "w".into())).collect();
-    step_event_rejected(String::new(), serde_json::json!({}), extensions, String::new(), String::new())
+    step_event_rejected(
+        String::new(),
+        serde_json::json!({}),
+        extensions,
+        String::new(),
+        String::new(),
+    )
 }
 
 /// `trackerapi::MAX_STEP_VALUE_BYTES` on one extension's value, through `User::record_step_event`.
 #[doc(hidden)]
 pub fn conformance_record_step_event_extension_value_rejected(len: usize) -> bool {
-    step_event_rejected(String::new(), serde_json::json!({}), step_extension(filler(len), "w".into()), String::new(), String::new())
+    step_event_rejected(
+        String::new(),
+        serde_json::json!({}),
+        step_extension(filler(len), "w".into()),
+        String::new(),
+        String::new(),
+    )
 }
 
 /// `trackerapi::MAX_STEP_WHY_BYTES` on one extension's why, through `User::record_step_event`.
 #[doc(hidden)]
 pub fn conformance_record_step_event_extension_why_rejected(len: usize) -> bool {
-    step_event_rejected(String::new(), serde_json::json!({}), step_extension("a".into(), filler(len)), String::new(), String::new())
+    step_event_rejected(
+        String::new(),
+        serde_json::json!({}),
+        step_extension("a".into(), filler(len)),
+        String::new(),
+        String::new(),
+    )
 }
 
 /// `trackerapi::MAX_MODEL_BYTES`, through `User::record_step_event`.
 #[doc(hidden)]
 pub fn conformance_record_step_event_model_rejected(len: usize) -> bool {
-    step_event_rejected(String::new(), serde_json::json!({}), Vec::new(), filler(len), String::new())
+    step_event_rejected(
+        String::new(),
+        serde_json::json!({}),
+        Vec::new(),
+        filler(len),
+        String::new(),
+    )
 }
 
 /// `trackerapi::MAX_HANDLE_BYTES` on `on_behalf_of`, through `User::record_step_event`.
 #[doc(hidden)]
 pub fn conformance_record_step_event_on_behalf_of_rejected(len: usize) -> bool {
-    step_event_rejected(String::new(), serde_json::json!({}), Vec::new(), String::new(), filler(len))
+    step_event_rejected(
+        String::new(),
+        serde_json::json!({}),
+        Vec::new(),
+        String::new(),
+        filler(len),
+    )
 }
 
 /// `trackerapi::MAX_CURSOR_BYTES`, through `User::step_events`: only the cap is checked before the item is read,

@@ -77,7 +77,9 @@ use lore_wire::lore::user::v1::{
     user_service_client::UserServiceClient, RepositoryListRequest, RepositoryRegisterRequest,
     RepositoryUnregisterRequest, User, UserFindRequest, UserGetRequest,
 };
-use processctl::{PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE, PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS};
+use processctl::{
+    PROOF_LORE_AUDIENCE, PROOF_LORE_LOGIN_AUDIENCE, PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -96,13 +98,24 @@ const RPC_DEADLINE: Duration = Duration::from_secs(20);
 
 /// `[LU1{tag}]`-`[LU8{tag}]` through `front`. A transport or setup error is ONE named failing check,
 /// `[LU0{tag}]`.
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) {
     let nonce = pass_nonce(tag);
     let mut made = Made::default();
     let outcome = checks(ctx, pool, p, front, admin, &nonce, &mut made, tag).await;
     let cleanup = made.delete(pool).await;
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LU0{tag}] the lorehub user service pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LU0{tag}] the lorehub user service pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
@@ -118,13 +131,14 @@ impl Made {
     async fn delete(&self, pool: &PgPool) -> Result<()> {
         let mut failed = Vec::new();
         for (kind, id) in &self.principals {
-            let deleted =
-                sqlx::query("DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3")
-                    .bind(KIND)
-                    .bind(kind)
-                    .bind(id)
-                    .execute(pool)
-                    .await;
+            let deleted = sqlx::query(
+                "DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = $2 AND principal_id = $3",
+            )
+            .bind(KIND)
+            .bind(kind)
+            .bind(id)
+            .execute(pool)
+            .await;
             if let Err(e) = deleted {
                 failed.push(format!("delete the global role of {kind}:{id}: {e}"));
             }
@@ -138,7 +152,10 @@ impl Made {
             if let Err(e) = deleted {
                 failed.push(format!("delete the grants of repository {}: {e}", hex(id)));
             }
-            let deleted = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(id).execute(pool).await;
+            let deleted = sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
+                .bind(id)
+                .execute(pool)
+                .await;
             if let Err(e) = deleted {
                 failed.push(format!("delete the lorehub.repositories row {}: {e}", hex(id)));
             }
@@ -158,8 +175,16 @@ struct Lore {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, nonce: &str,
-    made: &mut Made, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    nonce: &str,
+    made: &mut Made,
+    tag: &str,
+) -> Result<()> {
     // The Lore CLI login client, the user and its login token: fixtures of every check.
     let fields = [
         ("grant_types", AUTHORIZATION_CODE),
@@ -187,7 +212,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // ---- [LU1] no create-repo -----------------------------------------------------------------
     let name = format!("lu-{nonce}");
-    let answer = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
+    let answer = lore
+        .registry
+        .repository_register(bearing(register(&repo, &name), &login)?)
+        .await;
     let row = registration(pool, &repo).await?;
     p.check(
         &format!("[LU1{tag}] RepositoryRegister through {front} with the Lore CLI login token of a user holding no global create-repo -> PERMISSION_DENIED and no lorehub.repositories row"),
@@ -198,9 +226,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // ---- [LU2] register, the repeat, another name ------------------------------------------------
     made.principals.push(("user", user.user_id.clone()));
     global_creator(pool, "user", &user.user_id).await?;
-    let first = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
-    let repeat = lore.registry.repository_register(bearing(register(&repo, &name), &login)?).await;
-    let other = lore.registry.repository_register(bearing(register(&repo, &format!("{name}-other")), &login)?).await;
+    let first = lore
+        .registry
+        .repository_register(bearing(register(&repo, &name), &login)?)
+        .await;
+    let repeat = lore
+        .registry
+        .repository_register(bearing(register(&repo, &name), &login)?)
+        .await;
+    let other = lore
+        .registry
+        .repository_register(bearing(register(&repo, &format!("{name}-other")), &login)?)
+        .await;
     let row = registration(pool, &repo).await?;
     let grant = creator_grant(pool, &repo, "user", &user.user_id).await?;
     p.check(
@@ -223,7 +260,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let listed = list(&mut lore, &login).await;
     let (ok, detail) = match &listed {
         Ok(listed) => {
-            let ours: Vec<&Vec<String>> = listed.iter().filter(|(id, _)| *id == repo).map(|(_, perms)| perms).collect();
+            let ours: Vec<&Vec<String>> = listed
+                .iter()
+                .filter(|(id, _)| *id == repo)
+                .map(|(_, perms)| perms)
+                .collect();
             let ok = ours.len() == 1 && ["read", "owner"].iter().all(|a| ours[0].iter().any(|p| p == a));
             (ok, format!("listed={} ours={ours:?}", listed.len()))
         }
@@ -261,17 +302,39 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let nobody = "00000000-0000-4000-8000-000000000000".to_string();
     let got = lore
         .users
-        .user_get(bearing(UserGetRequest { partition: repo.clone().into(), id: vec![user.user_id.clone(), nobody] }, &exchanged)?)
+        .user_get(bearing(
+            UserGetRequest {
+                partition: repo.clone().into(),
+                id: vec![user.user_id.clone(), nobody],
+            },
+            &exchanged,
+        )?)
         .await;
     let by_name = lore
         .users
-        .user_find(bearing(UserFindRequest { partition: repo.clone().into(), query: Some(Query::Username(user.handle.clone())) }, &exchanged)?)
+        .user_find(bearing(
+            UserFindRequest {
+                partition: repo.clone().into(),
+                query: Some(Query::Username(user.handle.clone())),
+            },
+            &exchanged,
+        )?)
         .await;
     let by_display = lore
         .users
-        .user_find(bearing(UserFindRequest { partition: repo.clone().into(), query: Some(Query::DisplayName(display.clone())) }, &exchanged)?)
+        .user_find(bearing(
+            UserFindRequest {
+                partition: repo.clone().into(),
+                query: Some(Query::DisplayName(display.clone())),
+            },
+            &exchanged,
+        )?)
         .await;
-    let want = vec![User { id: user.user_id.clone(), display_name: user.handle.clone(), username: user.handle.clone() }];
+    let want = vec![User {
+        id: user.user_id.clone(),
+        display_name: user.handle.clone(),
+        username: user.handle.clone(),
+    }];
     let got_users = got.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let found = by_name.as_ref().map(|r| r.get_ref().user.clone()).ok();
     let by_display_users = by_display.as_ref().map(|r| r.get_ref().user.clone()).ok();
@@ -288,7 +351,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // ---- [LU5] unregister with the exchanged token -----------------------------------------------------
     let before = registration(pool, &repo).await?;
-    let gone = lore.registry.repository_unregister(bearing(RepositoryUnregisterRequest { id: repo.clone().into() }, &exchanged)?).await;
+    let gone = lore
+        .registry
+        .repository_unregister(bearing(
+            RepositoryUnregisterRequest {
+                id: repo.clone().into(),
+            },
+            &exchanged,
+        )?)
+        .await;
     let row = registration(pool, &repo).await?;
     let grants = grants(pool, &repo).await?;
     p.check(
@@ -300,10 +371,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // ---- [LU7] the tokens lorehub refuses ---------------------------------------------------------------
     let refused = repository(nonce, "refused");
     made.repositories.push(refused.clone());
-    let empty = lore.registry.repository_register(bearing(register(&refused, &format!("{name}-empty")), "")?).await;
+    let empty = lore
+        .registry
+        .repository_register(bearing(register(&refused, &format!("{name}-empty")), "")?)
+        .await;
     let web = lore
         .registry
-        .repository_register(bearing(register(&refused, &format!("{name}-swarog")), &format!("Bearer {}", user.token))?)
+        .repository_register(bearing(
+            register(&refused, &format!("{name}-swarog")),
+            &format!("Bearer {}", user.token),
+        )?)
         .await;
     let web_aud = s(&jwt_parts(&user.token).1, "aud");
     let row = registration(pool, &refused).await?;
@@ -318,24 +395,47 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     );
 
     // ---- [LU8] a service token minted with no target -----------------------------------------------------
-    let fields = [("grant_types", CLIENT_CREDENTIALS), ("confidential", "true"), ("default_audience", PROOF_LORE_AUDIENCE)];
+    let fields = [
+        ("grant_types", CLIENT_CREDENTIALS),
+        ("confidential", "true"),
+        ("default_audience", PROOF_LORE_AUDIENCE),
+    ];
     let created = create_client(admin, front, pool, &format!("Lu service {nonce}"), &fields).await?;
     let (service, secret) = match (&created.row, &created.secret) {
         (Some(row), Some(secret)) if created.status == 303 => (row.client_id.clone(), secret.clone()),
-        _ => bail!("fixture: Create client (confidential, client_credentials, default audience): {}", created.detail()),
+        _ => bail!(
+            "fixture: Create client (confidential, client_credentials, default audience): {}",
+            created.detail()
+        ),
     };
     made.principals.push(("client", service.clone()));
     global_creator(pool, "client", &service).await?;
-    let (code_s, body) =
-        post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Basic(&service, &secret), &[("grant_type", CLIENT_CREDENTIALS)]).await?;
+    let (code_s, body) = post_form(
+        ctx,
+        &format!("{front}{TOKEN}"),
+        &Auth::Basic(&service, &secret),
+        &[("grant_type", CLIENT_CREDENTIALS)],
+    )
+    .await?;
     let token = s(&body, "access_token");
     let claims = jwt_parts(&token).1;
     let domains = root_domains(&claims);
     let served = repository(nonce, "service");
     made.repositories.push(served.clone());
-    let registered = lore.registry.repository_register(bearing(register(&served, &format!("{name}-service")), &token)?).await;
+    let registered = lore
+        .registry
+        .repository_register(bearing(register(&served, &format!("{name}-service")), &token)?)
+        .await;
     let row = registration(pool, &served).await?;
-    let removed = lore.registry.repository_unregister(bearing(RepositoryUnregisterRequest { id: served.clone().into() }, &token)?).await;
+    let removed = lore
+        .registry
+        .repository_unregister(bearing(
+            RepositoryUnregisterRequest {
+                id: served.clone().into(),
+            },
+            &token,
+        )?)
+        .await;
     let after = registration(pool, &served).await?;
     p.check(
         &format!("[LU8{tag}] a confidential client with the default audience {PROOF_LORE_AUDIENCE} and the global creator role: client_credentials naming no target -> 200, a service token for that audience with root_domains [{PROOF_LORE_ROOT_DOMAINS}]; RepositoryRegister with it -> OK, the row registered by client:<id> and granted; RepositoryUnregister with it -> OK, the row gone"),
@@ -368,26 +468,44 @@ async fn dial(front: &str) -> Result<Lore> {
         .connect()
         .await
         .with_context(|| format!("dial {front} over h2c"))?;
-    Ok(Lore { users: UserServiceClient::new(channel.clone()), registry: RepositoryRegistryServiceClient::new(channel) })
+    Ok(Lore {
+        users: UserServiceClient::new(channel.clone()),
+        registry: RepositoryRegistryServiceClient::new(channel),
+    })
 }
 
 /// `message` with `authorization` set to `value`: `Bearer <token>` for a token, the raw value when it
 /// already names a scheme, empty as given.
 fn bearing<T>(message: T, value: &str) -> Result<tonic::Request<T>> {
-    let value = if value.is_empty() || value.starts_with("Bearer ") { value.to_string() } else { format!("Bearer {value}") };
+    let value = if value.is_empty() || value.starts_with("Bearer ") {
+        value.to_string()
+    } else {
+        format!("Bearer {value}")
+    };
     let mut request = tonic::Request::new(message);
-    request.metadata_mut().insert("authorization", value.parse().context("an authorization metadata value")?);
+    request.metadata_mut().insert(
+        "authorization",
+        value.parse().context("an authorization metadata value")?,
+    );
     Ok(request)
 }
 
 fn register(id: &[u8], name: &str) -> RepositoryRegisterRequest {
-    RepositoryRegisterRequest { id: id.to_vec().into(), name: name.to_string() }
+    RepositoryRegisterRequest {
+        id: id.to_vec().into(),
+        name: name.to_string(),
+    }
 }
 
 /// Every message of a `RepositoryList` stream as (id, permissions), or the status that ended it.
 async fn list(lore: &mut Lore, token: &str) -> std::result::Result<Vec<(Vec<u8>, Vec<String>)>, String> {
     let request = bearing(RepositoryListRequest {}, token).map_err(|e| format!("{e:#}"))?;
-    let mut stream = lore.registry.repository_list(request).await.map_err(|e| format!("{:?} {:?}", e.code(), e.message()))?.into_inner();
+    let mut stream = lore
+        .registry
+        .repository_list(request)
+        .await
+        .map_err(|e| format!("{:?} {:?}", e.code(), e.message()))?
+        .into_inner();
     let mut listed = Vec::new();
     loop {
         match stream.message().await {
@@ -469,7 +587,13 @@ async fn global_creator(pool: &PgPool, kind: &str, principal: &str) -> Result<()
 
 /// The token's `root_domains` claim; empty when absent or not a string list.
 fn root_domains(claims: &Value) -> Vec<String> {
-    claims["root_domains"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+    claims["root_domains"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
 }
 
 /// The host a Lore client checks a token's root domains against when it sends the token to `url`:

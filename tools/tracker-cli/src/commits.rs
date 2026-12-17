@@ -13,13 +13,17 @@ use crate::{emit, projects, Ctx, Fail};
 /// `--by` is the pusher's user id, `--agent` the `Agent:` trailer, `--task` the `Task:` key and
 /// `--item` an item the commit implements.
 pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["project", "model", "agent", "kind", "task", "item", "plan", "by", "cursor", "limit"])?;
+    args.only(&[
+        "project", "model", "agent", "kind", "task", "item", "plan", "by", "cursor", "limit",
+    ])?;
     args::no_words(rest)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let filter = |name: &str| -> Result<String, Fail> { Ok(args.value(name)?.unwrap_or_default().to_string()) };
     let mut again = String::from("tracker commits");
-    for name in ["project", "model", "agent", "kind", "task", "item", "plan", "by", "limit"] {
+    for name in [
+        "project", "model", "agent", "kind", "task", "item", "plan", "by", "limit",
+    ] {
         if let Some(value) = args.value(name)? {
             again.push_str(&format!(" --{name} {}", shell_word(value)));
         }
@@ -53,7 +57,11 @@ pub fn commits(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
 pub(crate) fn row(commit: &Value) -> String {
     let field = |name: &str| {
         let text = text_of(commit, name);
-        if text.is_empty() { "-".to_string() } else { text }
+        if text.is_empty() {
+            "-".to_string()
+        } else {
+            text
+        }
     };
     let signature: String = text_of(commit, "signature").chars().take(12).collect();
     format!(

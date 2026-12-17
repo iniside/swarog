@@ -233,12 +233,21 @@ pub(crate) async fn settle(pool: &PgPool, row: &FormRow, consumed: bool) {
 
 /// [`settle`] for the claim of row `id` taken at `claimed_at` (epoch microseconds).
 async fn end_claim(pool: &PgPool, id: &str, claimed_at: Option<i64>, consumed: bool) {
-    let set = if consumed { "consumed_at = now()" } else { "claimed_at = NULL" };
+    let set = if consumed {
+        "consumed_at = now()"
+    } else {
+        "claimed_at = NULL"
+    };
     let sql = format!(
         "UPDATE admin.forms SET {set} \
          WHERE id = $1 AND (extract(epoch FROM claimed_at) * 1000000)::bigint = $2"
     );
-    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(claimed_at).execute(pool).await {
+    if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(claimed_at)
+        .execute(pool)
+        .await
+    {
         tracing::warn!(%err, %id, consumed, "admin forms: settling a claim failed");
     }
 }

@@ -16,15 +16,34 @@ async fn pool() -> PgPool {
 
 async fn user_deleted(pool: &PgPool, user_id: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::UserDeleted { user_id: user_id.to_string(), handle: "Gone#0000".to_string() };
-    on_user_deleted(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    let event = accountsevents::UserDeleted {
+        user_id: user_id.to_string(),
+        handle: "Gone#0000".to_string(),
+    };
+    on_user_deleted(
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
 async fn fired(pool: &PgPool, name: &str) {
     let mut tx = pool.begin().await.unwrap();
     let event = schedulerevents::Fired { name: name.to_string() };
-    on_fired(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    on_fired(
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -73,7 +92,11 @@ async fn the_user_purge_fire_deletes_only_the_deleted_users_pending_rows() {
     f.create(ALICE, "KEPT", false).await.unwrap();
     f.pending("PEND", false).await;
     f.authz.holds_globally(BOB, &[CREATE_PROJECT]);
-    f.authz.grant_answers.lock().unwrap().push(Error::unavailable("authz down"));
+    f.authz
+        .grant_answers
+        .lock()
+        .unwrap()
+        .push(Error::unavailable("authz down"));
     f.create(BOB, "OTHER", false).await.unwrap_err();
     user_deleted(&pool, ALICE).await;
 
@@ -122,11 +145,20 @@ async fn a_create_waits_for_a_sweep_holding_the_users_lock_and_then_sees_the_tom
     let f = fixture().await;
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(ALICE).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)")
+        .bind(ALICE)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sweep_tx(&mut tx, 64).await.unwrap();
     let create = f.create(ALICE, "RACE", false);
     tokio::pin!(create);
-    assert!(tokio::time::timeout(Duration::from_millis(300), &mut create).await.is_err(), "the create waits for the lock");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut create)
+            .await
+            .is_err(),
+        "the create waits for the lock"
+    );
     tx.commit().await.unwrap();
     assert_refused(create.await, Status::Forbidden, USER_PURGED);
     assert_eq!(f.row("RACE").await, None);

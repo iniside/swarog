@@ -26,7 +26,10 @@ fn text(value: &Value, name: &str) -> String {
 }
 
 fn events(output: &str) -> Vec<Value> {
-    output.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect()
+    output
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect()
 }
 
 fn unreadable(words: &[&str], what: &str) -> Fail {
@@ -39,7 +42,10 @@ fn lore_json(steps: &LoreSteps, words: &[&str]) -> Result<Vec<Value>, Fail> {
         return Err(Fail::failed(format!("`lore {}` exited {code}", words.join(" "))));
     }
     let events = events(&stdout);
-    if !events.iter().any(|event| event["tagName"] == "complete" && event["data"]["status"] == 0) {
+    if !events
+        .iter()
+        .any(|event| event["tagName"] == "complete" && event["data"]["status"] == 0)
+    {
         return Err(unreadable(words, "no successful complete event"));
     }
     Ok(events)
@@ -57,15 +63,26 @@ pub(crate) struct Revision {
 pub(crate) fn revision_info(steps: &LoreSteps, revision: &str) -> Result<Revision, Fail> {
     let words = ["--json", "revision", "info", revision];
     let events = lore_json(steps, &words)?;
-    let info = events.iter().find(|event| event["tagName"] == "revisionInfo").ok_or_else(|| unreadable(&words, "no revisionInfo"))?;
-    let first_parent = info["data"]["parent"][0].as_str().filter(|parent| !parent.is_empty()).ok_or_else(|| unreadable(&words, "no parent"))?;
+    let info = events
+        .iter()
+        .find(|event| event["tagName"] == "revisionInfo")
+        .ok_or_else(|| unreadable(&words, "no revisionInfo"))?;
+    let first_parent = info["data"]["parent"][0]
+        .as_str()
+        .filter(|parent| !parent.is_empty())
+        .ok_or_else(|| unreadable(&words, "no parent"))?;
     let message = events
         .iter()
         .filter(|event| event["tagName"] == "metadata" && event["data"]["key"] == "message")
         .find_map(|event| event["data"]["value"]["data"].as_str())
         .ok_or_else(|| unreadable(&words, "no message"))?;
     let second_parent = info["data"]["parent"][1].as_str().unwrap_or_default().to_string();
-    Ok(Revision { number: info["data"]["revisionNumber"].as_i64().unwrap_or(0), first_parent: first_parent.to_string(), second_parent, message: message.to_string() })
+    Ok(Revision {
+        number: info["data"]["revisionNumber"].as_i64().unwrap_or(0),
+        first_parent: first_parent.to_string(),
+        second_parent,
+        message: message.to_string(),
+    })
 }
 
 /// The files `revision` changes against `parent` (`lore --json revision diff`): each path that is a file on either side,
@@ -73,10 +90,20 @@ pub(crate) fn revision_info(steps: &LoreSteps, revision: &str) -> Result<Revisio
 pub(crate) fn revision_paths(steps: &LoreSteps, parent: &str, revision: &str) -> Result<Vec<String>, Fail> {
     let words = ["--json", "revision", "diff", parent, "--target", revision];
     let mut paths = Vec::new();
-    for event in lore_json(steps, &words)?.iter().filter(|event| event["tagName"] == "revisionDiffFile") {
+    for event in lore_json(steps, &words)?
+        .iter()
+        .filter(|event| event["tagName"] == "revisionDiffFile")
+    {
         let data = &event["data"];
-        let (Some(path), Some(old), Some(new)) = (data["path"].as_str(), data["oldIsFile"].as_i64(), data["newIsFile"].as_i64()) else {
-            return Err(unreadable(&words, &format!("a revisionDiffFile without path, oldIsFile or newIsFile: {data}")));
+        let (Some(path), Some(old), Some(new)) = (
+            data["path"].as_str(),
+            data["oldIsFile"].as_i64(),
+            data["newIsFile"].as_i64(),
+        ) else {
+            return Err(unreadable(
+                &words,
+                &format!("a revisionDiffFile without path, oldIsFile or newIsFile: {data}"),
+            ));
         };
         if old == 1 || new == 1 {
             paths.push(path.to_string());
@@ -98,7 +125,9 @@ fn staged(git: &dyn GitRunner) -> Result<Vec<String>, Fail> {
     let mut paths = Vec::new();
     while let Some(entry) = entries.next() {
         let (Some(index), Some(path)) = (entry.chars().next(), entry.get(3..)) else {
-            return Err(Fail::failed(format!("`git status --porcelain -z` printed an entry it cannot read: {entry:?}")));
+            return Err(Fail::failed(format!(
+                "`git status --porcelain -z` printed an entry it cannot read: {entry:?}"
+            )));
         };
         let staged = !matches!(index, ' ' | '?' | '!');
         if staged {
@@ -123,8 +152,14 @@ fn branch_name(steps: &LoreSteps, id: &str) -> Result<String, Fail> {
 fn on_merge(steps: &LoreSteps, key: &str, target: &str, info: &Revision) -> Result<(), Fail> {
     let words = ["--json", "status"];
     let events = lore_json(steps, &words)?;
-    let status = events.iter().find(|event| event["tagName"] == "repositoryStatusRevision").ok_or_else(|| unreadable(&words, "no repositoryStatusRevision"))?;
-    let (branch, number) = (text(&status["data"], "branch"), status["data"]["revisionNumber"].as_i64().unwrap_or(0));
+    let status = events
+        .iter()
+        .find(|event| event["tagName"] == "repositoryStatusRevision")
+        .ok_or_else(|| unreadable(&words, "no repositoryStatusRevision"))?;
+    let (branch, number) = (
+        text(&status["data"], "branch"),
+        status["data"]["revisionNumber"].as_i64().unwrap_or(0),
+    );
     if branch != target {
         let name = branch_name(steps, target)?;
         return Err(Fail::Step {
@@ -174,7 +209,6 @@ fn is_merge_of(key: &str, merge_request: &Value, revision: &str, info: &Revision
     )))
 }
 
-
 fn merge_stopped(stop: MergeStop, key: &str, steps: &LoreSteps, target: &str) -> Fail {
     match stop {
         MergeStop::Conflict { target, before } => Fail::Step {
@@ -203,14 +237,27 @@ fn merge_stopped(stop: MergeStop, key: &str, steps: &LoreSteps, target: &str) ->
 }
 
 /// `tracker step finish <item> --co-author <who>`: the last command of a step.
-pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write, runner: &dyn Runner, git: &dyn GitRunner) -> Result<(), Fail> {
+pub fn finish(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    runner: &dyn Runner,
+    git: &dyn GitRunner,
+) -> Result<(), Fail> {
     args.only(&["co-author", "override", "agent", "on-behalf-of"])?;
     let key = args::one_word(rest, "an item key")?;
-    let co_author = one_line(args, "co-author")?
-        .ok_or_else(|| Fail::usage("`step finish` needs --co-author \"<Name> <email>\": the Co-Authored-By line of the git copy"))?;
+    let co_author = one_line(args, "co-author")?.ok_or_else(|| {
+        Fail::usage("`step finish` needs --co-author \"<Name> <email>\": the Co-Authored-By line of the git copy")
+    })?;
     let reason = args.value("override")?;
     let session = Session::open(ctx)?;
-    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let steps = LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    };
     let step = step::compute(&session, key, &TaskLog(git), &StepBranches(&steps))?;
     let key = step.key.clone();
     let view = step.view.clone().unwrap_or(Value::Null);
@@ -222,7 +269,13 @@ pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
         _ => false,
     };
     if !already_merged && !mergeable {
-        return Err(step.refusal().unwrap_or_else(|| Fail::failed(format!("{}: nothing to finish; next {}", step.message(), step.next().as_deref().unwrap_or("none")))));
+        return Err(step.refusal().unwrap_or_else(|| {
+            Fail::failed(format!(
+                "{}: nothing to finish; next {}",
+                step.message(),
+                step.next().as_deref().unwrap_or("none")
+            ))
+        }));
     }
 
     let merged: Option<Merged> = if already_merged {
@@ -232,28 +285,45 @@ pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
         let agent = match one_line(args, "agent")? {
             Some(agent) => agent,
             None => {
-                let stem = session::key(ctx.env).ok_or_else(|| Fail::usage("no session key to read the baseline's agent: pass `--agent <type>`"))?.stem();
+                let stem = session::key(ctx.env)
+                    .ok_or_else(|| Fail::usage("no session key to read the baseline's agent: pass `--agent <type>`"))?
+                    .stem();
                 signing_agent(args, &saved_baseline(&session, &stem, &key)?, &key)?
             }
         };
         let mr_session = mr::own_session(ctx)?;
         let view = mr::allowed(&mr_session, &text(merge_request, "id"), view.clone(), reason)?;
-        let signature = Signature { task: &key, agent: &agent, model: &model };
-        Some(mr::merge_view(ctx, runner, &view, &signature).map_err(|stop| merge_stopped(stop, &key, &steps, &text(merge_request, "target_branch")))?)
+        let signature = Signature {
+            task: &key,
+            agent: &agent,
+            model: &model,
+        };
+        Some(
+            mr::merge_view(ctx, runner, &view, &signature)
+                .map_err(|stop| merge_stopped(stop, &key, &steps, &text(merge_request, "target_branch")))?,
+        )
     };
     let revision = match &merged {
         Some(merged) => merged.revision.clone(),
         None => text(merge_request, "merge_revision"),
     };
     if revision.is_empty() {
-        return Err(Fail::failed(format!("{key}: merge request !{} is merged but names no merge revision", merge_request["number"].as_i64().unwrap_or(0))));
+        return Err(Fail::failed(format!(
+            "{key}: merge request !{} is merged but names no merge revision",
+            merge_request["number"].as_i64().unwrap_or(0)
+        )));
     }
     let info = revision_info(&steps, &revision)?;
     is_merge_of(&key, merge_request, &revision, &info)?;
-    let message = merged.as_ref().map_or(info.message.clone(), |merged| merged.message.clone());
+    let message = merged
+        .as_ref()
+        .map_or(info.message.clone(), |merged| merged.message.clone());
     let copy = lore::with_trailers(&message, &[("Co-Authored-By", co_author.as_str())]);
 
-    let found = task_commits(git, &key)?.into_iter().find(|(_, held)| is_copy(held, &message)).map(|(sha, _)| sha);
+    let found = task_commits(git, &key)?
+        .into_iter()
+        .find(|(_, held)| is_copy(held, &message))
+        .map(|(sha, _)| sha);
     let (sha, paths, copied_now) = match found {
         Some(sha) => (sha, Vec::new(), false),
         None => {
@@ -262,7 +332,9 @@ pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
             }
             let paths = revision_paths(&steps, &info.first_parent, &revision)?;
             if paths.is_empty() {
-                return Err(Fail::failed(format!("{key}: merge revision {revision} changes no file: nothing to copy")));
+                return Err(Fail::failed(format!(
+                    "{key}: merge revision {revision} changes no file: nothing to copy"
+                )));
             }
             let foreign: Vec<String> = staged(git)?.into_iter().filter(|path| !paths.contains(path)).collect();
             if !foreign.is_empty() {
@@ -284,12 +356,20 @@ pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
                 .into_iter()
                 .find(|(_, held)| is_copy(held, &message))
                 .map(|(sha, _)| sha)
-                .ok_or_else(|| Fail::failed(format!("{key}: git committed the copy but `git log` finds no commit with its message")))?;
+                .ok_or_else(|| {
+                    Fail::failed(format!(
+                        "{key}: git committed the copy but `git log` finds no commit with its message"
+                    ))
+                })?;
             (sha, paths, true)
         }
     };
 
-    let state = if text(&step.item, "state") == "done" { StepState::Done } else { StepState::Merged };
+    let state = if text(&step.item, "state") == "done" {
+        StepState::Done
+    } else {
+        StepState::Merged
+    };
     let number = merge_request["number"].as_i64().unwrap_or(0);
     let event = json!({
         "command": "finish",
@@ -309,19 +389,33 @@ pub fn finish(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
     });
     if let Err(fail) = session.call(route("tracker.recordStepEvent"), &[("key", &key)], Some(&event)) {
-        let _ = writeln!(err, "tracker: warning: the finish event of {key} was not recorded: {}", fail.message());
+        let _ = writeln!(
+            err,
+            "tracker: warning: the finish event of {key} was not recorded: {}",
+            fail.message()
+        );
     }
     let next = state.next(&key);
     let mut rendered = match &merged {
-        Some(merged) => format!("{key}: merged !{number} into {} at revision {} ({revision}) and pushed", merged.target, info.number),
-        None => format!("{key}: merge request !{number} was already merged at revision {} ({revision})", info.number),
+        Some(merged) => format!(
+            "{key}: merged !{number} into {} at revision {} ({revision}) and pushed",
+            merged.target, info.number
+        ),
+        None => format!(
+            "{key}: merge request !{number} was already merged at revision {} ({revision})",
+            info.number
+        ),
     };
     if copied_now {
         rendered.push_str(&format!("\ncopied {} files to git as {sha}", paths.len()));
     } else {
         rendered.push_str(&format!("\nalready copied to git as {sha}"));
     }
-    rendered.push_str(&format!("\nstate  {}\nnext  {}", state.name(), next.as_deref().unwrap_or("none")));
+    rendered.push_str(&format!(
+        "\nstate  {}\nnext  {}",
+        state.name(),
+        next.as_deref().unwrap_or("none")
+    ));
     let document = json!({
         "task": key,
         "state": state.name(),

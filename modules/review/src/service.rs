@@ -8,19 +8,20 @@ use bus::{AnyTx, Bus};
 use lorehubapi::Revisions;
 use opsapi::{Error, Identity};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules, ReviewActivityPage,
-    ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User, ViewedFilePage, MAX_BODY_BYTES,
-    MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_OVERRIDE_REASON_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED,
-    REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_OVERRIDDEN, TIMELINE_READY,
-    TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS, VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
+    MergeRequest, MergeRequestPage, MergeRequestView, MergeRevisionRef, RepositoryCount, RepositoryRules,
+    ReviewActivityPage, ReviewComment, Reviewer, RevisionComment, RevisionCommentPage, TimelinePage, User,
+    ViewedFilePage, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_FILE_BYTES, MAX_OVERRIDE_REASON_BYTES,
+    MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED, STATE_CLOSED, TIMELINE_CLOSED, TIMELINE_EDITED,
+    TIMELINE_OVERRIDDEN, TIMELINE_READY, TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, TIMELINE_REVIEWERS,
+    VERDICT_APPROVE, VERDICT_REQUEST_CHANGES,
 };
 use sqlx::PgPool;
 
 use crate::checks::{
     check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles,
-    check_revision, check_revision_comments_limit, check_text, check_title_description, comment_id,
-    decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit,
-    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
+    check_revision, check_revision_comments_limit, check_text, check_title_description, comment_id, decode_cursor,
+    decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit, revision_comment_id, HEAD_MOVED,
+    NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
     OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
@@ -56,15 +57,21 @@ impl Service {
     }
 
     pub(crate) fn revisions(&self) -> &Arc<dyn Revisions> {
-        self.revisions.get().expect("review.init must resolve lorehub before any op")
+        self.revisions
+            .get()
+            .expect("review.init must resolve lorehub before any op")
     }
 
     pub(crate) fn directory(&self) -> &Arc<dyn Directory> {
-        self.directory.get().expect("review.init must resolve the accounts directory before any op")
+        self.directory
+            .get()
+            .expect("review.init must resolve the accounts directory before any op")
     }
 
     pub(crate) fn agents(&self) -> &Arc<dyn Agents> {
-        self.agents.get().expect("review.init must resolve accounts' agents before any op")
+        self.agents
+            .get()
+            .expect("review.init must resolve accounts' agents before any op")
     }
 }
 
@@ -82,15 +89,29 @@ impl User for Service {
         with_review_state: bool,
     ) -> Result<MergeRequestPage, Error> {
         let caller = Self::caller(&identity)?;
-        self.list_as(Reader::User(&caller), repository, state, author_id, reviewer_id, cursor, limit, with_review_state).await
+        self.list_as(
+            Reader::User(&caller),
+            repository,
+            state,
+            author_id,
+            reviewer_id,
+            cursor,
+            limit,
+            with_review_state,
+        )
+        .await
     }
 
     async fn open_counts(&self, identity: Identity, repositories: Vec<String>) -> Result<Vec<RepositoryCount>, Error> {
         let caller = Self::caller(&identity)?;
         if repositories.len() > MAX_COUNTED_REPOSITORIES {
-            return Err(Error::invalid(format!("at most {MAX_COUNTED_REPOSITORIES} repositories")));
+            return Err(Error::invalid(format!(
+                "at most {MAX_COUNTED_REPOSITORIES} repositories"
+            )));
         }
-        repositories.iter().try_for_each(|id| check_lore_id("a repository", id))?;
+        repositories
+            .iter()
+            .try_for_each(|id| check_lore_id("a repository", id))?;
         let mut asked = repositories;
         asked.sort_unstable();
         asked.dedup();
@@ -104,7 +125,13 @@ impl User for Service {
                 return Ok(Vec::new());
             }
         }
-        let counted: HashMap<String, i64> = self.store.open_counts(&asked).await.map_err(internal)?.into_iter().collect();
+        let counted: HashMap<String, i64> = self
+            .store
+            .open_counts(&asked)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .collect();
         Ok(asked
             .into_iter()
             .map(|repository| {
@@ -122,7 +149,8 @@ impl User for Service {
         limit: i64,
     ) -> Result<MergeRequestView, Error> {
         let caller = Self::caller(&identity)?;
-        self.get_as(Reader::User(&caller), merge_request_id, cursor, limit).await
+        self.get_as(Reader::User(&caller), merge_request_id, cursor, limit)
+            .await
     }
 
     async fn create(
@@ -145,7 +173,11 @@ impl User for Service {
             return Err(Error::invalid("source and target branch must differ"));
         }
         check_create_bounds(&title, &description, draft, &labels, &reviewers)?;
-        let generation = self.store.registration_generation(&self.store.pool, &repository).await.map_err(internal)?;
+        let generation = self
+            .store
+            .registration_generation(&self.store.pool, &repository)
+            .await
+            .map_err(internal)?;
         if !self.may_read(&caller, &repository).await? {
             return Err(Error::not_found(NO_REPOSITORY));
         }
@@ -154,8 +186,14 @@ impl User for Service {
         }
         let reviewers = self.resolve_reviewers(&caller, &repository, &reviewers).await?;
         let author_handle = self.handle_of(&caller).await?;
-        let source = self.revisions().branch_head(repository.clone(), source_branch.clone()).await?;
-        let target = self.revisions().branch_head(repository.clone(), target_branch.clone()).await?;
+        let source = self
+            .revisions()
+            .branch_head(repository.clone(), source_branch.clone())
+            .await?;
+        let target = self
+            .revisions()
+            .branch_head(repository.clone(), target_branch.clone())
+            .await?;
 
         let named: Vec<&str> = reviewers.iter().map(|(user_id, _)| user_id.as_str()).collect();
         let mut tx = self.begin_open(&repository, &caller, &named, generation).await?;
@@ -217,8 +255,13 @@ impl User for Service {
         Ok(ready)
     }
 
-    async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
-        -> Result<MergeRequest, Error> {
+    async fn edit(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        title: String,
+        description: String,
+    ) -> Result<MergeRequest, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         check_title_description(&title, &description)?;
@@ -229,7 +272,11 @@ impl User for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let (edited, changed) = self.store.edit_tx(&mut tx, &id, &title, &description).await.map_err(internal)?;
+        let (edited, changed) = self
+            .store
+            .edit_tx(&mut tx, &id, &title, &description)
+            .await
+            .map_err(internal)?;
         if !changed {
             return Ok(edited);
         }
@@ -260,8 +307,12 @@ impl User for Service {
         Ok(edited)
     }
 
-    async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
-        -> Result<Vec<Reviewer>, Error> {
+    async fn set_reviewers(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        reviewers: Vec<String>,
+    ) -> Result<Vec<Reviewer>, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         check_reviewer_handles(&reviewers)?;
@@ -272,7 +323,9 @@ impl User for Service {
         if !self.may_write(&caller, &merge_request.repository).await? {
             return Err(Error::forbidden(NOT_WRITER));
         }
-        let named = self.resolve_reviewers(&caller, &merge_request.repository, &reviewers).await?;
+        let named = self
+            .resolve_reviewers(&caller, &merge_request.repository, &reviewers)
+            .await?;
         let actor_handle = self.handle_of(&caller).await?;
 
         let reviewer_ids: Vec<&str> = named.iter().map(|(user_id, _)| user_id.as_str()).collect();
@@ -295,12 +348,19 @@ impl User for Service {
             .collect();
         for r in &before {
             if !named_ids.contains(r.user_id.as_str()) {
-                let label = if r.handle.is_empty() { r.user_id.as_str() } else { r.handle.as_str() };
+                let label = if r.handle.is_empty() {
+                    r.user_id.as_str()
+                } else {
+                    r.handle.as_str()
+                };
                 detail_parts.push(format!("-{label}"));
             }
         }
         let detail = detail_parts.join(",");
-        self.store.replace_reviewers_tx(&mut tx, &id, &named).await.map_err(internal)?;
+        self.store
+            .replace_reviewers_tx(&mut tx, &id, &named)
+            .await
+            .map_err(internal)?;
         let updated = self.store.touch_tx(&mut tx, &id).await.map_err(internal)?;
         let after = self.store.reviewers_tx(&mut tx, &id).await.map_err(internal)?;
         self.store
@@ -346,13 +406,21 @@ impl User for Service {
         if !revision.is_empty() {
             check_revision(&revision)?;
         }
-        let thread_root = if thread_root.is_empty() { None } else { Some(comment_id("thread_root", &thread_root)?) };
+        let thread_root = if thread_root.is_empty() {
+            None
+        } else {
+            Some(comment_id("thread_root", &thread_root)?)
+        };
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
         let actor_handle = self.handle_of(&caller).await?;
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let (draft, reviewer_ids) = self.store.draft_and_reviewer_ids_tx(&mut tx, &id).await.map_err(internal)?;
+        let (draft, reviewer_ids) = self
+            .store
+            .draft_and_reviewer_ids_tx(&mut tx, &id)
+            .await
+            .map_err(internal)?;
         if let Some(root) = &thread_root {
             self.check_thread_root(&mut tx, &id, root).await?;
         }
@@ -407,8 +475,17 @@ impl User for Service {
         if !author_or_writer && !comment_author.eq_ignore_ascii_case(&caller) {
             return Err(Error::forbidden(NOT_WRITER));
         }
-        if let Some(file) = self.store.resolve_tx(&mut tx, &comment_id, &caller, &actor_handle).await.map_err(internal)? {
-            let detail = if file.is_empty() { comment_id.as_str() } else { file.as_str() };
+        if let Some(file) = self
+            .store
+            .resolve_tx(&mut tx, &comment_id, &caller, &actor_handle)
+            .await
+            .map_err(internal)?
+        {
+            let detail = if file.is_empty() {
+                comment_id.as_str()
+            } else {
+                file.as_str()
+            };
             self.store
                 .insert_timeline_tx(&mut tx, &id, TIMELINE_RESOLVED, Some(&caller), &actor_handle, detail)
                 .await
@@ -418,8 +495,14 @@ impl User for Service {
         Ok(())
     }
 
-    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String, head: String)
-        -> Result<Reviewer, Error> {
+    async fn review(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        verdict: String,
+        body: String,
+        head: String,
+    ) -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         let state = match verdict.as_str() {
@@ -515,20 +598,35 @@ impl User for Service {
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
         if viewed == 1 {
-            let (marked, has_file) = self.store.viewed_count_tx(&mut tx, &id, &caller, &file).await.map_err(internal)?;
+            let (marked, has_file) = self
+                .store
+                .viewed_count_tx(&mut tx, &id, &caller, &file)
+                .await
+                .map_err(internal)?;
             if !has_file && marked >= MAX_VIEWED_FILES as i64 {
                 return Err(Error::conflict(VIEWED_FULL));
             }
-            self.store.mark_viewed_tx(&mut tx, &id, &caller, &file, &revision).await.map_err(internal)?;
+            self.store
+                .mark_viewed_tx(&mut tx, &id, &caller, &file, &revision)
+                .await
+                .map_err(internal)?;
         } else {
-            self.store.unmark_viewed_tx(&mut tx, &id, &caller, &file).await.map_err(internal)?;
+            self.store
+                .unmark_viewed_tx(&mut tx, &id, &caller, &file)
+                .await
+                .map_err(internal)?;
         }
         tx.commit().await.map_err(internal)?;
         Ok(())
     }
 
-    async fn viewed_files(&self, identity: Identity, merge_request_id: String, cursor: String, limit: i64)
-        -> Result<ViewedFilePage, Error> {
+    async fn viewed_files(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ViewedFilePage, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         let after = decode_file_cursor(&cursor)?;
@@ -558,7 +656,11 @@ impl User for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        let closed = self.store.close_tx(&mut tx, &id, &caller, &actor_handle).await.map_err(internal)?;
+        let closed = self
+            .store
+            .close_tx(&mut tx, &id, &caller, &actor_handle)
+            .await
+            .map_err(internal)?;
         self.store
             .insert_timeline_tx(&mut tx, &id, TIMELINE_CLOSED, Some(&caller), &actor_handle, "")
             .await
@@ -597,7 +699,14 @@ impl User for Service {
         };
         // Target pushes while the request was closed were not checked.
         self.store
-            .queue_merge_check_tx(&mut tx, &reopened.repository, &reopened.target_branch, &reopened.base_head, "", None)
+            .queue_merge_check_tx(
+                &mut tx,
+                &reopened.repository,
+                &reopened.target_branch,
+                &reopened.base_head,
+                "",
+                None,
+            )
             .await
             .map_err(internal)?;
         self.store
@@ -626,16 +735,26 @@ impl User for Service {
         self.repository_rules(&caller, &repository).await
     }
 
-    async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
-        -> Result<RepositoryRules, Error> {
+    async fn set_rules(
+        &self,
+        identity: Identity,
+        repository: String,
+        rules: RepositoryRules,
+        revision: i64,
+    ) -> Result<RepositoryRules, Error> {
         let caller = Self::caller(&identity)?;
         self.set_repository_rules(&caller, &repository, &rules, revision).await
     }
 
     /// The rules are read under the repository's lock, which `set_rules` takes too, and the head
     /// is compared in the write, after the row lock a push's update waits on.
-    async fn override_review(&self, identity: Identity, merge_request_id: String, head: String, reason: String)
-        -> Result<ReviewComment, Error> {
+    async fn override_review(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        reason: String,
+    ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         check_revision(&head)?;
@@ -650,14 +769,29 @@ impl User for Service {
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        if !self.store.rules_tx(&mut tx, &merge_request.repository).await.map_err(internal)?.override_allowed {
+        if !self
+            .store
+            .rules_tx(&mut tx, &merge_request.repository)
+            .await
+            .map_err(internal)?
+            .override_allowed
+        {
             return Err(Error::forbidden(OVERRIDE_NOT_ALLOWED));
         }
-        let (draft, reviewer_ids) = self.store.draft_and_reviewer_ids_tx(&mut tx, &id).await.map_err(internal)?;
+        let (draft, reviewer_ids) = self
+            .store
+            .draft_and_reviewer_ids_tx(&mut tx, &id)
+            .await
+            .map_err(internal)?;
         if draft != 0 {
             return Err(Error::invalid(OVERRIDE_OF_DRAFT));
         }
-        if !self.store.set_override_tx(&mut tx, &id, &head, &caller, &reason).await.map_err(internal)? {
+        if !self
+            .store
+            .set_override_tx(&mut tx, &id, &head, &caller, &reason)
+            .await
+            .map_err(internal)?
+        {
             return Err(Error::conflict(OVERRIDE_HEAD_MOVED));
         }
         self.store
@@ -719,7 +853,10 @@ impl User for Service {
         if revisions.is_empty() {
             return Ok(Vec::new());
         }
-        self.store.by_merge_revisions(&repository, &revisions).await.map_err(internal)
+        self.store
+            .by_merge_revisions(&repository, &revisions)
+            .await
+            .map_err(internal)
     }
 
     async fn timeline(
@@ -730,7 +867,8 @@ impl User for Service {
         limit: i64,
     ) -> Result<TimelinePage, Error> {
         let caller = Self::caller(&identity)?;
-        self.timeline_as(Reader::User(&caller), merge_request_id, cursor, limit).await
+        self.timeline_as(Reader::User(&caller), merge_request_id, cursor, limit)
+            .await
     }
 
     async fn activity(&self, identity: Identity, cursor: String, limit: i64) -> Result<ReviewActivityPage, Error> {
@@ -745,16 +883,43 @@ impl User for Service {
         cursor: String,
         limit: i64,
     ) -> Result<MergeRequestPage, Error> {
-        let page = self.list_as(Reader::Public, repository, state, String::new(), String::new(), cursor, limit, false).await?;
+        let page = self
+            .list_as(
+                Reader::Public,
+                repository,
+                state,
+                String::new(),
+                String::new(),
+                cursor,
+                limit,
+                false,
+            )
+            .await?;
         Ok(page.without_user_ids())
     }
 
-    async fn public_get(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<MergeRequestView, Error> {
-        Ok(self.get_as(Reader::Public, merge_request_id, cursor, limit).await?.without_user_ids())
+    async fn public_get(
+        &self,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<MergeRequestView, Error> {
+        Ok(self
+            .get_as(Reader::Public, merge_request_id, cursor, limit)
+            .await?
+            .without_user_ids())
     }
 
-    async fn public_timeline(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<TimelinePage, Error> {
-        Ok(self.timeline_as(Reader::Public, merge_request_id, cursor, limit).await?.without_user_ids())
+    async fn public_timeline(
+        &self,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<TimelinePage, Error> {
+        Ok(self
+            .timeline_as(Reader::Public, merge_request_id, cursor, limit)
+            .await?
+            .without_user_ids())
     }
 
     async fn revision_comments(

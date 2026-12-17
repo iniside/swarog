@@ -27,10 +27,21 @@ const INTERVAL_SECONDS: i64 = 7200;
 ///   the split, SH1m-SH3m green, 0 changed and 0 stale (2026-11-23, step 22t). Only SH1 was red
 ///   for the missing peer (page and Schedules panel 404); that run predated the 429 retry, so
 ///   SH2 and SH3 were red on the gateway's 429, not observed against the missing peer.
-pub(super) async fn assertions(_ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    _ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let name = format!("proof-sh-{}", pass_nonce(tag));
     if let Err(e) = checks(pool, p, front, admin, tag, &name).await {
-        p.check(&format!("[SH0{tag}] scheduler admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[SH0{tag}] scheduler admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     // On every exit of `checks`, Ok or Err, so a pass that stopped short leaves no schedule
     // in the reused DB for the live scheduler to fire.
@@ -40,7 +51,10 @@ pub(super) async fn assertions(_ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: 
 
 /// Deletes the pass's schedule and says how many rows it removed or why it could not.
 async fn cleanup(pool: &PgPool, name: &str, tag: &str) {
-    let done = sqlx::query("DELETE FROM scheduler.schedules WHERE name = $1").bind(name).execute(pool).await;
+    let done = sqlx::query("DELETE FROM scheduler.schedules WHERE name = $1")
+        .bind(name)
+        .execute(pool)
+        .await;
     let said = match done {
         Ok(done) => format!("{} removed", done.rows_affected()),
         Err(e) => format!("not removed: {e}"),
@@ -63,11 +77,13 @@ async fn checks(
         .await
         .with_context(|| format!("fixture: insert schedule {name}"))?;
     let stored = || async {
-        sqlx::query_as::<_, (i64, String)>("SELECT interval_seconds, last_fired::text FROM scheduler.schedules WHERE name = $1")
-            .bind(name)
-            .fetch_optional(pool)
-            .await
-            .with_context(|| format!("read schedule {name}"))
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT interval_seconds, last_fired::text FROM scheduler.schedules WHERE name = $1",
+        )
+        .bind(name)
+        .fetch_optional(pool)
+        .await
+        .with_context(|| format!("read schedule {name}"))
     };
     let before = stored().await?;
     if before.as_ref().map(|(i, _)| *i) != Some(INTERVAL_SECONDS) {
@@ -120,7 +136,10 @@ async fn checks(
     // POST of schedule.fire is refused by the portal's admission (403 "Not implemented yet", not
     // the provider's 404), and the seeded row's interval and last_fired are untouched.
     let refused = |html: &str| -> Vec<(String, String)> {
-        attr_values(html, "data-refused-action").into_iter().zip(attr_values(html, "data-refusal")).collect()
+        attr_values(html, "data-refused-action")
+            .into_iter()
+            .zip(attr_values(html, "data-refusal"))
+            .collect()
     };
     let want = |id: &str| (format!("scheduler/{id}"), "not-implemented".to_string());
     let removed = ["schedule.create", "schedule.edit", "schedule.delete"];
@@ -131,13 +150,22 @@ async fn checks(
     let menu_ok = menu_refused == [want("schedule.fire")]
         && text(&menu).contains("Fire now")
         && removed.iter().all(|id| !menu.contains(id) && !s_body.contains(id));
-    let csrf = extract_form_fields(&page).into_iter().find(|(k, _)| k == "_csrf").map(|(_, v)| v).unwrap_or_default();
+    let csrf = extract_form_fields(&page)
+        .into_iter()
+        .find(|(k, _)| k == "_csrf")
+        .map(|(_, v)| v)
+        .unwrap_or_default();
     if csrf.is_empty() {
         bail!("no _csrf on the Scheduler page: {}", cut(&page));
     }
     let entity = format!("schedule:{name}");
     let fire_url = format!("{front}/admin/_action/scheduler/schedule.fire");
-    let r = patient(|| admin.post(&fire_url).form(&[("_csrf", csrf.as_str()), ("_entity", entity.as_str())])).await?;
+    let r = patient(|| {
+        admin
+            .post(&fire_url)
+            .form(&[("_csrf", csrf.as_str()), ("_entity", entity.as_str())])
+    })
+    .await?;
     let post_code = r.status().as_u16();
     let post_text = text(&r.text().await.unwrap_or_default());
     let after = stored().await?;

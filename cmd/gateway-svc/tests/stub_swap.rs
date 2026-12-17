@@ -15,7 +15,11 @@ use lifecycle::{Context, Module};
 fn characters_stub_provides_capability_keys() {
     let ctx = Context::new(); // DB-less: register only touches the registry
     let stub = remote::Stub::new("characters", "127.0.0.1:9000", charactersrpc::remote_factories());
-    assert_eq!(stub.name(), "characters", "name is the PROVIDER name for validate_requires");
+    assert_eq!(
+        stub.name(),
+        "characters",
+        "name is the PROVIDER name for validate_requires"
+    );
     assert!(stub.requires().is_empty());
     stub.register(&ctx).unwrap();
 

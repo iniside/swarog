@@ -349,11 +349,7 @@ impl Store {
     }
 
     /// Deletes every code of a user on the caller's transaction, answering how many.
-    pub(crate) async fn delete_user_oidc_codes_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> sqlx::Result<u64> {
+    pub(crate) async fn delete_user_oidc_codes_tx(&self, conn: &mut PgConnection, user_id: &str) -> sqlx::Result<u64> {
         let res = sqlx::query("DELETE FROM accounts.oidc_codes WHERE user_id = $1::uuid")
             .bind(user_id)
             .execute(&mut *conn)

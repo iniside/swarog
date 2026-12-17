@@ -133,7 +133,8 @@ impl Store {
         let mut open_ids = Vec::new();
         for (mr_id, state, target_branch, base_head) in &moved {
             if state == STATE_OPEN {
-                self.queue_merge_check_tx(conn, repository, target_branch, base_head, "", None).await?;
+                self.queue_merge_check_tx(conn, repository, target_branch, base_head, "", None)
+                    .await?;
                 open_ids.push(mr_id.as_str());
             }
         }
@@ -150,7 +151,8 @@ impl Store {
         .fetch_one(&mut *conn)
         .await?;
         if targeted {
-            self.queue_merge_check_tx(conn, repository, branch, previous_head, head, pushed_by).await?;
+            self.queue_merge_check_tx(conn, repository, branch, previous_head, head, pushed_by)
+                .await?;
         }
         Ok(())
     }
@@ -204,7 +206,10 @@ impl Store {
 
     /// Deletes the checks queued longer than `max_age` ago; answers each one's repository, target and
     /// attempts.
-    pub(crate) async fn drop_stale_merge_checks(&self, max_age: Duration) -> Result<Vec<(String, String, i32)>, sqlx::Error> {
+    pub(crate) async fn drop_stale_merge_checks(
+        &self,
+        max_age: Duration,
+    ) -> Result<Vec<(String, String, i32)>, sqlx::Error> {
         sqlx::query_as(
             "DELETE FROM review.merge_checks WHERE created_at < now() - make_interval(secs => $1) \
              RETURNING repository, target_branch, attempts",
@@ -215,7 +220,11 @@ impl Store {
     }
 
     /// The distinct source heads of the open merge requests into `target_branch`, in byte order.
-    pub(crate) async fn open_source_heads(&self, repository: &str, target_branch: &str) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn open_source_heads(
+        &self,
+        repository: &str,
+        target_branch: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT DISTINCT source_head COLLATE \"C\" FROM review.merge_requests \
              WHERE repository = $1 AND target_branch = $2 AND state = $3 ORDER BY 1",
@@ -264,7 +273,8 @@ impl Store {
             .await?;
         let marked: Vec<MergeRequest> = rows.iter().map(merge_request).collect::<Result<Vec<_>, _>>()?;
         if !marked.is_empty() {
-            self.insert_timeline_merged_tx(conn, &marked, merged_by_id, merged_by_handle).await?;
+            self.insert_timeline_merged_tx(conn, &marked, merged_by_id, merged_by_handle)
+                .await?;
         }
         Ok(marked)
     }

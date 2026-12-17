@@ -41,7 +41,10 @@ pub(crate) struct Picks {
 /// The hits of `groups` that open an entity of `kind`, first one per id; a hit linking to a
 /// page or to another kind is not pickable.
 pub(crate) fn picks(snapshot: &Snapshot, kind: &str, groups: Vec<SearchGroup>) -> Picks {
-    let searchable = snapshot.modules.values().any(|m| m.manifest.search.iter().any(|d| d.kind == kind));
+    let searchable = snapshot
+        .modules
+        .values()
+        .any(|m| m.manifest.search.iter().any(|d| d.kind == kind));
     let mut hits: Vec<Pick> = Vec::new();
     let mut errors = Vec::new();
     for g in groups {
@@ -56,14 +59,26 @@ pub(crate) fn picks(snapshot: &Snapshot, kind: &str, groups: Vec<SearchGroup>) -
             if entity.kind != kind || hits.iter().any(|p| p.id == entity.id) {
                 continue;
             }
-            hits.push(Pick { id: entity.id, label: hit.title, detail: hit.subtitle });
+            hits.push(Pick {
+                id: entity.id,
+                label: hit.title,
+                detail: hit.subtitle,
+            });
         }
     }
-    Picks { searchable, hits, errors }
+    Picks {
+        searchable,
+        hits,
+        errors,
+    }
 }
 
 pub(crate) fn deadline(decl: &SearchDecl) -> Duration {
-    let ms = if decl.deadline_ms == 0 { DEFAULT_SEARCH_DEADLINE_MS } else { decl.deadline_ms };
+    let ms = if decl.deadline_ms == 0 {
+        DEFAULT_SEARCH_DEADLINE_MS
+    } else {
+        decl.deadline_ms
+    };
     Duration::from_millis(u64::from(ms))
 }
 
@@ -98,7 +113,14 @@ pub(crate) async fn run(snapshot: &Snapshot, q: &str, kind: &str) -> Vec<SearchG
                     Ok(Err(e)) => (Vec::new(), Some(e.to_string())),
                     Err(_) => (Vec::new(), Some(format!("deadline of {}ms elapsed", bound.as_millis()))),
                 };
-                SearchGroup { module, kind: decl.kind, label: decl.label, icon: decl.icon, hits, error }
+                SearchGroup {
+                    module,
+                    kind: decl.kind,
+                    label: decl.label,
+                    icon: decl.icon,
+                    hits,
+                    error,
+                }
             });
         }
     }

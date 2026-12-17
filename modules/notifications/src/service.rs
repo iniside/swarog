@@ -3,9 +3,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use notificationsapi::{
-    Notification, Page, User, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES,
-    MAX_CURSOR_BYTES, MAX_FILE_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_REPOSITORY_BYTES,
-    MAX_SUBJECT_BYTES, MAX_TITLE_BYTES, PUSH_NEW_TOPIC,
+    Notification, Page, User, DEFAULT_PAGE_LIMIT, MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_CURSOR_BYTES,
+    MAX_FILE_BYTES, MAX_KIND_BYTES, MAX_PAGE_LIMIT, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES, MAX_TITLE_BYTES,
+    PUSH_NEW_TOPIC,
 };
 use opsapi::{Error, Identity};
 use push::{Message, Push, Target};
@@ -32,8 +32,7 @@ pub(crate) const MALFORMED_USER_ID: &str = "user_id is not a valid uuid";
 /// can change, and any other status would back the subscription off toward a pause.
 pub(crate) const USER_DELETED: &str = "user has been deleted";
 
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// `N` stands for one ascii digit; every other byte must match literally. The shape is the
 /// one `store::COLS` renders.
@@ -167,17 +166,11 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<(String, String)>, Er
         return Ok(None);
     }
     if !cursor_within_cap(cursor) {
-        return Err(Error::invalid(format!(
-            "cursor exceeds {MAX_CURSOR_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")));
     }
-    let raw = B64
-        .decode(cursor)
-        .map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
-    let (created_at, id) = text
-        .split_once('|')
-        .ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    let (created_at, id) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     if !is_cursor_time(created_at) || !is_uuid_text(id) {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
@@ -241,19 +234,13 @@ pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
         return Err(Error::invalid("kind is required"));
     }
     if !kind_within_cap(n.kind) {
-        return Err(Error::invalid(format!(
-            "kind exceeds {MAX_KIND_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("kind exceeds {MAX_KIND_BYTES} bytes")));
     }
     if !title_within_cap(n.title) {
-        return Err(Error::invalid(format!(
-            "title exceeds {MAX_TITLE_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("title exceeds {MAX_TITLE_BYTES} bytes")));
     }
     if !body_within_cap(n.body) {
-        return Err(Error::invalid(format!(
-            "body exceeds {MAX_BODY_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("body exceeds {MAX_BODY_BYTES} bytes")));
     }
     for (name, value, cap) in [
         ("actor_handle", n.actor_handle, MAX_ACTOR_HANDLE_BYTES),
@@ -274,9 +261,7 @@ pub(crate) fn validate_new(n: &NewNotification<'_>) -> Result<(), Error> {
     // The one cap with no column CHECK under it: `source_event_id` is a btree INDEX key, so
     // an over-long value is 54000 (an unmappable 500), not a 23514 this module could word.
     if !dedup_key_within_cap(n.source_event_id) {
-        return Err(Error::invalid(format!(
-            "dedup key exceeds {MAX_DEDUP_KEY_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("dedup key exceeds {MAX_DEDUP_KEY_BYTES} bytes")));
     }
     Ok(())
 }
@@ -359,41 +344,25 @@ impl Service {
     /// empty field, a `user_id` the DB cannot parse) and a handler must answer `Ok(())` to
     /// it, since pausing every user's inbox over one bad payload is worse than skipping it;
     /// anything else is infrastructure and must propagate so the plane retries.
-    pub(crate) async fn deliver_on(
-        &self,
-        conn: &mut PgConnection,
-        n: &NewNotification<'_>,
-    ) -> Result<bool, Error> {
+    pub(crate) async fn deliver_on(&self, conn: &mut PgConnection, n: &NewNotification<'_>) -> Result<bool, Error> {
         validate_new(n)?;
-        self.store
-            .lock_user_tx(conn, n.user_id)
-            .await
-            .map_err(internal)?;
-        if self
-            .store
-            .is_user_purged_tx(conn, n.user_id)
-            .await
-            .map_err(|e| {
-                if crate::is_invalid_uuid(&e) {
-                    Error::invalid(MALFORMED_USER_ID)
-                } else {
-                    internal(e)
-                }
-            })?
-        {
+        self.store.lock_user_tx(conn, n.user_id).await.map_err(internal)?;
+        if self.store.is_user_purged_tx(conn, n.user_id).await.map_err(|e| {
+            if crate::is_invalid_uuid(&e) {
+                Error::invalid(MALFORMED_USER_ID)
+            } else {
+                internal(e)
+            }
+        })? {
             return Err(Error::invalid(USER_DELETED));
         }
-        let appended = self
-            .store
-            .insert_tx(conn, n)
-            .await
-            .map_err(|e| {
-                if crate::is_invalid_uuid(&e) {
-                    Error::invalid(MALFORMED_USER_ID)
-                } else {
-                    internal(e)
-                }
-            })?;
+        let appended = self.store.insert_tx(conn, n).await.map_err(|e| {
+            if crate::is_invalid_uuid(&e) {
+                Error::invalid(MALFORMED_USER_ID)
+            } else {
+                internal(e)
+            }
+        })?;
         if let Some((_id, user_id)) = &appended {
             self.nudge(user_id);
         }
@@ -429,14 +398,7 @@ impl Service {
             // gets here.
             let same = self
                 .store
-                .matches_tx(
-                    &mut tx,
-                    n.user_id,
-                    n.kind,
-                    n.title,
-                    n.body,
-                    n.source_event_id,
-                )
+                .matches_tx(&mut tx, n.user_id, n.kind, n.title, n.body, n.source_event_id)
                 .await
                 .map_err(internal)?;
             Ok(if same { Sent::Duplicate } else { Sent::KeyReused })

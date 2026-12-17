@@ -215,8 +215,13 @@ pub trait User: Send + Sync {
     /// Deletes `project` (its id or its key) and drops its authz resource; the caller needs [`ADMIN`] there (else
     /// Forbidden) and `confirm_key` must be its key (else Invalid). A project the caller
     /// cannot read is NotFound.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/delete", auth = "user", success = 204,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/delete",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
     async fn delete(&self, identity: Identity, project: String, confirm_key: String) -> Result<(), Error>;
 
     /// One page of the projects the caller can read, by key. An empty `cursor` starts at the
@@ -229,15 +234,25 @@ pub trait User: Send + Sync {
     async fn list(&self, identity: Identity, cursor: String, limit: i64) -> Result<ProjectPage, Error>;
 
     /// `project` (its id or its key) as the caller sees it; one the caller cannot read is NotFound.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/get", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/get",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn get(&self, identity: Identity, project: String) -> Result<Project, Error>;
 
     /// The granted project linked to the Lore repository `repository` (32 lowercase hex digits,
     /// else Invalid before any I/O), as [`User::get`] answers it; NotFound when no granted project
     /// links it or the caller cannot read it.
-    #[http(verb = "POST", path = "/tracker/projects/by-repository", auth = "user", success = 200)]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/by-repository",
+        auth = "user",
+        success = 200
+    )]
     #[retry_safe]
     async fn project_by_repository(&self, identity: Identity, repository: String) -> Result<Project, Error>;
 
@@ -249,15 +264,25 @@ pub trait User: Send + Sync {
 
     /// `project` (its id or its key) as [`User::get`] answers it to a caller holding no grant, `actions` and
     /// `repository` empty; a private or pending project is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/get", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/get",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_project(&self, project: String) -> Result<Project, Error>;
 
     /// The granted public project linked to the Lore repository `repository` (32 lowercase hex
     /// digits, else Invalid before any I/O), as [`User::public_project`] answers it (`actions` and
     /// `repository` empty); NotFound when unlinked or private or pending.
-    #[http(verb = "POST", path = "/tracker/public/projects/by-repository", auth = "none", success = 200)]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/by-repository",
+        auth = "none",
+        success = 200
+    )]
     #[retry_safe]
     async fn public_project_by_repository(&self, repository: String) -> Result<Project, Error>;
 
@@ -265,8 +290,13 @@ pub trait User: Send + Sync {
     /// project the caller cannot read is NotFound. `shown_public` is the visibility the
     /// caller saw: `public` equal to it is Invalid, and a visibility changed since is
     /// Conflict.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/visibility", auth = "user", success = 204,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/visibility",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
     async fn set_visibility(
         &self,
         identity: Identity,
@@ -284,8 +314,13 @@ pub trait User: Send + Sync {
     /// none): `repository` equal to it is Invalid, a link changed since is Conflict, and a
     /// repository another project links is Conflict. Whether the repository is registered is
     /// not checked.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/repository", auth = "user", success = 204,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/repository",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
     async fn set_repository(
         &self,
         identity: Identity,
@@ -298,8 +333,13 @@ pub trait User: Send + Sync {
     /// needs [`ADMIN`] there (else Forbidden); a project the caller cannot read is NotFound. A
     /// role is given, changed or removed only by a caller holding every project action of it
     /// there, global actions included.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/members/list", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/members/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn members(&self, identity: Identity, project: String) -> Result<Members, Error>;
 
@@ -307,9 +347,20 @@ pub trait User: Send + Sync {
     /// of [`User::members`]. A role with an action the caller does not hold there is Forbidden;
     /// an unknown handle, or a role that cannot be given on a project, is Invalid (the message
     /// names the roles that can); a user who already holds a role there is Conflict.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/members", auth = "user", success = 201,
-           path_args(project = "id"))]
-    async fn add_member(&self, identity: Identity, project: String, handle: String, role: String) -> Result<Member, Error>;
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/members",
+        auth = "user",
+        success = 201,
+        path_args(project = "id")
+    )]
+    async fn add_member(
+        &self,
+        identity: Identity,
+        project: String,
+        handle: String,
+        role: String,
+    ) -> Result<Member, Error>;
 
     /// Changes the role of `user` (a user id [`User::members`] answered) on `project` from
     /// `shown_role` to `role`, under the rules of [`User::add_member`] for `role`. The caller
@@ -317,8 +368,13 @@ pub trait User: Send + Sync {
     /// whose role is no longer `shown_role`, or a user holding no role there, is Conflict asking
     /// for a reload; taking [`ADMIN`] from the project's last user holding it is Conflict.
     /// `role` equal to `shown_role` writes nothing.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/members/change", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/members/change",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn change_member(
         &self,
         identity: Identity,
@@ -330,41 +386,78 @@ pub trait User: Send + Sync {
 
     /// Takes the role `shown_role` of `user` on `project` away, under the member rules of
     /// [`User::change_member`]; removing the project's last user holding [`ADMIN`] is Conflict.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/members/remove", auth = "user", success = 204,
-           path_args(project = "id"))]
-    async fn remove_member(&self, identity: Identity, project: String, user: String, shown_role: String) -> Result<(), Error>;
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/members/remove",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
+    async fn remove_member(
+        &self,
+        identity: Identity,
+        project: String,
+        user: String,
+        shown_role: String,
+    ) -> Result<(), Error>;
 
     /// The areas of `project`, archived ones included; a project the caller cannot read is
     /// NotFound.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/list", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/areas/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn areas(&self, identity: Identity, project: String) -> Result<Areas, Error>;
 
     /// The areas of `project` (its id or its key), archived ones included, for an anonymous
     /// caller; a private, pending or unknown project is NotFound.
-    #[http(verb = "POST", path = "/tracker/public/projects/{id}/areas/list", auth = "none", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/areas/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn public_areas(&self, project: String) -> Result<Areas, Error>;
 
     /// Adds an area named `name` to `project`; the caller needs [`ADMIN`] there (else
     /// Forbidden), and a project the caller cannot read is NotFound. A `name` empty, over
     /// [`MAX_AREA_NAME_BYTES`] or held by another area of the project is Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/areas", auth = "user", success = 201,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/areas",
+        auth = "user",
+        success = 201,
+        path_args(project = "id")
+    )]
     async fn add_area(&self, identity: Identity, project: String, name: String) -> Result<Area, Error>;
 
     /// Renames `area` of `project` to `name`, under the rules of [`User::add_area`]; an area
     /// the project lacks is NotFound and an archived one Invalid.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/rename", auth = "user", success = 200,
-           path_args(project = "id"))]
-    async fn rename_area(&self, identity: Identity, project: String, area: String, name: String) -> Result<Area, Error>;
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/areas/rename",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    async fn rename_area(&self, identity: Identity, project: String, area: String, name: String)
+        -> Result<Area, Error>;
 
     /// Archives `area` of `project`; the caller needs [`ADMIN`] there (else Forbidden). An area
     /// the project lacks is NotFound; an archived one stays archived.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/archive", auth = "user", success = 204,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/areas/archive",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
     async fn archive_area(&self, identity: Identity, project: String, area: String) -> Result<(), Error>;
 
     /// Replaces the path patterns of `area` of `project` with `patterns`, kept in their order; an empty list
@@ -372,8 +465,13 @@ pub trait User: Send + Sync {
     /// NotFound. An area the project lacks is NotFound and an archived one Invalid. More than [`MAX_AREA_PATHS`]
     /// patterns, or one empty, over [`MAX_AREA_PATH_BYTES`], absolute, holding a backslash, a `..` segment or a
     /// control character, or repeated, is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/areas/paths", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/areas/paths",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn set_area_paths(
         &self,
         identity: Identity,
@@ -386,8 +484,13 @@ pub trait User: Send + Sync {
     /// [`DEFAULT_SCOPE_MODE`]); a stale `from_mode` is a Conflict naming the current mode and writes nothing. The
     /// caller needs [`ADMIN`] there (else Forbidden), and a project the caller cannot read is NotFound. A `mode` or
     /// `from_mode` outside [`SCOPE_MODES`], or a `mode` equal to `from_mode`, is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/scope/mode", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/scope/mode",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     async fn set_scope_mode(
         &self,
         identity: Identity,
@@ -413,8 +516,13 @@ pub trait User: Send + Sync {
     /// itself or a step the plan lacks, a plan that would hold more than [`crate::MAX_DOC_STEPS`] steps, a step that
     /// does not read back from the rendered plan, and a task type, priority or area of the new task that the
     /// vocabulary no longer holds.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/documents/plan-edit", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/documents/plan-edit",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[allow(clippy::too_many_arguments)]
     async fn edit_plan(
         &self,
@@ -429,8 +537,13 @@ pub trait User: Send + Sync {
 
     /// The scope mode of `project` and each live area with its path patterns, for any caller who reads the
     /// project; a project the caller cannot read is NotFound.
-    #[http(verb = "POST", path = "/tracker/projects/{id}/scope", auth = "user", success = 200,
-           path_args(project = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/scope",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
     #[retry_safe]
     async fn step_scope(&self, identity: Identity, project: String) -> Result<StepScope, Error>;
 
@@ -440,8 +553,13 @@ pub trait User: Send + Sync {
     /// a non-empty `why`), all in one write. The item's state, version and history are unchanged. The caller needs
     /// [`WRITE`] on the item's project (else Forbidden); an item the caller cannot read is NotFound. A `command`
     /// outside [`STEP_COMMANDS`] or any value over its cap is Invalid before any I/O.
-    #[http(verb = "POST", path = "/tracker/items/{key}/step-events", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/step-events",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[allow(clippy::too_many_arguments)]
     async fn record_step_event(
         &self,
@@ -458,10 +576,21 @@ pub trait User: Send + Sync {
 
     /// The step events logged on item `key` by [`Self::record_step_event`], newest first, each with its
     /// extensions in their order. Paged as at [`crate::Items::list_items`]; an item the caller cannot read is NotFound.
-    #[http(verb = "POST", path = "/tracker/items/{key}/step-events/list", auth = "user", success = 200,
-           path_args(key = "key"))]
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/step-events/list",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
     #[retry_safe]
-    async fn step_events(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<StepEventPage, Error>;
+    async fn step_events(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<StepEventPage, Error>;
 
     /// The global vocabulary items take, live and archived values alike; any signed-in caller
     /// reads it, with no project check. An operator edits it in the admin portal.

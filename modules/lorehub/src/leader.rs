@@ -98,7 +98,9 @@ impl PgCandidacy {
     /// makes the server end that session, and free the lock, [`IDLE_SESSION_TIMEOUT`] after its
     /// last query.
     pub(crate) async fn connect(&self) -> sqlx::Result<PgConnection> {
-        let options = (*self.pool.connect_options()).clone().options([("idle_session_timeout", IDLE_SESSION_TIMEOUT)]);
+        let options = (*self.pool.connect_options())
+            .clone()
+            .options([("idle_session_timeout", IDLE_SESSION_TIMEOUT)]);
         PgConnection::connect_with(&options).await
     }
 }
@@ -293,7 +295,11 @@ impl Health {
         let max = self.sweep * STALL_SWEEPS;
         let age = since.elapsed();
         if age > max && !self.stopping.load(Ordering::SeqCst) {
-            return Err(format!("lorehub bridge leads with no complete sweep in {}s (over {}s)", age.as_secs(), max.as_secs()));
+            return Err(format!(
+                "lorehub bridge leads with no complete sweep in {}s (over {}s)",
+                age.as_secs(),
+                max.as_secs()
+            ));
         }
         Ok(())
     }
@@ -431,7 +437,9 @@ impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
         let (stop, stopping) = watch::channel(false);
         let (candidacy, session, health) = (self.candidacy.clone(), self.session.clone(), self.health.clone());
         let task = tokio::spawn(async move {
-            let ended = AssertUnwindSafe(supervise(&*candidacy, &*session, &health, stopping)).catch_unwind().await;
+            let ended = AssertUnwindSafe(supervise(&*candidacy, &*session, &health, stopping))
+                .catch_unwind()
+                .await;
             if !health.stopping.load(Ordering::SeqCst) {
                 match ended {
                     Ok(()) => tracing::error!("lorehub bridge: the bridge loop exited while lorehub runs"),
@@ -459,7 +467,10 @@ impl<C: Candidacy + 'static, S: Session + 'static> Supervisor<C, S> {
                 false
             }
             Err(_) => {
-                tracing::error!(grace_secs = STOP_GRACE.as_secs(), "lorehub bridge: the bridge loop outlived the stop grace; aborting it");
+                tracing::error!(
+                    grace_secs = STOP_GRACE.as_secs(),
+                    "lorehub bridge: the bridge loop outlived the stop grace; aborting it"
+                );
                 task.abort();
                 if let Err(e) = task.await {
                     if !e.is_cancelled() {

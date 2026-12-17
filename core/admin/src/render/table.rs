@@ -1,8 +1,8 @@
-use controlplane::{Align, CellKind, FilterKind, Point, SortDir};
-use serde::Serialize;
+use super::*;
 use crate::engine::columns::{ColumnOutcome, ListColumn};
 use crate::engine::labels::Labels;
-use super::*;
+use controlplane::{Align, CellKind, FilterKind, Point, SortDir};
+use serde::Serialize;
 
 // ---- DataTable ----
 
@@ -119,17 +119,41 @@ pub(super) fn filter_views(filters: &[controlplane::FilterDef], ctx: &Ctx<'_>) -
                 FilterKind::Select(options) => {
                     let mut views: Vec<OptionView> = options
                         .iter()
-                        .map(|o| OptionView { value: o.clone(), selected: current == Some(o.as_str()) })
+                        .map(|o| OptionView {
+                            value: o.clone(),
+                            selected: current == Some(o.as_str()),
+                        })
                         .collect();
                     if let Some(value) = current.filter(|v| !options.iter().any(|o| o == v)) {
-                        views.push(OptionView { value: value.to_string(), selected: true });
+                        views.push(OptionView {
+                            value: value.to_string(),
+                            selected: true,
+                        });
                     }
-                    (Some(SelectView { key: f.key.clone(), url: url(), options: views }), None)
+                    (
+                        Some(SelectView {
+                            key: f.key.clone(),
+                            url: url(),
+                            options: views,
+                        }),
+                        None,
+                    )
                 }
-                FilterKind::Text => (None, Some(InputView { key: f.key.clone(), url: url() })),
+                FilterKind::Text => (
+                    None,
+                    Some(InputView {
+                        key: f.key.clone(),
+                        url: url(),
+                    }),
+                ),
                 FilterKind::Enum(_) | FilterKind::Range | FilterKind::Bool | FilterKind::Ref(_) => (None, None),
             };
-            FilterView { label: f.label.clone(), value: current.map(str::to_string), select, input }
+            FilterView {
+                label: f.label.clone(),
+                value: current.map(str::to_string),
+                select,
+                input,
+            }
         })
         .collect()
 }
@@ -187,7 +211,11 @@ fn list_cell(c: &controlplane::Cell, in_list: bool, labels: Option<&Labels>) -> 
 /// cell for it, an empty cell when it has none, or the failure marker. A column cell is no
 /// part of the slot's body, so it draws no label.
 fn list_column_cell(kind: &str, column: &ListColumn, id: Option<&str>, in_list: bool) -> TableCell {
-    let point = Point::EntityListColumn { kind: kind.to_string(), label: column.label.clone(), align: column.align };
+    let point = Point::EntityListColumn {
+        kind: kind.to_string(),
+        label: column.label.clone(),
+        align: column.align,
+    };
     seen::record(&point);
     let num = right_aligned(column.align);
     let blank = controlplane::Cell {
@@ -203,7 +231,12 @@ fn list_column_cell(kind: &str, column: &ListColumn, id: Option<&str>, in_list: 
     match &column.outcome {
         ColumnOutcome::Cells(cells) => {
             let found = id.and_then(|id| cells.get(id)).unwrap_or(&blank);
-            TableCell { cell: list_cell(found, in_list, None), num, wrap: false, failed: None }
+            TableCell {
+                cell: list_cell(found, in_list, None),
+                num,
+                wrap: false,
+                failed: None,
+            }
         }
         ColumnOutcome::Failed(_) => TableCell {
             cell: cell(&blank, None),
@@ -223,7 +256,12 @@ fn table_total(t: &controlplane::DataTable, shown: u64, ctx: &Ctx<'_>) -> String
         (None, Some(total)) => format!("{} of {}", thousands(shown), thousands(total)),
         (None, None) => format!("{} {}", thousands(shown), if shown == 1 { "row" } else { "rows" }),
         (Some(noun), Some(total)) if ctx.param(QUERY_CURSOR).is_none() => {
-            format!("{} {} · showing 1–{}", thousands(total), noun.of(total), thousands(shown))
+            format!(
+                "{} {} · showing 1–{}",
+                thousands(total),
+                noun.of(total),
+                thousands(shown)
+            )
         }
         (Some(noun), Some(total)) => format!("{} {}", thousands(total), noun.of(total)),
         (Some(noun), None) => format!("{} {}", thousands(shown), noun.of(shown)),
@@ -238,12 +276,22 @@ pub(super) fn table(t: &controlplane::DataTable, ctx: &Ctx<'_>) -> TableView {
         .rows
         .iter()
         .map(|r| {
-            let href = r.entity.as_ref().filter(|e| ctx.input.header_kinds.contains(&e.kind)).map(entity_url);
+            let href = r
+                .entity
+                .as_ref()
+                .filter(|e| ctx.input.header_kinds.contains(&e.kind))
+                .map(entity_url);
             let in_list = href.is_some();
             let mut cells = table_cells(&r.cells, &t.columns, in_list, ctx.input.labels);
-            let id = r.entity.as_ref().filter(|e| Some(e.kind.as_str()) == kind).map(|e| e.id.as_str());
+            let id = r
+                .entity
+                .as_ref()
+                .filter(|e| Some(e.kind.as_str()) == kind)
+                .map(|e| e.id.as_str());
             let at = at.min(cells.len());
-            let drawn = list_columns.iter().map(|c| list_column_cell(kind.unwrap_or_default(), c, id, in_list));
+            let drawn = list_columns
+                .iter()
+                .map(|c| list_column_cell(kind.unwrap_or_default(), c, id, in_list));
             cells.splice(at..at, drawn);
             RowView {
                 cells,
@@ -296,7 +344,11 @@ pub(super) fn table(t: &controlplane::DataTable, ctx: &Ctx<'_>) -> TableView {
         foot: t.page.next_cursor.is_some() || t.page.total.is_some_and(|n| n > 0 || !t.rows.is_empty()),
         total,
         size: t.page.size,
-        next_url: t.page.next_cursor.as_deref().map(|c| with_param(ctx.path, ctx.query, QUERY_CURSOR, Some(c))),
+        next_url: t
+            .page
+            .next_cursor
+            .as_deref()
+            .map(|c| with_param(ctx.path, ctx.query, QUERY_CURSOR, Some(c))),
         page_label: page_label(&t.page, ctx),
     }
 }

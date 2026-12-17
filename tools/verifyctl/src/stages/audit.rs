@@ -31,9 +31,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
         let installed = match ctx.cargo("audit-install", &["install", "cargo-audit", "--locked"]) {
             Ok(outcome) => outcome,
             Err(error) => {
-                ctx.note(&format!(
-                    "cargo-audit installation invocation failed: {error:#}"
-                ))?;
+                ctx.note(&format!("cargo-audit installation invocation failed: {error:#}"))?;
                 return Ok(Outcome::Fail);
             }
         };
@@ -128,8 +126,7 @@ fn premise_finding(passed: bool, stdout: &str, stderr: &str) -> Option<String> {
 
 fn read_log(ctx: &Context<'_>, stream: &str) -> Result<String> {
     let log = ctx.stage_log(SQLITE_PREMISE_LABEL, stream);
-    std::fs::read_to_string(&log)
-        .with_context(|| format!("read cargo tree output {}", log.display()))
+    std::fs::read_to_string(&log).with_context(|| format!("read cargo tree output {}", log.display()))
 }
 
 #[cfg(test)]

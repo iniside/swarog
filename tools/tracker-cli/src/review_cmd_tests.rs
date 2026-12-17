@@ -15,15 +15,28 @@ fn caller(gateway: &str) -> (TempDir, Env) {
     let dir = TempDir::new();
     let store = dir.store();
     store.save_profile("me", &profile(gateway)).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
-    let env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()), ("TRACKER_SESSION_ID", "s1")]);
+    let env = Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
+        ("TRACKER_SESSION_ID", "s1"),
+    ]);
     (dir, env)
 }
 
 fn view() -> &'static str {
-    leak(json!({ "merge_request": { "id": "mr-uuid", "source_head": HEAD, "state": "open" }, "reviewers": [], "comments": [], "next_cursor": "" }))
+    leak(
+        json!({ "merge_request": { "id": "mr-uuid", "source_head": HEAD, "state": "open" }, "reviewers": [], "comments": [], "next_cursor": "" }),
+    )
 }
 
 const REVIEWER: &str = r#"{"handle":"Ann#0001","state":"approved","reviewed_head":"aaaa","rounds":1}"#;
@@ -34,7 +47,14 @@ fn body(seen: &Seen) -> Value {
 
 #[test]
 fn the_verdict_carries_the_head_review_start_saved() {
-    let (base, seen) = stub(vec![(200, view()), (200, view()), (200, REVIEWER), (200, view()), (200, view()), (200, REVIEWER)]);
+    let (base, seen) = stub(vec![
+        (200, view()),
+        (200, view()),
+        (200, REVIEWER),
+        (200, view()),
+        (200, view()),
+        (200, REVIEWER),
+    ]);
     let (dir, env) = caller(&base);
     assert_eq!(run(&env, &["review", "start", "mr-4"]).0, 0);
     let path = dir.store().review_path("me", "s1");
@@ -43,14 +63,25 @@ fn the_verdict_carries_the_head_review_start_saved() {
     assert_eq!(code, 0, "{out}{err}");
     let all: Vec<Seen> = seen.try_iter().collect();
     assert_eq!(body(&all[2]), json!({ "verdict": "approve", "body": "", "head": HEAD }));
-    assert!(!std::fs::read_to_string(dir.store().review_path("me", "s1")).unwrap().contains(HEAD), "a verdict consumes the saved head");
+    assert!(
+        !std::fs::read_to_string(dir.store().review_path("me", "s1"))
+            .unwrap()
+            .contains(HEAD),
+        "a verdict consumes the saved head"
+    );
     assert_eq!(run(&env, &["review", "start", "mr-4"]).0, 0);
     let _ = seen.try_iter().count();
     let file = dir.path.join("why.txt");
     std::fs::write(&file, "fix it").unwrap();
-    let (code, out, err) = run(&env, &["review", "reject", "mr-4", "--body-file", file.to_str().unwrap()]);
+    let (code, out, err) = run(
+        &env,
+        &["review", "reject", "mr-4", "--body-file", file.to_str().unwrap()],
+    );
     assert_eq!(code, 0, "{out}{err}");
-    assert_eq!(body(&seen.try_iter().nth(1).unwrap()), json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD }));
+    assert_eq!(
+        body(&seen.try_iter().nth(1).unwrap()),
+        json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD })
+    );
 }
 
 #[test]
@@ -60,7 +91,10 @@ fn a_moved_head_is_exit_122_naming_review_start() {
     assert_eq!(run(&env, &["review", "start", "mr-4"]).0, 0);
     let (code, out, _) = run(&env, &["--json", "review", "pass", "mr-4"]);
     assert_eq!(code, 122, "{out}");
-    assert!(out.contains("head-moved") && out.contains("tracker review start mr-4"), "{out}");
+    assert!(
+        out.contains("head-moved") && out.contains("tracker review start mr-4"),
+        "{out}"
+    );
 }
 
 #[test]

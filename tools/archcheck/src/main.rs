@@ -104,8 +104,7 @@ const PUSH_INSTALL_OWNERS: [&str; 1] = ["core/app/"];
 /// None of the four ships a process or dispatches an op — they are the checker path,
 /// not a second front
 /// door — so they're allowlisted here rather than by relaxing rule 3 itself.
-const GATEWAY_CHECKER_HOSTS: [&str; 4] =
-    ["checkmodules", "topiccheck", "requirecheck", "conformancecheck"];
+const GATEWAY_CHECKER_HOSTS: [&str; 4] = ["checkmodules", "topiccheck", "requirecheck", "conformancecheck"];
 
 /// Modules sanctioned to ship WITHOUT a `cmd/<name>-svc` process. The fortress rule
 /// (CLAUDE.md constraint 2) says every domain module compiles + boots as its own svc —
@@ -124,8 +123,7 @@ const DEMO_HOST: &str = "server";
 /// `push` delivery seam they would reach a socket through, are forbidden too as
 /// future-proofing (fact 6).
 const FORBIDDEN_API_DEPS: &[&str] = &[
-    "tokio", "quinn", "axum", "hyper", "sqlx", "tonic", "reqwest", "tower", "edge", "remote",
-    "push",
+    "tokio", "quinn", "axum", "hyper", "sqlx", "tonic", "reqwest", "tower", "edge", "remote", "push",
 ];
 
 /// The Rust workspace source dirs the two pull-plane bans (below) scan. Docs
@@ -170,7 +168,11 @@ struct LockingForm {
 }
 
 const fn form(phrase: &'static str, why: &'static str) -> LockingForm {
-    LockingForm { phrase, qualified_target: false, why }
+    LockingForm {
+        phrase,
+        qualified_target: false,
+        why,
+    }
 }
 
 /// Rule 22: DDL that locks an existing table, or contradicts the wipe policy, in boot code.
@@ -316,10 +318,13 @@ const OTHER_PLACES: [&str; 5] = ["tools/*", "weles", "weles/*", "opscatalog", "v
 
 /// The [`OTHER_PLACES`] entry the root-relative manifest directory `dir` matches.
 fn other_place(dir: &str) -> Option<&'static str> {
-    OTHER_PLACES.iter().copied().find(|place| match place.strip_suffix('*') {
-        Some(prefix) => dir.len() > prefix.len() && dir.starts_with(prefix),
-        None => dir == *place,
-    })
+    OTHER_PLACES
+        .iter()
+        .copied()
+        .find(|place| match place.strip_suffix('*') {
+            Some(prefix) => dir.len() > prefix.len() && dir.starts_with(prefix),
+            None => dir == *place,
+        })
 }
 
 /// `manifest_path` relative to the workspace root `ws`, `/`-separated on every OS;
@@ -346,9 +351,7 @@ fn classify(ws: &str, manifest_path: &str) -> Kind {
         ["core", name, "Cargo.toml"] if !name.is_empty() => Kind::Core(name.to_string()),
         ["shared", name, "Cargo.toml"] if !name.is_empty() => Kind::Shared(name.to_string()),
         ["api", name, "api", "Cargo.toml"] if !name.is_empty() => Kind::Api(name.to_string()),
-        ["api", name, "events", "Cargo.toml"] if !name.is_empty() => {
-            Kind::Events(name.to_string())
-        }
+        ["api", name, "events", "Cargo.toml"] if !name.is_empty() => Kind::Events(name.to_string()),
         ["api", name, "rpc", "Cargo.toml"] if !name.is_empty() => Kind::Rpc(name.to_string()),
         _ if rel == PORTAL.manifest => Kind::Portal,
         _ if rel == TRACKER_CLI.manifest => Kind::TrackerCli,
@@ -455,12 +458,13 @@ fn main() {
         );
         std::process::exit(2);
     }
-    let meta: serde_json::Value =
-        serde_json::from_slice(&out.stdout).expect("parse cargo metadata json");
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("parse cargo metadata json");
     let packages = meta["packages"].as_array().expect("packages array");
     let root = workspace_root(&meta);
     // The committed lock rule 24 walks; missing, the rule reports it.
-    let lock = std::fs::read_to_string(root.join("Cargo.lock")).ok().map(|text| parse_lock(&text));
+    let lock = std::fs::read_to_string(root.join("Cargo.lock"))
+        .ok()
+        .map(|text| parse_lock(&text));
     let report = workspace_violations(&root, packages, lock.as_ref());
 
     // The verdict SET, not a constant banner: rule 17 proves "every SERVED `#[http(` domain
@@ -469,7 +473,11 @@ fn main() {
     println!(
         "archcheck rule 17: checked {} {HTTP_OP_MARKER} domains: {}",
         report.http_domains.len(),
-        if report.http_domains.is_empty() { "<none>".to_string() } else { report.http_domains.join(", ") }
+        if report.http_domains.is_empty() {
+            "<none>".to_string()
+        } else {
+            report.http_domains.join(", ")
+        }
     );
 
     if report.violations.is_empty() {
@@ -697,12 +705,12 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     // The workspace-registered module set, for the "svc actually lists its module" leg.
     let module_names: Vec<String> = packages
         .iter()
-        .filter_map(|pkg| {
-            match classify(&ws, pkg["manifest_path"].as_str().unwrap_or_default()) {
+        .filter_map(
+            |pkg| match classify(&ws, pkg["manifest_path"].as_str().unwrap_or_default()) {
                 Kind::Module(m) => Some(m),
                 _ => None,
-            }
-        })
+            },
+        )
         .collect();
     // …and the svc must actually LIST its module (an empty stub svc would otherwise
     // satisfy the existence check without booting the fortress).
@@ -836,10 +844,8 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     // DESCRIBE-EXTRA reverse diff are the further backstops that the served edge actually
     // exists. Textual complement to `checkmodules::tests::gateway_stubs_every_http_domain`,
     // which builds the real module list and checks `Module::name()`.
-    let gateway_lib = std::fs::read_to_string(
-        root.join("cmd").join("gateway-svc").join("src").join("lib.rs"),
-    )
-    .unwrap_or_default();
+    let gateway_lib =
+        std::fs::read_to_string(root.join("cmd").join("gateway-svc").join("src").join("lib.rs")).unwrap_or_default();
     let (http_domains, http_scan_errors) = http_op_domains(root);
     violations.extend(http_scan_errors);
     for line in gateway_stub_coverage_violations(&http_domains, &gateway_lib) {
@@ -877,15 +883,15 @@ fn workspace_violations(root: &Path, packages: &[serde_json::Value], lock: Optio
     // Cargo.lock. See `isolation_violations`.
     violations.extend(isolation_violations(&ws, packages, lock));
 
-    Report { violations, http_domains }
+    Report {
+        violations,
+        http_domains,
+    }
 }
 
 /// The workspace root directory from `cargo metadata`.
 fn workspace_root(meta: &serde_json::Value) -> std::path::PathBuf {
-    let root = meta["workspace_root"]
-        .as_str()
-        .expect("workspace_root")
-        .to_string();
+    let root = meta["workspace_root"].as_str().expect("workspace_root").to_string();
     std::path::PathBuf::from(root)
 }
 
@@ -932,9 +938,7 @@ fn core_bus_sqlx_violations(ws: &str, packages: &[serde_json::Value]) -> Vec<Str
         target_found = true;
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
             if dep["name"].as_str() == Some("sqlx") {
-                violations.push(
-                    "core/bus must stay engine-free (AnyTx seam): found dep `sqlx`".to_string(),
-                );
+                violations.push("core/bus must stay engine-free (AnyTx seam): found dep `sqlx`".to_string());
             }
         }
     }
@@ -1303,8 +1307,7 @@ fn placeholder_schemas(text: &str) -> Vec<String> {
             let rest = rest.strip_prefix("IF NOT EXISTS ").unwrap_or(rest);
             let name = rest.split(|c: char| c.is_whitespace() || c == ';' || c == '"').next()?;
             let ident = name.strip_prefix('{')?.strip_suffix('}')?;
-            let is_ident = !ident.is_empty()
-                && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            let is_ident = !ident.is_empty() && ident.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
             is_ident.then(|| name.to_string())
         })
         .collect()
@@ -1673,9 +1676,7 @@ fn invalid_request_body_violations(rel: &str, text: &str) -> Vec<String> {
     }
     text.lines()
         .enumerate()
-        .filter(|(_, line)| {
-            !line.trim_start().starts_with("//") && line.contains(INVALID_REQUEST_BODY_MARKER)
-        })
+        .filter(|(_, line)| !line.trim_start().starts_with("//") && line.contains(INVALID_REQUEST_BODY_MARKER))
         .map(|(line, _)| {
             format!(
                 "{rel}:{}: names `edge::InvalidRequestBody` outside `core/edge` and \
@@ -1766,9 +1767,7 @@ fn grep_non_owner_slot_constructors(root: &Path) -> Vec<String> {
 /// code, which may reach plane tables to set up / assert fixtures.
 fn is_test_source(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    name == "tests.rs"
-        || name.ends_with("_tests.rs")
-        || rel.split('/').any(|seg| seg == "tests")
+    name == "tests.rs" || name.ends_with("_tests.rs") || rel.split('/').any(|seg| seg == "tests")
 }
 
 /// `text` with every whitespace run collapsed to one space — a `\`-newline string
@@ -1909,9 +1908,7 @@ fn qualified_target_follows(rest: &str) -> bool {
     }
     let bytes = rest.as_bytes();
     let schema = bytes.iter().take_while(|&&b| is_ident_byte(b)).count();
-    schema > 0
-        && bytes.get(schema) == Some(&b'.')
-        && bytes.get(schema + 1).is_some_and(|&b| is_ident_byte(b))
+    schema > 0 && bytes.get(schema) == Some(&b'.') && bytes.get(schema + 1).is_some_and(|&b| is_ident_byte(b))
 }
 
 /// Byte ranges of every `//` and `/* */` comment in `text` — plus every string/char
@@ -1989,9 +1986,7 @@ fn skip_literal_or_comment(text: &str, i: usize) -> Option<usize> {
             }
             if b.get(k) == Some(&b'"') {
                 let close = format!("\"{}", "#".repeat(k - j - 1));
-                return Some(
-                    text[k + 1..].find(&close).map_or(b.len(), |n| k + 1 + n + close.len()),
-                );
+                return Some(text[k + 1..].find(&close).map_or(b.len(), |n| k + 1 + n + close.len()));
             }
         }
         if b.get(j) == Some(&b'"') {
@@ -2073,8 +2068,7 @@ fn ddl_spans(text: &str, methods: &[&str]) -> Vec<std::ops::Range<usize>> {
         if b[i] == b'.' {
             for m in methods {
                 let after = i + 1 + m.len();
-                if !text[i + 1..].starts_with(m) || b.get(after).is_some_and(|&c| is_ident_byte(c))
-                {
+                if !text[i + 1..].starts_with(m) || b.get(after).is_some_and(|&c| is_ident_byte(c)) {
                     continue;
                 }
                 let open = after + (text[after..].len() - text[after..].trim_start().len());
@@ -2151,12 +2145,11 @@ fn ddl_ident_escapes(text: &str) -> Vec<(usize, String)> {
         if spans.iter().any(|s| s.contains(&path_start)) {
             continue;
         }
-        let call = text[..path_start]
-            .trim_end_matches(|c: char| c == '&' || c == '*' || c.is_whitespace());
+        let call = text[..path_start].trim_end_matches(|c: char| c == '&' || c == '*' || c.is_whitespace());
         if let Some(callee) = call.strip_suffix('(').map(str::trim_end) {
-            let raw_sql_call = callee.strip_suffix("raw_sql").is_some_and(|head| {
-                head.bytes().next_back().is_none_or(|b| !is_ident_byte(b))
-            });
+            let raw_sql_call = callee
+                .strip_suffix("raw_sql")
+                .is_some_and(|head| head.bytes().next_back().is_none_or(|b| !is_ident_byte(b)));
             if raw_sql_call {
                 continue;
             }
@@ -2177,8 +2170,7 @@ fn find_all_words(text: &str, pat: &str) -> Vec<usize> {
         .into_iter()
         .filter(|&at| {
             let end = at + pat.len();
-            (at == 0 || !is_ident_byte(bytes[at - 1]))
-                && (end == bytes.len() || !is_ident_byte(bytes[end]))
+            (at == 0 || !is_ident_byte(bytes[at - 1])) && (end == bytes.len() || !is_ident_byte(bytes[end]))
         })
         .collect()
 }
@@ -2200,10 +2192,7 @@ fn raw_sql_ddl_args(text: &str) -> Vec<(usize, String)> {
             continue;
         };
         let rest = rest.trim_start();
-        let wrapper_len = rest
-            .bytes()
-            .take_while(|&b| is_ident_byte(b) || b == b':')
-            .count();
+        let wrapper_len = rest.bytes().take_while(|&b| is_ident_byte(b) || b == b':').count();
         let (wrapped, rest) = match rest[wrapper_len..].trim_start().strip_prefix('(') {
             Some(inner) if rest[..wrapper_len].rsplit("::").next() == Some("AssertSqlSafe") => {
                 (true, inner.trim_start())
@@ -2215,10 +2204,7 @@ fn raw_sql_ddl_args(text: &str) -> Vec<(usize, String)> {
             .take_while(|&b| b == b'&' || b == b'*' || b == b' ')
             .count();
         let (deref, rest) = rest.split_at(deref_len);
-        let path_len = rest
-            .bytes()
-            .take_while(|&b| is_ident_byte(b) || b == b':')
-            .count();
+        let path_len = rest.bytes().take_while(|&b| is_ident_byte(b) || b == b':').count();
         let path = &rest[..path_len];
         if path.rsplit("::").next().is_some_and(|last| last.ends_with("_DDL")) {
             let arg = format!("{}{path}", deref.replace(' ', ""));
@@ -2330,8 +2316,7 @@ fn forbidden_asyncevents_refs(line: &str) -> Vec<String> {
 /// SQL context keywords that legitimately precede a schema-qualified table name
 /// (`FROM inventory.items`, `INSERT INTO rating.ratings`, …). `DELETE FROM` is listed
 /// explicitly for clarity even though its trailing `FROM` alone already matches.
-const SQL_CONTEXT_KEYWORDS: &[&str] =
-    &["FROM", "JOIN", "INTO", "UPDATE", "DELETE FROM", "TABLE", "EXISTS"];
+const SQL_CONTEXT_KEYWORDS: &[&str] = &["FROM", "JOIN", "INTO", "UPDATE", "DELETE FROM", "TABLE", "EXISTS"];
 
 /// True if `before` (the line text immediately preceding a `<schema>.` token) ends —
 /// ignoring trailing whitespace — with one of [`SQL_CONTEXT_KEYWORDS`]

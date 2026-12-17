@@ -6,8 +6,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use processctl::{
-    BorrowedLease, LeaseError, OutputDestination, OwnedChild, ProcessGroupPolicy, RolloutLock,
-    SpawnSpec,
+    BorrowedLease, LeaseError, OutputDestination, OwnedChild, ProcessGroupPolicy, RolloutLock, SpawnSpec,
 };
 
 const PRIVATE_MARKER: &str = "--processctl-borrowed-lease-v1";
@@ -117,19 +116,13 @@ fn borrow_once(
     let mut borrower = owner.spawn_borrower(
         spec(
             "borrower",
-            vec![
-                "borrower".into(),
-                ready.as_os_str().to_owned(),
-                OsString::from(role),
-            ],
+            vec!["borrower".into(), ready.as_os_str().to_owned(), OsString::from(role)],
             directory,
         ),
         role,
     )?;
     wait_file(&ready)?;
-    if std::fs::read_to_string(&ready)? != "borrowed-ok"
-        || !wait_exit_borrowed(&mut borrower)?.success()
-    {
+    if std::fs::read_to_string(&ready)? != "borrowed-ok" || !wait_exit_borrowed(&mut borrower)?.success() {
         return Err(format!("real borrower {role} did not consume the marked credential").into());
     }
     Ok(())
@@ -139,12 +132,9 @@ fn borrow_once(
 fn markers(directory: &Path) -> Result<usize, Box<dyn std::error::Error>> {
     Ok(std::fs::read_dir(directory)?
         .filter(|entry| {
-            entry.as_ref().is_ok_and(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .is_some_and(|value| value == "borrowed")
-            })
+            entry
+                .as_ref()
+                .is_ok_and(|entry| entry.path().extension().is_some_and(|value| value == "borrowed"))
         })
         .count())
 }
@@ -175,8 +165,7 @@ fn borrower_child() -> Result<(), Box<dyn std::error::Error>> {
         .nth(3)
         .and_then(|arg| arg.to_str().map(str::to_string))
         .ok_or("borrower role was absent")?;
-    let lease = BorrowedLease::consume_inherited_if_present(&role)?
-        .ok_or("marked borrower did not receive a lease")?;
+    let lease = BorrowedLease::consume_inherited_if_present(&role)?.ok_or("marked borrower did not receive a lease")?;
     if lease.run_id() != "marker-fixture" {
         return Err("borrower received the wrong lease".into());
     }
@@ -223,9 +212,7 @@ fn wait_exit(child: &mut OwnedChild) -> Result<std::process::ExitStatus, process
     }
 }
 
-fn wait_exit_borrowed(
-    child: &mut processctl::BorrowedChild<'_>,
-) -> Result<std::process::ExitStatus, LeaseError> {
+fn wait_exit_borrowed(child: &mut processctl::BorrowedChild<'_>) -> Result<std::process::ExitStatus, LeaseError> {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(status) = child.try_wait()? {
@@ -250,8 +237,7 @@ fn wait_file(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn test_directory() -> std::io::Result<PathBuf> {
-    let directory =
-        std::env::temp_dir().join(format!("processctl-lease-marker-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("processctl-lease-marker-{}", std::process::id()));
     if directory.exists() {
         std::fs::remove_dir_all(&directory)?;
     }

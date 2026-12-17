@@ -19,6 +19,7 @@ pub(crate) struct Route {
 
 /// Every accounts op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
 /// so each entry stays one `Route { .. }` literal on its own line.
+#[rustfmt::skip]
 pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "accounts.me", method: Method::Get, path: "/accounts/me" },
     Route { wire: "accounts.updateProfile", method: Method::Post, path: "/accounts/profile" },
@@ -35,7 +36,10 @@ pub(crate) const ROUTES: &[Route] = &[
 ];
 
 fn route(wire: &str) -> &'static Route {
-    ROUTES.iter().find(|route| route.wire == wire).unwrap_or_else(|| panic!("portal: no route for {wire}"))
+    ROUTES
+        .iter()
+        .find(|route| route.wire == wire)
+        .unwrap_or_else(|| panic!("portal: no route for {wire}"))
 }
 
 impl Route {
@@ -90,7 +94,9 @@ impl Agents<'_> {
     /// The caller's agents, ordered by id (`accounts.listAgents`).
     pub(crate) async fn list(&self) -> Result<Vec<AgentSummary>, OpError> {
         let route = route("accounts.listAgents");
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), None)
+            .await
     }
 
     /// Creates an agent named `display_name` (`accounts.createAgent`): Invalid for a bad name, Conflict at
@@ -102,25 +108,32 @@ impl Agents<'_> {
 
     /// Disables the caller's agent `agent_id` (`accounts.disableAgent`); one already suspended is left as it is.
     pub(crate) async fn disable(&self, agent_id: &str) -> Result<AgentSummary, OpError> {
-        self.write("accounts.disableAgent", &serde_json::json!({ "agentId": agent_id })).await
+        self.write("accounts.disableAgent", &serde_json::json!({ "agentId": agent_id }))
+            .await
     }
 
     /// Lifts the caller's own suspension of agent `agent_id` (`accounts.enableAgent`); Forbidden when an operator
     /// suspended it.
     pub(crate) async fn enable(&self, agent_id: &str) -> Result<AgentSummary, OpError> {
-        self.write("accounts.enableAgent", &serde_json::json!({ "agentId": agent_id })).await
+        self.write("accounts.enableAgent", &serde_json::json!({ "agentId": agent_id }))
+            .await
     }
 
     /// Deletes the caller's agent `agent_id` (`accounts.deleteAgent`); a repeat is NotFound.
     pub(crate) async fn delete(&self, agent_id: &str) -> Result<(), OpError> {
         let route = route("accounts.deleteAgent");
         let body = serde_json::json!({ "agentId": agent_id });
-        self.gateway.request(route.method, route.relative(), Some(self.bearer), Some(&body)).await.map(drop)
+        self.gateway
+            .request(route.method, route.relative(), Some(self.bearer), Some(&body))
+            .await
+            .map(drop)
     }
 
     async fn write(&self, wire: &str, body: &serde_json::Value) -> Result<AgentSummary, OpError> {
         let route = route(wire);
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(body)).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), Some(body))
+            .await
     }
 }
 
@@ -207,7 +220,9 @@ impl Profile<'_> {
     /// The caller's own account view (`accounts.me`).
     pub(crate) async fn me(&self) -> Result<MeView, OpError> {
         let route = route("accounts.me");
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), None)
+            .await
     }
 
     /// Updates the caller's optional `profile_name` and `show_profile_name` preference (`accounts.updateProfile`).
@@ -221,20 +236,26 @@ impl Profile<'_> {
             "profile_name": profile_name,
             "show_profile_name": show_profile_name,
         });
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), Some(&body))
+            .await
     }
 
     /// Lists the caller's live session families, newest activity first (`accounts.listSessions`).
     pub(crate) async fn list_sessions(&self) -> Result<Vec<SessionSummary>, OpError> {
         let route = route("accounts.listSessions");
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), None)
+            .await
     }
 
     /// Revokes one of the caller's session families by `family_id` (`accounts.revokeSession`).
     pub(crate) async fn revoke_session(&self, family_id: &str) -> Result<RevokeResult, OpError> {
         let route = route("accounts.revokeSession");
         let body = serde_json::json!({ "family_id": family_id });
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), Some(&body))
+            .await
     }
 
     /// Creates a Personal Access Token for the caller, revealing its secret once (`accounts.createPat`).
@@ -252,20 +273,26 @@ impl Profile<'_> {
             "resource": resource,
             "expires_in_days": expires_in_days,
         });
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), Some(&body))
+            .await
     }
 
     /// Lists the caller's non-revoked Personal Access Tokens (`accounts.listPats`).
     pub(crate) async fn list_pats(&self) -> Result<Vec<PatSummary>, OpError> {
         let route = route("accounts.listPats");
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), None).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), None)
+            .await
     }
 
     /// Revokes one of the caller's Personal Access Tokens by `pat_id` (`accounts.revokePat`).
     pub(crate) async fn revoke_pat(&self, pat_id: &str) -> Result<RevokeResult, OpError> {
         let route = route("accounts.revokePat");
         let body = serde_json::json!({ "pat_id": pat_id });
-        self.gateway.fetch(route.method, route.relative(), Some(self.bearer), Some(&body)).await
+        self.gateway
+            .fetch(route.method, route.relative(), Some(self.bearer), Some(&body))
+            .await
     }
 }
 

@@ -102,12 +102,7 @@ impl Transport for LogTransport {
     /// The downcast is THE producer-side engine gate: this plane's log is Postgres,
     /// so a producer whose store tx is any other engine gets
     /// [`bus::Error::TxEngineMismatch`] at its FIRST EMIT.
-    async fn enqueue_tx(
-        &self,
-        mut tx: AnyTx<'_>,
-        contract: &EventContract,
-        payload: &[u8],
-    ) -> Result<(), bus::Error> {
+    async fn enqueue_tx(&self, mut tx: AnyTx<'_>, contract: &EventContract, payload: &[u8]) -> Result<(), bus::Error> {
         let conn = tx.downcast::<PgConnection>()?;
         store::append(conn, contract, payload).await?;
         Ok(())

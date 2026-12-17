@@ -32,9 +32,8 @@ pub(crate) fn user_lock_key(user_id: &str) -> i64 {
 /// `ON CONFLICT` sum past the 2_000_000 state ceiling. Matched narrowly on the
 /// constraint name so no unrelated future CHECK ever rides this mapping.
 pub(crate) fn is_holdings_cap_violation(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(|db| {
-        db.code().as_deref() == Some("23514") && db.constraint() == Some("holdings_quantity_check")
-    })
+    e.as_database_error()
+        .is_some_and(|db| db.code().as_deref() == Some("23514") && db.constraint() == Some("holdings_quantity_check"))
 }
 
 // ============================================================================
@@ -163,11 +162,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -175,16 +170,11 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM inventory.purged_users WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM inventory.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(found.is_some())
     }
 
@@ -237,7 +227,15 @@ impl Store {
         after: Option<&HoldingKey>,
         limit: i64,
     ) -> Result<HoldingsPage, sqlx::Error> {
-        type PageRow = (i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>);
+        type PageRow = (
+            i64,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        );
         let rows: Vec<PageRow> = sqlx::query_as(
             "WITH mine AS ( \
                SELECT h.owner_type, h.owner_id, h.item_id, i.name, i.kind, h.quantity \
@@ -275,7 +273,11 @@ impl Store {
             .into_iter()
             .filter_map(|(_, owner_type, owner_id, item_id, item_name, kind, quantity)| {
                 Some(AdminHolding {
-                    key: HoldingKey { owner_type: owner_type?, owner_id: owner_id?, item_id: item_id? },
+                    key: HoldingKey {
+                        owner_type: owner_type?,
+                        owner_id: owner_id?,
+                        item_id: item_id?,
+                    },
                     item_name: item_name?,
                     kind: kind?,
                     quantity: quantity?,
@@ -383,7 +385,11 @@ impl Store {
     }
 
     /// Deletes one holding row whole; the rows removed, 0 or 1.
-    pub(crate) async fn delete_holding_exec(&self, conn: &mut PgConnection, key: &HoldingKey) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn delete_holding_exec(
+        &self,
+        conn: &mut PgConnection,
+        key: &HoldingKey,
+    ) -> Result<u64, sqlx::Error> {
         let res = sqlx::query(
             "DELETE FROM inventory.holdings WHERE owner_type = $1 AND owner_id = $2::uuid AND item_id = $3",
         )

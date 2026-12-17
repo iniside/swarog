@@ -85,16 +85,12 @@ pub(crate) async fn serve_http(
     // `serve_https`. The await returns once the accept loop has stopped (graceful
     // signal) AND every connection task has ended (drained or aborted by the task
     // above).
-    let served = axum_server::from_tcp(
-        listener
-            .into_std()
-            .context("convert http listener to std")?,
-    )
-    .context("bind http listener")?
-    .handle(handle)
-    .serve(router.into_make_service_with_connect_info::<SocketAddr>())
-    .await
-    .context("http serve");
+    let served = axum_server::from_tcp(listener.into_std().context("convert http listener to std")?)
+        .context("bind http listener")?
+        .handle(handle)
+        .serve(router.into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .context("http serve");
     // `serve` has fully returned (drained or aborted); reap the drain task so it can't
     // outlive this function parked in `wait_for`/`sleep` (e.g. a serve error before
     // the signal ever fires).

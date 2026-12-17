@@ -78,30 +78,43 @@ async fn user_deleted_removes_membership_and_invites_stamps_the_party_and_leaves
     let _env = ENV_LOCK.lock().await;
     let guard = EnvGuard::take();
     guard.unset();
-    Fixture::new(&pool).await.run(|fx| async move {
-        let (ctx, _module, transport) = wired(&fx).await;
-        let [doomed, other, rival, invitee] = fx.users();
-        let party = create_party(&fx, &doomed).await;
-        let before = join(&fx, &doomed, &other).await.revision;
-        let from_doomed = invite_id(&fx, &doomed, &invitee).await;
-        let rival_party = create_party(&fx, &rival).await;
-        let to_doomed = invite_id(&fx, &rival, &doomed).await;
-        assert!(user_rev(&fx.pool, &doomed).await.is_some());
-        fx.sink.clear();
+    Fixture::new(&pool)
+        .await
+        .run(|fx| async move {
+            let (ctx, _module, transport) = wired(&fx).await;
+            let [doomed, other, rival, invitee] = fx.users();
+            let party = create_party(&fx, &doomed).await;
+            let before = join(&fx, &doomed, &other).await.revision;
+            let from_doomed = invite_id(&fx, &doomed, &invitee).await;
+            let rival_party = create_party(&fx, &rival).await;
+            let to_doomed = invite_id(&fx, &rival, &doomed).await;
+            assert!(user_rev(&fx.pool, &doomed).await.is_some());
+            fx.sink.clear();
 
-        emit_deleted(&ctx, &fx.pool, &doomed).await;
-        deliver_until(&transport, || async { party_of(&fx.pool, &doomed).await.is_none() }).await;
+            emit_deleted(&ctx, &fx.pool, &doomed).await;
+            deliver_until(&transport, || async { party_of(&fx.pool, &doomed).await.is_none() }).await;
 
-        assert_eq!(members_of(&fx.pool, &party).await, vec![other.clone()]);
-        let (revision, leader) = party_row(&fx.pool, &party).await.unwrap();
-        assert_eq!(leader, other, "the deleted leader's party is handed on");
-        assert!(revision > before, "the purge removal stamps the party");
-        assert_eq!(user_rev(&fx.pool, &doomed).await, None, "no user_revisions residue");
-        assert!(!invite_exists(&fx.pool, &from_doomed).await, "invites FROM the user are gone");
-        assert!(!invite_exists(&fx.pool, &to_doomed).await, "invites TO the user are gone");
-        assert_eq!(members_of(&fx.pool, &rival_party).await, vec![rival.clone()], "other parties are untouched");
-        assert_eq!(fx.sink.total(), 0, "the purge stamps without pushing");
-    }).await;
+            assert_eq!(members_of(&fx.pool, &party).await, vec![other.clone()]);
+            let (revision, leader) = party_row(&fx.pool, &party).await.unwrap();
+            assert_eq!(leader, other, "the deleted leader's party is handed on");
+            assert!(revision > before, "the purge removal stamps the party");
+            assert_eq!(user_rev(&fx.pool, &doomed).await, None, "no user_revisions residue");
+            assert!(
+                !invite_exists(&fx.pool, &from_doomed).await,
+                "invites FROM the user are gone"
+            );
+            assert!(
+                !invite_exists(&fx.pool, &to_doomed).await,
+                "invites TO the user are gone"
+            );
+            assert_eq!(
+                members_of(&fx.pool, &rival_party).await,
+                vec![rival.clone()],
+                "other parties are untouched"
+            );
+            assert_eq!(fx.sink.total(), 0, "the purge stamps without pushing");
+        })
+        .await;
 }
 
 /// Once-wrong branch: the last member's deletion dissolves the party and its invites; a
@@ -113,30 +126,39 @@ async fn user_deleted_dissolves_a_sole_party_and_cleans_a_user_in_no_party() {
     let _env = ENV_LOCK.lock().await;
     let guard = EnvGuard::take();
     guard.unset();
-    Fixture::new(&pool).await.run(|fx| async move {
-        let (ctx, _module, transport) = wired(&fx).await;
-        let [solo, invitee, leaver, host] = fx.users();
-        let party = create_party(&fx, &solo).await;
-        let pending = invite_id(&fx, &solo, &invitee).await;
+    Fixture::new(&pool)
+        .await
+        .run(|fx| async move {
+            let (ctx, _module, transport) = wired(&fx).await;
+            let [solo, invitee, leaver, host] = fx.users();
+            let party = create_party(&fx, &solo).await;
+            let pending = invite_id(&fx, &solo, &invitee).await;
 
-        create_party(&fx, &host).await;
-        join(&fx, &host, &leaver).await;
-        fx.svc.leave(who(&leaver)).await.unwrap();
-        let invite_to_leaver = invite_id(&fx, &host, &leaver).await;
-        assert!(user_rev(&fx.pool, &leaver).await.is_some());
+            create_party(&fx, &host).await;
+            join(&fx, &host, &leaver).await;
+            fx.svc.leave(who(&leaver)).await.unwrap();
+            let invite_to_leaver = invite_id(&fx, &host, &leaver).await;
+            assert!(user_rev(&fx.pool, &leaver).await.is_some());
 
-        emit_deleted(&ctx, &fx.pool, &solo).await;
-        emit_deleted(&ctx, &fx.pool, &leaver).await;
-        deliver_until(&transport, || async {
-            party_row(&fx.pool, &party).await.is_none() && user_rev(&fx.pool, &leaver).await.is_none()
+            emit_deleted(&ctx, &fx.pool, &solo).await;
+            emit_deleted(&ctx, &fx.pool, &leaver).await;
+            deliver_until(&transport, || async {
+                party_row(&fx.pool, &party).await.is_none() && user_rev(&fx.pool, &leaver).await.is_none()
+            })
+            .await;
+
+            assert!(members_of(&fx.pool, &party).await.is_empty());
+            assert!(
+                !invite_exists(&fx.pool, &pending).await,
+                "dissolution drops the party's invites"
+            );
+            assert_eq!(user_rev(&fx.pool, &solo).await, None);
+            assert!(
+                !invite_exists(&fx.pool, &invite_to_leaver).await,
+                "invites to a user in no party are dropped"
+            );
         })
         .await;
-
-        assert!(members_of(&fx.pool, &party).await.is_empty());
-        assert!(!invite_exists(&fx.pool, &pending).await, "dissolution drops the party's invites");
-        assert_eq!(user_rev(&fx.pool, &solo).await, None);
-        assert!(!invite_exists(&fx.pool, &invite_to_leaver).await, "invites to a user in no party are dropped");
-    }).await;
 }
 
 /// Once-wrong branch: the handler's guards — a `user_id` that is no uuid is a logged no-op
@@ -145,18 +167,27 @@ async fn user_deleted_dissolves_a_sole_party_and_cleans_a_user_in_no_party() {
 #[tokio::test(flavor = "multi_thread")]
 async fn purge_ignores_a_non_uuid_id_and_is_idempotent_on_redelivery() {
     let Some(pool) = test_pool().await else { return };
-    Fixture::new(&pool).await.run(|fx| async move {
-        let [leader, member] = fx.users();
-        let party = create_party(&fx, &leader).await;
-        join(&fx, &leader, &member).await;
+    Fixture::new(&pool)
+        .await
+        .run(|fx| async move {
+            let [leader, member] = fx.users();
+            let party = create_party(&fx, &leader).await;
+            join(&fx, &leader, &member).await;
 
-        let mut conn = fx.pool.acquire().await.unwrap();
-        fx.svc.purge_user_tx(&mut conn, "not-a-uuid").await.expect("a non-uuid id is a no-op");
-        fx.svc.purge_user_tx(&mut conn, &member).await.unwrap();
-        fx.svc.purge_user_tx(&mut conn, &member).await.expect("a redelivery is a no-op");
-        assert_eq!(members_of(&fx.pool, &party).await, vec![leader.clone()]);
-        assert_eq!(user_rev(&fx.pool, &member).await, None);
-    }).await;
+            let mut conn = fx.pool.acquire().await.unwrap();
+            fx.svc
+                .purge_user_tx(&mut conn, "not-a-uuid")
+                .await
+                .expect("a non-uuid id is a no-op");
+            fx.svc.purge_user_tx(&mut conn, &member).await.unwrap();
+            fx.svc
+                .purge_user_tx(&mut conn, &member)
+                .await
+                .expect("a redelivery is a no-op");
+            assert_eq!(members_of(&fx.pool, &party).await, vec![leader.clone()]);
+            assert_eq!(user_rev(&fx.pool, &member).await, None);
+        })
+        .await;
 }
 
 /// Once-wrong branch: a deleted user's token still verifies until the gateway's next pull, so
@@ -170,29 +201,42 @@ async fn a_purged_user_can_neither_create_nor_accept() {
     let _env = ENV_LOCK.lock().await;
     let guard = EnvGuard::take();
     guard.unset();
-    Fixture::new(&pool).await.run(|fx| async move {
-        let (ctx, _module, transport) = wired(&fx).await;
-        let [doomed, host, bystander] = fx.users();
-        let host_party = create_party(&fx, &host).await;
+    Fixture::new(&pool)
+        .await
+        .run(|fx| async move {
+            let (ctx, _module, transport) = wired(&fx).await;
+            let [doomed, host, bystander] = fx.users();
+            let host_party = create_party(&fx, &host).await;
 
-        emit_deleted(&ctx, &fx.pool, &doomed).await;
-        deliver_until(&transport, || async { purged(&fx.pool, &doomed).await }).await;
+            emit_deleted(&ctx, &fx.pool, &doomed).await;
+            deliver_until(&transport, || async { purged(&fx.pool, &doomed).await }).await;
 
-        assert_status(fx.svc.create(who(&doomed)).await, Status::NotFound, "create by a purged user");
-        assert!(party_of(&fx.pool, &doomed).await.is_none());
+            assert_status(
+                fx.svc.create(who(&doomed)).await,
+                Status::NotFound,
+                "create by a purged user",
+            );
+            assert!(party_of(&fx.pool, &doomed).await.is_none());
 
-        let invite = invite_id(&fx, &host, &doomed).await;
-        assert_status(
-            fx.svc.accept(who(&doomed), invite.clone()).await,
-            Status::NotFound,
-            "accept by a purged user",
-        );
-        assert!(party_of(&fx.pool, &doomed).await.is_none());
-        assert_eq!(members_of(&fx.pool, &host_party).await, vec![host.clone()]);
-        assert!(invite_exists(&fx.pool, &invite).await, "the refused accept leaves the invite");
+            let invite = invite_id(&fx, &host, &doomed).await;
+            assert_status(
+                fx.svc.accept(who(&doomed), invite.clone()).await,
+                Status::NotFound,
+                "accept by a purged user",
+            );
+            assert!(party_of(&fx.pool, &doomed).await.is_none());
+            assert_eq!(members_of(&fx.pool, &host_party).await, vec![host.clone()]);
+            assert!(
+                invite_exists(&fx.pool, &invite).await,
+                "the refused accept leaves the invite"
+            );
 
-        fx.svc.create(who(&bystander)).await.expect("a user never deleted still creates");
-    }).await;
+            fx.svc
+                .create(who(&bystander))
+                .await
+                .expect("a user never deleted still creates");
+        })
+        .await;
 }
 
 /// `true` once `user` has a committed `party.purged_users` row.
@@ -212,20 +256,27 @@ async fn purged(pool: &PgPool, user: &str) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn create_parked_behind_an_uncommitted_purge_sees_the_tombstone() {
     let Some(pool) = test_pool().await else { return };
-    Fixture::new(&pool).await.run(|fx| async move {
-        let user = fx.user();
-        let mut purge = fx.pool.begin().await.unwrap();
-        fx.svc.store.lock_user_tx(&mut purge, &user).await.unwrap();
-        fx.svc.store.plant_purged_user_tx(&mut purge, &user).await.unwrap();
+    Fixture::new(&pool)
+        .await
+        .run(|fx| async move {
+            let user = fx.user();
+            let mut purge = fx.pool.begin().await.unwrap();
+            fx.svc.store.lock_user_tx(&mut purge, &user).await.unwrap();
+            fx.svc.store.plant_purged_user_tx(&mut purge, &user).await.unwrap();
 
-        let racer = fx.racer(2);
-        let svc = racer.svc.clone();
-        let p = user.clone();
-        let create = tokio::spawn(async move { svc.create(who(&p)).await });
-        wait_blocked(&fx.pool, &racer.app).await;
-        purge.commit().await.unwrap();
+            let racer = fx.racer(2);
+            let svc = racer.svc.clone();
+            let p = user.clone();
+            let create = tokio::spawn(async move { svc.create(who(&p)).await });
+            wait_blocked(&fx.pool, &racer.app).await;
+            purge.commit().await.unwrap();
 
-        assert_status(finish("create", create).await, Status::NotFound, "create behind the purge");
-        assert!(party_of(&fx.pool, &user).await.is_none());
-    }).await;
+            assert_status(
+                finish("create", create).await,
+                Status::NotFound,
+                "create behind the purge",
+            );
+            assert!(party_of(&fx.pool, &user).await.is_none());
+        })
+        .await;
 }

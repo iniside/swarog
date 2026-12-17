@@ -40,7 +40,9 @@ impl Manifest {
         }
         let on = decl.point.contribution()?;
         let text = self.contributions.iter().find(|c| c.id == on)?.readonly.as_ref()?;
-        Some(WriteRefusal { readonly: Some((on.to_string(), text.clone())) })
+        Some(WriteRefusal {
+            readonly: Some((on.to_string(), text.clone())),
+        })
     }
 
     /// Whether a `Then::Form` this manifest declares names `action` as one of its

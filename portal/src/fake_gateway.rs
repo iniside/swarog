@@ -55,7 +55,9 @@ impl Call {
     /// One of the three calls the shell makes on every signed-in page for `user`: an [`Call::is_shell_count`] or the
     /// first page of `lorehub.myLocks` it counts.
     pub(crate) fn is_shell_call(&self, user: &str) -> bool {
-        let my_locks = self.path == "/lorehub/my-locks/list" && self.body["cursor"] == "" && self.body["limit"] == crate::shell::COUNT_CAP;
+        let my_locks = self.path == "/lorehub/my-locks/list"
+            && self.body["cursor"] == ""
+            && self.body["limit"] == crate::shell::COUNT_CAP;
         self.is_shell_count(user) || my_locks
     }
 }
@@ -148,7 +150,10 @@ pub(crate) struct FakeGateway {
 impl FakeGateway {
     /// A gateway whose `lorehub.list` answers `lore`'s `repositories` and `lorehub.publicList` its `public`.
     pub(crate) fn over(lore: &FakeLore) -> FakeGateway {
-        FakeGateway { state: Arc::default(), lore: lore.clone() }
+        FakeGateway {
+            state: Arc::default(),
+            lore: lore.clone(),
+        }
     }
 
     pub(crate) fn calls(&self) -> Vec<Call> {
@@ -200,17 +205,15 @@ impl<S: Send + Sync> FromRequestParts<S> for Head {
     type Rejection = Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        Ok(Head { method: parts.method.clone(), headers: parts.headers.clone() })
+        Ok(Head {
+            method: parts.method.clone(),
+            headers: parts.headers.clone(),
+        })
     }
 }
 
 /// Records the call to `path`: the status every call answers, if set.
-fn record(
-    fake: &FakeGateway,
-    path: String,
-    head: &Head,
-    body: &serde_json::Value,
-) -> Option<(StatusCode, String)> {
+fn record(fake: &FakeGateway, path: String, head: &Head, body: &serde_json::Value) -> Option<(StatusCode, String)> {
     let text = |name: &str| head.headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let call = Call {
         method: head.method.to_string(),
@@ -233,11 +236,7 @@ async fn unrouted(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head) -> 
 /// The repository id every create answers.
 pub(crate) const CREATED_ID: &str = "00112233445566778899aabbccddeeff";
 
-async fn create(
-    Extract(fake): Extract<FakeGateway>,
-    head: Head,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
+async fn create(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lorehub/repositories".to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or_else(|| state.write_status.clone()) {
@@ -302,7 +301,10 @@ async fn list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<
     }
     let (actions, actions_on) = {
         let state = fake.state.lock().unwrap();
-        (state.actions.clone().unwrap_or_else(|| vec!["read".to_string()]), state.actions_on.clone())
+        (
+            state.actions.clone().unwrap_or_else(|| vec!["read".to_string()]),
+            state.actions_on.clone(),
+        )
     };
     let repositories = fake.lore.state.lock().unwrap().repositories.clone();
     let rows = repositories
@@ -348,7 +350,12 @@ async fn users(
         return (status, text).into_response();
     }
     let asked = body["ids"].as_array().cloned().unwrap_or_default();
-    let users: Vec<_> = state.users.iter().filter(|user| asked.contains(&user["id"])).cloned().collect();
+    let users: Vec<_> = state
+        .users
+        .iter()
+        .filter(|user| asked.contains(&user["id"]))
+        .cloned()
+        .collect();
     Json(serde_json::json!({ "users": users })).into_response()
 }
 
@@ -356,7 +363,12 @@ async fn users(
 fn on_branch(fake: &FakeGateway, body: &serde_json::Value) -> Vec<serde_json::Value> {
     let branch = body["branch"].as_str().unwrap_or_default();
     let state = fake.state.lock().unwrap();
-    state.locks.iter().filter(|row| branch.is_empty() || row["branch"] == branch).cloned().collect()
+    state
+        .locks
+        .iter()
+        .filter(|row| branch.is_empty() || row["branch"] == branch)
+        .cloned()
+        .collect()
 }
 
 /// `lorehub.myLocks`: the rows of `locks` the review fake's caller holds, with `locks_status` as for `lorehub.locks`, after
@@ -366,7 +378,9 @@ async fn my_locks(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): J
     let delay = {
         let state = fake.state.lock().unwrap();
         let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
-        state.my_locks_delay.filter(|_| !(state.my_locks_delay_spares_shell && shell))
+        state
+            .my_locks_delay
+            .filter(|_| !(state.my_locks_delay_spares_shell && shell))
     };
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
@@ -375,8 +389,14 @@ async fn my_locks(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): J
         let state = fake.state.lock().unwrap();
         let held = |lock: &&serde_json::Value| lock["owner_id"] == state.reviews.caller_id.as_str();
         let shell = body["cursor"] == "" && body["limit"] == crate::shell::COUNT_CAP;
-        let locks_status = state.locks_status.clone().filter(|_| !(state.locks_status_spares_shell && shell));
-        (locks_status, state.locks.iter().filter(held).cloned().collect::<Vec<_>>())
+        let locks_status = state
+            .locks_status
+            .clone()
+            .filter(|_| !(state.locks_status_spares_shell && shell));
+        (
+            locks_status,
+            state.locks.iter().filter(held).cloned().collect::<Vec<_>>(),
+        )
     };
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
@@ -391,7 +411,12 @@ async fn public_locks(
     head: Head,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let status = record(&fake, format!("/lorehub/public/repositories/{id}/locks/list"), &head, &body);
+    let status = record(
+        &fake,
+        format!("/lorehub/public/repositories/{id}/locks/list"),
+        &head,
+        &body,
+    );
     let locks_status = fake.state.lock().unwrap().locks_status.clone();
     if let Some((status, text)) = status.or(locks_status) {
         return (status, text).into_response();
@@ -402,11 +427,7 @@ async fn public_locks(
 
 /// `lorehub.publicList`: the fake loreserver's `public` repositories, each with its description and
 /// default branch, no action and no pusher id.
-async fn public_list(
-    Extract(fake): Extract<FakeGateway>,
-    head: Head,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
+async fn public_list(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lorehub/public/repositories/list".to_string(), &head, &body);
     let public_status = fake.state.lock().unwrap().public_status.clone();
     if let Some((status, text)) = status.or(public_status) {
@@ -453,7 +474,11 @@ async fn activity(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): J
         limit => limit.min(u64::from(crate::gateway::ACTIVITY_PAGE)) as usize,
     };
     let end = (start + limit).min(rows.len());
-    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    let next = if end < rows.len() {
+        end.to_string()
+    } else {
+        String::new()
+    };
     Json(serde_json::json!({ "items": rows[start.min(end)..end].to_vec(), "next": next })).into_response()
 }
 
@@ -495,7 +520,14 @@ async fn pin(
     if let Some((status, text)) = status.or(pin_status) {
         return (status, text).into_response();
     }
-    let known = fake.lore.state.lock().unwrap().repositories.iter().any(|r| hex(r).as_deref() == Some(id.as_str()));
+    let known = fake
+        .lore
+        .state
+        .lock()
+        .unwrap()
+        .repositories
+        .iter()
+        .any(|r| hex(r).as_deref() == Some(id.as_str()));
     let mut state = fake.state.lock().unwrap();
     state.pins.retain(|pin| *pin != id);
     if uri.path().ends_with("/pin") {
@@ -509,7 +541,9 @@ async fn pin(
 
 /// `r`'s id as 32 hex digits; `None` for an id that is not 16 bytes.
 pub(super) fn hex(r: &Repository) -> Option<String> {
-    <[u8; 16]>::try_from(r.id.as_ref()).ok().map(|id| RepositoryId(id).hex())
+    <[u8; 16]>::try_from(r.id.as_ref())
+        .ok()
+        .map(|id| RepositoryId(id).hex())
 }
 
 /// The page of `rows` the request `body` asks for under `key`, each with the fake's added fields.
@@ -527,7 +561,11 @@ fn page(fake: &FakeGateway, mut rows: Vec<serde_json::Value>, body: &serde_json:
         limit = limit.min(bound);
     }
     let end = (start + limit).min(rows.len());
-    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    let next = if end < rows.len() {
+        end.to_string()
+    } else {
+        String::new()
+    };
     let rows = rows[start.min(end)..end].to_vec();
     Json(serde_json::json!({ key: rows, "next": next })).into_response()
 }

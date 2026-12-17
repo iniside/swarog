@@ -40,8 +40,7 @@ async fn main() -> anyhow::Result<()> {
     // Dials config-svc for characters' `dyn Config` capability (create's per-user
     // cap). No accounts stub: without a gateway there is no bearer verifier to feed, so
     // this process never dials accounts-svc; it still hosts no gateway (FrontDoor).
-    let wiring = ProcessWiring::new()
-        .with_peer("config", env_addr("CONFIG_EDGE_ADDR", "127.0.0.1:9002"));
+    let wiring = ProcessWiring::new().with_peer("config", env_addr("CONFIG_EDGE_ADDR", "127.0.0.1:9002"));
     let mods = characters_svc::modules(&wiring);
 
     // No user front: A serves peers over the internal mutual-TLS edge, not users.

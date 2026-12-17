@@ -31,7 +31,11 @@ async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(f.lore_calls().contains(&"RevisionDiff"), "the box reads the diff: {:?}", f.lore_calls());
+    assert!(
+        f.lore_calls().contains(&"RevisionDiff"),
+        "the box reads the diff: {:?}",
+        f.lore_calls()
+    );
     let locks = f.lock_calls();
     assert_eq!(locks.len(), 1, "one lorehub.locks page: {locks:?}");
     assert_eq!(locks[0]["branch"], "feature/mine", "the locks of the source branch");
@@ -40,8 +44,12 @@ async fn an_open_merge_request_with_a_whole_diff_and_no_conflicts_is_ready_with_
 #[tokio::test]
 async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in() {
     let f = fixture().await;
-    f.lore.state.lock().unwrap().diff =
-        vec![change("Docs/readme.md"), conflict("Content/Maps/A.umap"), conflict("Source/<b>.cpp"), conflict("Content/Maps/A.umap")];
+    f.lore.state.lock().unwrap().diff = vec![
+        change("Docs/readme.md"),
+        conflict("Content/Maps/A.umap"),
+        conflict("Source/<b>.cpp"),
+        conflict("Content/Maps/A.umap"),
+    ];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
@@ -54,8 +62,14 @@ async fn conflicts_are_listed_by_path_with_the_commands_that_bring_the_target_in
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "{shown}");
-    assert!(!body.contains(crate::browse_pages::tests::STALE), "a full read is not partial: {body}");
+    assert!(
+        !shown.contains("Ready to merge") && !shown.contains("No conflicts"),
+        "{shown}"
+    );
+    assert!(
+        !body.contains(crate::browse_pages::tests::STALE),
+        "a full read is not partial: {body}"
+    );
 }
 
 #[tokio::test]
@@ -66,8 +80,14 @@ async fn a_cut_diff_is_unknown_never_clean() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
     assert!(shown.contains("Mergeability unknown"), "{shown}");
-    assert!(shown.contains("Conflicts unknown: the comparison has more than 1,000 changes"), "{shown}");
-    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "a cut diff shown as clean: {shown}");
+    assert!(
+        shown.contains("Conflicts unknown: the comparison has more than 1,000 changes"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("Ready to merge") && !shown.contains("No conflicts"),
+        "a cut diff shown as clean: {shown}"
+    );
 }
 
 #[tokio::test]
@@ -78,8 +98,14 @@ async fn a_failed_diff_is_unknown_and_the_page_still_renders() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
     assert!(shown.contains("Mergeability unknown"), "{shown}");
-    assert!(shown.contains("Conflicts unknown: the comparison could not be read right now"), "{shown}");
-    assert!(!shown.contains("Ready to merge") && !shown.contains("No conflicts"), "a failed diff shown as clean: {shown}");
+    assert!(
+        shown.contains("Conflicts unknown: the comparison could not be read right now"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("Ready to merge") && !shown.contains("No conflicts"),
+        "a failed diff shown as clean: {shown}"
+    );
 }
 
 #[tokio::test]
@@ -91,7 +117,10 @@ async fn a_draft_shows_draft_and_no_merge_commands() {
     let shown = merge_box(&body);
     assert!(shown.contains(r#"<div class="mbox-title">Draft</div>"#), "{shown}");
     assert!(shown.contains("No conflicts with"), "the checks still run: {shown}");
-    assert!(!shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"), "{shown}");
+    assert!(
+        !shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"),
+        "{shown}"
+    );
 }
 
 #[tokio::test]
@@ -111,10 +140,25 @@ async fn a_merged_merge_request_names_its_merger_and_links_the_merged_revision_a
     ] {
         assert!(shown.contains(&text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Run with the Lore client") && !shown.contains("mbox-checks"), "{shown}");
-    let diffs = f.lore_calls().into_iter().filter(|method| *method == "RevisionDiff").count();
-    assert_eq!(diffs, 1, "a merged request reads the files diff of its counts, never the merge diff: {:?}", f.lore_calls());
-    assert!(f.lore.state.lock().unwrap().content_diff_requests.is_empty(), "no conflict kinds without the merge diff");
+    assert!(
+        !shown.contains("Run with the Lore client") && !shown.contains("mbox-checks"),
+        "{shown}"
+    );
+    let diffs = f
+        .lore_calls()
+        .into_iter()
+        .filter(|method| *method == "RevisionDiff")
+        .count();
+    assert_eq!(
+        diffs,
+        1,
+        "a merged request reads the files diff of its counts, never the merge diff: {:?}",
+        f.lore_calls()
+    );
+    assert!(
+        f.lore.state.lock().unwrap().content_diff_requests.is_empty(),
+        "no conflict kinds without the merge diff"
+    );
     assert!(f.lock_calls().is_empty(), "a merged request reads no locks");
 }
 
@@ -126,7 +170,10 @@ async fn a_merged_merge_request_with_no_merger_names_no_one() {
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    assert!(shown.contains(r#"<div class="mbox-title">Merged in <a class="mono""#), "{shown}");
+    assert!(
+        shown.contains(r#"<div class="mbox-title">Merged in <a class="mono""#),
+        "{shown}"
+    );
     assert!(!shown.contains("Merged by"), "{shown}");
 }
 
@@ -141,13 +188,28 @@ async fn a_closed_merge_request_names_its_closer_and_offers_reopen_in_the_box() 
     let shown = merge_box(&body);
     assert!(shown.contains("Closed without merging"), "{shown}");
     assert!(shown.contains("Closed by Bob#5678 "), "{shown}");
-    let action = format!(r#"<form class="mbox-foot" method="post" action="{}/reopen">"#, escaped(&f.path(&f.theirs)));
+    let action = format!(
+        r#"<form class="mbox-foot" method="post" action="{}/reopen">"#,
+        escaped(&f.path(&f.theirs))
+    );
     assert!(shown.contains(&action), "Reopen in the box: {shown}");
     assert_eq!(body.matches("Reopen merge request").count(), 1, "one Reopen: {body}");
     assert!(!shown.contains("Run with the Lore client"), "{shown}");
-    assert!(!shown.contains("still exists"), "a source branch not read is never said to exist: {shown}");
-    let diffs = f.lore_calls().into_iter().filter(|method| *method == "RevisionDiff").count();
-    assert_eq!(diffs, 1, "a closed request reads the files diff of its counts, never the merge diff: {:?}", f.lore_calls());
+    assert!(
+        !shown.contains("still exists"),
+        "a source branch not read is never said to exist: {shown}"
+    );
+    let diffs = f
+        .lore_calls()
+        .into_iter()
+        .filter(|method| *method == "RevisionDiff")
+        .count();
+    assert_eq!(
+        diffs,
+        1,
+        "a closed request reads the files diff of its counts, never the merge diff: {:?}",
+        f.lore_calls()
+    );
     assert!(f.lock_calls().is_empty(), "a closed request reads no locks");
 }
 
@@ -159,14 +221,21 @@ async fn a_closed_merge_request_whose_source_branch_was_read_says_it_still_exist
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    assert!(shown.contains(r#"The source branch <span class="ref">feature&#x2f;mine</span> still exists."#), "{shown}");
+    assert!(
+        shown.contains(r#"The source branch <span class="ref">feature&#x2f;mine</span> still exists."#),
+        "{shown}"
+    );
 }
 
 #[tokio::test]
-async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_then_the_viewers_own_split_in_the_check() {
+async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_then_the_viewers_own_split_in_the_check()
+{
     let f = fixture().await;
-    f.gateway.state.lock().unwrap().locks =
-        vec![lock("Content/Mine.umap", ann()), lock("/Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
+    f.gateway.state.lock().unwrap().locks = vec![
+        lock("Content/Mine.umap", ann()),
+        lock("/Content/Theirs.umap", bob()),
+        lock("Content/Elsewhere.umap", bob()),
+    ];
     f.lore.state.lock().unwrap().diff = vec![change("Content/Mine.umap"), change("Content/Theirs.umap")];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -180,18 +249,42 @@ async fn the_locks_other_users_hold_on_the_source_branch_are_listed_by_handle_th
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Others hold locks on"), "the unnamed detail is gone when a holder is named: {shown}");
-    let side = &body[body.find(r#"<div class="k">Locks in this merge request</div>"#).unwrap_or_else(|| panic!("no locks sidebar: {body}"))..];
+    assert!(
+        !shown.contains("Others hold locks on"),
+        "the unnamed detail is gone when a holder is named: {shown}"
+    );
+    let side = &body[body
+        .find(r#"<div class="k">Locks in this merge request</div>"#)
+        .unwrap_or_else(|| panic!("no locks sidebar: {body}"))..];
     let side = &side[..side.find(r#"<div class="side-sec"><div class="k">Details"#).unwrap()];
-    assert!(side.contains(r#"<span class="grow mono small">&#x2f;Content&#x2f;Theirs.umap</span><span class="dim small">Bob#5678 · "#), "{side}");
+    assert!(
+        side.contains(
+            r#"<span class="grow mono small">&#x2f;Content&#x2f;Theirs.umap</span><span class="dim small">Bob#5678 · "#
+        ),
+        "{side}"
+    );
     let you = r#"color: var(--accent)"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg><span class="grow mono small">Content&#x2f;Mine.umap</span><span class="dim small">you</span>"#;
-    assert!(side.contains(you), "the viewer's own lock on a changed file is a \"you\" row: {side}");
+    assert!(
+        side.contains(you),
+        "the viewer's own lock on a changed file is a \"you\" row: {side}"
+    );
     assert!(!side.contains("Elsewhere.umap"), "{side}");
     let in_box = &shown[..shown.find(r#"<div class="panel" style="align-self: start">"#).unwrap()];
-    let list = &in_box[in_box.find(r#"<ul class="mbox-files">"#).unwrap_or_else(|| panic!("no lock rows: {in_box}"))..];
-    let (theirs, own) = (list.find("Theirs.umap").unwrap(), list.find("Mine.umap").unwrap_or_else(|| panic!("no own row: {list}")));
-    assert!(theirs < own, "the viewer's own lock is listed after the others': {list}");
-    assert!(!shown.contains("Elsewhere.umap"), "a lock on a path the merge does not change does not hold it: {shown}");
+    let list = &in_box[in_box
+        .find(r#"<ul class="mbox-files">"#)
+        .unwrap_or_else(|| panic!("no lock rows: {in_box}"))..];
+    let (theirs, own) = (
+        list.find("Theirs.umap").unwrap(),
+        list.find("Mine.umap").unwrap_or_else(|| panic!("no own row: {list}")),
+    );
+    assert!(
+        theirs < own,
+        "the viewer's own lock is listed after the others': {list}"
+    );
+    assert!(
+        !shown.contains("Elsewhere.umap"),
+        "a lock on a path the merge does not change does not hold it: {shown}"
+    );
     assert!(!body.contains(BOB), "a user id is never shown: {body}");
 }
 
@@ -202,15 +295,27 @@ async fn unavailable_locks_are_a_notice_in_the_box_and_the_page_still_renders() 
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    assert!(shown.contains("The locks on the source branch could not be read right now."), "{shown}");
-    assert!(!shown.contains("locked by others"), "unread locks shown as none: {shown}");
-    assert!(shown.contains("No conflicts with"), "the rest of the box still shows: {shown}");
+    assert!(
+        shown.contains("The locks on the source branch could not be read right now."),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("locked by others"),
+        "unread locks shown as none: {shown}"
+    );
+    assert!(
+        shown.contains("No conflicts with"),
+        "the rest of the box still shows: {shown}"
+    );
 }
 
 #[tokio::test]
 async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_the_box_says_so() {
     let f = fixture().await;
-    f.gateway.state.lock().unwrap().locks = vec![lock("Content/Theirs.umap", bob()), lock("Content/Elsewhere.umap", bob())];
+    f.gateway.state.lock().unwrap().locks = vec![
+        lock("Content/Theirs.umap", bob()),
+        lock("Content/Elsewhere.umap", bob()),
+    ];
     f.set(&f.mine, "source_head", json!("not hex"));
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -222,7 +327,10 @@ async fn with_the_diff_unread_every_lock_others_hold_on_the_branch_counts_and_th
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!body.contains("Locks in this merge request"), "the whole branch's locks are not this merge request's: {body}");
+    assert!(
+        !body.contains("Locks in this merge request"),
+        "the whole branch's locks are not this merge request's: {body}"
+    );
 }
 
 #[tokio::test]
@@ -233,8 +341,14 @@ async fn with_the_diff_unread_and_no_lock_others_hold_the_box_says_no_files_lock
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
     assert!(shown.contains("No files locked by others<"), "{shown}");
-    assert!(!shown.contains("No changed files locked by others"), "the whole branch is not the changed files: {shown}");
-    assert!(!body.contains("Locks in this merge request"), "no lock rows, no sidebar section: {body}");
+    assert!(
+        !shown.contains("No changed files locked by others"),
+        "the whole branch is not the changed files: {shown}"
+    );
+    assert!(
+        !body.contains("Locks in this merge request"),
+        "no lock rows, no sidebar section: {body}"
+    );
 }
 
 #[tokio::test]
@@ -255,7 +369,10 @@ async fn a_page_of_only_the_viewers_own_locks_with_more_behind_it_still_warns() 
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Mine0.umap") && !shown.contains("Ready to merge"), "{shown}");
+    assert!(
+        !shown.contains("Mine0.umap") && !shown.contains("Ready to merge"),
+        "{shown}"
+    );
 }
 
 #[tokio::test]
@@ -265,18 +382,34 @@ async fn a_conflict_hidden_in_linked_content_is_never_clean() {
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
-    for text in [r#"Conflicts with <span class="ref">main</span>"#, "1 conflict in linked content"] {
+    for text in [
+        r#"Conflicts with <span class="ref">main</span>"#,
+        "1 conflict in linked content",
+    ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("No conflicts") && !shown.contains("Ready to merge"), "a hidden conflict shown as clean: {shown}");
-    assert!(!shown.contains("Linked&#x2f;Maps"), "linked content is never shown: {shown}");
+    assert!(
+        !shown.contains("No conflicts") && !shown.contains("Ready to merge"),
+        "a hidden conflict shown as clean: {shown}"
+    );
+    assert!(
+        !shown.contains("Linked&#x2f;Maps"),
+        "linked content is never shown: {shown}"
+    );
 }
 
 #[tokio::test]
 async fn changes_requested_heads_the_box_with_no_merge_commands() {
     let f = fixture().await;
-    let reviewer = json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested", "current": true, "rounds": 1 });
-    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), vec![reviewer]);
+    let reviewer =
+        json!({ "user_id": BOB, "handle": BOB_HANDLE, "state": "changes_requested", "current": true, "rounds": 1 });
+    f.gateway
+        .state
+        .lock()
+        .unwrap()
+        .reviews
+        .reviewers
+        .insert(f.mine.clone(), vec![reviewer]);
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
@@ -287,7 +420,10 @@ async fn changes_requested_heads_the_box_with_no_merge_commands() {
     ] {
         assert!(shown.contains(text), "{text} missing: {shown}");
     }
-    assert!(!shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"), "{shown}");
+    assert!(
+        !shown.contains("Run with the Lore client") && !shown.contains("Ready to merge"),
+        "{shown}"
+    );
 }
 
 #[tokio::test]
@@ -301,7 +437,13 @@ async fn changes_requested_quotes_non_empty_verdict_comment_and_escapes_html() {
         "rounds": 1,
         "verdict_comment": "Alert state <script>x</script> never times out.",
     });
-    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.mine.clone(), vec![reviewer]);
+    f.gateway
+        .state
+        .lock()
+        .unwrap()
+        .reviews
+        .reviewers
+        .insert(f.mine.clone(), vec![reviewer]);
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let shown = merge_box(&body);
@@ -340,7 +482,10 @@ async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_comma
         let (status, body) = f.page(&f.path(&f.mine)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let shown = merge_box(&body);
-        assert!(shown.contains(r#"<pre><span class="note">Quote the branch names for your shell.</span></pre>"#), "{name}: {shown}");
+        assert!(
+            shown.contains(r#"<pre><span class="note">Quote the branch names for your shell.</span></pre>"#),
+            "{name}: {shown}"
+        );
         assert!(!shown.contains("lore branch"), "{name}: {shown}");
     }
 }
@@ -349,7 +494,13 @@ async fn a_branch_name_no_shell_reads_safely_prints_a_note_in_place_of_the_comma
 async fn the_head_the_merge_box_and_the_revisions_name_the_branches_read_by_id_never_the_id() {
     let f = fixture().await;
     let approval = json!({ "user_id": USER_ID, "handle": HANDLE, "state": "approved", "current": true, "rounds": 1 });
-    f.gateway.state.lock().unwrap().reviews.reviewers.insert(f.theirs.clone(), vec![approval]);
+    f.gateway
+        .state
+        .lock()
+        .unwrap()
+        .reviews
+        .reviewers
+        .insert(f.theirs.clone(), vec![approval]);
     let ids = [branch_hex(MINE), branch_hex("main")];
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -363,6 +514,12 @@ async fn the_head_the_merge_box_and_the_revisions_name_the_branches_read_by_id_n
 
     let (status, body) = f.page(&f.path(&f.theirs)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("unknown branch") && !body.contains(&branch_hex("feature/theirs")), "{body}");
-    assert!(merge_box(&body).contains("The branches could not be read right now."), "{body}");
+    assert!(
+        body.contains("unknown branch") && !body.contains(&branch_hex("feature/theirs")),
+        "{body}"
+    );
+    assert!(
+        merge_box(&body).contains("The branches could not be read right now."),
+        "{body}"
+    );
 }

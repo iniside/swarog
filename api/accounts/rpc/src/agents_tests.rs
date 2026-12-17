@@ -24,7 +24,10 @@ impl Agents for Served {
 }
 
 fn served(answer: Result<Vec<AgentParent>, Error>) -> Arc<Served> {
-    Arc::new(Served { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Served {
+        seen: Mutex::new(Vec::new()),
+        answer,
+    })
 }
 
 /// The client `remote_factories()` provides under `accounts.agents`, dialed to `served` through the
@@ -48,7 +51,10 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn Agents>, edge::RunningServer
 
 #[tokio::test]
 async fn parents_of_round_trips_every_answer_over_the_edge() {
-    let pair = AgentParent { agent_id: "a".into(), parent_id: "p".into() };
+    let pair = AgentParent {
+        agent_id: "a".into(),
+        parent_id: "p".into(),
+    };
     for answer in [vec![pair], vec![]] {
         let peer = served(Ok(answer.clone()));
         let (client, running) = over_edge(peer.clone()).await;

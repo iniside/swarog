@@ -72,9 +72,7 @@ impl Default for Friends {
 
 impl Friends {
     pub fn new() -> Friends {
-        Friends {
-            svc: OnceLock::new(),
-        }
+        Friends { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -114,9 +112,7 @@ impl Module for Friends {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("friends requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("friends requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -213,14 +209,9 @@ impl Module for Friends {
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            svc: self.svc(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
         Ok(())
     }
 }

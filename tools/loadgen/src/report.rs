@@ -24,7 +24,11 @@ impl Series {
         if self.labels.is_empty() {
             return self.name.clone();
         }
-        let labels: Vec<String> = self.labels.iter().map(|(key, value)| format!("{key}={value:?}")).collect();
+        let labels: Vec<String> = self
+            .labels
+            .iter()
+            .map(|(key, value)| format!("{key}={value:?}"))
+            .collect();
         format!("{}{{{}}}", self.name, labels.join(","))
     }
 }
@@ -47,7 +51,11 @@ fn parse_sample(line: &str) -> Option<Series> {
         _ => (&line[..space], BTreeMap::new(), &line[space..]),
     };
     let value = rest.split_whitespace().next()?.parse::<f64>().ok()?;
-    Some(Series { name: name.to_string(), labels, value })
+    Some(Series {
+        name: name.to_string(),
+        labels,
+        value,
+    })
 }
 
 fn parse_labels(text: &str) -> Option<(BTreeMap<String, String>, usize)> {
@@ -91,12 +99,19 @@ pub fn prometheus_delta(before: &[Series], after: &[Series]) -> Vec<Series> {
     let base: HashMap<String, f64> = before.iter().map(|series| (series.key(), series.value)).collect();
     after
         .iter()
-        .map(|series| Series { value: series.value - base.get(&series.key()).copied().unwrap_or(0.0), ..series.clone() })
+        .map(|series| Series {
+            value: series.value - base.get(&series.key()).copied().unwrap_or(0.0),
+            ..series.clone()
+        })
         .collect()
 }
 
 pub fn counter_sum(series: &[Series], name: &str) -> f64 {
-    series.iter().filter(|series| series.name == name).map(|series| series.value).sum()
+    series
+        .iter()
+        .filter(|series| series.name == name)
+        .map(|series| series.value)
+        .sum()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -118,13 +133,21 @@ pub fn http_duration(delta: &[Series]) -> HttpDuration {
             *by_le.entry(le.clone()).or_insert(0.0) += series.value;
         }
     }
-    let mut buckets: Vec<(f64, f64)> = by_le.into_iter().filter_map(|(le, total)| le.parse::<f64>().ok().map(|le| (le, total))).collect();
+    let mut buckets: Vec<(f64, f64)> = by_le
+        .into_iter()
+        .filter_map(|(le, total)| le.parse::<f64>().ok().map(|le| (le, total)))
+        .collect();
     buckets.sort_by(|a, b| a.0.total_cmp(&b.0));
     let quantile = |q: f64| -> Option<f64> {
         if count <= 0.0 {
             return None;
         }
-        buckets.iter().find(|(_, total)| *total >= q * count).map(|(le, _)| *le).filter(|le| le.is_finite()).map(|le| le * 1000.0)
+        buckets
+            .iter()
+            .find(|(_, total)| *total >= q * count)
+            .map(|(le, _)| *le)
+            .filter(|le| le.is_finite())
+            .map(|le| le * 1000.0)
     };
     HttpDuration {
         requests: count,
@@ -156,7 +179,12 @@ pub fn throughput(samples: &[(u64, f64)]) -> Vec<Window> {
         .map(|pair| {
             let requests = pair[1].1 - pair[0].1;
             let secs = (pair[1].0 - pair[0].0) as f64 / 1000.0;
-            Window { start_unix_ms: pair[0].0, end_unix_ms: pair[1].0, requests, per_sec: requests / secs }
+            Window {
+                start_unix_ms: pair[0].0,
+                end_unix_ms: pair[1].0,
+                requests,
+                per_sec: requests / secs,
+            }
         })
         .collect()
 }
@@ -179,7 +207,11 @@ pub struct StatementDelta {
 
 impl StatementDelta {
     pub fn rows_per_call(&self) -> f64 {
-        if self.calls > 0.0 { self.rows / self.calls } else { 0.0 }
+        if self.calls > 0.0 {
+            self.rows / self.calls
+        } else {
+            0.0
+        }
     }
 
     /// Shared blocks touched: hit plus read.
@@ -188,7 +220,11 @@ impl StatementDelta {
     }
 
     pub fn blocks_per_call(&self) -> f64 {
-        if self.calls > 0.0 { self.blocks() / self.calls } else { 0.0 }
+        if self.calls > 0.0 {
+            self.blocks() / self.calls
+        } else {
+            0.0
+        }
     }
 
     /// Blocks per returned row; `None` when the statement returned no rows, where the ratio is undefined.
@@ -265,8 +301,27 @@ fn statement_key(row: &Value) -> (String, String, String) {
 
 /// Whether `query` is a utility statement (transaction control, `SET`, ...) that carries no workload of its own.
 pub fn is_utility_statement(query: &str) -> bool {
-    const UTILITY: &[&str] = &["BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "SET", "RESET", "SHOW", "DISCARD", "DEALLOCATE", "PREPARE"];
-    let word = query.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
+    const UTILITY: &[&str] = &[
+        "BEGIN",
+        "START",
+        "COMMIT",
+        "END",
+        "ROLLBACK",
+        "ABORT",
+        "SAVEPOINT",
+        "RELEASE",
+        "SET",
+        "RESET",
+        "SHOW",
+        "DISCARD",
+        "DEALLOCATE",
+        "PREPARE",
+    ];
+    let word = query
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
     UTILITY.iter().any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
@@ -278,14 +333,29 @@ pub fn pg_delta(before: &Value, after: &Value) -> PgDelta {
         for (field, value) in fields {
             let Some(value) = value.as_f64() else { continue };
             if PG_GAUGES.contains(&field.as_str()) {
-                gauges.insert(field.clone(), Gauge { before: number(&base, field), after: value });
+                gauges.insert(
+                    field.clone(),
+                    Gauge {
+                        before: number(&base, field),
+                        after: value,
+                    },
+                );
             } else {
                 database.insert(field.clone(), value - number(&base, field));
             }
         }
     }
-    let statements_of = |snapshot: &Value| -> Vec<Value> { snapshot.get("statements").and_then(Value::as_array).cloned().unwrap_or_default() };
-    let base: HashMap<(String, String, String), Value> = statements_of(before).into_iter().map(|row| (statement_key(&row), row)).collect();
+    let statements_of = |snapshot: &Value| -> Vec<Value> {
+        snapshot
+            .get("statements")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let base: HashMap<(String, String, String), Value> = statements_of(before)
+        .into_iter()
+        .map(|row| (statement_key(&row), row))
+        .collect();
     let mut statements: Vec<StatementDelta> = statements_of(after)
         .iter()
         .map(|row| {
@@ -332,7 +402,10 @@ fn name_of(row: &Value, field: &str) -> String {
 }
 
 fn table_and_index_deltas(before: &Value, after: &Value) -> (Vec<TableDelta>, Vec<IndexDelta>) {
-    let base_tables: HashMap<String, Value> = rows_of(before, "tables").into_iter().map(|row| (name_of(&row, "name"), row)).collect();
+    let base_tables: HashMap<String, Value> = rows_of(before, "tables")
+        .into_iter()
+        .map(|row| (name_of(&row, "name"), row))
+        .collect();
     let mut tables: Vec<TableDelta> = rows_of(after, "tables")
         .iter()
         .map(|row| {
@@ -353,15 +426,28 @@ fn table_and_index_deltas(before: &Value, after: &Value) -> (Vec<TableDelta>, Ve
             }
         })
         .collect();
-    tables.sort_by(|a, b| b.seq_tup_read.total_cmp(&a.seq_tup_read).then_with(|| a.name.cmp(&b.name)));
-    let base_indexes: HashMap<String, Value> = rows_of(before, "indexes").into_iter().map(|row| (name_of(&row, "name"), row)).collect();
+    tables.sort_by(|a, b| {
+        b.seq_tup_read
+            .total_cmp(&a.seq_tup_read)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let base_indexes: HashMap<String, Value> = rows_of(before, "indexes")
+        .into_iter()
+        .map(|row| (name_of(&row, "name"), row))
+        .collect();
     let mut indexes: Vec<IndexDelta> = rows_of(after, "indexes")
         .iter()
         .map(|row| {
             let name = name_of(row, "name");
             let prior = base_indexes.get(&name).cloned().unwrap_or(Value::Null);
             let delta = |field: &str| number(row, field) - number(&prior, field);
-            IndexDelta { table: name_of(row, "tbl"), idx_scan: delta("idx_scan"), idx_tup_read: delta("idx_tup_read"), idx_tup_fetch: delta("idx_tup_fetch"), name }
+            IndexDelta {
+                table: name_of(row, "tbl"),
+                idx_scan: delta("idx_scan"),
+                idx_tup_read: delta("idx_tup_read"),
+                idx_tup_fetch: delta("idx_tup_fetch"),
+                name,
+            }
         })
         .collect();
     indexes.sort_by(|a, b| b.idx_scan.total_cmp(&a.idx_scan).then_with(|| a.name.cmp(&b.name)));
@@ -383,19 +469,32 @@ pub fn wait_totals(jsonl: &str) -> (Vec<WaitCount>, u64) {
     let mut totals: BTreeMap<(String, String, String), u64> = BTreeMap::new();
     let mut ticks = 0;
     for line in jsonl.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(sample) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(sample) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         ticks += 1;
         for row in sample.get("rows").and_then(Value::as_array).into_iter().flatten() {
             let part = |field: &str| row.get(field).and_then(Value::as_str).unwrap_or("-").to_string();
             let count = row.get("n").and_then(Value::as_u64).unwrap_or(0);
-            *totals.entry((part("state"), part("wait_event_type"), part("wait_event"))).or_insert(0) += count;
+            *totals
+                .entry((part("state"), part("wait_event_type"), part("wait_event")))
+                .or_insert(0) += count;
         }
     }
     let mut counts: Vec<WaitCount> = totals
         .into_iter()
-        .map(|((state, wait_event_type, wait_event), count)| WaitCount { state, wait_event_type, wait_event, count })
+        .map(|((state, wait_event_type, wait_event), count)| WaitCount {
+            state,
+            wait_event_type,
+            wait_event,
+            count,
+        })
         .collect();
-    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| (&a.state, &a.wait_event_type, &a.wait_event).cmp(&(&b.state, &b.wait_event_type, &b.wait_event))));
+    counts.sort_by(|a, b| {
+        b.count.cmp(&a.count).then_with(|| {
+            (&a.state, &a.wait_event_type, &a.wait_event).cmp(&(&b.state, &b.wait_event_type, &b.wait_event))
+        })
+    });
     (counts, ticks)
 }
 
@@ -406,7 +505,10 @@ pub fn plan_entry(rank: usize, statement: &StatementDelta, plan: &Result<String,
         Ok(plan) => plan.trim_end().to_string(),
         Err(err) => format!("EXPLAIN failed: {}", err.trim()),
     };
-    format!("-- #{rank}: {:.1} ms over {} calls\n-- {query}\n{body}\n\n", statement.total_ms, statement.calls)
+    format!(
+        "-- #{rank}: {:.1} ms over {} calls\n-- {query}\n{body}\n\n",
+        statement.total_ms, statement.calls
+    )
 }
 
 /// The file `run` writes one `{t_ms, role, pid, cpu_pct}` row per running child and sample tick to.
@@ -444,15 +546,19 @@ pub fn steady_window_ms(config: &Value) -> Option<(u64, u64)> {
 pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage {
     let mut per_role: BTreeMap<&'static str, (BTreeSet<u64>, BTreeMap<u64, f64>)> = BTreeMap::new();
     for line in jsonl.lines().filter(|line| !line.trim().is_empty()) {
-        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(row) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         let role = match row.get("role").and_then(Value::as_str) {
             Some("server") => "server",
             Some("generator") => "generators",
             _ => continue,
         };
-        let (Some(at), Some(pid), Some(cpu)) =
-            (row.get("t_ms").and_then(Value::as_u64), row.get("pid").and_then(Value::as_u64), row.get("cpu_pct").and_then(Value::as_f64))
-        else {
+        let (Some(at), Some(pid), Some(cpu)) = (
+            row.get("t_ms").and_then(Value::as_u64),
+            row.get("pid").and_then(Value::as_u64),
+            row.get("cpu_pct").and_then(Value::as_f64),
+        ) else {
             continue;
         };
         let interval_ms = crate::run::SAMPLE_EVERY.as_millis() as u64;
@@ -472,7 +578,11 @@ pub fn process_usage(jsonl: &str, window_ms: Option<(u64, u64)>) -> ProcessUsage
             cpu_max_pct: ticks.values().copied().fold(0.0, f64::max),
         })
     };
-    ProcessUsage { window_ms, server: usage("server"), generators: usage("generators") }
+    ProcessUsage {
+        window_ms,
+        server: usage("server"),
+        generators: usage("generators"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -618,7 +728,8 @@ pub fn load(dir: &Path) -> Result<Report, String> {
     let mut generators = Vec::new();
     for name in &names {
         let text = read_optional(dir, name)?;
-        generators.push(serde_json::from_str::<GenReport>(&text).map_err(|err| format!("loadgen report: {name}: {err}"))?);
+        generators
+            .push(serde_json::from_str::<GenReport>(&text).map_err(|err| format!("loadgen report: {name}: {err}"))?);
     }
     let exits = read_optional(dir, "generators.json")?;
     let generator_exits: Vec<GenExit> = if exits.trim().is_empty() {
@@ -631,7 +742,10 @@ pub fn load(dir: &Path) -> Result<Report, String> {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|sample| Some((sample.get(SAMPLE_UNIX_MS)?.as_u64()?, number(&sample, HTTP_REQUESTS))))
         .collect();
-    let delta = prometheus_delta(&parse_prometheus(&read_optional(dir, "metrics-before.txt")?), &parse_prometheus(&read_optional(dir, "metrics-after.txt")?));
+    let delta = prometheus_delta(
+        &parse_prometheus(&read_optional(dir, "metrics-before.txt")?),
+        &parse_prometheus(&read_optional(dir, "metrics-after.txt")?),
+    );
     let counters_delta = delta
         .iter()
         .filter(|series| series.name.ends_with("_total") && series.value != 0.0)
@@ -659,7 +773,9 @@ pub fn load(dir: &Path) -> Result<Report, String> {
 }
 
 fn ms(value: Option<f64>) -> String {
-    value.map(|value| format!("{value:.1}")).unwrap_or_else(|| "-".to_string())
+    value
+        .map(|value| format!("{value:.1}"))
+        .unwrap_or_else(|| "-".to_string())
 }
 
 fn us(value: u64) -> String {
@@ -689,7 +805,11 @@ pub(crate) fn stack_line(config: &Value) -> String {
     let server_cpu = config_text(config, "/stack/server_cpu");
     let udp = match config.get("udp_buffers") {
         Some(Value::Object(_)) => {
-            format!("rmem_max {}, wmem_max {}", config_text(config, "/udp_buffers/rmem_max"), config_text(config, "/udp_buffers/wmem_max"))
+            format!(
+                "rmem_max {}, wmem_max {}",
+                config_text(config, "/udp_buffers/rmem_max"),
+                config_text(config, "/udp_buffers/wmem_max")
+            )
         }
         _ => config_text(config, "/udp_buffers"),
     };
@@ -722,7 +842,10 @@ fn windows_table(out: &mut String, windows: &[WindowReport]) {
             ("-".to_string(), "-".to_string())
         } else {
             let calls = window.calls as f64;
-            (format!("{:.1}", window.failures as f64 * 100.0 / calls), format!("{:.1}", window.latency_us_sum as f64 / calls / 1000.0))
+            (
+                format!("{:.1}", window.failures as f64 * 100.0 / calls),
+                format!("{:.1}", window.latency_us_sum as f64 / calls / 1000.0),
+            )
         };
         out.push_str(&format!(
             "| {} | {} | {} | {:.1} | {} | {} |\n",
@@ -747,7 +870,15 @@ fn statement_table(out: &mut String, title: &str, statements: &[&StatementDelta]
         "\n## {title}\n\n| calls | total ms | mean ms | max ms | rows | rows/call | blks hit | blks read | blks/call | blks/row | read ms | query |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     ));
     for statement in statements {
-        let query: String = statement.query.split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|").chars().take(160).collect();
+        let query: String = statement
+            .query
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace('|', "\\|")
+            .chars()
+            .take(160)
+            .collect();
         out.push_str(&format!(
             "| {} | {:.1} | {:.3} | {:.1} | {} | {:.2} | {} | {} | {:.1} | {} | {:.1} | {} |\n",
             statement.calls,
@@ -759,7 +890,10 @@ fn statement_table(out: &mut String, title: &str, statements: &[&StatementDelta]
             statement.shared_blks_hit,
             statement.shared_blks_read,
             statement.blocks_per_call(),
-            statement.blocks_per_row().map(|blocks| format!("{blocks:.1}")).unwrap_or_else(|| "-".to_string()),
+            statement
+                .blocks_per_row()
+                .map(|blocks| format!("{blocks:.1}"))
+                .unwrap_or_else(|| "-".to_string()),
             statement.blk_read_time_ms,
             query
         ));
@@ -780,13 +914,24 @@ pub fn markdown(title: &str, report: &Report) -> String {
     if !report.generator_exits.is_empty() {
         out.push_str("## Generator exits\n\n| generator | state | exit code |\n| --- | --- | --- |\n");
         for exit in &report.generator_exits {
-            out.push_str(&format!("| {} | {} | {} |\n", exit.name, exit.state, exit.exit_code.map(|code| code.to_string()).unwrap_or_else(|| "-".to_string())));
+            out.push_str(&format!(
+                "| {} | {} | {} |\n",
+                exit.name,
+                exit.state,
+                exit.exit_code
+                    .map(|code| code.to_string())
+                    .unwrap_or_else(|| "-".to_string())
+            ));
         }
         out.push('\n');
     }
     out.push_str("## Fronts\n\n| front | connections | connect failures outside calls | reconnects after close | redials | session rebinds | push messages | users stopped by close |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for front in &load.fronts {
-        let stopped: Vec<String> = front.users_stopped_by_close.iter().map(|(code, count)| format!("{code}={count}")).collect();
+        let stopped: Vec<String> = front
+            .users_stopped_by_close
+            .iter()
+            .map(|(code, count)| format!("{code}={count}"))
+            .collect();
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
             front.front.name(),
@@ -801,7 +946,11 @@ pub fn markdown(title: &str, report: &Report) -> String {
     }
     out.push_str("\n## Ops (client-side ms)\n\n| front | op | count | outcomes | p50 | p90 | p95 | p99 | max |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for op in &load.ops {
-        let outcomes: Vec<String> = op.outcomes.iter().map(|(label, count)| format!("{label}={count}")).collect();
+        let outcomes: Vec<String> = op
+            .outcomes
+            .iter()
+            .map(|(label, count)| format!("{label}={count}"))
+            .collect();
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             op.front.name(),
@@ -821,7 +970,11 @@ pub fn markdown(title: &str, report: &Report) -> String {
     out.push_str("\n## Session refresh (client-side ms)\n\n| front | attempts | retries | outcomes | p50 | p90 | p95 | p99 | max |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for front in &load.refresh {
         let calls = &front.calls;
-        let outcomes: Vec<String> = calls.outcomes.iter().map(|(label, count)| format!("{label}={count}")).collect();
+        let outcomes: Vec<String> = calls
+            .outcomes
+            .iter()
+            .map(|(label, count)| format!("{label}={count}"))
+            .collect();
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             calls.front.name(),
@@ -864,17 +1017,30 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for (field, gauge) in &report.pg.gauges {
         out.push_str(&format!("| {field} | {} | {} |\n", gauge.before, gauge.after));
     }
-    out.push_str(&format!("\nThe database recorded `track_io_timing` = {}. `read ms` is real I/O time only when it is `on`.\n", track_io_label(&report.pg)));
+    out.push_str(&format!(
+        "\nThe database recorded `track_io_timing` = {}. `read ms` is real I/O time only when it is `on`.\n",
+        track_io_label(&report.pg)
+    ));
     let statements = &report.pg.statements;
-    statement_table(&mut out, "Top statements by total time delta", &statements.iter().take(20).collect::<Vec<_>>());
+    statement_table(
+        &mut out,
+        "Top statements by total time delta",
+        &statements.iter().take(20).collect::<Vec<_>>(),
+    );
     let mut by_blocks: Vec<&StatementDelta> = statements.iter().collect();
     by_blocks.sort_by(|a, b| b.blocks().total_cmp(&a.blocks()));
-    statement_table(&mut out, "Top statements by total shared blocks (hit + read)", &by_blocks[..by_blocks.len().min(20)]);
+    statement_table(
+        &mut out,
+        "Top statements by total shared blocks (hit + read)",
+        &by_blocks[..by_blocks.len().min(20)],
+    );
     let mut empty: Vec<&StatementDelta> = statements.iter().filter(|s| is_mostly_empty(s)).collect();
     empty.sort_by(|a, b| b.calls.total_cmp(&a.calls));
     statement_table(
         &mut out,
-        &format!("Mostly empty statements ({EMPTY_MIN_CALLS}+ calls, under {EMPTY_ROWS_PER_CALL} rows per call, by calls)"),
+        &format!(
+            "Mostly empty statements ({EMPTY_MIN_CALLS}+ calls, under {EMPTY_ROWS_PER_CALL} rows per call, by calls)"
+        ),
         &empty[..empty.len().min(20)],
     );
     // A failed write can leave a partial plans file, so the error is shown whether or not the file exists.
@@ -894,15 +1060,36 @@ pub fn markdown(title: &str, report: &Report) -> String {
     for table in report.pg.tables.iter().take(20) {
         out.push_str(&format!(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
-            table.name, table.seq_scan, table.seq_tup_read, table.idx_scan, table.idx_tup_fetch, table.n_tup_ins, table.n_tup_upd, table.n_tup_del, table.n_tup_hot_upd, table.n_dead_tup
+            table.name,
+            table.seq_scan,
+            table.seq_tup_read,
+            table.idx_scan,
+            table.idx_tup_fetch,
+            table.n_tup_ins,
+            table.n_tup_upd,
+            table.n_tup_del,
+            table.n_tup_hot_upd,
+            table.n_dead_tup
         ));
     }
     out.push_str("\n## Indexes by scan delta\n\n| index | table | idx scans | idx tup read | idx tup fetch |\n| --- | --- | --- | --- | --- |\n");
     for index in report.pg.indexes.iter().take(20) {
-        out.push_str(&format!("| {} | {} | {} | {} | {} |\n", index.name, index.table, index.idx_scan, index.idx_tup_read, index.idx_tup_fetch));
+        out.push_str(&format!(
+            "| {} | {} | {} | {} | {} |\n",
+            index.name, index.table, index.idx_scan, index.idx_tup_read, index.idx_tup_fetch
+        ));
     }
-    let unused: Vec<&str> = report.pg.indexes.iter().filter(|index| index.idx_scan == 0.0).map(|index| index.name.as_str()).collect();
-    out.push_str(&format!("\nIndexes with zero scans during the run (information only): {}.\n", unused.len()));
+    let unused: Vec<&str> = report
+        .pg
+        .indexes
+        .iter()
+        .filter(|index| index.idx_scan == 0.0)
+        .map(|index| index.name.as_str())
+        .collect();
+    out.push_str(&format!(
+        "\nIndexes with zero scans during the run (information only): {}.\n",
+        unused.len()
+    ));
     for name in unused.iter().take(40) {
         out.push_str(&format!("- {name}\n"));
     }
@@ -912,7 +1099,10 @@ pub fn markdown(title: &str, report: &Report) -> String {
         track_io_label(&report.pg)
     ));
     for wait in &report.waits {
-        out.push_str(&format!("| {} | {} | {} | {} |\n", wait.state, wait.wait_event_type, wait.wait_event, wait.count));
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            wait.state, wait.wait_event_type, wait.wait_event, wait.count
+        ));
     }
     out
 }
@@ -923,12 +1113,18 @@ fn track_io_label(pg: &PgDelta) -> &str {
 
 /// A statement worth listing as "mostly empty": many calls, almost no rows, and not a utility statement.
 fn is_mostly_empty(statement: &StatementDelta) -> bool {
-    statement.calls >= EMPTY_MIN_CALLS && statement.rows_per_call() < EMPTY_ROWS_PER_CALL && !is_utility_statement(&statement.query)
+    statement.calls >= EMPTY_MIN_CALLS
+        && statement.rows_per_call() < EMPTY_ROWS_PER_CALL
+        && !is_utility_statement(&statement.query)
 }
 
 fn processes_table(out: &mut String, usage: &ProcessUsage) {
     let window = match usage.window_ms {
-        Some((start, end)) => format!("the steady window, {} s to {} s after the drive started", start / 1000, end / 1000),
+        Some((start, end)) => format!(
+            "the steady window, {} s to {} s after the drive started",
+            start / 1000,
+            end / 1000
+        ),
         None => "the whole drive".to_string(),
     };
     out.push_str(&format!(
@@ -936,7 +1132,10 @@ fn processes_table(out: &mut String, usage: &ProcessUsage) {
     ));
     for (role, usage) in [("server", &usage.server), ("generators", &usage.generators)] {
         match usage {
-            Some(usage) => out.push_str(&format!("| {role} | {} | {} | {:.1} | {:.1} |\n", usage.processes, usage.samples, usage.cpu_mean_pct, usage.cpu_max_pct)),
+            Some(usage) => out.push_str(&format!(
+                "| {role} | {} | {} | {:.1} | {:.1} |\n",
+                usage.processes, usage.samples, usage.cpu_mean_pct, usage.cpu_max_pct
+            )),
             None => out.push_str(&format!("| {role} | 0 | 0 | - | - |\n")),
         }
     }

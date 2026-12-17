@@ -28,13 +28,16 @@ use crate::read_budget;
 use crate::repository_names::readable;
 use crate::session::Session;
 use crate::tracker_pages::{
-    banner_of, known_or_read, project_base, project_not_found, split_place, valid_project_key, InRepository, ProjectChrome,
+    banner_of, known_or_read, project_base, project_not_found, split_place, valid_project_key, InRepository,
+    ProjectChrome,
 };
 use crate::views::User;
 use crate::Portal;
 
-pub(crate) const TEMPLATES: [(&str, &str); 1] =
-    [("tracker-project-settings.html", include_str!("templates/tracker-project-settings.html"))];
+pub(crate) const TEMPLATES: [(&str, &str); 1] = [(
+    "tracker-project-settings.html",
+    include_str!("templates/tracker-project-settings.html"),
+)];
 
 /// Signed-in tracker project settings routes, mounted behind `require_session`: under `/t/{key}/settings` and under
 /// the project's repository at `/r/{id}/settings/tracker`.
@@ -77,10 +80,16 @@ impl SettingsAt {
     /// page a failure shows.
     async fn find(portal: &Portal, session: &Session, path: &SettingsPath) -> Result<Self, Response> {
         match path {
-            SettingsPath { key: Some(key), .. } if valid_project_key(key) => Ok(Self { key: key.clone(), repo: None }),
+            SettingsPath { key: Some(key), .. } if valid_project_key(key) => Ok(Self {
+                key: key.clone(),
+                repo: None,
+            }),
             SettingsPath { id: Some(id), .. } => {
                 let repo = InRepository::open(portal, Some(session), id).await?;
-                Ok(Self { key: repo.project.key.clone(), repo: Some(repo) })
+                Ok(Self {
+                    key: repo.project.key.clone(),
+                    repo: Some(repo),
+                })
             }
             _ => Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
         }
@@ -326,7 +335,11 @@ fn member_rows(members: &Members, user_id: &str) -> Vec<MemberRow> {
 
 /// The patterns of the form's textarea: one per line, surrounding space and blank lines dropped.
 fn pattern_lines(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn paths_count(count: usize) -> String {
@@ -455,21 +468,27 @@ async fn render_settings(
     } else {
         members.grantable.first().cloned().unwrap_or_default()
     };
-    let (area_rows, active_areas) = area_rows(&areas, scope.as_ref(), forms.rename_area.as_ref(), forms.area_paths.as_ref());
+    let (area_rows, active_areas) = area_rows(
+        &areas,
+        scope.as_ref(),
+        forms.rename_area.as_ref(),
+        forms.area_paths.as_ref(),
+    );
     let scope_selected = forms
         .scope_selected
         .unwrap_or_else(|| scope.as_ref().map_or_else(String::new, |scope| scope.mode.mode.clone()));
-    let linked_repo = (!project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some()).then(|| {
-        let label = repo_names
-            .get(&project.repository)
-            .cloned()
-            .unwrap_or_else(|| project.repository.clone());
-        LinkedRepo {
-            href: format!("/r/{}", project.repository),
-            id: project.repository.clone(),
-            label,
-        }
-    });
+    let linked_repo =
+        (!project.repository.is_empty() && RepositoryId::parse(&project.repository).is_some()).then(|| {
+            let label = repo_names
+                .get(&project.repository)
+                .cloned()
+                .unwrap_or_else(|| project.repository.clone());
+            LinkedRepo {
+                href: format!("/r/{}", project.repository),
+                id: project.repository.clone(),
+                label,
+            }
+        });
     let mut repo_choices: Vec<RepoChoice> = repo_names
         .into_iter()
         .map(|(id, name)| RepoChoice { id, name })
@@ -596,7 +615,12 @@ async fn set_visibility(
         return render_settings(&portal, &session, at, forms, StatusCode::BAD_REQUEST).await;
     };
     let bearer = token(&session).await;
-    match portal.gateway.tracker(Some(&bearer)).set_visibility(&key, public, shown_public).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .set_visibility(&key, public, shown_public)
+        .await
+    {
         Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
@@ -728,7 +752,10 @@ async fn change_member(
                 error,
                 "Changing member roles is unavailable right now. Try again later.",
                 false,
-                |banner| KeptForms { member_banner: Some(banner), ..KeptForms::default() },
+                |banner| KeptForms {
+                    member_banner: Some(banner),
+                    ..KeptForms::default()
+                },
             )
             .await
         }
@@ -763,7 +790,10 @@ async fn remove_member(
                 error,
                 "Removing members is unavailable right now. Try again later.",
                 false,
-                |banner| KeptForms { member_banner: Some(banner), ..KeptForms::default() },
+                |banner| KeptForms {
+                    member_banner: Some(banner),
+                    ..KeptForms::default()
+                },
             )
             .await
         }
@@ -782,7 +812,12 @@ async fn add_area(
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
-    match portal.gateway.tracker(Some(&bearer)).add_area(&key, form.name.trim()).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .add_area(&key, form.name.trim())
+        .await
+    {
         Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let add_area_name = form.name;
@@ -857,7 +892,12 @@ async fn archive_area(
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
-    match portal.gateway.tracker(Some(&bearer)).archive_area(&key, &form.area).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .archive_area(&key, &form.area)
+        .await
+    {
         Ok(()) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             refuse_or_fail(
@@ -868,7 +908,10 @@ async fn archive_area(
                 error,
                 "Archiving areas is unavailable right now. Try again later.",
                 true,
-                |banner| KeptForms { area_banner: Some(banner), ..KeptForms::default() },
+                |banner| KeptForms {
+                    area_banner: Some(banner),
+                    ..KeptForms::default()
+                },
             )
             .await
         }
@@ -888,7 +931,12 @@ async fn set_area_paths(
     let key = at.key.clone();
     let bearer = token(&session).await;
     let patterns = pattern_lines(&form.patterns);
-    match portal.gateway.tracker(Some(&bearer)).set_area_paths(&key, &form.area, &patterns).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .set_area_paths(&key, &form.area, &patterns)
+        .await
+    {
         Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let area_paths = Some((form.area, form.patterns));
@@ -900,7 +948,11 @@ async fn set_area_paths(
                 error,
                 "Saving area paths is unavailable right now. Try again later.",
                 true,
-                |banner| KeptForms { area_banner: Some(banner), area_paths, ..KeptForms::default() },
+                |banner| KeptForms {
+                    area_banner: Some(banner),
+                    area_paths,
+                    ..KeptForms::default()
+                },
             )
             .await
         }
@@ -919,7 +971,12 @@ async fn set_scope_mode(
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
-    match portal.gateway.tracker(Some(&bearer)).set_scope_mode(&key, &form.mode, &form.from_mode).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .set_scope_mode(&key, &form.mode, &form.from_mode)
+        .await
+    {
         Ok(_) => Redirect::to(&at.settings_href()).into_response(),
         Err(error) => {
             let scope_selected = form.mode;
@@ -954,7 +1011,12 @@ async fn delete(
     };
     let key = at.key.clone();
     let bearer = token(&session).await;
-    match portal.gateway.tracker(Some(&bearer)).delete_project(&key, &form.confirm_key).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .delete_project(&key, &form.confirm_key)
+        .await
+    {
         Ok(()) => Redirect::to("/tracker").into_response(),
         Err(error) => {
             let confirm_key = form.confirm_key;

@@ -43,8 +43,16 @@ impl AuthzCatalog for FakeCatalog {
 #[tokio::test]
 async fn the_kind_and_roles_are_retried_until_both_land() {
     let catalog = FakeCatalog::default();
-    catalog.kind_answers.lock().unwrap().extend([Err(Error::unavailable("authz down"))]);
-    catalog.role_answers.lock().unwrap().extend([Err(Error::unavailable("authz down"))]);
+    catalog
+        .kind_answers
+        .lock()
+        .unwrap()
+        .extend([Err(Error::unavailable("authz down"))]);
+    catalog
+        .role_answers
+        .lock()
+        .unwrap()
+        .extend([Err(Error::unavailable("authz down"))]);
     let state = CatalogState::new();
     let slept = Mutex::new(Vec::new());
     let states = Mutex::new(Vec::new());
@@ -54,16 +62,27 @@ async fn the_kind_and_roles_are_retried_until_both_land() {
         async {}
     })
     .await;
-    assert_eq!(*catalog.calls.lock().unwrap(), ["kind", "kind", "roles", "kind", "roles"]);
+    assert_eq!(
+        *catalog.calls.lock().unwrap(),
+        ["kind", "kind", "roles", "kind", "roles"]
+    );
     assert_eq!(*slept.lock().unwrap(), [FIRST_BACKOFF, FIRST_BACKOFF * 2]);
-    assert_eq!(*states.lock().unwrap(), [false, false], "red while a declaration failed");
+    assert_eq!(
+        *states.lock().unwrap(),
+        [false, false],
+        "red while a declaration failed"
+    );
     assert!(state.get().is_ok());
 }
 
 #[tokio::test]
 async fn the_backoff_is_capped() {
     let catalog = FakeCatalog::default();
-    catalog.kind_answers.lock().unwrap().extend((0..8).map(|_| Err(Error::unavailable("authz down"))));
+    catalog
+        .kind_answers
+        .lock()
+        .unwrap()
+        .extend((0..8).map(|_| Err(Error::unavailable("authz down"))));
     let state = CatalogState::new();
     let slept = Mutex::new(Vec::new());
     declare_until_done(&catalog, &state, |backoff: Duration| {
@@ -81,8 +100,14 @@ async fn the_roles_hold_the_project_roles_and_the_global_project_creator() {
     let roles = catalog.roles.lock().unwrap().clone();
     let mut expected: Vec<RoleDecl> = trackerapi::DEFAULT_ROLES
         .iter()
-        .map(|(name, actions)| RoleDecl { name: name.to_string(), actions: actions.iter().map(|a| a.to_string()).collect() })
+        .map(|(name, actions)| RoleDecl {
+            name: name.to_string(),
+            actions: actions.iter().map(|a| a.to_string()).collect(),
+        })
         .collect();
-    expected.push(RoleDecl { name: PROJECT_CREATOR_ROLE.into(), actions: vec![CREATE_PROJECT.into()] });
+    expected.push(RoleDecl {
+        name: PROJECT_CREATOR_ROLE.into(),
+        actions: vec![CREATE_PROJECT.into()],
+    });
     assert_eq!(roles, expected);
 }

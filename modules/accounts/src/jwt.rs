@@ -6,8 +6,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use accountsapi::{
-    Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES,
-    MAX_ACCESS_TOKEN_BYTES, MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
+    Revoked, TokenStateSnapshot, ACCESS_EXP_LEEWAY, ACCESS_TOKEN_TYP, ACCESS_TTL_MINUTES, MAX_ACCESS_TOKEN_BYTES,
+    MAX_CLIENT_ID_BYTES, MAX_HANDLE_BYTES, SWAROG_AUDIENCE,
 };
 use authzapi::{
     ResourceGrant, MAX_RESOURCE_ANSWER_JSON_BYTES, MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES,
@@ -123,12 +123,7 @@ pub(crate) struct Tokens {
 
 impl Tokens {
     /// `schema` holds `signing_keys`; `kek` is filled by migrate before anything signs.
-    pub(crate) fn new(
-        pool: PgPool,
-        schema: &str,
-        issuer: String,
-        kek: Arc<OnceLock<SigningKek>>,
-    ) -> Tokens {
+    pub(crate) fn new(pool: PgPool, schema: &str, issuer: String, kek: Arc<OnceLock<SigningKek>>) -> Tokens {
         Tokens::with_clock(pool, schema, issuer, kek, Arc::new(Instant::now))
     }
 
@@ -230,7 +225,9 @@ impl Tokens {
             client_id: params.client_id.to_string(),
             sid: params.pat_id.to_string(),
             iat: params.now,
-            exp: params.pat_expires_at_unix.min(params.now.saturating_add(ACCESS_TTL_SECS)),
+            exp: params
+                .pat_expires_at_unix
+                .min(params.now.saturating_add(ACCESS_TTL_SECS)),
             jti: crate::store::new_token(),
             preferred_username: params.handle.to_string(),
             root_domains: answer.root_domains,
@@ -329,10 +326,12 @@ impl Tokens {
         .bind(signing_keys::PUBLISH_WINDOW.as_secs_f64())
         .fetch_one(conn)
         .await?;
-        let der = signing_keys::open(kek, &kid, &nonce, &sealed).ok_or_else(|| {
-            anyhow::anyhow!("accounts: the signing key {kid} does not open under {KEK_ENV}")
-        })?;
-        Ok(ActiveKey { kid, key: EncodingKey::from_ec_der(&der) })
+        let der = signing_keys::open(kek, &kid, &nonce, &sealed)
+            .ok_or_else(|| anyhow::anyhow!("accounts: the signing key {kid} does not open under {KEK_ENV}"))?;
+        Ok(ActiveKey {
+            kid,
+            key: EncodingKey::from_ec_der(&der),
+        })
     }
 
     /// Rotates the signing key ([`signing_keys::rotate_signing_key`]): a new `active` key, the
@@ -359,7 +358,10 @@ impl Tokens {
         audience: &str,
         root_domains: &[String],
     ) -> anyhow::Result<usize> {
-        Ok(self.sign(conn, &self.longest_claims(audience, root_domains)).await?.len())
+        Ok(self
+            .sign(conn, &self.longest_claims(audience, root_domains))
+            .await?
+            .len())
     }
 
     pub(crate) fn longest_claims(&self, audience: &str, root_domains: &[String]) -> AccessClaims {
@@ -382,7 +384,11 @@ impl Tokens {
     /// length alone, so these sign as long as any answer of `answer_bytes`. It reads no resource
     /// server, so no declared row bears on it.
     pub(crate) fn longest_resource_claims(&self, answer_bytes: usize) -> AccessClaims {
-        self.resource_claims(&self.longest_claims("", &[]), longest_answer(answer_bytes), i64::MAX - ACCESS_TTL_SECS)
+        self.resource_claims(
+            &self.longest_claims("", &[]),
+            longest_answer(answer_bytes),
+            i64::MAX - ACCESS_TTL_SECS,
+        )
     }
 
     /// The longest claims of a service token for an answer whose audience, root domains and grant
@@ -425,11 +431,10 @@ impl Tokens {
                 self.issuer
             );
         }
-        let clients: Vec<(String, String, Vec<String>)> = sqlx::query_as(
-            "SELECT client_id, audience, root_domains FROM accounts.oidc_clients ORDER BY client_id",
-        )
-        .fetch_all(&mut *conn)
-        .await?;
+        let clients: Vec<(String, String, Vec<String>)> =
+            sqlx::query_as("SELECT client_id, audience, root_domains FROM accounts.oidc_clients ORDER BY client_id")
+                .fetch_all(&mut *conn)
+                .await?;
         for (client_id, audience, root_domains) in clients {
             let len = self.longest_token_bytes(conn, &audience, &root_domains).await?;
             if len > MAX_ACCESS_TOKEN_BYTES {
@@ -455,7 +460,11 @@ impl Tokens {
         )
         .fetch_all(&self.pool)
         .await?;
-        let mut snapshot = TokenStateSnapshot { issuer: self.issuer.clone(), keys, ..Default::default() };
+        let mut snapshot = TokenStateSnapshot {
+            issuer: self.issuer.clone(),
+            keys,
+            ..Default::default()
+        };
         for (family, user, client, revoked_at_unix) in rows {
             match (family, user, client) {
                 (Some(family), _, _) => snapshot.revoked_families.push(family),
@@ -530,7 +539,11 @@ impl Tokens {
             return Ok(None);
         }
         let keys = self.keys.jwks().await?.keys.clone();
-        let snapshot = TokenStateSnapshot { issuer: self.issuer.clone(), keys, ..Default::default() };
+        let snapshot = TokenStateSnapshot {
+            issuer: self.issuer.clone(),
+            keys,
+            ..Default::default()
+        };
         Ok(Tokens::decode_signed(&snapshot, token, audience))
     }
 
@@ -641,7 +654,9 @@ impl Tokens {
     }
 
     pub(crate) fn unix_now() -> i64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
     }
 }
 
@@ -695,7 +710,11 @@ pub(crate) fn longest_answer(answer_bytes: usize) -> ResourceAnswer {
             format!("{head}{}", "a".repeat(each.saturating_sub(head.len())))
         })
         .collect();
-    let mut answer = ResourceAnswer { audience: String::new(), root_domains, grant: None };
+    let mut answer = ResourceAnswer {
+        audience: String::new(),
+        root_domains,
+        grant: None,
+    };
     let taken = answer_json_bytes(&answer);
     answer.grant = Some(grant_of_bytes(answer_bytes.saturating_sub(taken)));
     answer
@@ -716,7 +735,13 @@ fn signed_within_cap(kind: &str, token: &str) -> anyhow::Result<()> {
 /// action and an id of `x`s, which JSON writes as is. A signed token's length follows its
 /// claims' JSON length alone, so this grant signs as long as any grant of `bytes`.
 pub(crate) fn grant_of_bytes(bytes: usize) -> ResourceGrant {
-    let empty = ResourceGrant { resource_id: String::new(), permission: Vec::new() };
+    let empty = ResourceGrant {
+        resource_id: String::new(),
+        permission: Vec::new(),
+    };
     let shortest = serde_json::to_vec(&empty).map_or(0, |json| json.len());
-    ResourceGrant { resource_id: "x".repeat(bytes.saturating_sub(shortest)), permission: Vec::new() }
+    ResourceGrant {
+        resource_id: "x".repeat(bytes.saturating_sub(shortest)),
+        permission: Vec::new(),
+    }
 }

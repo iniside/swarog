@@ -94,7 +94,9 @@ async fn token(portal: &Portal, key: Key, resource: &str, now: Instant) -> Optio
     let ttl = now + PUBLIC_TTL;
     let expires = deadline(now, tokens.expires_in).map_or(ttl, |expires| expires.min(ttl));
     if expires > now {
-        portal.public_tokens.store(key, tokens.access_token.clone(), expires, now);
+        portal
+            .public_tokens
+            .store(key, tokens.access_token.clone(), expires, now);
     }
     Some(Ok(tokens.access_token))
 }

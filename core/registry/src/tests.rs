@@ -118,13 +118,9 @@ fn require_observer_records_before_missing_key_panic() {
         sink.lock().unwrap().push((kind, name.to_string()));
     }));
 
-    let result =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reg.require::<dyn Greeter>("gone")));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reg.require::<dyn Greeter>("gone")));
     assert!(result.is_err(), "require of a missing service must panic");
-    assert_eq!(
-        *log.lock().unwrap(),
-        vec![(RequireKind::Mandatory, "gone".to_string())]
-    );
+    assert_eq!(*log.lock().unwrap(), vec![(RequireKind::Mandatory, "gone".to_string())]);
 }
 
 #[test]

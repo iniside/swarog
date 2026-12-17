@@ -63,7 +63,10 @@ async fn create_user_upsert_resets_password() {
     let second = stored_hash(&pool, &user).await.unwrap();
     assert_ne!(first, second, "reset stores a fresh hash");
     assert!(admin::verify_password(&second, "second-pw"), "new password verifies");
-    assert!(!admin::verify_password(&second, "first-pw"), "old password no longer works");
+    assert!(
+        !admin::verify_password(&second, "first-pw"),
+        "old password no longer works"
+    );
 
     delete_user(&pool, &user).await.unwrap();
 }
@@ -82,7 +85,10 @@ async fn delete_removes_user() {
     assert!(stored_hash(&pool, &user).await.is_none(), "user gone after delete");
 
     // A second delete is a clean no-op that reports false (not an error).
-    assert!(!delete_user(&pool, &user).await.unwrap(), "re-delete reports no such user");
+    assert!(
+        !delete_user(&pool, &user).await.unwrap(),
+        "re-delete reports no such user"
+    );
 }
 
 #[tokio::test]
@@ -109,9 +115,15 @@ async fn create_user_rejects_empty_password() {
     };
     let user = unique_username("adminctl-empty");
     let err = create_user(&pool, &user, "", "admin").await.unwrap_err();
-    assert!(err.to_string().contains("password"), "empty password is rejected: {err}");
+    assert!(
+        err.to_string().contains("password"),
+        "empty password is rejected: {err}"
+    );
     // No row should have been created.
-    assert!(stored_hash(&pool, &user).await.is_none(), "no user row for a rejected create");
+    assert!(
+        stored_hash(&pool, &user).await.is_none(),
+        "no user row for a rejected create"
+    );
 }
 
 /// The zombie-account regression: `create_user` must normalize (trim) the raw argv
@@ -129,8 +141,14 @@ async fn create_user_trims_padded_username() {
     assert!(inserted, "first create must report a new row");
 
     // Stored under the TRIMMED name, not the raw padded argv.
-    assert!(stored_hash(&pool, &bare).await.is_some(), "row stored under the trimmed username");
-    assert!(stored_hash(&pool, &padded).await.is_none(), "no row stored under the padded username");
+    assert!(
+        stored_hash(&pool, &bare).await.is_some(),
+        "row stored under the trimmed username"
+    );
+    assert!(
+        stored_hash(&pool, &padded).await.is_none(),
+        "no row stored under the padded username"
+    );
 
     delete_user(&pool, &bare).await.unwrap();
 }
@@ -144,8 +162,14 @@ async fn create_user_rejects_over_cap_username() {
     };
     let too_long = "a".repeat(200);
     let err = create_user(&pool, &too_long, "pw", "admin").await.unwrap_err();
-    assert!(err.to_string().contains("128-byte cap"), "over-cap username is rejected: {err}");
-    assert!(stored_hash(&pool, &too_long).await.is_none(), "no user row for a rejected create");
+    assert!(
+        err.to_string().contains("128-byte cap"),
+        "over-cap username is rejected: {err}"
+    );
+    assert!(
+        stored_hash(&pool, &too_long).await.is_none(),
+        "no user row for a rejected create"
+    );
 }
 
 /// `delete_user` round-trips with `create_user`'s normalization: deleting the SAME
@@ -162,6 +186,9 @@ async fn delete_user_round_trips_padded_username() {
     create_user(&pool, &bare, "pw", "admin").await.unwrap();
     assert!(stored_hash(&pool, &bare).await.is_some(), "user exists before delete");
 
-    assert!(delete_user(&pool, &padded).await.unwrap(), "padded-input delete finds the trimmed row");
+    assert!(
+        delete_user(&pool, &padded).await.unwrap(),
+        "padded-input delete finds the trimmed row"
+    );
     assert!(stored_hash(&pool, &bare).await.is_none(), "user gone after delete");
 }

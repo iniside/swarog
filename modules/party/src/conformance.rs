@@ -39,11 +39,7 @@ impl Directory for FailingDirectory {
 }
 
 fn service_with_failing_directory() -> Service {
-    let svc = Service::new(
-        dead_pool(),
-        Arc::new(push::Push::new()),
-        crate::DEFAULT_LEASE_SECS,
-    );
+    let svc = Service::new(dead_pool(), Arc::new(push::Push::new()), crate::DEFAULT_LEASE_SECS);
     svc.directory
         .set(Arc::new(FailingDirectory) as Arc<dyn Directory>)
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));

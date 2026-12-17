@@ -29,8 +29,12 @@ const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A channel to `url`, dialed on first use with each dial bounded by `connect`.
 pub(super) fn connect(url: &Url, ca_file: Option<&Path>, connect: Duration) -> anyhow::Result<Channel> {
-    let host = url.host_str().ok_or_else(|| anyhow::anyhow!("lore: {url} has no host"))?;
-    let port = url.port_or_known_default().ok_or_else(|| anyhow::anyhow!("lore: {url} has no port"))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("lore: {url} has no host"))?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| anyhow::anyhow!("lore: {url} has no port"))?;
     let authority = format!("{host}:{port}");
     let tls = match (url.scheme(), ca_file) {
         ("https", _) => Some(tls(host, ca_file)?),
@@ -84,7 +88,9 @@ fn read_ca(path: &Path) -> anyhow::Result<RootCertStore> {
     }
     let mut roots = RootCertStore::empty();
     for cert in certs {
-        roots.add(cert).map_err(|e| anyhow::anyhow!("lore CA file {shown}: no trust anchor: {e}"))?;
+        roots
+            .add(cert)
+            .map_err(|e| anyhow::anyhow!("lore CA file {shown}: no trust anchor: {e}"))?;
     }
     Ok(roots)
 }

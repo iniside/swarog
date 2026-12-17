@@ -5,15 +5,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use contrib::Slots;
-use opsapi::{
-    Caller, Error, Identity, LocalInvoker, OpBinding, Operation, PathArgs, parse_pattern,
-    pattern_overlaps,
-};
+use opsapi::{parse_pattern, pattern_overlaps, Caller, Error, Identity, LocalInvoker, OpBinding, Operation, PathArgs};
 
 use crate::{
-    BackendKind, LocalBackend, OperationBackend, POOL_STOP_BUDGET, RemoteBackend, Route,
-    match_pattern,
-    path_segments, provider_of, select_kind,
+    match_pattern, path_segments, provider_of, select_kind, BackendKind, LocalBackend, OperationBackend, RemoteBackend,
+    Route, POOL_STOP_BUDGET,
 };
 /// The gateway's operation route table + backend material, built once from the slots.
 pub(crate) struct RouteTable {
@@ -218,16 +214,9 @@ impl RouteTable {
     /// error class a rebuild fixes that the pool doesn't already handle (a definitive
     /// `NotFound`/unknown-method is a ROUTING fact, not peer health — rebuilding the pool
     /// changes nothing).
-    pub(crate) async fn dispatch(
-        &self,
-        op: &Operation,
-        identity: Identity,
-        req: Vec<u8>,
-    ) -> Result<Vec<u8>, Error> {
+    pub(crate) async fn dispatch(&self, op: &Operation, identity: Identity, req: Vec<u8>) -> Result<Vec<u8>, Error> {
         match select_kind(&self.invokers, &op.method) {
-            BackendKind::Local => {
-                LocalBackend::new(self.invokers.clone()).invoke(op, identity, req).await
-            }
+            BackendKind::Local => LocalBackend::new(self.invokers.clone()).invoke(op, identity, req).await,
             BackendKind::Remote => {
                 let provider = provider_of(&op.method);
                 let caller = self.remote_caller(provider).await?;
@@ -320,12 +309,7 @@ impl RouteTable {
     /// The SINGLE publisher for both maps (see [`RouteTable::insert_caller`] for why the two
     /// inserts must never be split across call sites). `pool` is `None` for a caller with no
     /// teardown handle — the unit tests' fake `Caller`s, carried for dispatch only.
-    pub(crate) fn publish_caller(
-        &self,
-        provider: &str,
-        pool: Option<Arc<remote::Pool>>,
-        caller: Arc<dyn Caller>,
-    ) {
+    pub(crate) fn publish_caller(&self, provider: &str, pool: Option<Arc<remote::Pool>>, caller: Arc<dyn Caller>) {
         // Teardown handle FIRST, dispatch entry second: a reader that sees the caller in
         // `remotes` always sees its pool in `pools` too.
         if let Some(pool) = pool {

@@ -57,17 +57,40 @@ fn catalog() -> Vec<String> {
 /// `[LO1{tag}]` against `base` (lorehub-svc in the split, the monolith in parity), then, with
 /// `edge` (authz-svc's internal edge, split only), `[LO2e]`/`[LO3e]`. A transport or setup
 /// error is ONE named failing check, `[LO0{tag}]`.
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str,
-    edge: Option<std::net::SocketAddr>, tag: &str) {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    base: &str,
+    front: &str,
+    edge: Option<std::net::SocketAddr>,
+    tag: &str,
+) {
     if let Err(e) = checks(ctx, pool, p, base, front, edge, tag).await {
-        p.check(&format!("[LO0{tag}] the lorehub catalog pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LO0{tag}] the lorehub catalog pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str,
-    edge: Option<std::net::SocketAddr>, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    base: &str,
+    front: &str,
+    edge: Option<std::net::SocketAddr>,
+    tag: &str,
+) -> Result<()> {
     // ---- [LO1] readiness and the declared kind ---------------------------------------------
-    let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET /readyz")?;
+    let rdy = ctx
+        .http
+        .get(format!("{base}/readyz"))
+        .send()
+        .await
+        .context("GET /readyz")?;
     let status = rdy.status();
     let body = rdy.text().await.unwrap_or_default();
     let row: Option<(String, Vec<String>, Option<String>)> =
@@ -80,11 +103,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
         .bind(CREATOR_ROLE)
         .fetch_optional(pool)
         .await?;
-    let declared = row
-        .as_ref()
-        .is_some_and(|(owner, actions, creator)| {
-            owner == OWNER && sorted(actions.clone()) == catalog() && creator.as_deref() == Some(CREATOR_ROLE)
-        });
+    let declared = row.as_ref().is_some_and(|(owner, actions, creator)| {
+        owner == OWNER && sorted(actions.clone()) == catalog() && creator.as_deref() == Some(CREATOR_ROLE)
+    });
     p.check(
         &format!("[LO1{tag}] {base} /readyz 200 (lorehub-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lorehub, owner lorehub, the eleven actions, creator role {CREATOR_ROLE} (full_catalog)"),
         status.is_success() && declared && role == Some(true),
@@ -101,7 +122,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
     )
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
-    let client = edge::Client::dial(addr, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
+    let client = edge::Client::dial(addr, &ca)
+        .await
+        .map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
     let resource = format!("splitproof-lo-{nonce}");
     let result = edge_ops(pool, p, &client, &a.user_id, &resource).await;
     client.close();
@@ -117,18 +140,30 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
 fn lists(value: &Value) -> Option<(Vec<String>, Vec<String>)> {
     let list = |key: &str| -> Option<Vec<String>> {
         let items = value.get(key)?.as_array()?;
-        items.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<_>>>().map(sorted)
+        items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .map(sorted)
     };
     Some((list("global")?, list("resource")?))
 }
 
 async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &str, resource: &str) -> Result<()> {
-    let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
+    let principal = Principal {
+        kind: PrincipalKind::User,
+        id: user.to_string(),
+    };
 
     // ---- [LO2e] authz-svc knows kind lorehub; a fresh user holds nothing on the resource ---
     // An undeclared kind is NotFound UNKNOWN_KIND; the empty lists are the baseline [LO3e]'s
     // ten are measured against.
-    let before = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
+    let before = call(
+        client,
+        "authz.actions",
+        json!({"principal": principal, "kind": KIND, "resource": resource}),
+    )
+    .await?;
     p.check(
         "[LO2e] authz.actions for kind lorehub over authz-svc's internal edge, before any grant -> Ok + nothing held",
         before.0 == "Ok" && lists(&before.2) == Some((vec![], vec![])),
@@ -136,7 +171,12 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &st
     );
 
     // ---- [LO3e] the creator grant carries the whole catalog -------------------------------
-    let granted = call(client, "authz.grantCreator", json!({"kind": KIND, "resource": resource, "principal": principal})).await?;
+    let granted = call(
+        client,
+        "authz.grantCreator",
+        json!({"kind": KIND, "resource": resource, "principal": principal}),
+    )
+    .await?;
     let row: Option<String> = sqlx::query_scalar(
         "SELECT role FROM authz.grants WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3::uuid::text",
     )
@@ -145,7 +185,12 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, user: &st
     .bind(user)
     .fetch_optional(pool)
     .await?;
-    let after = call(client, "authz.actions", json!({"principal": principal, "kind": KIND, "resource": resource})).await?;
+    let after = call(
+        client,
+        "authz.actions",
+        json!({"principal": principal, "kind": KIND, "resource": resource}),
+    )
+    .await?;
     p.check(
         "[LO3e] authz.grantCreator on kind lorehub then authz.actions over authz-svc's internal edge -> Ok, a creator grant row, and the resource answer is all ten catalog actions",
         granted.0 == "Ok" && row.as_deref() == Some(CREATOR_ROLE) && after.0 == "Ok" && lists(&after.2) == Some((vec![], catalog())),

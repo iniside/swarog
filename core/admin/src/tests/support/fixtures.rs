@@ -138,13 +138,11 @@ pub(in crate::tests) async fn action_rows(pool: &PgPool, key: &str, value: &str,
 }
 
 pub(in crate::tests) async fn attempts_row(pool: &PgPool, subject: &str) -> Option<(i32, bool)> {
-    sqlx::query_as(
-        "SELECT fails, locked_until IS NOT NULL FROM admin.login_attempts WHERE subject = $1",
-    )
-    .bind(subject)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
+    sqlx::query_as("SELECT fails, locked_until IS NOT NULL FROM admin.login_attempts WHERE subject = $1")
+        .bind(subject)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
 }
 
 /// An `operator` session cookie for a fresh user, who is below `secrets`' admin column.
@@ -179,7 +177,12 @@ pub(in crate::tests) async fn flashes(pool: &PgPool, mark: &str) -> i64 {
 /// Sets `column` of form row `id` to `secs` seconds before Postgres `now()`.
 pub(in crate::tests) async fn set_ago(pool: &PgPool, id: &str, column: &str, secs: i64) {
     let sql = format!("UPDATE admin.forms SET {column} = now() - make_interval(secs => $2) WHERE id = $1");
-    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(secs as f64).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(secs as f64)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 pub(in crate::tests) async fn generation_of(pool: &PgPool, id: &str) -> i64 {
@@ -207,7 +210,10 @@ pub(in crate::tests) async fn action_detail(pool: &PgPool, actor: &str, action: 
 /// `name` skips the claim's UPDATE and counts it in the `generation` of the row `counter`.
 /// The stall lasts until the returned guard drops, a panic's unwind included.
 pub(in crate::tests) async fn stall_claims(pool: &PgPool, name: &str, id: &str, counter: &str) -> Stall {
-    assert!(!id.contains('\'') && !counter.contains('\''), "the ids are quoted into the trigger");
+    assert!(
+        !id.contains('\'') && !counter.contains('\''),
+        "the ids are quoted into the trigger"
+    );
     let function = format!(
         "CREATE FUNCTION admin.\"{name}\"() RETURNS trigger LANGUAGE plpgsql AS $f$ \
          BEGIN UPDATE admin.forms SET generation = generation + 1 WHERE id = TG_ARGV[0]; RETURN NULL; END $f$"
@@ -218,7 +224,11 @@ pub(in crate::tests) async fn stall_claims(pool: &PgPool, name: &str, id: &str, 
          EXECUTE FUNCTION admin.\"{name}\"('{counter}')"
     );
     sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
-    let stall = Stall { pool: pool.clone(), name: name.to_string(), table: "admin.forms" };
+    let stall = Stall {
+        pool: pool.clone(),
+        name: name.to_string(),
+        table: "admin.forms",
+    };
     sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     stall
 }
@@ -266,7 +276,10 @@ pub(in crate::tests) async fn claim_state(pool: &PgPool, id: &str) -> (bool, boo
 /// Makes every `admin.action` append naming `actor` fail until the returned guard drops: the
 /// trigger `name` on `asyncevents.events` raises for a payload naming `actor` and only then.
 pub(in crate::tests) async fn refuse_audit(pool: &PgPool, name: &str, actor: &str) -> Stall {
-    assert!(!actor.contains('\'') && !actor.contains('%'), "the actor is quoted into the trigger");
+    assert!(
+        !actor.contains('\'') && !actor.contains('%'),
+        "the actor is quoted into the trigger"
+    );
     let function = format!(
         "CREATE FUNCTION admin.\"{name}\"() RETURNS trigger LANGUAGE plpgsql AS $f$ \
          BEGIN RAISE EXCEPTION 'audit refused'; END $f$"
@@ -276,7 +289,11 @@ pub(in crate::tests) async fn refuse_audit(pool: &PgPool, name: &str, actor: &st
          WHEN (NEW.payload::text LIKE '%{actor}%') EXECUTE FUNCTION admin.\"{name}\"()"
     );
     sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
-    let refusal = Stall { pool: pool.clone(), name: name.to_string(), table: "asyncevents.events" };
+    let refusal = Stall {
+        pool: pool.clone(),
+        name: name.to_string(),
+        table: "asyncevents.events",
+    };
     sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     refusal
 }
@@ -302,7 +319,11 @@ pub(in crate::tests) async fn refuse_mint(pool: &PgPool, name: &str, login: &str
          WHEN (NEW.login = '{login}') EXECUTE FUNCTION admin.\"{name}\"()"
     );
     sqlx::query(sqlx::AssertSqlSafe(function)).execute(pool).await.unwrap();
-    let refusal = Stall { pool: pool.clone(), name: name.to_string(), table: "admin.forms" };
+    let refusal = Stall {
+        pool: pool.clone(),
+        name: name.to_string(),
+        table: "admin.forms",
+    };
     sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(pool).await.unwrap();
     refusal
 }

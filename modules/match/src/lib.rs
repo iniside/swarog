@@ -17,7 +17,6 @@
 //! ratings before recording. It never blocks on the reactors: whoever cares about a
 //! finished match subscribes durably; match never learns who.
 
-
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -158,10 +157,7 @@ impl Service {
         Ok(row.map(|(id,)| id))
     }
 
-    async fn existing_report(
-        &self,
-        report_id: &str,
-    ) -> Result<Option<(String, String)>, sqlx::Error> {
+    async fn existing_report(&self, report_id: &str) -> Result<Option<(String, String)>, sqlx::Error> {
         sqlx::query_as("SELECT winner, loser FROM match.matches WHERE report_id = $1")
             .bind(report_id)
             .fetch_optional(&self.pool)
@@ -179,11 +175,7 @@ impl Service {
             .await
     }
 
-    fn duplicate_result(
-        existing: &(String, String),
-        winner: &str,
-        loser: &str,
-    ) -> Result<(), Error> {
+    fn duplicate_result(existing: &(String, String), winner: &str, loser: &str) -> Result<(), Error> {
         if existing.0 == winner && existing.1 == loser {
             Ok(())
         } else {
@@ -277,16 +269,11 @@ impl Default for MatchModule {
 
 impl MatchModule {
     pub fn new() -> MatchModule {
-        MatchModule {
-            svc: OnceLock::new(),
-        }
+        MatchModule { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
-        self.svc
-            .get()
-            .expect("match.register must run before init")
-            .clone()
+        self.svc.get().expect("match.register must run before init").clone()
     }
 }
 
@@ -323,9 +310,7 @@ impl Module for MatchModule {
 
     /// Creates this module's own schema. Idempotent.
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("match requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("match requires a DB pool"))?;
         Ddl::new(pool).sql(SCHEMA_DDL).run().await?;
         Ok(())
     }
@@ -342,7 +327,9 @@ impl Module for MatchModule {
         // The rating capability, resolved to the real service (monolith) or the
         // generated edge client (split), and injected into the service Provided in
         // register.
-        let rating = ctx.registry().require::<dyn MmrReader>(ratingapi::mmr_reader_rpc::REGISTRY_KEY);
+        let rating = ctx
+            .registry()
+            .require::<dyn MmrReader>(ratingapi::mmr_reader_rpc::REGISTRY_KEY);
         let _ = svc.rating.set(rating);
 
         // The single public op (report). The generated `operations()` yields one OpSet;

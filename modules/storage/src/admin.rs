@@ -52,7 +52,12 @@ impl StorageAdmin {
         let after = decode_admin_cursor(req.cursor.as_deref().unwrap_or(""))?;
         let after = after.as_ref().map(|(at, c, k)| (at.as_str(), c.as_str(), k.as_str()));
         let (count, bytes) = self.svc.store.admin_owner_totals(id).await.map_err(internal)?;
-        let page = self.svc.store.admin_page(id, after, PAGE_SIZE).await.map_err(internal)?;
+        let page = self
+            .svc
+            .store
+            .admin_page(id, after, PAGE_SIZE)
+            .await
+            .map_err(internal)?;
         Ok(saves_body(&page.rows, count, bytes, page.next_cursor))
     }
 
@@ -128,7 +133,12 @@ fn thousands(n: i64) -> String {
 /// the user holds against the per-owner object cap. No byte quota exists, so the cap is
 /// the one truthful ceiling; "slots" counts the cap, so it stays plural at N = 1.
 pub(crate) fn meta_text(count: i64, bytes: i64) -> String {
-    format!("{} of {} slots · {}", thousands(count), thousands(MAX_OBJECTS_PER_OWNER), size_text(bytes))
+    format!(
+        "{} of {} slots · {}",
+        thousands(count),
+        thousands(MAX_OBJECTS_PER_OWNER),
+        size_text(bytes)
+    )
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -228,7 +238,12 @@ pub(crate) fn tile_body(bytes: i64) -> PanelBody {
 
 /// The "Storage purges pending" attention item over storage's purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Storage purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Storage purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {
@@ -266,7 +281,12 @@ pub(crate) fn manifest() -> Manifest {
             },
             ContributionDecl {
                 cache_ttl_s: Some(TILE_CACHE_TTL_S),
-                ..contribution(TILE_USED, Point::DashboardTile, order::dashboard_tile::STORAGE, "Cloud saves used")
+                ..contribution(
+                    TILE_USED,
+                    Point::DashboardTile,
+                    order::dashboard_tile::STORAGE,
+                    "Cloud saves used",
+                )
             },
             contribution(
                 ATTENTION_PURGES,

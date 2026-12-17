@@ -13,7 +13,12 @@ use crate::web::device::DEVICE_AUTHORIZATION;
 use crate::web::token::{mint_code, TOKEN};
 
 async fn authorize(base: &str, form: &[(&str, &str)]) -> reqwest::Response {
-    client().post(format!("{base}{DEVICE_AUTHORIZATION}")).form(form).send().await.unwrap()
+    client()
+        .post(format!("{base}{DEVICE_AUTHORIZATION}"))
+        .form(form)
+        .send()
+        .await
+        .unwrap()
 }
 
 /// A code pair for `client_id` under `scope`: `(device_code, user_code)`.
@@ -21,12 +26,24 @@ async fn pair(base: &str, client_id: &str, scope: &str) -> (String, String) {
     let resp = authorize(base, &[("client_id", client_id), ("scope", scope)]).await;
     assert_eq!(resp.status(), 200, "device authorization refused");
     let body = json(resp).await;
-    (body["device_code"].as_str().unwrap().to_string(), body["user_code"].as_str().unwrap().to_string())
+    (
+        body["device_code"].as_str().unwrap().to_string(),
+        body["user_code"].as_str().unwrap().to_string(),
+    )
 }
 
 async fn poll(base: &str, client_id: &str, device_code: &str) -> reqwest::Response {
-    let form = [("grant_type", DEVICE_CODE), ("device_code", device_code), ("client_id", client_id)];
-    client().post(format!("{base}{TOKEN}")).form(&form).send().await.unwrap()
+    let form = [
+        ("grant_type", DEVICE_CODE),
+        ("device_code", device_code),
+        ("client_id", client_id),
+    ];
+    client()
+        .post(format!("{base}{TOKEN}"))
+        .form(&form)
+        .send()
+        .await
+        .unwrap()
 }
 
 /// Asserts an RFC 6749 §5.2 answer of `status` and `error`.
@@ -49,14 +66,22 @@ async fn backdate(pool: &PgPool, device_code: &str, set: &str) {
 
 /// Moves `device_code`'s last poll out of its interval, so the next poll is on time.
 async fn on_time(pool: &PgPool, device_code: &str) {
-    backdate(pool, device_code, "last_polled_at = now() - make_interval(secs => interval_secs + 1)").await;
+    backdate(
+        pool,
+        device_code,
+        "last_polled_at = now() - make_interval(secs => interval_secs + 1)",
+    )
+    .await;
 }
 
 /// Approves `user_code` under a fresh browser session of `pid`, answering that session's digest.
 async fn approve(svc: &Service, user_code: &str, pid: &str) -> Vec<u8> {
     let session = svc.store.create_browser_session(pid).await.unwrap().unwrap();
     let digest = web::session::digest(&session.token);
-    assert!(svc.store.approve_device_code(user_code, &digest).await.unwrap(), "approval refused");
+    assert!(
+        svc.store.approve_device_code(user_code, &digest).await.unwrap(),
+        "approval refused"
+    );
     digest
 }
 
@@ -121,7 +146,10 @@ async fn device_authorization_answers_a_code_pair() {
     assert!(!body["device_code"].as_str().unwrap().is_empty());
     let uri = format!("{}/device", accountsapi::DEFAULT_OIDC_ISSUER);
     assert_eq!(body["verification_uri"], uri.as_str());
-    assert_eq!(body["verification_uri_complete"], format!("{uri}?user_code={user_code}").as_str());
+    assert_eq!(
+        body["verification_uri_complete"],
+        format!("{uri}?user_code={user_code}").as_str()
+    );
     assert_eq!(body["interval"], 5);
     assert!(body["expires_in"].as_i64().unwrap() > 0);
 
@@ -134,7 +162,10 @@ async fn device_authorization_answers_a_code_pair() {
     .await
     .unwrap();
     assert_eq!(scope, "openid profile");
-    assert_eq!(ip, "127.0.0.1", "the requesting IP came from an untrusted X-Forwarded-For");
+    assert_eq!(
+        ip, "127.0.0.1",
+        "the requesting IP came from an untrusted X-Forwarded-For"
+    );
     assert_eq!(ua.as_deref(), Some("lore/0.14"));
 
     delete_client(&pool, &client_id).await;
@@ -152,16 +183,41 @@ async fn device_authorization_refusals() {
     let base = serve_default(svc).await;
 
     let cases = [
-        ("confidential client", vec![("client_id", confidential.as_str())], 400, "unauthorized_client"),
-        ("client without the grant", vec![("client_id", code_only.as_str())], 400, "unauthorized_client"),
-        ("unknown client", vec![("client_id", "t-no-such-client")], 401, "invalid_client"),
+        (
+            "confidential client",
+            vec![("client_id", confidential.as_str())],
+            400,
+            "unauthorized_client",
+        ),
+        (
+            "client without the grant",
+            vec![("client_id", code_only.as_str())],
+            400,
+            "unauthorized_client",
+        ),
+        (
+            "unknown client",
+            vec![("client_id", "t-no-such-client")],
+            401,
+            "invalid_client",
+        ),
         ("no client", vec![("scope", "openid")], 401, "invalid_client"),
-        ("unlisted scope", vec![("client_id", device.as_str()), ("scope", "openid offline_access")], 400, "invalid_scope"),
+        (
+            "unlisted scope",
+            vec![("client_id", device.as_str()), ("scope", "openid offline_access")],
+            400,
+            "invalid_scope",
+        ),
     ];
     for (case, form, status, error) in cases {
         assert_error(authorize(&base, &form).await, status, error, case).await;
     }
-    let not_a_form = client().post(format!("{base}{DEVICE_AUTHORIZATION}")).body("client_id=x").send().await.unwrap();
+    let not_a_form = client()
+        .post(format!("{base}{DEVICE_AUTHORIZATION}"))
+        .body("client_id=x")
+        .send()
+        .await
+        .unwrap();
     assert_error(not_a_form, 400, "invalid_request", "not a form").await;
     for client_id in [&confidential, &code_only, &device] {
         assert_eq!(codes_of(&pool, client_id).await, 0, "a refused request issued a code");
@@ -181,12 +237,35 @@ async fn a_device_poll_runs_pending_slow_down_tokens_then_replay() {
     let base = serve_default(svc.clone()).await;
     let (device_code, user_code) = pair(&base, &client_id, "openid").await;
 
-    assert_error(poll(&base, &client_id, &device_code).await, 400, "authorization_pending", "first poll").await;
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        400,
+        "authorization_pending",
+        "first poll",
+    )
+    .await;
     backdate(&pool, &device_code, "interval_secs = 3600").await;
-    assert_error(poll(&base, &client_id, &device_code).await, 400, "slow_down", "a poll too soon").await;
-    assert_error(poll(&base, &other, &device_code).await, 400, "invalid_grant", "another client's code").await;
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        400,
+        "slow_down",
+        "a poll too soon",
+    )
+    .await;
+    assert_error(
+        poll(&base, &other, &device_code).await,
+        400,
+        "invalid_grant",
+        "another client's code",
+    )
+    .await;
     let form = [("grant_type", DEVICE_CODE), ("client_id", client_id.as_str())];
-    let missing = client().post(format!("{base}{TOKEN}")).form(&form).send().await.unwrap();
+    let missing = client()
+        .post(format!("{base}{TOKEN}"))
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
     assert_error(missing, 400, "invalid_request", "no device_code").await;
 
     approve(&svc, &user_code, &pid).await;
@@ -197,15 +276,36 @@ async fn a_device_poll_runs_pending_slow_down_tokens_then_replay() {
     let body = json(resp).await;
     assert_eq!(body["token_type"], "Bearer");
     assert!(body["access_token"].as_str().is_some_and(|t| !t.is_empty()));
-    assert!(body["refresh_token"].as_str().is_some_and(|t| !t.is_empty()), "no refresh token");
-    assert!(body["id_token"].as_str().is_some_and(|t| !t.is_empty()), "no id_token for openid");
+    assert!(
+        body["refresh_token"].as_str().is_some_and(|t| !t.is_empty()),
+        "no refresh token"
+    );
+    assert!(
+        body["id_token"].as_str().is_some_and(|t| !t.is_empty()),
+        "no id_token for openid"
+    );
     assert_eq!(body["scope"], "openid");
-    let family_id = family_of(&pool, &device_code).await.expect("a redeemed code has a family");
-    assert_eq!(families(&pool, &family_id).await, 1, "not minted under the redemption's family");
+    let family_id = family_of(&pool, &device_code)
+        .await
+        .expect("a redeemed code has a family");
+    assert_eq!(
+        families(&pool, &family_id).await,
+        1,
+        "not minted under the redemption's family"
+    );
 
     on_time(&pool, &device_code).await;
-    assert_error(poll(&base, &client_id, &device_code).await, 400, "invalid_grant", "a replay").await;
-    assert!(revoked(&svc, &family_id).await, "a replay left its first redemption's family live");
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        400,
+        "invalid_grant",
+        "a replay",
+    )
+    .await;
+    assert!(
+        revoked(&svc, &family_id).await,
+        "a replay left its first redemption's family live"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -219,7 +319,13 @@ async fn a_device_poll_needs_the_device_grant() {
     let (_ctx, svc) = wired(&pool).await;
     let client_id = token_client(&pool, &[AUTHORIZATION_CODE, REFRESH_TOKEN], false).await;
     let base = serve_default(svc).await;
-    assert_error(poll(&base, &client_id, "any").await, 400, "unauthorized_client", "no device grant").await;
+    assert_error(
+        poll(&base, &client_id, "any").await,
+        400,
+        "unauthorized_client",
+        "no device grant",
+    )
+    .await;
     delete_client(&pool, &client_id).await;
 }
 
@@ -249,7 +355,13 @@ async fn a_device_poll_answers_denied_and_expired() {
         .execute(&pool)
         .await
         .unwrap();
-    assert_error(poll(&base, &client_id, &signed_out).await, 400, "expired_token", "signed out").await;
+    assert_error(
+        poll(&base, &client_id, &signed_out).await,
+        400,
+        "expired_token",
+        "signed out",
+    )
+    .await;
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -262,7 +374,15 @@ async fn a_reset_before_the_device_mint_prevents_it(revoke_all: bool) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = token_client(&pool, &[DEVICE_CODE, REFRESH_TOKEN], false).await;
-    let (_, pid) = registered(&svc, if revoke_all { "device-revoke-all" } else { "device-reset" }).await;
+    let (_, pid) = registered(
+        &svc,
+        if revoke_all {
+            "device-revoke-all"
+        } else {
+            "device-reset"
+        },
+    )
+    .await;
     let base = serve_default(svc.clone()).await;
     let (device_code, user_code) = pair(&base, &client_id, "openid").await;
     approve(&svc, &user_code, &pid).await;
@@ -272,11 +392,22 @@ async fn a_reset_before_the_device_mint_prevents_it(revoke_all: bool) {
     };
 
     let mut reset = pool.begin().await.unwrap();
-    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
+    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reset)
+        .await
+        .unwrap();
     let held = if revoke_all {
-        svc.store.revoke_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store
+            .revoke_user_families_tx(&mut reset, &pid)
+            .await
+            .unwrap()
+            .is_some()
     } else {
-        svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store
+            .kill_user_families_tx(&mut reset, &pid)
+            .await
+            .unwrap()
+            .is_some()
     };
     assert!(held, "no user to reset");
     let mint = tokio::spawn({
@@ -284,10 +415,17 @@ async fn a_reset_before_the_device_mint_prevents_it(revoke_all: bool) {
         async move { mint_code(&svc, &redeemed).await.map(|_| ()) }
     });
     let waiting = blocked_query(&pool, reset_pid).await.unwrap_or_default();
-    assert!(waiting.contains("accounts.users"), "the mint never waited on the user lock: {waiting:?}");
+    assert!(
+        waiting.contains("accounts.users"),
+        "the mint never waited on the user lock: {waiting:?}"
+    );
     reset.commit().await.unwrap();
     let minted = mint.await.unwrap();
-    assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the reset");
+    assert_eq!(
+        minted.unwrap_err().status,
+        opsapi::Status::Unauthorized,
+        "the mint after the reset"
+    );
     let families = client_families(&pool, &pid, &client_id).await;
     assert_eq!(families, 0, "a family minted after the reset");
 
@@ -312,13 +450,24 @@ async fn a_poll_racing_a_delete_is_invalid_grant(hold_client: bool) {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let client_id = token_client(&pool, &[DEVICE_CODE], false).await;
-    let (_, pid) = registered(&svc, if hold_client { "device-client-gone" } else { "device-poll-reset" }).await;
+    let (_, pid) = registered(
+        &svc,
+        if hold_client {
+            "device-client-gone"
+        } else {
+            "device-poll-reset"
+        },
+    )
+    .await;
     let base = serve_default(svc.clone()).await;
     let (device_code, user_code) = pair(&base, &client_id, "openid").await;
     approve(&svc, &user_code, &pid).await;
 
     let mut hold = pool.begin().await.unwrap();
-    let hold_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+    let hold_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *hold)
+        .await
+        .unwrap();
     if hold_client {
         sqlx::query("SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE")
             .bind(&client_id)
@@ -331,7 +480,14 @@ async fn a_poll_racing_a_delete_is_invalid_grant(hold_client: bool) {
             .await
             .unwrap();
     } else {
-        assert!(svc.store.kill_user_families_tx(&mut hold, &pid).await.unwrap().is_some(), "no user to reset");
+        assert!(
+            svc.store
+                .kill_user_families_tx(&mut hold, &pid)
+                .await
+                .unwrap()
+                .is_some(),
+            "no user to reset"
+        );
     }
     let polled = tokio::spawn({
         let (base, client_id, device_code) = (base.clone(), client_id.clone(), device_code.clone());
@@ -341,10 +497,20 @@ async fn a_poll_racing_a_delete_is_invalid_grant(hold_client: bool) {
         }
     });
     let waiting = blocked_query(&pool, hold_pid).await.unwrap_or_default();
-    assert!(waiting.contains("accounts.device_codes"), "the poll never waited on the code's row: {waiting:?}");
+    assert!(
+        waiting.contains("accounts.device_codes"),
+        "the poll never waited on the code's row: {waiting:?}"
+    );
     hold.commit().await.unwrap();
-    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(30), polled).await.unwrap().unwrap();
-    assert_eq!((status, body["error"].as_str()), (400, Some("invalid_grant")), "the poll after the delete");
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(30), polled)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (400, Some("invalid_grant")),
+        "the poll after the delete"
+    );
     let families = client_families(&pool, &pid, &client_id).await;
     assert_eq!(families, 0, "a family minted after the delete");
 
@@ -374,16 +540,52 @@ async fn pending_polls_are_never_charged_and_an_unknown_client_is() {
 
     for i in 0..3 {
         on_time(&pool, &device_code).await;
-        assert_error(poll(&base, &client_id, &device_code).await, 400, "authorization_pending", &format!("poll {i}")).await;
+        assert_error(
+            poll(&base, &client_id, &device_code).await,
+            400,
+            "authorization_pending",
+            &format!("poll {i}"),
+        )
+        .await;
     }
     backdate(&pool, &device_code, "interval_secs = 3600").await;
-    assert_error(poll(&base, &client_id, &device_code).await, 400, "slow_down", "a poll too soon").await;
-    assert_error(poll(&base, &client_id, &device_code).await, 400, "slow_down", "slow_down is not charged").await;
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        400,
+        "slow_down",
+        "a poll too soon",
+    )
+    .await;
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        400,
+        "slow_down",
+        "slow_down is not charged",
+    )
+    .await;
 
     let unknown = [("client_id", "t-no-such-client")];
-    assert_error(authorize(&base, &unknown).await, 401, "invalid_client", "unknown client").await;
-    assert_error(authorize(&base, &unknown).await, 429, "invalid_request", "after a failure").await;
-    assert_error(poll(&base, &client_id, &device_code).await, 429, "invalid_request", "the poll shares the bucket").await;
+    assert_error(
+        authorize(&base, &unknown).await,
+        401,
+        "invalid_client",
+        "unknown client",
+    )
+    .await;
+    assert_error(
+        authorize(&base, &unknown).await,
+        429,
+        "invalid_request",
+        "after a failure",
+    )
+    .await;
+    assert_error(
+        poll(&base, &client_id, &device_code).await,
+        429,
+        "invalid_request",
+        "the poll shares the bucket",
+    )
+    .await;
 
     delete_client(&pool, &client_id).await;
 }

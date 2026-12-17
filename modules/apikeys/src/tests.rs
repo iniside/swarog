@@ -77,8 +77,7 @@ fn dev_client_policy_entries_are_wire_methods() {
 /// verifyctl's `codegen-freshness` stage, so this test holds only while that one is green.
 #[test]
 fn dev_client_policy_entries_exist_in_the_op_catalog() {
-    let catalog: std::collections::BTreeSet<&str> =
-        opscatalog::OPERATIONS.iter().map(|op| op.method).collect();
+    let catalog: std::collections::BTreeSet<&str> = opscatalog::OPERATIONS.iter().map(|op| op.method).collect();
     for m in DEV_CLIENT_POLICY.split(',') {
         assert!(
             catalog.contains(m),
@@ -105,8 +104,7 @@ const DEV_CLIENT_EXCLUDED: &[(&str, &str)] = &[(
 #[test]
 fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
     let policy: std::collections::BTreeSet<&str> = DEV_CLIENT_POLICY.split(',').collect();
-    let excluded: std::collections::BTreeSet<&str> =
-        DEV_CLIENT_EXCLUDED.iter().map(|(m, _)| *m).collect();
+    let excluded: std::collections::BTreeSet<&str> = DEV_CLIENT_EXCLUDED.iter().map(|(m, _)| *m).collect();
     for op in opscatalog::OPERATIONS {
         assert!(
             matches!(op.auth, "none" | "user"),
@@ -130,8 +128,7 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
             op.method
         );
     }
-    let catalog: std::collections::BTreeSet<&str> =
-        opscatalog::OPERATIONS.iter().map(|op| op.method).collect();
+    let catalog: std::collections::BTreeSet<&str> = opscatalog::OPERATIONS.iter().map(|op| op.method).collect();
     for (method, _) in DEV_CLIENT_EXCLUDED {
         assert!(
             catalog.contains(method),
@@ -147,7 +144,9 @@ fn user_facing_catalog_ops_are_all_in_the_dev_client_policy() {
 async fn capability_lookup_known_unknown_revoked() {
     let _guard = db_test_lock().await;
     let Some(pool) = test_pool().await else { return };
-    let svc = Service { store: Store { pool: pool.clone() } };
+    let svc = Service {
+        store: Store { pool: pool.clone() },
+    };
     let base = unique_name(&pool).await;
     let role = format!("{base}-role");
     let key = format!("{base}-key");
@@ -157,7 +156,10 @@ async fn capability_lookup_known_unknown_revoked() {
     // Known → Ok(Some(record)) with the resolved ROLE policy.
     assert_eq!(
         svc.lookup_key(secret.clone()).await.unwrap(),
-        Some(apikeysapi::KeyRecord { name: key.clone(), policy: "accounts.login".into() })
+        Some(apikeysapi::KeyRecord {
+            name: key.clone(),
+            policy: "accounts.login".into()
+        })
     );
     // Unknown → Ok(None).
     assert_eq!(svc.lookup_key(format!("{base}-nope")).await.unwrap(), None);
@@ -175,7 +177,9 @@ async fn capability_lookup_known_unknown_revoked() {
 async fn dev_seed_mechanism_known_secret_resolves_role_policy() {
     let _guard = db_test_lock().await;
     let Some(pool) = test_pool().await else { return };
-    let svc = Service { store: Store { pool: pool.clone() } };
+    let svc = Service {
+        store: Store { pool: pool.clone() },
+    };
     let base = unique_name(&pool).await;
     let server_role = format!("{base}-server");
     let client_role = format!("{base}-client");
@@ -185,9 +189,18 @@ async fn dev_seed_mechanism_known_secret_resolves_role_policy() {
     let client_secret = format!("{base}-dev-key-client");
 
     svc.store.upsert_seed_role(&server_role, "full").await.unwrap();
-    svc.store.upsert_seed_role(&client_role, DEV_CLIENT_POLICY).await.unwrap();
-    svc.store.upsert_seed_key(&server_key, &server_secret, &server_role).await.unwrap();
-    svc.store.upsert_seed_key(&client_key, &client_secret, &client_role).await.unwrap();
+    svc.store
+        .upsert_seed_role(&client_role, DEV_CLIENT_POLICY)
+        .await
+        .unwrap();
+    svc.store
+        .upsert_seed_key(&server_key, &server_secret, &server_role)
+        .await
+        .unwrap();
+    svc.store
+        .upsert_seed_key(&client_key, &client_secret, &client_role)
+        .await
+        .unwrap();
 
     // The server key resolves to `full`.
     assert_eq!(svc.lookup_key(server_secret).await.unwrap().unwrap().policy, "full");

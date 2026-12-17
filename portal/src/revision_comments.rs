@@ -58,7 +58,10 @@ pub(crate) enum Kept {
     None,
     General(String),
     Placed(Target),
-    Reply { root: String, body: String },
+    Reply {
+        root: String,
+        body: String,
+    },
 }
 
 pub(crate) async fn read(
@@ -145,14 +148,24 @@ fn build_threads(
 
 fn aim(page: &mut RevisionPage, paths: &[(String, String)], target: Target) {
     let at = paths.iter().position(|(path, _)| *path == target.file);
-    let Some(diff) = at.and_then(|at| page.diffs.get_mut(at)) else { return };
+    let Some(diff) = at.and_then(|at| page.diffs.get_mut(at)) else {
+        return;
+    };
     let (hunk, row, side) = if target.line == 0 {
         (0, 0, String::new())
     } else {
-        let Some((hunk, row)) = position(diff, &target.side, target.line) else { return };
+        let Some((hunk, row)) = position(diff, &target.side, target.line) else {
+            return;
+        };
         (hunk, row, target.side)
     };
-    diff.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
+    diff.form = Some(LineForm {
+        line: target.line,
+        side,
+        hunk,
+        row,
+        body: target.body,
+    });
 }
 
 pub(crate) fn apply(
@@ -255,10 +268,18 @@ async fn comment(
         side: &form.side,
         thread_root: &form.thread_root,
     };
-    let sent = portal.gateway.review(&token).comment_revision(&repo_hex, &sig_hex, &new).await;
+    let sent = portal
+        .gateway
+        .review(&token)
+        .comment_revision(&repo_hex, &sig_hex, &new)
+        .await;
     let error = match sent {
         Ok(created) => {
-            let anchor = if created.thread_root.is_empty() { &created.id } else { &created.thread_root };
+            let anchor = if created.thread_root.is_empty() {
+                &created.id
+            } else {
+                &created.thread_root
+            };
             return Redirect::to(&format!("/r/{repo_hex}/rev/{sig_hex}#c-{anchor}")).into_response();
         }
         Err(error) => error,
@@ -268,9 +289,17 @@ async fn comment(
     };
     tracing::warn!("commenting on revision {sig_hex} refused: {error}");
     let kept = if !form.thread_root.is_empty() {
-        Kept::Reply { root: form.thread_root, body: form.body }
+        Kept::Reply {
+            root: form.thread_root,
+            body: form.body,
+        }
     } else if !form.file.is_empty() {
-        Kept::Placed(Target { file: form.file, line: form.line, side: form.side, body: form.body })
+        Kept::Placed(Target {
+            file: form.file,
+            line: form.line,
+            side: form.side,
+            body: form.body,
+        })
     } else {
         Kept::General(form.body)
     };

@@ -10,9 +10,8 @@ use std::collections::{HashMap, HashSet};
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use trackerapi::{
-    Comment, Link, DOC_LINK_PAIRS, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS,
-    OBJECT_LORE_REVISION, READ,
-    SOURCE_MANUAL, WRITE,
+    Comment, Link, DOC_LINK_PAIRS, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS,
+    MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, OBJECT_LORE_REVISION, READ, SOURCE_MANUAL, WRITE,
 };
 
 use crate::commit_links::is_revision_ref;
@@ -27,8 +26,7 @@ pub(crate) const NO_LINK: &str = "tracker: the item has no such link";
 pub(crate) const SELF_LINK: &str = "to: an item may not link to itself";
 pub(crate) const AUTOMATIC_LINK: &str =
     "kind: implemented-by is linked from pushes and merge requests only, part-of and addresses by a document sync only";
-pub(crate) const REVISION_REF: &str =
-    "to: a lore-revision is <repository>:<signature>, 32 and 64 lowercase hex digits";
+pub(crate) const REVISION_REF: &str = "to: a lore-revision is <repository>:<signature>, 32 and 64 lowercase hex digits";
 
 /// The arguments of a link or unlink after the identity.
 pub(crate) struct LinkWrite {
@@ -91,7 +89,11 @@ struct Target {
 
 /// `"kind -> to_kind"` for every pair of [`LINK_PAIRS`].
 fn allowed_pairs() -> String {
-    LINK_PAIRS.iter().map(|(kind, to)| format!("{kind} -> {to}")).collect::<Vec<_>>().join(", ")
+    LINK_PAIRS
+        .iter()
+        .map(|(kind, to)| format!("{kind} -> {to}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Every cap of a link or unlink, checked before its first pool, authz or directory call; the
@@ -107,11 +109,19 @@ fn check_link(write: &LinkWrite) -> Result<&'static str, Error> {
         "" => OBJECT_ITEM,
         given => match OBJECT_KINDS.iter().find(|kind| **kind == given) {
             Some(kind) => kind,
-            None => return Err(Error::invalid(format!("to_kind: not one of {}", OBJECT_KINDS.join(", ")))),
+            None => {
+                return Err(Error::invalid(format!(
+                    "to_kind: not one of {}",
+                    OBJECT_KINDS.join(", ")
+                )))
+            }
         },
     };
     if !LINK_PAIRS.contains(&(write.kind.as_str(), to_kind)) {
-        return Err(Error::invalid(format!("kind: with this to_kind not one of {}", allowed_pairs())));
+        return Err(Error::invalid(format!(
+            "kind: with this to_kind not one of {}",
+            allowed_pairs()
+        )));
     }
     if write.to.is_empty() || write.to.len() > MAX_REF_BYTES {
         return Err(Error::invalid(format!("to: 1 to {MAX_REF_BYTES} bytes")));
@@ -190,15 +200,26 @@ impl Projects {
 
     /// [`Self::read_scope`], `None` being the anonymous caller: it reads no project beyond the
     /// public ones, so its scope is empty and authz is not asked.
-    pub(crate) async fn read_scope_to(&self, caller: Option<&Principal>, held: &Actions, own: &str) -> Result<Scope, Error> {
+    pub(crate) async fn read_scope_to(
+        &self,
+        caller: Option<&Principal>,
+        held: &Actions,
+        own: &str,
+    ) -> Result<Scope, Error> {
         let Some(caller) = caller else {
             return Ok(Scope::default());
         };
         if held.global.iter().any(|action| action == READ) {
-            return Ok(Scope { all: true, readable: Vec::new() });
+            return Ok(Scope {
+                all: true,
+                readable: Vec::new(),
+            });
         }
         Ok(match self.read_grants(caller).await? {
-            None => Scope { all: true, readable: Vec::new() },
+            None => Scope {
+                all: true,
+                readable: Vec::new(),
+            },
             Some(mut readable) => {
                 readable.push(own.to_string());
                 Scope { all: false, readable }
@@ -207,7 +228,14 @@ impl Projects {
     }
 
     /// The first `cap` item keys `text` mentions, with the scope they are kept to; no authz call without a key.
-    pub(crate) async fn mentions(&self, caller: &Principal, held: &Actions, own: &str, text: &str, cap: usize) -> Result<Mentions, Error> {
+    pub(crate) async fn mentions(
+        &self,
+        caller: &Principal,
+        held: &Actions,
+        own: &str,
+        text: &str,
+        cap: usize,
+    ) -> Result<Mentions, Error> {
         let (keys, ns) = mentioned(text, cap);
         if keys.is_empty() {
             return Ok(Mentions::default());
@@ -229,11 +257,17 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, on_behalf_of)
+            .await?;
         let mentions = self.mentions(&caller, &held, &project.id, &body, MAX_MENTIONS).await?;
         let handles = self.handles(vec![caller.id.clone()]).await?;
         let obo = id_of(&on_behalf_of);
-        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &model };
+        let by = Writer {
+            actor: &caller.id,
+            on_behalf_of: &obo,
+            model: &model,
+        };
         let written = link_store::add_comment(&self.pipe, &item.id, &project.id, &body, &by, &mentions)
             .await
             .map_err(internal)?;
@@ -243,7 +277,10 @@ impl Projects {
         tracing::info!(item = %item.key, by = %caller.id, comment = %id, "tracker: comment added");
         Ok(Comment {
             id,
-            author: handles.get(&caller.id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            author: handles
+                .get(&caller.id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
             on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
             model,
             body,
@@ -266,8 +303,17 @@ impl Projects {
         } else {
             (write.to.clone(), String::new(), write.to.clone())
         };
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, caller, write.on_behalf_of.clone()).await?;
-        Ok(Target { item, project: project.id, to_id, to_project, to, on_behalf_of })
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, caller, write.on_behalf_of.clone())
+            .await?;
+        Ok(Target {
+            item,
+            project: project.id,
+            to_id,
+            to_project,
+            to,
+            on_behalf_of,
+        })
     }
 
     pub(crate) async fn item_link(&self, caller: Principal, write: LinkWrite) -> Result<Link, Error> {
@@ -275,12 +321,25 @@ impl Projects {
         if write.kind == LINK_IMPLEMENTED_BY {
             return Err(Error::invalid(AUTOMATIC_LINK));
         }
-        let Target { item, project, to_id, to_project, to, on_behalf_of } = self.link_target(&caller, &write, to_kind).await?;
+        let Target {
+            item,
+            project,
+            to_id,
+            to_project,
+            to,
+            on_behalf_of,
+        } = self.link_target(&caller, &write, to_kind).await?;
         let handles = self.handles(vec![caller.id.clone()]).await?;
         let obo = id_of(&on_behalf_of);
-        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &write.model };
+        let by = Writer {
+            actor: &caller.id,
+            on_behalf_of: &obo,
+            model: &write.model,
+        };
         let edge = (write.kind.as_str(), to_kind, to_id.as_str());
-        let written = link_store::add_link(&self.pipe, &item.id, &project, edge, &to_project, &by).await.map_err(internal)?;
+        let written = link_store::add_link(&self.pipe, &item.id, &project, edge, &to_project, &by)
+            .await
+            .map_err(internal)?;
         let LinkWritten::Done { at, .. } = written else {
             return Err(refused(written, &caller, &obo));
         };
@@ -292,7 +351,10 @@ impl Projects {
             to,
             source: SOURCE_MANUAL.to_string(),
             source_ref: String::new(),
-            created_by: handles.get(&caller.id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            created_by: handles
+                .get(&caller.id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
             on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
             model: write.model,
             created_at: at,
@@ -301,11 +363,24 @@ impl Projects {
 
     pub(crate) async fn item_unlink(&self, caller: Principal, write: LinkWrite) -> Result<(), Error> {
         let to_kind = check_link(&write)?;
-        let Target { item, project, to_id, to, on_behalf_of, .. } = self.link_target(&caller, &write, to_kind).await?;
+        let Target {
+            item,
+            project,
+            to_id,
+            to,
+            on_behalf_of,
+            ..
+        } = self.link_target(&caller, &write, to_kind).await?;
         let obo = id_of(&on_behalf_of);
-        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &write.model };
+        let by = Writer {
+            actor: &caller.id,
+            on_behalf_of: &obo,
+            model: &write.model,
+        };
         let edge = (write.kind.as_str(), to_kind, to_id.as_str());
-        let written = link_store::remove_link(&self.pipe, &item.id, &project, edge, &by).await.map_err(internal)?;
+        let written = link_store::remove_link(&self.pipe, &item.id, &project, edge, &by)
+            .await
+            .map_err(internal)?;
         if !matches!(written, LinkWritten::Done { .. }) {
             return Err(refused(written, &caller, &obo));
         }

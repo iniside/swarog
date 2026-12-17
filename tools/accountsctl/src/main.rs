@@ -94,8 +94,8 @@ fn report(done: Result<()>) -> ExitCode {
 
 /// A pool on `DATABASE_URL` that connects on first use.
 fn pool() -> Result<PgPool> {
-    let dsn = std::env::var("DATABASE_URL")
-        .map_err(|_| anyhow!("DATABASE_URL is required: the DSN accounts runs with"))?;
+    let dsn =
+        std::env::var("DATABASE_URL").map_err(|_| anyhow!("DATABASE_URL is required: the DSN accounts runs with"))?;
     PgPoolOptions::new()
         .max_connections(1)
         .acquire_timeout(Duration::from_secs(10))
@@ -113,7 +113,10 @@ async fn rotate_kek() -> Result<()> {
         println!("  {kid}");
     }
     if !resealed.already.is_empty() {
-        println!("{} signing keys were already under {NEW_KEK_ENV}", resealed.already.len());
+        println!(
+            "{} signing keys were already under {NEW_KEK_ENV}",
+            resealed.already.len()
+        );
         for kid in &resealed.already {
             println!("  {kid}");
         }
@@ -166,8 +169,15 @@ fn create_client_spec(flags: &[&str]) -> Result<NewClientSpec, String> {
     Ok(spec)
 }
 
-const VALUE_FLAGS: [&str; 7] =
-    ["--name", "--audience", "--default-audience", "--grant", "--redirect-uri", "--root-domain", "--scope"];
+const VALUE_FLAGS: [&str; 7] = [
+    "--name",
+    "--audience",
+    "--default-audience",
+    "--grant",
+    "--redirect-uri",
+    "--root-domain",
+    "--scope",
+];
 
 fn once(slot: &mut Option<String>, flag: &str, value: String) -> Result<(), String> {
     if slot.replace(value).is_some() {

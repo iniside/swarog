@@ -60,7 +60,9 @@ fn describe_slot_registers_reserved_op_once_with_the_concat_of_all_modules() {
     );
     ctx.contribute(
         opsapi::DESCRIBE_SLOT,
-        opsapi::DescribeManifest { ops: vec![describe_op("match.report")] },
+        opsapi::DescribeManifest {
+            ops: vec![describe_op("match.report")],
+        },
     );
 
     let mut server = edge::Server::new();
@@ -137,4 +139,3 @@ fn contributed_http_layers_apply_in_contribution_order() {
     let _ = apply_http_layers(&ctx, axum::Router::new());
     assert_eq!(*order.lock().unwrap(), vec![1, 2, 3], "spent layers never re-run");
 }
-

@@ -34,10 +34,18 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &
     .execute(pool)
     .await;
     if let Err(e) = held {
-        p.check(&format!("[AG0{tag}] agent accounts pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[AG0{tag}] agent accounts pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     if let Err(e) = cleanup {
-        p.check(&format!("[AG0{tag}] agent accounts pass drops its project-creator role"), false, format!("{e:#}"));
+        p.check(
+            &format!("[AG0{tag}] agent accounts pass drops its project-creator role"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
@@ -58,17 +66,34 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
     }
 
     // [AG1] create and list through gateway-svc -> accounts-svc: the agent's row names the parent.
-    let (create_code, agent) =
-        call(ctx, "POST", &format!("{front}/accounts/agents"), &ptoken, serde_json::json!({ "displayName": "AgBot" })).await?;
+    let (create_code, agent) = call(
+        ctx,
+        "POST",
+        &format!("{front}/accounts/agents"),
+        &ptoken,
+        serde_json::json!({ "displayName": "AgBot" }),
+    )
+    .await?;
     let agent_id = str_of(&agent, "id");
     let agent_handle = str_of(&agent, "handle");
-    let parent_of: Option<String> = sqlx::query_scalar("SELECT parent_id::text FROM accounts.agents WHERE agent_id::text = $1")
-        .bind(&agent_id)
-        .fetch_optional(pool)
-        .await
-        .context("read the agent row")?;
-    let (list_code, list) = call(ctx, "GET", &format!("{front}/accounts/agents"), &ptoken, serde_json::Value::Null).await?;
-    let listed: Vec<String> = list.as_array().map(|a| a.iter().map(|v| str_of(v, "id")).collect()).unwrap_or_default();
+    let parent_of: Option<String> =
+        sqlx::query_scalar("SELECT parent_id::text FROM accounts.agents WHERE agent_id::text = $1")
+            .bind(&agent_id)
+            .fetch_optional(pool)
+            .await
+            .context("read the agent row")?;
+    let (list_code, list) = call(
+        ctx,
+        "GET",
+        &format!("{front}/accounts/agents"),
+        &ptoken,
+        serde_json::Value::Null,
+    )
+    .await?;
+    let listed: Vec<String> = list
+        .as_array()
+        .map(|a| a.iter().map(|v| str_of(v, "id")).collect())
+        .unwrap_or_default();
     p.check(
         &format!("[AG1{tag}] accounts.createAgent and accounts.listAgents through gateway-svc: the agent's row names its parent"),
         create_code == 201
@@ -87,19 +112,38 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
     // [AG2] the parent issues the agent a session under dev-game: its bearer is the agent at
     // /accounts/me, and an agent calling an agent op is 403.
     let issue = serde_json::json!({ "agentId": agent_id, "clientId": accountsapi::DEV_GAME_CLIENT_ID });
-    let (issue_code, session) = call(ctx, "POST", &format!("{front}/accounts/agents/session"), &ptoken, issue.clone()).await?;
+    let (issue_code, session) = call(
+        ctx,
+        "POST",
+        &format!("{front}/accounts/agents/session"),
+        &ptoken,
+        issue.clone(),
+    )
+    .await?;
     let atoken = str_of(&session, "token");
     let (agent_me_code, agent_me) = accounts_me(ctx, front, &atoken).await?;
-    let (agent_list_code, _) = call(ctx, "GET", &format!("{front}/accounts/agents"), &atoken, serde_json::Value::Null).await?;
+    let (agent_list_code, _) = call(
+        ctx,
+        "GET",
+        &format!("{front}/accounts/agents"),
+        &atoken,
+        serde_json::Value::Null,
+    )
+    .await?;
     p.check(
-        &format!("[AG2{tag}] an agent session under dev-game is the agent at /accounts/me; the agent listing agents is 403"),
+        &format!(
+            "[AG2{tag}] an agent session under dev-game is the agent at /accounts/me; the agent listing agents is 403"
+        ),
         issue_code == 201
             && str_of(&session, "user_id") == agent_id
             && !str_of(&session, "refresh_token").is_empty()
             && agent_me_code == 200
             && str_of(&agent_me, "user_id") == agent_id
             && agent_list_code == 403,
-        format!("issue={issue_code} me={agent_me_code} me_id={:?} agent_list={agent_list_code}", str_of(&agent_me, "user_id")),
+        format!(
+            "issue={issue_code} me={agent_me_code} me_id={:?} agent_list={agent_list_code}",
+            str_of(&agent_me, "user_id")
+        ),
     );
     if agent_me_code != 200 {
         bail!("fixture: no live agent bearer ({issue_code}, me {agent_me_code})");
@@ -118,7 +162,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
     .await
     .context("grant the parent project-creator")?;
     let key: String = nonce.bytes().take(8).map(|b| (b'A' + (b % 26)) as char).collect();
-    let new_project = serde_json::json!({ "key": key, "name": format!("Agents {nonce}"), "description": "", "public": false });
+    let new_project =
+        serde_json::json!({ "key": key, "name": format!("Agents {nonce}"), "description": "", "public": false });
     let (project_code, project) = call(ctx, "POST", &format!("{front}/tracker/projects"), &ptoken, new_project).await?;
     let project_id = str_of(&project, "id");
     let (member_code, member) = call(
@@ -129,15 +174,27 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
         serde_json::json!({ "handle": agent_handle, "role": trackerapi::CONTRIBUTOR_ROLE }),
     )
     .await?;
-    let (vocab_code, vocab) = call(ctx, "POST", &format!("{front}/tracker/vocabulary"), &ptoken, serde_json::json!({})).await?;
+    let (vocab_code, vocab) = call(
+        ctx,
+        "POST",
+        &format!("{front}/tracker/vocabulary"),
+        &ptoken,
+        serde_json::json!({}),
+    )
+    .await?;
     let item_type = vocab
         .get("types")
         .and_then(|t| t.as_array())
-        .and_then(|t| t.iter().find(|v| v.get("archived").and_then(|a| a.as_bool()) == Some(false)))
+        .and_then(|t| {
+            t.iter()
+                .find(|v| v.get("archived").and_then(|a| a.as_bool()) == Some(false))
+        })
         .map(|v| str_of(v, "name"))
         .unwrap_or_default();
     if project_code != 201 || project_id.is_empty() || member_code != 201 || item_type.is_empty() {
-        bail!("fixture: project {project_code} {project}; member {member_code} {member}; vocabulary {vocab_code} {vocab}");
+        bail!(
+            "fixture: project {project_code} {project}; member {member_code} {member}; vocabulary {vocab_code} {vocab}"
+        );
     }
     let items_url = format!("{front}/tracker/projects/{project_id}/items");
     let item = |title: String, on_behalf_of: &str| {
@@ -158,11 +215,29 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
     // [AG3] the agent writes with an empty on_behalf_of: tracker-svc asks accounts-svc's
     // parents_of and stores the parent. Naming the agent's own handle, a project member a human
     // could name, is 400: the agent branch, not named_member, answered.
-    let (created_code, created) = call(ctx, "POST", &items_url, &atoken, item(format!("Agent item {nonce}"), "")).await?;
+    let (created_code, created) = call(
+        ctx,
+        "POST",
+        &items_url,
+        &atoken,
+        item(format!("Agent item {nonce}"), ""),
+    )
+    .await?;
     let created_item = created.get("created").cloned().unwrap_or_default();
     let (item_id, item_key) = (str_of(&created_item, "id"), str_of(&created_item, "key"));
-    let stored = item_row("SELECT on_behalf_of::text, created_by::text FROM tracker.items WHERE id::text = $1", item_id.clone()).await?;
-    let (own_code, own) = call(ctx, "POST", &items_url, &atoken, item(format!("Agent own item {nonce}"), &agent_handle)).await?;
+    let stored = item_row(
+        "SELECT on_behalf_of::text, created_by::text FROM tracker.items WHERE id::text = $1",
+        item_id.clone(),
+    )
+    .await?;
+    let (own_code, own) = call(
+        ctx,
+        "POST",
+        &items_url,
+        &atoken,
+        item(format!("Agent own item {nonce}"), &agent_handle),
+    )
+    .await?;
     p.check(
         &format!("[AG3{tag}] an agent's tracker item through gateway-svc names its parent as on_behalf_of; naming itself is 400"),
         created_code == 200
@@ -182,7 +257,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
         serde_json::json!({ "claimed_for": "", "model": "splitproof", "ttl_secs": 0 }),
     )
     .await?;
-    let claimed = item_row("SELECT claimed_for::text, claimed_by::text FROM tracker.items WHERE id::text = $1", item_id).await?;
+    let claimed = item_row(
+        "SELECT claimed_for::text, claimed_by::text FROM tracker.items WHERE id::text = $1",
+        item_id,
+    )
+    .await?;
     p.check(
         &format!("[AG4{tag}] an agent's claim through gateway-svc is held by the agent for its parent"),
         claim_code == 200 && claimed == Some((Some(pid.clone()), Some(agent_id.clone()))),
@@ -192,22 +271,34 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
     // [AG5] the parent suspends the agent: its next write is 401 within one token_state pull, the
     // parent's bearer stays live, and a new session for the agent is refused as suspended.
     let by_id = serde_json::json!({ "agentId": agent_id });
-    let (disable_code, disabled) = call(ctx, "POST", &format!("{front}/accounts/agents/disable"), &ptoken, by_id.clone()).await?;
+    let (disable_code, disabled) = call(
+        ctx,
+        "POST",
+        &format!("{front}/accounts/agents/disable"),
+        &ptoken,
+        by_id.clone(),
+    )
+    .await?;
     let since = Instant::now();
     let probes = AtomicU32::new(0);
     let write = until_refused(since, || {
-        let body = item(format!("Agent probe {} {nonce}", probes.fetch_add(1, Ordering::Relaxed)), "");
+        let body = item(
+            format!("Agent probe {} {nonce}", probes.fetch_add(1, Ordering::Relaxed)),
+            "",
+        );
         let (items_url, atoken) = (&items_url, &atoken);
         async move { Ok(call(ctx, "POST", items_url, atoken, body).await?.0) }
     })
     .await?;
     let (parent_me, _) = accounts_me(ctx, front, &ptoken).await?;
-    let (reissue_code, reissue) = call(ctx, "POST", &format!("{front}/accounts/agents/session"), &ptoken, issue).await?;
-    let suspension: Option<String> = sqlx::query_scalar("SELECT suspended_by FROM accounts.suspensions WHERE user_id::text = $1")
-        .bind(&agent_id)
-        .fetch_optional(pool)
-        .await
-        .context("read the agent's suspension")?;
+    let (reissue_code, reissue) =
+        call(ctx, "POST", &format!("{front}/accounts/agents/session"), &ptoken, issue).await?;
+    let suspension: Option<String> =
+        sqlx::query_scalar("SELECT suspended_by FROM accounts.suspensions WHERE user_id::text = $1")
+            .bind(&agent_id)
+            .fetch_optional(pool)
+            .await
+            .context("read the agent's suspension")?;
     let suspended_text = accountsapi::ACCOUNT_SUSPENDED.trim_start_matches("accounts: ");
     p.check(
         &format!("[AG5{tag}] a suspended agent's next tracker write is 401 within the pull bound; a new session is ACCOUNT_SUSPENDED"),
@@ -237,10 +328,21 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
         .fetch_one(pool)
         .await
         .context("count the parent's agents")?;
-    let (after_code, after) = call(ctx, "GET", &format!("{front}/accounts/agents"), &ptoken, serde_json::Value::Null).await?;
+    let (after_code, after) = call(
+        ctx,
+        "GET",
+        &format!("{front}/accounts/agents"),
+        &ptoken,
+        serde_json::Value::Null,
+    )
+    .await?;
     p.check(
         &format!("[AG6{tag}] the parent deletes the agent through gateway-svc: its rows go and listAgents is empty"),
-        delete_code == 204 && users == 0 && agents == 0 && after_code == 200 && after.as_array().is_some_and(|a| a.is_empty()),
+        delete_code == 204
+            && users == 0
+            && agents == 0
+            && after_code == 200
+            && after.as_array().is_some_and(|a| a.is_empty()),
         format!("delete={delete_code} users={users} agents={agents} list={after_code} {after}"),
     );
     Ok(())
@@ -250,7 +352,13 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str,
 /// always-on 429 (the bound `post_json` uses), answering `(status, body)`; a body that is not
 /// json (the gateway's plain-text error message) is a json string. A `Null` request body sends none (the GET ops). The key is
 /// `dev-key-server` (policy `full`) because this check tests the bearer token, not the API key.
-async fn call(ctx: &Ctx, method: &str, url: &str, token: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
+async fn call(
+    ctx: &Ctx,
+    method: &str,
+    url: &str,
+    token: &str,
+    body: serde_json::Value,
+) -> Result<(u16, serde_json::Value)> {
     for _ in 0..15 {
         let req = match method {
             "GET" => ctx.http.get(url),

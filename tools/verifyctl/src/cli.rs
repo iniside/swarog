@@ -94,11 +94,7 @@ fn parse_stage(name: &str) -> Result<StageId> {
     if let Some(stage) = StageId::from_name(name) {
         return Ok(stage);
     }
-    let valid = StageId::ALL
-        .iter()
-        .map(|s| s.name())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let valid = StageId::ALL.iter().map(|s| s.name()).collect::<Vec<_>>().join(", ");
     bail!("unknown stage {name:?}; valid stages: {valid}")
 }
 
@@ -122,26 +118,15 @@ mod tests {
     #[test]
     fn modes_and_actions_are_closed_and_exclusive() {
         assert_eq!(parse(Vec::new()).unwrap().level, Level::Fast);
-        assert_eq!(
-            parse(["--all".into(), "--strict".into()]).unwrap().level,
-            Level::All
-        );
+        assert_eq!(parse(["--all".into(), "--strict".into()]).unwrap().level, Level::All);
         assert!(parse(["--fast".into(), "--slow".into()]).is_err());
-        assert!(parse([
-            "--bless-public-api".into(),
-            "--bless-contract-golden".into()
-        ])
-        .is_err());
+        assert!(parse(["--bless-public-api".into(), "--bless-contract-golden".into()]).is_err());
         assert!(parse(["--bless-public-api".into(), "--strict".into()]).is_err());
         assert_eq!(
             parse(["--bless-input-golden".into()]).unwrap().action,
             Action::BlessInputGolden
         );
-        assert!(parse([
-            "--bless-input-golden".into(),
-            "--bless-contract-golden".into()
-        ])
-        .is_err());
+        assert!(parse(["--bless-input-golden".into(), "--bless-contract-golden".into()]).is_err());
         assert!(parse(["--bless-input-golden".into(), "--all".into()]).is_err());
         assert!(USAGE.contains("--bless-input-golden"));
         assert!(USAGE.contains("--stage"));

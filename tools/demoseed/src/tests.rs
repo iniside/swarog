@@ -17,7 +17,10 @@ fn seed_config(list: &[&str]) -> Config {
 }
 
 fn character(name: &str) -> CharacterPlan {
-    CharacterPlan { name: name.to_string(), class: "mage".to_string() }
+    CharacterPlan {
+        name: name.to_string(),
+        class: "mage".to_string(),
+    }
 }
 
 #[test]
@@ -37,14 +40,29 @@ fn plan_is_identical_across_calls() {
 fn plan_output_is_pinned_across_processes() {
     let seed = plan(30, 100);
     let first = &seed.matches[0];
-    assert_eq!((first.report_id.as_str(), first.winner, first.loser), ("demo-match-0000", 0, 29));
+    assert_eq!(
+        (first.report_id.as_str(), first.winner, first.loser),
+        ("demo-match-0000", 0, 29)
+    );
     let last = &seed.matches[99];
-    assert_eq!((last.report_id.as_str(), last.winner, last.loser), ("demo-match-0099", 5, 14));
+    assert_eq!(
+        (last.report_id.as_str(), last.winner, last.loser),
+        ("demo-match-0099", 5, 14)
+    );
     let user = &seed.users[0];
     assert_eq!(user.email, "demo-00@demo.local");
     assert_eq!(user.display_name, "Aldric");
-    assert_eq!(user.characters, vec![CharacterPlan { name: "Oakenshield".to_string(), class: "ranger".to_string() }]);
-    assert_eq!(user.save.value, r#"{"level":25,"playtime_secs":287755,"zone":"Emberfields"}"#);
+    assert_eq!(
+        user.characters,
+        vec![CharacterPlan {
+            name: "Oakenshield".to_string(),
+            class: "ranger".to_string()
+        }]
+    );
+    assert_eq!(
+        user.save.value,
+        r#"{"level":25,"playtime_secs":287755,"zone":"Emberfields"}"#
+    );
     let group = &seed.groups[0];
     assert_eq!((group.name.as_str(), group.owner), ("Iron Vanguard", 0));
     assert_eq!(group.members, vec![19, 10, 25, 17, 1]);
@@ -110,15 +128,29 @@ fn group_names_unique_and_membership_consistent() {
             assert!(group.owner < users);
             let members: BTreeSet<usize> = group.members.iter().copied().collect();
             assert_eq!(members.len(), group.members.len(), "duplicate member in {}", group.name);
-            assert!(!members.contains(&group.owner), "owner listed as member of {}", group.name);
+            assert!(
+                !members.contains(&group.owner),
+                "owner listed as member of {}",
+                group.name
+            );
             assert!(group.members.iter().all(|&m| m < users));
             assert!(group.members.len() >= 3.min(users - 1), "{} users={users}", group.name);
             assert!(group.members.len() <= 7.min(users - 1), "{} users={users}", group.name);
             let pending: BTreeSet<usize> = group.pending.iter().copied().collect();
-            assert_eq!(pending.len(), group.pending.len(), "duplicate pending joiner in {}", group.name);
+            assert_eq!(
+                pending.len(),
+                group.pending.len(),
+                "duplicate pending joiner in {}",
+                group.name
+            );
             assert!(!pending.contains(&group.owner), "owner pending in {}", group.name);
             assert!(pending.is_disjoint(&members), "member pending in {}", group.name);
-            assert_eq!(group.pending.len(), (*undecided).min(users - 1 - members.len()), "{} users={users}", group.name);
+            assert_eq!(
+                group.pending.len(),
+                (*undecided).min(users - 1 - members.len()),
+                "{} users={users}",
+                group.name
+            );
         }
     }
 }
@@ -337,24 +369,44 @@ fn seeded_user(characters: &[&str], items: &[(&str, i64)]) -> UserPlan {
         email: "demo-01@demo.local".to_string(),
         display_name: "Demo 01".to_string(),
         characters: characters.iter().map(|name| character(name)).collect(),
-        items: items.iter().map(|&(item_id, qty)| ItemTarget { item_id: item_id.to_string(), qty }).collect(),
+        items: items
+            .iter()
+            .map(|&(item_id, qty)| ItemTarget {
+                item_id: item_id.to_string(),
+                qty,
+            })
+            .collect(),
         save: save("slot1", "private"),
         public_save: save("public", "public_read"),
     }
 }
 
 fn save(key: &str, acl: &str) -> SavePlan {
-    SavePlan { collection: "saves".to_string(), key: key.to_string(), value: "{}".to_string(), acl: acl.to_string() }
+    SavePlan {
+        collection: "saves".to_string(),
+        key: key.to_string(),
+        value: "{}".to_string(),
+        acl: acl.to_string(),
+    }
 }
 
 fn session() -> Session {
-    Session { user_id: "p-1".to_string(), token: "t".to_string(), handle: "demo01".to_string() }
+    Session {
+        user_id: "p-1".to_string(),
+        token: "t".to_string(),
+        handle: "demo01".to_string(),
+    }
 }
 
 /// A gateway on the canned fake server; keep the receiver alive so the server thread can report.
 fn fake_gateway(answers: Vec<(u16, &'static str)>) -> (Gateway, mpsc::Receiver<String>) {
     let (base, lines) = crate::client::tests::canned(answers);
-    (Gateway::new(&base, 4).expect("client").scenario("user demo-01@demo.local"), lines)
+    (
+        Gateway::new(&base, 4)
+            .expect("client")
+            .scenario("user demo-01@demo.local"),
+        lines,
+    )
 }
 
 #[tokio::test]
@@ -364,7 +416,10 @@ async fn character_create_409_after_the_list_showed_it_missing_is_an_error() {
     let report = gateway.take_report();
     assert_eq!(report.summary.characters, Tally::default());
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!((report.errors[0].op, &report.errors[0].got), ("characters.create", &Got::Status(409)));
+    assert_eq!(
+        (report.errors[0].op, &report.errors[0].got),
+        ("characters.create", &Got::Status(409))
+    );
 }
 
 #[tokio::test]
@@ -374,7 +429,10 @@ async fn inventory_grant_409_after_the_list_showed_a_shortfall_is_an_error() {
     let report = gateway.take_report();
     assert_eq!(report.summary.grants, Tally::default());
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!((report.errors[0].op, &report.errors[0].got), ("inventory.grant", &Got::Status(409)));
+    assert_eq!(
+        (report.errors[0].op, &report.errors[0].got),
+        ("inventory.grant", &Got::Status(409))
+    );
 }
 
 #[tokio::test]
@@ -392,7 +450,11 @@ async fn failed_character_list_records_the_skipped_creates() {
 #[tokio::test]
 async fn failed_friend_request_records_the_skipped_accept() {
     let (gateway, _lines) = fake_gateway(vec![(500, "boom")]);
-    let target = Session { user_id: "p-2".to_string(), token: "t2".to_string(), handle: "demo02".to_string() };
+    let target = Session {
+        user_id: "p-2".to_string(),
+        token: "t2".to_string(),
+        handle: "demo02".to_string(),
+    };
     seed_friendship(&gateway, &session(), &target, true).await;
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
@@ -404,33 +466,51 @@ async fn failed_friend_request_records_the_skipped_accept() {
 async fn friend_accept_409_on_a_request_answered_pending_is_an_error() {
     let (gateway, _lines) = fake_gateway(vec![
         (201, r#"{"edge_id":"e1","state":"pending"}"#),
-        (200, r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#,
+        ),
         (409, "already friends"),
     ]);
     seed_friendship(&gateway, &session(), &target(), true).await;
     let report = gateway.take_report();
     assert_eq!(report.summary.friendships, Tally::default());
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!((report.errors[0].op, &report.errors[0].got), ("friends.accept", &Got::Status(409)));
+    assert_eq!(
+        (report.errors[0].op, &report.errors[0].got),
+        ("friends.accept", &Got::Status(409))
+    );
 }
 
 #[test]
 fn pending_friendships_are_disjoint_from_accepted_ones_as_unordered_pairs() {
     for users in [2, 3, 5, 30, 75] {
         let seed = plan(users, 0);
-        let accepted: BTreeSet<(usize, usize)> =
-            seed.friendships.iter().map(|f| (f.requester.min(f.target), f.requester.max(f.target))).collect();
+        let accepted: BTreeSet<(usize, usize)> = seed
+            .friendships
+            .iter()
+            .map(|f| (f.requester.min(f.target), f.requester.max(f.target)))
+            .collect();
         let mut pending = BTreeSet::new();
         for f in &seed.pending_friendships {
             assert_ne!(f.requester, f.target, "users={users}");
             assert!(f.requester < users && f.target < users);
             let pair = (f.requester.min(f.target), f.requester.max(f.target));
-            assert!(!accepted.contains(&pair), "pending {f:?} is an accepted pair, users={users}");
-            assert!(pending.insert(pair), "pending {f:?} repeats or reverses another, users={users}");
+            assert!(
+                !accepted.contains(&pair),
+                "pending {f:?} is an accepted pair, users={users}"
+            );
+            assert!(
+                pending.insert(pair),
+                "pending {f:?} repeats or reverses another, users={users}"
+            );
         }
     }
     assert_eq!(plan(30, 0).pending_friendships.len(), PENDING_FRIEND_REQUESTS);
-    assert!(plan(2, 0).pending_friendships.is_empty(), "the only pair of two users is an accepted one");
+    assert!(
+        plan(2, 0).pending_friendships.is_empty(),
+        "the only pair of two users is an accepted one"
+    );
 }
 
 #[test]
@@ -440,9 +520,15 @@ fn new_plan_parts_are_deterministic_and_present() {
     assert_eq!(first.groups, second.groups);
     let undecided: Vec<&GroupPlan> = first.groups.iter().filter(|g| !g.pending.is_empty()).collect();
     assert_eq!(undecided.len(), 1);
-    assert_eq!((undecided[0].join_policy.as_str(), undecided[0].pending.len()), ("request", 1));
+    assert_eq!(
+        (undecided[0].join_policy.as_str(), undecided[0].pending.len()),
+        ("request", 1)
+    );
     for user in &first.users {
-        assert_eq!((user.save.acl.as_str(), user.public_save.acl.as_str()), ("private", "public_read"));
+        assert_eq!(
+            (user.save.acl.as_str(), user.public_save.acl.as_str()),
+            ("private", "public_read")
+        );
         assert_ne!(user.save.key, user.public_save.key, "{}", user.email);
     }
 }
@@ -464,7 +550,11 @@ fn the_public_save_reader_is_never_the_owner() {
 fn top_winner_takes_the_most_wins_and_the_lowest_index_on_a_tie() {
     let mut seed = plan(4, 0);
     assert_eq!(top_winner(&seed), None);
-    let won = |winner, loser| MatchPlan { report_id: String::new(), winner, loser };
+    let won = |winner, loser| MatchPlan {
+        report_id: String::new(),
+        winner,
+        loser,
+    };
     seed.matches = vec![won(3, 0), won(2, 0), won(3, 1), won(2, 1)];
     assert_eq!(top_winner(&seed), Some(2));
     seed.matches.push(won(3, 2));
@@ -472,7 +562,12 @@ fn top_winner_takes_the_most_wins_and_the_lowest_index_on_a_tie() {
 }
 
 fn notification(id: &str, kind: &str, created_at: &str, read_at: &str) -> NotificationRow {
-    NotificationRow { id: id.to_string(), kind: kind.to_string(), created_at: created_at.to_string(), read_at: read_at.to_string() }
+    NotificationRow {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        created_at: created_at.to_string(),
+        read_at: read_at.to_string(),
+    }
 }
 
 #[test]
@@ -494,8 +589,15 @@ fn mark_read_selection_is_the_oldest_unread_row_whatever_the_order() {
 #[test]
 fn every_expect_list_holds_its_ops_declared_success() {
     let source = include_str!("expect.rs");
-    let consts = source.lines().filter(|line| line.starts_with("pub const ") && line.contains(": &[u16] = ")).count();
-    assert_eq!(consts, expect::ALL.len(), "expect.rs: ALL must pair every const with its op");
+    let consts = source
+        .lines()
+        .filter(|line| line.starts_with("pub const ") && line.contains(": &[u16] = "))
+        .count();
+    assert_eq!(
+        consts,
+        expect::ALL.len(),
+        "expect.rs: ALL must pair every const with its op"
+    );
     for (op, list) in expect::ALL {
         crate::client::check_expect(op, crate::client::route(op), list);
     }
@@ -511,14 +613,21 @@ fn parse_args_clients_sets_the_scenario_count() {
 
 #[test]
 fn parse_args_event_timeout_sets_the_poll_deadline() {
-    assert_eq!(seed_config(&["--event-timeout", "3"]).event_timeout, Duration::from_secs(3));
+    assert_eq!(
+        seed_config(&["--event-timeout", "3"]).event_timeout,
+        Duration::from_secs(3)
+    );
     assert!(parse_args(&args(&["--event-timeout", "0"])).is_err());
     assert!(parse_args(&args(&["--event-timeout", "soon"])).is_err());
     assert!(USAGE.contains("--event-timeout"));
 }
 
 fn target() -> Session {
-    Session { user_id: "p-2".to_string(), token: "t2".to_string(), handle: "demo02".to_string() }
+    Session {
+        user_id: "p-2".to_string(),
+        token: "t2".to_string(),
+        handle: "demo02".to_string(),
+    }
 }
 
 fn requests(lines: &mpsc::Receiver<String>) -> Vec<String> {
@@ -536,18 +645,36 @@ async fn a_pending_request_missing_from_the_targets_list_is_an_error_and_skips_t
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
     assert_eq!(report.errors[0].op, "friends.pending");
     let skipped: Vec<&str> = report.skipped.iter().map(|s| s.cause.as_str()).collect();
-    assert_eq!(skipped, ["friend accept skipped: the pending request is not in the target's list"]);
-    assert_eq!(requests(&lines), ["POST /friends/requests HTTP/1.1", "POST /friends/requests/list HTTP/1.1"]);
+    assert_eq!(
+        skipped,
+        ["friend accept skipped: the pending request is not in the target's list"]
+    );
+    assert_eq!(
+        requests(&lines),
+        [
+            "POST /friends/requests HTTP/1.1",
+            "POST /friends/requests/list HTTP/1.1"
+        ]
+    );
 }
 
 #[tokio::test]
 async fn an_accepted_request_lists_both_sides_and_owes_the_requester_an_inbox_row() {
     let (gateway, lines) = fake_gateway(vec![
         (201, r#"{"edge_id":"e1","state":"pending"}"#),
-        (200, r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#,
+        ),
         (204, ""),
-        (200, r#"{"items":[{"user_id":"p-2","edge_id":"e1","direction":"outgoing"}],"next_cursor":""}"#),
-        (200, r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-2","edge_id":"e1","direction":"outgoing"}],"next_cursor":""}"#,
+        ),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#,
+        ),
     ]);
     assert_eq!(seed_friendship(&gateway, &session(), &target(), true).await, Some(true));
     let report = gateway.take_report();
@@ -568,27 +695,50 @@ async fn an_accepted_request_lists_both_sides_and_owes_the_requester_an_inbox_ro
 async fn a_planned_pending_request_is_checked_and_never_accepted() {
     let (gateway, lines) = fake_gateway(vec![
         (201, r#"{"edge_id":"e1","state":"pending"}"#),
-        (200, r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-1","edge_id":"e1","direction":"incoming"}],"next_cursor":""}"#,
+        ),
     ]);
-    assert_eq!(seed_friendship(&gateway, &session(), &target(), false).await, Some(false));
+    assert_eq!(
+        seed_friendship(&gateway, &session(), &target(), false).await,
+        Some(false)
+    );
     assert!(gateway.take_report().errors.is_empty());
-    assert_eq!(requests(&lines).len(), 2, "no accept and no friend list for a pending pair");
+    assert_eq!(
+        requests(&lines).len(),
+        2,
+        "no accept and no friend list for a pending pair"
+    );
 }
 
 #[tokio::test]
 async fn a_rerun_on_an_accepted_edge_skips_the_pending_check_and_lists_both_sides() {
     let (gateway, lines) = fake_gateway(vec![
         (201, r#"{"edge_id":"e1","state":"accepted"}"#),
-        (200, r#"{"items":[{"user_id":"p-2","edge_id":"e1","direction":"outgoing"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-2","edge_id":"e1","direction":"outgoing"}],"next_cursor":""}"#,
+        ),
         (200, r#"{"items":[],"next_cursor":""}"#),
     ]);
-    assert_eq!(seed_friendship(&gateway, &session(), &target(), true).await, Some(false));
+    assert_eq!(
+        seed_friendship(&gateway, &session(), &target(), true).await,
+        Some(false)
+    );
     let report = gateway.take_report();
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
-    assert_eq!(report.errors[0].op, "friends.list", "the target's list lacks the requester");
+    assert_eq!(
+        report.errors[0].op, "friends.list",
+        "the target's list lacks the requester"
+    );
     assert_eq!(
         requests(&lines),
-        ["POST /friends/requests HTTP/1.1", "POST /friends/list HTTP/1.1", "POST /friends/list HTTP/1.1"]
+        [
+            "POST /friends/requests HTTP/1.1",
+            "POST /friends/list HTTP/1.1",
+            "POST /friends/list HTTP/1.1"
+        ]
     );
 }
 
@@ -606,7 +756,11 @@ async fn the_inbox_polls_for_the_owed_row_then_marks_the_oldest_unread_read() {
     assert!(gateway.take_report().errors.is_empty());
     assert_eq!(
         requests(&lines),
-        ["POST /notifications/list HTTP/1.1", "POST /notifications/list HTTP/1.1", "POST /notifications/n1/read HTTP/1.1"]
+        [
+            "POST /notifications/list HTTP/1.1",
+            "POST /notifications/list HTTP/1.1",
+            "POST /notifications/n1/read HTTP/1.1"
+        ]
     );
 }
 
@@ -646,10 +800,19 @@ async fn a_leaderboard_without_the_top_winner_is_a_timeout() {
 #[tokio::test]
 async fn the_starter_item_is_polled_until_it_shows() {
     let (gateway, lines) = fake_gateway(vec![(200, "[]"), (200, r#"[{"item_id":"starter_sword"}]"#)]);
-    let characters = [CharacterRow { id: "c1".to_string(), name: "Kestrel".to_string() }];
+    let characters = [CharacterRow {
+        id: "c1".to_string(),
+        name: "Kestrel".to_string(),
+    }];
     readback::starter_items(&gateway, &session(), &characters, Duration::from_secs(10)).await;
     assert!(gateway.take_report().errors.is_empty());
-    assert_eq!(requests(&lines), ["GET /inventory/character/c1 HTTP/1.1", "GET /inventory/character/c1 HTTP/1.1"]);
+    assert_eq!(
+        requests(&lines),
+        [
+            "GET /inventory/character/c1 HTTP/1.1",
+            "GET /inventory/character/c1 HTTP/1.1"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -665,10 +828,20 @@ async fn an_empty_currency_catalog_names_the_dev_flag() {
 #[tokio::test]
 async fn the_owner_reads_a_pending_join_request_in_the_groups_pending_list() {
     let (gateway, _lines) = fake_gateway(vec![
-        (200, r#"{"items":[{"user_id":"p-1","state":"member"}],"next_cursor":""}"#),
-        (200, r#"{"items":[{"user_id":"p-3","state":"invited"}],"next_cursor":""}"#),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-1","state":"member"}],"next_cursor":""}"#,
+        ),
+        (
+            200,
+            r#"{"items":[{"user_id":"p-3","state":"invited"}],"next_cursor":""}"#,
+        ),
     ]);
-    let asker = Session { user_id: "p-2".to_string(), token: "t2".to_string(), handle: "demo02".to_string() };
+    let asker = Session {
+        user_id: "p-2".to_string(),
+        token: "t2".to_string(),
+        handle: "demo02".to_string(),
+    };
     let owner = session();
     readback::group_rows(&gateway, "g1", &owner, &[&owner], &[&asker]).await;
     let report = gateway.take_report();

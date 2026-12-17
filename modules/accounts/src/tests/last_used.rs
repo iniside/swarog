@@ -41,7 +41,10 @@ async fn register_and_login_stamp_and_refresh_does_not() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email.clone(), "pw".into(), "Used".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email.clone(), "pw".into(), "Used".into(), test_client())
+        .await
+        .unwrap();
     let id = reg.user_id.clone();
     let registered = idle_secs(&pool, &id, "password").await;
 
@@ -65,15 +68,25 @@ async fn a_mixed_case_password_login_stamps_the_one_identity() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("used-{}@test.local", suffix().to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), "Used".into(), test_client()).await.unwrap().user_id;
+    let id = svc
+        .register(email.clone(), "pw".into(), "Used".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     backdate(&pool, &id).await;
 
-    let login = svc.login(email.to_ascii_uppercase(), "pw".into(), test_client()).await.map(|_| ());
+    let login = svc
+        .login(email.to_ascii_uppercase(), "pw".into(), test_client())
+        .await
+        .map(|_| ());
     let after_login = idle_secs(&pool, &id, "password").await;
     cleanup_user(&pool, &id).await;
 
     login.unwrap();
-    assert!(fresh(after_login), "an upper-case login stamps the one identity: {after_login:?}");
+    assert!(
+        fresh(after_login),
+        "an upper-case login stamps the one identity: {after_login:?}"
+    );
 }
 
 #[tokio::test]
@@ -117,7 +130,11 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("link-{}@test.local", suffix().to_lowercase());
-    let id = svc.register(email.clone(), "pw".into(), "Link".into(), test_client()).await.unwrap().user_id;
+    let id = svc
+        .register(email.clone(), "pw".into(), "Link".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     let sub = format!("used-link-{}", suffix());
     let linked = svc.link_identity(&id, "epic", &sub).await.map(|_| ());
     let after_link = idle_secs(&pool, &id, "epic").await;
@@ -129,5 +146,8 @@ async fn a_linked_identity_stays_unused_until_a_session_goes_through_it() {
     linked.unwrap();
     assert_eq!(after_link, None, "linking mints no session, so it stamps nothing");
     login.unwrap();
-    assert_eq!(after_dev_login, None, "a login through dev never stamps the epic identity");
+    assert_eq!(
+        after_dev_login, None,
+        "a login through dev never stamps the epic identity"
+    );
 }

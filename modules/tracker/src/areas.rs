@@ -32,24 +32,41 @@ fn write_error(e: pgpipe::Error, name: &str) -> Error {
 }
 
 fn area(row: AreaRow) -> Area {
-    Area { id: row.id, name: row.name, archived: row.archived }
+    Area {
+        id: row.id,
+        name: row.name,
+        archived: row.archived,
+    }
 }
 
 impl Projects {
-    pub(crate) async fn area_list(&self, caller: Option<&authzapi::Principal>, project: String) -> Result<Areas, Error> {
+    pub(crate) async fn area_list(
+        &self,
+        caller: Option<&authzapi::Principal>,
+        project: String,
+    ) -> Result<Areas, Error> {
         let (row, _) = self.visible_to(caller, &project).await?;
         if !row.granted {
             return Err(Error::unavailable(REGISTRATION_PENDING));
         }
         let rows = area_store::list(&self.pipe, &row.id).await.map_err(internal)?;
-        Ok(Areas { areas: rows.into_iter().map(area).collect() })
+        Ok(Areas {
+            areas: rows.into_iter().map(area).collect(),
+        })
     }
 
-    pub(crate) async fn area_add(&self, caller: authzapi::Principal, project: String, name: String) -> Result<Area, Error> {
+    pub(crate) async fn area_add(
+        &self,
+        caller: authzapi::Principal,
+        project: String,
+        name: String,
+    ) -> Result<Area, Error> {
         check_name(&name)?;
         let (row, _) = self.administered(&caller, &project).await?;
         // None: the project was deleted since it was read.
-        let added = area_store::insert(&self.pipe, &row.id, &name).await.map_err(|e| write_error(e, &name))?;
+        let added = area_store::insert(&self.pipe, &row.id, &name)
+            .await
+            .map_err(|e| write_error(e, &name))?;
         let added = added.ok_or_else(|| Error::not_found(UNKNOWN_PROJECT))?;
         tracing::info!(project = %row.id, by = %caller.id, area = %added.id, "tracker: area added");
         Ok(area(added))
@@ -67,19 +84,33 @@ impl Projects {
         if !is_uuid(&area_id) {
             return Err(Error::not_found(UNKNOWN_AREA));
         }
-        let renamed = area_store::rename(&self.pipe, &row.id, &area_id, &name).await.map_err(|e| write_error(e, &name))?;
+        let renamed = area_store::rename(&self.pipe, &row.id, &area_id, &name)
+            .await
+            .map_err(|e| write_error(e, &name))?;
         if let Some(renamed) = renamed {
             return Ok(area(renamed));
         }
-        match area_store::by_id(&self.pipe, &row.id, &area_id).await.map_err(internal)? {
+        match area_store::by_id(&self.pipe, &row.id, &area_id)
+            .await
+            .map_err(internal)?
+        {
             Some(found) if found.archived => Err(Error::invalid(AREA_ARCHIVED)),
             _ => Err(Error::not_found(UNKNOWN_AREA)),
         }
     }
 
-    pub(crate) async fn area_archive(&self, caller: authzapi::Principal, project: String, area_id: String) -> Result<(), Error> {
+    pub(crate) async fn area_archive(
+        &self,
+        caller: authzapi::Principal,
+        project: String,
+        area_id: String,
+    ) -> Result<(), Error> {
         let (row, _) = self.administered(&caller, &project).await?;
-        if !is_uuid(&area_id) || !area_store::archive(&self.pipe, &row.id, &area_id).await.map_err(internal)? {
+        if !is_uuid(&area_id)
+            || !area_store::archive(&self.pipe, &row.id, &area_id)
+                .await
+                .map_err(internal)?
+        {
             return Err(Error::not_found(UNKNOWN_AREA));
         }
         tracing::info!(project = %row.id, by = %caller.id, area = %area_id, "tracker: area archived");

@@ -17,9 +17,10 @@ fn variant_coverage_fails_on_a_new_enum_variant() {
     let states: BTreeSet<&str> = cases.iter().filter_map(|c| c.state).collect();
     let state_variants = enum_variants(PANEL_STATE_SOURCE, "PanelState").expect("PanelState parses");
     let state_variants: Vec<&str> = state_variants.iter().map(String::as_str).collect();
-    for (name, variants, rendered) in
-        [("Primitive", Primitive::VARIANTS, &primitives), ("PanelState", state_variants.as_slice(), &states)]
-    {
+    for (name, variants, rendered) in [
+        ("Primitive", Primitive::VARIANTS, &primitives),
+        ("PanelState", state_variants.as_slice(), &states),
+    ] {
         check_variant_coverage(name, variants, rendered).unwrap_or_else(|e| panic!("today's {name}: {e}"));
         let more: Vec<&str> = variants.iter().copied().chain(["Fake"]).collect();
         let err = check_variant_coverage(name, &more, rendered).expect_err("one variant more must fail");
@@ -40,31 +41,55 @@ fn macro_cases_fail_on_a_wrong_signature() {
         MACRO_CASES
             .iter()
             .map(|e| {
-                let (signature, also) = if e.name == name { (signature, also) } else { (e.signature, e.also) };
+                let (signature, also) = if e.name == name {
+                    (signature, also)
+                } else {
+                    (e.signature, e.also)
+                };
                 mc(e.template, e.name, signature, also, e.cases)
             })
             .collect()
     };
-    let problems =
-        |entries: &[MacroCase]| check_macro_cases(entries, &templates, &renders, &marked).err().unwrap_or_default();
-    assert!(problems(&with("menu", "menu-group", &[])).is_empty(), "the unchanged entry passes");
+    let problems = |entries: &[MacroCase]| {
+        check_macro_cases(entries, &templates, &renders, &marked)
+            .err()
+            .unwrap_or_default()
+    };
+    assert!(
+        problems(&with("menu", "menu-group", &[])).is_empty(),
+        "the unchanged entry passes"
+    );
 
     // `state-icon` is state_block's literal and menu calls no macro that holds it.
     let not_rendered = problems(&with("menu", "state-icon", &["state_block"]));
     assert!(
-        not_rendered.iter().any(|p| p == "primitives/menu: case menu_row_actions does not render signature \"state-icon\""),
+        not_rendered
+            .iter()
+            .any(|p| p == "primitives/menu: case menu_row_actions does not render signature \"state-icon\""),
         "{not_rendered:?}"
     );
     assert!(
-        not_rendered.iter().any(|p| p.starts_with("primitives/menu: its source does not hold signature")),
+        not_rendered
+            .iter()
+            .any(|p| p.starts_with("primitives/menu: its source does not hold signature")),
         "{not_rendered:?}"
     );
     // `palette-group` is search's literal, not menu's, and the entry does not say so.
     let foreign = problems(&with("menu", "palette-group", &[]));
-    assert!(foreign.iter().any(|p| p.starts_with("primitives/menu: signature \"palette-group\" is held by")), "{foreign:?}");
+    assert!(
+        foreign
+            .iter()
+            .any(|p| p.starts_with("primitives/menu: signature \"palette-group\" is held by")),
+        "{foreign:?}"
+    );
     // A signature shared with a macro the entry does not name.
     let shared = problems(&with("action_button", "danger-ghost", &[]));
-    assert!(shared.iter().any(|p| p.starts_with("primitives/action_button: signature")), "{shared:?}");
+    assert!(
+        shared
+            .iter()
+            .any(|p| p.starts_with("primitives/action_button: signature")),
+        "{shared:?}"
+    );
 }
 
 /// A macro added to any template, a dead entry and a listed case that does not exist each fail.
@@ -72,14 +97,35 @@ fn macro_cases_fail_on_a_wrong_signature() {
 fn macro_cases_fail_on_template_drift() {
     let renders: BTreeMap<&str, &str> = BTreeMap::new();
     let mut templates = templates();
-    assert!(templates.iter().any(|(t, _)| t == "shell"), "every template is read, not only the macro ones");
-    templates.push(("shell2".to_string(), "{%- macro extra(x) -%}<i class=\"extra\"></i>{%- endmacro %}".to_string()));
+    assert!(
+        templates.iter().any(|(t, _)| t == "shell"),
+        "every template is read, not only the macro ones"
+    );
+    templates.push((
+        "shell2".to_string(),
+        "{%- macro extra(x) -%}<i class=\"extra\"></i>{%- endmacro %}".to_string(),
+    ));
     let problems = check_macro_cases(MACRO_CASES, &templates, &renders, &renders).expect_err("drift fails");
-    assert!(problems.iter().any(|p| p == "template macro shell2/extra has no MACRO_CASES entry"), "{problems:?}");
-    assert!(problems.iter().any(|p| p == "primitives/icon names case state_ok, which does not exist"), "{problems:?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "template macro shell2/extra has no MACRO_CASES entry"),
+        "{problems:?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "primitives/icon names case state_ok, which does not exist"),
+        "{problems:?}"
+    );
     let dead = [mc("modal", "gone", "x", &[], &["state_ok"])];
     let problems = check_macro_cases(&dead, &templates, &renders, &renders).expect_err("a dead entry fails");
-    assert!(problems.iter().any(|p| p == "MACRO_CASES entry modal/gone names no template macro"), "{problems:?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p == "MACRO_CASES entry modal/gone names no template macro"),
+        "{problems:?}"
+    );
 }
 
 /// The cases rendered through `templates` (a scratch copy of the real ones) as (name, render)
@@ -107,7 +153,9 @@ fn scratch_problems(templates: &[(String, String)]) -> Vec<String> {
     let (plain, marked) = scratch_renders(templates);
     let renders: BTreeMap<&str, &str> = plain.iter().map(|c| (c.name, c.raw.as_str())).collect();
     let marked: BTreeMap<&str, &str> = marked.iter().map(|c| (c.name, c.raw.as_str())).collect();
-    check_macro_cases(MACRO_CASES, templates, &renders, &marked).err().unwrap_or_default()
+    check_macro_cases(MACRO_CASES, templates, &renders, &marked)
+        .err()
+        .unwrap_or_default()
 }
 
 /// A listed case that still renders the signature through another macro, but no longer runs
@@ -118,7 +166,12 @@ fn macro_cases_fail_on_a_case_that_does_not_run_the_macro() {
     assert_eq!(scratch_problems(&real), Vec::<String>::new(), "the real templates pass");
 
     // The modal draws its fields with panel_form, which writes `<div class="form">` too.
-    let modal = edited(&real, "modal", "{{ ui.form_fields(m.form) }}", "{{ ui.panel_form(m.form) }}");
+    let modal = edited(
+        &real,
+        "modal",
+        "{{ ui.form_fields(m.form) }}",
+        "{{ ui.panel_form(m.form) }}",
+    );
     let problems = scratch_problems(&modal);
     assert_eq!(
         problems,
@@ -136,7 +189,10 @@ fn macro_cases_fail_on_a_case_that_does_not_run_the_macro() {
         "{%- if live and p.body and p.body.type == \"Header\" %}{{ body(p.body, p) }}</div>",
         "{%- if live and p.body and p.body.type == \"Header\" %}<div class=\"row\"><h1>{{ p.body.title }}</h1></div></div>",
     );
-    assert_eq!(scratch_problems(&header), ["primitives/body: case header_ok does not run the macro"]);
+    assert_eq!(
+        scratch_problems(&header),
+        ["primitives/body: case header_ok does not run the macro"]
+    );
 }
 
 /// Template text outside any macro holds a signature like a macro does; a `{# #}` comment
@@ -151,9 +207,15 @@ fn macro_cases_fail_on_a_signature_written_outside_any_macro() {
     let with_extra = |extra: &str| {
         let mut t = templates();
         t.push(("extra".to_string(), extra.to_string()));
-        check_macro_cases(MACRO_CASES, &t, &renders, &marked).err().unwrap_or_default()
+        check_macro_cases(MACRO_CASES, &t, &renders, &marked)
+            .err()
+            .unwrap_or_default()
     };
-    assert_eq!(with_extra("{# <div class=\"menu-group\"> #}<p></p>"), Vec::<String>::new(), "a comment holds nothing");
+    assert_eq!(
+        with_extra("{# <div class=\"menu-group\"> #}<p></p>"),
+        Vec::<String>::new(),
+        "a comment holds nothing"
+    );
     let problems = with_extra("<div class=\"menu-group\"></div>");
     assert_eq!(
         problems,
@@ -168,7 +230,9 @@ fn macro_cases_fail_on_a_signature_written_outside_any_macro() {
             mc(e.template, e.name, e.signature, also, e.cases)
         })
         .collect();
-    let problems = check_macro_cases(&unnamed, &templates(), &renders, &marked).err().unwrap_or_default();
+    let problems = check_macro_cases(&unnamed, &templates(), &renders, &marked)
+        .err()
+        .unwrap_or_default();
     assert_eq!(
         problems,
         [concat!(
@@ -182,12 +246,24 @@ fn macro_cases_fail_on_a_signature_written_outside_any_macro() {
 #[test]
 fn an_untitled_panel_or_slot_draws_no_head() {
     let env = render::env().expect("templates compile");
-    let panel = PanelCase { title: "", ..PanelCase::new(PanelState::Ok, Some(body(summary()))) };
+    let panel = PanelCase {
+        title: "",
+        ..PanelCase::new(PanelState::Ok, Some(body(summary())))
+    };
     let raw = panel.render(&env).expect("renders");
-    assert!(raw.contains(r#"<div class="panel-body"#) && !raw.contains("panel-head"), "{raw}");
-    let untitled = SlotView { title: String::new(), ..slot("panel", false) };
+    assert!(
+        raw.contains(r#"<div class="panel-body"#) && !raw.contains("panel-head"),
+        "{raw}"
+    );
+    let untitled = SlotView {
+        title: String::new(),
+        ..slot("panel", false)
+    };
     let raw = render::fragment(&env, "primitives.html", "slot", &untitled).expect("renders");
-    assert!(raw.contains(r#"<div class="panel-body"#) && !raw.contains("panel-head"), "{raw}");
+    assert!(
+        raw.contains(r#"<div class="panel-body"#) && !raw.contains("panel-head"),
+        "{raw}"
+    );
 }
 
 /// A table counted in an item noun shows the total alone past the first page, and the rows
@@ -201,7 +277,9 @@ fn a_noun_table_foot_counts_past_the_first_page_and_without_a_total() {
     };
     let raw = later.render(&env).expect("renders");
     assert!(raw.contains("<span>1,234 users</span>"), "{raw}");
-    let raw = PanelCase::new(PanelState::Ok, Some(body(noun_table(None)))).render(&env).expect("renders");
+    let raw = PanelCase::new(PanelState::Ok, Some(body(noun_table(None))))
+        .render(&env)
+        .expect("renders");
     assert!(raw.contains("<span>2 users</span>"), "{raw}");
 }
 
@@ -210,7 +288,10 @@ fn a_noun_table_foot_counts_past_the_first_page_and_without_a_total() {
 #[test]
 fn a_foot_count_of_one_takes_the_singular() {
     let one = vec![user_row("p-1001", "12", "active", false)];
-    let two = vec![user_row("p-1001", "12", "active", false), user_row("p-1002", "40", "banned", false)];
+    let two = vec![
+        user_row("p-1001", "12", "active", false),
+        user_row("p-1002", "40", "banned", false),
+    ];
     let counted = |rows: Vec<Row>, total: Option<u64>, noun: Option<Noun>| match users_table(rows, total, None) {
         Primitive::DataTable(t) => Primitive::DataTable(DataTable { item_noun: noun, ..t }),
         _ => unreachable!("users_table is a DataTable"),
@@ -228,7 +309,13 @@ fn a_foot_count_of_one_takes_the_singular() {
     assert_eq!(total(counted(two, None, None)), "2 rows");
     let queue = |total: Option<u64>| {
         let q = work_queue("pending", vec![queue_item("j-1", "pending", 0, 5, &[])]);
-        Primitive::WorkQueue(WorkQueue { page: PageInfo { total, ..q.page.clone() }, ..q })
+        Primitive::WorkQueue(WorkQueue {
+            page: PageInfo {
+                total,
+                ..q.page.clone()
+            },
+            ..q
+        })
     };
     assert_eq!(total(queue(Some(1))), "1 job");
     assert_eq!(total(queue(Some(3))), "1 of 3 jobs");
@@ -241,16 +328,28 @@ fn a_foot_count_of_one_takes_the_singular() {
 fn a_copy_action_is_drawn_enabled_only_where_the_panel_holds_its_source() {
     let env = render::env().expect("templates compile");
     let all = cases(&env);
-    let raw = |name: &str| all.iter().find(|c| c.name == name).unwrap_or_else(|| panic!("case {name}")).raw.clone();
+    let raw = |name: &str| {
+        all.iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("case {name}"))
+            .raw
+            .clone()
+    };
 
     let with_code = raw("props_copy_code_footer");
     assert!(with_code.contains("data-copy-source=\"code\""), "{with_code}");
-    assert!(with_code.contains("data-copy=\"code\""), "the footer's copy is enabled: {with_code}");
+    assert!(
+        with_code.contains("data-copy=\"code\""),
+        "the footer's copy is enabled: {with_code}"
+    );
     assert!(!with_code.contains("No payload to copy"), "{with_code}");
 
     let no_code = raw("props_copy_no_code");
     assert!(!no_code.contains("data-copy-source"), "{no_code}");
-    assert!(!no_code.contains("data-copy="), "no enabled copy button without a source: {no_code}");
+    assert!(
+        !no_code.contains("data-copy="),
+        "no enabled copy button without a source: {no_code}"
+    );
     assert!(
         no_code.contains(r#"disabled title="No payload to copy""#) && no_code.contains("Copy payload"),
         "the head's copy is disabled with its hint: {no_code}"

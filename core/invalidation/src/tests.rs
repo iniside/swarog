@@ -117,8 +117,7 @@ async fn notify_triggers_callback() {
     let hits = Arc::new(AtomicUsize::new(0));
 
     // Long poll so only the NOTIFY path can bump the counter during the test.
-    let mut plane =
-        new_plane(dsn).unwrap().with_poll_interval(Duration::from_secs(3600));
+    let mut plane = new_plane(dsn).unwrap().with_poll_interval(Duration::from_secs(3600));
     plane.handle().register(&chan, "cb", counting(&hits));
     plane.start().await.unwrap();
 
@@ -210,8 +209,7 @@ async fn poll_fallback_refreshes_without_notify() {
     let chan = unique_channel();
     let hits = Arc::new(AtomicUsize::new(0));
 
-    let mut plane =
-        new_plane(dsn).unwrap().with_poll_interval(Duration::from_millis(300));
+    let mut plane = new_plane(dsn).unwrap().with_poll_interval(Duration::from_millis(300));
     plane.handle().register(&chan, "cb", counting(&hits));
     plane.start().await.unwrap();
 
@@ -310,9 +308,7 @@ async fn stop_is_bounded_when_aborted_task_never_yields() {
     let result = tokio::time::timeout(bound, plane.stop()).await;
     // Release the spinner regardless of outcome so the runtime can shut down cleanly.
     run.store(false, Ordering::SeqCst);
-    result.expect(
-        "stop() hung on a non-cooperative aborted task — the post-abort await is unbounded",
-    );
+    result.expect("stop() hung on a non-cooperative aborted task — the post-abort await is unbounded");
 }
 
 /// A failing callback must not prevent a sibling on the same channel from running. Drives
@@ -492,9 +488,7 @@ async fn stop_returns_despite_hung_callback() {
 #[tokio::test]
 async fn first_refresh_failure_fails_start() {
     let mut plane = new_plane("postgres://unused".to_string()).unwrap();
-    plane
-        .handle()
-        .register("c", "boom", || async { anyhow::bail!("nope") });
+    plane.handle().register("c", "boom", || async { anyhow::bail!("nope") });
 
     let res = plane.start().await;
     assert!(res.is_err(), "start must fail loudly when a first refresh fails");
@@ -584,20 +578,16 @@ fn poll_interval_overflow_fails_construction_naming_the_var() {
     // Overflow is parseable-but-invalid operator INPUT (an all-digits number past
     // u64::MAX milliseconds), not garbage — like retention's parser, it fails loud
     // instead of folding into the malformed→default fallback.
-    with_env(
-        "INVALIDATION_POLL_INTERVAL_MS",
-        Some("99999999999999999999999"),
-        || {
-            let err = InvalidationPlane::new("postgres://unused".to_string())
-                .err()
-                .expect("an overflowing poll interval must fail construction");
-            let msg = format!("{err:#}");
-            assert!(
-                msg.contains("INVALIDATION_POLL_INTERVAL_MS"),
-                "error should name the var: {msg}"
-            );
-        },
-    );
+    with_env("INVALIDATION_POLL_INTERVAL_MS", Some("99999999999999999999999"), || {
+        let err = InvalidationPlane::new("postgres://unused".to_string())
+            .err()
+            .expect("an overflowing poll interval must fail construction");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("INVALIDATION_POLL_INTERVAL_MS"),
+            "error should name the var: {msg}"
+        );
+    });
 }
 
 #[test]

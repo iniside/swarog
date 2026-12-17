@@ -7,20 +7,18 @@ use configapi::Config;
 use opsapi::{Error, Identity};
 use sqlx::{PgConnection, PgPool};
 use walletapi::{
-    Balance, Currency, Movement, User, Wallet, MAX_CURRENCY_CODE_BYTES,
-    MAX_IDEMPOTENCY_KEY_BYTES, MAX_MOVEMENT_AMOUNT, MAX_REASON_BYTES,
+    Balance, Currency, Movement, User, Wallet, MAX_CURRENCY_CODE_BYTES, MAX_IDEMPOTENCY_KEY_BYTES, MAX_MOVEMENT_AMOUNT,
+    MAX_REASON_BYTES,
 };
 
 use crate::{internal, BalanceError, ExistingMovement, OnConflict, Store};
 
 /// The 409 for a duplicate `idempotency_key` describing a DIFFERENT movement.
-pub(crate) const IDEMPOTENCY_CONFLICT: &str =
-    "idempotency_key already records a different movement";
+pub(crate) const IDEMPOTENCY_CONFLICT: &str = "idempotency_key already records a different movement";
 
 /// The 409 for the balance CHECK, worded to cover BOTH ends because one constraint does:
 /// a debit below zero and a credit past the ceiling are the same verdict.
-pub(crate) const OUT_OF_RANGE: &str =
-    "movement rejected: insufficient funds or balance ceiling exceeded";
+pub(crate) const OUT_OF_RANGE: &str = "movement rejected: insufficient funds or balance ceiling exceeded";
 
 pub(crate) const UNKNOWN_CURRENCY: &str = "unknown currency";
 
@@ -89,9 +87,7 @@ pub(crate) fn validate_movement(m: &Movement) -> Result<(), Error> {
         )));
     }
     if !reason_within_cap(&m.reason) {
-        return Err(Error::invalid(format!(
-            "reason exceeds {MAX_REASON_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("reason exceeds {MAX_REASON_BYTES} bytes")));
     }
     if m.amount < 1 || m.amount > MAX_MOVEMENT_AMOUNT {
         return Err(Error::invalid(format!(
@@ -171,7 +167,14 @@ fn canonical_uuid(id: &str) -> Option<String> {
         return None;
     }
     let hex = String::from_utf8(hex32(id)?).ok()?;
-    Some(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    ))
 }
 
 fn user_id_eq(a: &str, b: &str) -> bool {
@@ -294,12 +297,7 @@ impl Service {
     /// without aborting the transaction — which is what the by-construction pre-checks
     /// above buy: they keep the reachable `Err` set down to genuine faults, so the
     /// backoff a propagated `Err` costs is never spent on a data-quality problem.
-    pub(crate) async fn apply_on(
-        &self,
-        conn: &mut PgConnection,
-        m: &Movement,
-        sign: i64,
-    ) -> Result<Outcome, Error> {
+    pub(crate) async fn apply_on(&self, conn: &mut PgConnection, m: &Movement, sign: i64) -> Result<Outcome, Error> {
         validate_movement(m)?;
         self.store
             .lock_user_tx(conn, &m.user_id)
@@ -321,14 +319,7 @@ impl Service {
         // The ledger insert is the dedup gate, so it claims the key BEFORE money moves.
         let claimed = self
             .store
-            .insert_ledger_tx(
-                conn,
-                &m.idempotency_key,
-                &m.user_id,
-                &m.currency,
-                delta,
-                &m.reason,
-            )
+            .insert_ledger_tx(conn, &m.idempotency_key, &m.user_id, &m.currency, delta, &m.reason)
             .await
             .map_err(movement_error)?;
 

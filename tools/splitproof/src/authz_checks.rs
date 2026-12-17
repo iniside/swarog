@@ -17,7 +17,10 @@ use crate::{cursor_at_or_past, envelope_status, friends_user, pass_nonce, Ctx, F
 const OWNER: &str = "splitproof";
 
 fn user(id: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: id.to_string() }
+    Principal {
+        kind: PrincipalKind::User,
+        id: id.to_string(),
+    }
 }
 
 /// A user's grants and global roles on `kind`, the rows the sweep deletes.
@@ -47,10 +50,12 @@ async fn grants_on(pool: &PgPool, kind: &str, resource: &str) -> i64 {
 /// Deletes every row of `kind`; authz itself never deletes a kind.
 async fn drop_kind(pool: &PgPool, kind: &str) {
     for table in ["grants", "global_roles", "dropped_resources", "kinds", "roles"] {
-        let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
-            .bind(kind)
-            .execute(pool)
-            .await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM authz.{table} WHERE kind = $1"
+        )))
+        .bind(kind)
+        .execute(pool)
+        .await;
     }
 }
 
@@ -97,7 +102,10 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendUser, t: &FriendUser, ta
         .await?;
     }
     tx.commit().await?;
-    let (before, survivor) = (principal_rows(pool, &kind, &s.user_id).await, principal_rows(pool, &kind, &t.user_id).await);
+    let (before, survivor) = (
+        principal_rows(pool, &kind, &s.user_id).await,
+        principal_rows(pool, &kind, &t.user_id).await,
+    );
     if before != 3 || survivor != 3 {
         bail!("authz purge fixtures differ: subject={before} survivor={survivor}");
     }
@@ -107,8 +115,15 @@ pub(super) async fn seed_purge(pool: &PgPool, s: &FriendUser, t: &FriendUser, ta
 /// `[DL15]`: the subject's three rows gone, the survivor's three kept (its grant on the shared
 /// resource among them), the tombstone planted and swept, and both cursors at or past the event
 /// that drove them.
-pub(super) async fn check_purge(pool: &PgPool, p: &mut Proof, (s, t): (&FriendUser, &FriendUser), kind: &str,
-    (planted, swept): (bool, bool), (deleted, fire): (&str, &str), tag: &str) -> Result<()> {
+pub(super) async fn check_purge(
+    pool: &PgPool,
+    p: &mut Proof,
+    (s, t): (&FriendUser, &FriendUser),
+    kind: &str,
+    (planted, swept): (bool, bool),
+    (deleted, fire): (&str, &str),
+    tag: &str,
+) -> Result<()> {
     let after = principal_rows(pool, kind, &s.user_id).await;
     let survivor = principal_rows(pool, kind, &t.user_id).await;
     let shared = grants_on(pool, kind, "shared").await;
@@ -153,27 +168,48 @@ async fn edge_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, addr:
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
     )
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
-    let client = edge::Client::dial(addr, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
+    let client = edge::Client::dial(addr, &ca)
+        .await
+        .map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
     let result = edge_ops(pool, p, &client, &kind, &a, &w).await;
     client.close();
     drop_kind(pool, &kind).await;
     result
 }
 
-async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &str, a: &FriendUser, w: &FriendUser) -> Result<()> {
+async fn edge_ops(
+    pool: &PgPool,
+    p: &mut Proof,
+    client: &edge::Client,
+    kind: &str,
+    a: &FriendUser,
+    w: &FriendUser,
+) -> Result<()> {
     // ---- [AZ1e] declare_kind, grant, actions, holders ------------------------------------
-    let declared = call(client, "authz.declareKind", json!({"kind": kind, "owner": OWNER, "actions": ["read", "write"]})).await?;
+    let declared = call(
+        client,
+        "authz.declareKind",
+        json!({"kind": kind, "owner": OWNER, "actions": ["read", "write"]}),
+    )
+    .await?;
     let catalog: Option<Vec<String>> = sqlx::query_scalar("SELECT actions FROM authz.kinds WHERE kind = $1")
         .bind(kind)
         .fetch_optional(pool)
         .await?;
     // A role edit is not on the wire: `reader` is seeded by SQL, NOT `full_catalog`, so its
     // answer is its stored actions filtered by the catalog.
-    sqlx::query("INSERT INTO authz.roles (kind, name, actions, full_catalog) VALUES ($1, 'reader', '{read,write}', false)")
-        .bind(kind)
-        .execute(pool)
-        .await?;
-    let granted = call(client, "authz.grant", json!({"kind": kind, "resource": "r1", "principal": user(&a.user_id), "role": "reader"})).await?;
+    sqlx::query(
+        "INSERT INTO authz.roles (kind, name, actions, full_catalog) VALUES ($1, 'reader', '{read,write}', false)",
+    )
+    .bind(kind)
+    .execute(pool)
+    .await?;
+    let granted = call(
+        client,
+        "authz.grant",
+        json!({"kind": kind, "resource": "r1", "principal": user(&a.user_id), "role": "reader"}),
+    )
+    .await?;
     let row: Option<String> = sqlx::query_scalar(
         "SELECT role FROM authz.grants WHERE kind = $1 AND resource = 'r1' AND principal_kind = 'user' AND principal_id = $2::uuid::text",
     )
@@ -181,11 +217,28 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &st
     .bind(&a.user_id)
     .fetch_optional(pool)
     .await?;
-    let actions = call(client, "authz.actions", json!({"principal": user(&a.user_id), "kind": kind, "resource": "r1"})).await?;
-    let holders = call(client, "authz.holders", json!({"kind": kind, "resource": "r1", "cursor": null, "limit": 10})).await?;
-    let want_actions = serde_json::to_value(Actions { global: vec![], resource: vec!["read".into(), "write".into()] })?;
+    let actions = call(
+        client,
+        "authz.actions",
+        json!({"principal": user(&a.user_id), "kind": kind, "resource": "r1"}),
+    )
+    .await?;
+    let holders = call(
+        client,
+        "authz.holders",
+        json!({"kind": kind, "resource": "r1", "cursor": null, "limit": 10}),
+    )
+    .await?;
+    let want_actions = serde_json::to_value(Actions {
+        global: vec![],
+        resource: vec!["read".into(), "write".into()],
+    })?;
     let want_holders = serde_json::to_value(HoldersPage {
-        holders: vec![Holder { principal: user(&a.user_id), role: "reader".into(), global: false }],
+        holders: vec![Holder {
+            principal: user(&a.user_id),
+            role: "reader".into(),
+            global: false,
+        }],
         next: None,
     })?;
     p.check(
@@ -203,9 +256,22 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &st
 
     // ---- [AZ2e] the catalog filter --------------------------------------------------------
     // `reader` still stores `write`; the redeclare drops it from the answer at once.
-    let redeclared = call(client, "authz.declareKind", json!({"kind": kind, "owner": OWNER, "actions": ["read"]})).await?;
-    let narrowed = call(client, "authz.actions", json!({"principal": user(&a.user_id), "kind": kind, "resource": "r1"})).await?;
-    let want_narrowed = serde_json::to_value(Actions { global: vec![], resource: vec!["read".into()] })?;
+    let redeclared = call(
+        client,
+        "authz.declareKind",
+        json!({"kind": kind, "owner": OWNER, "actions": ["read"]}),
+    )
+    .await?;
+    let narrowed = call(
+        client,
+        "authz.actions",
+        json!({"principal": user(&a.user_id), "kind": kind, "resource": "r1"}),
+    )
+    .await?;
+    let want_narrowed = serde_json::to_value(Actions {
+        global: vec![],
+        resource: vec!["read".into()],
+    })?;
     p.check(
         "[AZ2e] a redeclare without write -> the same authz.actions over the edge answers read only",
         redeclared.0 == "Ok" && narrowed.0 == "Ok" && narrowed.2 == want_narrowed,
@@ -215,7 +281,12 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &st
     // ---- [AZ3e] UNKNOWN_KIND keeps its message ----------------------------------------------
     // The edge's own unknown-method answer is NotFound too; a caller tells them apart by `err`.
     let undeclared = format!("{kind}-none");
-    let unknown = call(client, "authz.actions", json!({"principal": user(&a.user_id), "kind": undeclared, "resource": null})).await?;
+    let unknown = call(
+        client,
+        "authz.actions",
+        json!({"principal": user(&a.user_id), "kind": undeclared, "resource": null}),
+    )
+    .await?;
     p.check(
         "[AZ3e] authz.actions on an undeclared kind over the edge -> NotFound with the UNKNOWN_KIND message",
         unknown.0 == "NotFound" && unknown.1 == UNKNOWN_KIND,
@@ -229,7 +300,12 @@ async fn edge_ops(pool: &PgPool, p: &mut Proof, client: &edge::Client, kind: &st
         .bind(&w.user_id)
         .execute(pool)
         .await?;
-    let refused = call(client, "authz.grant", json!({"kind": kind, "resource": "r2", "principal": user(&w.user_id), "role": "reader"})).await?;
+    let refused = call(
+        client,
+        "authz.grant",
+        json!({"kind": kind, "resource": "r2", "principal": user(&w.user_id), "role": "reader"}),
+    )
+    .await?;
     let rows = grants_on(pool, kind, "r2").await;
     p.check(
         "[AZ4e] authz.grant naming a user authz recorded deleted, over the edge -> Conflict with the USER_DELETED message AND no row written",

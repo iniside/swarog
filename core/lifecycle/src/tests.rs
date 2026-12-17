@@ -307,10 +307,7 @@ async fn migrate_times_out_when_lock_is_held() {
         return;
     };
 
-    let mut holder = pool
-        .acquire()
-        .await
-        .expect("acquire raw connection to hold the lock");
+    let mut holder = pool.acquire().await.expect("acquire raw connection to hold the lock");
     sqlx::query("SELECT pg_advisory_lock($1)")
         .bind(MODULE_MIGRATE_LOCK_KEY)
         .execute(&mut *holder)

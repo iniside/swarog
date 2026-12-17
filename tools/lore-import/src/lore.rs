@@ -161,7 +161,10 @@ pub(crate) fn parse_last_copied(text: &str) -> Result<Option<Sha>> {
                 let value = &e["data"]["value"];
                 match (value["tagName"].as_str(), value["data"].as_str()) {
                     (Some("string"), Some(s)) => message = Some(s.to_string()),
-                    _ => bail!("the message metadata of revision {} is not a string: {value}", number.unwrap_or(0)),
+                    _ => bail!(
+                        "the message metadata of revision {} is not a string: {value}",
+                        number.unwrap_or(0)
+                    ),
                 }
             }
             _ => {}

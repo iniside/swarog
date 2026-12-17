@@ -34,29 +34,28 @@ mod http;
 mod serve;
 mod tls;
 
-pub use config::{Config, DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS};
 pub(crate) use config::{
-    env_rate_pair, normalize_mailto, pool_options, to_bind_addr, validate_pool_max,
-    RateZeroPolicy,
+    env_rate_pair, normalize_mailto, pool_options, to_bind_addr, validate_pool_max, RateZeroPolicy,
 };
+pub use config::{Config, DEFAULT_PIPE_CLIENTS, DEFAULT_PIPE_TX_CONNECTIONS};
 // Reachable at the root only in test builds: these names are read only by the cfg(test)
 // test modules.
 #[cfg(test)]
 pub(crate) use config::{
-    normalize_addr, parse_rate, resolve_pipe, resolve_pool_max, resolve_rate, RateParseError,
-    ResolvedRate, DEFAULT_DB_POOL_MAX, DEFAULT_DSN, DEFAULT_LISTEN_ADDR, MIN_DB_POOL_MAX,
+    normalize_addr, parse_rate, resolve_pipe, resolve_pool_max, resolve_rate, RateParseError, ResolvedRate,
+    DEFAULT_DB_POOL_MAX, DEFAULT_DSN, DEFAULT_LISTEN_ADDR, MIN_DB_POOL_MAX,
 };
 
-pub use tls::{PemFiles, TlsFront, TlsFronts};
 pub(crate) use tls::{resolve_client_tls, resolve_https_tls};
+pub use tls::{PemFiles, TlsFront, TlsFronts};
 // Reachable at the root only in test builds: `tls_front_tests.rs` names `HttpsTls` through
 // `crate::HttpsTls`.
 #[cfg(test)]
 pub(crate) use tls::HttpsTls;
 
 pub(crate) use http::{
-    apply_http_layers, readyz_response, request_timeout, snapshot_readiness_checks,
-    retention_stall_message, DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
+    apply_http_layers, readyz_response, request_timeout, retention_stall_message, snapshot_readiness_checks,
+    DELIVERY_STALL_MAX, READY_CHECK_TIMEOUT,
 };
 
 pub use boot::run;
@@ -64,9 +63,7 @@ pub use boot::validate_requires;
 // Reachable at the root only in test builds: `tests.rs` calls these bare through
 // `use super::*`.
 #[cfg(test)]
-pub(crate) use boot::{
-    apply_edge_registrations, ordered_teardown, register_process_describe, select_push_sink,
-};
+pub(crate) use boot::{apply_edge_registrations, ordered_teardown, register_process_describe, select_push_sink};
 
 pub(crate) use serve::{serve_http, serve_https, shutdown_signal};
 

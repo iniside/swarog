@@ -21,8 +21,7 @@ use std::process::ExitCode;
 
 use anyhow::{anyhow, Result};
 use asyncevents::admin::{
-    bump_generation, info, pause, resume, retire, retry, skip, snapshot, SkipResult,
-    StateSnapshot, VerbError,
+    bump_generation, info, pause, resume, retire, retry, skip, snapshot, SkipResult, StateSnapshot, VerbError,
 };
 use eventctl::dsn;
 use eventctl::seed::{seed_mockup, LAGGING_ID, PAUSED_ID};
@@ -125,10 +124,7 @@ fn arg_id(args: &[String]) -> Result<String> {
         .ok_or_else(|| anyhow!("eventctl: {} requires a <subscription-id>", args[0]))
 }
 
-fn print_transition(
-    verb: &str,
-    (before, after): (StateSnapshot, StateSnapshot),
-) -> Result<()> {
+fn print_transition(verb: &str, (before, after): (StateSnapshot, StateSnapshot)) -> Result<()> {
     println!("{verb} {}:", before.id);
     println!("  before: {}", before.describe());
     println!("  after:  {}", after.describe());
@@ -181,8 +177,7 @@ async fn cmd_lag(pool: &PgPool) -> Result<()> {
 
 async fn cmd_skip(pool: &PgPool, args: &[String]) -> Result<()> {
     let id = arg_id(args)?;
-    let reason = flag_value(args, "--reason")
-        .ok_or_else(|| anyhow!("eventctl: skip requires --reason <text>"))?;
+    let reason = flag_value(args, "--reason").ok_or_else(|| anyhow!("eventctl: skip requires --reason <text>"))?;
     let result = skip(pool, &id, &reason, None).await.map_err(refused("skip"))?;
     let SkipResult::Skipped(outcome) = result else {
         // `expected: None` turns every nothing-to-skip case into an error instead.
@@ -214,5 +209,7 @@ async fn cmd_seed_mockup(pool: &PgPool) -> Result<()> {
 
 /// `--flag value` lookup in the hand-rolled arg vec.
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1).cloned())
 }

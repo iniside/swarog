@@ -132,9 +132,17 @@ impl Accounts<'_> {
         };
         let ids: Vec<&str> = ids.into_iter().take(USERS_CAP).collect();
         match self.gateway.users(bearer, &self.repository, &ids).await {
-            Ok(accounts) => Names(accounts.into_iter().map(|account| (account.id, account.handle)).collect()),
+            Ok(accounts) => Names(
+                accounts
+                    .into_iter()
+                    .map(|account| (account.id, account.handle))
+                    .collect(),
+            ),
             Err(error) => {
-                crate::read_budget::failed(&format!("the account names of repository {}", self.repository.hex()), &error);
+                crate::read_budget::failed(
+                    &format!("the account names of repository {}", self.repository.hex()),
+                    &error,
+                );
                 Names::default()
             }
         }
@@ -162,7 +170,12 @@ impl Names {
 impl Names {
     /// The names one `lorehub.users` call answered with `pairs` of user id and handle.
     pub(crate) fn answered(pairs: &[(&str, &str)]) -> Self {
-        Names(pairs.iter().map(|(id, handle)| (id.to_string(), handle.to_string())).collect())
+        Names(
+            pairs
+                .iter()
+                .map(|(id, handle)| (id.to_string(), handle.to_string()))
+                .collect(),
+        )
     }
 }
 
@@ -185,7 +198,10 @@ impl Views {
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
         env.add_template("retry-form.html", include_str!("templates/retry-form.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
-        env.add_template("finishing-sign-in.html", include_str!("templates/finishing-sign-in.html"))?;
+        env.add_template(
+            "finishing-sign-in.html",
+            include_str!("templates/finishing-sign-in.html"),
+        )?;
         env.add_template("profile.html", include_str!("templates/profile.html"))?;
         for (name, source) in crate::pages::TEMPLATES
             .iter()
@@ -241,11 +257,17 @@ impl Views {
         return_to: &str,
         target: Option<&str>,
     ) -> Result<String, minijinja::Error> {
-        self.env.get_template("finishing-sign-in.html")?.render(context! { handle, return_to, target })
+        self.env
+            .get_template("finishing-sign-in.html")?
+            .render(context! { handle, return_to, target })
     }
 }
 
 /// What the sign-in heading signs in to: the display name, else the deployment name, else "Lore".
 fn sign_in_title(config: &Config) -> &str {
-    config.display_name.as_deref().or(config.deployment_name.as_deref()).unwrap_or("Lore")
+    config
+        .display_name
+        .as_deref()
+        .or(config.deployment_name.as_deref())
+        .unwrap_or("Lore")
 }

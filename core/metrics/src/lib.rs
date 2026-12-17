@@ -53,9 +53,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use lifecycle::{Context, Module};
-use prometheus::{
-    Encoder, HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder, TEXT_FORMAT,
-};
+use prometheus::{Encoder, HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry, TextEncoder, TEXT_FORMAT};
 
 /// The label placed on a request that matched no route (Go's empty-`r.Pattern` case).
 const UNMATCHED: &str = "unmatched";
@@ -170,10 +168,7 @@ async fn record(req: Request, next: Next) -> Response {
     let method = req.method().as_str().to_owned();
     // The routed path (present for a real axum route; ABSENT for the gateway's fallback,
     // which instead stamps a `RoutePattern` onto the response — preferred below).
-    let matched = req
-        .extensions()
-        .get::<MatchedPath>()
-        .map(|m| m.as_str().to_owned());
+    let matched = req.extensions().get::<MatchedPath>().map(|m| m.as_str().to_owned());
 
     // Infra endpoints (probes + the scrape) are real routes with a `MatchedPath`; never
     // recorded — no cardinality, no self-counting scrape. Still served, just not measured.

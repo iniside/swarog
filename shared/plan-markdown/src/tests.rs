@@ -1,21 +1,49 @@
 use super::*;
 
 const FIXTURES: [(&str, &str); 6] = [
-    ("2026-12-15-1040", include_str!("../fixtures/2026-12-15-1040-tracker-repo-project-plan.md")),
-    ("2026-12-15-1405", include_str!("../fixtures/2026-12-15-1405-tracker-item-fields-plan.md")),
-    ("2026-12-15-1416", include_str!("../fixtures/2026-12-15-1416-lore-mr-flow-in-core-agents-plan.md")),
-    ("2026-12-15-1620", include_str!("../fixtures/2026-12-15-1620-doc-status-and-portal-fixes-plan.md")),
-    ("2026-12-15-2003", include_str!("../fixtures/2026-12-15-2003-agent-step-workflow-plan.md")),
-    ("2026-12-16-1125", include_str!("../fixtures/2026-12-16-1125-structured-plans-plan.md")),
+    (
+        "2026-12-15-1040",
+        include_str!("../fixtures/2026-12-15-1040-tracker-repo-project-plan.md"),
+    ),
+    (
+        "2026-12-15-1405",
+        include_str!("../fixtures/2026-12-15-1405-tracker-item-fields-plan.md"),
+    ),
+    (
+        "2026-12-15-1416",
+        include_str!("../fixtures/2026-12-15-1416-lore-mr-flow-in-core-agents-plan.md"),
+    ),
+    (
+        "2026-12-15-1620",
+        include_str!("../fixtures/2026-12-15-1620-doc-status-and-portal-fixes-plan.md"),
+    ),
+    (
+        "2026-12-15-2003",
+        include_str!("../fixtures/2026-12-15-2003-agent-step-workflow-plan.md"),
+    ),
+    (
+        "2026-12-16-1125",
+        include_str!("../fixtures/2026-12-16-1125-structured-plans-plan.md"),
+    ),
 ];
 
 fn errors(text: &str) -> Vec<String> {
-    parse(text, None).unwrap_err().into_iter().map(|e| format!("{}: {}", e.line, e.message)).collect()
+    parse(text, None)
+        .unwrap_err()
+        .into_iter()
+        .map(|e| format!("{}: {}", e.line, e.message))
+        .collect()
 }
 
 /// The text as the round trip compares it: no trailing whitespace on a line and no trailing newlines; blank lines stay.
 fn normalised(text: &str) -> String {
-    text.replace("\r\n", "\n").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end_matches('\n').to_string()
+    text.replace("\r\n", "\n")
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 #[test]
@@ -54,9 +82,18 @@ fn generated() -> Plan {
         area: "tracker".into(),
         version: 7,
         sections: vec![
-            Section { title: "Context".into(), body: "Prose.\n\n### Not a step\n\nmore".into() },
-            Section { title: "Steps".into(), body: "Intro to the steps.".into() },
-            Section { title: "After".into(), body: "".into() },
+            Section {
+                title: "Context".into(),
+                body: "Prose.\n\n### Not a step\n\nmore".into(),
+            },
+            Section {
+                title: "Steps".into(),
+                body: "Intro to the steps.".into(),
+            },
+            Section {
+                title: "After".into(),
+                body: "".into(),
+            },
         ],
         steps: vec![
             step("3", None, "Do three.\n\n#### Notes\n\nkept"),
@@ -71,15 +108,29 @@ fn a_generated_plan_parses_back_to_itself() {
     let plan = generated();
     let text = render(&plan);
     assert_eq!(parse(&text, None).unwrap().plan, plan, "{text}");
-    let bare = Plan { priority: String::new(), area: String::new(), version: 0, ..generated() };
+    let bare = Plan {
+        priority: String::new(),
+        area: String::new(),
+        version: 0,
+        ..generated()
+    };
     assert_eq!(parse(&render(&bare), None).unwrap().plan, bare);
 }
 
 #[test]
 fn a_plan_without_a_steps_section_renders_one_last() {
-    let plan = Plan { sections: vec![], ..generated() };
+    let plan = Plan {
+        sections: vec![],
+        ..generated()
+    };
     let parsed = parse(&render(&plan), None).unwrap();
-    assert_eq!(parsed.plan.sections, [Section { title: "Steps".into(), body: String::new() }]);
+    assert_eq!(
+        parsed.plan.sections,
+        [Section {
+            title: "Steps".into(),
+            body: String::new()
+        }]
+    );
     assert_eq!(parsed.plan.steps, plan.steps);
 }
 
@@ -88,12 +139,16 @@ fn a_render_ends_every_body_with_one_newline() {
     let text = render(&generated());
     assert!(text.contains("kept\n\n### Step 1 (SWG-1): title 1 [core-implementer, opus]\n\n### Step 2a: title 2a [core-implementer, opus]\n\n~~~\n## not a heading\n~~~\n\n## After\n"), "{text}");
     assert!(text.ends_with("## After\n"), "{text}");
-    assert!(text.starts_with("# Generated\nVersion: 7\n\nPriority: next\nArea: tracker\n\n## Context\n\nProse."), "{text}");
+    assert!(
+        text.starts_with("# Generated\nVersion: 7\n\nPriority: next\nArea: tracker\n\n## Context\n\nProse."),
+        "{text}"
+    );
 }
 
 #[test]
 fn a_deeper_heading_in_a_prose_section_is_its_text_not_a_step() {
-    let text = "# T\n\n## Context\n\nintro\n\n### Step 1: not a step\n\ntext\n\n## Steps\n\n### Step 1: a [x]\n\nbody\n";
+    let text =
+        "# T\n\n## Context\n\nintro\n\n### Step 1: not a step\n\ntext\n\n## Steps\n\n### Step 1: a [x]\n\nbody\n";
     // A step-looking heading outside `## Steps` is still an error; a plain `###` is prose.
     assert_eq!(errors(text), ["7: a step heading belongs inside `## Steps`"]);
     let plain = "# T\n\n## Context\n\nintro\n\n### Background\n\ntext\n\n## Steps\n\n### Step 1: a [x]\n\nbody\n";
@@ -108,7 +163,10 @@ fn a_fence_holding_a_section_heading_does_not_split_the_section() {
     let text = "# T\n\n## Context\n\n```\n## Steps\n### Step 9: x [t]\n```\n\nafter\n\n## Steps\n\n### Step 1: a [x]\n";
     let parsed = parse(text, None).unwrap();
     assert_eq!(parsed.plan.sections.len(), 2);
-    assert_eq!(parsed.plan.sections[0].body, "```\n## Steps\n### Step 9: x [t]\n```\n\nafter");
+    assert_eq!(
+        parsed.plan.sections[0].body,
+        "```\n## Steps\n### Step 9: x [t]\n```\n\nafter"
+    );
     assert_eq!(parsed.plan.steps.len(), 1);
 }
 
@@ -116,10 +174,16 @@ fn a_fence_holding_a_section_heading_does_not_split_the_section() {
 fn tags_and_keys_are_parsed() {
     let text = "# T\n\n## Steps\n\n### Step 1 (SWG-5): a title [core-implementer, opus, medium]\n\nx\n";
     let step = &parse(text, None).unwrap().plan.steps[0];
-    assert_eq!((step.id.as_str(), step.key.as_deref(), step.title.as_str()), ("1", Some("SWG-5"), "a title"));
+    assert_eq!(
+        (step.id.as_str(), step.key.as_deref(), step.title.as_str()),
+        ("1", Some("SWG-5"), "a title")
+    );
     assert_eq!(step.tags, ["core-implementer", "opus", "medium"]);
     let allowed = vec!["opus".to_string()];
-    assert_eq!(parse(text, Some(&allowed)).unwrap_err()[0].message, "tag `core-implementer` is not in .agents/shared/plan-tags.toml");
+    assert_eq!(
+        parse(text, Some(&allowed)).unwrap_err()[0].message,
+        "tag `core-implementer` is not in .agents/shared/plan-tags.toml"
+    );
 }
 
 #[test]
@@ -129,14 +193,27 @@ fn free_text_before_the_first_section_is_refused() {
     // The header lines, the legacy Status line and blank lines are not free text.
     let header = "# T\nVersion: 2\n\nStatus: draft\nPriority: now\nArea: tracker\n\n## Steps\n";
     let parsed = parse(header, None).unwrap();
-    assert_eq!((parsed.plan.version, parsed.spans.version_line, parsed.spans.status_lines.clone()), (2, Some(2), vec![4]));
+    assert_eq!(
+        (
+            parsed.plan.version,
+            parsed.spans.version_line,
+            parsed.spans.status_lines.clone()
+        ),
+        (2, Some(2), vec![4])
+    );
 }
 
 #[test]
 fn intro_text_under_steps_is_kept_apart_from_the_steps() {
     let text = "# T\n\n## Steps\n\nRun them in order.\n\nNo skipping.\n\n### Step 1: a [x]\n\nbody\n";
     let parsed = parse(text, None).unwrap();
-    assert_eq!(parsed.plan.sections, [Section { title: "Steps".into(), body: "Run them in order.\n\nNo skipping.".into() }]);
+    assert_eq!(
+        parsed.plan.sections,
+        [Section {
+            title: "Steps".into(),
+            body: "Run them in order.\n\nNo skipping.".into()
+        }]
+    );
     assert_eq!(parsed.plan.steps[0].body, "body");
 }
 
@@ -155,7 +232,10 @@ fn spans_locate_the_title_version_and_step_text() {
     let text = "# T\nVersion: 4\n\n## Steps\n\n### Step 1: a [x]\n\nbody\n\n### Step 2: b [x]\nlast\n";
     let parsed = parse(&text.replace('\n', "\r\n"), None).unwrap();
     assert_eq!((parsed.spans.title_line, parsed.spans.version_line), (1, Some(2)));
-    let spans: Vec<(usize, &str)> = parsed.steps().map(|(_, s)| (s.line, &parsed.text[s.start..s.end])).collect();
+    let spans: Vec<(usize, &str)> = parsed
+        .steps()
+        .map(|(_, s)| (s.line, &parsed.text[s.start..s.end]))
+        .collect();
     assert_eq!(spans, [(6, "\nbody\n\n"), (10, "last\n")]);
 }
 

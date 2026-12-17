@@ -49,10 +49,7 @@ impl Gauges {
 
     /// The collectors `app::run` hands to `core/metrics::register` (once per process).
     pub(crate) fn collectors(&self) -> Vec<Box<dyn prometheus::core::Collector>> {
-        vec![
-            Box::new(self.last_success_age.clone()),
-            Box::new(self.failures.clone()),
-        ]
+        vec![Box::new(self.last_success_age.clone()), Box::new(self.failures.clone())]
     }
 
     pub(crate) fn inc_failure(&self, name: &str) {

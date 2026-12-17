@@ -119,9 +119,7 @@ impl Ddl {
         let (schema, index) = qualified_name
             .split_once('.')
             .filter(|(s, i)| !s.is_empty() && !i.is_empty() && !i.contains('.'))
-            .unwrap_or_else(|| {
-                panic!("Ddl::index: {qualified_name:?} must be `<schema>.<index>`")
-            });
+            .unwrap_or_else(|| panic!("Ddl::index: {qualified_name:?} must be `<schema>.<index>`"));
         let needle = format!("INDEX {index} ON {schema}.").to_ascii_uppercase();
         assert!(
             collapse_whitespace(create_sql).to_ascii_uppercase().contains(&needle),
@@ -140,12 +138,7 @@ impl Ddl {
     /// When `create_sql` does not contain `TRIGGER <name> ` and ` ON <table> `
     /// (ASCII case-insensitive, whitespace collapsed): a mismatch would skip the
     /// creation forever.
-    pub fn trigger(
-        mut self,
-        table: &'static str,
-        name: &'static str,
-        create_sql: &'static str,
-    ) -> Self {
+    pub fn trigger(mut self, table: &'static str, name: &'static str, create_sql: &'static str) -> Self {
         let text = format!(" {} ", collapse_whitespace(create_sql)).to_ascii_uppercase();
         for needle in [format!(" TRIGGER {name} "), format!(" ON {table} ")] {
             let needle = needle.to_ascii_uppercase();

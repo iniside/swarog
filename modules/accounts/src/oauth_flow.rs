@@ -62,7 +62,10 @@ pub(crate) enum Intent {
     Link { session_token: String },
     /// Find or create the user, mint a browser session ending the one whose digest is
     /// `replaces` in the same commit, and go to `return_to`.
-    Browser { return_to: String, replaces: Option<Vec<u8>> },
+    Browser {
+        return_to: String,
+        replaces: Option<Vec<u8>>,
+    },
 }
 
 /// The intents the callback hands the provider's hook: every [`Intent`] but `Browser`,
@@ -129,9 +132,7 @@ impl OAuthFlow {
             spec,
             client,
             verifier,
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()?,
+            http: reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?,
             cookie_secure,
             pool,
         })
@@ -141,11 +142,7 @@ impl OAuthFlow {
     /// opportunistically pruning expired rows first (piggyback GC — no background task;
     /// Go's `newState`). Any replica can later redeem it. A persistence failure is a
     /// transient/retryable condition the caller surfaces as 503.
-    pub(crate) async fn new_state(
-        &self,
-        intent: Intent,
-        browser_binding: String,
-    ) -> anyhow::Result<String> {
+    pub(crate) async fn new_state(&self, intent: Intent, browser_binding: String) -> anyhow::Result<String> {
         self.prune_expired().await;
         let s = crate::store::new_token();
         let (name, session_token, return_to, replaces, client_id) = match intent {
@@ -210,7 +207,9 @@ impl OAuthFlow {
             ("login", None, None, Some(client_id)) => Ok(Some(Intent::Login { client_id })),
             ("link", Some(session_token), None, None) => Ok(Some(Intent::Link { session_token })),
             ("browser", None, Some(return_to), None) => Ok(Some(Intent::Browser { return_to, replaces })),
-            _ => Err(sqlx::Error::Protocol(format!("oauth state row with intent {intent:?} is malformed"))),
+            _ => Err(sqlx::Error::Protocol(format!(
+                "oauth state row with intent {intent:?} is malformed"
+            ))),
         }
     }
 
@@ -293,7 +292,11 @@ impl OAuthFlow {
     /// Where a failed browser sign-in sends the browser: the sign-in page with its `return_to`.
     fn browser_failed(&self, return_to: &str) -> Response {
         let return_to: String = url::form_urlencoded::byte_serialize(return_to.as_bytes()).collect();
-        web::see_other(&format!("{}?{}=error&return_to={return_to}", web::LOGIN, self.spec.error_key))
+        web::see_other(&format!(
+            "{}?{}=error&return_to={return_to}",
+            web::LOGIN,
+            self.spec.error_key
+        ))
     }
 }
 
@@ -347,7 +350,8 @@ pub(crate) fn browser_router(flow: Arc<OAuthFlow>, svc: Arc<Service>) -> Router 
 
 /// A callback response may set the session cookie, so no response of a callback route is cached.
 pub(crate) async fn no_store(mut resp: Response) -> Response {
-    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
 }
 
@@ -388,8 +392,7 @@ where
         // Picking ONE failure-rendering policy for the callback is a separate decision.
         Err(err) => {
             tracing::error!(%err, "{} callback: state redemption failed", flow.spec.name);
-            return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again")
-                .into_response();
+            return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again").into_response();
         }
     };
 
@@ -400,10 +403,18 @@ where
         }
         (Intent::Browser { return_to, .. }, None) => flow.browser_failed(&return_to),
         (Intent::Login { client_id }, Some(subject)) => {
-            hook(Outcome::Verified { intent: HookIntent::Login { client_id }, subject }).await
+            hook(Outcome::Verified {
+                intent: HookIntent::Login { client_id },
+                subject,
+            })
+            .await
         }
         (Intent::Link { session_token }, Some(subject)) => {
-            hook(Outcome::Verified { intent: HookIntent::Link { session_token }, subject }).await
+            hook(Outcome::Verified {
+                intent: HookIntent::Link { session_token },
+                subject,
+            })
+            .await
         }
         (Intent::Login { .. } | Intent::Link { .. }, None) => hook(Outcome::Failed).await,
     }
@@ -461,7 +472,13 @@ async fn browser_sign_in(
     }
     let mut resp = web::see_other(return_to);
     let h = resp.headers_mut();
-    h.append(header::SET_COOKIE, web::session_cookie(flow.cookie_secure, &minted.token));
-    h.append(header::SET_COOKIE, web::cookie(flow.cookie_secure, web::LOGIN_CSRF_COOKIE, "", "Strict", 0));
+    h.append(
+        header::SET_COOKIE,
+        web::session_cookie(flow.cookie_secure, &minted.token),
+    );
+    h.append(
+        header::SET_COOKIE,
+        web::cookie(flow.cookie_secure, web::LOGIN_CSRF_COOKIE, "", "Strict", 0),
+    );
     resp
 }

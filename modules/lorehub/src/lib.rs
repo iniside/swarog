@@ -293,7 +293,9 @@ impl Lorehub {
             env,
             catalog: OnceLock::new(),
             server: OnceLock::new(),
-            catalog_state: Arc::new(CatalogState::new("lorehub resource kind and roles not declared yet".into())),
+            catalog_state: Arc::new(CatalogState::new(
+                "lorehub resource kind and roles not declared yet".into(),
+            )),
             server_state: Arc::new(CatalogState::new("lorehub resource server not declared yet".into())),
             declaring: Mutex::new(None),
             bridge: OnceLock::new(),
@@ -335,19 +337,23 @@ impl Module for Lorehub {
         if login_audience(&*self.env)?.is_none() {
             anyhow::bail!("{LOGIN_AUDIENCE_VAR} is not set: lorehub needs the audience of the Lore CLI login client");
         }
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("lorehub requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("lorehub requires a DB pool"))?;
         refuse_stale_tables(pool, "lorehub").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
-            .index("lorehub.events_at_idx", "CREATE INDEX events_at_idx ON lorehub.events (at)")
+            .index(
+                "lorehub.events_at_idx",
+                "CREATE INDEX events_at_idx ON lorehub.events (at)",
+            )
             .index(
                 "lorehub.events_repository_at_idx",
                 "CREATE INDEX events_repository_at_idx ON lorehub.events (repository, at)",
             )
             .index("lorehub.events_branch_dated_idx", admin_reads::BRANCH_DATED_INDEX_DDL)
-            .index("lorehub.locks_owner_idx", "CREATE INDEX locks_owner_idx ON lorehub.locks (owner)")
+            .index(
+                "lorehub.locks_owner_idx",
+                "CREATE INDEX locks_owner_idx ON lorehub.locks (owner)",
+            )
             .run()
             .await?;
         Ok(())
@@ -433,15 +439,25 @@ impl Module for Lorehub {
         );
         // Unset only where `migrate` never runs; such a boot accepts the resource server's
         // audience alone, or no token.
-        let audiences = login_audience.into_iter().chain(server.iter().map(|s| s.audience.clone())).collect();
-        let svc = Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone()).with_bridge_client(bridge_client);
+        let audiences = login_audience
+            .into_iter()
+            .chain(server.iter().map(|s| s.audience.clone()))
+            .collect();
+        let svc = Service::new(pool.clone(), ctx.bus().clone(), write.clone(), query.clone())
+            .with_bridge_client(bridge_client);
         let svc = Arc::new(svc);
         let access = revisions::PublicAccess {
             store: store::Store::new(pool.clone()),
             query: query.clone(),
             public_client: public_client.clone(),
         };
-        ctx.mount(grpc::router(grpc::Api::new(svc.clone(), access, verifier, directory.clone(), audiences)));
+        ctx.mount(grpc::router(grpc::Api::new(
+            svc.clone(),
+            access,
+            verifier,
+            directory.clone(),
+            audiences,
+        )));
         ctx.contribute(
             httpmw::READINESS_SLOT,
             catalog::readiness_check(catalog::READY_CHECK, self.catalog_state.clone()),
@@ -476,14 +492,24 @@ impl Module for Lorehub {
         );
         ctx.contribute(opsapi::DESCRIBE_SLOT, lorehubrpc::user_rpc::describe());
         let default_role_query = query.clone();
-        let access = admin::AccessDeps { query, write: write.clone(), users: directory, clients };
-        let mut admin = admin::LorehubAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
+        let access = admin::AccessDeps {
+            query,
+            write: write.clone(),
+            users: directory,
+            clients,
+        };
+        let mut admin =
+            admin::LorehubAdmin::new(pool, access, bridge, health, clone_host).with_public_client(public_client);
         if let Some(lead) = lead {
             admin = admin.leading_by(lead);
         }
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin);
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
-        ctx.bus().on_tx_raw(prune::PRUNE_SUB, schedulerevents::FIRED.topic(), Arc::new(prune::PruneHandler));
+        ctx.bus().on_tx_raw(
+            prune::PRUNE_SUB,
+            schedulerevents::FIRED.topic(),
+            Arc::new(prune::PruneHandler),
+        );
         // Subscribed with the role unset too: the cursors advance, so setting it later grants
         // from then on and never backfills.
         let granter = Arc::new(default_role::DefaultRole::new(
@@ -514,7 +540,9 @@ impl Module for Lorehub {
             move |mut delivery, e: accountsevents::UserDeleted| {
                 Box::pin(async move {
                     let conn = delivery.tx.downcast::<sqlx::PgConnection>()?;
-                    pins::purge_user_tx(conn, &e.user_id).await.map_err(bus::Error::transport)
+                    pins::purge_user_tx(conn, &e.user_id)
+                        .await
+                        .map_err(bus::Error::transport)
                 })
             },
         );
@@ -524,7 +552,9 @@ impl Module for Lorehub {
                 catalog::readiness_check(default_role::READY_CHECK, self.default_role_state.clone()),
             );
         }
-        let _ = self.default_role.set(default_role.map(|role| (role, default_role_query)));
+        let _ = self
+            .default_role
+            .set(default_role.map(|role| (role, default_role_query)));
         let _ = self.server.set(server);
         Ok(())
     }
@@ -580,7 +610,9 @@ fn public_client(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Optio
     let Some(raw) = env(PUBLIC_CLIENT_VAR) else {
         return Ok(None);
     };
-    let id = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {PUBLIC_CLIENT_VAR}: value is not valid UTF-8"))?;
+    let id = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {PUBLIC_CLIENT_VAR}: value is not valid UTF-8"))?;
     if id.trim().is_empty() {
         return Ok(None);
     }
@@ -588,7 +620,10 @@ fn public_client(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Optio
         anyhow::bail!("invalid {PUBLIC_CLIENT_VAR}: surrounding whitespace or a control character");
     }
     if id.len() > accountsapi::MAX_CLIENT_ID_BYTES {
-        anyhow::bail!("invalid {PUBLIC_CLIENT_VAR}: over {} bytes", accountsapi::MAX_CLIENT_ID_BYTES);
+        anyhow::bail!(
+            "invalid {PUBLIC_CLIENT_VAR}: over {} bytes",
+            accountsapi::MAX_CLIENT_ID_BYTES
+        );
     }
     Ok(Some(id))
 }
@@ -600,11 +635,16 @@ fn clone_host(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<S
     let Some(raw) = env(CLONE_HOST_VAR) else {
         return Ok(None);
     };
-    let host = raw.into_string().map_err(|_| anyhow::anyhow!("invalid {CLONE_HOST_VAR}: value is not valid UTF-8"))?;
+    let host = raw
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid {CLONE_HOST_VAR}: value is not valid UTF-8"))?;
     if host.is_empty() {
         anyhow::bail!("invalid {CLONE_HOST_VAR}: blank");
     }
-    if host.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '@' | '?' | '#')) {
+    if host
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '/' | '@' | '?' | '#'))
+    {
         anyhow::bail!("invalid {CLONE_HOST_VAR}: a host holds no whitespace, control character, '/', '@', '?' or '#'");
     }
     Ok(Some(host))
@@ -631,7 +671,9 @@ fn login_audience(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Opti
         anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: the Swarog audience is the game API's");
     }
     if is_web_audience(&audience) {
-        anyhow::bail!("invalid {LOGIN_AUDIENCE_VAR}: an http:// or https:// audience names a resource server, not a client");
+        anyhow::bail!(
+            "invalid {LOGIN_AUDIENCE_VAR}: an http:// or https:// audience names a resource server, not a client"
+        );
     }
     Ok(Some(audience))
 }

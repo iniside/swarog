@@ -33,12 +33,7 @@ pub(crate) struct CallFailure {
 
 #[async_trait]
 pub(crate) trait Conn: Send + Sync {
-    async fn call(
-        &self,
-        method: &str,
-        identity: Option<&str>,
-        payload: &[u8],
-    ) -> Result<Vec<u8>, CallFailure>;
+    async fn call(&self, method: &str, identity: Option<&str>, payload: &[u8]) -> Result<Vec<u8>, CallFailure>;
     fn close(&self);
 }
 
@@ -119,9 +114,7 @@ impl<D: Dialer> Caller for Reconnecting<D> {
         let c = self.get().await?;
         match c.call(method, identity, payload).await {
             Ok(v) => Ok(v),
-            Err(first) if first.provenance != FailureProvenance::ConnectionFatal => {
-                Err(first.mapped)
-            }
+            Err(first) if first.provenance != FailureProvenance::ConnectionFatal => Err(first.mapped),
             Err(first) => {
                 self.reset(&c).await;
                 if retry_mode == RetryMode::Never {
@@ -130,9 +123,7 @@ impl<D: Dialer> Caller for Reconnecting<D> {
                 let c2 = self.get().await?;
                 match c2.call(method, identity, payload).await {
                     Ok(v) => Ok(v),
-                    Err(second) if second.provenance != FailureProvenance::ConnectionFatal => {
-                        Err(second.mapped)
-                    }
+                    Err(second) if second.provenance != FailureProvenance::ConnectionFatal => Err(second.mapped),
                     Err(second) => {
                         // The replayed connection failed fatally too — invalidate it
                         // so the NEXT request redials instead of reusing a dead c2.
@@ -164,12 +155,12 @@ impl Dialer for EdgeDialer {
     async fn dial(&self) -> Result<Arc<dyn Conn>, Error> {
         // Re-resolve at dial time — the whole point of the resolver seam. A frozen
         // string could not target a moved peer without restarting the consumer.
-        let peer = (self.resolve)().await.map_err(|e| {
-            Error::unavailable(format!("remote: cannot resolve peer edge addr: {e}"))
-        })?;
-        let addr: SocketAddr = peer.parse().map_err(|e| {
-            Error::unavailable(format!("remote: bad peer edge addr {peer:?}: {e}"))
-        })?;
+        let peer = (self.resolve)()
+            .await
+            .map_err(|e| Error::unavailable(format!("remote: cannot resolve peer edge addr: {e}")))?;
+        let addr: SocketAddr = peer
+            .parse()
+            .map_err(|e| Error::unavailable(format!("remote: bad peer edge addr {peer:?}: {e}")))?;
         // Mutual TLS: present this process's CA-signed client leaf and verify the peer
         // against the shared CA (no InsecureSkipVerify). `shared_dev_ca` resolves the
         // same process-wide anchor the peer's edge server trusts.
@@ -187,9 +178,9 @@ pub(crate) fn map_edge_call_failure(failure: edge::Error) -> CallFailure {
         // are simply its two typed reply codes. Listing them explicitly (rather than
         // letting them fall into the `StreamLocal` catch-all) keeps this function's
         // job — classify while the concrete edge cause is available — honest.
-        edge::Error::Remote(_)
-        | edge::Error::UnknownMethod(_)
-        | edge::Error::InvalidRequest(_) => FailureProvenance::PeerAnswer,
+        edge::Error::Remote(_) | edge::Error::UnknownMethod(_) | edge::Error::InvalidRequest(_) => {
+            FailureProvenance::PeerAnswer
+        }
         _ => FailureProvenance::StreamLocal,
     };
     CallFailure {
@@ -200,12 +191,7 @@ pub(crate) fn map_edge_call_failure(failure: edge::Error) -> CallFailure {
 
 #[async_trait]
 impl Conn for edge::Client {
-    async fn call(
-        &self,
-        method: &str,
-        identity: Option<&str>,
-        payload: &[u8],
-    ) -> Result<Vec<u8>, CallFailure> {
+    async fn call(&self, method: &str, identity: Option<&str>, payload: &[u8]) -> Result<Vec<u8>, CallFailure> {
         // Classify while the concrete edge cause is still available. Mapping to
         // opsapi erases this distinction (`Remote` and stream failures both become
         // Unavailable), so mapped status must never drive reset/replay decisions.

@@ -141,13 +141,26 @@ Requires node on PATH for mock and diff.";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Help,
-    Crawl { base_url: String, user: String, allow_errors: bool, allow_empty: bool },
-    Mock { page: String },
-    Diff { page: String, portal: PathBuf, text: bool },
+    Crawl {
+        base_url: String,
+        user: String,
+        allow_errors: bool,
+        allow_empty: bool,
+    },
+    Mock {
+        page: String,
+    },
+    Diff {
+        page: String,
+        portal: PathBuf,
+        text: bool,
+    },
 }
 
 pub fn parse_args(args: &[String]) -> Result<Command> {
-    let Some((verb, rest)) = args.split_first() else { return Ok(Command::Help) };
+    let Some((verb, rest)) = args.split_first() else {
+        return Ok(Command::Help);
+    };
     let mut base_url = DEFAULT_BASE_URL.to_string();
     let mut user = DEFAULT_USER.to_string();
     let (mut allow_errors, mut allow_empty, mut text) = (false, false, false);
@@ -169,7 +182,10 @@ pub fn parse_args(args: &[String]) -> Result<Command> {
             "--allow-empty" => allow_empty = true,
             "--text" => text = true,
             _ => {
-                let value = iter.next().ok_or_else(|| anyhow!("admindiff: {flag} requires a value"))?.clone();
+                let value = iter
+                    .next()
+                    .ok_or_else(|| anyhow!("admindiff: {flag} requires a value"))?
+                    .clone();
                 match flag.as_str() {
                     "--base-url" => base_url = value.trim_end_matches('/').to_string(),
                     "--user" => user = value,
@@ -179,10 +195,18 @@ pub fn parse_args(args: &[String]) -> Result<Command> {
             }
         }
     }
-    let need = |v: Option<String>, flag: &str| v.ok_or_else(|| anyhow!("admindiff {verb}: {flag} is required\n\n{USAGE}"));
+    let need =
+        |v: Option<String>, flag: &str| v.ok_or_else(|| anyhow!("admindiff {verb}: {flag} is required\n\n{USAGE}"));
     match verb.as_str() {
-        "crawl" => Ok(Command::Crawl { base_url, user, allow_errors, allow_empty }),
-        "mock" => Ok(Command::Mock { page: need(page, "--page")? }),
+        "crawl" => Ok(Command::Crawl {
+            base_url,
+            user,
+            allow_errors,
+            allow_empty,
+        }),
+        "mock" => Ok(Command::Mock {
+            page: need(page, "--page")?,
+        }),
         "diff" => Ok(Command::Diff {
             page: need(page, "--page")?,
             portal: portal.ok_or_else(|| anyhow!("admindiff diff: --portal is required\n\n{USAGE}"))?,
@@ -200,7 +224,10 @@ pub fn repo_root() -> PathBuf {
 }
 
 pub fn target_dir(repo: &Path) -> PathBuf {
-    std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| repo.join("target")).join("admindiff")
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo.join("target"))
+        .join("admindiff")
 }
 
 /// Every mockup page with its `P.<key>`, after checking the page map and page exclusions of
@@ -214,7 +241,12 @@ pub fn validated_mockup(repo: &Path, lists: &pages::Lists) -> Result<std::collec
 /// The mockup render of `entry`'s page, parsed: `P.<key>` with the entry's search and tab,
 /// forced ok when the entry forces; a tab entry the render does not select fails, the selected
 /// tab read from what its `.tab` onclicks do in the harness ([`mock::Probe::check_tab`]).
-fn render_page(repo: &Path, declared: &mock::Declared, key: &str, entry: &pages::Page) -> Result<(String, Vec<html::Node>)> {
+fn render_page(
+    repo: &Path,
+    declared: &mock::Declared,
+    key: &str,
+    entry: &pages::Page,
+) -> Result<(String, Vec<html::Node>)> {
     let rendered = mock::render(repo, key, &entry.mock_search(), entry.force)?;
     let doc = html::parse(&rendered).with_context(|| format!("parse the P.{key} render"))?;
     if let Some(tab) = entry.tab {
@@ -229,7 +261,12 @@ fn render_page(repo: &Path, declared: &mock::Declared, key: &str, entry: &pages:
 /// that draws no such menu failing, and the host entry; for a modal entry the `.scrim` its opener appends, with no page
 /// rendered and none returned. A menu entry's host is rendered as its `page_map` host entry is,
 /// forced ok when that forces, so the menu is the one the compared page draws.
-fn render_mock<'m>(repo: &Path, lists: &pages::Lists<'m>, key: &str, entry: &'m pages::Page) -> Result<(String, Vec<html::Node>, Option<&'m pages::Page>)> {
+fn render_mock<'m>(
+    repo: &Path,
+    lists: &pages::Lists<'m>,
+    key: &str,
+    entry: &'m pages::Page,
+) -> Result<(String, Vec<html::Node>, Option<&'m pages::Page>)> {
     // A modal is opened by its named opener, whether a page or a menu hosts it.
     if let Some(modal) = entry.modal {
         let rendered = mock::render_modal(repo, modal.opener, modal.args)?;
@@ -237,13 +274,20 @@ fn render_mock<'m>(repo: &Path, lists: &pages::Lists<'m>, key: &str, entry: &'m 
         return Ok((rendered, doc, None));
     }
     let (keys, appenders) = declared_names(lists);
-    let declared = mock::Declared { non_tab_keys: &keys, appenders: &appenders };
+    let declared = mock::Declared {
+        non_tab_keys: &keys,
+        appenders: &appenders,
+    };
     let Some(menu) = entry.menu else {
         let (rendered, doc) = render_page(repo, &declared, key, entry)?;
         return Ok((rendered, doc, Some(entry)));
     };
     let host = entry.host();
-    let host = lists.page_map.iter().find(|q| q.hosts(&host)).ok_or_else(|| anyhow!("PAGE_MAP {} has no host entry", entry.id()))?;
+    let host = lists
+        .page_map
+        .iter()
+        .find(|q| q.hosts(&host))
+        .ok_or_else(|| anyhow!("PAGE_MAP {} has no host entry", entry.id()))?;
     let (_, doc) = render_page(repo, &declared, key, host)?;
     let probe = mock::probe(repo, &host.id(), key, host, &doc, mock::Onclicks::All, &declared)?;
     let arg = probe.menu_arg(menu.mock)?;
@@ -254,7 +298,10 @@ fn render_mock<'m>(repo: &Path, lists: &pages::Lists<'m>, key: &str, entry: &'m 
 
 /// The keys of `lists.non_tab_keys` and the calls of `lists.excluded_mock_appends`.
 fn declared_names<'a>(lists: &pages::Lists<'a>) -> (Vec<&'a str>, Vec<&'a str>) {
-    (lists.non_tab_keys.iter().map(|(k, _)| *k).collect(), lists.excluded_mock_appends.iter().map(|(n, _)| *n).collect())
+    (
+        lists.non_tab_keys.iter().map(|(k, _)| *k).collect(),
+        lists.excluded_mock_appends.iter().map(|(n, _)| *n).collect(),
+    )
 }
 
 /// The root `entry` is compared from in a mockup render (`mock`) or a crawl output: the
@@ -277,9 +324,16 @@ fn prepare(entry: &pages::Page, doc: &[html::Node], mock: bool) -> Result<html::
 
 /// The page map entry of `lists` for `page` and its mockup `P.<key>` in `mockup`, which
 /// [`validated_mockup`] checked `lists` against.
-fn resolve<'m>(mockup: &std::collections::BTreeMap<String, String>, lists: &pages::Lists<'m>, page: &str) -> Result<(&'m pages::Page, String)> {
+fn resolve<'m>(
+    mockup: &std::collections::BTreeMap<String, String>,
+    lists: &pages::Lists<'m>,
+    page: &str,
+) -> Result<(&'m pages::Page, String)> {
     let entry = pages::lookup(lists, page)?;
-    let key = mockup.get(entry.page).cloned().ok_or_else(|| anyhow!("page {} has no mockup file", entry.page))?;
+    let key = mockup
+        .get(entry.page)
+        .cloned()
+        .ok_or_else(|| anyhow!("page {} has no mockup file", entry.page))?;
     Ok((entry, key))
 }
 
@@ -318,7 +372,11 @@ pub fn run_mock(repo: &Path, page: &str) -> Result<()> {
 /// an `excluded_mock_appends` call that drew no element such a body appended, and an entry of
 /// either with no reason, listed twice or malformed (`tab`, a call that is no `UI.<name>`).
 /// `mockup` is what [`validated_mockup`] returned for `lists`. The mockup is the side checked: most portal pages are not ported yet.
-fn validate_renders(repo: &Path, lists: &pages::Lists, mockup: &std::collections::BTreeMap<String, String>) -> Result<()> {
+fn validate_renders(
+    repo: &Path,
+    lists: &pages::Lists,
+    mockup: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
     let page_map = lists.page_map;
     let mut roots = Vec::new();
     let mut drawn = Vec::new();
@@ -327,9 +385,14 @@ fn validate_renders(repo: &Path, lists: &pages::Lists, mockup: &std::collections
     let mut assigned: Vec<String> = Vec::new();
     let mut appended: Vec<String> = Vec::new();
     let (keys, appenders) = declared_names(lists);
-    let declared = mock::Declared { non_tab_keys: &keys, appenders: &appenders };
+    let declared = mock::Declared {
+        non_tab_keys: &keys,
+        appenders: &appenders,
+    };
     for p in page_map {
-        let key = mockup.get(p.page).ok_or_else(|| anyhow!("page {} has no mockup file", p.page))?;
+        let key = mockup
+            .get(p.page)
+            .ok_or_else(|| anyhow!("page {} has no mockup file", p.page))?;
         let (_, doc, page) = render_mock(repo, lists, key, p)?;
         let tabbed = p.is_page() && matches!(p.route, pages::Route::FirstRow(_)) && p.tab.is_none();
         // Every compared host, a tabbed page among them, is a compared target, so the compared
@@ -364,7 +427,9 @@ fn validate_renders(repo: &Path, lists: &pages::Lists, mockup: &std::collections
             stale.push(format!("NON_TAB_KEYS {k} has no reason"));
         }
         if !assigned.iter().any(|a| a == k) {
-            stale.push(format!("NON_TAB_KEYS lists PAGES.{k}, which no onclick a compared render draws assigns"));
+            stale.push(format!(
+                "NON_TAB_KEYS lists PAGES.{k}, which no onclick a compared render draws assigns"
+            ));
         }
     }
     if !stale.is_empty() {
@@ -374,14 +439,21 @@ fn validate_renders(repo: &Path, lists: &pages::Lists, mockup: &std::collections
         if lists.excluded_mock_appends[..i].iter().any(|(e, _)| e == name) {
             stale.push(format!("EXCLUDED_MOCK_APPENDS lists {name} twice"));
         }
-        if !name.strip_prefix("UI.").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-            stale.push(format!("EXCLUDED_MOCK_APPENDS lists {name:?}, which is no UI.<name> call"));
+        if !name
+            .strip_prefix("UI.")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
+            stale.push(format!(
+                "EXCLUDED_MOCK_APPENDS lists {name:?}, which is no UI.<name> call"
+            ));
         }
         if why.trim().is_empty() {
             stale.push(format!("EXCLUDED_MOCK_APPENDS {name} has no reason"));
         }
         if !appended.iter().any(|a| a == name) {
-            stale.push(format!("EXCLUDED_MOCK_APPENDS lists {name}, which drew no element an onclick a compared render draws appended"));
+            stale.push(format!(
+                "EXCLUDED_MOCK_APPENDS lists {name}, which drew no element an onclick a compared render draws appended"
+            ));
         }
     }
     if !stale.is_empty() {
@@ -400,14 +472,22 @@ pub fn run_diff(repo: &Path, lists: &pages::Lists, page: &str, portal_dir: &Path
     if entry.route == pages::Route::Pending {
         bail!("page {page} is pending: it has no portal route to diff yet");
     }
-    let accept_path = repo.join("tools").join("admindiff").join("accept").join(format!("{page}.txt"));
+    let accept_path = repo
+        .join("tools")
+        .join("admindiff")
+        .join("accept")
+        .join(format!("{page}.txt"));
     let accept = match std::fs::read_to_string(&accept_path) {
         Ok(src) => accept::parse(&src).with_context(|| format!("{}", accept_path.display()))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
         Err(e) => return Err(e).with_context(|| format!("read {}", accept_path.display())),
     };
     if !portal_dir.join(crawl::CLEAN_MARKER).is_file() {
-        bail!("{} has no {} marker: its crawl failed, did not finish or ran with --allow-errors", portal_dir.display(), crawl::CLEAN_MARKER);
+        bail!(
+            "{} has no {} marker: its crawl failed, did not finish or ran with --allow-errors",
+            portal_dir.display(),
+            crawl::CLEAN_MARKER
+        );
     }
     validate_renders(repo, lists, &mockup)?;
     let portal_file = portal_dir.join(format!("{page}.html"));
@@ -423,11 +503,14 @@ pub fn run_diff(repo: &Path, lists: &pages::Lists, page: &str, portal_dir: &Path
             bail!("{dir} has no {page} menu: the crawl skipped it as EMPTY ({host} was skipped or drew no {kind} menu) or predates the entry");
         }
         if let pages::Route::FirstRow(list) = entry.route {
-            bail!("{} has no {page} page: the crawl found no row of {list} to follow", portal_dir.display());
+            bail!(
+                "{} has no {page} page: the crawl found no row of {list} to follow",
+                portal_dir.display()
+            );
         }
     }
-    let portal_src =
-        std::fs::read_to_string(&portal_file).with_context(|| format!("read {} (run crawl first)", portal_file.display()))?;
+    let portal_src = std::fs::read_to_string(&portal_file)
+        .with_context(|| format!("read {} (run crawl first)", portal_file.display()))?;
     let portal_doc = html::parse(&portal_src).with_context(|| format!("parse {}", portal_file.display()))?;
     let (_, mock_doc, _) = render_mock(repo, lists, &key, entry)?;
     let mock_page = skeleton::page(&prepare(entry, &mock_doc, true)?, text);
@@ -457,11 +540,18 @@ pub fn run_diff(repo: &Path, lists: &pages::Lists, page: &str, portal_dir: &Path
         failed = true;
     }
     if !verdict.unaccepted.is_empty() {
-        eprintln!("diff {page} FAILED: {} difference(s) not in {}", verdict.unaccepted.len(), accept_path.display());
+        eprintln!(
+            "diff {page} FAILED: {} difference(s) not in {}",
+            verdict.unaccepted.len(),
+            accept_path.display()
+        );
         failed = true;
     }
     if !verdict.stale.is_empty() {
-        eprintln!("diff {page} FAILED: {} stale accept entr(y/ies) match no difference", verdict.stale.len());
+        eprintln!(
+            "diff {page} FAILED: {} stale accept entr(y/ies) match no difference",
+            verdict.stale.len()
+        );
         failed = true;
     }
     if !failed {

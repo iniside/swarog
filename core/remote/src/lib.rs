@@ -78,43 +78,43 @@ mod dialer;
 pub use dialer::test_only_reconnecting_edge_caller;
 pub(crate) use dialer::{EdgeDialer, Reconnecting};
 // `Conn`/`Dialer` are named only by public docs and the cfg(test) test modules.
-#[allow(unused_imports)]
-pub(crate) use dialer::{Conn, Dialer};
 #[cfg(test)]
 pub(crate) use dialer::{map_edge_call_failure, CallFailure, FailureProvenance};
+#[allow(unused_imports)]
+pub(crate) use dialer::{Conn, Dialer};
 
 mod peer;
-pub use peer::{PeerResolver, PeerSource};
 pub(crate) use peer::constant_resolver;
+pub use peer::{PeerResolver, PeerSource};
 
 mod describe;
 pub use describe::describe;
 
 mod boot;
-pub use boot::{RemoteBoot, BOOT_SLOT};
 pub(crate) use boot::BOOT_TIMEOUT;
+pub use boot::{RemoteBoot, BOOT_SLOT};
 
 mod instance;
 pub(crate) use instance::{
-    coarse_now_secs, edge_instance_factory, Instance, InstanceFactory, probe_loop,
-    PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY, PROBE_STOP_GRACE, readiness_verdict,
+    coarse_now_secs, edge_instance_factory, probe_loop, readiness_verdict, Instance, InstanceFactory,
+    PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY, PROBE_STOP_GRACE,
 };
 // `InstanceCloser`, `InstanceHealth`, `PROBE_STALL_MAX` and `probe_peer` are named only by the
 // cfg(test) test modules and by doc links.
 #[allow(unused_imports)]
-pub(crate) use instance::{InstanceCloser, InstanceHealth, probe_peer, PROBE_STALL_MAX};
+pub(crate) use instance::{probe_peer, InstanceCloser, InstanceHealth, PROBE_STALL_MAX};
 
 mod pool;
-pub use pool::{PeerListResolver, Pool};
 pub(crate) use pool::{FanoutState, POOL_REFRESH_INTERVAL};
+pub use pool::{PeerListResolver, Pool};
 // `FANOUT_CALL_TIMEOUT` and `FANOUT_UNHEALTHY_TIMEOUT` are named only by doc links, in
 // `push_backplane.rs` and in the cfg(test) modules.
 #[allow(unused_imports)]
 pub(crate) use pool::{FANOUT_CALL_TIMEOUT, FANOUT_UNHEALTHY_TIMEOUT};
 
 mod stub;
-pub use stub::{RemoteFactory, Stub};
 pub(crate) use stub::pool_refresh_loop;
+pub use stub::{RemoteFactory, Stub};
 // `Backing` is named only by the cfg(test) test modules.
 #[cfg(test)]
 pub(crate) use stub::Backing;

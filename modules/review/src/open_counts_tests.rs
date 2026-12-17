@@ -3,14 +3,24 @@
 use super::*;
 
 fn counted(pairs: &[(&str, i64)]) -> Vec<RepositoryCount> {
-    let mut counts: Vec<RepositoryCount> =
-        pairs.iter().map(|(repository, open)| RepositoryCount { repository: repository.to_string(), open: *open }).collect();
+    let mut counts: Vec<RepositoryCount> = pairs
+        .iter()
+        .map(|(repository, open)| RepositoryCount {
+            repository: repository.to_string(),
+            open: *open,
+        })
+        .collect();
     counts.sort_by(|x, y| x.repository.cmp(&y.repository));
     counts
 }
 
 async fn open_counts_as(f: &Fixture, caller: &str, repositories: &[&str]) -> Result<Vec<RepositoryCount>, Error> {
-    f.svc.open_counts(Identity::user(caller), repositories.iter().map(|r| r.to_string()).collect()).await
+    f.svc
+        .open_counts(
+            Identity::user(caller),
+            repositories.iter().map(|r| r.to_string()).collect(),
+        )
+        .await
 }
 
 #[tokio::test]
@@ -59,14 +69,34 @@ async fn open_counts_check_the_count_then_each_id_before_authz() {
 
     let over: Vec<String> = (0..=MAX_COUNTED_REPOSITORIES).map(|i| format!("{i:032x}")).collect();
     let over: Vec<&str> = over.iter().map(String::as_str).collect();
-    assert_err(open_counts_as(&f, &caller, &over).await, Status::Invalid, "at most", "one id past the cap");
+    assert_err(
+        open_counts_as(&f, &caller, &over).await,
+        Status::Invalid,
+        "at most",
+        "one id past the cap",
+    );
     let mut malformed_and_over = over.clone();
     malformed_and_over[0] = "not-hex";
-    assert_err(open_counts_as(&f, &caller, &malformed_and_over).await, Status::Invalid, "at most", "the count first");
+    assert_err(
+        open_counts_as(&f, &caller, &malformed_and_over).await,
+        Status::Invalid,
+        "at most",
+        "the count first",
+    );
 
     let id = lore_id();
     for bad in ["", "ABCDEF0123456789ABCDEF0123456789", &id[..31]] {
-        assert_err(open_counts_as(&f, &caller, &[id.as_str(), bad]).await, Status::Invalid, "lowercase hex", bad);
+        assert_err(
+            open_counts_as(&f, &caller, &[id.as_str(), bad]).await,
+            Status::Invalid,
+            "lowercase hex",
+            bad,
+        );
     }
-    assert_err(open_counts_as(&f, &caller, &over[..MAX_COUNTED_REPOSITORIES]).await, Status::Unavailable, "", "at the cap");
+    assert_err(
+        open_counts_as(&f, &caller, &over[..MAX_COUNTED_REPOSITORIES]).await,
+        Status::Unavailable,
+        "",
+        "at the cap",
+    );
 }

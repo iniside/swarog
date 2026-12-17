@@ -87,7 +87,10 @@ impl Session {
     }
 
     pub(crate) fn profile_cache(&self) -> Option<ProfileCache> {
-        self.profile.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+        self.profile
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub(crate) fn set_profile_cache(&self, profile: Option<ProfileCache>) {
@@ -145,7 +148,10 @@ pub(crate) struct Capped<V> {
 
 impl<V> Capped<V> {
     pub(crate) fn new(cap: usize) -> Self {
-        Capped { cap: cap.max(1), entries: Mutex::new(HashMap::new()) }
+        Capped {
+            cap: cap.max(1),
+            entries: Mutex::new(HashMap::new()),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry<V>>> {
@@ -160,7 +166,10 @@ impl<V> Capped<V> {
             entries.retain(|_, entry| entry.expires > now);
         }
         if entries.len() >= self.cap {
-            let soonest = entries.iter().min_by_key(|(_, entry)| entry.expires).map(|(k, _)| k.clone());
+            let soonest = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires)
+                .map(|(k, _)| k.clone());
             if let Some(soonest) = soonest {
                 entries.remove(&soonest);
             }
@@ -177,7 +186,10 @@ impl<V> Capped<V> {
 
     /// Removes the entry under `key` and answers its value when it is live.
     pub(crate) fn take(&self, key: &str, now: Instant) -> Option<V> {
-        self.lock().remove(key).filter(|entry| entry.expires > now).map(|entry| entry.value)
+        self.lock()
+            .remove(key)
+            .filter(|entry| entry.expires > now)
+            .map(|entry| entry.value)
     }
 
     #[cfg(test)]

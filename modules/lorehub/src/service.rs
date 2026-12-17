@@ -30,8 +30,8 @@ use sqlx::PgPool;
 
 use crate::catalog::{ACTIONS, KIND};
 use crate::event_log::{record, Row};
-use lorehubapi::OWNER_ACTION;
 use crate::store::{Marked, Registration, Renamed, RepositoryId, Store, CREATE_INTENT, DELETE_INTENT};
+use lorehubapi::OWNER_ACTION;
 
 /// The global action that allows registering a repository. Swarog's own: never listed to Lore.
 pub(crate) const CREATE_REPO: &str = "create-repo";
@@ -123,7 +123,10 @@ impl Service {
             return Ok(caller);
         }
         Ok(match self.store.create_intent(id, name).await.map_err(internal)? {
-            Some(user) => Principal { kind: PrincipalKind::User, id: user },
+            Some(user) => Principal {
+                kind: PrincipalKind::User,
+                id: user,
+            },
             None => caller,
         })
     }
@@ -136,7 +139,10 @@ impl Service {
             return Ok(caller);
         }
         match self.store.delete_intent(id).await.map_err(internal)? {
-            Some(user) => Ok(Principal { kind: PrincipalKind::User, id: user }),
+            Some(user) => Ok(Principal {
+                kind: PrincipalKind::User,
+                id: user,
+            }),
             None => Err(Error::forbidden(MAY_NOT_UNREGISTER)),
         }
     }
@@ -266,7 +272,10 @@ impl Service {
         let (ids, next) = self.readable(&caller, cursor, limit).await?;
         let mut repositories = Vec::with_capacity(ids.len());
         for id in ids {
-            let held = self.query.actions(caller.clone(), KIND.into(), Some(to_hex(&id))).await?;
+            let held = self
+                .query
+                .actions(caller.clone(), KIND.into(), Some(to_hex(&id)))
+                .await?;
             repositories.push(Listed {
                 id,
                 permissions: permissions(&held),
@@ -310,7 +319,11 @@ impl Service {
         Ok((ids, next))
     }
 
-    async fn all_page(&self, after: Option<&RepositoryId>, limit: u32) -> Result<(Vec<RepositoryId>, Option<String>), Error> {
+    async fn all_page(
+        &self,
+        after: Option<&RepositoryId>,
+        limit: u32,
+    ) -> Result<(Vec<RepositoryId>, Option<String>), Error> {
         let limit = limit as usize;
         let mut ids = self.store.page(after, limit as i64 + 1).await.map_err(internal)?;
         if ids.len() <= limit {
@@ -450,7 +463,11 @@ async fn emit_changed(
         change: change.to_string(),
         by,
     };
-    let row = Row { repository: id, branch: None, actor: Some(&changed.by) };
+    let row = Row {
+        repository: id,
+        branch: None,
+        actor: Some(&changed.by),
+    };
     record(conn, bus, &REPOSITORY_CHANGED, &changed, row)
         .await
         .map_err(|e| Error::internal(e.to_string()))
@@ -479,7 +496,9 @@ fn repository_id(id: &[u8]) -> Result<RepositoryId, Error> {
 /// the portal can print a name unquoted in a shell command.
 pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
-    let segments = name.split('/').all(|segment| !segment.is_empty() && !segment.starts_with('.'));
+    let segments = name
+        .split('/')
+        .all(|segment| !segment.is_empty() && !segment.starts_with('.'));
     if name.len() > MAX_NAME_BYTES || !name.chars().all(allowed) || !segments {
         return Err(Error::invalid(MALFORMED_NAME));
     }
@@ -505,7 +524,9 @@ const _: () = assert!(lorehubapi::MAX_CURSOR_BYTES == MAX_CURSOR_BYTES + ONLY_TA
 
 fn parse_cursor(cursor: &str) -> Result<Cursor, Error> {
     if let Some(hex) = cursor.strip_prefix(ALL_TAG) {
-        return from_hex(hex).map(Cursor::All).ok_or_else(|| Error::invalid(MALFORMED_CURSOR));
+        return from_hex(hex)
+            .map(Cursor::All)
+            .ok_or_else(|| Error::invalid(MALFORMED_CURSOR));
     }
     match cursor.strip_prefix(ONLY_TAG) {
         Some(inner) if !inner.is_empty() && inner.len() <= MAX_CURSOR_BYTES => Ok(Cursor::Only(inner.into())),

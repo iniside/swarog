@@ -16,9 +16,7 @@ fn preload(svc: &Service, entries: &[(&str, &str, &str)]) {
     let mut guard = svc.cache.write().unwrap();
     guard.revision = 7;
     for (ns, key, val) in entries {
-        guard
-            .map
-            .insert((ns.to_string(), key.to_string()), val.to_string());
+        guard.map.insert((ns.to_string(), key.to_string()), val.to_string());
     }
 }
 
@@ -87,11 +85,19 @@ async fn apply_installs_only_newer_revisions() {
 
     // A STALE snapshot (older revision) is ignored, even though its contents differ.
     svc.apply(3, vec![setting("game", "name", "v3")]);
-    assert_eq!(svc.get("game", "name").as_deref(), Some("v5"), "stale revision must not apply");
+    assert_eq!(
+        svc.get("game", "name").as_deref(),
+        Some("v5"),
+        "stale revision must not apply"
+    );
 
     // A DUPLICATE (same revision) is also a no-op.
     svc.apply(5, vec![setting("game", "name", "dup")]);
-    assert_eq!(svc.get("game", "name").as_deref(), Some("v5"), "duplicate revision must not apply");
+    assert_eq!(
+        svc.get("game", "name").as_deref(),
+        Some("v5"),
+        "duplicate revision must not apply"
+    );
 
     // A newer revision applies (and a dropped key disappears — full-map swap).
     svc.apply(6, vec![setting("game", "region", "eu")]);
@@ -146,20 +152,16 @@ pub(crate) async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
     ensure_asyncevents_schema(&pool).await;
     let ctx = Context::with_db(pool.clone());
-    Config::new()
-        .migrate(&ctx)
-        .await
-        .expect("migrate config schema");
+    Config::new().migrate(&ctx).await.expect("migrate config schema");
     Some(pool)
 }
 
 /// A fresh, unique namespace that is a VALID identifier (uuid hyphens stripped).
 pub(crate) async fn unique_ns(pool: &PgPool) -> String {
-    let (ns,): (String,) =
-        sqlx::query_as("SELECT 'test_' || replace(gen_random_uuid()::text, '-', '')")
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (ns,): (String,) = sqlx::query_as("SELECT 'test_' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     ns
 }
 
@@ -247,10 +249,17 @@ async fn each_mutation_emits_one_event_with_operation_value_and_revision() {
     // DELETE carries `value: null` (a NULL jsonb field → SQL NULL out of `->>`).
     assert_eq!(rows[0].get::<Option<String>, _>("val").as_deref(), Some("1"));
     assert_eq!(rows[1].get::<Option<String>, _>("val").as_deref(), Some("2"));
-    assert_eq!(rows[2].get::<Option<String>, _>("val"), None, "DELETE value must be null");
+    assert_eq!(
+        rows[2].get::<Option<String>, _>("val"),
+        None,
+        "DELETE value must be null"
+    );
 
     let revs: Vec<i64> = rows.iter().map(|r| r.get::<i64, _>("rev")).collect();
-    assert!(revs[0] < revs[1] && revs[1] < revs[2], "revision must strictly increment: {revs:?}");
+    assert!(
+        revs[0] < revs[1] && revs[1] < revs[2],
+        "revision must strictly increment: {revs:?}"
+    );
 
     cleanup(&pool, &ns).await;
 }
@@ -299,8 +308,9 @@ async fn trigger_payload_matches_rust_contract_shape() {
     for (raw_payload, (op, value)) in raw.iter().zip(expected) {
         // (1) The trigger's JSON deserializes into the Rust contract type — proves
         // field-name compatibility and the DELETE null → Option::None round-trip.
-        let changed: configevents::Changed = serde_json::from_str(raw_payload)
-            .unwrap_or_else(|e| panic!("trigger payload must deserialize into configevents::Changed ({op}): {e}\n{raw_payload}"));
+        let changed: configevents::Changed = serde_json::from_str(raw_payload).unwrap_or_else(|e| {
+            panic!("trigger payload must deserialize into configevents::Changed ({op}): {e}\n{raw_payload}")
+        });
         assert_eq!(changed.namespace, ns);
         assert_eq!(changed.key, "k");
         assert_eq!(changed.operation, op);
@@ -366,13 +376,20 @@ async fn large_value_write_does_not_abort_on_notify_cap() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(val.as_deref(), Some(big_value.as_str()), "durable event must keep the full value");
+    assert_eq!(
+        val.as_deref(),
+        Some(big_value.as_str()),
+        "durable event must keep the full value"
+    );
 
     // A normal small write on the same namespace still round-trips (revision/refresh not
     // wedged by the earlier large write).
     svc.set(&ns, "small", "ok").await.unwrap();
     let (revision2, settings2) = svc.load_snapshot().await.unwrap();
-    assert!(revision2 > revision, "a later write must yield a strictly greater revision");
+    assert!(
+        revision2 > revision,
+        "a later write must yield a strictly greater revision"
+    );
     svc.apply(revision2, settings2);
     assert_eq!(svc.get(&ns, "small").as_deref(), Some("ok"));
 
@@ -393,7 +410,11 @@ async fn snapshot_reports_revision_and_settings() {
     let snap1 = configapi::ConfigSnapshot::snapshot(&*svc).await.unwrap();
     let mine = |s: &configapi::Setting| s.namespace == ns;
     assert!(
-        snap1.settings.iter().filter(|s| mine(s)).any(|s| s.key == "a" && s.value == "1"),
+        snap1
+            .settings
+            .iter()
+            .filter(|s| mine(s))
+            .any(|s| s.key == "a" && s.value == "1"),
         "snapshot must include the just-written setting"
     );
     assert!(snap1.revision >= 1);
@@ -428,13 +449,12 @@ async fn set_tx_writer_label_does_not_leak_into_later_writes() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT operation, by FROM config.setting_history WHERE namespace = $1 ORDER BY revision",
-    )
-    .bind(&ns)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT operation, by FROM config.setting_history WHERE namespace = $1 ORDER BY revision")
+            .bind(&ns)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     let (role,): (String,) = sqlx::query_as("SELECT session_user::text")
         .fetch_one(&pool)
         .await
@@ -515,11 +535,10 @@ async fn trigger_and_native_writer_share_position_semantics() {
     let Some(pool) = test_pool().await else { return };
     let ns = unique_ns(&pool).await;
 
-    let generation: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let generation: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     // Writer B — the config trigger: two settings in ONE transaction. Both events must
     // carry this tx's xid and increasing tie_breakers (append order).
@@ -576,7 +595,11 @@ async fn trigger_and_native_writer_share_position_semantics() {
 
     // Every writer reads the SAME generation under the shared advisory lock.
     for r in [a, b, native] {
-        assert_eq!(r.get::<i64, _>("generation"), generation, "generation mismatch across writers");
+        assert_eq!(
+            r.get::<i64, _>("generation"),
+            generation,
+            "generation mismatch across writers"
+        );
     }
     // xid = pg_current_xact_id() of the writing tx: the two trigger events share tx B's
     // xid; the native event carries tx A's xid; the two are distinct transactions.
@@ -617,16 +640,17 @@ async fn migrate_seeds_config_changed_history_contract() {
     .fetch_optional(&pool)
     .await
     .unwrap();
-    let (policy, days) =
-        row.expect("config.changed history_contracts row must exist after Module::migrate");
+    let (policy, days) = row.expect("config.changed history_contracts row must exist after Module::migrate");
     assert_eq!(policy, "min_retention");
-    assert_eq!(days, 7, "must match configevents::CHANGED's declared HistoryPolicy::MinRetention{{days:7}}");
+    assert_eq!(
+        days, 7,
+        "must match configevents::CHANGED's declared HistoryPolicy::MinRetention{{days:7}}"
+    );
 
     // Idempotent: migrating again must not error (ON CONFLICT DO NOTHING + a matching
     // read-back never drifts against its own contract).
     m.migrate(&ctx).await.unwrap();
 }
-
 
 // ---- Per-key revision stamp (D1) ---------------------------------------
 
@@ -668,11 +692,17 @@ async fn stamp_equals_event_revision_and_upsert_conflict_emits_once() {
     svc.set(&ns, "k", "1").await.unwrap(); // insert
     let rev1 = row_revision(&pool, &ns, "k").await;
     assert!(rev1 >= 1, "a stamped revision is >= 1: {rev1}");
-    assert_eq!(changed_events(&pool, &ns).await, vec![("k".into(), "insert".into(), rev1)]);
+    assert_eq!(
+        changed_events(&pool, &ns).await,
+        vec![("k".into(), "insert".into(), rev1)]
+    );
 
     svc.set(&ns, "k", "2").await.unwrap(); // upsert hitting ON CONFLICT DO UPDATE
     let rev2 = row_revision(&pool, &ns, "k").await;
-    assert!(rev2 > rev1, "the conflict path must stamp a greater revision: {rev2} !> {rev1}");
+    assert!(
+        rev2 > rev1,
+        "the conflict path must stamp a greater revision: {rev2} !> {rev1}"
+    );
     assert_eq!(
         changed_events(&pool, &ns).await,
         vec![("k".into(), "insert".into(), rev1), ("k".into(), "update".into(), rev2)],
@@ -708,13 +738,12 @@ async fn insert_do_nothing_on_existing_key_leaves_row_and_emits_nothing() {
     .rows_affected();
     assert_eq!(affected, 0, "DO NOTHING on an existing key writes no row");
 
-    let (value, revision): (String, i64) = sqlx::query_as(
-        "SELECT value, revision FROM config.settings WHERE namespace = $1 AND key = 'k'",
-    )
-    .bind(&ns)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (value, revision): (String, i64) =
+        sqlx::query_as("SELECT value, revision FROM config.settings WHERE namespace = $1 AND key = 'k'")
+            .bind(&ns)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!((value.as_str(), revision), ("orig", stamp), "the row is untouched");
     assert_eq!(
         changed_events(&pool, &ns).await,
@@ -908,13 +937,11 @@ async fn upsert_takes_the_row_lock_before_the_revision_lock() {
     }
     assert!(blocked, "the upsert waits on the row lock holder holds");
 
-    let update = sqlx::query(
-        "UPDATE config.settings SET value = 'held' WHERE namespace = $1 AND key = 'k'",
-    )
-    .bind(&ns)
-    .execute(&mut *holder)
-    .await
-    .map_err(|e| format!("{e:#}"));
+    let update = sqlx::query("UPDATE config.settings SET value = 'held' WHERE namespace = $1 AND key = 'k'")
+        .bind(&ns)
+        .execute(&mut *holder)
+        .await
+        .map_err(|e| format!("{e:#}"));
     if update.is_ok() {
         holder.commit().await.unwrap();
     } else {
@@ -927,18 +954,13 @@ async fn upsert_takes_the_row_lock_before_the_revision_lock() {
     assert!(update.is_ok(), "holder's UPDATE commits (no deadlock): {update:?}");
     assert!(upserted.is_ok(), "the upsert commits (no deadlock): {upserted:?}");
 
-    let value: String =
-        sqlx::query_scalar("SELECT value FROM config.settings WHERE namespace = $1 AND key = 'k'")
-            .bind(&ns)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(value, "upserted", "the upsert ran after holder's UPDATE");
-    let ops: Vec<String> = changed_events(&pool, &ns)
+    let value: String = sqlx::query_scalar("SELECT value FROM config.settings WHERE namespace = $1 AND key = 'k'")
+        .bind(&ns)
+        .fetch_one(&pool)
         .await
-        .into_iter()
-        .map(|e| e.1)
-        .collect();
+        .unwrap();
+    assert_eq!(value, "upserted", "the upsert ran after holder's UPDATE");
+    let ops: Vec<String> = changed_events(&pool, &ns).await.into_iter().map(|e| e.1).collect();
     assert_eq!(ops, ["insert", "update", "update"], "one event per committed write");
 
     cleanup(&pool, &ns).await;

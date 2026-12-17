@@ -18,9 +18,22 @@ fn with_steps(steps: &str) -> String {
 fn good_plan_parses_into_title_status_slug_and_steps() {
     let plan = parse("f.md", FILE, GOOD, None).unwrap();
     let (md, steps) = (&plan.markdown, &plan.markdown.plan.steps);
-    assert_eq!((md.plan.title.as_str(), plan.slug.as_str(), plan.doc_type), ("Demo plan", "demo", "plan"));
-    let ids: Vec<_> = steps.iter().map(|s| (s.id.as_str(), s.key.as_deref(), s.title.as_str())).collect();
-    assert_eq!(ids, [("1", None, "first"), ("2", Some("TRK-7"), "second"), ("2a", None, "third")]);
+    assert_eq!(
+        (md.plan.title.as_str(), plan.slug.as_str(), plan.doc_type),
+        ("Demo plan", "demo", "plan")
+    );
+    let ids: Vec<_> = steps
+        .iter()
+        .map(|s| (s.id.as_str(), s.key.as_deref(), s.title.as_str()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            ("1", None, "first"),
+            ("2", Some("TRK-7"), "second"),
+            ("2a", None, "third")
+        ]
+    );
     assert_eq!(steps[0].tags, ["core-implementer", "opus", "medium"]);
     let text = |n: usize| &md.text[md.spans.steps[n].start..md.spans.steps[n].end];
     assert_eq!(md.spans.steps[0].line, 11);
@@ -74,7 +87,13 @@ fn forbidden_heading_forms_are_errors_with_their_line() {
 #[test]
 fn a_step_heading_outside_steps_and_a_missing_steps_section_are_errors() {
     let found = errors("# T\n\nStatus: draft\n\n## Other\n\n### Step 1: x [a]\n");
-    assert_eq!(found, ["f.md:1: missing `## Steps` section", "f.md:7: a step heading belongs inside `## Steps`"]);
+    assert_eq!(
+        found,
+        [
+            "f.md:1: missing `## Steps` section",
+            "f.md:7: a step heading belongs inside `## Steps`"
+        ]
+    );
 }
 
 #[test]
@@ -82,17 +101,34 @@ fn duplicate_and_repeated_key_ids_are_errors_and_order_is_free() {
     let dup = errors(&with_steps("### Step 1: a [t]\n### Step 1: b [t]\n"));
     assert_eq!(dup, ["f.md:8: step id 1 repeats line 7"]);
     // Position is the order: non-ascending unique ids parse, a repeat is the only error.
-    let down = errors(&with_steps("### Step 2: a [t]\n### Step 1: b [t]\n### Step 2a: c [t]\n### Step 2: d [t]\n"));
+    let down = errors(&with_steps(
+        "### Step 2: a [t]\n### Step 1: b [t]\n### Step 2a: c [t]\n### Step 2: d [t]\n",
+    ));
     assert_eq!(down, ["f.md:10: step id 2 repeats line 7"]);
-    assert!(parse("f.md", FILE, &with_steps("### Step 3b: a [t]\n### Step 3a: b [t]\n"), None).is_ok());
+    assert!(parse(
+        "f.md",
+        FILE,
+        &with_steps("### Step 3b: a [t]\n### Step 3a: b [t]\n"),
+        None
+    )
+    .is_ok());
     let keys = errors(&with_steps("### Step 1 (TRK-1): a [t]\n### Step 2 (TRK-1): b [t]\n"));
     assert_eq!(keys, ["f.md:8: key TRK-1 repeats line 7"]);
-    assert!(parse("f.md", FILE, &with_steps("### Step 9: a [t]\n### Step 10: b [t]\n"), None).is_ok());
+    assert!(parse(
+        "f.md",
+        FILE,
+        &with_steps("### Step 9: a [t]\n### Step 10: b [t]\n"),
+        None
+    )
+    .is_ok());
 }
 
 #[test]
 fn title_status_and_file_name_are_checked() {
-    assert_eq!(errors("Status: draft\n\n## Steps\n"), ["f.md:1: missing `# <title>` line"]);
+    assert_eq!(
+        errors("Status: draft\n\n## Steps\n"),
+        ["f.md:1: missing `# <title>` line"]
+    );
     assert!(parse("f.md", FILE, "# T\n\n## Steps\n", None).is_ok());
     let bad = parse("f.md", "notes.md", GOOD, None).unwrap_err();
     assert_eq!(bad, ["f.md:1: file name must be YYYY-MM-DD-HHMM-<slug>-plan.md"]);
@@ -102,8 +138,16 @@ fn title_status_and_file_name_are_checked() {
 
 #[test]
 fn keys_and_ids_match_the_server() {
-    for ok in ["### Step 0: x [a]", "### Step 4294967295: x [a]", "### Step 1 (TR-7): x [a]", "### Step 1 (ABCDEFGHIJ-9223372036854775807): x [a]"] {
-        assert!(parse("f.md", FILE, &with_steps(&format!("{ok}\n")), None).is_ok(), "{ok}");
+    for ok in [
+        "### Step 0: x [a]",
+        "### Step 4294967295: x [a]",
+        "### Step 1 (TR-7): x [a]",
+        "### Step 1 (ABCDEFGHIJ-9223372036854775807): x [a]",
+    ] {
+        assert!(
+            parse("f.md", FILE, &with_steps(&format!("{ok}\n")), None).is_ok(),
+            "{ok}"
+        );
     }
 }
 
@@ -146,13 +190,27 @@ fn size_limits_are_errors() {
     assert!(parse("f.md", FILE, &edge, None).is_ok());
     let body = format!("{GOOD}{}", "z".repeat(MAX_DOC_BODY_BYTES));
     assert!(errors(&body)[0].starts_with("f.md:1: the file is "));
-    let many: String = (1..=MAX_DOC_STEPS + 1).map(|n| format!("### Step {n}: s [t]\n")).collect();
-    assert_eq!(errors(&with_steps(&many)), [format!("f.md:5: {} steps, over {MAX_DOC_STEPS}", MAX_DOC_STEPS + 1)]);
+    let many: String = (1..=MAX_DOC_STEPS + 1)
+        .map(|n| format!("### Step {n}: s [t]\n"))
+        .collect();
+    assert_eq!(
+        errors(&with_steps(&many)),
+        [format!("f.md:5: {} steps, over {MAX_DOC_STEPS}", MAX_DOC_STEPS + 1)]
+    );
 }
 
 #[test]
 fn a_tag_outside_the_list_is_an_error_and_no_list_allows_any() {
-    let allowed: Vec<String> = ["core-implementer", "opus", "medium", "docs-writer", "sonnet", "test-author"].map(String::from).to_vec();
+    let allowed: Vec<String> = [
+        "core-implementer",
+        "opus",
+        "medium",
+        "docs-writer",
+        "sonnet",
+        "test-author",
+    ]
+    .map(String::from)
+    .to_vec();
     assert!(parse("f.md", FILE, GOOD, Some(&allowed)).is_ok());
     let text = with_steps("### Step 1: a [core-implementer, gpt-9]\n");
     let found = parse("f.md", FILE, &text, Some(&allowed)).unwrap_err();
@@ -172,7 +230,14 @@ fn tags_toml_collects_every_array_string_and_skips_comments() {
 fn the_repos_own_tags_file_parses_and_allows_what_its_plans_use() {
     let text = include_str!("../../../.agents/shared/plan-tags.toml");
     let tags = parse_tags(text).unwrap();
-    for tag in ["core-implementer", "docs-writer", "test-author", "opus", "sonnet", "medium"] {
+    for tag in [
+        "core-implementer",
+        "docs-writer",
+        "test-author",
+        "opus",
+        "sonnet",
+        "medium",
+    ] {
         assert!(tags.iter().any(|known| known == tag), "{tag}");
     }
 }
@@ -197,9 +262,23 @@ fn load_allowed_reads_the_git_roots_file_only_when_present() {
 fn version_line_under_status_parses_and_absent_is_zero() {
     let with = GOOD.replace("Status: draft\n", "Status: draft\nVersion: 12\n");
     let plan = parse("f.md", FILE, &with, None).unwrap();
-    assert_eq!((plan.markdown.plan.version, &plan.markdown.spans.status_lines[..], plan.markdown.spans.version_line), (12, &[3][..], Some(4)));
+    assert_eq!(
+        (
+            plan.markdown.plan.version,
+            &plan.markdown.spans.status_lines[..],
+            plan.markdown.spans.version_line
+        ),
+        (12, &[3][..], Some(4))
+    );
     let plan = parse("f.md", FILE, GOOD, None).unwrap();
-    assert_eq!((plan.markdown.plan.version, &plan.markdown.spans.status_lines[..], plan.markdown.spans.version_line), (0, &[3][..], None));
+    assert_eq!(
+        (
+            plan.markdown.plan.version,
+            &plan.markdown.spans.status_lines[..],
+            plan.markdown.spans.version_line
+        ),
+        (0, &[3][..], None)
+    );
 }
 
 #[test]
@@ -207,10 +286,21 @@ fn a_file_without_status_parses_with_version_under_the_title() {
     let text = "# Demo plan\nVersion: 7\n\n## Steps\n\n### Step 1: a [x]\n";
     let plan = parse("f.md", FILE, text, None).unwrap();
     let spans = &plan.markdown.spans;
-    assert_eq!((plan.markdown.plan.version, spans.title_line, spans.status_lines.len(), spans.version_line), (7, 1, 0, Some(2)));
+    assert_eq!(
+        (
+            plan.markdown.plan.version,
+            spans.title_line,
+            spans.status_lines.len(),
+            spans.version_line
+        ),
+        (7, 1, 0, Some(2))
+    );
     assert!(plan.warnings.is_empty());
     let bare = parse("f.md", FILE, "# Demo plan\n\n## Steps\n\n### Step 1: a [x]\n", None).unwrap();
-    assert_eq!((bare.markdown.plan.version, bare.markdown.spans.version_line), (0, None));
+    assert_eq!(
+        (bare.markdown.plan.version, bare.markdown.spans.version_line),
+        (0, None)
+    );
 }
 
 #[test]
@@ -219,7 +309,11 @@ fn a_status_line_is_a_warning_and_the_old_version_position_still_parses() {
     let plan = parse("f.md", FILE, &with, None).unwrap();
     assert_eq!(plan.markdown.plan.version, 12);
     assert_eq!(plan.warnings.len(), 1);
-    assert!(plan.warnings[0].starts_with("f.md:3: ") && plan.warnings[0].contains("tracker doc status"), "{:?}", plan.warnings);
+    assert!(
+        plan.warnings[0].starts_with("f.md:3: ") && plan.warnings[0].contains("tracker doc status"),
+        "{:?}",
+        plan.warnings
+    );
     // Any status value is accepted: it is not read.
     let odd = GOOD.replace("Status: draft", "Status: nonsense");
     assert!(parse("f.md", FILE, &odd, None).is_ok());
@@ -228,24 +322,57 @@ fn a_status_line_is_a_warning_and_the_old_version_position_still_parses() {
 #[test]
 fn malformed_or_misplaced_version_lines_are_errors_with_their_line() {
     for (text, line, message) in [
-        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: -1\n"), 4, "not a non-negative integer"),
-        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: x\n"), 4, "not a non-negative integer"),
-        (GOOD.replace("Status: draft\n", "Status: draft\nVersion:\n"), 4, "not a non-negative integer"),
-        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 99999999999999999999\n"), 4, "does not fit an i64"),
-        (GOOD.replace("Status: draft\n", "Status: draft\n\nVersion: 1\n"), 5, "directly under"),
-        (GOOD.replace("Status: draft\n", "Status: draft\nVersion: 1\nVersion: 2\n"), 5, "a second"),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\nVersion: -1\n"),
+            4,
+            "not a non-negative integer",
+        ),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\nVersion: x\n"),
+            4,
+            "not a non-negative integer",
+        ),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\nVersion:\n"),
+            4,
+            "not a non-negative integer",
+        ),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\nVersion: 99999999999999999999\n"),
+            4,
+            "does not fit an i64",
+        ),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\n\nVersion: 1\n"),
+            5,
+            "directly under",
+        ),
+        (
+            GOOD.replace("Status: draft\n", "Status: draft\nVersion: 1\nVersion: 2\n"),
+            5,
+            "a second",
+        ),
     ] {
         let found = errors(&text);
-        assert!(found.iter().any(|e| e.starts_with(&format!("f.md:{line}: ")) && e.contains(message)), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|e| e.starts_with(&format!("f.md:{line}: ")) && e.contains(message)),
+            "{found:?}"
+        );
     }
 }
 
 #[test]
 fn priority_and_area_lines_are_read_anywhere_in_the_header() {
-    let text = "# Demo plan\n\nArea: tracker\nStatus: draft\nVersion: 3\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n";
+    let text =
+        "# Demo plan\n\nArea: tracker\nStatus: draft\nVersion: 3\nPriority: next\n\n## Steps\n\n### Step 1: a [x]\n";
     let plan = parse("f.md", FILE, text, None).unwrap();
     let md = &plan.markdown.plan;
-    assert_eq!((md.priority.as_str(), md.area.as_str(), md.version), ("next", "tracker", 3));
+    assert_eq!(
+        (md.priority.as_str(), md.area.as_str(), md.version),
+        ("next", "tracker", 3)
+    );
     let bare = parse("f.md", FILE, GOOD, None).unwrap().markdown.plan;
     assert_eq!((bare.priority.as_str(), bare.area.as_str()), ("", ""));
 }
@@ -253,7 +380,10 @@ fn priority_and_area_lines_are_read_anywhere_in_the_header() {
 #[test]
 fn a_duplicate_or_empty_priority_or_area_line_is_an_error() {
     let head = |lines: &str| format!("# Demo plan\n\nStatus: draft\n{lines}\n## Steps\n\n### Step 1: a [x]\n");
-    assert_eq!(errors(&head("Priority: now\nPriority: later\n")), ["f.md:5: a second `Priority:` line"]);
+    assert_eq!(
+        errors(&head("Priority: now\nPriority: later\n")),
+        ["f.md:5: a second `Priority:` line"]
+    );
     assert_eq!(errors(&head("Area: a\nArea: b\n")), ["f.md:5: a second `Area:` line"]);
     assert_eq!(errors(&head("Priority:\n")), ["f.md:4: the `Priority:` line is empty"]);
     assert_eq!(errors(&head("Area:   \n")), ["f.md:4: the `Area:` line is empty"]);

@@ -26,14 +26,32 @@ const READONLY_TEXT: &str =
 ///   the split, SA1m-SA3m green, 0 changed and 0 stale (2026-11-22, step 19t); SA2 is red there
 ///   too since step 8b, because it requires the panel and the row menu to have loaded
 ///   (not re-run since).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[SA0{tag}] storage admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[SA0{tag}] storage admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let b = friends_user(ctx, front, &format!("sa-b-{nonce}@test.local"), &format!("SaB{nonce}")).await?;
     let (put_code, put_body) = friends_call(
@@ -107,7 +125,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // loaded (not an error state or a missing peer), a direct POST of the removed
     // storage/save.download is the portal's 404, and B's object is untouched.
     let refused = |html: &str| -> Vec<String> {
-        attr_values(html, "data-refused-action").into_iter().filter(|a| a.starts_with("storage/")).collect()
+        attr_values(html, "data-refused-action")
+            .into_iter()
+            .filter(|a| a.starts_with("storage/"))
+            .collect()
     };
     let panel_refused = refused(&s_body);
     let panel_text = text(&s_body);
@@ -128,7 +149,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         && !named_control(&menu)
         && menu_loaded;
     // An undeclared action id is the portal's 404 naming it; nothing reaches storage.
-    let csrf = extract_form_fields(&page).into_iter().find(|(k, _)| k == "_csrf").map(|(_, v)| v).unwrap_or_default();
+    let csrf = extract_form_fields(&page)
+        .into_iter()
+        .find(|(k, _)| k == "_csrf")
+        .map(|(_, v)| v)
+        .unwrap_or_default();
     if csrf.is_empty() {
         bail!("no _csrf on B's entity page: {}", cut(&page));
     }
@@ -156,13 +181,17 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // value with a non-zero leading digit (B's object is stored, so the sum is non-zero). The
     // tile sums every owner and is cached 300 s, so no exact value or lower bound is asserted.
     let (d_code, dash) = get(admin, &format!("{front}/admin")).await?;
-    let tile_url = attr_values(&dash, "hx-get").into_iter().find(|u| u.starts_with("/admin/_panel/storage/tile.used"));
+    let tile_url = attr_values(&dash, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_panel/storage/tile.used"));
     let (t_code, tile) = match &tile_url {
         Some(u) => get(admin, &format!("{front}{u}")).await?,
         None => (0, String::new()),
     };
     let value = kpi_value(&tile);
-    let value_ok = value.as_deref().is_some_and(|v| v.chars().next().is_some_and(|c| ('1'..='9').contains(&c)));
+    let value_ok = value
+        .as_deref()
+        .is_some_and(|v| v.chars().next().is_some_and(|c| ('1'..='9').contains(&c)));
     p.check(
         &format!("[SA3{tag}] dashboard draws the Cloud saves used tile with a non-zero byte sum"),
         d_code == 200
@@ -182,7 +211,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 /// Whether an aria-label in `html` names a download or Delete control: an icon-only action
 /// carries its label there and nowhere in the visible text.
 fn named_control(html: &str) -> bool {
-    attr_values(html, "aria-label").iter().any(|l| l.contains("Download") || l.contains("Delete"))
+    attr_values(html, "aria-label")
+        .iter()
+        .any(|l| l.contains("Download") || l.contains("Delete"))
 }
 
 /// Every hx-get, hx-post and data-menu-url value in `html` that targets a storage action.

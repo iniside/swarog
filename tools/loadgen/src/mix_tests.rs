@@ -5,8 +5,16 @@ use crate::fronts::{fill_path, route};
 
 #[test]
 fn the_weights_sum_to_the_read_and_write_totals() {
-    let reads: u32 = MIX.iter().filter(|entry| !entry.action.is_write()).map(|entry| entry.weight).sum();
-    let writes: u32 = MIX.iter().filter(|entry| entry.action.is_write()).map(|entry| entry.weight).sum();
+    let reads: u32 = MIX
+        .iter()
+        .filter(|entry| !entry.action.is_write())
+        .map(|entry| entry.weight)
+        .sum();
+    let writes: u32 = MIX
+        .iter()
+        .filter(|entry| entry.action.is_write())
+        .map(|entry| entry.weight)
+        .sum();
     assert_eq!((reads, writes), (READ_WEIGHT, WRITE_WEIGHT));
     assert_eq!(total_weight(), READ_WEIGHT + WRITE_WEIGHT);
 }
@@ -16,7 +24,10 @@ fn pick_lands_on_each_entry_exactly_its_weight_times() {
     let mut landed = vec![0u32; MIX.len()];
     for roll in 0..u64::from(total_weight()) * 3 {
         let action = pick(roll);
-        let index = MIX.iter().position(|entry| std::ptr::eq(&entry.action, action)).expect("a MIX entry");
+        let index = MIX
+            .iter()
+            .position(|entry| std::ptr::eq(&entry.action, action))
+            .expect("a MIX entry");
         landed[index] += 1;
     }
     let expected: Vec<u32> = MIX.iter().map(|entry| entry.weight * 3).collect();
@@ -26,7 +37,10 @@ fn pick_lands_on_each_entry_exactly_its_weight_times() {
 #[test]
 fn every_op_is_in_the_catalog_with_the_auth_loadgen_expects() {
     for op in all_ops() {
-        let row = OPERATIONS.iter().find(|row| row.method == op).unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
+        let row = OPERATIONS
+            .iter()
+            .find(|row| row.method == op)
+            .unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
         let expected = if ANONYMOUS_OPS.contains(&op) { "none" } else { "user" };
         assert_eq!(row.auth, expected, "{op}");
     }
@@ -42,7 +56,11 @@ fn every_read_body_fills_its_route() {
             let row = route(op);
             let mut body = body();
             fill_path(row, &mut body);
-            assert_eq!(body.is_null(), row.verb == "GET", "{op}: a GET sends no body, any other verb sends one");
+            assert_eq!(
+                body.is_null(),
+                row.verb == "GET",
+                "{op}: a GET sends no body, any other verb sends one"
+            );
         }
     }
 }
@@ -75,7 +93,9 @@ fn every_write_and_setup_body_fills_its_route() {
 fn a_ws_user_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket() {
     let ws = cells(&[Front::Ws]);
     assert!(ws.contains(&(Front::Ws, WS_SETUP_GUEST)));
-    assert!(!ws.iter().any(|(front, op)| *front == Front::Http || *op == "accounts.createGuest"));
+    assert!(!ws
+        .iter()
+        .any(|(front, op)| *front == Front::Http || *op == "accounts.createGuest"));
     assert!(ws.contains(&(Front::Ws, REFRESH_OP)));
     let all = cells(&Front::ALL);
     assert_eq!(all.iter().filter(|(_, op)| *op == "accounts.createGuest").count(), 2);
@@ -85,7 +105,10 @@ fn a_ws_user_records_its_guest_in_a_setup_cell_and_refreshes_over_its_socket() {
 #[test]
 fn the_party_hold_ops_are_in_the_catalog_and_only_in_a_hold_run() {
     for op in PARTY_HOLD_OPS {
-        let row = OPERATIONS.iter().find(|row| row.method == *op).unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
+        let row = OPERATIONS
+            .iter()
+            .find(|row| row.method == *op)
+            .unwrap_or_else(|| panic!("{op} is not in opscatalog::OPERATIONS"));
         assert_eq!(row.auth, "user", "{op}");
         assert!(!all_ops().contains(op), "{op} is called only with --party-hold-secs");
         assert!(all_ops_for(true).contains(op), "{op}");

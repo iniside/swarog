@@ -136,8 +136,7 @@ pub trait User: Send + Sync {
     /// [`opsapi::Status::Conflict`]; a directory outage is
     /// [`opsapi::Status::Unavailable`].
     #[http(verb = "POST", path = "/party/invite", auth = "user", success = 201)]
-    async fn invite(&self, identity: Identity, target_handle: String)
-        -> Result<InviteView, Error>;
+    async fn invite(&self, identity: Identity, target_handle: String) -> Result<InviteView, Error>;
 
     /// The caller's own unexpired invites.
     #[http(verb = "POST", path = "/party/invites", auth = "user", success = 200)]
@@ -173,8 +172,7 @@ pub trait User: Send + Sync {
     /// self-promote is also `Invalid`. Otherwise a non-leader caller or a target not in the
     /// caller's party is [`opsapi::Status::NotFound`].
     #[http(verb = "POST", path = "/party/promote", auth = "user", success = 200)]
-    async fn promote(&self, identity: Identity, user_id: String)
-        -> Result<PartyView, Error>;
+    async fn promote(&self, identity: Identity, user_id: String) -> Result<PartyView, Error>;
 
     /// Sets the caller's own ready state to [`READY`] or [`NOT_READY`]; any other value is
     /// [`opsapi::Status::Invalid`]. A caller in no party is [`opsapi::Status::NotFound`].

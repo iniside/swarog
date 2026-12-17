@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use authzapi::Principal;
 use lorehubapi::reasons::{MALFORMED_USER, TOO_MANY_IDS};
-use lorehubapi::{UserProfile, UserProfiles, MAX_USER_ID_BYTES, MAX_USER_IDS};
+use lorehubapi::{UserProfile, UserProfiles, MAX_USER_IDS, MAX_USER_ID_BYTES};
 use opsapi::Error;
 
 use crate::catalog::KIND;
-use crate::user::LorehubUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
+use crate::user::LorehubUser;
 
 const _: () = assert!(MAX_USER_IDS <= accountsapi::MAX_LOOKUP_IDS);
 
@@ -30,7 +30,13 @@ impl LorehubUser {
         if ids.iter().any(|id| id.is_empty() || id.len() > MAX_USER_ID_BYTES) {
             return Err(Error::invalid(MALFORMED_USER));
         }
-        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+        if !self
+            .store
+            .registration(&id)
+            .await
+            .map_err(internal)?
+            .is_some_and(|r| r.granted)
+        {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
         let held = self.query.actions(caller, KIND.to_string(), Some(repository)).await?;

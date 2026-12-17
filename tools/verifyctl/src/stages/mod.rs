@@ -249,10 +249,7 @@ pub(crate) fn temp_dir(parent: &Path, label: &str) -> Result<PathBuf> {
 
 /// Replaces a fully-rendered baseline set while retaining enough state to recover after
 /// an interrupted replacement. Every proposal is validated before the first tracked write.
-pub(crate) fn replace_recoverably(
-    root: &Path,
-    proposals: &[(PathBuf, Option<PathBuf>)],
-) -> Result<()> {
+pub(crate) fn replace_recoverably(root: &Path, proposals: &[(PathBuf, Option<PathBuf>)]) -> Result<()> {
     let state = root.join("run/verify/bless-transaction");
     recover_replacement(root, &state)?;
     for source in proposals.iter().filter_map(|(_, source)| source.as_ref()) {
@@ -287,8 +284,7 @@ pub(crate) fn replace_recoverably(
     std::fs::write(state.join("manifest.tsv"), manifest)?;
     let result = (|| -> Result<()> {
         for (index, (relative, source)) in proposals.iter().enumerate() {
-            if std::env::var("VERIFYCTL_BLESS_FAIL_AT").ok().as_deref() == Some(&index.to_string())
-            {
+            if std::env::var("VERIFYCTL_BLESS_FAIL_AT").ok().as_deref() == Some(&index.to_string()) {
                 bail!("injected replacement failure at {index}");
             }
             let target = root.join(relative);
@@ -353,12 +349,7 @@ mod tests {
 
     #[test]
     fn stage_manifest_is_frozen() {
-        let names = |level| {
-            manifest(level, false)
-                .iter()
-                .map(|s| s.id.name())
-                .collect::<Vec<_>>()
-        };
+        let names = |level| manifest(level, false).iter().map(|s| s.id.name()).collect::<Vec<_>>();
         assert_eq!(
             names(crate::cli::Level::Fast),
             vec![
@@ -468,14 +459,8 @@ mod tests {
         // current host, at most one of these declares itself exempt.
         let on_windows = Platform::current() == Some(Platform::Windows);
         let on_macos = Platform::current() == Some(Platform::MacOs);
-        assert_eq!(
-            stage(StageId::Fuzz).platform_short_circuit().is_some(),
-            on_windows
-        );
-        assert_eq!(
-            stage(StageId::CSharp).platform_short_circuit().is_some(),
-            on_macos
-        );
+        assert_eq!(stage(StageId::Fuzz).platform_short_circuit().is_some(), on_windows);
+        assert_eq!(stage(StageId::CSharp).platform_short_circuit().is_some(), on_macos);
         // No BLOCKING (or SLOW) stage may carry a platform exemption: only an
         // ADVISORY stage may platform-escape green (`Summary::failed`).
         for s in BLOCKING.iter().chain(SLOW) {
@@ -508,14 +493,8 @@ mod tests {
             )
             .is_err());
             std::env::remove_var("VERIFYCTL_BLESS_FAIL_AT");
-            assert_eq!(
-                std::fs::read_to_string(root.join("tracked/a")).unwrap(),
-                "old-a"
-            );
-            assert_eq!(
-                std::fs::read_to_string(root.join("tracked/b")).unwrap(),
-                "old-b"
-            );
+            assert_eq!(std::fs::read_to_string(root.join("tracked/a")).unwrap(), "old-a");
+            assert_eq!(std::fs::read_to_string(root.join("tracked/b")).unwrap(), "old-b");
         }
         let _ = std::fs::remove_dir_all(root);
     }

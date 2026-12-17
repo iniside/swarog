@@ -37,15 +37,18 @@ const RUST_ONLY_SYS: &[&str] = &["windows-sys"];
 
 pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
     let lock_path = ctx.root.join("Cargo.lock");
-    let lock = std::fs::read_to_string(&lock_path)
-        .with_context(|| format!("read {}", lock_path.display()))?;
+    let lock = std::fs::read_to_string(&lock_path).with_context(|| format!("read {}", lock_path.display()))?;
     let mut findings = lock_findings(&lock);
     findings.extend(lore_wire_tree_findings(ctx)?);
     for finding in &findings {
         eprintln!("verifyctl: dep-invariants: {finding}");
         ctx.note(finding)?;
     }
-    Ok(if findings.is_empty() { Outcome::Pass } else { Outcome::Fail })
+    Ok(if findings.is_empty() {
+        Outcome::Pass
+    } else {
+        Outcome::Fail
+    })
 }
 
 /// Runs `cargo tree -p lore-wire` and returns what is wrong with its dependencies,
@@ -67,8 +70,7 @@ fn lore_wire_tree_findings(ctx: &mut Context<'_>) -> Result<Vec<String>> {
 
 fn read_log(ctx: &Context<'_>, stream: &str) -> Result<String> {
     let log = ctx.stage_log(TREE_LABEL, stream);
-    std::fs::read_to_string(&log)
-        .with_context(|| format!("read cargo tree output {}", log.display()))
+    std::fs::read_to_string(&log).with_context(|| format!("read cargo tree output {}", log.display()))
 }
 
 /// The `(name, version)` of every `[[package]]` in a `Cargo.lock`.

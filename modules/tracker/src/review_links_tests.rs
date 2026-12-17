@@ -106,7 +106,11 @@ fn work_push(message: &str) -> lorehubevents::BranchPushed {
         pushed_by: Some(ALICE.into()),
         revision_number: None,
         first_push: false,
-        revisions: vec![PushedRevision { signature: SIG1.into(), message: message.into(), ..PushedRevision::default() }],
+        revisions: vec![PushedRevision {
+            signature: SIG1.into(),
+            message: message.into(),
+            ..PushedRevision::default()
+        }],
         revisions_truncated: false,
         on_default_branch: false,
     }
@@ -116,7 +120,11 @@ macro_rules! deliver {
     ($handler:expr) => {{
         let pool = pool().await;
         let mut tx = pool.begin().await.unwrap();
-        let answer = $handler(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }).await;
+        let answer = $handler(Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        })
+        .await;
         if answer.is_ok() {
             tx.commit().await.unwrap();
         }
@@ -153,7 +161,13 @@ async fn links(item: &Item) -> Vec<Link> {
 }
 
 fn review_link(by: &str) -> Link {
-    ("lore-review".into(), MR.into(), "review".into(), Some(MR.into()), Some(by.into()))
+    (
+        "lore-review".into(),
+        MR.into(),
+        "review".into(),
+        Some(MR.into()),
+        Some(by.into()),
+    )
 }
 
 /// `(state, intents, applied intents)` of the item.
@@ -196,11 +210,12 @@ async fn an_opened_merge_request_links_and_an_edit_adds_and_never_removes() {
     deliver_opened(opened("Otters for SWG-1", "and nothing else")).await;
     assert_eq!(links(&items[0]).await, vec![review_link(ALICE)]);
     assert_eq!(links(&items[1]).await, vec![]);
-    let history: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.item_history WHERE item_id = $1::uuid AND reason = 'review'")
-        .bind(&items[0].id)
-        .fetch_one(&pool().await)
-        .await
-        .unwrap();
+    let history: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tracker.item_history WHERE item_id = $1::uuid AND reason = 'review'")
+            .bind(&items[0].id)
+            .fetch_one(&pool().await)
+            .await
+            .unwrap();
     assert_eq!(history, 1);
 
     // The edit drops SWG-1 and names SWG-2: SWG-2 links as the editor, SWG-1 keeps its link.
@@ -218,14 +233,32 @@ async fn a_work_branch_fix_then_a_writers_merge_closes_once() {
     let f = fixture().await;
     let items = project(&f, "SWG", 2).await;
     deliver_work_push(f.authz.clone(), work_push("fixes SWG-1")).await;
-    assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0), "a work branch only records");
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 1, 0),
+        "a work branch only records"
+    );
 
     let event = merged("Otters", "Resolves: SWG-2", Some(ALICE));
     deliver_merged(f.authz.clone(), event.clone()).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1), "the branch's commit intent closes");
-    assert_eq!(closed(&items[1]).await, ("done".into(), 1, 1), "the description's keyword closes");
-    assert_eq!(review_closes(&items[0]).await, vec![(Some(ALICE.into()), Some(SIG1.into()))]);
-    assert_eq!(review_closes(&items[1]).await, vec![(Some(ALICE.into()), Some(MR.into()))]);
+    assert_eq!(
+        closed(&items[0]).await,
+        ("done".into(), 1, 1),
+        "the branch's commit intent closes"
+    );
+    assert_eq!(
+        closed(&items[1]).await,
+        ("done".into(), 1, 1),
+        "the description's keyword closes"
+    );
+    assert_eq!(
+        review_closes(&items[0]).await,
+        vec![(Some(ALICE.into()), Some(SIG1.into()))]
+    );
+    assert_eq!(
+        review_closes(&items[1]).await,
+        vec![(Some(ALICE.into()), Some(MR.into()))]
+    );
     assert_eq!(links(&items[1]).await, vec![review_link(ALICE)]);
 
     // A human reopens; the redelivered merge closes nothing again.
@@ -244,18 +277,34 @@ async fn a_merge_with_no_merger_or_by_a_reader_only_links_and_records() {
     let project_id = f.row("SWG").await.unwrap().id;
     f.authz.grants(BOB, &project_id, trackerapi::VIEWER_ROLE);
     deliver_work_push(f.authz.clone(), work_push("fixes SWG-1")).await;
-    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", None)).await.unwrap();
+    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", None))
+        .await
+        .unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0));
     assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0));
-    let unlinked = (String::from("lore-review"), MR.to_string(), String::from("review"), Some(MR.to_string()), None);
+    let unlinked = (
+        String::from("lore-review"),
+        MR.to_string(),
+        String::from("review"),
+        Some(MR.to_string()),
+        None,
+    );
     assert_eq!(links(&items[1]).await, vec![unlinked]);
 
-    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", Some(BOB))).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0), "a reader closes nothing");
+    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", Some(BOB)))
+        .await
+        .unwrap();
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 1, 0),
+        "a reader closes nothing"
+    );
     assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0));
 
     // A writer's merge of the same request applies the intents waiting on the branch.
-    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", Some(ALICE))).await.unwrap();
+    deliver_merged(f.authz.clone(), merged("fixes SWG-2", "", Some(ALICE)))
+        .await
+        .unwrap();
     assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
     assert_eq!(closed(&items[1]).await, ("done".into(), 1, 1));
 }
@@ -268,19 +317,31 @@ async fn a_merge_closes_only_its_own_branch_and_authz_down_commits_nothing() {
     let mut other = merged("Otters", "", Some(ALICE));
     other.source_branch = "44444444444444444444444444444444".into();
     deliver_merged(f.authz.clone(), other).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0), "another branch's merge applies nothing");
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 1, 0),
+        "another branch's merge applies nothing"
+    );
 
     let event = merged("Otters, closes SWG-1", "", Some(ALICE));
     *f.authz.down.lock().unwrap() = Some(opsapi::Error::unavailable("authz down"));
     assert!(deliver_merged(f.authz.clone(), event.clone()).await.is_err());
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0));
     let reviews = |l: Vec<Link>| l.into_iter().filter(|l| l.0 == "lore-review").count();
-    assert_eq!(reviews(links(&items[0]).await), 0, "nothing of the failed delivery commits");
+    assert_eq!(
+        reviews(links(&items[0]).await),
+        0,
+        "nothing of the failed delivery commits"
+    );
 
     *f.authz.down.lock().unwrap() = None;
     deliver_merged(f.authz.clone(), event).await.unwrap();
     assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2));
-    assert_eq!(review_closes(&items[0]).await.len(), 1, "the second intent finds the item done");
+    assert_eq!(
+        review_closes(&items[0]).await.len(),
+        1,
+        "the second intent finds the item done"
+    );
     assert_eq!(reviews(links(&items[0]).await), 1);
 }
 
@@ -298,17 +359,34 @@ async fn a_merge_into_another_branch_carries_its_intents_until_a_merge_into_the_
     *f.authz.down.lock().unwrap() = Some(opsapi::Error::unavailable("authz down"));
     deliver_merged(f.authz.clone(), into_staging.clone()).await.unwrap();
     *f.authz.down.lock().unwrap() = None;
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "the commit's intent is carried to staging");
-    assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0), "the request's own key is recorded on staging");
-    assert_eq!(links(&items[1]).await, vec![review_link(ALICE)], "a merge into another branch still links");
-    let on_staging: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.close_intents WHERE branch = $1 AND applied_at IS NULL")
-        .bind(staging)
-        .fetch_one(&pool().await)
-        .await
-        .unwrap();
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 2, 0),
+        "the commit's intent is carried to staging"
+    );
+    assert_eq!(
+        closed(&items[1]).await,
+        ("open".into(), 1, 0),
+        "the request's own key is recorded on staging"
+    );
+    assert_eq!(
+        links(&items[1]).await,
+        vec![review_link(ALICE)],
+        "a merge into another branch still links"
+    );
+    let on_staging: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tracker.close_intents WHERE branch = $1 AND applied_at IS NULL")
+            .bind(staging)
+            .fetch_one(&pool().await)
+            .await
+            .unwrap();
     assert_eq!(on_staging, 2);
     deliver_merged(f.authz.clone(), into_staging).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "a redelivery carries nothing twice");
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 2, 0),
+        "a redelivery carries nothing twice"
+    );
 
     // The merge of staging into the default branch closes both, once.
     let mut release = merged_from(staging, "7d7d7d7d-7d7d-7d7d-7d7d-7d7d7d7d7d7d");
@@ -316,8 +394,14 @@ async fn a_merge_into_another_branch_carries_its_intents_until_a_merge_into_the_
     deliver_merged(f.authz.clone(), release).await.unwrap();
     assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2));
     assert_eq!(closed(&items[1]).await, ("done".into(), 1, 1));
-    assert_eq!(review_closes(&items[0]).await, vec![(Some(ALICE.into()), Some(SIG1.into()))]);
-    assert_eq!(review_closes(&items[1]).await, vec![(Some(ALICE.into()), Some(MR.into()))]);
+    assert_eq!(
+        review_closes(&items[0]).await,
+        vec![(Some(ALICE.into()), Some(SIG1.into()))]
+    );
+    assert_eq!(
+        review_closes(&items[1]).await,
+        vec![(Some(ALICE.into()), Some(MR.into()))]
+    );
 }
 
 /// A merge of `branch` by ALICE, as another merge request than MR, naming no key.
@@ -340,17 +424,38 @@ async fn a_revision_on_two_branches_closes_through_either_merge_and_only_once() 
     };
     deliver_work_push(f.authz.clone(), on(BRANCH)).await;
     deliver_work_push(f.authz.clone(), on(other)).await;
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "each branch records its own intent");
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 2, 0),
+        "each branch records its own intent"
+    );
 
-    deliver_merged(f.authz.clone(), merged_from(other, "5b5b5b5b-5b5b-5b5b-5b5b-5b5b5b5b5b5b")).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("done".into(), 2, 2), "the second branch's merge closes, both rows applied");
-    assert_eq!(review_closes(&items[0]).await, vec![(Some(ALICE.into()), Some(SIG1.into()))]);
+    deliver_merged(
+        f.authz.clone(),
+        merged_from(other, "5b5b5b5b-5b5b-5b5b-5b5b-5b5b5b5b5b5b"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&items[0]).await,
+        ("done".into(), 2, 2),
+        "the second branch's merge closes, both rows applied"
+    );
+    assert_eq!(
+        review_closes(&items[0]).await,
+        vec![(Some(ALICE.into()), Some(SIG1.into()))]
+    );
 
     // A human reopens; neither the first branch's merge nor a branch carrying the revision later re-closes.
     reopen(&items[0]).await;
     deliver_merged(f.authz.clone(), merged_from(BRANCH, MR)).await.unwrap();
     deliver_work_push(f.authz.clone(), on(third)).await;
-    deliver_merged(f.authz.clone(), merged_from(third, "6c6c6c6c-6c6c-6c6c-6c6c-6c6c6c6c6c6c")).await.unwrap();
+    deliver_merged(
+        f.authz.clone(),
+        merged_from(third, "6c6c6c6c-6c6c-6c6c-6c6c-6c6c6c6c6c6c"),
+    )
+    .await
+    .unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 3, 3));
     assert_eq!(review_closes(&items[0]).await.len(), 1);
 }

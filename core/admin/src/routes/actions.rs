@@ -53,7 +53,10 @@ pub(super) async fn action_modal(
     }
     let declared = match &found.decl.then {
         _ if matches!(found.decl.point, ActionPoint::PanelForm(_)) => None,
-        Then::Form(form) => Some(StoredSpec::Form { form: Box::new(form.clone()), chrome: Chrome::default() }),
+        Then::Form(form) => Some(StoredSpec::Form {
+            form: Box::new(form.clone()),
+            chrome: Chrome::default(),
+        }),
         Then::Confirm(confirm) => Some(StoredSpec::Confirm(confirm.clone())),
         Then::Invoke | Then::Link(_) | Then::Copy => None,
     };
@@ -69,20 +72,40 @@ pub(super) async fn action_modal(
     };
     let item = actions::first(&query, render::QUERY_ITEM);
     if item.is_some_and(|i| !actions::validate_item(i)) {
-        return toast(&p, StatusCode::BAD_REQUEST, "item is empty, too long or has control characters".to_string());
+        return toast(
+            &p,
+            StatusCode::BAD_REQUEST,
+            "item is empty, too long or has control characters".to_string(),
+        );
     }
-    let posted: Vec<&str> = query.iter().filter(|(k, _)| k == render::QUERY_ITEMS).map(|(_, v)| v.as_str()).collect();
+    let posted: Vec<&str> = query
+        .iter()
+        .filter(|(k, _)| k == render::QUERY_ITEMS)
+        .map(|(_, v)| v.as_str())
+        .collect();
     let items = if posted.is_empty() {
         Vec::new()
     } else {
         if !found.decl.multi {
-            return toast(&p, StatusCode::BAD_REQUEST, format!("{module}/{action} does not run on selected rows"));
+            return toast(
+                &p,
+                StatusCode::BAD_REQUEST,
+                format!("{module}/{action} does not run on selected rows"),
+            );
         }
         if let Some(error) = controlplane::multi_decl_error(found.decl) {
-            return toast(&p, StatusCode::SERVICE_UNAVAILABLE, format!("This action cannot be opened: {error}"));
+            return toast(
+                &p,
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("This action cannot be opened: {error}"),
+            );
         }
         if item.is_some() {
-            return toast(&p, StatusCode::BAD_REQUEST, "an item and selected rows were both given".to_string());
+            return toast(
+                &p,
+                StatusCode::BAD_REQUEST,
+                "an item and selected rows were both given".to_string(),
+            );
         }
         match actions::item_set(posted) {
             Ok(items) => items,
@@ -112,7 +135,9 @@ pub(super) async fn action_modal(
     if let StoredSpec::Form { form, .. } = &mut spec {
         if !form.modes.is_empty() {
             if !items.is_empty() {
-                let msg = format!("This action cannot be opened: {module}/{action} prepared a form with modes for selected rows");
+                let msg = format!(
+                    "This action cannot be opened: {module}/{action} prepared a form with modes for selected rows"
+                );
                 return toast(&p, StatusCode::SERVICE_UNAVAILABLE, msg);
             }
             let errors = controlplane::form_mode_errors(found.manifest, &found.decl.point, form);
@@ -147,7 +172,10 @@ pub(super) async fn action_modal(
     };
     let post_url = action_url(&module, &action);
     let view = render::modal(found.decl, shown, post_url, ctx.csrf, form_id, None, &BTreeMap::new());
-    html(StatusCode::OK, render::fragment(&p.st.env, "modal.html", "modal", &view))
+    html(
+        StatusCode::OK,
+        render::fragment(&p.st.env, "modal.html", "modal", &view),
+    )
 }
 
 /// The answer to a click or submit that a claim already holds or completed: never an error.
@@ -191,9 +219,17 @@ pub(super) async fn action_submit(
         return not_found(&p, &format!("{module}/{action}"));
     };
     if !found.decl.then.invokes() {
-        return toast(&p, StatusCode::BAD_REQUEST, format!("{module}/{action}: a link or copy action has no invoke"));
+        return toast(
+            &p,
+            StatusCode::BAD_REQUEST,
+            format!("{module}/{action}: a link or copy action has no invoke"),
+        );
     }
-    let who = Claimant { login: operator.login.clone(), module: module.clone(), action: action.clone() };
+    let who = Claimant {
+        login: operator.login.clone(),
+        module: module.clone(),
+        action: action.clone(),
+    };
     let s = Submit {
         p: &p,
         headers: &headers,
@@ -212,7 +248,11 @@ pub(super) async fn action_submit(
 
 fn store_unavailable(p: &Portal, err: anyhow::Error) -> Response {
     tracing::error!(%err, "admin forms: store unavailable");
-    toast(p, StatusCode::SERVICE_UNAVAILABLE, "Form store unavailable; try again".to_string())
+    toast(
+        p,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Form store unavailable; try again".to_string(),
+    )
 }
 
 /// The repeated-click answer: the neutral toast to htmx, else a bare 303 with no flash.
@@ -232,12 +272,16 @@ async fn take_form(s: &Submit<'_>, id: &str) -> Result<FormRow, Box<Response>> {
         Ok(None) => {}
         Err(err) => return Err(Box::new(store_unavailable(s.p, err))),
     }
-    let (row, now) = forms::lookup(pool, id).await.map_err(|err| Box::new(store_unavailable(s.p, err)))?;
+    let (row, now) = forms::lookup(pool, id)
+        .await
+        .map_err(|err| Box::new(store_unavailable(s.p, err)))?;
     let entity = row.as_ref().and_then(|r| r.entity.as_ref());
     match actions::classify_form(row.as_ref(), &s.who, now) {
-        Claim::Reject => {
-            Err(Box::new(toast(s.p, StatusCode::BAD_REQUEST, "This form is no longer valid; reopen it".to_string())))
-        }
+        Claim::Reject => Err(Box::new(toast(
+            s.p,
+            StatusCode::BAD_REQUEST,
+            "This form is no longer valid; reopen it".to_string(),
+        ))),
         Claim::Repeated => Err(Box::new(repeated(s, entity))),
         Claim::Retry => match forms::claim_form(pool, id, &s.who).await {
             Ok(Some(row)) => Ok(row),
@@ -265,11 +309,15 @@ async fn take_click(
         Ok(None) => {}
         Err(err) => return Err(Box::new(store_unavailable(s.p, err))),
     }
-    let (row, now) = forms::lookup(pool, id).await.map_err(|err| Box::new(store_unavailable(s.p, err)))?;
+    let (row, now) = forms::lookup(pool, id)
+        .await
+        .map_err(|err| Box::new(store_unavailable(s.p, err)))?;
     match actions::classify_click(row.as_ref(), &s.who, now) {
-        Claim::Reject => {
-            Err(Box::new(toast(s.p, StatusCode::BAD_REQUEST, "This click does not match its action".to_string())))
-        }
+        Claim::Reject => Err(Box::new(toast(
+            s.p,
+            StatusCode::BAD_REQUEST,
+            "This click does not match its action".to_string(),
+        ))),
         Claim::Repeated => Err(Box::new(repeated(s, entity))),
         Claim::Retry => match attempt().await {
             Ok(Some(row)) => Ok(row),
@@ -311,7 +359,11 @@ async fn submit_form(s: &Submit<'_>, form_id: &str) -> Response {
     }
     if !row.items.is_empty() && (!decl.multi || controlplane::multi_decl_error(decl).is_some()) {
         forms::settle(pool, &row, false).await;
-        return toast(s.p, StatusCode::BAD_REQUEST, format!("{}/{} does not run on selected rows", row.module, decl.id));
+        return toast(
+            s.p,
+            StatusCode::BAD_REQUEST,
+            format!("{}/{} does not run on selected rows", row.module, decl.id),
+        );
     }
     let submission = match actions::build_submission(&row.spec, s.body) {
         Ok(submission) => submission,
@@ -350,7 +402,13 @@ async fn submit_click(s: &Submit<'_>) -> Response {
         None => None,
         Some(raw) => match actions::parse_entity(raw) {
             Some(e) => Some(e),
-            None => return toast(s.p, StatusCode::BAD_REQUEST, format!("{} must be kind:id", actions::FIELD_ENTITY)),
+            None => {
+                return toast(
+                    s.p,
+                    StatusCode::BAD_REQUEST,
+                    format!("{} must be kind:id", actions::FIELD_ENTITY),
+                )
+            }
         },
     };
     let decl = s.found.decl;
@@ -361,7 +419,11 @@ async fn submit_click(s: &Submit<'_>) -> Response {
     }
     let item = actions::first(s.body, actions::FIELD_ITEM);
     if item.is_some_and(|i| !actions::validate_item(i)) {
-        return toast(s.p, StatusCode::BAD_REQUEST, "item is empty, too long or has control characters".to_string());
+        return toast(
+            s.p,
+            StatusCode::BAD_REQUEST,
+            "item is empty, too long or has control characters".to_string(),
+        );
     }
     let id = actions::click_row_id(&s.who, entity.as_ref(), item);
     let row = match take_click(s, &id, entity.as_ref(), item).await {
@@ -434,13 +496,35 @@ async fn answer(s: &Submit<'_>, row: Option<&FormRow>, req: &InvokeCall, invoked
         None => toast(s.p, status, "This changed since you opened it — reload".to_string()),
     };
     match invoked {
-        Invoked::Outcome(InvokeOutcome::Ok { message, reveal, redirect: link }) => {
+        Invoked::Outcome(InvokeOutcome::Ok {
+            message,
+            reveal,
+            redirect: link,
+        }) => {
             let target = actions::ok_target(link.as_ref(), s.body, req.entity.as_ref());
-            flash_redirect(s, target, Flash { message, reveal: reveal.map(|r| *r), tone: FlashTone::Success }).await
+            flash_redirect(
+                s,
+                target,
+                Flash {
+                    message,
+                    reveal: reveal.map(|r| *r),
+                    tone: FlashTone::Success,
+                },
+            )
+            .await
         }
         Invoked::Outcome(InvokeOutcome::NoOp { message }) => {
             let target = actions::ok_target(None, s.body, req.entity.as_ref());
-            flash_redirect(s, target, Flash { message, reveal: None, tone: FlashTone::Info }).await
+            flash_redirect(
+                s,
+                target,
+                Flash {
+                    message,
+                    reveal: None,
+                    tone: FlashTone::Info,
+                },
+            )
+            .await
         }
         Invoked::Outcome(InvokeOutcome::FieldErrors(errors)) => match row {
             Some(row) => reshow(s, row, &errors, None, status),
@@ -457,7 +541,10 @@ async fn answer(s: &Submit<'_>, row: Option<&FormRow>, req: &InvokeCall, invoked
         Invoked::TimedOut => toast(
             s.p,
             status,
-            format!("no answer within {}ms; the outcome is unknown", actions::INVOKE_DEADLINE.as_millis()),
+            format!(
+                "no answer within {}ms; the outcome is unknown",
+                actions::INVOKE_DEADLINE.as_millis()
+            ),
         ),
     }
 }
@@ -496,8 +583,11 @@ fn render_instance(
             return not_found(s.p, &format!("{}/{contribution}", row.module));
         };
         let path = panel_url(&row.module, contribution);
-        let query: Vec<(String, String)> =
-            row.entity.iter().map(|e| ("entity".to_string(), render::entity_param(e))).collect();
+        let query: Vec<(String, String)> = row
+            .entity
+            .iter()
+            .map(|e| ("entity".to_string(), render::entity_param(e)))
+            .collect();
         let tools = panel_tools(s.operator, s.csrf, &row.module, manifest, contribution);
         let frame = FormFrame {
             module: &row.module,
@@ -509,15 +599,36 @@ fn render_instance(
             actions: &tools,
             csrf: s.csrf,
         };
-        let instance = FormInstance { post_url, form_id: row.id.clone(), posted: Some(s.body), errors, banner, locked };
+        let instance = FormInstance {
+            post_url,
+            form_id: row.id.clone(),
+            posted: Some(s.body),
+            errors,
+            banner,
+            locked,
+        };
         let rendered = render::panel_form_result(&frame, spec, chrome, instance);
-        return html(status, render::fragment(&s.p.st.env, "primitives.html", "panel_fragment", &rendered));
+        return html(
+            status,
+            render::fragment(&s.p.st.env, "primitives.html", "panel_fragment", &rendered),
+        );
     }
     let Some(shown) = modal_spec(&row.spec) else {
         return toast(s.p, status, "This action has no form to show again".to_string());
     };
-    let instance = FormInstance { post_url, form_id: row.id.clone(), posted: Some(s.body), errors, banner, locked };
-    render_result(s.p, status, &render::modal_rerender(s.found.decl, shown, s.csrf.to_string(), instance))
+    let instance = FormInstance {
+        post_url,
+        form_id: row.id.clone(),
+        posted: Some(s.body),
+        errors,
+        banner,
+        locked,
+    };
+    render_result(
+        s.p,
+        status,
+        &render::modal_rerender(s.found.decl, shown, s.csrf.to_string(), instance),
+    )
 }
 
 fn render_result(p: &Portal, status: StatusCode, view: &ActionResultView) -> Response {

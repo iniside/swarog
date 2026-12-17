@@ -122,16 +122,11 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM groups.purged_users WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM groups.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(found.is_some())
     }
 
@@ -193,11 +188,7 @@ impl Store {
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
-    pub(crate) async fn claim_due_tx(
-        &self,
-        conn: &mut PgConnection,
-        limit: i64,
-    ) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn claim_due_tx(&self, conn: &mut PgConnection, limit: i64) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT user_id::text FROM groups.purged_users \
               WHERE swept_at IS NULL \
@@ -210,11 +201,7 @@ impl Store {
         .await
     }
 
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -224,11 +211,7 @@ impl Store {
 
     /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
     /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_group_tx(
-        &self,
-        conn: &mut PgConnection,
-        group_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_group_tx(&self, conn: &mut PgConnection, group_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(group_lock_key(group_id))
             .execute(&mut *conn)
@@ -323,12 +306,10 @@ impl Store {
         conn: &mut PgConnection,
         group_id: &str,
     ) -> Result<Option<(String, String)>, sqlx::Error> {
-        let res = sqlx::query_as::<_, (String, String)>(
-            "SELECT name, id::text FROM groups.groups WHERE id = $1::uuid",
-        )
-        .bind(group_id)
-        .fetch_optional(&mut *conn)
-        .await;
+        let res = sqlx::query_as::<_, (String, String)>("SELECT name, id::text FROM groups.groups WHERE id = $1::uuid")
+            .bind(group_id)
+            .fetch_optional(&mut *conn)
+            .await;
         match res {
             Ok(row) => Ok(row),
             Err(e) if is_invalid_uuid(&e) => Ok(None),
@@ -354,11 +335,7 @@ impl Store {
         .bind(admin)
         .fetch_one(&mut *conn)
         .await?;
-        Ok(GroupCounts {
-            rows,
-            members,
-            admins,
-        })
+        Ok(GroupCounts { rows, members, admins })
     }
 
     /// Returns the ids as the DATABASE spells them: an event must never carry the
@@ -526,12 +503,9 @@ impl Store {
     ) -> Result<Vec<MyGroupRow>, sqlx::Error> {
         let res = match after {
             Some((created_at, id)) => {
-                sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
-                    sqlx::AssertSqlSafe(mine_sql(
-                        "AND (m.created_at, m.group_id) < ($2::timestamptz, $3::uuid)",
-                        "$4",
-                    )),
-                )
+                sqlx::query_as::<_, (String, String, String, String, String, String, String)>(sqlx::AssertSqlSafe(
+                    mine_sql("AND (m.created_at, m.group_id) < ($2::timestamptz, $3::uuid)", "$4"),
+                ))
                 .bind(user_id)
                 .bind(created_at)
                 .bind(id)
@@ -540,9 +514,9 @@ impl Store {
                 .await
             }
             None => {
-                sqlx::query_as::<_, (String, String, String, String, String, String, String)>(
-                    sqlx::AssertSqlSafe(mine_sql("", "$2")),
-                )
+                sqlx::query_as::<_, (String, String, String, String, String, String, String)>(sqlx::AssertSqlSafe(
+                    mine_sql("", "$2"),
+                ))
                 .bind(user_id)
                 .bind(limit)
                 .fetch_all(&self.pool)
@@ -604,11 +578,7 @@ impl Store {
 
     /// One group by id, counts included. A group id that is not a uuid is `None`, not a
     /// 500 — the page renders it as "no such group" (see [`is_invalid_uuid`]).
-    pub(crate) async fn admin_group(
-        &self,
-        member: &str,
-        group_id: &str,
-    ) -> Result<Option<AdminGroupRow>, sqlx::Error> {
+    pub(crate) async fn admin_group(&self, member: &str, group_id: &str) -> Result<Option<AdminGroupRow>, sqlx::Error> {
         let res = sqlx::query_as::<_, (String, String, String, String, i64, i64)>(sqlx::AssertSqlSafe(format!(
             "SELECT g.id::text, g.name, g.join_policy, {}, c.members, c.pending \
                FROM groups.groups g JOIN LATERAL ({}) c ON true \
@@ -672,12 +642,10 @@ impl Store {
     /// Every row `user_id` holds, all states: the Groups tab's count and meta. A
     /// `user_id` that is not a uuid holds none.
     pub(crate) async fn admin_count(&self, user_id: &str) -> Result<i64, sqlx::Error> {
-        let res = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM groups.memberships WHERE user_id = $1::uuid",
-        )
-        .bind(user_id)
-        .fetch_one(&self.pool)
-        .await;
+        let res = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM groups.memberships WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_one(&self.pool)
+            .await;
         match res {
             Ok(n) => Ok(n),
             Err(e) if is_invalid_uuid(&e) => Ok(0),
@@ -749,9 +717,7 @@ fn row_to_admin_membership(row: (String, String, String, String, i64, String, St
     }
 }
 
-fn row_to_my_group(
-    row: (String, String, String, String, String, String, String),
-) -> MyGroupRow {
+fn row_to_my_group(row: (String, String, String, String, String, String, String)) -> MyGroupRow {
     let (group_id, name, join_policy, created_at, my_state, my_role, sort_at) = row;
     MyGroupRow {
         group_id,

@@ -14,9 +14,18 @@ fn lore() -> ResourceServer {
         resource_id_template: "urc-{id}".into(),
         resource_wildcard: "urc-*".into(),
         required_action: "read".into(),
-        actions: ["read", "write", "owner", "admin", "migrate", "push-protected", "obliterate", "presign"]
-            .map(String::from)
-            .to_vec(),
+        actions: [
+            "read",
+            "write",
+            "owner",
+            "admin",
+            "migrate",
+            "push-protected",
+            "obliterate",
+            "presign",
+        ]
+        .map(String::from)
+        .to_vec(),
         root_domains: vec!["lore.example.com".into()],
     }
 }
@@ -47,7 +56,13 @@ fn a_lore_declaration_is_valid() {
 fn names_follow_the_one_grammar() {
     check_name("kind", &"k".repeat(crate::MAX_NAME_BYTES)).unwrap();
     check_name("kind", "lore.repo_2-x").unwrap();
-    for bad in [String::new(), "k".repeat(crate::MAX_NAME_BYTES + 1), "-lore".into(), "Lore".into(), "ré".into()] {
+    for bad in [
+        String::new(),
+        "k".repeat(crate::MAX_NAME_BYTES + 1),
+        "-lore".into(),
+        "Lore".into(),
+        "ré".into(),
+    ] {
         let err = check_name("kind", &bad).expect_err(&bad);
         assert_eq!(err.status, Status::Invalid);
         assert!(err.msg.starts_with("kind: "), "{err}");
@@ -86,7 +101,17 @@ fn a_web_audience_starts_with_http_or_https_in_any_case() {
     for web in ["http://x", "https://x", "HTTP://x", "HtTpS://lore.example", "https://"] {
         assert!(is_web_audience(web), "{web:?}");
     }
-    let not_web = ["", "lore", "https:/x", "https:x", "http:", "ftp://x", " https://x", "httpx://x", "é://x"];
+    let not_web = [
+        "",
+        "lore",
+        "https:/x",
+        "https:x",
+        "http:",
+        "ftp://x",
+        " https://x",
+        "httpx://x",
+        "é://x",
+    ];
     for audience in not_web {
         assert!(!is_web_audience(audience), "{audience:?}");
     }
@@ -94,15 +119,24 @@ fn a_web_audience_starts_with_http_or_https_in_any_case() {
 
 #[test]
 fn the_resource_template_is_a_web_url_holding_the_placeholder_once() {
-    refused("resource_template", |s| s.resource_template = "https://lore.example.com/repo".into());
-    refused("resource_template", |s| s.resource_template = "https://h/{id}/{id}".into());
+    refused("resource_template", |s| {
+        s.resource_template = "https://lore.example.com/repo".into()
+    });
+    refused("resource_template", |s| {
+        s.resource_template = "https://h/{id}/{id}".into()
+    });
     refused("resource_template", |s| s.resource_template = "lore/{id}".into());
     refused("resource_template", |s| s.resource_template = "ftp://h/{id}".into());
     refused("resource_template", |s| s.resource_template = "https://h/{id} x".into());
     let long = |len: usize| format!("https://h/{}{{id}}", "a".repeat(len - "https://h/{id}".len()));
     accepted(|s| s.resource_template = long(MAX_RESOURCE_TEMPLATE_BYTES));
-    refused("resource_template", |s| s.resource_template = long(MAX_RESOURCE_TEMPLATE_BYTES + 1));
-    assert_eq!(MAX_RESOURCE_URL_BYTES, long(MAX_RESOURCE_TEMPLATE_BYTES).len() - 4 + MAX_RESOURCE_ID_BYTES);
+    refused("resource_template", |s| {
+        s.resource_template = long(MAX_RESOURCE_TEMPLATE_BYTES + 1)
+    });
+    assert_eq!(
+        MAX_RESOURCE_URL_BYTES,
+        long(MAX_RESOURCE_TEMPLATE_BYTES).len() - 4 + MAX_RESOURCE_ID_BYTES
+    );
 }
 
 /// Every id must make the template a URL that reads back as written: the id may not be part of
@@ -154,7 +188,9 @@ fn the_resource_id_template_holds_the_placeholder_once() {
         s.resource_id_template = long(MAX_RESOURCE_ID_TEMPLATE_BYTES);
         s.actions = vec!["read".into()];
     });
-    refused("resource_id_template", |s| s.resource_id_template = long(MAX_RESOURCE_ID_TEMPLATE_BYTES + 1));
+    refused("resource_id_template", |s| {
+        s.resource_id_template = long(MAX_RESOURCE_ID_TEMPLATE_BYTES + 1)
+    });
 }
 
 #[test]
@@ -166,14 +202,18 @@ fn the_resource_wildcard_is_a_bounded_id_without_the_placeholder() {
     refused("resource_wildcard", |s| s.resource_wildcard = "urc-\"".into());
     accepted(|s| s.resource_wildcard = "{id".into());
     accepted(|s| s.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES));
-    refused("resource_wildcard", |s| s.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES + 1));
+    refused("resource_wildcard", |s| {
+        s.resource_wildcard = "*".repeat(MAX_RESOURCE_ID_BYTES + 1)
+    });
 }
 
 /// A wildcard that `resource_id_template` renders for a real id would be that resource's grant.
 #[test]
 fn the_resource_wildcard_is_no_rendered_id() {
     refused("resource_wildcard", |s| s.resource_wildcard = "urc-0".into());
-    refused("resource_wildcard", |s| s.resource_wildcard = format!("urc-{}", "f".repeat(MAX_RESOURCE_ID_BYTES - 4)));
+    refused("resource_wildcard", |s| {
+        s.resource_wildcard = format!("urc-{}", "f".repeat(MAX_RESOURCE_ID_BYTES - 4))
+    });
     refused("resource_wildcard", |s| {
         s.resource_id_template = "{id}".into();
         s.resource_wildcard = "f".repeat(MAX_RESOURCE_ID_BYTES);
@@ -196,8 +236,19 @@ fn the_resource_wildcard_is_no_rendered_id() {
 #[test]
 fn a_root_domain_is_a_lowercase_dns_name() {
     let label = "a".repeat(63);
-    let longest = [label.as_str(); 4].join(".").chars().take(MAX_ROOT_DOMAIN_BYTES).collect::<String>();
-    for ok in ["example.com", "lore.my-studio.example", "localhost", "a1.b2", label.as_str(), longest.as_str()] {
+    let longest = [label.as_str(); 4]
+        .join(".")
+        .chars()
+        .take(MAX_ROOT_DOMAIN_BYTES)
+        .collect::<String>();
+    for ok in [
+        "example.com",
+        "lore.my-studio.example",
+        "localhost",
+        "a1.b2",
+        label.as_str(),
+        longest.as_str(),
+    ] {
         assert_eq!(root_domain_refusal(ok), None, "{ok}");
     }
     let long_label = "a".repeat(64);
@@ -238,21 +289,36 @@ fn domains(count: usize, len: usize) -> Vec<String> {
 fn root_domains_are_a_bounded_list_of_dns_names() {
     accepted(|s| s.root_domains.clear());
     accepted(|s| s.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS, 1));
-    refused("root_domains", |s| s.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS + 1, 1));
+    refused("root_domains", |s| {
+        s.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS + 1, 1)
+    });
     refused("root_domains", |s| s.root_domains = vec!["Lore.example.com".into()]);
-    refused("root_domains", |s| s.root_domains = vec!["lore.example.com".into(), String::new()]);
-    refused("root_domains", |s| s.root_domains = vec!["https://lore.example.com".into()]);
-    refused("root_domains", |s| s.root_domains = domains(1, MAX_ROOT_DOMAIN_BYTES + 1));
+    refused("root_domains", |s| {
+        s.root_domains = vec!["lore.example.com".into(), String::new()]
+    });
+    refused("root_domains", |s| {
+        s.root_domains = vec!["https://lore.example.com".into()]
+    });
+    refused("root_domains", |s| {
+        s.root_domains = domains(1, MAX_ROOT_DOMAIN_BYTES + 1)
+    });
 }
 
 #[test]
 fn a_root_domain_is_declared_once() {
     accepted(|s| s.root_domains = vec!["lore.example.com".into(), "example.com".into()]);
     let mut server = lore();
-    server.root_domains = vec!["lore.example.com".into(), "example.com".into(), "lore.example.com".into()];
+    server.root_domains = vec![
+        "lore.example.com".into(),
+        "example.com".into(),
+        "lore.example.com".into(),
+    ];
     let err = server.validate().expect_err("a repeated domain");
     assert_eq!(err.status, Status::Invalid);
-    assert_eq!(err.msg, "server.root_domains: \"lore.example.com\" is repeated", "{err}");
+    assert_eq!(
+        err.msg, "server.root_domains: \"lore.example.com\" is repeated",
+        "{err}"
+    );
 }
 
 #[test]
@@ -339,11 +405,17 @@ fn every_valid_server_answers_within_the_answer_bound() {
     assert!(admitted > 0, "no audience byte was admitted");
 
     let mut server = lore();
-    server.audience = format!("https://h/{}", "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len()));
+    server.audience = format!(
+        "https://h/{}",
+        "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len())
+    );
     server.actions = (0..13).map(|i| format!("a{i:0>63}")).collect();
     server.actions.push("b".repeat(49));
     server.required_action = "b".repeat(49);
-    server.root_domains = domains(MAX_RESOURCE_ROOT_DOMAINS, MAX_RESOURCE_ROOT_DOMAINS_BYTES / MAX_RESOURCE_ROOT_DOMAINS);
+    server.root_domains = domains(
+        MAX_RESOURCE_ROOT_DOMAINS,
+        MAX_RESOURCE_ROOT_DOMAINS_BYTES / MAX_RESOURCE_ROOT_DOMAINS,
+    );
     server.validate().unwrap();
     assert_eq!(json(&server.root_domains), MAX_RESOURCE_ROOT_DOMAINS_JSON_BYTES);
     assert_eq!(json(&Vec::<String>::new()), 2);
@@ -355,7 +427,10 @@ fn every_valid_server_answers_within_the_answer_bound() {
         resource_id: format!("urc-{}", "f".repeat(MAX_RESOURCE_ID_BYTES)),
         permission: server.actions.clone(),
     };
-    assert_eq!(json(&server.audience) + json(&server.root_domains) + json(&grant), MAX_RESOURCE_ANSWER_JSON_BYTES);
+    assert_eq!(
+        json(&server.audience) + json(&server.root_domains) + json(&grant),
+        MAX_RESOURCE_ANSWER_JSON_BYTES
+    );
 }
 
 #[test]

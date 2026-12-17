@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use super::*;
+use crate::engine::actions;
 use controlplane::EntityRef;
 use serde::Serialize;
-use crate::engine::actions;
-use super::*;
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -105,7 +105,11 @@ pub(crate) fn menu_groups(items: Vec<ActionItem>, down: impl Fn(&str) -> bool) -
         }
         match groups.iter_mut().find(|g| g.module == item.module) {
             Some(group) => group.items.push(item),
-            None => groups.push(MenuGroup { module: item.module.clone(), down: down(&item.module), items: vec![item] }),
+            None => groups.push(MenuGroup {
+                module: item.module.clone(),
+                down: down(&item.module),
+                items: vec![item],
+            }),
         }
     }
     groups

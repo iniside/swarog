@@ -19,8 +19,8 @@ use authzapi::{
     PrincipalKind, ResourceAccess, ResourceGrant, ResourceServer, Resources, ALREADY_GRANTED, AUDIENCE_TAKEN,
     CLIENT_DELETED, CREATOR_ROLE, FULL_CATALOG_ROLE, GRANT_CHANGED, KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID,
     MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_AUDIENCE_BYTES, MAX_RESOURCE_BYTES,
-    MAX_RESOURCE_URL_BYTES, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION, UNKNOWN_CLIENT,
-    UNKNOWN_KIND, UNKNOWN_ROLE, UNKNOWN_USER, USER_DELETED,
+    MAX_RESOURCE_URL_BYTES, RESOURCE_DROPPED, RESOURCE_TEMPLATE_OVERLAPS, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND,
+    UNKNOWN_ROLE, UNKNOWN_USER, USER_DELETED,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -153,7 +153,9 @@ const _: () = assert!(authzapi::MAX_PRINCIPAL_ID_BYTES <= accountsapi::MAX_CLIEN
 
 fn check_principal_id_len(p: &Principal) -> Result<(), Error> {
     if p.id.len() > MAX_PRINCIPAL_ID_BYTES {
-        return Err(Error::invalid(format!("principal.id: at most {MAX_PRINCIPAL_ID_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "principal.id: at most {MAX_PRINCIPAL_ID_BYTES} bytes"
+        )));
     }
     Ok(())
 }
@@ -199,7 +201,10 @@ fn decode_cursor(tag: &str, cursor: &str) -> Result<String, Error> {
     }
     let malformed = || Error::invalid(MALFORMED_CURSOR);
     let text = String::from_utf8(B64.decode(cursor).map_err(|_| malformed())?).map_err(|_| malformed())?;
-    let rest = text.strip_prefix(tag).and_then(|r| r.strip_prefix('|')).ok_or_else(malformed)?;
+    let rest = text
+        .strip_prefix(tag)
+        .and_then(|r| r.strip_prefix('|'))
+        .ok_or_else(malformed)?;
     Ok(rest.to_string())
 }
 
@@ -314,7 +319,11 @@ pub(crate) fn canonical_user_id(id: &str) -> Option<String> {
     let hex: String = match b.len() {
         36 => {
             for (i, c) in b.iter().enumerate() {
-                let ok = if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() };
+                let ok = if matches!(i, 8 | 13 | 18 | 23) {
+                    *c == b'-'
+                } else {
+                    c.is_ascii_hexdigit()
+                };
                 if !ok {
                     return None;
                 }
@@ -325,7 +334,14 @@ pub(crate) fn canonical_user_id(id: &str) -> Option<String> {
         _ => return None,
     };
     let h = hex.to_ascii_lowercase();
-    Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    ))
 }
 
 /// The answer when every action of `actions` is in the kind's catalog.
@@ -340,9 +356,16 @@ fn check_in_catalog(kind: &KindRow, actions: &[String]) -> Result<(), Error> {
 /// The held actions `server` carries, in catalog order, when they include its
 /// `required_action`.
 fn server_permission(server: &ResourceServer, catalog: Vec<String>, held: &[Option<HeldRole>]) -> Option<Vec<String>> {
-    let held: BTreeSet<&str> = held.iter().flatten().flat_map(|h| h.actions.iter()).map(String::as_str).collect();
-    let permission: Vec<String> =
-        catalog.into_iter().filter(|a| held.contains(a.as_str()) && server.actions.contains(a)).collect();
+    let held: BTreeSet<&str> = held
+        .iter()
+        .flatten()
+        .flat_map(|h| h.actions.iter())
+        .map(String::as_str)
+        .collect();
+    let permission: Vec<String> = catalog
+        .into_iter()
+        .filter(|a| held.contains(a.as_str()) && server.actions.contains(a))
+        .collect();
     permission.contains(&server.required_action).then_some(permission)
 }
 
@@ -463,16 +486,23 @@ impl Service {
             .directory
             .get()
             .expect("authz.init must resolve the accounts directory before any op");
-        let found = directory.find_by_handle(handle.to_string()).await.map_err(|e| match e.status {
-            Status::Invalid => e,
-            _ => Error::unavailable(format!("user directory unavailable: {}", e.msg)),
-        })?;
+        let found = directory
+            .find_by_handle(handle.to_string())
+            .await
+            .map_err(|e| match e.status {
+                Status::Invalid => e,
+                _ => Error::unavailable(format!("user directory unavailable: {}", e.msg)),
+            })?;
         Ok(found.map(|p| p.user_id))
     }
 
     /// The kind under `lock`, or NotFound [`UNKNOWN_KIND`].
     async fn kind_in(&self, conn: &mut PgConnection, kind: &str, lock: Lock) -> Result<KindRow, Error> {
-        self.store.kind_tx(conn, kind, lock).await.map_err(internal)?.ok_or_else(unknown_kind)
+        self.store
+            .kind_tx(conn, kind, lock)
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_kind)
     }
 
     /// The kind outside a transaction, or NotFound [`UNKNOWN_KIND`].
@@ -482,7 +512,12 @@ impl Service {
 
     /// Checks the role exists and holds it `FOR KEY SHARE` until commit.
     async fn hold_role(&self, conn: &mut PgConnection, kind: &str, role: &str) -> Result<(), Error> {
-        match self.store.role_tx(conn, kind, role, Lock::KeyShare).await.map_err(internal)? {
+        match self
+            .store
+            .role_tx(conn, kind, role, Lock::KeyShare)
+            .await
+            .map_err(internal)?
+        {
             Some(_) => Ok(()),
             None => Err(Error::not_found(UNKNOWN_ROLE)),
         }
@@ -525,13 +560,7 @@ impl Service {
 
     /// Replaces the role's actions when `revision` is current; the new revision. A stale one is
     /// Conflict [`STALE_REVISION`]; a `full_catalog` role is Invalid [`FULL_CATALOG_ROLE`].
-    pub async fn update_role(
-        &self,
-        kind: &str,
-        name: &str,
-        actions: Vec<String>,
-        revision: i64,
-    ) -> Result<i64, Error> {
+    pub async fn update_role(&self, kind: &str, name: &str, actions: Vec<String>, revision: i64) -> Result<i64, Error> {
         check_name("kind", kind)?;
         check_name("role", name)?;
         let actions = action_set(actions)?;
@@ -583,7 +612,13 @@ impl Service {
         if k.creator_role == name || self.store.role_held_tx(&mut tx, kind, name).await.map_err(internal)? {
             return Err(Error::conflict(ROLE_IN_USE));
         }
-        let in_use = |e: sqlx::Error| if is_fk_violation(&e) { Error::conflict(ROLE_IN_USE) } else { internal(e) };
+        let in_use = |e: sqlx::Error| {
+            if is_fk_violation(&e) {
+                Error::conflict(ROLE_IN_USE)
+            } else {
+                internal(e)
+            }
+        };
         self.store.delete_role_tx(&mut tx, kind, name).await.map_err(in_use)?;
         tx.commit().await.map_err(in_use)
     }
@@ -604,11 +639,15 @@ impl Service {
         client_id: &str,
         role: &str,
     ) -> Result<(), OperatorGrantError> {
-        let principal = Principal { kind: PrincipalKind::Client, id: client_id.to_string() };
+        let principal = Principal {
+            kind: PrincipalKind::Client,
+            id: client_id.to_string(),
+        };
         let stored = match global_role_args(kind, &principal, role) {
-            Ok((principal_kind, id)) => {
-                self.store_global_role(kind, principal_kind, &id, role, &Held::Any).await.map(drop)
-            }
+            Ok((principal_kind, id)) => self
+                .store_global_role(kind, principal_kind, &id, role, &Held::Any)
+                .await
+                .map(drop),
             Err(e) => Err(e),
         };
         stored.map_err(|e| match (e.status, e.msg.as_str()) {
@@ -631,7 +670,10 @@ impl Service {
         if check_name("shown", shown).is_err() {
             return Err(Error::conflict(ROW_CHANGED));
         }
-        if self.write_global_role(kind, principal, role, Held::Role(shown.to_string())).await? {
+        if self
+            .write_global_role(kind, principal, role, Held::Role(shown.to_string()))
+            .await?
+        {
             Ok(())
         } else {
             Err(Error::conflict(ROW_CHANGED))
@@ -648,7 +690,11 @@ impl Service {
         role: &str,
     ) -> Result<(), Error> {
         let held = expected.map_or(Held::Nothing, Held::Role);
-        let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
+        let code = if matches!(held, Held::Nothing) {
+            ALREADY_GRANTED
+        } else {
+            GRANT_CHANGED
+        };
         if self.write_global_role(kind, principal, role, held).await? {
             Ok(())
         } else {
@@ -685,7 +731,8 @@ impl Service {
             check_name("expected", expected)?;
         }
         self.require_principal(principal_kind, &principal_id).await?;
-        self.store_global_role(kind, principal_kind, &principal_id, role, &held).await
+        self.store_global_role(kind, principal_kind, &principal_id, role, &held)
+            .await
     }
 
     /// [`Self::write_global_role`] after its argument and principal checks: the locked, checked
@@ -757,7 +804,10 @@ impl Service {
         let (principal_kind, principal_id) = write_principal(principal)?;
         self.kind_now(kind).await?;
         let stored = stored_kind(principal_kind);
-        self.store.delete_global_role(kind, stored, &principal_id, shown).await.map_err(internal)
+        self.store
+            .delete_global_role(kind, stored, &principal_id, shown)
+            .await
+            .map_err(internal)
     }
 
     /// Makes `role` the kind's creator role when `revision` is the kind's current one; the new
@@ -805,13 +855,24 @@ impl Service {
         self.kind_now(kind).await?;
         let mut rows = self
             .store
-            .global_holders_page(kind, after.as_ref().map(|(k, id)| (k.as_str(), id.as_str())), limit as i64 + 1)
+            .global_holders_page(
+                kind,
+                after.as_ref().map(|(k, id)| (k.as_str(), id.as_str())),
+                limit as i64 + 1,
+            )
             .await
             .map_err(internal)?;
-        let next = cut_page(&mut rows, limit).map(|(k, id, _)| encode_cursor(GLOBAL_CURSOR, &[k.as_str(), id.as_str()]));
+        let next =
+            cut_page(&mut rows, limit).map(|(k, id, _)| encode_cursor(GLOBAL_CURSOR, &[k.as_str(), id.as_str()]));
         let holders = rows
             .into_iter()
-            .map(|(k, id, role)| Ok(Holder { principal: principal_of(&k, id)?, role, global: true }))
+            .map(|(k, id, role)| {
+                Ok(Holder {
+                    principal: principal_of(&k, id)?,
+                    role,
+                    global: true,
+                })
+            })
             .collect::<Result<_, Error>>()?;
         Ok(HoldersPage { holders, next })
     }
@@ -848,7 +909,13 @@ impl Service {
         let next = cut_page(&mut rows, limit).map(|(r, k, id, _)| grants_cursor(r, k, id));
         let grants = rows
             .into_iter()
-            .map(|(resource, k, id, role)| Ok(GrantEntry { resource, principal: principal_of(&k, id)?, role }))
+            .map(|(resource, k, id, role)| {
+                Ok(GrantEntry {
+                    resource,
+                    principal: principal_of(&k, id)?,
+                    role,
+                })
+            })
             .collect::<Result<_, Error>>()?;
         Ok(GrantsPage { grants, next })
     }
@@ -885,11 +952,18 @@ impl Service {
         let ((principal_kind, principal_id), global, resource) = self.answer(principal, kind, resource).await?;
         let purged = if principal_kind == USER {
             let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-            self.store.is_user_purged_tx(&mut conn, &principal_id).await.map_err(internal)?
+            self.store
+                .is_user_purged_tx(&mut conn, &principal_id)
+                .await
+                .map_err(internal)?
         } else {
             false
         };
-        Ok(Explanation { global, resource, purged })
+        Ok(Explanation {
+            global,
+            resource,
+            purged,
+        })
     }
 
     async fn resource_servers(&self) -> Result<Vec<ResourceServerRow>, Error> {

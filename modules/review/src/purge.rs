@@ -43,7 +43,10 @@ pub(crate) fn on_user_deleted<'a>(
 ) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        svc.store.plant_purged_user_tx(conn, &e.user_id).await.map_err(BusError::transport)
+        svc.store
+            .plant_purged_user_tx(conn, &e.user_id)
+            .await
+            .map_err(BusError::transport)
     })
 }
 
@@ -74,7 +77,10 @@ pub(crate) fn on_fired<'a>(
             return Ok(());
         }
         let conn = delivery.tx.downcast::<PgConnection>()?;
-        svc.sweep_purged(conn, MRS_PER_FIRE).await.map(|_| ()).map_err(BusError::transport)
+        svc.sweep_purged(conn, MRS_PER_FIRE)
+            .await
+            .map(|_| ())
+            .map_err(BusError::transport)
     })
 }
 

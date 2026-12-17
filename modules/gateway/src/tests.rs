@@ -24,10 +24,10 @@ struct FakeKeyVerifier {
 #[async_trait::async_trait]
 impl KeyVerifier for FakeKeyVerifier {
     async fn lookup(&self, key: &str) -> Result<Option<KeyRecord>, LookupUnavailable> {
-        Ok(self
-            .keys
-            .get(key)
-            .map(|policy| KeyRecord { name: key.to_string(), policy: policy.clone() }))
+        Ok(self.keys.get(key).map(|policy| KeyRecord {
+            name: key.to_string(),
+            policy: policy.clone(),
+        }))
     }
 }
 
@@ -42,7 +42,12 @@ fn demo_keys() -> Arc<dyn KeyVerifier> {
 /// Builds a `FrontDoor` over `slots` with the standard dev session verifier and an
 /// injectable key verifier — the single construction seam every test funnels through.
 fn front_door_with_keys(slots: Arc<Slots>, keys: Arc<dyn KeyVerifier>) -> Arc<FrontDoor> {
-    Arc::new(FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), keys, Vec::new()))
+    Arc::new(FrontDoor::new(
+        slots,
+        Arc::new(DevSessionVerifier::new()),
+        keys,
+        Vec::new(),
+    ))
 }
 
 // ---- (a) route matching incl. {wild} extraction ----
@@ -91,10 +96,7 @@ async fn dev_verifier_accepts_dev_token_only() {
     assert_eq!(v.verify("dev-").await.unwrap(), None); // empty suffix rejected
     assert_eq!(v.verify("alice").await.unwrap(), None); // no prefix rejected
     assert_eq!(v.verify("").await.unwrap(), None);
-    let over_cap_dev = format!(
-        "dev-{}",
-        "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES)
-    );
+    let over_cap_dev = format!("dev-{}", "x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES));
     assert_eq!(
         v.verify(&over_cap_dev).await.unwrap(),
         None,
@@ -103,7 +105,10 @@ async fn dev_verifier_accepts_dev_token_only() {
 }
 
 fn fake_env(pairs: &[(&str, &str)], key: &str) -> Option<String> {
-    pairs.iter().find(|(name, _)| *name == key).map(|(_, value)| value.to_string())
+    pairs
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| value.to_string())
 }
 
 #[tokio::test]
@@ -113,17 +118,23 @@ async fn dev_verifier_is_chosen_only_on_the_gateway_flag() {
     assert!(on(&[("GATEWAY_DEV_VERIFIER", "TRUE")]));
     assert!(!on(&[]), "unset is off");
     assert!(!on(&[("GATEWAY_DEV_VERIFIER", "0")]));
-    assert!(!on(&[("ACCOUNTS_DEV_AUTH", "1")]), "the accounts flag no longer turns it on");
+    assert!(
+        !on(&[("ACCOUNTS_DEV_AUTH", "1")]),
+        "the accounts flag no longer turns it on"
+    );
 
     let ctx = Context::new();
     assert!(
         verifier::resolve_verifier_with(&ctx, false).is_err(),
         "no accounts.token_state and no flag fails startup"
     );
-    let dev = verifier::resolve_verifier_with(&ctx, true)
-        .unwrap_or_else(|e| panic!("the flag picks the dev verifier: {e}"));
+    let dev =
+        verifier::resolve_verifier_with(&ctx, true).unwrap_or_else(|e| panic!("the flag picks the dev verifier: {e}"));
     assert!(dev.pull.is_none());
-    assert_eq!(dev.verifier.verify("dev-alice").await.unwrap().as_deref(), Some("alice"));
+    assert_eq!(
+        dev.verifier.verify("dev-alice").await.unwrap().as_deref(),
+        Some("alice")
+    );
 }
 
 // The always-unavailable [`SessionVerifier`] fixture now lives in the always-compiled
@@ -153,7 +164,9 @@ async fn verify_bearer_paths() {
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
 
     // Invalid token → 401.
-    let denial = verify_bearer(&v, Some("nope"), AuthReq::User).await.expect_err("denied");
+    let denial = verify_bearer(&v, Some("nope"), AuthReq::User)
+        .await
+        .expect_err("denied");
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
 }
 
@@ -278,8 +291,7 @@ fn test_key(kid: &str) -> TestKey {
     use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
     let rng = ring::rand::SystemRandom::new();
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-    let pair =
-        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap();
     // An uncompressed SEC1 point: 0x04, then x and y.
     let point = pair.public_key().as_ref();
     let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
@@ -357,8 +369,7 @@ async fn jwt_verifier_answers_503_without_a_snapshot_or_with_one_older_than_60s(
     let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
     let clocks = FakeClocks::new();
     let source = FakeTokenState::new(None);
-    let verifier =
-        JwtVerifier::with_clocks(source.clone(), clocks.clone(), verifier::VERIFIED_CACHE_CAP);
+    let verifier = JwtVerifier::with_clocks(source.clone(), clocks.clone(), verifier::VERIFIED_CACHE_CAP);
 
     verifier.refresh_once().await;
     assert!(verifier.verify(&token).await.is_err(), "no snapshot yet is unavailable");
@@ -373,11 +384,17 @@ async fn jwt_verifier_answers_503_without_a_snapshot_or_with_one_older_than_60s(
     assert_eq!(verifier.verify(&token).await.unwrap().as_deref(), Some("p1"));
 
     clocks.advance(Duration::from_secs(2));
-    assert!(verifier.verify(&token).await.is_err(), "a 61 s old snapshot is unavailable");
+    assert!(
+        verifier.verify(&token).await.is_err(),
+        "a 61 s old snapshot is unavailable"
+    );
 
     *source.snapshot.lock().unwrap() = None;
     verifier.refresh_once().await;
-    assert!(verifier.verify(&token).await.is_err(), "a failed pull does not refresh the stamp");
+    assert!(
+        verifier.verify(&token).await.is_err(),
+        "a failed pull does not refresh the stamp"
+    );
 }
 
 // ---- JwtVerifier's verified-token cache ----
@@ -412,10 +429,16 @@ async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
     let revocations: RevocationRows = [
         ("family", |s| s.revoked_families = vec!["fam-1".into()]),
         ("user", |s| {
-            s.revoked_users = vec![accountsapi::Revoked { id: "p1".into(), revoked_at_unix: NOW }]
+            s.revoked_users = vec![accountsapi::Revoked {
+                id: "p1".into(),
+                revoked_at_unix: NOW,
+            }]
         }),
         ("client", |s| {
-            s.revoked_clients = vec![accountsapi::Revoked { id: "c1".into(), revoked_at_unix: NOW }]
+            s.revoked_clients = vec![accountsapi::Revoked {
+                id: "c1".into(),
+                revoked_at_unix: NOW,
+            }]
         }),
     ];
     for (what, revoke) in revocations {
@@ -426,7 +449,11 @@ async fn jwt_cache_hit_is_refused_by_a_revocation_one_pull_later() {
         revoke(&mut snapshot);
         *source.snapshot.lock().unwrap() = Some(snapshot);
         verifier.refresh_once().await;
-        assert_eq!(sub_of(&verifier, &token).await, None, "a {what} revocation refuses a hit");
+        assert_eq!(
+            sub_of(&verifier, &token).await,
+            None,
+            "a {what} revocation refuses a hit"
+        );
         assert_eq!(verifier.signature_checks(), 1, "the {what} refusal came from the hit");
     }
 }
@@ -447,10 +474,7 @@ async fn jwt_cache_hit_is_refused_past_exp() {
 async fn jwt_cache_hit_holds_only_while_the_snapshot_keeps_the_verifying_key() {
     let key = test_key("k1");
     let token = mint(&key, &access_claims("p1", "c1", "fam-1", NOW));
-    async fn cached_on(
-        key: &TestKey,
-        token: &str,
-    ) -> (JwtVerifier, Arc<FakeClocks>, Arc<FakeTokenState>) {
+    async fn cached_on(key: &TestKey, token: &str) -> (JwtVerifier, Arc<FakeClocks>, Arc<FakeTokenState>) {
         let (verifier, clocks, source) = loaded_verifier(token_snapshot(&[key])).await;
         assert_eq!(sub_of(&verifier, token).await.as_deref(), Some("p1"));
         (verifier, clocks, source)
@@ -474,7 +498,11 @@ async fn jwt_cache_hit_holds_only_while_the_snapshot_keeps_the_verifying_key() {
     *source.snapshot.lock().unwrap() = Some(token_snapshot(&[&test_key("k1")]));
     verifier.refresh_once().await;
     assert_eq!(sub_of(&verifier, &token).await, None, "a reused kid refuses the hit");
-    assert_eq!(verifier.signature_checks(), 2, "new key material turns the hit into a miss");
+    assert_eq!(
+        verifier.signature_checks(),
+        2,
+        "new key material turns the hit into a miss"
+    );
 
     // The same keys published under another issuer.
     let (verifier, _clocks, source) = cached().await;
@@ -483,7 +511,11 @@ async fn jwt_cache_hit_holds_only_while_the_snapshot_keeps_the_verifying_key() {
     *source.snapshot.lock().unwrap() = Some(moved);
     verifier.refresh_once().await;
     assert_eq!(sub_of(&verifier, &token).await, None, "another issuer refuses the hit");
-    assert_eq!(verifier.signature_checks(), 2, "another issuer turns the hit into a miss");
+    assert_eq!(
+        verifier.signature_checks(),
+        2,
+        "another issuer turns the hit into a miss"
+    );
 }
 
 #[tokio::test]
@@ -494,7 +526,10 @@ async fn jwt_cache_hit_never_answers_on_a_stale_snapshot() {
     assert_eq!(sub_of(&verifier, &token).await.as_deref(), Some("p1"));
 
     clocks.advance(verifier::SNAPSHOT_MAX_AGE + Duration::from_secs(1));
-    assert!(verifier.verify(&token).await.is_err(), "a stale snapshot beats the cache");
+    assert!(
+        verifier.verify(&token).await.is_err(),
+        "a stale snapshot beats the cache"
+    );
 }
 
 #[tokio::test]
@@ -511,7 +546,11 @@ async fn jwt_cache_at_its_cap_skips_inserts_until_a_pull_sweeps_expired_entries(
 
     assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
     assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
-    assert_eq!(verifier.signature_checks(), 4, "a token over the cap is verified, not cached");
+    assert_eq!(
+        verifier.signature_checks(),
+        4,
+        "a token over the cap is verified, not cached"
+    );
     assert_eq!(verifier.cached_len(), 2, "an insert at the cap evicts nothing");
 
     past_exp(&clocks, NOW + 300);
@@ -536,7 +575,11 @@ async fn jwt_cache_sweep_drops_expired_entries_and_keeps_live_ones_even_on_a_fai
     past_exp(&clocks, NOW + 300);
     *source.snapshot.lock().unwrap() = None;
     verifier.refresh_once().await;
-    assert_eq!(verifier.cached_len(), 1, "the failed pull still swept the expired entry");
+    assert_eq!(
+        verifier.cached_len(),
+        1,
+        "the failed pull still swept the expired entry"
+    );
     assert_eq!(sub_of(&verifier, &live).await.as_deref(), Some("p-c"));
     assert_eq!(verifier.signature_checks(), 2, "the live entry was kept");
 }
@@ -552,7 +595,11 @@ async fn jwt_cache_inserts_nothing_for_a_refused_token() {
 
     for (n, token) in [&forged, &forged, &revoked, &revoked].into_iter().enumerate() {
         assert_eq!(sub_of(&verifier, token).await, None);
-        assert_eq!(verifier.signature_checks(), n + 1, "every refused verify runs the full check");
+        assert_eq!(
+            verifier.signature_checks(),
+            n + 1,
+            "every refused verify runs the full check"
+        );
     }
     assert_eq!(verifier.cached_len(), 0);
 }
@@ -589,10 +636,14 @@ async fn jwt_verifier_applies_family_user_and_client_revocations() {
     let key = test_key("k1");
     let mut snapshot = token_snapshot(&[&key]);
     snapshot.revoked_families = vec!["fam-dead".into()];
-    snapshot.revoked_users =
-        vec![accountsapi::Revoked { id: "p-cut".into(), revoked_at_unix: NOW - 100 }];
-    snapshot.revoked_clients =
-        vec![accountsapi::Revoked { id: "c-cut".into(), revoked_at_unix: NOW - 100 }];
+    snapshot.revoked_users = vec![accountsapi::Revoked {
+        id: "p-cut".into(),
+        revoked_at_unix: NOW - 100,
+    }];
+    snapshot.revoked_clients = vec![accountsapi::Revoked {
+        id: "c-cut".into(),
+        revoked_at_unix: NOW - 100,
+    }];
     let (verifier, _clocks, _source) = loaded_verifier(snapshot).await;
     let verify = |claims: serde_json::Value| {
         let token = mint(&key, &claims);
@@ -609,7 +660,10 @@ async fn jwt_verifier_applies_family_user_and_client_revocations() {
     .await
     .expect_err("a revoked family is denied");
     assert_eq!(denial_status(&denial), StatusCode::UNAUTHORIZED);
-    assert_eq!(verify(access_claims("p1", "c1", "fam-live", NOW)).await.as_deref(), Some("p1"));
+    assert_eq!(
+        verify(access_claims("p1", "c1", "fam-live", NOW)).await.as_deref(),
+        Some("p1")
+    );
 
     for iat in [NOW - 101, NOW - 100] {
         assert_eq!(verify(access_claims("p-cut", "c1", "fam-1", iat)).await, None);
@@ -633,7 +687,10 @@ async fn jwt_verifier_refuses_a_wrong_aud_iss_kid_or_signature() {
     let forger = test_key("k1");
     let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     let good = access_claims("p1", "c1", "fam-1", NOW);
-    assert_eq!(verifier.verify(&mint(&key, &good)).await.unwrap().as_deref(), Some("p1"));
+    assert_eq!(
+        verifier.verify(&mint(&key, &good)).await.unwrap().as_deref(),
+        Some("p1")
+    );
 
     let mut wrong_aud = good.clone();
     wrong_aud["aud"] = "another-api".into();
@@ -683,7 +740,11 @@ async fn jwt_verifier_refuses_a_token_whose_typ_is_not_at_jwt() {
         jsonwebtoken::encode(&header, &claims, &key.encoding).unwrap()
     };
     assert_eq!(
-        verifier.verify(&with_typ(Some(accountsapi::ACCESS_TOKEN_TYP))).await.unwrap().as_deref(),
+        verifier
+            .verify(&with_typ(Some(accountsapi::ACCESS_TOKEN_TYP)))
+            .await
+            .unwrap()
+            .as_deref(),
         Some("p1")
     );
     for (case, typ) in [("an id token", Some("JWT")), ("no typ", None)] {
@@ -699,8 +760,11 @@ async fn token_state_readiness_fails_before_a_pull_and_once_the_snapshot_is_stal
     let key = test_key("k1");
     let source = FakeTokenState::new(Some(token_snapshot(&[&key])));
     let clocks = FakeClocks::new();
-    let verifier =
-        Arc::new(JwtVerifier::with_clocks(source, clocks.clone(), verifier::VERIFIED_CACHE_CAP));
+    let verifier = Arc::new(JwtVerifier::with_clocks(
+        source,
+        clocks.clone(),
+        verifier::VERIFIED_CACHE_CAP,
+    ));
     let check = verifier.readiness_check();
     assert_eq!(check.name(), "token-state");
     assert!(check.run().await.is_err(), "no pull yet");
@@ -711,7 +775,10 @@ async fn token_state_readiness_fails_before_a_pull_and_once_the_snapshot_is_stal
     assert!(check.run().await.is_ok(), "exactly at the max age is still fresh");
     clocks.advance(Duration::from_secs(1));
     assert!(check.run().await.is_err(), "a stale snapshot");
-    assert!(verifier.verify("x").await.is_err(), "verify is unavailable at the same moment");
+    assert!(
+        verifier.verify("x").await.is_err(),
+        "verify is unavailable at the same moment"
+    );
 
     verifier.refresh_once().await;
     assert!(check.run().await.is_ok(), "a new pull recovers");
@@ -720,10 +787,8 @@ async fn token_state_readiness_fails_before_a_pull_and_once_the_snapshot_is_stal
 #[tokio::test]
 async fn gateway_init_contributes_the_token_state_check_only_for_the_jwt_verifier() {
     let ctx = Context::new();
-    ctx.registry().provide::<dyn accountsapi::TokenState>(
-        accountsapi::token_state_rpc::REGISTRY_KEY,
-        FakeTokenState::new(None),
-    );
+    ctx.registry()
+        .provide::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY, FakeTokenState::new(None));
     let gw = Gateway::new().with_key_verifier(demo_keys());
     gw.init(&ctx).expect("init resolves the JwtVerifier");
     let names: Vec<String> = ctx
@@ -735,8 +800,7 @@ async fn gateway_init_contributes_the_token_state_check_only_for_the_jwt_verifie
     assert_eq!(names, ["token-state"]);
 
     let injected = Context::new();
-    let gw = Gateway::with_verifier(Arc::new(DevSessionVerifier::new()))
-        .with_key_verifier(demo_keys());
+    let gw = Gateway::with_verifier(Arc::new(DevSessionVerifier::new())).with_key_verifier(demo_keys());
     gw.init(&injected).expect("init with an injected verifier");
     assert!(injected.slots().contributions(httpmw::READINESS_SLOT).is_empty());
 }
@@ -776,10 +840,17 @@ async fn jwt_verifier_refuses_an_oversized_token_before_parsing() {
 
     let (verifier, _clocks, _source) = loaded_verifier(token_snapshot(&[&key])).await;
     assert_eq!(verifier.verify(&at_cap).await.unwrap().as_deref(), Some("p1"));
-    assert_eq!(verifier.verify(&over_cap).await.unwrap(), None, "a valid but oversized token");
+    assert_eq!(
+        verifier.verify(&over_cap).await.unwrap(),
+        None,
+        "a valid but oversized token"
+    );
 
-    let unloaded =
-        JwtVerifier::with_clocks(FakeTokenState::new(None), FakeClocks::new(), verifier::VERIFIED_CACHE_CAP);
+    let unloaded = JwtVerifier::with_clocks(
+        FakeTokenState::new(None),
+        FakeClocks::new(),
+        verifier::VERIFIED_CACHE_CAP,
+    );
     assert_eq!(
         unloaded.verify(&over_cap).await.unwrap(),
         None,
@@ -793,15 +864,16 @@ async fn resolve_verifier_requires_the_token_state_capability() {
     let err = verifier::resolve_verifier_with(&ctx, false)
         .err()
         .expect("no accounts.token_state and no flag fails startup");
-    assert!(err.to_string().contains(accountsapi::token_state_rpc::REGISTRY_KEY), "{err}");
+    assert!(
+        err.to_string().contains(accountsapi::token_state_rpc::REGISTRY_KEY),
+        "{err}"
+    );
 
     let source = FakeTokenState::new(None);
-    ctx.registry().provide::<dyn accountsapi::TokenState>(
-        accountsapi::token_state_rpc::REGISTRY_KEY,
-        source.clone(),
-    );
-    let resolved = verifier::resolve_verifier_with(&ctx, true)
-        .unwrap_or_else(|e| panic!("the capability resolves: {e}"));
+    ctx.registry()
+        .provide::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY, source.clone());
+    let resolved =
+        verifier::resolve_verifier_with(&ctx, true).unwrap_or_else(|e| panic!("the capability resolves: {e}"));
     assert!(resolved.pull.is_some(), "the capability wins over the dev flag");
     assert!(
         resolved.verifier.verify("dev-alice").await.is_err(),
@@ -814,10 +886,8 @@ async fn gateway_start_runs_the_token_pull_and_stop_ends_it() {
     let key = test_key("k1");
     let source = FakeTokenState::new(Some(token_snapshot(&[&key])));
     let ctx = Context::new();
-    ctx.registry().provide::<dyn accountsapi::TokenState>(
-        accountsapi::token_state_rpc::REGISTRY_KEY,
-        source.clone(),
-    );
+    ctx.registry()
+        .provide::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY, source.clone());
     let gw = Gateway::new().with_key_verifier(demo_keys());
     gw.init(&ctx).expect("init resolves the JwtVerifier");
     let jwt = gw.jwt_verifier.get().expect("init keeps the JwtVerifier").clone();
@@ -825,7 +895,11 @@ async fn gateway_start_runs_the_token_pull_and_stop_ends_it() {
 
     gw.start(&ctx).await.expect("start");
     source.pulled.notified().await;
-    assert_eq!(jwt.verify("not-a-jwt").await.unwrap(), None, "the first pull loaded a snapshot");
+    assert_eq!(
+        jwt.verify("not-a-jwt").await.unwrap(),
+        None,
+        "the first pull loaded a snapshot"
+    );
 
     let held = Arc::strong_count(&jwt);
     gw.stop(&ctx).await.expect("stop");
@@ -864,8 +938,7 @@ fn demo_opset() -> OpSet {
         .into_bytes())
     });
     let encode: EncodeFn = Arc::new(|resp: &[u8]| {
-        let v: serde_json::Value =
-            serde_json::from_slice(resp).map_err(|e| Error::internal(e.to_string()))?;
+        let v: serde_json::Value = serde_json::from_slice(resp).map_err(|e| Error::internal(e.to_string()))?;
         let status = v.get("status").and_then(|s| s.as_str()).unwrap_or("Ok");
         if status != "Ok" {
             return Err(Error::new(Status::NotFound, "demo not found"));
@@ -881,8 +954,15 @@ fn demo_opset() -> OpSet {
             success: 200,
             retry_mode: RetryMode::Never,
         },
-        binding: OpBinding { method: "demo.echo".into(), decode, encode },
-        local: LocalOp { method: "demo.echo".into(), invoke: echo_invoker() },
+        binding: OpBinding {
+            method: "demo.echo".into(),
+            decode,
+            encode,
+        },
+        local: LocalOp {
+            method: "demo.echo".into(),
+            invoke: echo_invoker(),
+        },
     }
 }
 
@@ -993,9 +1073,7 @@ async fn end_to_end_domain_status_maps_to_http() {
     // returns a non-Ok status envelope, proving encode-Err → mapped HTTP code.
     let slots = Arc::new(Slots::new());
     let decode: DecodeFn = Arc::new(|_b, _p| Ok(b"null".to_vec()));
-    let invoke: LocalInvoker = Arc::new(|_id, _req| {
-        Box::pin(async move { Ok(br#"{"status":"NotFound"}"#.to_vec()) })
-    });
+    let invoke: LocalInvoker = Arc::new(|_id, _req| Box::pin(async move { Ok(br#"{"status":"NotFound"}"#.to_vec()) }));
     let encode: EncodeFn = Arc::new(|resp: &[u8]| {
         let v: serde_json::Value = serde_json::from_slice(resp).unwrap();
         if v.get("status").and_then(|s| s.as_str()) != Some("Ok") {
@@ -1014,8 +1092,21 @@ async fn end_to_end_domain_status_maps_to_http() {
             retry_mode: RetryMode::Never,
         },
     );
-    slots.contribute(opsapi::BINDING_SLOT, OpBinding { method: "demo.get".into(), decode, encode });
-    slots.contribute(opsapi::LOCAL_SLOT, LocalOp { method: "demo.get".into(), invoke });
+    slots.contribute(
+        opsapi::BINDING_SLOT,
+        OpBinding {
+            method: "demo.get".into(),
+            decode,
+            encode,
+        },
+    );
+    slots.contribute(
+        opsapi::LOCAL_SLOT,
+        LocalOp {
+            method: "demo.get".into(),
+            invoke,
+        },
+    );
     let front = front_door_with_keys(slots, demo_keys());
     let router = front.router();
 
@@ -1126,7 +1217,11 @@ fn route_pair(method: &str, path: &str) -> (Operation, OpBinding) {
             success: 200,
             retry_mode: RetryMode::Never,
         },
-        OpBinding { method: method.into(), decode, encode },
+        OpBinding {
+            method: method.into(),
+            decode,
+            encode,
+        },
     )
 }
 
@@ -1144,8 +1239,14 @@ fn build_rejects_duplicate_method_id() {
     slots.contribute(opsapi::BINDING_SLOT, b.binding);
     slots.contribute(opsapi::LOCAL_SLOT, b.local);
 
-    let err = RouteTable::build(&slots).err().expect("build must fail with a collision").to_string();
-    assert!(err.contains("demo.echo"), "the bail must name the colliding method: {err}");
+    let err = RouteTable::build(&slots)
+        .err()
+        .expect("build must fail with a collision")
+        .to_string();
+    assert!(
+        err.contains("demo.echo"),
+        "the bail must name the colliding method: {err}"
+    );
 }
 
 #[test]
@@ -1161,7 +1262,10 @@ fn build_rejects_overlapping_route_with_differently_named_wildcards() {
     slots.contribute(opsapi::SLOT, op2);
     slots.contribute(opsapi::BINDING_SLOT, b2);
 
-    let err = RouteTable::build(&slots).err().expect("build must fail with a collision").to_string();
+    let err = RouteTable::build(&slots)
+        .err()
+        .expect("build must fail with a collision")
+        .to_string();
     assert!(
         err.contains("char.byId") && err.contains("char.byName"),
         "the bail must name BOTH colliding routes: {err}"
@@ -1199,12 +1303,18 @@ fn build_rejects_overlapping_route_with_literal_vs_wildcard() {
     slots.contribute(opsapi::SLOT, op2);
     slots.contribute(opsapi::BINDING_SLOT, b2);
 
-    let err = RouteTable::build(&slots).err().expect("build must fail with a collision").to_string();
+    let err = RouteTable::build(&slots)
+        .err()
+        .expect("build must fail with a collision")
+        .to_string();
     assert!(
         err.contains("x.byId") && err.contains("x.me"),
         "the bail must name BOTH colliding methods: {err}"
     );
-    assert!(err.contains("/x/{id}") && err.contains("/x/me"), "the bail must name BOTH paths: {err}");
+    assert!(
+        err.contains("/x/{id}") && err.contains("/x/me"),
+        "the bail must name BOTH paths: {err}"
+    );
 }
 
 // ---- pattern_overlaps: the request-set-overlap matrix ----
@@ -1217,17 +1327,26 @@ fn pattern_overlaps_matrix() {
     // Lit vs Lit, different → no overlap.
     assert!(!pattern_overlaps(&parse_pattern("/x/me"), &parse_pattern("/x/you")));
     // Wild vs Wild → overlaps regardless of the wildcard's name.
-    assert!(pattern_overlaps(&parse_pattern("/char/{id}"), &parse_pattern("/char/{name}")));
+    assert!(pattern_overlaps(
+        &parse_pattern("/char/{id}"),
+        &parse_pattern("/char/{name}")
+    ));
     // Lit vs Wild (either order) → overlaps: this is the case `pattern_shape_eq`
     // missed (`/x/{id}` vs `/x/me`).
     assert!(pattern_overlaps(&parse_pattern("/x/{id}"), &parse_pattern("/x/me")));
     assert!(pattern_overlaps(&parse_pattern("/x/me"), &parse_pattern("/x/{id}")));
     // Different lengths → never overlap, regardless of segment content.
-    assert!(!pattern_overlaps(&parse_pattern("/x/{id}"), &parse_pattern("/x/{id}/extra")));
+    assert!(!pattern_overlaps(
+        &parse_pattern("/x/{id}"),
+        &parse_pattern("/x/{id}/extra")
+    ));
     assert!(!pattern_overlaps(&parse_pattern("/x"), &parse_pattern("/x/y")));
     // Different literal PREFIX with the same wildcard shape → no overlap (disjoint
     // request sets, not a collision).
-    assert!(!pattern_overlaps(&parse_pattern("/char/{id}"), &parse_pattern("/item/{id}")));
+    assert!(!pattern_overlaps(
+        &parse_pattern("/char/{id}"),
+        &parse_pattern("/item/{id}")
+    ));
 }
 
 #[test]
@@ -1237,15 +1356,27 @@ fn build_rejects_duplicate_peer_provider() {
     let slots = Slots::new();
     slots.contribute(
         opsapi::PEER_SLOT,
-        opsapi::PeerAddr { provider: "characters".into(), addrs: vec!["127.0.0.1:9000".into()] },
+        opsapi::PeerAddr {
+            provider: "characters".into(),
+            addrs: vec!["127.0.0.1:9000".into()],
+        },
     );
     slots.contribute(
         opsapi::PEER_SLOT,
-        opsapi::PeerAddr { provider: "characters".into(), addrs: vec!["127.0.0.1:9001".into()] },
+        opsapi::PeerAddr {
+            provider: "characters".into(),
+            addrs: vec!["127.0.0.1:9001".into()],
+        },
     );
 
-    let err = RouteTable::build(&slots).err().expect("build must fail with a collision").to_string();
-    assert!(err.contains("characters"), "the bail must name the colliding provider: {err}");
+    let err = RouteTable::build(&slots)
+        .err()
+        .expect("build must fail with a collision")
+        .to_string();
+    assert!(
+        err.contains("characters"),
+        "the bail must name the colliding provider: {err}"
+    );
 }
 
 /// C2: a provider that resolved to TWO instances carries the WHOLE set into the route
@@ -1282,18 +1413,27 @@ async fn remote_caller_builds_and_caches_a_pool_for_a_single_instance_provider()
     let slots = Slots::new();
     slots.contribute(
         opsapi::PEER_SLOT,
-        opsapi::PeerAddr { provider: "characters".into(), addrs: vec!["127.0.0.1:9000".into()] },
+        opsapi::PeerAddr {
+            provider: "characters".into(),
+            addrs: vec!["127.0.0.1:9000".into()],
+        },
     );
     let table = RouteTable::build(&slots).expect("single-instance peer set builds");
     // Construction is sync (no dial), so this resolves promptly and caches the pool.
-    let caller = table.remote_caller("characters").await.expect("a pool is built for a wired peer");
+    let caller = table
+        .remote_caller("characters")
+        .await
+        .expect("a pool is built for a wired peer");
     assert!(
         table.cached_remote("characters").is_some(),
         "the built pool must be cached for reuse across requests"
     );
     // A second call reuses the SAME cached pool (Arc identity), never rebuilding.
     let again = table.remote_caller("characters").await.unwrap();
-    assert!(Arc::ptr_eq(&caller, &again), "a cached pool must be reused, not rebuilt");
+    assert!(
+        Arc::ptr_eq(&caller, &again),
+        "a cached pool must be reused, not rebuilt"
+    );
 }
 
 // ---- the client-plane handler: the pinned {status, err} grammar on every outcome ----
@@ -1332,8 +1472,7 @@ async fn client_plane_missing_token_on_auth_op_is_unauthorized_envelope() {
 #[tokio::test]
 async fn client_plane_bad_token_is_unauthorized_envelope() {
     let front = demo_front_door();
-    let body =
-        call_client_plane(&front, "demo.echo", Some("nope-x"), Some(TEST_KEY), br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", Some("nope-x"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert_eq!(body, r#"{"status":"Unauthorized","err":"unauthorized"}"#);
 }
 
@@ -1397,16 +1536,14 @@ async fn client_plane_unknown_method_is_not_found_envelope() {
     let front = demo_front_door();
     // `characters.ownerOf` is the canonical wire-only internal: a peer edge
     // serves it, but it is absent from the route table → not client-reachable.
-    let body =
-        call_client_plane(&front, "characters.ownerOf", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
+    let body = call_client_plane(&front, "characters.ownerOf", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
     assert_eq!(body, r#"{"status":"NotFound","err":"unknown operation"}"#);
 }
 
 #[tokio::test]
 async fn client_plane_malformed_json_is_invalid_at_the_front() {
     let front = demo_front_door();
-    let body =
-        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{not json").await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{not json").await;
     assert_eq!(body, r#"{"status":"Invalid","err":"malformed request payload"}"#);
 }
 
@@ -1414,8 +1551,7 @@ async fn client_plane_malformed_json_is_invalid_at_the_front() {
 async fn client_plane_happy_path_returns_wire_response_verbatim() {
     let front = demo_front_door();
     // No OpBinding::decode on this plane: the payload IS the wire request.
-    let body =
-        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert!(body.contains(r#""status":"Ok""#), "{body}");
     assert!(body.contains(r#""pid":"alice""#), "{body}");
     assert!(body.contains(r#""echo":{"n":1}"#), "{body}");
@@ -1448,9 +1584,19 @@ async fn client_plane_auth_none_op_runs_with_no_identity() {
     );
     slots.contribute(
         opsapi::BINDING_SLOT,
-        OpBinding { method: "demo.public".into(), decode, encode },
+        OpBinding {
+            method: "demo.public".into(),
+            decode,
+            encode,
+        },
     );
-    slots.contribute(opsapi::LOCAL_SLOT, LocalOp { method: "demo.public".into(), invoke });
+    slots.contribute(
+        opsapi::LOCAL_SLOT,
+        LocalOp {
+            method: "demo.public".into(),
+            invoke,
+        },
+    );
     let front = front_door_with_keys(slots, demo_keys());
 
     // No token at all — must dispatch, not 401. (A key is still required: the key
@@ -1481,7 +1627,11 @@ async fn client_plane_backend_error_is_reserialized_as_status_err_envelope() {
     );
     slots.contribute(
         opsapi::BINDING_SLOT,
-        OpBinding { method: "ghostprov.op".into(), decode, encode },
+        OpBinding {
+            method: "ghostprov.op".into(),
+            decode,
+            encode,
+        },
     );
     // NO LOCAL_SLOT contribution → Remote; no PeerAddr contributed for ghostprov,
     // so the front door has no peer address to dial.
@@ -1573,7 +1723,11 @@ async fn http_denied_method_is_403() {
 #[tokio::test]
 async fn http_unmatched_route_needs_no_api_key() {
     let router = demo_router();
-    let req = HttpRequest::builder().method("GET").uri("/nope").body(Body::empty()).unwrap();
+    let req = HttpRequest::builder()
+        .method("GET")
+        .uri("/nope")
+        .body(Body::empty())
+        .unwrap();
     let resp = router.oneshot(req).await.unwrap();
     let (status, body) = body_string(resp).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1592,18 +1746,14 @@ async fn client_plane_missing_api_key_is_unauthorized_envelope() {
 #[tokio::test]
 async fn client_plane_unknown_api_key_is_unauthorized_envelope() {
     let front = demo_front_door();
-    let body =
-        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some("bogus-key"), br#"{"n":1}"#)
-            .await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some("bogus-key"), br#"{"n":1}"#).await;
     assert_eq!(body, r#"{"status":"Unauthorized","err":"invalid api key"}"#);
 }
 
 #[tokio::test]
 async fn client_plane_denied_method_is_forbidden_envelope() {
     let front = demo_front_door();
-    let body =
-        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(LIMITED_KEY), br#"{"n":1}"#)
-            .await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(LIMITED_KEY), br#"{"n":1}"#).await;
     assert_eq!(
         body,
         r#"{"status":"Forbidden","err":"api key policy forbids this operation"}"#
@@ -1616,9 +1766,14 @@ async fn client_plane_denied_method_is_forbidden_envelope() {
 #[tokio::test]
 async fn client_plane_unknown_method_stays_not_found_with_restrictive_key() {
     let front = demo_front_door();
-    let body =
-        call_client_plane(&front, "characters.ownerOf", Some("dev-alice"), Some(LIMITED_KEY), b"{}")
-            .await;
+    let body = call_client_plane(
+        &front,
+        "characters.ownerOf",
+        Some("dev-alice"),
+        Some(LIMITED_KEY),
+        b"{}",
+    )
+    .await;
     assert_eq!(body, r#"{"status":"NotFound","err":"unknown operation"}"#);
 }
 
@@ -1650,13 +1805,19 @@ impl apikeysapi::Keys for ScriptedKeys {
     async fn lookup_key(&self, key: String) -> Result<Option<KeyRecord>, Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.responses.lock().unwrap().pop_front().unwrap_or_else(|| {
-            Ok(Some(KeyRecord { name: key, policy: "full".to_string() }))
+            Ok(Some(KeyRecord {
+                name: key,
+                policy: "full".to_string(),
+            }))
         })
     }
 }
 
 fn full_record(name: &str) -> Option<KeyRecord> {
-    Some(KeyRecord { name: name.to_string(), policy: "full".to_string() })
+    Some(KeyRecord {
+        name: name.to_string(),
+        policy: "full".to_string(),
+    })
 }
 
 #[tokio::test]
@@ -1677,7 +1838,10 @@ async fn key_cache_caches_ok_none_too() {
     let v = RealKeyVerifier::with_ttl(keys.clone(), Duration::from_secs(60));
 
     assert!(v.lookup("unknown").await.unwrap().is_none());
-    assert!(v.lookup("unknown").await.unwrap().is_none(), "cached Ok(None) must be served");
+    assert!(
+        v.lookup("unknown").await.unwrap().is_none(),
+        "cached Ok(None) must be served"
+    );
     assert_eq!(keys.calls(), 1);
 }
 
@@ -1731,7 +1895,9 @@ async fn concurrent_same_key_miss_is_single_flight() {
         let v = v.clone();
         tasks.push(tokio::spawn(async move { v.lookup("same").await }));
     }
-    for task in tasks { assert!(task.await.unwrap().unwrap().is_some()); }
+    for task in tasks {
+        assert!(task.await.unwrap().unwrap().is_some());
+    }
     assert_eq!(keys.calls(), 1);
 }
 
@@ -1747,7 +1913,10 @@ impl apikeysapi::Keys for BlockingKeys {
     async fn lookup_key(&self, key: String) -> Result<Option<KeyRecord>, Error> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let _parked = self.gate.lock().await;
-        Ok(Some(KeyRecord { name: key, policy: "full".to_string() }))
+        Ok(Some(KeyRecord {
+            name: key,
+            policy: "full".to_string(),
+        }))
     }
 }
 
@@ -1778,7 +1947,9 @@ async fn global_semaphore_shed_is_unavailable_not_invalid() {
     // The 65th distinct key is shed — through check_api_key it must map to
     // Unavailable/503, never Invalid/401.
     assert!(matches!(v.lookup("valid-but-uncached").await, Err(LookupUnavailable)));
-    let denial = check_api_key(&*v, Some("valid-but-uncached"), KeyCheck::Policy("demo.echo")).await.unwrap_err();
+    let denial = check_api_key(&*v, Some("valid-but-uncached"), KeyCheck::Policy("demo.echo"))
+        .await
+        .unwrap_err();
     assert!(matches!(denial, KeyDenial::Unavailable), "a shed is not a key verdict");
     assert!(matches!(denial.status(), Status::Unavailable));
     assert_eq!(denial.status().http(), 503);
@@ -1796,12 +1967,16 @@ async fn check_api_key_maps_lookup_outcomes() {
     let v = RealKeyVerifier::with_ttl(ScriptedKeys::new(vec![Ok(None)]), Duration::from_secs(60));
 
     // (b) A definitively unknown key stays Invalid → 401.
-    let denial = check_api_key(&v, Some("nope"), KeyCheck::Policy("demo.echo")).await.unwrap_err();
+    let denial = check_api_key(&v, Some("nope"), KeyCheck::Policy("demo.echo"))
+        .await
+        .unwrap_err();
     assert!(matches!(denial, KeyDenial::Invalid));
     assert_eq!(denial.status().http(), 401);
 
     // (c) An oversize key is definitively NOT a key: Invalid → 401, not a 503.
-    let denial = check_api_key(&v, Some(&"x".repeat(257)), KeyCheck::Policy("demo.echo")).await.unwrap_err();
+    let denial = check_api_key(&v, Some(&"x".repeat(257)), KeyCheck::Policy("demo.echo"))
+        .await
+        .unwrap_err();
     assert!(matches!(denial, KeyDenial::Invalid));
     assert_eq!(denial.status().http(), 401);
 }
@@ -1824,15 +1999,16 @@ impl Caller for FakeCaller {
         payload: &[u8],
         _retry_mode: RetryMode,
     ) -> Result<Vec<u8>, Error> {
-        *self.seen.lock().unwrap() =
-            Some((method.to_string(), identity.map(str::to_string), payload.to_vec()));
+        *self.seen.lock().unwrap() = Some((method.to_string(), identity.map(str::to_string), payload.to_vec()));
         Ok(br#"{"status":"Ok","relayed":true}"#.to_vec())
     }
 }
 
 #[tokio::test]
 async fn remote_backend_relays_method_identity_and_payload() {
-    let caller = Arc::new(FakeCaller { seen: std::sync::Mutex::new(None) });
+    let caller = Arc::new(FakeCaller {
+        seen: std::sync::Mutex::new(None),
+    });
     let backend = RemoteBackend::new(caller.clone());
     let op = Operation {
         method: "characters.create".into(),
@@ -1864,9 +2040,7 @@ async fn remote_backend_relays_method_identity_and_payload() {
 async fn remote_dispatch_to_unserved_method_surfaces_as_not_found() {
     let ca = edge::DevCA::generate().unwrap();
     // A live peer whose dispatch table does NOT serve the op's method.
-    let running = edge::Server::new()
-        .listen("127.0.0.1:0".parse().unwrap(), &ca)
-        .unwrap();
+    let running = edge::Server::new().listen("127.0.0.1:0".parse().unwrap(), &ca).unwrap();
     let client = edge::Client::dial(running.local_addr(), &ca).await.unwrap();
 
     let backend = RemoteBackend::new(Arc::new(client));
@@ -1915,13 +2089,7 @@ struct SelfHealingPoolFake {
 
 #[async_trait::async_trait]
 impl Caller for SelfHealingPoolFake {
-    async fn call(
-        &self,
-        _m: &str,
-        _i: Option<&str>,
-        _p: &[u8],
-        _retry_mode: RetryMode,
-    ) -> Result<Vec<u8>, Error> {
+    async fn call(&self, _m: &str, _i: Option<&str>, _p: &[u8], _retry_mode: RetryMode) -> Result<Vec<u8>, Error> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         if n == 0 {
             // First request hits the dead instance (cursor start, cold-start optimism).
@@ -1954,8 +2122,14 @@ async fn remote_dispatch_keeps_self_healing_pool_across_a_per_instance_failure()
 
     // Seed the cache with a self-healing pool stand-in (as `remote_caller` would build a
     // real `remote::Pool`).
-    let pool = Arc::new(SelfHealingPoolFake { calls: AtomicUsize::new(0) });
-    table.remotes.lock().unwrap().insert("fakeprov".into(), pool.clone() as Arc<dyn Caller>);
+    let pool = Arc::new(SelfHealingPoolFake {
+        calls: AtomicUsize::new(0),
+    });
+    table
+        .remotes
+        .lock()
+        .unwrap()
+        .insert("fakeprov".into(), pool.clone() as Arc<dyn Caller>);
     let before = table.cached_remote("fakeprov").expect("pool cached");
 
     // Request 1: the dead instance fails (Unavailable, non-definitive) — the OLD
@@ -1975,8 +2149,15 @@ async fn remote_dispatch_keeps_self_healing_pool_across_a_per_instance_failure()
     let resp = table.dispatch(&op, Identity::none(), b"{}".to_vec()).await.unwrap();
     assert_eq!(resp, br#"{"status":"Ok","relayed":true}"#);
     let after_ok = table.cached_remote("fakeprov").expect("pool still cached");
-    assert!(Arc::ptr_eq(&before, &after_ok), "the same pool served the recovery — never rebuilt");
-    assert_eq!(pool.calls.load(Ordering::SeqCst), 2, "both requests went through the one pool");
+    assert!(
+        Arc::ptr_eq(&before, &after_ok),
+        "the same pool served the recovery — never rebuilt"
+    );
+    assert_eq!(
+        pool.calls.load(Ordering::SeqCst),
+        2,
+        "both requests went through the one pool"
+    );
 }
 
 // ---- per-provider dial singleflight: no lock held across the dial await ----
@@ -2009,18 +2190,29 @@ async fn hung_dial_to_one_provider_does_not_block_another() {
     let slots = Slots::new();
     slots.contribute(
         opsapi::PEER_SLOT,
-        opsapi::PeerAddr { provider: "slowprov".into(), addrs: vec![silent_addr.to_string()] },
+        opsapi::PeerAddr {
+            provider: "slowprov".into(),
+            addrs: vec![silent_addr.to_string()],
+        },
     );
     let table = Arc::new(RouteTable::build(&slots).expect("peer-only slots build"));
 
     // The healthy provider is already cached (as after a successful earlier dial).
-    let healthy = Arc::new(FakeCaller { seen: std::sync::Mutex::new(None) });
-    table.remotes.lock().unwrap().insert("fastprov".into(), healthy as Arc<dyn Caller>);
+    let healthy = Arc::new(FakeCaller {
+        seen: std::sync::Mutex::new(None),
+    });
+    table
+        .remotes
+        .lock()
+        .unwrap()
+        .insert("fastprov".into(), healthy as Arc<dyn Caller>);
 
     // Start the doomed dispatch and give it time to be inside the hung dial.
     let slow_table = table.clone();
     let slow = tokio::spawn(async move {
-        slow_table.dispatch(&remote_op("slowprov"), Identity::none(), b"{}".to_vec()).await
+        slow_table
+            .dispatch(&remote_op("slowprov"), Identity::none(), b"{}".to_vec())
+            .await
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!slow.is_finished(), "the silent peer's dial must still be in flight");
@@ -2059,14 +2251,25 @@ async fn concurrent_requests_to_same_provider_share_one_dial() {
     // Second caller arrives while the dial is in flight.
     let waiter_table = table.clone();
     let waiter = tokio::spawn(async move {
-        waiter_table.dispatch(&remote_op("flightprov"), Identity::none(), b"{}".to_vec()).await
+        waiter_table
+            .dispatch(&remote_op("flightprov"), Identity::none(), b"{}".to_vec())
+            .await
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!waiter.is_finished(), "second caller must wait on the provider's flight");
+    assert!(
+        !waiter.is_finished(),
+        "second caller must wait on the provider's flight"
+    );
 
     // Winner finishes its dial: publish the client, release the flight.
-    let healthy = Arc::new(FakeCaller { seen: std::sync::Mutex::new(None) });
-    table.remotes.lock().unwrap().insert("flightprov".into(), healthy as Arc<dyn Caller>);
+    let healthy = Arc::new(FakeCaller {
+        seen: std::sync::Mutex::new(None),
+    });
+    table
+        .remotes
+        .lock()
+        .unwrap()
+        .insert("flightprov".into(), healthy as Arc<dyn Caller>);
     drop(winner_guard);
 
     // The waiter re-checks the cache and reuses the winner's client — success
@@ -2088,8 +2291,7 @@ async fn concurrent_requests_to_same_provider_share_one_dial() {
 
 /// The message + envelope a fired admission budget produces (the EXISTING
 /// Unavailable class on both fronts — no new status mapping).
-const ADMISSION_TIMEOUT_MSG: &str =
-    "credential admission timed out (CREDENTIAL_ADMISSION_TIMEOUT_MS)";
+const ADMISSION_TIMEOUT_MSG: &str = "credential admission timed out (CREDENTIAL_ADMISSION_TIMEOUT_MS)";
 
 /// Well above any test budget (100ms) but far below the test-hang ceiling:
 /// admission outcomes must land within this or the deadline is not working.
@@ -2139,7 +2341,10 @@ impl apikeysapi::Keys for HangOnceKeys {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             std::future::pending::<()>().await;
         }
-        Ok(Some(KeyRecord { name: key, policy: "full".to_string() }))
+        Ok(Some(KeyRecord {
+            name: key,
+            policy: "full".to_string(),
+        }))
     }
 }
 
@@ -2203,11 +2408,7 @@ async fn hung_key_verifier_client_front_is_unavailable_within_budget() {
 async fn hung_session_verifier_http_front_is_503_within_budget() {
     // The key check answers fast (a full-policy fake); the SESSION verify hangs —
     // the ONE budget must cover the second await too.
-    let front = admission_front_door(
-        demo_keys(),
-        Arc::new(HungSessionVerifier),
-        Duration::from_millis(100),
-    );
+    let front = admission_front_door(demo_keys(), Arc::new(HungSessionVerifier), Duration::from_millis(100));
     let started = std::time::Instant::now();
     let resp = front.router().oneshot(demo_http_request()).await.unwrap();
     let (status, body) = body_string(resp).await;
@@ -2218,11 +2419,7 @@ async fn hung_session_verifier_http_front_is_503_within_budget() {
 
 #[tokio::test]
 async fn hung_session_verifier_client_front_is_unavailable_within_budget() {
-    let front = admission_front_door(
-        demo_keys(),
-        Arc::new(HungSessionVerifier),
-        Duration::from_millis(100),
-    );
+    let front = admission_front_door(demo_keys(), Arc::new(HungSessionVerifier), Duration::from_millis(100));
     let started = std::time::Instant::now();
     let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), b"{}").await;
     assert!(started.elapsed() < BOUNDED, "admission must be bounded by the budget");
@@ -2245,11 +2442,7 @@ async fn hung_session_verifier_client_front_is_unavailable_within_budget() {
 #[tokio::test(start_paused = true)]
 async fn flight_lock_second_caller_is_bounded_too() {
     let real = Arc::new(RealKeyVerifier::new(Arc::new(HangingKeys)));
-    let front = admission_front_door(
-        real,
-        Arc::new(DevSessionVerifier::new()),
-        Duration::from_millis(100),
-    );
+    let front = admission_front_door(real, Arc::new(DevSessionVerifier::new()), Duration::from_millis(100));
     let started = tokio::time::Instant::now();
     let (a, b) = tokio::join!(
         front.router().oneshot(demo_http_request()),
@@ -2285,11 +2478,7 @@ async fn healed_backend_serves_same_key_after_admission_timeout() {
     let real = Arc::new(RealKeyVerifier::new(Arc::new(HangOnceKeys {
         calls: AtomicUsize::new(0),
     })));
-    let front = admission_front_door(
-        real,
-        Arc::new(DevSessionVerifier::new()),
-        Duration::from_millis(100),
-    );
+    let front = admission_front_door(real, Arc::new(DevSessionVerifier::new()), Duration::from_millis(100));
 
     // First request: the backend hangs → bounded 503.
     let resp = front.router().oneshot(demo_http_request()).await.unwrap();
@@ -2300,7 +2489,11 @@ async fn healed_backend_serves_same_key_after_admission_timeout() {
     // Second request, SAME key: the healed backend answers → full dispatch.
     let resp = front.router().oneshot(demo_http_request()).await.unwrap();
     let (status, body) = body_string(resp).await;
-    assert_eq!(status, StatusCode::OK, "no persistent 503 after the backend heals: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "no persistent 503 after the backend heals: {body}"
+    );
     assert!(body.contains(r#""pid":"alice""#), "{body}");
 }
 
@@ -2318,8 +2511,7 @@ async fn generous_budget_leaves_happy_path_unaffected() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(r#""pid":"alice""#), "{body}");
 
-    let body =
-        call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
+    let body = call_client_plane(&front, "demo.echo", Some("dev-alice"), Some(TEST_KEY), br#"{"n":1}"#).await;
     assert!(body.contains(r#""status":"Ok""#), "{body}");
     assert!(body.contains(r#""pid":"alice""#), "{body}");
 }
@@ -2339,9 +2531,21 @@ fn manifest_match_report() -> opsapi::OpManifest {
         success: 202,
         retry_mode: RetryMode::OnceAfterReconnect,
         args: vec![
-            opsapi::ArgMapping { param: "report_id".into(), wire_key: "ReportId".into(), source: opsapi::ArgSource::Body },
-            opsapi::ArgMapping { param: "winner".into(), wire_key: "Winner".into(), source: opsapi::ArgSource::Body },
-            opsapi::ArgMapping { param: "loser".into(), wire_key: "Loser".into(), source: opsapi::ArgSource::Body },
+            opsapi::ArgMapping {
+                param: "report_id".into(),
+                wire_key: "ReportId".into(),
+                source: opsapi::ArgSource::Body,
+            },
+            opsapi::ArgMapping {
+                param: "winner".into(),
+                wire_key: "Winner".into(),
+                source: opsapi::ArgSource::Body,
+            },
+            opsapi::ArgMapping {
+                param: "loser".into(),
+                wire_key: "Loser".into(),
+                source: opsapi::ArgSource::Body,
+            },
         ],
     }
 }
@@ -2444,7 +2648,11 @@ async fn describe_built_route_reaches_the_right_peer_with_full_op_shape() {
     // Reaches the right peer: intercept "match" with a recording caller and dispatch a
     // describe-decoded body. dispatch → Remote (no local invoker) → provider_of("match.report").
     let caller = Arc::new(RecordingCaller::default());
-    table.remotes.lock().unwrap().insert("match".into(), caller.clone() as Arc<dyn Caller>);
+    table
+        .remotes
+        .lock()
+        .unwrap()
+        .insert("match".into(), caller.clone() as Arc<dyn Caller>);
     let wire = (report_decode)(
         Some(br#"{"Winner":"alice","Loser":"bob","ReportId":"r-1"}"#),
         &PathArgs::new(),
@@ -2458,7 +2666,11 @@ async fn describe_built_route_reaches_the_right_peer_with_full_op_shape() {
 
     let seen = caller.seen.lock().unwrap().clone().expect("caller was reached");
     assert_eq!(seen.0, "match.report", "the wire method reaches the right peer");
-    assert_eq!(seen.3, RetryMode::OnceAfterReconnect, "retry_mode is carried to the transport");
+    assert_eq!(
+        seen.3,
+        RetryMode::OnceAfterReconnect,
+        "retry_mode is carried to the transport"
+    );
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&seen.2).unwrap(),
         serde_json::json!({"Winner": "alice", "Loser": "bob", "ReportId": "r-1"}),
@@ -2495,7 +2707,10 @@ fn describe_table_bails_on_duplicate_method_in_a_manifest() {
         .err()
         .expect("a duplicate method in a describe manifest must bail")
         .to_string();
-    assert!(err.contains("clash.op"), "the bail must name the colliding method: {err}");
+    assert!(
+        err.contains("clash.op"),
+        "the bail must name the colliding method: {err}"
+    );
     // BRANCH-UNIQUE text (the collision guard in `build_from_parts`), not just the method id:
     // the provider-prefix guard added in c437153 also names the offending method, so
     // `contains("clash.op")` alone no longer pins WHICH branch fired — a fixture that drifted
@@ -2521,8 +2736,7 @@ async fn peer_down_at_boot_is_routed_after_a_refetch() {
 
     let slots = Arc::new(Slots::new());
     let front = Arc::new(
-        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new())
-            .into_dynamic_routing(),
+        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new()).into_dynamic_routing(),
     );
 
     // A fetcher whose reachability the test toggles: down → describe Unavailable.
@@ -2535,12 +2749,17 @@ async fn peer_down_at_boot_is_routed_after_a_refetch() {
                 if down.load(Ordering::SeqCst) {
                     Err(opsapi::Error::unavailable("peer down"))
                 } else {
-                    Ok(opsapi::DescribeManifest { ops: vec![manifest_match_report()] })
+                    Ok(opsapi::DescribeManifest {
+                        ops: vec![manifest_match_report()],
+                    })
                 }
             })
         })
     };
-    let peers = vec![opsapi::PeerAddr { provider: "match".into(), addrs: vec!["127.0.0.1:9006".into()] }];
+    let peers = vec![opsapi::PeerAddr {
+        provider: "match".into(),
+        addrs: vec!["127.0.0.1:9006".into()],
+    }];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
     // Pass 1 (down): tolerated (not an Err), but the route is absent — fail-closed.
@@ -2575,19 +2794,28 @@ async fn peer_down_at_boot_is_routed_after_a_refetch() {
 async fn unchanged_describe_pass_preserves_the_installed_table() {
     let slots = Arc::new(Slots::new());
     let front = Arc::new(
-        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new())
-            .into_dynamic_routing(),
+        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new()).into_dynamic_routing(),
     );
     // An always-up fetcher returning the SAME manifest every pass.
     let fetch: DescribeFetcher = Arc::new(|_provider: String, _addrs: Vec<String>| {
-        Box::pin(async { Ok(opsapi::DescribeManifest { ops: vec![manifest_match_report()] }) })
+        Box::pin(async {
+            Ok(opsapi::DescribeManifest {
+                ops: vec![manifest_match_report()],
+            })
+        })
     });
-    let peers = vec![opsapi::PeerAddr { provider: "match".into(), addrs: vec!["127.0.0.1:9006".into()] }];
+    let peers = vec![opsapi::PeerAddr {
+        provider: "match".into(),
+        addrs: vec!["127.0.0.1:9006".into()],
+    }];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
     router.refresh_once().await.expect("first build");
     let t1 = front.table();
-    assert!(t1.find_by_method("match.report").is_some(), "first pass installs the route");
+    assert!(
+        t1.find_by_method("match.report").is_some(),
+        "first pass installs the route"
+    );
 
     // A second, identical pass: no change → the SAME table Arc must still be installed.
     router.refresh_once().await.expect("unchanged pass");
@@ -2621,8 +2849,7 @@ async fn unchanged_provider_keeps_its_warm_pool_across_another_providers_change(
 
     let slots = Arc::new(Slots::new());
     let front = Arc::new(
-        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new())
-            .into_dynamic_routing(),
+        FrontDoor::new(slots, Arc::new(DevSessionVerifier::new()), demo_keys(), Vec::new()).into_dynamic_routing(),
     );
 
     // charX is always up; charY is DOWN on pass 1, UP (a change) on pass 2.
@@ -2633,18 +2860,26 @@ async fn unchanged_provider_keeps_its_warm_pool_across_another_providers_change(
             let y_up = y_up.clone();
             Box::pin(async move {
                 match provider.as_str() {
-                    "charX" => Ok(opsapi::DescribeManifest { ops: vec![manifest_op("charX")] }),
-                    "charY" if y_up.load(Ordering::SeqCst) => {
-                        Ok(opsapi::DescribeManifest { ops: vec![manifest_op("charY")] })
-                    }
+                    "charX" => Ok(opsapi::DescribeManifest {
+                        ops: vec![manifest_op("charX")],
+                    }),
+                    "charY" if y_up.load(Ordering::SeqCst) => Ok(opsapi::DescribeManifest {
+                        ops: vec![manifest_op("charY")],
+                    }),
                     _ => Err(opsapi::Error::unavailable("peer down")),
                 }
             })
         })
     };
     let peers = vec![
-        opsapi::PeerAddr { provider: "charX".into(), addrs: vec!["127.0.0.1:1".into()] },
-        opsapi::PeerAddr { provider: "charY".into(), addrs: vec!["127.0.0.1:2".into()] },
+        opsapi::PeerAddr {
+            provider: "charX".into(),
+            addrs: vec!["127.0.0.1:1".into()],
+        },
+        opsapi::PeerAddr {
+            provider: "charY".into(),
+            addrs: vec!["127.0.0.1:2".into()],
+        },
     ];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
@@ -2654,23 +2889,37 @@ async fn unchanged_provider_keeps_its_warm_pool_across_another_providers_change(
     let installed = front.table();
     let x_pool: Arc<dyn Caller> = Arc::new(RecordingCaller::default());
     installed.remotes.lock().unwrap().insert("charX".into(), x_pool.clone());
-    assert!(installed.find_by_method("charY.op").is_none(), "charY down → no route yet");
+    assert!(
+        installed.find_by_method("charY.op").is_none(),
+        "charY down → no route yet"
+    );
 
     // Pass 2: charY comes up (a change) → the table rebuilds and swaps.
     y_up.store(true, Ordering::SeqCst);
-    router.refresh_once().await.expect("second pass rebuilds on charY's change");
+    router
+        .refresh_once()
+        .await
+        .expect("second pass rebuilds on charY's change");
     let after = front.table();
 
     // charX was UNCHANGED → its EXACT warm pool survives the swap (same Arc, cursor intact).
-    let x_after = after.cached_remote("charX").expect("charX's pool must be carried across");
+    let x_after = after
+        .cached_remote("charX")
+        .expect("charX's pool must be carried across");
     assert!(
         Arc::ptr_eq(&x_pool, &x_after),
         "an unchanged provider keeps its exact warm pool/cursor across another provider's change"
     );
     // The change actually took effect: charY is now routed.
-    assert!(after.find_by_method("charY.op").is_some(), "charY's route is installed by the re-fetch");
+    assert!(
+        after.find_by_method("charY.op").is_some(),
+        "charY's route is installed by the re-fetch"
+    );
     // charY (newly-changed) has no carried pool — it dials lazily on its next request.
-    assert!(after.cached_remote("charY").is_none(), "a changed provider re-dials lazily");
+    assert!(
+        after.cached_remote("charY").is_none(),
+        "a changed provider re-dials lazily"
+    );
 }
 
 /// A `TableCell::Slots` front door ignores `install_table` — the monolith/standalone table is
@@ -2951,7 +3200,9 @@ async fn the_refresh_loop_runs_a_pass_on_every_tick() {
                 second_pass.notify_one();
             }
             Box::pin(async move {
-                Ok(opsapi::DescribeManifest { ops: vec![describe_op(&provider, "op")] })
+                Ok(opsapi::DescribeManifest {
+                    ops: vec![describe_op(&provider, "op")],
+                })
             })
         })
     };
@@ -2977,7 +3228,10 @@ async fn the_refresh_loop_runs_a_pass_on_every_tick() {
         "the tick-driven pass must INSTALL its table — this is how a peer that was down at \
          boot gets routed without a restart"
     );
-    assert!(passes.load(Ordering::SeqCst) >= 2, "the loop ticks repeatedly, not once");
+    assert!(
+        passes.load(Ordering::SeqCst) >= 2,
+        "the loop ticks repeatedly, not once"
+    );
 
     let gw = Gateway::with_verifier(Arc::new(DevSessionVerifier::new()));
     *gw.stop_tx.lock().unwrap() = Some(stop_tx);
@@ -3008,14 +3262,10 @@ fn adopt_remote_carries_the_concrete_pool_beside_the_erased_caller() {
         Arc::ptr_eq(&carried_caller, &caller),
         "the EXACT live caller crosses the refresh (instances + round-robin cursor intact)"
     );
-    let carried_pool = new
-        .pools
-        .lock()
-        .unwrap()
-        .get("charX")
-        .cloned()
-        .expect("the TEARDOWN handle must cross the refresh too, or Gateway::stop cannot \
-                 reach a pool that survives rebuilds");
+    let carried_pool = new.pools.lock().unwrap().get("charX").cloned().expect(
+        "the TEARDOWN handle must cross the refresh too, or Gateway::stop cannot \
+                 reach a pool that survives rebuilds",
+    );
     assert!(
         Arc::ptr_eq(&carried_pool, &pool),
         "the carried pools entry must be the SAME pool object, not a re-minted one"
@@ -3053,18 +3303,26 @@ async fn gateway_stop_stops_the_pool_adopted_across_a_describe_refresh() {
             let y_up = y_up.clone();
             Box::pin(async move {
                 match provider.as_str() {
-                    "charX" => Ok(opsapi::DescribeManifest { ops: vec![describe_op("charX", "op")] }),
-                    "charY" if y_up.load(Ordering::SeqCst) => {
-                        Ok(opsapi::DescribeManifest { ops: vec![describe_op("charY", "op")] })
-                    }
+                    "charX" => Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("charX", "op")],
+                    }),
+                    "charY" if y_up.load(Ordering::SeqCst) => Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("charY", "op")],
+                    }),
                     _ => Err(opsapi::Error::unavailable("peer down")),
                 }
             })
         })
     };
     let peers = vec![
-        opsapi::PeerAddr { provider: "charX".into(), addrs: vec!["127.0.0.1:1".into()] },
-        opsapi::PeerAddr { provider: "charY".into(), addrs: vec!["127.0.0.1:2".into()] },
+        opsapi::PeerAddr {
+            provider: "charX".into(),
+            addrs: vec!["127.0.0.1:1".into()],
+        },
+        opsapi::PeerAddr {
+            provider: "charY".into(),
+            addrs: vec!["127.0.0.1:2".into()],
+        },
     ];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
@@ -3077,9 +3335,15 @@ async fn gateway_stop_stops_the_pool_adopted_across_a_describe_refresh() {
     y_up.store(true, Ordering::SeqCst);
     router.refresh_once().await.expect("second pass rebuilds");
     let after = front.table();
-    assert!(after.find_by_method("charY.op").is_some(), "fixture: the swap really happened");
+    assert!(
+        after.find_by_method("charY.op").is_some(),
+        "fixture: the swap really happened"
+    );
     let adopted = after.pools.lock().unwrap().get("charX").cloned().expect("pool adopted");
-    assert!(Arc::ptr_eq(&adopted, &pool), "fixture: the adopted pool is the warmed one");
+    assert!(
+        Arc::ptr_eq(&adopted, &pool),
+        "fixture: the adopted pool is the warmed one"
+    );
 
     let gw = Gateway::with_verifier(Arc::new(DevSessionVerifier::new()));
     let _ = gw.front_door.set(front.clone());
@@ -3245,7 +3509,9 @@ async fn a_stalled_peer_times_out_into_keep_last_while_the_others_refresh() {
             match provider.as_str() {
                 "stall" if stalling.load(Ordering::SeqCst) => Box::pin(std::future::pending()),
                 "stall" => Box::pin(async {
-                    Ok(opsapi::DescribeManifest { ops: vec![describe_op("stall", "op")] })
+                    Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("stall", "op")],
+                    })
                 }),
                 _ => Box::pin(async move {
                     let mut ops = vec![describe_op("live", "op")];
@@ -3258,14 +3524,23 @@ async fn a_stalled_peer_times_out_into_keep_last_while_the_others_refresh() {
         })
     };
     let peers = vec![
-        opsapi::PeerAddr { provider: "stall".into(), addrs: vec!["127.0.0.1:1".into()] },
-        opsapi::PeerAddr { provider: "live".into(), addrs: vec!["127.0.0.1:2".into()] },
+        opsapi::PeerAddr {
+            provider: "stall".into(),
+            addrs: vec!["127.0.0.1:1".into()],
+        },
+        opsapi::PeerAddr {
+            provider: "live".into(),
+            addrs: vec!["127.0.0.1:2".into()],
+        },
     ];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
     router.refresh_once().await.expect("first pass builds");
     let before = front.table();
-    assert!(before.find_by_method("stall.op").is_some(), "fixture: the stall peer was routed");
+    assert!(
+        before.find_by_method("stall.op").is_some(),
+        "fixture: the stall peer was routed"
+    );
 
     // Pass 2: `stall` hangs forever, `live` changes (so the pass must still rebuild + swap).
     stalling.store(true, Ordering::SeqCst);
@@ -3293,8 +3568,14 @@ async fn a_stalled_peer_times_out_into_keep_last_while_the_others_refresh() {
         after.find_by_method("stall.op").is_some(),
         "a timed-out peer KEEPS its prior manifest — a timeout is not a route eviction"
     );
-    assert!(after.find_by_method("live.op").is_some(), "the healthy peer's routes survive");
-    assert!(after.find_by_method("live.extra").is_some(), "the healthy peer really refreshed");
+    assert!(
+        after.find_by_method("live.op").is_some(),
+        "the healthy peer's routes survive"
+    );
+    assert!(
+        after.find_by_method("live.extra").is_some(),
+        "the healthy peer really refreshed"
+    );
 }
 
 /// (#7 BOUNDED PASS) A PANICKING fetch task is keep-last for its peer; the pass and the loop
@@ -3322,7 +3603,9 @@ async fn a_panicking_describe_fetch_is_keep_last_and_the_pass_survives() {
                     if explode.load(Ordering::SeqCst) {
                         panic!("gateway test: the injected describe fetcher exploded");
                     }
-                    return Ok(opsapi::DescribeManifest { ops: vec![describe_op("boom", "op")] });
+                    return Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("boom", "op")],
+                    });
                 }
                 let mut ops = vec![describe_op("live", "op")];
                 if live_grew.load(Ordering::SeqCst) {
@@ -3333,13 +3616,22 @@ async fn a_panicking_describe_fetch_is_keep_last_and_the_pass_survives() {
         })
     };
     let peers = vec![
-        opsapi::PeerAddr { provider: "boom".into(), addrs: vec!["127.0.0.1:1".into()] },
-        opsapi::PeerAddr { provider: "live".into(), addrs: vec!["127.0.0.1:2".into()] },
+        opsapi::PeerAddr {
+            provider: "boom".into(),
+            addrs: vec!["127.0.0.1:1".into()],
+        },
+        opsapi::PeerAddr {
+            provider: "live".into(),
+            addrs: vec!["127.0.0.1:2".into()],
+        },
     ];
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
 
     router.refresh_once().await.expect("first pass builds");
-    assert!(front.table().find_by_method("boom.op").is_some(), "fixture: boom was routed");
+    assert!(
+        front.table().find_by_method("boom.op").is_some(),
+        "fixture: boom was routed"
+    );
 
     explode.store(true, Ordering::SeqCst);
     live_grew.store(true, Ordering::SeqCst);
@@ -3353,11 +3645,17 @@ async fn a_panicking_describe_fetch_is_keep_last_and_the_pass_survives() {
         after.find_by_method("boom.op").is_some(),
         "a panicking peer keeps its last-known routes, it does not drop the table"
     );
-    assert!(after.find_by_method("live.extra").is_some(), "the other peers still refresh");
+    assert!(
+        after.find_by_method("live.extra").is_some(),
+        "the other peers still refresh"
+    );
 
     // And the pass is repeatable — the JoinSet arm did not poison the router.
     explode.store(false, Ordering::SeqCst);
-    router.refresh_once().await.expect("the router recovers on the next pass");
+    router
+        .refresh_once()
+        .await
+        .expect("the router recovers on the next pass");
 }
 
 /// (#8 ONE WAVE) A pass spawns EVERY peer's fetch before joining any, so all peers are in
@@ -3384,7 +3682,9 @@ async fn a_pass_fetches_every_peer_in_one_wave() {
             Box::pin(async move {
                 started.fetch_add(1, Ordering::SeqCst);
                 gate.acquire().await.expect("the gate is never closed").forget();
-                Ok(opsapi::DescribeManifest { ops: vec![describe_op(&provider, "op")] })
+                Ok(opsapi::DescribeManifest {
+                    ops: vec![describe_op(&provider, "op")],
+                })
             })
         })
     };
@@ -3435,9 +3735,7 @@ async fn a_pass_fetches_every_peer_in_one_wave() {
 async fn a_pass_of_hung_peers_ends_in_one_peer_timeout() {
     const N: usize = 64;
 
-    let fetch: DescribeFetcher = Arc::new(|_provider: String, _addrs: Vec<String>| {
-        Box::pin(std::future::pending())
-    });
+    let fetch: DescribeFetcher = Arc::new(|_provider: String, _addrs: Vec<String>| Box::pin(std::future::pending()));
     let peers: Vec<opsapi::PeerAddr> = (0..N)
         .map(|i| opsapi::PeerAddr {
             provider: format!("p{i:02}"),
@@ -3481,17 +3779,27 @@ async fn duplicate_provider_entries_apply_in_peer_order_not_completion_order() {
                 if addrs[0].ends_with(":2") {
                     // `notify_one` STORES the permit, so the waiter below cannot miss it.
                     second_done.notify_one();
-                    Ok(opsapi::DescribeManifest { ops: vec![describe_op("dup", "second")] })
+                    Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("dup", "second")],
+                    })
                 } else {
                     second_done.notified().await;
-                    Ok(opsapi::DescribeManifest { ops: vec![describe_op("dup", "first")] })
+                    Ok(opsapi::DescribeManifest {
+                        ops: vec![describe_op("dup", "first")],
+                    })
                 }
             })
         })
     };
     let peers = vec![
-        opsapi::PeerAddr { provider: "dup".into(), addrs: vec!["127.0.0.1:1".into()] },
-        opsapi::PeerAddr { provider: "dup".into(), addrs: vec!["127.0.0.1:2".into()] },
+        opsapi::PeerAddr {
+            provider: "dup".into(),
+            addrs: vec!["127.0.0.1:1".into()],
+        },
+        opsapi::PeerAddr {
+            provider: "dup".into(),
+            addrs: vec!["127.0.0.1:2".into()],
+        },
     ];
     let front = dynamic_front();
     let mut router = DescribeRouter::new(front.clone(), peers, fetch);
@@ -3569,7 +3877,10 @@ fn describe_table_bails_on_a_foreign_or_malformed_provider_prefix() {
         .expect("a foreign provider prefix must bail")
         .to_string();
     assert!(err.contains("inventory"), "the bail must name the fetched peer: {err}");
-    assert!(err.contains("characters.sneaky"), "the bail must name the method: {err}");
+    assert!(
+        err.contains("characters.sneaky"),
+        "the bail must name the method: {err}"
+    );
 
     // (b) DOTLESS — `provider_of` returns the WHOLE method when there is no `.`, so it
     // compares EQUAL to the provider: the disjunct an equality-only guard lets through, and
@@ -3643,14 +3954,20 @@ async fn a_foreign_prefix_pass_freezes_the_installed_table_and_recovers() {
 
     router.refresh_once().await.expect("pass 1 builds");
     let good = front.table();
-    assert!(good.find_by_method("inventory.list").is_some(), "fixture: pass 1 installed routes");
+    assert!(
+        good.find_by_method("inventory.list").is_some(),
+        "fixture: pass 1 installed routes"
+    );
 
     let err = router
         .refresh_once()
         .await
         .expect_err("pass 2 must FAIL the build, not install a half-table")
         .to_string();
-    assert!(err.contains("characters.sneaky"), "the bail names the offending method: {err}");
+    assert!(
+        err.contains("characters.sneaky"),
+        "the bail names the offending method: {err}"
+    );
     assert!(
         Arc::ptr_eq(&good, &front.table()),
         "a failed pass must leave the EXACT installed table in place (no swap, no drop)"
@@ -3662,8 +3979,14 @@ async fn a_foreign_prefix_pass_freezes_the_installed_table_and_recovers() {
         !Arc::ptr_eq(&good, &recovered),
         "the freeze must not latch — a later good pass has to rebuild and swap"
     );
-    assert!(recovered.find_by_method("inventory.grant").is_some(), "the new op is routed");
-    assert!(recovered.find_by_method("inventory.list").is_some(), "the old op survives");
+    assert!(
+        recovered.find_by_method("inventory.grant").is_some(),
+        "the new op is routed"
+    );
+    assert!(
+        recovered.find_by_method("inventory.list").is_some(),
+        "the old op survives"
+    );
     assert!(
         recovered.find_by_method("characters.sneaky").is_none(),
         "the rejected method must never appear in an installed table"

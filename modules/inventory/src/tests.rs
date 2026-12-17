@@ -4,8 +4,7 @@ use opsapi::Status;
 use std::sync::Mutex;
 use std::time::Duration;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 // ---- Fakes -------------------------------------------------------------
 
@@ -34,7 +33,10 @@ struct FakeConfig {
 }
 impl FakeConfig {
     fn new(item: &str, qty: i64) -> FakeConfig {
-        FakeConfig { item: Mutex::new(item.into()), qty: Mutex::new(qty) }
+        FakeConfig {
+            item: Mutex::new(item.into()),
+            qty: Mutex::new(qty),
+        }
     }
 }
 impl Config for FakeConfig {
@@ -117,10 +119,7 @@ async fn starter_spec_reads_config_directly_every_call() {
 async fn dev_grant_off_withholds_grant_before_any_db_touch() {
     let inner = gated_inner(false);
 
-    let e = inner
-        .grant(Identity::user("p1"), "coin".into(), 1)
-        .await
-        .unwrap_err();
+    let e = inner.grant(Identity::user("p1"), "coin".into(), 1).await.unwrap_err();
     assert_eq!(
         e.status,
         Status::NotFound,
@@ -146,10 +145,7 @@ async fn dev_grant_off_withholds_grant_before_any_db_touch() {
 async fn dev_grant_on_lets_grant_reach_validation() {
     let inner = gated_inner(true);
 
-    let e = inner
-        .grant(Identity::user("p1"), "coin".into(), 0)
-        .await
-        .unwrap_err();
+    let e = inner.grant(Identity::user("p1"), "coin".into(), 0).await.unwrap_err();
     assert_eq!(
         e.status,
         Status::Invalid,
@@ -170,7 +166,10 @@ fn validate_quantity_boundaries() {
         MAX_HOLDING_QTY,
         "the cap itself is inclusive"
     );
-    assert!(validate_quantity(MAX_HOLDING_QTY + 1).is_err(), "one over the cap — rejected");
+    assert!(
+        validate_quantity(MAX_HOLDING_QTY + 1).is_err(),
+        "one over the cap — rejected"
+    );
     assert!(
         validate_quantity(i64::MAX).is_err(),
         "the value that overflowed the old int4 column (22003) — rejected before the DB"
@@ -416,7 +415,10 @@ async fn grant_starter_falls_back_to_default_item_on_unknown_config_item() {
 
     let holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
     assert_eq!(holdings.len(), 1, "grant must succeed via the fallback item");
-    assert_eq!(holdings[0].item_id, STARTER_ITEM, "unknown configured item degrades to the default");
+    assert_eq!(
+        holdings[0].item_id, STARTER_ITEM,
+        "unknown configured item degrades to the default"
+    );
     assert_eq!(holdings[0].quantity, 1);
 
     cleanup_owner(&pool, &cid).await;
@@ -437,7 +439,10 @@ async fn grant_starter_falls_back_to_default_qty_on_negative_config_qty() {
     let holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
     assert_eq!(holdings.len(), 1, "grant must succeed via the fallback qty");
     assert_eq!(holdings[0].item_id, STARTER_ITEM);
-    assert_eq!(holdings[0].quantity, STARTER_QTY, "negative configured qty degrades to the default");
+    assert_eq!(
+        holdings[0].quantity, STARTER_QTY,
+        "negative configured qty degrades to the default"
+    );
 
     cleanup_owner(&pool, &cid).await;
 }
@@ -456,7 +461,10 @@ async fn grant_starter_falls_back_to_default_qty_on_zero_config_qty() {
 
     let holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
     assert_eq!(holdings.len(), 1, "grant must succeed via the fallback qty");
-    assert_eq!(holdings[0].quantity, STARTER_QTY, "zero configured qty degrades to the default");
+    assert_eq!(
+        holdings[0].quantity, STARTER_QTY,
+        "zero configured qty degrades to the default"
+    );
 
     cleanup_owner(&pool, &cid).await;
 }
@@ -479,7 +487,11 @@ fn lock_key_is_stable_and_namespaced() {
         }
         h as i64
     };
-    assert_ne!(lock_key(id), plain, "inventory keys must not collide with scheduler's for equal strings");
+    assert_ne!(
+        lock_key(id),
+        plain,
+        "inventory keys must not collide with scheduler's for equal strings"
+    );
 }
 
 /// `lock_key` is representation-invariant across the spellings Postgres's `::uuid`
@@ -490,9 +502,21 @@ fn lock_key_is_stable_and_namespaced() {
 #[test]
 fn lock_key_is_representation_invariant() {
     let canon = "a2b7e8c1-0000-4000-8000-000000000001";
-    assert_eq!(lock_key(canon), lock_key(&canon.to_uppercase()), "case must not change the key");
-    assert_eq!(lock_key(canon), lock_key(&format!("{{{canon}}}")), "braces must not change the key");
-    assert_eq!(lock_key(canon), lock_key(&canon.replace('-', "")), "hyphenation must not change the key");
+    assert_eq!(
+        lock_key(canon),
+        lock_key(&canon.to_uppercase()),
+        "case must not change the key"
+    );
+    assert_eq!(
+        lock_key(canon),
+        lock_key(&format!("{{{canon}}}")),
+        "braces must not change the key"
+    );
+    assert_eq!(
+        lock_key(canon),
+        lock_key(&canon.replace('-', "")),
+        "hyphenation must not change the key"
+    );
     assert_ne!(
         lock_key(canon),
         lock_key("a2b7e8c1-0000-4000-8000-000000000002"),
@@ -514,20 +538,29 @@ async fn list_character_authz_mapping() {
     // err → Unavailable (503)
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Fail));
-    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
+    let e = inner
+        .list_character(Identity::user(&pid), cid.clone())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
 
     // None → NotFound (404)
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Miss));
-    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
+    let e = inner
+        .list_character(Identity::user(&pid), cid.clone())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::NotFound);
 
     // mismatch → Forbidden (403)
     let other = unique_uuid(&pool).await;
     let inner = inner_with(pool.clone(), cfg.clone());
     let _ = inner.ownership.set(Arc::new(FakeOwnership::Owner(other)));
-    let e = inner.list_character(Identity::user(&pid), cid.clone()).await.unwrap_err();
+    let e = inner
+        .list_character(Identity::user(&pid), cid.clone())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Forbidden);
 
     // match → lists that character's holdings
@@ -573,8 +606,10 @@ async fn grant_on_created_via_on_tx() {
         charactersapi::ownership_rpc::REGISTRY_KEY,
         Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
     );
-    ctx.registry()
-        .provide::<dyn Config>(key("config", "reader"), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>);
+    ctx.registry().provide::<dyn Config>(
+        key("config", "reader"),
+        Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>,
+    );
 
     let inv = Inventory::new();
     inv.register(&ctx).unwrap();
@@ -702,8 +737,10 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
         charactersapi::ownership_rpc::REGISTRY_KEY,
         Arc::new(FakeOwnership::Miss) as Arc<dyn Ownership>,
     );
-    ctx.registry()
-        .provide::<dyn Config>(key("config", "reader"), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>);
+    ctx.registry().provide::<dyn Config>(
+        key("config", "reader"),
+        Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)) as Arc<dyn Config>,
+    );
 
     let inv = Inventory::new();
     inv.register(&ctx).unwrap();
@@ -720,7 +757,10 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
         .emit_tx(
             AnyTx::new(&mut *tx),
             &charactersevents::DELETED,
-            &charactersevents::Deleted { character_id: cid.clone(), user_id: pid.clone() },
+            &charactersevents::Deleted {
+                character_id: cid.clone(),
+                user_id: pid.clone(),
+            },
         )
         .await
         .unwrap();
@@ -758,7 +798,14 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
     // 3. The sentinel's grant landing proves the reordered Created was processed.
     let mut sentinel_granted = false;
     for _ in 0..50 {
-        if !inv.inner().store.list(&Owner::character(&sentinel)).await.unwrap().is_empty() {
+        if !inv
+            .inner()
+            .store
+            .list(&Owner::character(&sentinel))
+            .await
+            .unwrap()
+            .is_empty()
+        {
             sentinel_granted = true;
             break;
         }
@@ -768,8 +815,14 @@ async fn deleted_before_created_tombstones_and_skips_late_grant() {
 
     // 4. The dead character got NOTHING; the tombstone stands.
     let holdings = inv.inner().store.list(&Owner::character(&cid)).await.unwrap();
-    assert!(holdings.is_empty(), "late grant must be skipped — no holdings for a wiped character");
-    assert!(tombstone_exists(&pool, &cid).await, "tombstone must survive the skipped grant");
+    assert!(
+        holdings.is_empty(),
+        "late grant must be skipped — no holdings for a wiped character"
+    );
+    assert!(
+        tombstone_exists(&pool, &cid).await,
+        "tombstone must survive the skipped grant"
+    );
 
     plane.stop().await;
 
@@ -819,12 +872,21 @@ async fn concurrent_grant_and_wipe_serialize_on_advisory_lock() {
 
     // Commit releases the xact-lock; the wipe proceeds and wins (it runs second).
     tx1.commit().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), wipe).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), wipe)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(done.load(std::sync::atomic::Ordering::SeqCst));
 
     let holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
-    assert!(holdings.is_empty(), "the serialized wipe must have cleared the committed grant");
-    assert!(tombstone_exists(&pool, &cid).await, "the wipe must have planted the tombstone");
+    assert!(
+        holdings.is_empty(),
+        "the serialized wipe must have cleared the committed grant"
+    );
+    assert!(
+        tombstone_exists(&pool, &cid).await,
+        "the wipe must have planted the tombstone"
+    );
 
     cleanup_owner(&pool, &cid).await;
 }
@@ -847,7 +909,10 @@ async fn concurrent_grant_and_wipe_serialize_across_uuid_spelling() {
     let cid_upper = cid.to_uppercase();
     // A random uuid could (prob ~5e-7) contain no a-f nibble, making to_uppercase a
     // no-op and the proof vacuous (cid_upper == cid passes even pre-fix). Fail LOUD.
-    assert_ne!(cid_upper, cid, "test needs a uuid with a hex letter to exercise case-normalization");
+    assert_ne!(
+        cid_upper, cid,
+        "test needs a uuid with a hex letter to exercise case-normalization"
+    );
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
     // Tx 1: grant on the CANONICAL id, NOT committed — holds the per-character xact-lock.
@@ -876,12 +941,21 @@ async fn concurrent_grant_and_wipe_serialize_across_uuid_spelling() {
     );
 
     tx1.commit().await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), wipe).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), wipe)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(done.load(std::sync::atomic::Ordering::SeqCst));
 
     let holdings = inner.store.list(&Owner::character(&cid)).await.unwrap();
-    assert!(holdings.is_empty(), "the serialized wipe must have cleared the committed grant");
-    assert!(tombstone_exists(&pool, &cid).await, "the wipe must have planted the tombstone");
+    assert!(
+        holdings.is_empty(),
+        "the serialized wipe must have cleared the committed grant"
+    );
+    assert!(
+        tombstone_exists(&pool, &cid).await,
+        "the wipe must have planted the tombstone"
+    );
 
     cleanup_owner(&pool, &cid).await;
 }
@@ -904,7 +978,11 @@ async fn grant_http_rejects_out_of_range_qty() {
         .grant(Identity::user(&pid), "coin".into(), i64::MAX)
         .await
         .unwrap_err();
-    assert_eq!(e.status, Status::Invalid, "i64::MAX qty must be a 400, never a DB error");
+    assert_eq!(
+        e.status,
+        Status::Invalid,
+        "i64::MAX qty must be a 400, never a DB error"
+    );
 
     // One over the app cap — same client-facing rejection.
     let e = inner
@@ -1024,7 +1102,10 @@ async fn raw_sql_insert_above_check_is_rejected() {
         .and_then(|d| d.code())
         .map(|c| c.into_owned())
         .unwrap_or_default();
-    assert_eq!(code, "23514", "must be a CHECK-constraint violation (23514), not a silent write");
+    assert_eq!(
+        code, "23514",
+        "must be a CHECK-constraint violation (23514), not a silent write"
+    );
 
     cleanup_owner(&pool, &oid).await;
 }
@@ -1053,10 +1134,7 @@ async fn grant_at_holding_cap_maps_check_violation_to_conflict() {
     .unwrap();
 
     // A per-grant-legal qty (1) trips the post-sum CHECK — must map to Conflict.
-    let e = inner
-        .grant(Identity::user(&pid), "coin".into(), 1)
-        .await
-        .unwrap_err();
+    let e = inner.grant(Identity::user(&pid), "coin".into(), 1).await.unwrap_err();
     assert_eq!(
         e.status,
         Status::Conflict,
@@ -1124,14 +1202,12 @@ async fn holdings_list_is_capped_at_hard_limit() {
 // ============================================================================
 
 async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
-    sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM inventory.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-    .map(|(s,)| s)
+    sqlx::query_as::<_, (Option<String>,)>("SELECT swept_at::text FROM inventory.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .map(|(s,)| s)
 }
 
 async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
@@ -1155,18 +1231,20 @@ fn purge_payload(name: &str) -> Vec<u8> {
 
 async fn seed_holding(inner: &Inner, pool: &PgPool, owner: &Owner) {
     let mut tx = pool.begin().await.unwrap();
-    inner.store.grant_exec(&mut tx, owner, "starter_sword", 1).await.unwrap();
+    inner
+        .store
+        .grant_exec(&mut tx, owner, "starter_sword", 1)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 }
 
 async fn holding_count(pool: &PgPool, user_id: &str) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'user' AND owner_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM inventory.holdings WHERE owner_type = 'user' AND owner_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn with_purge_cleanup<Fut>(
@@ -1175,8 +1253,7 @@ async fn with_purge_cleanup<Fut>(
     owners: Vec<String>,
     tombstones: Vec<String>,
     body: Fut,
-)
-where
+) where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let mut task = tokio::spawn(body);
@@ -1187,13 +1264,11 @@ where
     }
     if !matches!(outcome, Ok(Ok(()))) {
         for app in &apps {
-            sqlx::query(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-            )
-            .bind(app)
-            .execute(pool)
-            .await
-            .unwrap();
+            sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1")
+                .bind(app)
+                .execute(pool)
+                .await
+                .unwrap();
         }
     }
     for id in &owners {
@@ -1260,12 +1335,11 @@ async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     inner.plant_purged_user(&mut conn, &pid, "Handle#0001").await.unwrap();
     inner.plant_purged_user(&mut conn, &pid, "Handle#0001").await.unwrap();
 
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM inventory.purged_users WHERE user_id = $1::uuid")
-            .bind(&pid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM inventory.purged_users WHERE user_id = $1::uuid")
+        .bind(&pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
@@ -1346,14 +1420,20 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
             seed_holding(&inner, &pool, &Owner::user(&survivor)).await;
 
             let mut conn = pool.acquire().await.unwrap();
-            inner.plant_purged_user(&mut conn, &target, "Target#0001").await.unwrap();
+            inner
+                .plant_purged_user(&mut conn, &target, "Target#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
             let handler = projection::PurgeSweepHandler { inner: inner.clone() };
 
             let mut tx = pool.begin().await.unwrap();
-            let delivery = Delivery { event_id: "inventory:test", tx: AnyTx::new(&mut *tx) };
+            let delivery = Delivery {
+                event_id: "inventory:test",
+                tx: AnyTx::new(&mut *tx),
+            };
             handler.call(delivery, purge_payload("some-other-job")).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
@@ -1364,7 +1444,10 @@ async fn sweep_handler_survivor_untouched_and_ignores_foreign_schedule_name() {
             assert_eq!(inner.store.list(&Owner::user(&survivor)).await.unwrap().len(), 1);
 
             let mut tx2 = pool.begin().await.unwrap();
-            let delivery2 = Delivery { event_id: "inventory:test", tx: AnyTx::new(&mut *tx2) };
+            let delivery2 = Delivery {
+                event_id: "inventory:test",
+                tx: AnyTx::new(&mut *tx2),
+            };
             handler
                 .call(delivery2, purge_payload(projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -1394,7 +1477,10 @@ async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
     let inner = inner_with(pool.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
 
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_user(&mut conn, &purged, "Purged#0001").await.unwrap();
+    inner
+        .plant_purged_user(&mut conn, &purged, "Purged#0001")
+        .await
+        .unwrap();
     drop(conn);
 
     let e = inner
@@ -1414,8 +1500,6 @@ async fn grant_is_blocked_by_tombstone_predicate_not_presence() {
     cleanup_owner(&pool, &other).await;
     cleanup_purge_row(&pool, &purged).await;
 }
-
-
 
 fn racer_pool(app: &str) -> PgPool {
     let options = testdb::dsn()
@@ -1444,12 +1528,7 @@ async fn finish<T>(what: &str, handle: tokio::task::JoinHandle<T>) -> T {
     }
 }
 
-async fn wait_advisory_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    key: i64,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_advisory_parked<T>(pool: &PgPool, app: &str, key: i64, racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -1476,12 +1555,7 @@ async fn wait_advisory_parked<T>(
     }
 }
 
-async fn wait_xact_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    xid: &str,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_xact_parked<T>(pool: &PgPool, app: &str, xid: &str, racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -1561,13 +1635,21 @@ async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let hex = canon.replace('-', "");
 
     let key = taken_user_key(&pool, &inner, canon).await;
-    assert_eq!(key, taken_user_key(&pool, &inner, &canon.to_uppercase()).await, "case must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &inner, &canon.to_uppercase()).await,
+        "case must not change the key"
+    );
     assert_eq!(
         key,
         taken_user_key(&pool, &inner, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_user_key(&pool, &inner, &hex).await, "hyphens must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &inner, &hex).await,
+        "hyphens must not change the key"
+    );
     assert_ne!(
         key,
         taken_user_key(&pool, &inner, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
@@ -1577,7 +1659,10 @@ async fn user_lock_key_is_one_per_uuid_across_spellings() {
     projection::lock_character(&mut tx, canon).await.unwrap();
     let character_key = held_advisory_key(&mut tx).await;
     tx.rollback().await.unwrap();
-    assert_ne!(key, character_key, "the user lock must not be the character lock of the same uuid");
+    assert_ne!(
+        key, character_key,
+        "the user lock must not be the character lock of the same uuid"
+    );
     taken_user_key(&pool, &inner, "not-a-uuid").await;
 }
 
@@ -1619,7 +1704,10 @@ async fn sweep_waits_for_an_in_flight_grant() {
                 let racer = racer_pool(&sweep_app);
                 async move {
                     let mut tx = racer.begin().await.unwrap();
-                    let delivery = Delivery { event_id: "inventory:race1", tx: AnyTx::new(&mut *tx) };
+                    let delivery = Delivery {
+                        event_id: "inventory:race1",
+                        tx: AnyTx::new(&mut *tx),
+                    };
                     handler
                         .call(delivery, purge_payload(projection::PURGE_SCHEDULE_NAME))
                         .await
@@ -1637,8 +1725,15 @@ async fn sweep_waits_for_an_in_flight_grant() {
             );
             finish("race-1 sweep", sweep).await;
 
-            assert_eq!(holding_count(&pool, &target).await, 0, "the in-flight grant's holding survived the erasure");
-            assert!(purge_swept_at(&pool, &target).await.flatten().is_some(), "the fire must stamp swept_at");
+            assert_eq!(
+                holding_count(&pool, &target).await,
+                0,
+                "the in-flight grant's holding survived the erasure"
+            );
+            assert!(
+                purge_swept_at(&pool, &target).await.flatten().is_some(),
+                "the fire must stamp swept_at"
+            );
             assert!(parked, "the sweep must have parked on the user's advisory lock");
         }
     })
@@ -1670,7 +1765,10 @@ async fn grant_parks_behind_an_open_sweep_then_answers_user_deleted() {
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
             let handler = projection::PurgeSweepHandler { inner: inner.clone() };
-            let delivery = Delivery { event_id: "inventory:race2", tx: AnyTx::new(&mut *sweep_tx) };
+            let delivery = Delivery {
+                event_id: "inventory:race2",
+                tx: AnyTx::new(&mut *sweep_tx),
+            };
             handler
                 .call(delivery, purge_payload(projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -1695,7 +1793,11 @@ async fn grant_parks_behind_an_open_sweep_then_answers_user_deleted() {
                 Err((Status::Conflict, crate::service::USER_DELETED.to_string())),
                 "a grant to a purged user must answer USER_DELETED"
             );
-            assert_eq!(holding_count(&pool, &target).await, 0, "the refused grant must add no holding");
+            assert_eq!(
+                holding_count(&pool, &target).await,
+                0,
+                "the refused grant must add no holding"
+            );
         }
     })
     .await;
@@ -1718,14 +1820,21 @@ async fn grant_takes_the_user_lock_before_it_reads_the_tombstone() {
         let pool = pool.clone();
         let inner = inner.clone();
         async move {
-            assert_eq!(purge_swept_at(&pool, &target).await, None, "precondition: no tombstone yet");
+            assert_eq!(
+                purge_swept_at(&pool, &target).await,
+                None,
+                "precondition: no tombstone yet"
+            );
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
             inner.store.lock_user_tx(&mut gate, &target).await.unwrap();
 
             let grant = tokio::spawn(race_grant(grant_app.clone(), target.clone()));
             let parked = wait_advisory_parked(&pool, &grant_app, lock_key, &grant).await;
-            assert!(parked, "the grant must park on the user's lock before its tombstone read");
+            assert!(
+                parked,
+                "the grant must park on the user's lock before its tombstone read"
+            );
 
             let mut conn = pool.acquire().await.unwrap();
             inner.plant_purged_user(&mut conn, &target, "Guard#0001").await.unwrap();
@@ -1765,7 +1874,10 @@ async fn one_sweep_fire_stamps_at_most_64_users() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(foreign_below, 0, "precondition: a foreign unswept tombstone sorts among this test's ids");
+    assert_eq!(
+        foreign_below, 0,
+        "precondition: a foreign unswept tombstone sorts among this test's ids"
+    );
 
     with_purge_cleanup(&pool, vec![], vec![], ids.clone(), {
         let (pool, inner, ids) = (pool.clone(), inner.clone(), ids.clone());
@@ -1781,7 +1893,10 @@ async fn one_sweep_fire_stamps_at_most_64_users() {
 
             let handler = projection::PurgeSweepHandler { inner: inner.clone() };
             let mut tx = pool.begin().await.unwrap();
-            let delivery = Delivery { event_id: "inventory:cap", tx: AnyTx::new(&mut *tx) };
+            let delivery = Delivery {
+                event_id: "inventory:cap",
+                tx: AnyTx::new(&mut *tx),
+            };
             handler
                 .call(delivery, purge_payload(projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -1794,7 +1909,10 @@ async fn one_sweep_fire_stamps_at_most_64_users() {
             );
 
             let mut tx2 = pool.begin().await.unwrap();
-            let delivery2 = Delivery { event_id: "inventory:cap", tx: AnyTx::new(&mut *tx2) };
+            let delivery2 = Delivery {
+                event_id: "inventory:cap",
+                tx: AnyTx::new(&mut *tx2),
+            };
             handler
                 .call(delivery2, purge_payload(projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -1853,14 +1971,20 @@ async fn grant_releases_the_lock_before_it_answers_a_refusal() {
     let app = racer_app(&pool, "release").await;
 
     let mut conn = pool.acquire().await.unwrap();
-    inner.plant_purged_user(&mut conn, &target, "Release#0001").await.unwrap();
+    inner
+        .plant_purged_user(&mut conn, &target, "Release#0001")
+        .await
+        .unwrap();
     drop(conn);
 
     let racer_db = racer_pool(&app);
     let racer = inner_with(racer_db.clone(), Arc::new(FakeConfig::new(STARTER_ITEM, STARTER_QTY)));
     let mut control = racer_db.begin().await.unwrap();
     racer.store.lock_user_tx(&mut control, &target).await.unwrap();
-    assert!(probe_holds_advisory(&app, lock_key), "the probe must see the racer's held user lock");
+    assert!(
+        probe_holds_advisory(&app, lock_key),
+        "the probe must see the racer's held user lock"
+    );
     control.rollback().await.unwrap();
 
     let granted = racer.grant(Identity::user(&target), "starter_sword".into(), 1).await;
@@ -1869,8 +1993,13 @@ async fn grant_releases_the_lock_before_it_answers_a_refusal() {
     drop(racer);
     cleanup_purge_row(&pool, &target).await;
 
-    let Err(e) = granted else { panic!("a grant to a purged user must be refused") };
-    assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, crate::service::USER_DELETED));
+    let Err(e) = granted else {
+        panic!("a grant to a purged user must be refused")
+    };
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::Conflict, crate::service::USER_DELETED)
+    );
     assert!(!held, "a refused grant must not leave its transaction's lock held");
 }
 
@@ -1972,7 +2101,10 @@ async fn a_scheduler_fire_prunes_only_grant_ids_past_retention() {
     transport.deliver_all().await.unwrap();
 
     assert!(!grant_kept(&pool, &old).await, "the request id past retention must go");
-    assert!(grant_kept(&pool, &fresh).await, "the request id inside retention must stay");
+    assert!(
+        grant_kept(&pool, &fresh).await,
+        "the request id inside retention must stay"
+    );
     assert_subscription_unpoisoned(&pool, GRANTS_PRUNE_SUB.id).await;
 
     cleanup_grants(&pool, &[&old, &fresh]).await;
@@ -1989,7 +2121,10 @@ async fn a_foreign_schedule_name_prunes_no_grant_ids() {
 
     emit_fired(&ctx, &pool, schedulerevents::schedule_names::AUDIT_PRUNE).await;
     transport.deliver_all().await.unwrap();
-    assert!(grant_kept(&pool, &old).await, "another schedule's fire must not prune grant ids");
+    assert!(
+        grant_kept(&pool, &old).await,
+        "another schedule's fire must not prune grant ids"
+    );
 
     // The positive control on the SAME row: this module's own name does prune it.
     emit_fired(&ctx, &pool, GRANTS_PRUNE_SCHEDULE_NAME).await;
@@ -2084,11 +2219,20 @@ async fn one_fire_loops_batched_grant_deletes_and_never_exceeds_the_batch_per_st
 
 use controlplane::{ActionPoint, DataTable, EntityRef, FilterKind, PanelBody, PanelQuery, Point, Primitive, Provider};
 
-fn admin_query(contribution: &str, pid: &str, params: &[(&str, &str)], search: Option<&str>, cursor: Option<&str>) -> PanelQuery {
+fn admin_query(
+    contribution: &str,
+    pid: &str,
+    params: &[(&str, &str)],
+    search: Option<&str>,
+    cursor: Option<&str>,
+) -> PanelQuery {
     PanelQuery {
         module: "inventory".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: "user".into(), id: pid.into() }),
+        entity: Some(EntityRef {
+            kind: "user".into(),
+            id: pid.into(),
+        }),
         search: search.map(String::from),
         cursor: cursor.map(String::from),
         before: None,
@@ -2108,7 +2252,10 @@ fn admin_table(body: &PanelBody) -> &DataTable {
 
 /// Each row as (item name, owner cell value), in drawn order.
 fn admin_rows(t: &DataTable) -> Vec<(String, String)> {
-    t.rows.iter().map(|r| (r.cells[0].value.clone(), r.cells[3].value.clone())).collect()
+    t.rows
+        .iter()
+        .map(|r| (r.cells[0].value.clone(), r.cells[3].value.clone()))
+        .collect()
 }
 
 /// The manifest: the tab at 40 declaring its `owner`/`type` select keys, its count, Purges
@@ -2117,7 +2264,11 @@ fn admin_rows(t: &DataTable) -> Vec<(String, String)> {
 fn admin_manifest_declares_the_tab_its_keys_and_its_writes() {
     let m = admin::manifest();
     assert!(m.writes);
-    let tab = m.contributions.iter().find(|c| c.id == admin::INVENTORY).expect("the tab");
+    let tab = m
+        .contributions
+        .iter()
+        .find(|c| c.id == admin::INVENTORY)
+        .expect("the tab");
     assert_eq!(tab.order, 40);
     match &tab.point {
         Point::EntityTab { kind, tab, params, .. } => {
@@ -2126,15 +2277,30 @@ fn admin_manifest_declares_the_tab_its_keys_and_its_writes() {
         }
         other => panic!("the tab is an EntityTab, got {other:?}"),
     }
-    let purges = m.contributions.iter().find(|c| c.id == admin::ATTENTION_PURGES).expect("purges");
+    let purges = m
+        .contributions
+        .iter()
+        .find(|c| c.id == admin::ATTENTION_PURGES)
+        .expect("purges");
     assert_eq!((purges.order, &purges.point), (63, &Point::DashboardAttention));
     assert!(m.contributions.iter().any(|c| c.id == admin::TAB_COUNT));
-    assert_eq!(m.entity_kinds.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(), [admin::HOLDING_KIND]);
+    assert_eq!(
+        m.entity_kinds.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(),
+        [admin::HOLDING_KIND]
+    );
     assert_eq!(m.actions.len(), 3);
     assert!(m.actions.iter().all(|a| a.implemented && a.prepare), "{:?}", m.actions);
-    let revoke = m.actions.iter().find(|a| a.point == ActionPoint::RowAction(admin::HOLDING_KIND.into())).expect("revoke");
+    let revoke = m
+        .actions
+        .iter()
+        .find(|a| a.point == ActionPoint::RowAction(admin::HOLDING_KIND.into()))
+        .expect("revoke");
     assert!(revoke.danger);
-    let grant = m.actions.iter().find(|a| a.point == ActionPoint::RowAction("user".into())).expect("grant");
+    let grant = m
+        .actions
+        .iter()
+        .find(|a| a.point == ActionPoint::RowAction("user".into()))
+        .expect("grant");
     assert_eq!(grant.order, 50);
 }
 
@@ -2143,8 +2309,14 @@ fn admin_manifest_declares_the_tab_its_keys_and_its_writes() {
 #[test]
 fn admin_inventory_tab_draws_a_select_per_manifest_param_in_order() {
     let m = admin::manifest();
-    let tab = m.contributions.iter().find(|c| c.id == admin::INVENTORY).expect("the tab");
-    let Point::EntityTab { params, .. } = &tab.point else { panic!("the tab is an EntityTab, got {:?}", tab.point) };
+    let tab = m
+        .contributions
+        .iter()
+        .find(|c| c.id == admin::INVENTORY)
+        .expect("the tab");
+    let Point::EntityTab { params, .. } = &tab.point else {
+        panic!("the tab is an EntityTab, got {:?}", tab.point)
+    };
     let body = admin::inventory_body("p-1", &[], 0, None, vec!["consumable".into(), "weapon".into()]);
     let filters = &admin_table(&body).filters;
     assert_eq!(filters.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), *params);
@@ -2162,10 +2334,23 @@ fn admin_inventory_tab_draws_a_select_per_manifest_param_in_order() {
 /// select, is the caller's error.
 #[test]
 fn admin_cursor_and_owner_select_are_checked() {
-    let key = HoldingKey { owner_type: "character".into(), owner_id: "0b6f4c2e-9d1a-4e3b-8f7c-5a2d1e0c9b84".into(), item_id: "starter_sword".into() };
+    let key = HoldingKey {
+        owner_type: "character".into(),
+        owner_id: "0b6f4c2e-9d1a-4e3b-8f7c-5a2d1e0c9b84".into(),
+        item_id: "starter_sword".into(),
+    };
     assert_eq!(admin::parse_cursor(&admin::holding_id(&key)).unwrap(), key);
-    for bad in ["", "user", "user:x", "guild:x:coin", "user::coin", "user:x:", "user:x:co\0in",
-        "user:x\0y:coin", "user:not-a-uuid:coin"] {
+    for bad in [
+        "",
+        "user",
+        "user:x",
+        "guild:x:coin",
+        "user::coin",
+        "user:x:",
+        "user:x:co\0in",
+        "user:x\0y:coin",
+        "user:not-a-uuid:coin",
+    ] {
         assert_eq!(admin::parse_cursor(bad).unwrap_err().status, Status::Invalid, "{bad:?}");
     }
     assert_eq!(admin::owner_filter(None).unwrap(), None, "no owner narrows nothing");
@@ -2215,19 +2400,36 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
     ];
     assert_eq!(admin_rows(t), want);
     assert_eq!(t.page.total, Some(4));
-    assert_eq!(all.meta.as_deref(), Some(format!("4 items · owner user:{pid}").as_str()));
-    let label = t.rows[0].cells[3].label.as_ref().expect("a character owner is labelled");
+    assert_eq!(
+        all.meta.as_deref(),
+        Some(format!("4 items · owner user:{pid}").as_str())
+    );
+    let label = t.rows[0].cells[3]
+        .label
+        .as_ref()
+        .expect("a character owner is labelled");
     assert_eq!((label.kind.as_str(), label.id.as_str()), ("character", mine.as_str()));
     assert!(t.rows[2].cells[3].label.is_none());
     let row = t.rows[0].entity.as_ref().expect("a holding row");
-    assert_eq!((row.kind.as_str(), row.id.clone()), ("holding", format!("character:{mine}:health_potion")));
+    assert_eq!(
+        (row.kind.as_str(), row.id.clone()),
+        ("holding", format!("character:{mine}:health_potion"))
+    );
 
-    type Case = (&'static [(&'static str, &'static str)], Option<&'static str>, Vec<&'static str>);
+    type Case = (
+        &'static [(&'static str, &'static str)],
+        Option<&'static str>,
+        Vec<&'static str>,
+    );
     let narrowed: [Case; 6] = [
         (&[("owner", "character")], None, vec!["Health Potion", "Starter Sword"]),
         (&[("owner", "user")], None, vec!["Coin", "Health Potion"]),
         (&[("type", "consumable")], None, vec!["Health Potion", "Health Potion"]),
-        (&[("owner", "user"), ("type", "consumable")], None, vec!["Health Potion"]),
+        (
+            &[("owner", "user"), ("type", "consumable")],
+            None,
+            vec!["Health Potion"],
+        ),
         (&[], Some("SWORD"), vec!["Starter Sword"]),
         (&[], Some("%"), vec![]),
     ];
@@ -2236,17 +2438,28 @@ async fn admin_inventory_tab_lists_and_filters_narrow_rows_and_count() {
         let t = admin_table(&body);
         let got: Vec<String> = t.rows.iter().map(|r| r.cells[0].value.clone()).collect();
         assert_eq!(got, names, "{params:?} {search:?}");
-        assert_eq!(t.page.total, Some(names.len() as u64), "the count narrows too: {params:?} {search:?}");
+        assert_eq!(
+            t.page.total,
+            Some(names.len() as u64),
+            "the count narrows too: {params:?} {search:?}"
+        );
         assert!(t.page.next_cursor.is_none());
     }
 
-    let count = admin.panel(admin_query(admin::TAB_COUNT, &pid, &[("owner", "user")], None, None)).await.unwrap();
+    let count = admin
+        .panel(admin_query(admin::TAB_COUNT, &pid, &[("owner", "user")], None, None))
+        .await
+        .unwrap();
     match count.primitive {
         Primitive::Cell(c) => assert_eq!(c.value, "4", "the tab count is every holding"),
         other => panic!("the tab count is a Cell, got {other:?}"),
     }
     for params in [&[("owner", "guild")][..], &[("type", "cosmetic")][..]] {
-        assert_eq!(tab(params, None).await.unwrap_err().status, Status::Invalid, "{params:?}");
+        assert_eq!(
+            tab(params, None).await.unwrap_err().status,
+            Status::Invalid,
+            "{params:?}"
+        );
     }
     let bad = admin_query(admin::INVENTORY, &pid, &[], None, Some("user:not-a-uuid:coin"));
     assert_eq!(admin.panel(bad).await.unwrap_err().status, Status::Invalid);
@@ -2273,18 +2486,33 @@ async fn admin_holdings_page_keysets_and_counts_every_page() {
     ] {
         inner.store.grant_exec(&mut conn, &owner, item, 1).await.unwrap();
     }
-    let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
+    let all = HoldingsFilter {
+        owner_type: None,
+        kind: None,
+        needle: None,
+    };
     let ids = |p: &HoldingsPage| p.rows.iter().map(|h| admin::holding_id(&h.key)).collect::<Vec<_>>();
 
     let first = inner.store.user_holdings_page(&pid, &all, None, 2).await.unwrap();
-    assert_eq!(ids(&first), [format!("character:{cid}:coin"), format!("user:{pid}:coin")]);
+    assert_eq!(
+        ids(&first),
+        [format!("character:{cid}:coin"), format!("user:{pid}:coin")]
+    );
     assert_eq!(first.total, 3);
     let after = first.rows.last().map(|h| h.key.clone());
-    let second = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+    let second = inner
+        .store
+        .user_holdings_page(&pid, &all, after.as_ref(), 2)
+        .await
+        .unwrap();
     assert_eq!(ids(&second), [format!("user:{pid}:starter_sword")]);
     assert_eq!(second.total, 3);
     let after = second.rows.last().map(|h| h.key.clone());
-    let past = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+    let past = inner
+        .store
+        .user_holdings_page(&pid, &all, after.as_ref(), 2)
+        .await
+        .unwrap();
     assert!(past.rows.is_empty());
     assert_eq!(past.total, 3, "a page past the end still answers the count");
 
@@ -2318,10 +2546,20 @@ async fn admin_inventory_search_matches_id_or_name_and_underscore_is_literal() {
         ("r_s", vec![("Starter Sword", &character)]),
         ("r S", vec![("Starter Sword", &character)]),
         ("h P", vec![("Health Potion", &character), ("Health Potion", &user)]),
-        ("_", vec![("Health Potion", &character), ("Starter Sword", &character), ("Health Potion", &user)]),
+        (
+            "_",
+            vec![
+                ("Health Potion", &character),
+                ("Starter Sword", &character),
+                ("Health Potion", &user),
+            ],
+        ),
     ];
     for (search, want) in cases {
-        let body = admin.panel(admin_query(admin::INVENTORY, &pid, &[], Some(search), None)).await.unwrap();
+        let body = admin
+            .panel(admin_query(admin::INVENTORY, &pid, &[], Some(search), None))
+            .await
+            .unwrap();
         let t = admin_table(&body);
         let want: Vec<(String, String)> = want.iter().map(|(n, o)| (n.to_string(), o.to_string())).collect();
         assert_eq!(admin_rows(t), want, "{search:?}");
@@ -2353,35 +2591,60 @@ async fn admin_inventory_tab_pages_past_the_page_size_with_the_cursor_fed_back()
     for cid in &chars {
         inner.record_character_owner(&mut conn, cid, &pid).await.unwrap();
         for item in items {
-            inner.store.grant_exec(&mut conn, &Owner::character(cid), item, 1).await.unwrap();
+            inner
+                .store
+                .grant_exec(&mut conn, &Owner::character(cid), item, 1)
+                .await
+                .unwrap();
             want.push(format!("character:{cid}:{item}"));
         }
     }
     for item in items {
-        inner.store.grant_exec(&mut conn, &Owner::user(&pid), item, 1).await.unwrap();
+        inner
+            .store
+            .grant_exec(&mut conn, &Owner::user(&pid), item, 1)
+            .await
+            .unwrap();
         want.push(format!("user:{pid}:{item}"));
     }
     assert_eq!(want.len(), 27);
     let admin = admin::InventoryAdmin::new(inner.clone());
     let ids = |t: &DataTable| {
-        t.rows.iter().map(|r| r.entity.as_ref().expect("a holding row").id.clone()).collect::<Vec<_>>()
+        t.rows
+            .iter()
+            .map(|r| r.entity.as_ref().expect("a holding row").id.clone())
+            .collect::<Vec<_>>()
     };
 
-    let first = admin.panel(admin_query(admin::INVENTORY, &pid, &[], None, None)).await.unwrap();
+    let first = admin
+        .panel(admin_query(admin::INVENTORY, &pid, &[], None, None))
+        .await
+        .unwrap();
     let t = admin_table(&first);
     let page1 = ids(t);
     assert_eq!(page1.len(), crate::store::ADMIN_PAGE_SIZE);
     assert_eq!(t.page.total, Some(27));
     let cursor = t.page.next_cursor.clone().expect("a full page has a cursor");
-    assert_eq!(cursor, page1[crate::store::ADMIN_PAGE_SIZE - 1], "the cursor is the last drawn row");
+    assert_eq!(
+        cursor,
+        page1[crate::store::ADMIN_PAGE_SIZE - 1],
+        "the cursor is the last drawn row"
+    );
 
-    let second = admin.panel(admin_query(admin::INVENTORY, &pid, &[], None, Some(&cursor))).await.unwrap();
+    let second = admin
+        .panel(admin_query(admin::INVENTORY, &pid, &[], None, Some(&cursor)))
+        .await
+        .unwrap();
     let t = admin_table(&second);
     let page2 = ids(t);
     assert_eq!(page2.len(), 2);
     assert_eq!(t.page.total, Some(27));
     assert!(t.page.next_cursor.is_none(), "the last page has no cursor");
-    assert_eq!([page1, page2].concat(), want, "the pages concatenate to every row once, in order");
+    assert_eq!(
+        [page1, page2].concat(),
+        want,
+        "the pages concatenate to every row once, in order"
+    );
 
     for id in chars.iter().chain([&pid]) {
         cleanup_owner(&pool, id).await;
@@ -2404,11 +2667,23 @@ async fn admin_holdings_page_keyset_crosses_characters_then_the_user() {
     for cid in [&a, &b] {
         inner.record_character_owner(&mut conn, cid, &pid).await.unwrap();
         for item in ["coin", "health_potion"] {
-            inner.store.grant_exec(&mut conn, &Owner::character(cid), item, 1).await.unwrap();
+            inner
+                .store
+                .grant_exec(&mut conn, &Owner::character(cid), item, 1)
+                .await
+                .unwrap();
         }
     }
-    inner.store.grant_exec(&mut conn, &Owner::user(&pid), "coin", 1).await.unwrap();
-    let all = HoldingsFilter { owner_type: None, kind: None, needle: None };
+    inner
+        .store
+        .grant_exec(&mut conn, &Owner::user(&pid), "coin", 1)
+        .await
+        .unwrap();
+    let all = HoldingsFilter {
+        owner_type: None,
+        kind: None,
+        needle: None,
+    };
     let ids = |p: &HoldingsPage| p.rows.iter().map(|h| admin::holding_id(&h.key)).collect::<Vec<_>>();
 
     let mut after: Option<HoldingKey> = None;
@@ -2418,7 +2693,11 @@ async fn admin_holdings_page_keyset_crosses_characters_then_the_user() {
         vec![format!("user:{pid}:coin")],
     ];
     for (n, page_want) in want.iter().enumerate() {
-        let page = inner.store.user_holdings_page(&pid, &all, after.as_ref(), 2).await.unwrap();
+        let page = inner
+            .store
+            .user_holdings_page(&pid, &all, after.as_ref(), 2)
+            .await
+            .unwrap();
         assert_eq!(&ids(&page), page_want, "page {}", n + 1);
         assert_eq!(page.total, 5, "page {}", n + 1);
         after = page.rows.last().map(|h| h.key.clone());

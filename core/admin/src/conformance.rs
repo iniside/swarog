@@ -38,7 +38,10 @@ pub fn conformance_core_events_input_rejected(len: usize) -> bool {
     let call = InvokeCall {
         module: MODULE.to_string(),
         action: SUB_PAUSE.to_string(),
-        entity: Some(EntityRef { kind: KIND.to_string(), id: "conformance-probe".to_string() }),
+        entity: Some(EntityRef {
+            kind: KIND.to_string(),
+            id: "conformance-probe".to_string(),
+        }),
         input: BTreeMap::from([("value".to_string(), "a".repeat(len))]),
         expected_revision: None,
         reason: None,

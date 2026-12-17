@@ -23,10 +23,7 @@ fn framed_identity_completion_and_failure_round_trip() {
         write_frame(&mut wire, frame).unwrap();
     }
     let mut reader = Cursor::new(wire);
-    assert!(matches!(
-        read_frame(&mut reader).unwrap(),
-        Frame::Identity(_)
-    ));
+    assert!(matches!(read_frame(&mut reader).unwrap(), Frame::Identity(_)));
     assert!(matches!(
         read_frame(&mut reader).unwrap(),
         Frame::Completion {
@@ -43,9 +40,7 @@ fn framed_identity_completion_and_failure_round_trip() {
 #[test]
 fn missing_truncated_and_oversized_frames_fail() {
     assert_eq!(
-        read_frame(&mut Cursor::new(Vec::<u8>::new()))
-            .unwrap_err()
-            .kind(),
+        read_frame(&mut Cursor::new(Vec::<u8>::new())).unwrap_err().kind(),
         std::io::ErrorKind::UnexpectedEof
     );
 

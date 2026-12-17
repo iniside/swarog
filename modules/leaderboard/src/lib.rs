@@ -11,7 +11,6 @@
 //! delivery tx — exactly-once in BOTH topologies. The top-100 read is served as a
 //! public `#[http]` op (`GET /leaderboard`, unchanged external shape).
 
-
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -70,16 +69,12 @@ impl Leaderboard for Service {
     /// The top-ranked players (wins desc, player asc), capped at 100 — the same query
     /// and shape as the pre-migration handler.
     async fn top_scores(&self) -> Result<Vec<Score>, Error> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT player, wins FROM leaderboard.scores ORDER BY wins DESC, player ASC LIMIT 100",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(internal)?;
-        Ok(rows
-            .into_iter()
-            .map(|(player, wins)| Score { player, wins })
-            .collect())
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT player, wins FROM leaderboard.scores ORDER BY wins DESC, player ASC LIMIT 100")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(internal)?;
+        Ok(rows.into_iter().map(|(player, wins)| Score { player, wins }).collect())
     }
 }
 
@@ -103,9 +98,7 @@ impl Default for LeaderboardModule {
 
 impl LeaderboardModule {
     pub fn new() -> LeaderboardModule {
-        LeaderboardModule {
-            svc: OnceLock::new(),
-        }
+        LeaderboardModule { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {

@@ -1,6 +1,5 @@
 use crate::drift::{
-    crate_findings, dev_deps_testdb, file_findings, is_test_file, workspace_findings,
-    workspace_root, Finding,
+    crate_findings, dev_deps_testdb, file_findings, is_test_file, workspace_findings, workspace_root, Finding,
 };
 
 const NAIVE_COPY: &str = r#"
@@ -14,11 +13,7 @@ async fn db() -> Option<PgPool> {
 "#;
 
 fn describe(findings: &[Finding]) -> String {
-    findings
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n")
+    findings.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
 }
 
 #[test]

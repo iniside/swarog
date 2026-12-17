@@ -142,12 +142,9 @@ async fn checks(
     }
     let sid_a1 = s(&jwt_parts(&user_a.token).1, "sid");
     let sid_a2 = s(&jwt_parts(&token_a2).1, "sid");
-    let (ls_code, ls_body) =
-        friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/sessions", None).await?;
+    let (ls_code, ls_body) = friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/sessions", None).await?;
     let has_meta = |row: &Value| {
-        s(row, "grant_kind") == "password"
-            && !s(row, "last_used_at").is_empty()
-            && !s(row, "client_name").is_empty()
+        s(row, "grant_kind") == "password" && !s(row, "last_used_at").is_empty() && !s(row, "client_name").is_empty()
     };
     let listed_both = ls_body.as_array().is_some_and(|rows| {
         rows.iter().any(|r| s(r, "id") == sid_a1 && has_meta(r))
@@ -179,10 +176,9 @@ async fn checks(
     let (alive_a1, _) = accounts_me(ctx, front, &user_a.token).await?;
     let (ls_after_code, ls_after_body) =
         friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/sessions", None).await?;
-    let sid_a2_gone = ls_after_body.as_array().is_some_and(|rows| {
-        rows.iter().any(|r| s(r, "id") == sid_a1)
-            && !rows.iter().any(|r| s(r, "id") == sid_a2)
-    });
+    let sid_a2_gone = ls_after_body
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|r| s(r, "id") == sid_a1) && !rows.iter().any(|r| s(r, "id") == sid_a2));
     let ap2_ok = !sid_a1.is_empty()
         && !sid_a2.is_empty()
         && sid_a1 != sid_a2
@@ -215,8 +211,7 @@ async fn checks(
         ("redirect_uris", REDIRECT_URI),
         ("scopes", "openid"),
     ];
-    let created_client =
-        create_client(admin, front, pool, &format!("Ap pat {nonce}"), &client_fields).await?;
+    let created_client = create_client(admin, front, pool, &format!("Ap pat {nonce}"), &client_fields).await?;
     let client_id = match &created_client.row {
         Some(row) if created_client.status == 303 => row.client_id.clone(),
         _ => bail!("fixture: Create client for AP3: {}", created_client.detail()),
@@ -253,8 +248,7 @@ async fn checks(
             "fixture: PAT creation failed: read=({cr_read_code},{cr_read_body}) write=({cr_write_code},{cr_write_body})"
         );
     }
-    let (lp_code, lp_body) =
-        friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/pats", None).await?;
+    let (lp_code, lp_body) = friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/pats", None).await?;
     let listed_pats = lp_body.as_array().is_some_and(|rows| {
         rows.iter().any(|r| s(r, "id") == pat_read_id)
             && rows.iter().any(|r| s(r, "id") == pat_write_id)
@@ -263,27 +257,26 @@ async fn checks(
 
     let resource_a = PROOF_LORE_RESOURCE_TEMPLATE.replace("{id}", &repo_a_hex);
     let resource_b = PROOF_LORE_RESOURCE_TEMPLATE.replace("{id}", &repo_b_hex);
-    let (ex_read_code, ex_read_body) =
-        exchange_pat(ctx, front, &client_id, &pat_read_token, &resource_a).await?;
+    let (ex_read_code, ex_read_body) = exchange_pat(ctx, front, &client_id, &pat_read_token, &resource_a).await?;
     let pat_read_jwt = s(&ex_read_body, "access_token");
     let (ex_read_hdr, ex_read_claims) = jwt_parts(&pat_read_jwt);
     let ex_read_resources = sorted_permissions(&ex_read_claims["resources"]);
     let want_read = json!([{ "resource_id": scope_a, "permission": ["presign", "read"] }]);
 
-    let (ex_write_code, ex_write_body) =
-        exchange_pat(ctx, front, &client_id, &pat_write_token, &resource_a).await?;
+    let (ex_write_code, ex_write_body) = exchange_pat(ctx, front, &client_id, &pat_write_token, &resource_a).await?;
     let (_, ex_write_claims) = jwt_parts(&s(&ex_write_body, "access_token"));
     let ex_write_resources = sorted_permissions(&ex_write_claims["resources"]);
-    let want_write =
-        json!([{ "resource_id": scope_a, "permission": ["presign", "read", "write"] }]);
+    let want_write = json!([{ "resource_id": scope_a, "permission": ["presign", "read", "write"] }]);
 
-    let (ex_denied_code, ex_denied_body) =
-        exchange_pat(ctx, front, &client_id, &pat_write_token, &resource_b).await?;
+    let (ex_denied_code, ex_denied_body) = exchange_pat(ctx, front, &client_id, &pat_write_token, &resource_b).await?;
 
     let mut users_rpc = dial_users(front).await?;
     let pre_revoke = users_rpc
         .user_get(bearing(
-            UserGetRequest { partition: repo_a.to_vec().into(), id: vec![user_a.user_id.clone()] },
+            UserGetRequest {
+                partition: repo_a.to_vec().into(),
+                id: vec![user_a.user_id.clone()],
+            },
             &pat_read_jwt,
         )?)
         .await;
@@ -310,16 +303,19 @@ async fn checks(
     )
     .await?;
     let revoked_pat_since = Instant::now();
-    let (ex_after_code, ex_after_body) =
-        exchange_pat(ctx, front, &client_id, &pat_read_token, &resource_a).await?;
-    let post_revoke_refused =
-        until_grpc_unauthenticated(&mut users_rpc, repo_a, &user_a.user_id, &pat_read_jwt, revoked_pat_since)
-            .await?;
+    let (ex_after_code, ex_after_body) = exchange_pat(ctx, front, &client_id, &pat_read_token, &resource_a).await?;
+    let post_revoke_refused = until_grpc_unauthenticated(
+        &mut users_rpc,
+        repo_a,
+        &user_a.user_id,
+        &pat_read_jwt,
+        revoked_pat_since,
+    )
+    .await?;
     let (lp_after_code, lp_after_body) =
         friends_call(ctx, front, &user_a.token, Method::GET, "/accounts/pats", None).await?;
     let read_pat_removed = lp_after_body.as_array().is_some_and(|rows| {
-        !rows.iter().any(|r| s(r, "id") == pat_read_id)
-            && rows.iter().any(|r| s(r, "id") == pat_write_id)
+        !rows.iter().any(|r| s(r, "id") == pat_read_id) && rows.iter().any(|r| s(r, "id") == pat_write_id)
     });
 
     let ap3_ok = lp_code == 200
@@ -358,13 +354,7 @@ async fn checks(
     Ok(())
 }
 
-async fn exchange_pat(
-    ctx: &Ctx,
-    front: &str,
-    client_id: &str,
-    pat: &str,
-    resource: &str,
-) -> Result<(u16, Value)> {
+async fn exchange_pat(ctx: &Ctx, front: &str, client_id: &str, pat: &str, resource: &str) -> Result<(u16, Value)> {
     let form = [
         ("grant_type", TOKEN_EXCHANGE),
         ("subject_token", pat),
@@ -416,7 +406,10 @@ async fn until_grpc_unauthenticated(
     while since.elapsed() <= REFUSAL_BOUND {
         let res = client
             .user_get(bearing(
-                UserGetRequest { partition: repo.to_vec().into(), id: vec![user_id.to_string()] },
+                UserGetRequest {
+                    partition: repo.to_vec().into(),
+                    id: vec![user_id.to_string()],
+                },
                 token,
             )?)
             .await;

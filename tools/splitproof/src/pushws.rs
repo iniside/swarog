@@ -102,10 +102,7 @@ impl Frame {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string(),
-                retryable: value
-                    .get("retryable")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or_default(),
+                retryable: value.get("retryable").and_then(|v| v.as_bool()).unwrap_or_default(),
             },
             _ => Frame::Other(text.to_string()),
         }
@@ -137,10 +134,9 @@ impl PushClient {
             "authorization",
             HeaderValue::from_str(&format!("Bearer {token}")).context("bearer header")?,
         );
-        request.headers_mut().insert(
-            "x-api-key",
-            HeaderValue::from_str(api_key).context("api key header")?,
-        );
+        request
+            .headers_mut()
+            .insert("x-api-key", HeaderValue::from_str(api_key).context("api key header")?);
         let (stream, _response) = tokio_tungstenite::connect_async(request)
             .await
             .context("upgrade GET /push")?;
@@ -187,11 +183,7 @@ impl PushClient {
     /// Skipping matters: with `PUSH_PRESENCE=1` the front broadcasts every bind and
     /// departure on the fleet to every bound connection, so an assertion that demanded
     /// its message be the NEXT frame would fail on an unrelated connection elsewhere.
-    pub async fn await_frame(
-        &mut self,
-        budget: Duration,
-        want: impl Fn(&Frame) -> bool,
-    ) -> Option<Frame> {
+    pub async fn await_frame(&mut self, budget: Duration, want: impl Fn(&Frame) -> bool) -> Option<Frame> {
         let deadline = Instant::now() + budget;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -211,19 +203,16 @@ impl PushClient {
 
     /// The first `push::Message` on `topic` within `budget`.
     pub async fn await_topic(&mut self, topic: &str, budget: Duration) -> Option<Frame> {
-        self.await_frame(budget, |frame| frame.topic() == Some(topic))
-            .await
+        self.await_frame(budget, |frame| frame.topic() == Some(topic)).await
     }
 
     /// The first `push.presence` transition for `user` within `budget`.
-    pub async fn await_presence(
-        &mut self,
-        user: &str,
-        online: bool,
-        budget: Duration,
-    ) -> bool {
+    pub async fn await_presence(&mut self, user: &str, online: bool, budget: Duration) -> bool {
         self.await_frame(budget, |frame| {
-            frame.presence().as_ref().is_some_and(|(id, up)| id == user && *up == online)
+            frame
+                .presence()
+                .as_ref()
+                .is_some_and(|(id, up)| id == user && *up == online)
         })
         .await
         .is_some()
@@ -239,12 +228,7 @@ impl PushClient {
 
     /// Sends `{"type":"invoke","id":id,"method":method,"payload":payload}` without waiting
     /// for its result, so several invokes can be in flight on one socket.
-    pub async fn send_invoke(
-        &mut self,
-        id: i64,
-        method: &str,
-        payload: serde_json::Value,
-    ) -> Result<()> {
+    pub async fn send_invoke(&mut self, id: i64, method: &str, payload: serde_json::Value) -> Result<()> {
         self.send(serde_json::json!({
             "type": "invoke",
             "id": id,
@@ -260,10 +244,10 @@ impl PushClient {
     /// other frame read meanwhile is buffered for later `next_frame`/`await_*`/`await_result`
     /// calls.
     pub async fn await_result(&mut self, id: i64, budget: Duration) -> Result<serde_json::Value> {
-        let first = self.buffered.iter().position(|f| {
-            matches!(f, Frame::Close { .. })
-                || matches!(f, Frame::Result { id: got, .. } if *got == id)
-        });
+        let first = self
+            .buffered
+            .iter()
+            .position(|f| matches!(f, Frame::Close { .. }) || matches!(f, Frame::Result { id: got, .. } if *got == id));
         if let Some(at) = first {
             if let Frame::Close { .. } = &self.buffered[at] {
                 bail!(
@@ -340,8 +324,7 @@ pub async fn deliver_batch(
     let client = edge::Client::dial(edge_addr, &ca)
         .await
         .map_err(|e| anyhow::anyhow!("dial the front's internal edge at {edge_addr}: {e}"))?;
-    let encoded = push::encode_batch(producer, seq, batch)
-        .map_err(|e| anyhow::anyhow!("encode batch: {e}"))?;
+    let encoded = push::encode_batch(producer, seq, batch).map_err(|e| anyhow::anyhow!("encode batch: {e}"))?;
     client
         .call_raw("push.deliver", &encoded)
         .await

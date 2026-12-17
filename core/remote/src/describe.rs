@@ -16,13 +16,7 @@ use opsapi::{Caller, Error, RetryMode};
 /// [`opsapi::Status::Internal`], not silently dropped.
 pub async fn describe(caller: &dyn Caller) -> Result<opsapi::DescribeManifest, Error> {
     let bytes = caller
-        .call(
-            opsapi::DESCRIBE_METHOD,
-            None,
-            &[],
-            RetryMode::OnceAfterReconnect,
-        )
+        .call(opsapi::DESCRIBE_METHOD, None, &[], RetryMode::OnceAfterReconnect)
         .await?;
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Error::internal(format!("describe: malformed manifest: {e}")))
+    serde_json::from_slice(&bytes).map_err(|e| Error::internal(format!("describe: malformed manifest: {e}")))
 }

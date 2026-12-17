@@ -91,10 +91,7 @@ fn decode_body_args_are_relayed_verbatim() {
     let body = br#"{"ReportId":"r-1","Winner":"alice","Loser":"bob"}"#;
     let wire = (binding.decode)(Some(body), &HashMap::new()).expect("valid body decodes");
     let got: Value = serde_json::from_slice(&wire).unwrap();
-    assert_eq!(
-        got,
-        json!({"ReportId": "r-1", "Winner": "alice", "Loser": "bob"})
-    );
+    assert_eq!(got, json!({"ReportId": "r-1", "Winner": "alice", "Loser": "bob"}));
 }
 
 #[test]
@@ -111,16 +108,14 @@ fn decode_empty_body_is_empty_object() {
 fn decode_malformed_body_is_invalid_400_at_the_gateway() {
     // Caveat (ii): the parse stays here, so a malformed body is a front-door 400.
     let binding = databind::binding(&match_report_manifest());
-    let err = (binding.decode)(Some(b"{not json"), &HashMap::new())
-        .expect_err("malformed body rejected");
+    let err = (binding.decode)(Some(b"{not json"), &HashMap::new()).expect_err("malformed body rejected");
     assert_eq!(err.status, Status::Invalid);
 }
 
 #[test]
 fn decode_non_object_body_is_invalid() {
     let binding = databind::binding(&match_report_manifest());
-    let err = (binding.decode)(Some(b"[1, 2, 3]"), &HashMap::new())
-        .expect_err("array body rejected");
+    let err = (binding.decode)(Some(b"[1, 2, 3]"), &HashMap::new()).expect_err("array body rejected");
     assert_eq!(err.status, Status::Invalid);
 }
 
@@ -153,7 +148,9 @@ fn widgets_make_manifest() -> OpManifest {
             ArgMapping {
                 param: "widget_id".to_string(),
                 wire_key: "widget_id".to_string(),
-                source: ArgSource::Path { wildcard: "id".to_string() },
+                source: ArgSource::Path {
+                    wildcard: "id".to_string(),
+                },
             },
             ArgMapping {
                 param: "name".to_string(),
@@ -186,12 +183,15 @@ fn decode_mixed_shape_matches_typed_wire_form() {
     let binding = databind::binding(&widgets_make_manifest());
     let mut path = HashMap::new();
     path.insert("id".to_string(), "w-9".to_string());
-    let wire = (binding.decode)(Some(br#"{"name":"gizmo","count":3}"#), &path)
-        .expect("mixed decode");
+    let wire = (binding.decode)(Some(br#"{"name":"gizmo","count":3}"#), &path).expect("mixed decode");
     let got: MakeReq = serde_json::from_slice(&wire).expect("svc deserializes the wire request");
     assert_eq!(
         got,
-        MakeReq { widget_id: "w-9".to_string(), name: "gizmo".to_string(), count: 3 }
+        MakeReq {
+            widget_id: "w-9".to_string(),
+            name: "gizmo".to_string(),
+            count: 3
+        }
     );
 }
 
@@ -206,7 +206,11 @@ fn decode_mixed_shape_omitted_body_field_zero_fills_svc_side() {
     let got: MakeReq = serde_json::from_slice(&wire).expect("svc deserializes");
     assert_eq!(
         got,
-        MakeReq { widget_id: "w-1".to_string(), name: "gizmo".to_string(), count: 0 }
+        MakeReq {
+            widget_id: "w-1".to_string(),
+            name: "gizmo".to_string(),
+            count: 0
+        }
     );
 }
 
@@ -219,8 +223,7 @@ fn decode_path_only_op_ignores_a_present_garbage_body() {
     let mut path = HashMap::new();
     path.insert("id".to_string(), "c-7".to_string());
     for garbage in [&b"   "[..], &b"[1,2,3]"[..], &b"{not json"[..], &b"\"nope\""[..]] {
-        let wire = (binding.decode)(Some(garbage), &path)
-            .expect("path-only op ignores the body, never 400s on it");
+        let wire = (binding.decode)(Some(garbage), &path).expect("path-only op ignores the body, never 400s on it");
         let got: Value = serde_json::from_slice(&wire).unwrap();
         assert_eq!(got, json!({"character_id": "c-7"}));
     }

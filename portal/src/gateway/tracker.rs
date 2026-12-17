@@ -12,6 +12,7 @@ use super::{encode_segment, Gateway, Method, OpError};
 
 /// Every tracker op the portal calls; `tools/apikeysctl` reads this table as text against the contract's bindings,
 /// so each entry stays one `Route { .. }` literal on its own line.
+#[rustfmt::skip]
 pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.create", method: Method::Post, path: "/tracker/projects" },
     Route { wire: "tracker.delete", method: Method::Post, path: "/tracker/projects/{id}/delete" },
@@ -75,7 +76,10 @@ pub(crate) const ROUTES: &[Route] = &[
 ];
 
 fn route(wire: &str) -> &'static Route {
-    ROUTES.iter().find(|r| r.wire == wire).unwrap_or_else(|| panic!("portal: no route for {wire}"))
+    ROUTES
+        .iter()
+        .find(|r| r.wire == wire)
+        .unwrap_or_else(|| panic!("portal: no route for {wire}"))
 }
 
 fn path_for(wire: &str, placeholder: &str, value: &str) -> Result<(Method, String), OpError> {
@@ -105,7 +109,9 @@ impl Tracker<'_> {
     async fn call_user<T: DeserializeOwned>(&self, wire: &str, body: &serde_json::Value) -> Result<T, OpError> {
         let bearer = self.require_bearer()?;
         let r = route(wire);
-        self.gateway.fetch(r.method, r.path.trim_start_matches('/'), Some(bearer), Some(body)).await
+        self.gateway
+            .fetch(r.method, r.path.trim_start_matches('/'), Some(bearer), Some(body))
+            .await
     }
 
     async fn call_user_at<T: DeserializeOwned>(
@@ -129,7 +135,10 @@ impl Tracker<'_> {
     ) -> Result<(), OpError> {
         let bearer = self.require_bearer()?;
         let (method, path) = path_for(wire, placeholder, arg)?;
-        self.gateway.request(method, &path, Some(bearer), Some(body)).await.map(drop)
+        self.gateway
+            .request(method, &path, Some(bearer), Some(body))
+            .await
+            .map(drop)
     }
 
     async fn call_dual<T: DeserializeOwned>(
@@ -139,7 +148,9 @@ impl Tracker<'_> {
         body: &serde_json::Value,
     ) -> Result<T, OpError> {
         let r = route(if self.bearer.is_some() { user_wire } else { public_wire });
-        self.gateway.fetch(r.method, r.path.trim_start_matches('/'), self.bearer, Some(body)).await
+        self.gateway
+            .fetch(r.method, r.path.trim_start_matches('/'), self.bearer, Some(body))
+            .await
     }
 
     async fn call_dual_at<T: DeserializeOwned>(
@@ -163,12 +174,19 @@ impl Tracker<'_> {
         public: bool,
         repository: &str,
     ) -> Result<Project, OpError> {
-        let body = json!({ "key": key, "name": name, "description": description, "public": public, "repository": repository });
+        let body =
+            json!({ "key": key, "name": name, "description": description, "public": public, "repository": repository });
         self.call_user("tracker.create", &body).await
     }
 
     pub(crate) async fn delete_project(&self, project: &str, confirm_key: &str) -> Result<(), OpError> {
-        self.send_user_at("tracker.delete", "{id}", project, &json!({ "confirm_key": confirm_key })).await
+        self.send_user_at(
+            "tracker.delete",
+            "{id}",
+            project,
+            &json!({ "confirm_key": confirm_key }),
+        )
+        .await
     }
 
     pub(crate) async fn list_projects(&self, cursor: &str, limit: i64) -> Result<ProjectPage, OpError> {
@@ -177,12 +195,18 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn get_project(&self, project: &str) -> Result<Project, OpError> {
-        self.call_dual_at("tracker.get", "tracker.publicProject", "{id}", project, &json!({})).await
+        self.call_dual_at("tracker.get", "tracker.publicProject", "{id}", project, &json!({}))
+            .await
     }
 
     pub(crate) async fn project_by_repository(&self, repository: &str) -> Result<Project, OpError> {
         let body = json!({ "repository": repository });
-        self.call_dual("tracker.projectByRepository", "tracker.publicProjectByRepository", &body).await
+        self.call_dual(
+            "tracker.projectByRepository",
+            "tracker.publicProjectByRepository",
+            &body,
+        )
+        .await
     }
 
     pub(crate) async fn set_visibility(&self, project: &str, public: bool, shown_public: bool) -> Result<(), OpError> {
@@ -226,11 +250,13 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn areas(&self, project: &str) -> Result<Areas, OpError> {
-        self.call_dual_at("tracker.areas", "tracker.publicAreas", "{id}", project, &json!({})).await
+        self.call_dual_at("tracker.areas", "tracker.publicAreas", "{id}", project, &json!({}))
+            .await
     }
 
     pub(crate) async fn add_area(&self, project: &str, name: &str) -> Result<Area, OpError> {
-        self.call_user_at("tracker.addArea", "{id}", project, &json!({ "name": name })).await
+        self.call_user_at("tracker.addArea", "{id}", project, &json!({ "name": name }))
+            .await
     }
 
     pub(crate) async fn rename_area(&self, project: &str, area: &str, name: &str) -> Result<Area, OpError> {
@@ -239,29 +265,42 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn archive_area(&self, project: &str, area: &str) -> Result<(), OpError> {
-        self.send_user_at("tracker.archiveArea", "{id}", project, &json!({ "area": area })).await
+        self.send_user_at("tracker.archiveArea", "{id}", project, &json!({ "area": area }))
+            .await
     }
 
     /// Replaces the path patterns of `area` of `project` with `patterns`, in order; an empty list clears them.
-    pub(crate) async fn set_area_paths(&self, project: &str, area: &str, patterns: &[String]) -> Result<AreaPaths, OpError> {
+    pub(crate) async fn set_area_paths(
+        &self,
+        project: &str,
+        area: &str,
+        patterns: &[String],
+    ) -> Result<AreaPaths, OpError> {
         let body = json!({ "area": area, "patterns": patterns });
         self.call_user_at("tracker.setAreaPaths", "{id}", project, &body).await
     }
 
     /// Sets the scope mode of `project` to `mode` while it is `from_mode`; a stale `from_mode` is a Conflict naming
     /// the current mode.
-    pub(crate) async fn set_scope_mode(&self, project: &str, mode: &str, from_mode: &str) -> Result<ScopeMode, OpError> {
+    pub(crate) async fn set_scope_mode(
+        &self,
+        project: &str,
+        mode: &str,
+        from_mode: &str,
+    ) -> Result<ScopeMode, OpError> {
         let body = json!({ "mode": mode, "from_mode": from_mode });
         self.call_user_at("tracker.setScopeMode", "{id}", project, &body).await
     }
 
     /// The scope mode of `project` and each live area with its path patterns.
     pub(crate) async fn step_scope(&self, project: &str) -> Result<StepScope, OpError> {
-        self.call_user_at("tracker.stepScope", "{id}", project, &json!({})).await
+        self.call_user_at("tracker.stepScope", "{id}", project, &json!({}))
+            .await
     }
 
     pub(crate) async fn vocabulary(&self) -> Result<Vocabulary, OpError> {
-        self.call_dual("tracker.vocabulary", "tracker.publicVocabulary", &json!({})).await
+        self.call_dual("tracker.vocabulary", "tracker.publicVocabulary", &json!({}))
+            .await
     }
 
     pub(crate) async fn create_item(&self, project: &str, item: &NewItem<'_>) -> Result<CreateResult, OpError> {
@@ -283,12 +322,14 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn get_item(&self, key: &str) -> Result<ItemDetail, OpError> {
-        self.call_dual_at("tracker.getItem", "tracker.publicItem", "{key}", key, &json!({})).await
+        self.call_dual_at("tracker.getItem", "tracker.publicItem", "{key}", key, &json!({}))
+            .await
     }
 
     pub(crate) async fn item_history(&self, key: &str, cursor: &str, limit: i64) -> Result<ItemHistoryPage, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.itemHistory", "tracker.publicItemHistory", "{key}", key, &body).await
+        self.call_dual_at("tracker.itemHistory", "tracker.publicItemHistory", "{key}", key, &body)
+            .await
     }
 
     /// The step events logged on item `key`, newest first. The op is for signed-in callers only (no public
@@ -300,19 +341,34 @@ impl Tracker<'_> {
 
     pub(crate) async fn item_comments(&self, key: &str, cursor: &str, limit: i64) -> Result<CommentPage, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.itemComments", "tracker.publicItemComments", "{key}", key, &body).await
+        self.call_dual_at(
+            "tracker.itemComments",
+            "tracker.publicItemComments",
+            "{key}",
+            key,
+            &body,
+        )
+        .await
     }
 
     pub(crate) async fn item_links(&self, key: &str, cursor: &str, limit: i64) -> Result<LinkPage, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.itemLinks", "tracker.publicItemLinks", "{key}", key, &body).await
+        self.call_dual_at("tracker.itemLinks", "tracker.publicItemLinks", "{key}", key, &body)
+            .await
     }
 
     /// The items of the projects the caller reads with an `implemented-by` link to `to` of kind `to_kind`; `project`
     /// gates the call (NotFound when the caller cannot read it).
     pub(crate) async fn items_linked_to(&self, project: &str, to_kind: &str, to: &str) -> Result<LinkedItems, OpError> {
         let body = json!({ "to_kind": to_kind, "to": to });
-        self.call_dual_at("tracker.itemsLinkedTo", "tracker.publicItemsLinkedTo", "{id}", project, &body).await
+        self.call_dual_at(
+            "tracker.itemsLinkedTo",
+            "tracker.publicItemsLinkedTo",
+            "{id}",
+            project,
+            &body,
+        )
+        .await
     }
 
     pub(crate) async fn list_items(
@@ -324,7 +380,8 @@ impl Tracker<'_> {
         limit: i64,
     ) -> Result<ItemPage, OpError> {
         let body = json!({ "query": query, "fields": fields, "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.listItems", "tracker.publicItems", "{id}", project, &body).await
+        self.call_dual_at("tracker.listItems", "tracker.publicItems", "{id}", project, &body)
+            .await
     }
 
     pub(crate) async fn comment(
@@ -363,7 +420,8 @@ impl Tracker<'_> {
             "on_behalf_of": decision.on_behalf_of,
             "model": decision.model,
         });
-        self.call_user_at("tracker.documentDecision", "{id}", project, &body).await
+        self.call_user_at("tracker.documentDecision", "{id}", project, &body)
+            .await
     }
 
     /// Sets the status of document `slug` of `project` from `from_status` to `status`; a document no longer holding
@@ -382,7 +440,8 @@ impl Tracker<'_> {
             "on_behalf_of": "",
             "model": "",
         });
-        self.call_user_at("tracker.setDocumentStatus", "{id}", project, &body).await
+        self.call_user_at("tracker.setDocumentStatus", "{id}", project, &body)
+            .await
     }
 
     /// Applies `edit` to the structured plan `slug` of `project` read at `expected_version`; a plan at another version, or
@@ -423,7 +482,8 @@ impl Tracker<'_> {
         limit: i64,
     ) -> Result<DecisionPage, OpError> {
         let body = json!({ "query": query, "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.decisions", "tracker.publicDecisions", "{id}", project, &body).await
+        self.call_dual_at("tracker.decisions", "tracker.publicDecisions", "{id}", project, &body)
+            .await
     }
 
     pub(crate) async fn link(&self, key: &str, change: &LinkChange<'_>) -> Result<Link, OpError> {
@@ -481,11 +541,13 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn unclaim(&self, key: &str, token: &str) -> Result<Item, OpError> {
-        self.call_user_at("tracker.unclaim", "{key}", key, &json!({ "token": token })).await
+        self.call_user_at("tracker.unclaim", "{key}", key, &json!({ "token": token }))
+            .await
     }
 
     pub(crate) async fn my_claims(&self, cursor: &str, limit: i64) -> Result<ItemPage, OpError> {
-        self.call_user("tracker.myClaims", &json!({ "cursor": cursor, "limit": limit })).await
+        self.call_user("tracker.myClaims", &json!({ "cursor": cursor, "limit": limit }))
+            .await
     }
 
     pub(crate) async fn commits(
@@ -511,7 +573,14 @@ impl Tracker<'_> {
     }
 
     pub(crate) async fn get_document(&self, project: &str, slug: &str) -> Result<DocumentDetail, OpError> {
-        self.call_dual_at("tracker.getDocument", "tracker.publicDocument", "{id}", project, &json!({ "slug": slug })).await
+        self.call_dual_at(
+            "tracker.getDocument",
+            "tracker.publicDocument",
+            "{id}",
+            project,
+            &json!({ "slug": slug }),
+        )
+        .await
     }
 
     pub(crate) async fn list_documents(
@@ -523,7 +592,14 @@ impl Tracker<'_> {
         limit: i64,
     ) -> Result<DocumentPage, OpError> {
         let body = json!({ "doc_type": doc_type, "query": query, "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.listDocuments", "tracker.publicDocuments", "{id}", project, &body).await
+        self.call_dual_at(
+            "tracker.listDocuments",
+            "tracker.publicDocuments",
+            "{id}",
+            project,
+            &body,
+        )
+        .await
     }
 
     pub(crate) async fn document_revisions(
@@ -534,7 +610,14 @@ impl Tracker<'_> {
         limit: i64,
     ) -> Result<RevisionPage, OpError> {
         let body = json!({ "slug": slug, "cursor": cursor, "limit": limit });
-        self.call_dual_at("tracker.documentRevisions", "tracker.publicDocumentRevisions", "{id}", project, &body).await
+        self.call_dual_at(
+            "tracker.documentRevisions",
+            "tracker.publicDocumentRevisions",
+            "{id}",
+            project,
+            &body,
+        )
+        .await
     }
 }
 

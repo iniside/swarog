@@ -116,14 +116,28 @@ pub(crate) struct ResourceServerRow {
 
 type ResourceServerTuple = (String, String, String, String, String, String, Vec<String>, Vec<String>);
 
-type HeldTuple = (Vec<String>, Option<String>, Option<Vec<String>>, Option<String>, Option<Vec<String>>);
+type HeldTuple = (
+    Vec<String>,
+    Option<String>,
+    Option<Vec<String>>,
+    Option<String>,
+    Option<Vec<String>>,
+);
 
 fn held(role: Option<String>, actions: Option<Vec<String>>) -> Option<HeldRole> {
-    role.map(|role| HeldRole { role, actions: actions.unwrap_or_default() })
+    role.map(|role| HeldRole {
+        role,
+        actions: actions.unwrap_or_default(),
+    })
 }
 
 fn kind_row((owner, actions, creator_role, revision): KindTuple) -> KindRow {
-    KindRow { owner, actions, creator_role, revision }
+    KindRow {
+        owner,
+        actions,
+        creator_role,
+        revision,
+    }
 }
 
 /// A role's actions as an answer, over a role row `r` and its kind row `k`: the whole current
@@ -145,12 +159,11 @@ pub(crate) struct Store {
 
 impl Store {
     pub(crate) async fn kind(&self, kind: &str) -> Result<Option<KindRow>, sqlx::Error> {
-        let row: Option<KindTuple> = sqlx::query_as(
-            "SELECT owner, actions, creator_role, revision FROM authz.kinds WHERE kind = $1",
-        )
-        .bind(kind)
-        .fetch_optional(&self.pool)
-        .await?;
+        let row: Option<KindTuple> =
+            sqlx::query_as("SELECT owner, actions, creator_role, revision FROM authz.kinds WHERE kind = $1")
+                .bind(kind)
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(row.map(kind_row))
     }
 
@@ -427,21 +440,15 @@ impl Store {
         kind: &str,
         resource: &str,
     ) -> Result<bool, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM authz.dropped_resources WHERE kind = $1 AND resource = $2)",
-        )
-        .bind(kind)
-        .bind(resource)
-        .fetch_one(&mut *conn)
-        .await
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.dropped_resources WHERE kind = $1 AND resource = $2)")
+            .bind(kind)
+            .bind(resource)
+            .fetch_one(&mut *conn)
+            .await
     }
 
     /// A plain read; a writer calls it under the user lock, which the purge sweep takes too.
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.purged_users WHERE user_id = $1::uuid)")
             .bind(user_id)
             .fetch_one(&mut *conn)
@@ -449,11 +456,7 @@ impl Store {
     }
 
     /// Records the user as deleted. A redelivery changes nothing, `swept_at` included.
-    pub(crate) async fn plant_purged_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn plant_purged_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
             .bind(user_id)
             .execute(&mut *conn)
@@ -488,7 +491,8 @@ impl Store {
         principal_kind: &str,
         user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        self.delete_principal_rows_tx(&mut *conn, principal_kind, user_id).await?;
+        self.delete_principal_rows_tx(&mut *conn, principal_kind, user_id)
+            .await?;
         sqlx::query("UPDATE authz.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
             .bind(user_id)
             .execute(&mut *conn)
@@ -565,7 +569,8 @@ impl Store {
         principal_kind: &str,
         client_id: &str,
     ) -> Result<(), sqlx::Error> {
-        self.delete_principal_rows_tx(&mut *conn, principal_kind, client_id).await?;
+        self.delete_principal_rows_tx(&mut *conn, principal_kind, client_id)
+            .await?;
         sqlx::query("UPDATE authz.purged_clients SET swept_at = now() WHERE client_id = $1")
             .bind(client_id)
             .execute(&mut *conn)
@@ -684,12 +689,12 @@ impl Store {
              FROM authz.kinds k WHERE k.kind = $1"
         );
         sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(kind)
-        .bind(action)
-        .bind(principal_kind)
-        .bind(principal_id)
-        .fetch_optional(&self.pool)
-        .await
+            .bind(kind)
+            .bind(action)
+            .bind(principal_kind)
+            .bind(principal_id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     /// Up to `limit` resources after `after` (bytewise) on which the principal's role holds
@@ -714,14 +719,14 @@ impl Store {
              ORDER BY h.resource COLLATE \"C\" LIMIT $6"
         );
         sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(kind)
-        .bind(action)
-        .bind(principal_kind)
-        .bind(principal_id)
-        .bind(after)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
+            .bind(kind)
+            .bind(action)
+            .bind(principal_kind)
+            .bind(principal_id)
+            .bind(after)
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await
     }
 
     /// Up to `limit` of the principal's grants on the kind as (resource, role), after `after` in
@@ -839,8 +844,10 @@ impl Store {
              FROM authz.roles r JOIN authz.kinds k ON k.kind = r.kind \
              WHERE r.kind = $1 ORDER BY r.name COLLATE \"C\""
         );
-        let rows: Vec<(String, Vec<String>, bool, i64, i64)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(kind).fetch_all(&self.pool).await?;
+        let rows: Vec<(String, Vec<String>, bool, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(kind)
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows
             .into_iter()
             .map(|(name, actions, full_catalog, revision, holders)| RoleEntry {

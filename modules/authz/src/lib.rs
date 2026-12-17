@@ -136,10 +136,7 @@ impl Authz {
     }
 
     fn svc(&self) -> Arc<Service> {
-        self.svc
-            .get()
-            .expect("authz.register must run before init")
-            .clone()
+        self.svc.get().expect("authz.register must run before init").clone()
     }
 }
 
@@ -174,9 +171,7 @@ impl Module for Authz {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("authz requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("authz requires a DB pool"))?;
         refuse_stale_resource_servers(pool, "authz").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
@@ -280,7 +275,8 @@ impl Module for Authz {
         );
 
         let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
-        ctx.bus().on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
         // No topology condition: the `cp.*` face serves it wherever authz runs.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::AuthzAdmin::new(self.svc()));

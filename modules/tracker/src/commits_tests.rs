@@ -88,10 +88,24 @@ fn sigs(page: &CommitPage) -> Vec<&str> {
 /// all of one push listing SIG3 (the head) first, so SIG3 is newest.
 async fn setup(f: &Fixture) -> (String, Vec<Item>) {
     let (id, items) = project_with_items(f, "SWG", REPO).await;
-    push(REPO, vec![read_rev(SIG3, TASKED), read_rev(SIG2, PLAIN), read_rev(SIG1, SIGNED)]).await;
+    push(
+        REPO,
+        vec![read_rev(SIG3, TASKED), read_rev(SIG2, PLAIN), read_rev(SIG1, SIGNED)],
+    )
+    .await;
     let pool = pool().await;
-    sqlx::query("UPDATE tracker.commits SET repository = $2 WHERE signature = $1").bind(SIG2).bind(OTHER_REPO).execute(&pool).await.unwrap();
-    sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1").bind(SIG3).bind(BOB).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.commits SET repository = $2 WHERE signature = $1")
+        .bind(SIG2)
+        .bind(OTHER_REPO)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1")
+        .bind(SIG3)
+        .bind(BOB)
+        .execute(&pool)
+        .await
+        .unwrap();
     (id, items)
 }
 
@@ -131,9 +145,16 @@ async fn push(repository: &str, revisions: Vec<PushedRevision>) {
         on_default_branch: true,
     };
     let mut tx = pool.begin().await.unwrap();
-    on_branch_pushed(Arc::new(FakeAuthz::default()), Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event)
-        .await
-        .unwrap();
+    on_branch_pushed(
+        Arc::new(FakeAuthz::default()),
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -151,7 +172,10 @@ async fn commits_answers_every_column_newest_first() {
     assert_eq!(c.committed_by.as_deref(), Some("lore-committer"));
     assert_eq!(c.created_by.as_deref(), Some("lore-creator"));
     assert_eq!(c.committed_at.as_deref(), Some("2023-11-14T22:13:20.123456Z"));
-    assert_eq!(c.subject.as_deref(), Some("feat(tracker): a marmot (some-plan step 4a)"));
+    assert_eq!(
+        c.subject.as_deref(),
+        Some("feat(tracker): a marmot (some-plan step 4a)")
+    );
     assert_eq!(c.model.as_deref(), Some("Claude Opus 5.5"));
     assert_eq!(c.agent_type.as_deref(), Some("core-implementer"));
     assert_eq!(c.session.as_deref(), Some("https://claude.ai/code/session_x"));
@@ -162,7 +186,11 @@ async fn commits_answers_every_column_newest_first() {
     assert_eq!(c.trailers[0], ("Task".to_string(), "SWG-1".to_string()));
     assert_eq!(c.trailers.len(), 5);
     assert!(c.metadata_read);
-    assert!(c.seen_at.ends_with('Z') && c.seen_at.len() == "2026-01-01T00:00:01.000000Z".len(), "{}", c.seen_at);
+    assert!(
+        c.seen_at.ends_with('Z') && c.seen_at.len() == "2026-01-01T00:00:01.000000Z".len(),
+        "{}",
+        c.seen_at
+    );
     let by_key = commits(&f, ALICE, "SWG", Q::default()).await.unwrap();
     assert_eq!(by_key, page, "the project's key reads as its id");
 }
@@ -172,18 +200,91 @@ async fn each_filter_keeps_only_the_commits_it_names() {
     let f = fixture().await;
     let (id, _) = setup(&f).await;
     let cases: Vec<(Q, Vec<&str>)> = vec![
-        (Q { pushed_by: BOB, ..Q::default() }, vec![SIG3]),
-        (Q { pushed_by: ALICE, ..Q::default() }, vec![SIG2, SIG1]),
-        (Q { model: "other-model", ..Q::default() }, vec![SIG3, SIG2]),
-        (Q { agent_type: "test-author", ..Q::default() }, vec![SIG2]),
-        (Q { kind: "review-fix", ..Q::default() }, vec![SIG1]),
-        (Q { task: "SWG-1", ..Q::default() }, vec![SIG1]),
-        (Q { task: "SWG-2", ..Q::default() }, vec![SIG3]),
-        (Q { task: "SWG-9", ..Q::default() }, vec![]),
-        (Q { task: "OTH-1", ..Q::default() }, vec![]),
-        (Q { item: "OTH-2", ..Q::default() }, vec![]),
-        (Q { repository: OTHER_REPO, ..Q::default() }, vec![SIG2]),
-        (Q { repository: REPO, model: "other-model", ..Q::default() }, vec![SIG3]),
+        (
+            Q {
+                pushed_by: BOB,
+                ..Q::default()
+            },
+            vec![SIG3],
+        ),
+        (
+            Q {
+                pushed_by: ALICE,
+                ..Q::default()
+            },
+            vec![SIG2, SIG1],
+        ),
+        (
+            Q {
+                model: "other-model",
+                ..Q::default()
+            },
+            vec![SIG3, SIG2],
+        ),
+        (
+            Q {
+                agent_type: "test-author",
+                ..Q::default()
+            },
+            vec![SIG2],
+        ),
+        (
+            Q {
+                kind: "review-fix",
+                ..Q::default()
+            },
+            vec![SIG1],
+        ),
+        (
+            Q {
+                task: "SWG-1",
+                ..Q::default()
+            },
+            vec![SIG1],
+        ),
+        (
+            Q {
+                task: "SWG-2",
+                ..Q::default()
+            },
+            vec![SIG3],
+        ),
+        (
+            Q {
+                task: "SWG-9",
+                ..Q::default()
+            },
+            vec![],
+        ),
+        (
+            Q {
+                task: "OTH-1",
+                ..Q::default()
+            },
+            vec![],
+        ),
+        (
+            Q {
+                item: "OTH-2",
+                ..Q::default()
+            },
+            vec![],
+        ),
+        (
+            Q {
+                repository: OTHER_REPO,
+                ..Q::default()
+            },
+            vec![SIG2],
+        ),
+        (
+            Q {
+                repository: REPO,
+                model: "other-model",
+                ..Q::default()
+            },
+            vec![SIG3],
+        ),
     ];
     for (i, (q, want)) in cases.into_iter().enumerate() {
         assert_eq!(sigs(&commits(&f, ALICE, &id, q).await.unwrap()), want, "case {i}");
@@ -196,8 +297,14 @@ async fn the_item_filter_answers_the_commits_naming_that_item_in_its_own_project
     let (id, _) = setup(&f).await;
     // A second project of ALICE whose items have the same numbers, with commits naming them.
     let (other, _) = project_with_items(&f, "OTH", THIRD_REPO).await;
-    push(THIRD_REPO, vec![read_rev(SIG5, "fix: other two\n\nNames OTH-2."), read_rev(SIG4, "feat: other one\n\nNames OTH-1.")])
-        .await;
+    push(
+        THIRD_REPO,
+        vec![
+            read_rev(SIG5, "fix: other two\n\nNames OTH-2."),
+            read_rev(SIG4, "feat: other one\n\nNames OTH-1."),
+        ],
+    )
+    .await;
     // SIG1 names SWG-1 (its Task:) and SWG-2 (its body), SIG3 names SWG-2, SIG2 names none; SIG2 lives
     // in OTHER_REPO but links as REPO:SIG2, so it is no item's.
     let cases: [(&str, &str, &[&str]); 6] = [
@@ -209,7 +316,17 @@ async fn the_item_filter_answers_the_commits_naming_that_item_in_its_own_project
         (&other, "SWG-1", &[]),
     ];
     for (project, key, want) in cases {
-        let page = commits(&f, ALICE, project, Q { item: key, ..Q::default() }).await.unwrap();
+        let page = commits(
+            &f,
+            ALICE,
+            project,
+            Q {
+                item: key,
+                ..Q::default()
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(sigs(&page), want, "{key} in {project}");
     }
 }
@@ -221,7 +338,18 @@ async fn commits_pages_newest_first_and_refuses_a_foreign_or_malformed_cursor() 
     let mut seen = Vec::new();
     let mut cursor = String::new();
     loop {
-        let page = commits(&f, ALICE, &id, Q { cursor: cursor.clone(), limit: 1, ..Q::default() }).await.unwrap();
+        let page = commits(
+            &f,
+            ALICE,
+            &id,
+            Q {
+                cursor: cursor.clone(),
+                limit: 1,
+                ..Q::default()
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(page.commits.len(), 1);
         seen.push(page.commits[0].signature.clone());
         if page.next.is_empty() {
@@ -230,27 +358,101 @@ async fn commits_pages_newest_first_and_refuses_a_foreign_or_malformed_cursor() 
         cursor = page.next;
     }
     assert_eq!(seen, [SIG3, SIG2, SIG1]);
-    let two = commits(&f, ALICE, &id, Q { limit: 2, ..Q::default() }).await.unwrap();
+    let two = commits(
+        &f,
+        ALICE,
+        &id,
+        Q {
+            limit: 2,
+            ..Q::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(sigs(&two), [SIG3, SIG2]);
-    let rest = commits(&f, ALICE, &id, Q { cursor: two.next.clone(), limit: 2, ..Q::default() }).await.unwrap();
+    let rest = commits(
+        &f,
+        ALICE,
+        &id,
+        Q {
+            cursor: two.next.clone(),
+            limit: 2,
+            ..Q::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(sigs(&rest), [SIG1]);
     assert!(rest.next.is_empty());
 
     let foreign = encode_cursor(&format!("00000000-0000-4000-8000-000000000999|{REPO}|{SIG1}"), 1);
-    assert_refused(commits(&f, ALICE, &id, Q { cursor: foreign, ..Q::default() }).await, Status::Invalid, FOREIGN_CURSOR);
+    assert_refused(
+        commits(
+            &f,
+            ALICE,
+            &id,
+            Q {
+                cursor: foreign,
+                ..Q::default()
+            },
+        )
+        .await,
+        Status::Invalid,
+        FOREIGN_CURSOR,
+    );
     let malformed = encode_cursor(&id, 0);
-    assert_refused(commits(&f, ALICE, &id, Q { cursor: malformed, ..Q::default() }).await, Status::Invalid, MALFORMED_CURSOR);
-    assert_refused(commits(&f, ALICE, &id, Q { limit: -1, ..Q::default() }).await, Status::Invalid, "limit: negative");
+    assert_refused(
+        commits(
+            &f,
+            ALICE,
+            &id,
+            Q {
+                cursor: malformed,
+                ..Q::default()
+            },
+        )
+        .await,
+        Status::Invalid,
+        MALFORMED_CURSOR,
+    );
+    assert_refused(
+        commits(
+            &f,
+            ALICE,
+            &id,
+            Q {
+                limit: -1,
+                ..Q::default()
+            },
+        )
+        .await,
+        Status::Invalid,
+        "limit: negative",
+    );
 }
 
 #[tokio::test]
 async fn a_project_the_caller_cannot_read_is_not_found() {
     let f = fixture().await;
     let (id, _) = setup(&f).await;
-    for project in [id.as_str(), "SWG", "NOPE", "not-a-project", "00000000-0000-4000-8000-000000000999"] {
-        assert_refused(commits(&f, CAROL, project, Q::default()).await, Status::NotFound, UNKNOWN_PROJECT);
+    for project in [
+        id.as_str(),
+        "SWG",
+        "NOPE",
+        "not-a-project",
+        "00000000-0000-4000-8000-000000000999",
+    ] {
+        assert_refused(
+            commits(&f, CAROL, project, Q::default()).await,
+            Status::NotFound,
+            UNKNOWN_PROJECT,
+        );
     }
-    assert_refused(commits(&f, ALICE, "NOPE", Q::default()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        commits(&f, ALICE, "NOPE", Q::default()).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 }
 
 #[tokio::test]
@@ -259,13 +461,55 @@ async fn a_malformed_or_over_cap_filter_is_invalid_before_the_project_is_read() 
     // CAROL reads nothing, so each answer below comes before the project read.
     let long = Box::leak("a".repeat(257).into_boxed_str());
     let cases: Vec<(Q, &str)> = vec![
-        (Q { pushed_by: "bob", ..Q::default() }, MALFORMED_PUSHED_BY),
-        (Q { repository: "ABC", ..Q::default() }, MALFORMED_REPOSITORY_FILTER),
-        (Q { task: "SWG1", ..Q::default() }, NOT_A_TASK_KEY),
-        (Q { item: "swg-1", ..Q::default() }, NOT_AN_ITEM_FILTER),
-        (Q { model: &long[..65], ..Q::default() }, "model: at most 64 bytes"),
-        (Q { agent_type: long, ..Q::default() }, "agent_type: at most 256 bytes"),
-        (Q { kind: long, ..Q::default() }, "kind: at most 256 bytes"),
+        (
+            Q {
+                pushed_by: "bob",
+                ..Q::default()
+            },
+            MALFORMED_PUSHED_BY,
+        ),
+        (
+            Q {
+                repository: "ABC",
+                ..Q::default()
+            },
+            MALFORMED_REPOSITORY_FILTER,
+        ),
+        (
+            Q {
+                task: "SWG1",
+                ..Q::default()
+            },
+            NOT_A_TASK_KEY,
+        ),
+        (
+            Q {
+                item: "swg-1",
+                ..Q::default()
+            },
+            NOT_AN_ITEM_FILTER,
+        ),
+        (
+            Q {
+                model: &long[..65],
+                ..Q::default()
+            },
+            "model: at most 64 bytes",
+        ),
+        (
+            Q {
+                agent_type: long,
+                ..Q::default()
+            },
+            "agent_type: at most 256 bytes",
+        ),
+        (
+            Q {
+                kind: long,
+                ..Q::default()
+            },
+            "kind: at most 256 bytes",
+        ),
     ];
     for (q, msg) in cases {
         assert_refused(commits(&f, CAROL, "SWG", q).await, Status::Invalid, msg);
@@ -277,13 +521,32 @@ async fn one_push_pages_in_its_own_order_and_a_later_push_comes_first() {
     let f = fixture().await;
     let (id, _) = project_with_items(&f, "SWG", REPO).await;
     // One push of three revisions, the head first: every row has the same seen_at.
-    push(REPO, vec![read_rev(SIG3, PLAIN), read_rev(SIG1, PLAIN), read_rev(SIG2, PLAIN)]).await;
+    push(
+        REPO,
+        vec![read_rev(SIG3, PLAIN), read_rev(SIG1, PLAIN), read_rev(SIG2, PLAIN)],
+    )
+    .await;
     // A later push repeats SIG3, which keeps its place.
-    push(REPO, vec![read_rev(SIG5, PLAIN), read_rev(SIG4, PLAIN), read_rev(SIG3, PLAIN)]).await;
+    push(
+        REPO,
+        vec![read_rev(SIG5, PLAIN), read_rev(SIG4, PLAIN), read_rev(SIG3, PLAIN)],
+    )
+    .await;
     let mut seen = Vec::new();
     let mut cursor = String::new();
     loop {
-        let page = commits(&f, ALICE, &id, Q { cursor: cursor.clone(), limit: 1, ..Q::default() }).await.unwrap();
+        let page = commits(
+            &f,
+            ALICE,
+            &id,
+            Q {
+                cursor: cursor.clone(),
+                limit: 1,
+                ..Q::default()
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(page.commits.len(), 1);
         seen.push(page.commits[0].signature.clone());
         if page.next.is_empty() {
@@ -298,8 +561,16 @@ async fn one_push_pages_in_its_own_order_and_a_later_push_comes_first() {
 async fn a_project_whose_registration_is_pending_is_unavailable() {
     let f = fixture().await;
     let (id, _) = setup(&f).await;
-    sqlx::query("UPDATE tracker.projects SET granted = false WHERE id = $1::uuid").bind(&id).execute(&pool().await).await.unwrap();
-    assert_refused(commits(&f, ALICE, &id, Q::default()).await, Status::Unavailable, REGISTRATION_PENDING);
+    sqlx::query("UPDATE tracker.projects SET granted = false WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&pool().await)
+        .await
+        .unwrap();
+    assert_refused(
+        commits(&f, ALICE, &id, Q::default()).await,
+        Status::Unavailable,
+        REGISTRATION_PENDING,
+    );
 }
 
 #[tokio::test]
@@ -309,7 +580,11 @@ async fn commits_hydrates_pushed_by_handle_including_none_and_deleted_users() {
     let pool = pool().await;
     let missing_user = "00000000-0000-4000-8000-000000000999";
     // SIG3 -> BOB, SIG2 -> NULL pushed_by, SIG1 -> missing_user.
-    sqlx::query("UPDATE tracker.commits SET pushed_by = NULL WHERE signature = $1").bind(SIG2).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.commits SET pushed_by = NULL WHERE signature = $1")
+        .bind(SIG2)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE tracker.commits SET pushed_by = $2::uuid WHERE signature = $1")
         .bind(SIG1)
         .bind(missing_user)

@@ -80,14 +80,10 @@ impl User for Service {
         let class = if class.is_empty() { "novice".to_string() } else { class };
 
         if !name_within_cap(&name) {
-            return Err(Error::invalid(format!(
-                "name exceeds {MAX_NAME_BYTES} bytes"
-            )));
+            return Err(Error::invalid(format!("name exceeds {MAX_NAME_BYTES} bytes")));
         }
         if !class_within_cap(&class) {
-            return Err(Error::invalid(format!(
-                "class exceeds {MAX_CLASS_BYTES} bytes"
-            )));
+            return Err(Error::invalid(format!("class exceeds {MAX_CLASS_BYTES} bytes")));
         }
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
@@ -98,10 +94,7 @@ impl User for Service {
             // whichever acquires the lock second sees the committed count and is rejected.
             // Without the lock both would SELECT `count` below the cap under READ COMMITTED
             // (neither committed yet) and both insert past it.
-            self.store
-                .lock_user_tx(&mut tx, &user_id)
-                .await
-                .map_err(internal)?;
+            self.store.lock_user_tx(&mut tx, &user_id).await.map_err(internal)?;
             if self
                 .store
                 .is_user_purged_tx(&mut tx, &user_id)
@@ -120,11 +113,7 @@ impl User for Service {
                 .expect("characters.init must resolve config before create")
                 .get_int("characters", "max_per_user", MAX_PER_USER)
                 .clamp(0, LIST_HARD_LIMIT);
-            let n = self
-                .store
-                .count_owned_tx(&mut tx, &user_id)
-                .await
-                .map_err(internal)?;
+            let n = self.store.count_owned_tx(&mut tx, &user_id).await.map_err(internal)?;
             if n >= cap {
                 return Err(Error::conflict(format!("character limit reached ({cap})")));
             }

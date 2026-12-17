@@ -35,7 +35,11 @@ fn stub_runs_every_injected_factory() {
     assert!(stub.requires().is_empty());
     stub.register(&ctx).unwrap();
 
-    assert_eq!(hits.load(Ordering::SeqCst), 2, "register must run every injected factory");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        2,
+        "register must run every injected factory"
+    );
     assert!(
         ctx.registry()
             .try_require::<dyn FakeCap>(&registry::key("fake", "cap"))
@@ -68,7 +72,8 @@ fn describe_peer_stub_registers_and_lands_in_peer_slot() {
     let stub = Stub::describe_peer("characters", "127.0.0.1:9000");
     assert_eq!(stub.name(), "characters", "name is the provider name");
     // register: no bail (peer-only), and it provides nothing.
-    stub.register(&ctx).expect("a peer-only stub's register must succeed with zero factories");
+    stub.register(&ctx)
+        .expect("a peer-only stub's register must succeed with zero factories");
     // init: the PEER_SLOT contribution still happens — the whole reason the stub exists.
     stub.init(&ctx).expect("peer-only init");
     let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
@@ -102,12 +107,18 @@ async fn optional_stub_contributes_peer_slot_and_no_readiness_check() {
             .find(|p| p.provider == "fake")
             .expect("an optional stub still contributes its PeerAddr to PEER_SLOT");
         assert_eq!(found.addrs, vec!["127.0.0.1:9000".to_string()]);
-        assert_eq!(stub_ready_checks(&ctx, "fake"), 0, "an optional stub adds no readiness check");
+        assert_eq!(
+            stub_ready_checks(&ctx, "fake"),
+            0,
+            "an optional stub adds no readiness check"
+        );
     }
 
     let ctx = Context::new();
     single.start(&ctx).await.expect("optional start");
-    let Backing::Single(s) = &single.backing else { panic!("a fixed addr builds a single stub") };
+    let Backing::Single(s) = &single.backing else {
+        panic!("a fixed addr builds a single stub")
+    };
     assert!(
         s.probe_task.lock().unwrap().is_none(),
         "an optional single stub must not arm a probe nothing reads"
@@ -129,8 +140,15 @@ fn new_stub_still_contributes_peer_slot_and_readiness_check() {
         let ctx = Context::new();
         stub.init(&ctx).unwrap();
         let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
-        assert!(peers.iter().any(|p| p.provider == "fake"), "Stub::new contributes PEER_SLOT");
-        assert_eq!(stub_ready_checks(&ctx, "fake"), 1, "Stub::new contributes one readiness check");
+        assert!(
+            peers.iter().any(|p| p.provider == "fake"),
+            "Stub::new contributes PEER_SLOT"
+        );
+        assert_eq!(
+            stub_ready_checks(&ctx, "fake"),
+            1,
+            "Stub::new contributes one readiness check"
+        );
     }
 }
 
@@ -148,7 +166,10 @@ fn optional_stub_with_no_factories_fails_loud() {
 #[tokio::test]
 async fn optional_stub_call_to_dead_peer_is_unavailable() {
     // A port bound and released: nothing listens on it.
-    let dead = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind").local_addr().unwrap();
+    let dead = std::net::UdpSocket::bind("127.0.0.1:0")
+        .expect("bind")
+        .local_addr()
+        .unwrap();
     let captured: Arc<StdMutex<Option<Arc<dyn Caller>>>> = Arc::new(StdMutex::new(None));
     let cap = captured.clone();
     let stub = Stub::optional(

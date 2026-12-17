@@ -23,16 +23,28 @@ async fn pool() -> PgPool {
 }
 
 fn rev(signature: &str, message: &str) -> PushedRevision {
-    PushedRevision { signature: signature.into(), message: message.into(), ..PushedRevision::default() }
+    PushedRevision {
+        signature: signature.into(),
+        message: message.into(),
+        ..PushedRevision::default()
+    }
 }
 
-fn pushed(repository: &str, revisions: Vec<PushedRevision>, truncated: bool, by: Option<&str>) -> lorehubevents::BranchPushed {
+fn pushed(
+    repository: &str,
+    revisions: Vec<PushedRevision>,
+    truncated: bool,
+    by: Option<&str>,
+) -> lorehubevents::BranchPushed {
     lorehubevents::BranchPushed {
         repository: repository.into(),
         branch: BRANCH.into(),
         branch_name: "main".into(),
         previous_head: "c".repeat(64),
-        head: revisions.first().map(|r| r.signature.clone()).unwrap_or_else(|| "d".repeat(64)),
+        head: revisions
+            .first()
+            .map(|r| r.signature.clone())
+            .unwrap_or_else(|| "d".repeat(64)),
         pushed_by: by.map(Into::into),
         revision_number: None,
         first_push: false,
@@ -51,7 +63,15 @@ async fn deliver_pushed(e: lorehubevents::BranchPushed) {
 async fn deliver_with(authz: Arc<FakeAuthz>, e: lorehubevents::BranchPushed) -> Result<(), bus::Error> {
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
-    on_branch_pushed(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await?;
+    on_branch_pushed(
+        authz,
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        e,
+    )
+    .await?;
     tx.commit().await.unwrap();
     Ok(())
 }
@@ -101,7 +121,10 @@ async fn version_and_history(item: &Item) -> (i64, i64) {
 }
 
 async fn all_links() -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM tracker.links").fetch_one(&pool().await).await.unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM tracker.links")
+        .fetch_one(&pool().await)
+        .await
+        .unwrap()
 }
 
 /// The `lore-revision` value of `sig` pushed to [`REPO`].
@@ -110,7 +133,13 @@ fn revision(sig: &str) -> String {
 }
 
 fn link(sig: &str, by: Option<&str>) -> (String, String, String, Option<String>, Option<String>) {
-    ("lore-revision".into(), revision(sig), "commit".into(), Some(revision(sig)), by.map(Into::into))
+    (
+        "lore-revision".into(),
+        revision(sig),
+        "commit".into(),
+        Some(revision(sig)),
+        by.map(Into::into),
+    )
 }
 
 #[tokio::test]
@@ -118,12 +147,24 @@ async fn a_push_links_the_keys_its_revisions_name_and_a_redelivery_adds_nothing(
     let f = fixture().await;
     let items = project(&f, "SWG", REPO, 2).await;
     let before: Vec<_> = futures::future::join_all(items.iter().map(version_and_history)).await;
-    let event = pushed(REPO, vec![rev(SIG2, "fixes SWG-1 and SWG-2"), rev(SIG1, "SWG-1: first part")], false, Some(ALICE));
+    let event = pushed(
+        REPO,
+        vec![rev(SIG2, "fixes SWG-1 and SWG-2"), rev(SIG1, "SWG-1: first part")],
+        false,
+        Some(ALICE),
+    );
     deliver_pushed(event.clone()).await;
-    assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE)), link(SIG2, Some(ALICE))]);
+    assert_eq!(
+        commit_links(&items[0]).await,
+        vec![link(SIG1, Some(ALICE)), link(SIG2, Some(ALICE))]
+    );
     assert_eq!(commit_links(&items[1]).await, vec![link(SIG2, Some(ALICE))]);
     let after: Vec<_> = futures::future::join_all(items.iter().map(version_and_history)).await;
-    assert_eq!(after[0], (before[0].0 + 2, 2), "one bump and one history row per new edge");
+    assert_eq!(
+        after[0],
+        (before[0].0 + 2, 2),
+        "one bump and one history row per new edge"
+    );
     assert_eq!(after[1], (before[1].0 + 1, 1));
     let entry: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT actor::text, changes #>> '{links,1,0,to}' FROM tracker.item_history WHERE item_id = $1::uuid AND reason = 'commit'",
@@ -136,7 +177,13 @@ async fn a_push_links_the_keys_its_revisions_name_and_a_redelivery_adds_nothing(
 
     deliver_pushed(event).await;
     // A rewind carries revisions already seen, marked truncated.
-    deliver_pushed(pushed(REPO, vec![rev(SIG2, "fixes SWG-1 and SWG-2")], true, Some(ALICE))).await;
+    deliver_pushed(pushed(
+        REPO,
+        vec![rev(SIG2, "fixes SWG-1 and SWG-2")],
+        true,
+        Some(ALICE),
+    ))
+    .await;
     let again: Vec<_> = futures::future::join_all(items.iter().map(version_and_history)).await;
     assert_eq!(again, after, "a redelivery bumps nothing and writes no history");
     assert_eq!(all_links().await, 3);
@@ -148,7 +195,13 @@ async fn an_unknown_key_or_another_projects_key_links_nothing() {
     let items = project(&f, "SWG", REPO, 1).await;
     let other = project(&f, "OTH", OTHER_REPO, 1).await;
     let unlinked = project(&f, "FREE", "", 1).await;
-    deliver_pushed(pushed(REPO, vec![rev(SIG1, "SWG-99, OTH-1 and FREE-1; xSWG-1 and SWG-1x")], false, Some(ALICE))).await;
+    deliver_pushed(pushed(
+        REPO,
+        vec![rev(SIG1, "SWG-99, OTH-1 and FREE-1; xSWG-1 and SWG-1x")],
+        false,
+        Some(ALICE),
+    ))
+    .await;
     assert_eq!(all_links().await, 0);
     for item in [&items[0], &other[0], &unlinked[0]] {
         assert_eq!(version_and_history(item).await.1, 0);
@@ -161,7 +214,18 @@ async fn a_repository_with_no_project_and_an_empty_truncated_push_link_nothing()
     let items = project(&f, "SWG", REPO, 1).await;
     deliver_pushed(pushed(OTHER_REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await;
     deliver_pushed(pushed(REPO, Vec::new(), true, Some(ALICE))).await;
-    deliver_pushed(pushed(REPO, vec![rev("", "fixes SWG-1"), rev(&"e".repeat(129), "fixes SWG-1"), rev(&"E".repeat(64), "SWG-1"), rev(&"e".repeat(63), "SWG-1")], true, None)).await;
+    deliver_pushed(pushed(
+        REPO,
+        vec![
+            rev("", "fixes SWG-1"),
+            rev(&"e".repeat(129), "fixes SWG-1"),
+            rev(&"E".repeat(64), "SWG-1"),
+            rev(&"e".repeat(63), "SWG-1"),
+        ],
+        true,
+        None,
+    ))
+    .await;
     assert_eq!(all_links().await, 0);
     assert_eq!(commit_links(&items[0]).await, vec![]);
 }
@@ -183,9 +247,16 @@ async fn a_created_branch_links_and_a_pusher_not_a_user_uuid_is_null() {
         revisions_truncated: false,
         on_default_branch: false,
     };
-    on_branch_created(Arc::new(FakeAuthz::default()), Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event)
-        .await
-        .unwrap();
+    on_branch_created(
+        Arc::new(FakeAuthz::default()),
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, None)]);
 }
@@ -199,11 +270,26 @@ async fn the_user_purge_clears_a_commit_links_creator_and_a_purged_pusher_links_
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE))]);
 
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::UserDeleted { user_id: ALICE.into(), handle: "Gone#0000".into() };
-    on_user_deleted(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    let event = accountsevents::UserDeleted {
+        user_id: ALICE.into(),
+        handle: "Gone#0000".into(),
+    };
+    on_user_deleted(
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     deliver_pushed(pushed(REPO, vec![rev(SIG2, "more on SWG-1")], false, Some(ALICE))).await;
-    assert_eq!(commit_links(&items[0]).await[1], link(SIG2, None), "a purged pusher is not written");
+    assert_eq!(
+        commit_links(&items[0]).await[1],
+        link(SIG2, None),
+        "a purged pusher is not written"
+    );
 
     let mut tx = pool.begin().await.unwrap();
     sweep_tx(&mut tx, 1000).await.unwrap();
@@ -223,8 +309,14 @@ fn keys(list: &[(&str, i64)]) -> Vec<(String, i64)> {
 #[test]
 fn the_closing_parser_reads_a_keyword_then_a_key_or_a_comma_list() {
     assert_eq!(closes("fixes AB-1"), keys(&[("AB", 1)]));
-    assert_eq!(closes("Closes: AB-1, AB-2 ,CD-3 and AB-4"), keys(&[("AB", 1), ("AB", 2), ("CD", 3)]));
-    assert_eq!(closes("RESOLVED:AB-7; fix\tAB-8. fixed AB-8"), keys(&[("AB", 7), ("AB", 8)]));
+    assert_eq!(
+        closes("Closes: AB-1, AB-2 ,CD-3 and AB-4"),
+        keys(&[("AB", 1), ("AB", 2), ("CD", 3)])
+    );
+    assert_eq!(
+        closes("RESOLVED:AB-7; fix\tAB-8. fixed AB-8"),
+        keys(&[("AB", 7), ("AB", 8)])
+    );
     for word in ["fix", "fixed", "close", "closed", "resolve", "resolves"] {
         assert_eq!(closes(&format!("{word} AB-1")), keys(&[("AB", 1)]), "{word}");
     }
@@ -252,7 +344,11 @@ fn the_closing_parser_refuses_what_is_no_keyword_or_no_bounded_key() {
     ] {
         assert_eq!(closes(text), Vec::new(), "{text}");
     }
-    assert_eq!(closes("fixes AB-1, nothing, AB-2"), keys(&[("AB", 1)]), "a list ends at its first non-key");
+    assert_eq!(
+        closes("fixes AB-1, nothing, AB-2"),
+        keys(&[("AB", 1)]),
+        "a list ends at its first non-key"
+    );
 }
 
 /// `(state, intents, applied intents)` of the item.
@@ -290,10 +386,19 @@ fn on_work_branch(mut e: lorehubevents::BranchPushed) -> lorehubevents::BranchPu
 async fn a_writers_fix_on_the_default_branch_closes_once() {
     let f = fixture().await;
     let items = project(&f, "SWG", REPO, 2).await;
-    let event = pushed(REPO, vec![rev(SIG1, "Fixes: SWG-1 (and mentions SWG-2)")], false, Some(ALICE));
+    let event = pushed(
+        REPO,
+        vec![rev(SIG1, "Fixes: SWG-1 (and mentions SWG-2)")],
+        false,
+        Some(ALICE),
+    );
     deliver_with(f.authz.clone(), event.clone()).await.unwrap();
     assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
-    assert_eq!(closed(&items[1]).await, ("open".into(), 0, 0), "a mention links, never closes");
+    assert_eq!(
+        closed(&items[1]).await,
+        ("open".into(), 0, 0),
+        "a mention links, never closes"
+    );
     let entry: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT actor::text, changes #>> '{source_ref,1}' FROM tracker.item_history WHERE item_id = $1::uuid AND reason = 'commit-close'",
     )
@@ -301,12 +406,21 @@ async fn a_writers_fix_on_the_default_branch_closes_once() {
     .fetch_one(&pool().await)
     .await
     .unwrap();
-    assert_eq!(entry, (Some(ALICE.into()), Some(SIG1.into())), "a close names the bare signature");
+    assert_eq!(
+        entry,
+        (Some(ALICE.into()), Some(SIG1.into())),
+        "a close names the bare signature"
+    );
 
     // A human reopens; a redelivery and a rewind carrying the revision again leave it open.
     set_state(&items[0], "open").await;
     deliver_with(f.authz.clone(), event).await.unwrap();
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "Fixes: SWG-1")], true, Some(ALICE))).await.unwrap();
+    deliver_with(
+        f.authz.clone(),
+        pushed(REPO, vec![rev(SIG1, "Fixes: SWG-1")], true, Some(ALICE)),
+    )
+    .await
+    .unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 1));
 }
 
@@ -327,7 +441,16 @@ fn created(revisions: Vec<PushedRevision>, on_default_branch: bool, seeded: bool
 async fn deliver_created(authz: Arc<FakeAuthz>, e: lorehubevents::BranchCreated) {
     let pool = pool().await;
     let mut tx = pool.begin().await.unwrap();
-    on_branch_created(authz, Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, e).await.unwrap();
+    on_branch_created(
+        authz,
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        e,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -335,12 +458,26 @@ async fn deliver_created(authz: Arc<FakeAuthz>, e: lorehubevents::BranchCreated)
 async fn a_work_branch_records_and_the_revision_closes_once_it_reaches_the_default_branch() {
     let f = fixture().await;
     let items = project(&f, "SWG", REPO, 1).await;
-    deliver_with(f.authz.clone(), on_work_branch(pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE)))).await.unwrap();
+    deliver_with(
+        f.authz.clone(),
+        on_work_branch(pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))),
+    )
+    .await
+    .unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 1, 0));
     deliver_created(f.authz.clone(), created(vec![rev(SIG2, "closes SWG-1")], false, false)).await;
-    assert_eq!(closed(&items[0]).await, ("open".into(), 2, 0), "a created work branch only records");
+    assert_eq!(
+        closed(&items[0]).await,
+        ("open".into(), 2, 0),
+        "a created work branch only records"
+    );
     // A fast-forward of the default branch to the work branch's revision applies its recorded intent.
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await.unwrap();
+    deliver_with(
+        f.authz.clone(),
+        pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE)),
+    )
+    .await
+    .unwrap();
     assert_eq!(closed(&items[0]).await, ("done".into(), 2, 1));
 }
 
@@ -351,7 +488,11 @@ async fn a_writers_created_default_branch_closes_and_a_seeded_one_only_records()
     deliver_created(f.authz.clone(), created(vec![rev(SIG1, "closes SWG-1")], true, false)).await;
     assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
     deliver_created(f.authz.clone(), created(vec![rev(SIG2, "closes SWG-2")], true, true)).await;
-    assert_eq!(closed(&items[1]).await, ("open".into(), 1, 0), "the first reconcile closes nothing");
+    assert_eq!(
+        closed(&items[1]).await,
+        ("open".into(), 1, 0),
+        "the first reconcile closes nothing"
+    );
 }
 
 #[tokio::test]
@@ -360,9 +501,29 @@ async fn a_reader_a_missing_pusher_or_a_client_only_records() {
     let items = project(&f, "SWG", REPO, 1).await;
     let project_id = f.row("SWG").await.unwrap().id;
     f.authz.grants(BOB, &project_id, trackerapi::VIEWER_ROLE);
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(BOB))).await.unwrap();
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG2, "fixes SWG-1")], false, None)).await.unwrap();
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(&"f".repeat(64), "fixes SWG-1")], false, Some("service-client"))).await.unwrap();
+    deliver_with(
+        f.authz.clone(),
+        pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(BOB)),
+    )
+    .await
+    .unwrap();
+    deliver_with(
+        f.authz.clone(),
+        pushed(REPO, vec![rev(SIG2, "fixes SWG-1")], false, None),
+    )
+    .await
+    .unwrap();
+    deliver_with(
+        f.authz.clone(),
+        pushed(
+            REPO,
+            vec![rev(&"f".repeat(64), "fixes SWG-1")],
+            false,
+            Some("service-client"),
+        ),
+    )
+    .await
+    .unwrap();
     assert_eq!(closed(&items[0]).await, ("open".into(), 3, 0));
 }
 
@@ -371,8 +532,17 @@ async fn a_needs_decision_item_stays() {
     let f = fixture().await;
     let items = project(&f, "SWG", REPO, 1).await;
     set_state(&items[0], "needs-decision").await;
-    deliver_with(f.authz.clone(), pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE))).await.unwrap();
-    assert_eq!(closed(&items[0]).await, ("needs-decision".into(), 1, 1), "skipped, and applied once");
+    deliver_with(
+        f.authz.clone(),
+        pushed(REPO, vec![rev(SIG1, "fixes SWG-1")], false, Some(ALICE)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        closed(&items[0]).await,
+        ("needs-decision".into(), 1, 1),
+        "skipped, and applied once"
+    );
 }
 
 #[tokio::test]
@@ -392,7 +562,6 @@ async fn authz_down_commits_nothing_and_the_redelivery_closes() {
     assert_eq!(closed(&items[0]).await, ("done".into(), 1, 1));
     assert_eq!(commit_links(&items[0]).await, vec![link(SIG1, Some(ALICE))]);
 }
-
 
 /// Every `tracker.commits` row as JSON, by `ref`; `seen_at` left out, `committed_at` in microseconds.
 async fn commit_rows() -> Vec<serde_json::Value> {
@@ -464,7 +633,17 @@ async fn a_push_writes_a_commit_row_per_revision_and_a_redelivery_or_a_second_br
             "ref": revision(SIG1),
         })
     );
-    for name in ["committed_by", "created_by", "committed_at", "subject", "model", "task_key", "task_item", "plan", "step"] {
+    for name in [
+        "committed_by",
+        "created_by",
+        "committed_at",
+        "subject",
+        "model",
+        "task_key",
+        "task_item",
+        "plan",
+        "step",
+    ] {
         assert!(field(&rows[1], name).is_null(), "{name} of an unread revision");
     }
     assert_eq!(field(&rows[1], "trailers"), &serde_json::json!([]));
@@ -476,9 +655,15 @@ async fn a_push_writes_a_commit_row_per_revision_and_a_redelivery_or_a_second_br
     elsewhere.revisions[0].message = "another message".into();
     deliver_pushed(elsewhere).await;
     let again = commit_rows().await;
-    assert_eq!(again[0], rows[0], "a redelivery or a second branch leaves the row, its first branch included");
+    assert_eq!(
+        again[0], rows[0],
+        "a redelivery or a second branch leaves the row, its first branch included"
+    );
     assert_eq!(again.len(), 2);
-    let seen: i64 = sqlx::query_scalar("SELECT count(DISTINCT seen_at) FROM tracker.commits").fetch_one(&pool().await).await.unwrap();
+    let seen: i64 = sqlx::query_scalar("SELECT count(DISTINCT seen_at) FROM tracker.commits")
+        .fetch_one(&pool().await)
+        .await
+        .unwrap();
     assert_eq!(seen, 1, "seen_at is the first delivery's");
 }
 
@@ -487,13 +672,28 @@ async fn an_unlinked_repository_writes_no_commit_row_and_another_projects_task_i
     let f = fixture().await;
     let _items = project(&f, "SWG", REPO, 1).await;
     let _other = project(&f, "OTH", OTHER_REPO, 1).await;
-    deliver_pushed(pushed("abababababababababababababababab", vec![read_rev(SIG1, SIGNED)], false, Some(ALICE))).await;
+    deliver_pushed(pushed(
+        "abababababababababababababababab",
+        vec![read_rev(SIG1, SIGNED)],
+        false,
+        Some(ALICE),
+    ))
+    .await;
     assert_eq!(commit_rows().await, Vec::<serde_json::Value>::new());
-    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "a change\n\nTask: OTH-1")], false, Some(ALICE))).await;
+    deliver_pushed(pushed(
+        REPO,
+        vec![read_rev(SIG1, "a change\n\nTask: OTH-1")],
+        false,
+        Some(ALICE),
+    ))
+    .await;
     let rows = commit_rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(field(&rows[0], "task_key"), &serde_json::json!("OTH-1"));
-    assert!(field(&rows[0], "task_item").is_null(), "a key of another project names no item");
+    assert!(
+        field(&rows[0], "task_item").is_null(),
+        "a key of another project names no item"
+    );
 }
 
 #[tokio::test]
@@ -501,20 +701,45 @@ async fn a_tombstoned_pusher_is_stored_null_and_the_purge_clears_a_pusher() {
     let f = fixture().await;
     let _items = project(&f, "SWG", REPO, 1).await;
     let pool = pool().await;
-    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(BOB).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)")
+        .bind(BOB)
+        .execute(&pool)
+        .await
+        .unwrap();
     deliver_pushed(pushed(REPO, vec![read_rev(SIG1, SIGNED)], false, Some(BOB))).await;
-    assert!(field(&commit_rows().await[0], "pushed_by").is_null(), "a purged pusher is not written");
+    assert!(
+        field(&commit_rows().await[0], "pushed_by").is_null(),
+        "a purged pusher is not written"
+    );
 
     deliver_pushed(pushed(REPO, vec![read_rev(SIG2, SIGNED)], false, Some(ALICE))).await;
     assert_eq!(field(&commit_rows().await[1], "pushed_by"), &serde_json::json!(ALICE));
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::UserDeleted { user_id: ALICE.into(), handle: "Gone#0000".into() };
-    on_user_deleted(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    let event = accountsevents::UserDeleted {
+        user_id: ALICE.into(),
+        handle: "Gone#0000".into(),
+    };
+    on_user_deleted(
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     sweep_tx(&mut tx, 1000).await.unwrap();
     tx.commit().await.unwrap();
     let rows = commit_rows().await;
-    assert!(rows.iter().all(|r| field(r, "pushed_by").is_null()), "the sweep clears the pusher: {rows:?}");
-    assert_eq!(field(&rows[1], "model"), &serde_json::json!("Claude Opus 5.5"), "and nothing else");
+    assert!(
+        rows.iter().all(|r| field(r, "pushed_by").is_null()),
+        "the sweep clears the pusher: {rows:?}"
+    );
+    assert_eq!(
+        field(&rows[1], "model"),
+        &serde_json::json!("Claude Opus 5.5"),
+        "and nothing else"
+    );
 }
 
 #[tokio::test]
@@ -524,12 +749,22 @@ async fn a_row_whose_metadata_was_not_read_is_filled_by_a_later_delivery_that_re
     deliver_pushed(pushed(REPO, vec![rev(SIG1, "")], true, Some(ALICE))).await;
     let first = commit_rows().await;
     assert_eq!(field(&first[0], "metadata_read"), &serde_json::json!(false));
-    deliver_pushed(on_work_branch(pushed(REPO, vec![read_rev(SIG1, SIGNED)], false, Some(BOB)))).await;
+    deliver_pushed(on_work_branch(pushed(
+        REPO,
+        vec![read_rev(SIG1, SIGNED)],
+        false,
+        Some(BOB),
+    )))
+    .await;
     let filled = commit_rows().await;
     assert_eq!(field(&filled[0], "metadata_read"), &serde_json::json!(true));
     assert_eq!(field(&filled[0], "task_item"), &serde_json::json!(items[0].id));
     assert_eq!(field(&filled[0], "committed_by"), &serde_json::json!("lore-committer"));
-    assert_eq!(field(&filled[0], "pushed_by"), &serde_json::json!(ALICE), "the first pusher stays");
+    assert_eq!(
+        field(&filled[0], "pushed_by"),
+        &serde_json::json!(ALICE),
+        "the first pusher stays"
+    );
     // A row already read is not filled again.
     deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "other subject")], false, Some(ALICE))).await;
     assert_eq!(commit_rows().await, filled);
@@ -557,7 +792,13 @@ async fn nul_bytes_in_the_message_and_the_committer_are_dropped_and_the_row_and_
 async fn a_revision_pushed_twice_in_one_event_writes_one_row_from_its_first_copy() {
     let f = fixture().await;
     let _items = project(&f, "SWG", REPO, 1).await;
-    deliver_pushed(pushed(REPO, vec![read_rev(SIG1, "first"), read_rev(SIG1, "second")], false, Some(ALICE))).await;
+    deliver_pushed(pushed(
+        REPO,
+        vec![read_rev(SIG1, "first"), read_rev(SIG1, "second")],
+        false,
+        Some(ALICE),
+    ))
+    .await;
     let rows = commit_rows().await;
     assert_eq!(rows.len(), 1);
     assert_eq!(field(&rows[0], "subject"), &serde_json::json!("first"));

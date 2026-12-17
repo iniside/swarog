@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use controlplane::{
-    Align, CellKind, EntityRef, Link, PanelBody, PanelQuery, Point, Primitive, Provider as _,
-    EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE, MAX_PANEL_REFS, PAGE_PARAM_SEARCH,
+    Align, CellKind, EntityRef, Link, PanelBody, PanelQuery, Point, Primitive, Provider as _, EVENT_LOG_PAGE,
+    EVENT_LOG_PAGE_MODULE, MAX_PANEL_REFS, PAGE_PARAM_SEARCH,
 };
 use opsapi::Status;
 use sqlx::postgres::PgPoolOptions;
@@ -85,7 +85,10 @@ fn tab_panel_maps_each_character_to_the_four_cells_in_the_given_order() {
     let aligns: Vec<bool> = t.columns.iter().map(|c| matches!(c.align, Align::Right)).collect();
     assert_eq!(aligns, [false, false, false, false], "every column is left-aligned");
     assert!(t.page.next_cursor.is_none() && t.page.total.is_none(), "no pager");
-    assert!(t.search_placeholder.is_none() && t.filters.is_empty() && !t.selectable, "no toolbar");
+    assert!(
+        t.search_placeholder.is_none() && t.filters.is_empty() && !t.selectable,
+        "no toolbar"
+    );
     let rows: Vec<Vec<(&str, CellKind)>> = t
         .rows
         .iter()
@@ -110,7 +113,10 @@ fn tab_panel_maps_each_character_to_the_four_cells_in_the_given_order() {
         "rows keep the reader's order; the Id is the full uuid"
     );
     for row in &t.rows {
-        assert!(row.entity.is_none() && row.actions.is_empty(), "plain rows: no link, no row action");
+        assert!(
+            row.entity.is_none() && row.actions.is_empty(),
+            "plain rows: no link, no row action"
+        );
     }
 }
 
@@ -118,7 +124,10 @@ fn tab_panel_maps_each_character_to_the_four_cells_in_the_given_order() {
 fn tab_panel_with_no_characters_is_an_empty_table() {
     let body = characters_body(&[]);
     assert_eq!(body.meta.as_deref(), Some("0"));
-    assert!(table(&body).rows.is_empty(), "an empty DataTable draws the portal's empty state");
+    assert!(
+        table(&body).rows.is_empty(),
+        "an empty DataTable draws the portal's empty state"
+    );
 }
 
 #[test]
@@ -131,7 +140,11 @@ fn fact_wording_is_singular_only_at_one() {
 #[test]
 fn tab_count_is_a_number_cell_at_zero() {
     let c = count_cell(0);
-    assert_eq!((c.value.as_str(), c.kind), ("0", CellKind::Number), "0 still draws a count");
+    assert_eq!(
+        (c.value.as_str(), c.kind),
+        ("0", CellKind::Number),
+        "0 still draws a count"
+    );
 }
 
 #[test]
@@ -142,8 +155,10 @@ fn list_column_answers_every_input_ref_with_0_for_a_ref_the_counts_lack() {
         Primitive::ColumnCells(cells) => cells,
         _ => panic!("a list column answers ColumnCells"),
     };
-    let cells: Vec<(&str, &str, CellKind)> =
-        cells.iter().map(|(r, c)| (r.as_str(), c.value.as_str(), c.kind)).collect();
+    let cells: Vec<(&str, &str, CellKind)> = cells
+        .iter()
+        .map(|(r, c)| (r.as_str(), c.value.as_str(), c.kind))
+        .collect();
     assert_eq!(cells, [(FIRST, "2", CellKind::Number), (SECOND, "0", CellKind::Number)]);
 }
 
@@ -156,9 +171,15 @@ fn label_answers_only_the_input_refs_the_names_know_keyed_as_given() {
         Primitive::ColumnCells(cells) => cells,
         _ => panic!("a label answers ColumnCells"),
     };
-    let cells: Vec<(&str, &str, CellKind)> =
-        cells.iter().map(|(r, c)| (r.as_str(), c.value.as_str(), c.kind)).collect();
-    assert_eq!(cells, [(upper.as_str(), "Alpha", CellKind::Text)], "an unknown ref draws no cell");
+    let cells: Vec<(&str, &str, CellKind)> = cells
+        .iter()
+        .map(|(r, c)| (r.as_str(), c.value.as_str(), c.kind))
+        .collect();
+    assert_eq!(
+        cells,
+        [(upper.as_str(), "Alpha", CellKind::Text)],
+        "an unknown ref draws no cell"
+    );
 }
 
 /// The drawing is `controlplane::purge_backlog_body`'s; this pins what characters passes it.
@@ -181,8 +202,11 @@ fn purges_name_characters_and_link_its_own_sweep() {
 fn manifest_declares_the_tab_fact_count_and_list_column_and_no_write() {
     let m = manifest();
     assert!(!m.writes && m.actions.is_empty(), "characters is not a writer");
-    let decls: Vec<(&str, i32, &str)> =
-        m.contributions.iter().map(|c| (c.id.as_str(), c.order, c.icon.as_str())).collect();
+    let decls: Vec<(&str, i32, &str)> = m
+        .contributions
+        .iter()
+        .map(|c| (c.id.as_str(), c.order, c.icon.as_str()))
+        .collect();
     assert_eq!(
         decls,
         [
@@ -212,9 +236,16 @@ fn manifest_declares_the_tab_fact_count_and_list_column_and_no_write() {
     assert!(matches!(&m.contributions[4].point, Point::EntityLabel { kind } if kind == "character"));
     assert!(matches!(&m.contributions[5].point, Point::DashboardAttention));
     assert_eq!(m.contributions[5].title, "Character purges pending");
-    let kinds: Vec<(&str, &str, &str)> =
-        m.entity_kinds.iter().map(|k| (k.kind.as_str(), k.label.as_str(), k.icon.as_str())).collect();
-    assert_eq!(kinds, [("character", "Character", "swords")], "characters owns the kind it labels");
+    let kinds: Vec<(&str, &str, &str)> = m
+        .entity_kinds
+        .iter()
+        .map(|k| (k.kind.as_str(), k.label.as_str(), k.icon.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("character", "Character", "swords")],
+        "characters owns the kind it labels"
+    );
 }
 
 /// Refs over the cap are refused before any SQL: the pool points at a closed port, so a
@@ -236,11 +267,19 @@ async fn counts_refuse_refs_over_the_cap_before_sql() {
     let over = admin.counts(&refs(MAX_PANEL_REFS + 1)).await.unwrap_err();
     assert_eq!(over.status, Status::Invalid);
     let at = admin.counts(&refs(MAX_PANEL_REFS)).await.unwrap_err();
-    assert_eq!(at.status, Status::Internal, "at the cap the read reaches the (closed) pool");
+    assert_eq!(
+        at.status,
+        Status::Internal,
+        "at the cap the read reaches the (closed) pool"
+    );
     let over = admin.labels(&refs(MAX_PANEL_REFS + 1)).await.unwrap_err();
     assert_eq!(over.status, Status::Invalid);
     let at = admin.labels(&refs(MAX_PANEL_REFS)).await.unwrap_err();
-    assert_eq!(at.status, Status::Internal, "at the cap the label read reaches the (closed) pool");
+    assert_eq!(
+        at.status,
+        Status::Internal,
+        "at the cap the label read reaches the (closed) pool"
+    );
 }
 
 async fn plant(pool: &PgPool, user: &str, name: &str, created_at: &str) -> String {
@@ -261,7 +300,11 @@ async fn plant(pool: &PgPool, user: &str, name: &str, created_at: &str) -> Strin
 async fn panels_answer_a_users_characters_fact_and_count() {
     let Some(pool) = test_pool().await else { return };
     let (ctx, svc) = wired(&pool).await;
-    let (three, one, none) = (unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await);
+    let (three, one, none) = (
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+    );
     // Planted out of name order: the tab follows created_at, not the name.
     let late = plant(&pool, &three, "Alpha", "2026-11-21 12:00:00+00").await;
     let early = plant(&pool, &three, "Charlie", "2026-11-21 10:00:00+00").await;
@@ -305,9 +348,17 @@ async fn panels_answer_a_users_characters_fact_and_count() {
     let tab = tab.unwrap();
     assert_eq!(tab.meta.as_deref(), Some("3"));
     let ids: Vec<&str> = table(&tab).rows.iter().map(|r| r.cells[3].value.as_str()).collect();
-    assert_eq!(ids, [early.as_str(), middle.as_str(), late.as_str()], "rows in created_at order");
+    assert_eq!(
+        ids,
+        [early.as_str(), middle.as_str(), late.as_str()],
+        "rows in created_at order"
+    );
     let created: Vec<&str> = table(&tab).rows.iter().map(|r| r.cells[2].value.as_str()).collect();
-    assert_eq!(created, ["2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z", "2026-11-21T12:00:00Z"], "created is the UTC RFC3339 instant from SQL");
+    assert_eq!(
+        created,
+        ["2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z", "2026-11-21T12:00:00Z"],
+        "created is the UTC RFC3339 instant from SQL"
+    );
     let empty = empty.unwrap();
     assert_eq!(empty.meta.as_deref(), Some("0"));
     assert!(table(&empty).rows.is_empty());
@@ -322,7 +373,10 @@ async fn panels_answer_a_users_characters_fact_and_count() {
         ]
     );
     let counts: Vec<(String, CellKind)> = counts.into_iter().map(|c| cell(c.unwrap())).collect();
-    assert_eq!(counts, [("3".to_string(), CellKind::Number), ("0".to_string(), CellKind::Number)]);
+    assert_eq!(
+        counts,
+        [("3".to_string(), CellKind::Number), ("0".to_string(), CellKind::Number)]
+    );
     assert_eq!(
         by_ref.unwrap(),
         BTreeMap::from([(none.clone(), 0), (three.clone(), 3)]),
@@ -343,13 +397,16 @@ async fn panels_answer_a_users_characters_fact_and_count() {
         ]),
         "the column answers every ref by its own spelling, 0 for none"
     );
-    assert_eq!(malformed.unwrap_err().status, Status::Invalid, "a malformed user id is the caller's error");
+    assert_eq!(
+        malformed.unwrap_err().status,
+        Status::Invalid,
+        "a malformed user id is the caller's error"
+    );
     let label = match label.unwrap().primitive {
         Primitive::ColumnCells(cells) => cells,
         _ => panic!("the label answers ColumnCells"),
     };
-    let label: BTreeMap<String, (String, CellKind)> =
-        label.into_iter().map(|(r, c)| (r, (c.value, c.kind))).collect();
+    let label: BTreeMap<String, (String, CellKind)> = label.into_iter().map(|(r, c)| (r, (c.value, c.kind))).collect();
     assert_eq!(
         label,
         BTreeMap::from([
@@ -360,5 +417,9 @@ async fn panels_answer_a_users_characters_fact_and_count() {
     );
 
     let modules: Vec<String> = providers.iter().map(|p| p.manifest().module).collect();
-    assert_eq!(modules, ["characters"], "init contributes the provider to PROVIDER_SLOT");
+    assert_eq!(
+        modules,
+        ["characters"],
+        "init contributes the provider to PROVIDER_SLOT"
+    );
 }

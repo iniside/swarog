@@ -157,14 +157,24 @@ pub trait User: Send + Sync {
     /// Stamps the row read, keeping the FIRST read timestamp, so a replay returns the same
     /// state — which is what licenses `#[retry_safe]`. A row belonging to another user is
     /// `Status::NotFound` (404), indistinguishable from an absent one.
-    #[http(verb = "POST", path = "/notifications/{id}/read", auth = "user",
-           success = 204, path_args(notification_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/notifications/{id}/read",
+        auth = "user",
+        success = 204,
+        path_args(notification_id = "id")
+    )]
     #[retry_safe]
     async fn mark_read(&self, identity: Identity, notification_id: String) -> Result<(), Error>;
 
     /// Removes one of the caller's rows. NOT `#[retry_safe]`: a replay after a successful
     /// delete is a `Status::NotFound` (404), exactly like `charactersapi::User::delete`.
-    #[http(verb = "DELETE", path = "/notifications/{id}", auth = "user",
-           success = 204, path_args(notification_id = "id"))]
+    #[http(
+        verb = "DELETE",
+        path = "/notifications/{id}",
+        auth = "user",
+        success = 204,
+        path_args(notification_id = "id")
+    )]
     async fn delete(&self, identity: Identity, notification_id: String) -> Result<(), Error>;
 }

@@ -55,12 +55,22 @@ async fn fixture(with_public_client: bool) -> Fixture {
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
-    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let login = Login {
+        access_token: issuer.mint_login(),
+        refresh_token: None,
+        expires,
+    };
     let cookie = random_token();
     let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(cookie.clone(), session.clone(), expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { app, cookie, session, gateway, _issuer: issuer }
+    Fixture {
+        app,
+        cookie,
+        session,
+        gateway,
+        _issuer: issuer,
+    }
 }
 
 impl Fixture {
@@ -94,7 +104,11 @@ impl Fixture {
     }
 
     fn tracker_calls(&self) -> Vec<Call> {
-        self.gateway.calls().into_iter().filter(|c| c.path.starts_with("/tracker/")).collect()
+        self.gateway
+            .calls()
+            .into_iter()
+            .filter(|c| c.path.starts_with("/tracker/"))
+            .collect()
     }
 }
 
@@ -117,7 +131,10 @@ fn encoded(value: &str) -> String {
 
 fn link_href(page: &str, label: &str) -> String {
     let marker = format!(r#">{label}</a>"#);
-    let before = page.split(&marker).next().unwrap_or_else(|| panic!("expected link {label}: {page}"));
+    let before = page
+        .split(&marker)
+        .next()
+        .unwrap_or_else(|| panic!("expected link {label}: {page}"));
     before
         .rsplit(r#"href=""#)
         .next()
@@ -139,11 +156,11 @@ async fn signed_in_and_anonymous_item_detail_with_404_parity_and_markdown() {
         state.tracker.projects[0]["repository"] = json!(REPO_ID);
         let area = state.tracker.add_area(&pid, "Lighting");
         let area_id = area["id"].as_str().unwrap().to_string();
-        state.tracker.add_item("ASH", "Night fog pops at ridge", "bug", "in-progress");
+        state
+            .tracker
+            .add_item("ASH", "Night fog pops at ridge", "bug", "in-progress");
         let item = &mut state.tracker.items[0];
-        item["body"] = json!(
-            "Fog <script>alert(1)</script> [bad](javascript:alert(1)) [rel](docs/guide.md)"
-        );
+        item["body"] = json!("Fog <script>alert(1)</script> [bad](javascript:alert(1)) [rel](docs/guide.md)");
         item["priority"] = json!("p1");
         item["flags"] = json!(["regression"]);
         item["area"] = json!(area_id);
@@ -178,7 +195,10 @@ async fn signed_in_and_anonymous_item_detail_with_404_parity_and_markdown() {
     assert!(anon_page.contains("on behalf of"), "{anon_page}");
     // Safe markdown: HTML escaped, javascript: neutralized, relative link untouched.
     assert!(!anon_page.contains("<script>alert(1)</script>"), "{anon_page}");
-    assert!(anon_page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{anon_page}");
+    assert!(
+        anon_page.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{anon_page}"
+    );
     assert!(!anon_page.contains("<img "), "{anon_page}");
     assert!(anon_page.contains("&lt;img src=x onerror=alert(1)&gt;"), "{anon_page}");
     assert!(!anon_page.contains("javascript:alert(1)"), "{anon_page}");
@@ -191,7 +211,12 @@ async fn signed_in_and_anonymous_item_detail_with_404_parity_and_markdown() {
     assert!(!anon_page.contains("Release</button>"), "{anon_page}");
     assert!(!anon_page.contains("Save changes"), "{anon_page}");
     let anon_calls = f.tracker_calls();
-    assert!(anon_calls.iter().all(|c| c.path.starts_with("/tracker/public/") && c.bearer.is_none()), "{anon_calls:?}");
+    assert!(
+        anon_calls
+            .iter()
+            .all(|c| c.path.starts_with("/tracker/public/") && c.bearer.is_none()),
+        "{anon_calls:?}"
+    );
 
     // Signed-in GET shows write forms and Release button (still no Claim / Renew).
     let signed_page = body(f.get("/t/ASH/i/ASH-1").await).await;
@@ -340,7 +365,9 @@ async fn links_render_expected_hrefs_and_anonymous_lore_review_fallback() {
         state.tracker.add_item("ASH", "Main item", "bug", "open");
         state.tracker.add_item("ASH", "Blocker item", "task", "open");
         state.tracker.add_item("CORE", "Target item", "task", "open");
-        state.tracker.add_document("ASH", "f1-plan", "plan", "active", "F1 Plan", "Body");
+        state
+            .tracker
+            .add_document("ASH", "f1-plan", "plan", "active", "F1 Plan", "Body");
         state.tracker.links.extend([
             json!({
                 "from": "ASH-1", "kind": "blocks", "to_kind": "item", "to": "CORE-1",
@@ -374,19 +401,34 @@ async fn links_render_expected_hrefs_and_anonymous_lore_review_fallback() {
     }
 
     let signed_page = body(f.get("/t/ASH/i/ASH-1").await).await;
-    assert!(signed_page.contains(&format!(r#"href="{}""#, escaped("/t/CORE/i/CORE-1"))), "{signed_page}");
-    assert!(signed_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/i/ASH-2"))), "{signed_page}");
+    assert!(
+        signed_page.contains(&format!(r#"href="{}""#, escaped("/t/CORE/i/CORE-1"))),
+        "{signed_page}"
+    );
+    assert!(
+        signed_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/i/ASH-2"))),
+        "{signed_page}"
+    );
     assert!(signed_page.contains("blocked by"), "{signed_page}");
-    assert!(signed_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/docs/f1-plan"))), "{signed_page}");
+    assert!(
+        signed_page.contains(&format!(r#"href="{}""#, escaped("/t/ASH/docs/f1-plan"))),
+        "{signed_page}"
+    );
     assert!(signed_page.contains("addressed by"), "{signed_page}");
     // Neither Lore target is readable in this fixture: no id and no link, only the placeholders.
-    assert!(!signed_page.contains(REV_SIG) && !signed_page.contains(MR_ID), "{signed_page}");
+    assert!(
+        !signed_page.contains(REV_SIG) && !signed_page.contains(MR_ID),
+        "{signed_page}"
+    );
     assert!(signed_page.contains("not available to you"), "{signed_page}");
     assert!(signed_page.contains("9c1d4e7a2b"), "{signed_page}");
 
     // Anonymous: lore-review is the plain-text MR badge with no id (no href to /r/.../mr/...).
     let anon_page = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
-    assert!(anon_page.contains(r#"<span class="badge plain">MR</span>"#), "{anon_page}");
+    assert!(
+        anon_page.contains(r#"<span class="badge plain">MR</span>"#),
+        "{anon_page}"
+    );
     assert!(!anon_page.contains(MR_ID), "{anon_page}");
     assert!(!anon_page.contains(&escaped(&format!("/mr/{MR_ID}"))), "{anon_page}");
 
@@ -396,8 +438,14 @@ async fn links_render_expected_hrefs_and_anonymous_lore_review_fallback() {
         state.tracker.projects[0]["repository"] = json!("");
     }
     let unlinked_page = body(f.get("/t/ASH/i/ASH-1").await).await;
-    assert!(unlinked_page.contains(r#"<span class="badge plain">MR</span>"#), "{unlinked_page}");
-    assert!(!unlinked_page.contains(&escaped(&format!("/mr/{MR_ID}"))), "{unlinked_page}");
+    assert!(
+        unlinked_page.contains(r#"<span class="badge plain">MR</span>"#),
+        "{unlinked_page}"
+    );
+    assert!(
+        !unlinked_page.contains(&escaped(&format!("/mr/{MR_ID}"))),
+        "{unlinked_page}"
+    );
 }
 
 #[tokio::test]
@@ -419,8 +467,12 @@ async fn lore_links_show_commit_subject_and_merge_request_title_the_caller_reads
     let (shown, hidden) = {
         let mut state = f.gateway.state.lock().unwrap();
         state.reviews.users = vec![(USER_ID.to_string(), HANDLE.to_string())];
-        let shown = state.reviews.add(REPO_ID, BRANCH, BRANCH, "Item links show titles", USER_ID, "open");
-        let hidden = state.reviews.add(HIDDEN_REPO, BRANCH, BRANCH, "Secret review title", USER_ID, "open");
+        let shown = state
+            .reviews
+            .add(REPO_ID, BRANCH, BRANCH, "Item links show titles", USER_ID, "open");
+        let hidden = state
+            .reviews
+            .add(HIDDEN_REPO, BRANCH, BRANCH, "Secret review title", USER_ID, "open");
         state.reviews.unreadable.push(HIDDEN_REPO.to_string());
         state.tracker.add_project("ASH", "Ashfall", true);
         state.tracker.projects[0]["repository"] = json!(REPO_ID);
@@ -431,7 +483,10 @@ async fn lore_links_show_commit_subject_and_merge_request_title_the_caller_reads
                 "source": "commit", "source_ref": "", "created_by": HANDLE, "on_behalf_of": "", "model": "", "created_at": "2026-12-10T10:00:00Z"
             })
         };
-        let (shown, hidden) = (shown["id"].as_str().unwrap().to_string(), hidden["id"].as_str().unwrap().to_string());
+        let (shown, hidden) = (
+            shown["id"].as_str().unwrap().to_string(),
+            hidden["id"].as_str().unwrap().to_string(),
+        );
         state.tracker.links.extend([
             link("lore-revision", format!("{REPO_ID}:{REV_SIG}")),
             link("lore-review", shown.clone()),
@@ -442,20 +497,32 @@ async fn lore_links_show_commit_subject_and_merge_request_title_the_caller_reads
 
     let page = body(f.get("/t/ASH/i/ASH-1").await).await;
     // A commit shows its subject, linked to its revision page, with the revision number and short signature beside.
-    assert_eq!(link_href(&page, "fix(portal): commit links show their subject"), format!("/r/{REPO_ID}/rev/{REV_SIG}"));
+    assert_eq!(
+        link_href(&page, "fix(portal): commit links show their subject"),
+        format!("/r/{REPO_ID}/rev/{REV_SIG}")
+    );
     assert!(page.contains("rev:7 \u{b7} abcdef0"), "{page}");
     assert!(!page.contains("The body is not the title"), "{page}");
     assert!(!page.contains(&format!("{REPO_ID}:{REV_SIG}</")), "{page}");
     // A review shows `!<number> <title>`, linked to its merge request page.
-    assert_eq!(link_href(&page, "!1 Item links show titles"), format!("/r/{REPO_ID}/mr/{shown}"));
+    assert_eq!(
+        link_href(&page, "!1 Item links show titles"),
+        format!("/r/{REPO_ID}/mr/{shown}")
+    );
     // A merge request the caller cannot read shows neither its title nor its id.
     assert!(!page.contains(&hidden), "{page}");
     assert!(!page.contains("Secret review title"), "{page}");
-    assert!(page.contains("merge request") && page.contains("not available to you"), "{page}");
+    assert!(
+        page.contains("merge request") && page.contains("not available to you"),
+        "{page}"
+    );
 
     // Anonymous: the private repository's commit and the merge requests show no title and no id.
     let anon = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
-    assert!(!anon.contains(REV_SIG) && !anon.contains(&shown) && !anon.contains(&hidden), "{anon}");
+    assert!(
+        !anon.contains(REV_SIG) && !anon.contains(&shown) && !anon.contains(&hidden),
+        "{anon}"
+    );
     assert!(!anon.contains("commit links show their subject"), "{anon}");
     assert!(!anon.contains("Item links show titles"), "{anon}");
 }
@@ -471,7 +538,10 @@ async fn unresolved_lore_links_show_no_id_for_a_signed_out_viewer_and_a_late_rea
         state.tracker.projects[0]["repository"] = json!(REPO_ID);
         state.tracker.add_item("ASH", "Main item", "bug", "open");
         let mut added = Vec::new();
-        for (to_kind, to) in [("lore-revision", format!("{REPO_ID}:{REV_SIG}")), ("lore-review", mr.to_string())] {
+        for (to_kind, to) in [
+            ("lore-revision", format!("{REPO_ID}:{REV_SIG}")),
+            ("lore-review", mr.to_string()),
+        ] {
             state.tracker.links.push(json!({
                 "from": "ASH-1", "kind": "implemented-by", "to_kind": to_kind, "to": to,
                 "source": "commit", "source_ref": "", "created_by": HANDLE, "on_behalf_of": "", "model": "", "created_at": "2026-12-10T10:00:00Z"
@@ -497,7 +567,10 @@ async fn unresolved_lore_links_show_no_id_for_a_signed_out_viewer_and_a_late_rea
     };
 
     let anon = body(f.get_anon("/t/ASH/i/ASH-1").await).await;
-    assert!(anon.contains("linked implemented-by commit; linked implemented-by merge request"), "{anon}");
+    assert!(
+        anon.contains("linked implemented-by commit; linked implemented-by merge request"),
+        "{anon}"
+    );
     no_id(&anon);
 
     // A signed-in reader whose revision read runs past the budget gets the same placeholders.
@@ -511,7 +584,8 @@ async fn unresolved_lore_links_show_no_id_for_a_signed_out_viewer_and_a_late_rea
             ..Default::default()
         };
         lore.revisions.insert(signature.clone(), revision);
-        lore.late_revisions.insert(signature, crate::browse_pages::COUNT_BUDGET * 5);
+        lore.late_revisions
+            .insert(signature, crate::browse_pages::COUNT_BUDGET * 5);
     }
     let late = body(f.get("/t/ASH/i/ASH-1").await).await;
     assert!(!late.contains("fix: too late"), "{late}");
@@ -570,12 +644,19 @@ async fn comment_link_and_decision_paging_works() {
     let dec_href = link_href(&page1, "Show all decisions");
     assert!(dec_href.contains("decisions_all=1"), "{dec_href}");
     let d_page = body(f.get_anon(&dec_href).await).await;
-    assert!(d_page.contains("Decision 1") && d_page.contains("Decision 4"), "{d_page}");
+    assert!(
+        d_page.contains("Decision 1") && d_page.contains("Decision 4"),
+        "{d_page}"
+    );
 
     let calls = f.tracker_calls();
-    assert!(calls.iter().any(|c| c.path == "/tracker/public/items/ASH-1/comments/list"));
+    assert!(calls
+        .iter()
+        .any(|c| c.path == "/tracker/public/items/ASH-1/comments/list"));
     assert!(calls.iter().any(|c| c.path == "/tracker/public/items/ASH-1/links/list"));
-    assert!(calls.iter().any(|c| c.path == "/tracker/public/projects/ASH/decisions" && c.body["query"] == "item:ASH-1"));
+    assert!(calls
+        .iter()
+        .any(|c| c.path == "/tracker/public/projects/ASH/decisions" && c.body["query"] == "item:ASH-1"));
 }
 
 #[tokio::test]
@@ -600,7 +681,10 @@ async fn mutations_enforce_csrf_surface_400_and_409_with_kept_inputs_and_redirec
     // Missing CSRF refused 403 before calling gateway.
     let bad_csrf = f.post("/t/ASH/i/ASH-1/comment", "body=hi").await;
     assert_eq!(bad_csrf.status(), StatusCode::FORBIDDEN);
-    assert!(f.tracker_calls().iter().all(|c| c.path != "/tracker/items/ASH-1/comment"));
+    assert!(f
+        .tracker_calls()
+        .iter()
+        .all(|c| c.path != "/tracker/items/ASH-1/comment"));
 
     // 409 stale expected_version on set_fields surfaces conflict banner and preserves form inputs.
     {
@@ -630,20 +714,34 @@ async fn mutations_enforce_csrf_surface_400_and_409_with_kept_inputs_and_redirec
         .await;
     assert_eq!(bad_state.status(), StatusCode::BAD_REQUEST);
     let bad_state_page = body(bad_state).await;
-    assert!(bad_state_page.contains("subject is required for needs-decision"), "{bad_state_page}");
-    assert!(bad_state_page.contains(r#"value="needs-decision" selected"#), "{bad_state_page}");
+    assert!(
+        bad_state_page.contains("subject is required for needs-decision"),
+        "{bad_state_page}"
+    );
+    assert!(
+        bad_state_page.contains(r#"value="needs-decision" selected"#),
+        "{bad_state_page}"
+    );
     assert!(bad_state_page.contains(r#"value="opus""#), "{bad_state_page}");
 
     // 400 refusal on comment, decision, link preserves inputs.
     let bad_comment = f
-        .post("/t/ASH/i/ASH-1/comment", &f.signed(&format!("body=&on_behalf_of={}&model=m1", encoded(HANDLE))))
+        .post(
+            "/t/ASH/i/ASH-1/comment",
+            &f.signed(&format!("body=&on_behalf_of={}&model=m1", encoded(HANDLE))),
+        )
         .await;
     assert_eq!(bad_comment.status(), StatusCode::BAD_REQUEST);
     let bad_comment_page = body(bad_comment).await;
-    assert!(bad_comment_page.contains("body must not be empty"), "{bad_comment_page}");
+    assert!(
+        bad_comment_page.contains("body must not be empty"),
+        "{bad_comment_page}"
+    );
     assert!(bad_comment_page.contains(r#"value="m1""#), "{bad_comment_page}");
 
-    let bad_dec = f.post("/t/ASH/i/ASH-1/decision", &f.signed("what=&quote=Keep+quote")).await;
+    let bad_dec = f
+        .post("/t/ASH/i/ASH-1/decision", &f.signed("what=&quote=Keep+quote"))
+        .await;
     assert_eq!(bad_dec.status(), StatusCode::BAD_REQUEST);
     let bad_dec_page = body(bad_dec).await;
     assert!(bad_dec_page.contains("what must not be empty"), "{bad_dec_page}");
@@ -663,7 +761,10 @@ async fn mutations_enforce_csrf_surface_400_and_409_with_kept_inputs_and_redirec
         state.tracker.write_status = Some((StatusCode::FORBIDDEN, "decide action required".to_string()));
     }
     let forb_res = f
-        .post("/t/ASH/i/ASH-1/decision", &f.signed("what=Keep+decision&quote=Keep+verbatim"))
+        .post(
+            "/t/ASH/i/ASH-1/decision",
+            &f.signed("what=Keep+decision&quote=Keep+verbatim"),
+        )
         .await;
     assert_eq!(forb_res.status(), StatusCode::FORBIDDEN);
     let forb_page = body(forb_res).await;
@@ -772,13 +873,31 @@ async fn step_log_lists_events_newest_first_with_extensions_under_the_submit_row
     );
     assert!(finish < submit && submit < start, "newest first: {page}");
     let ext = page.find(&escaped("render/fog.glsl")).expect(&page);
-    assert!(submit < ext && ext < start, "the extension is listed under its submit row: {page}");
-    assert!(page.contains("shared fog constant") && page.contains("waiting-for-review"), "{page}");
-    assert!(page.contains("implementer #6669") && page.contains(">sonnet<"), "{page}");
-    assert!(page.contains("&quot;branch&quot;: &quot;swg-12&quot;"), "the detail JSON is shown: {page}");
-    assert!(page.find("Step log").unwrap() < page.find(">History<").unwrap(), "the panel sits before History: {page}");
+    assert!(
+        submit < ext && ext < start,
+        "the extension is listed under its submit row: {page}"
+    );
+    assert!(
+        page.contains("shared fog constant") && page.contains("waiting-for-review"),
+        "{page}"
+    );
+    assert!(
+        page.contains("implementer #6669") && page.contains(">sonnet<"),
+        "{page}"
+    );
+    assert!(
+        page.contains("&quot;branch&quot;: &quot;swg-12&quot;"),
+        "the detail JSON is shown: {page}"
+    );
+    assert!(
+        page.find("Step log").unwrap() < page.find(">History<").unwrap(),
+        "the panel sits before History: {page}"
+    );
     let calls = f.tracker_calls();
-    assert!(calls.iter().any(|c| c.path == "/tracker/items/ASH-1/step-events/list"), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.path == "/tracker/items/ASH-1/step-events/list"),
+        "{calls:?}"
+    );
 }
 
 #[tokio::test]
@@ -823,13 +942,18 @@ async fn a_task_without_events_and_a_visitor_show_no_step_log_panel() {
     let plain = body(f.get("/t/ASH/i/ASH-1").await).await;
     assert!(!plain.contains("Step log"), "{plain}");
     assert!(plain.contains(">History<"), "{plain}");
-    assert!(!plain.contains("could not be read"), "no events is an answer, not a miss: {plain}");
+    assert!(
+        !plain.contains("could not be read"),
+        "no events is an answer, not a miss: {plain}"
+    );
 
     let visitor = body(f.get_anon("/t/ASH/i/ASH-2").await).await;
     assert!(!visitor.contains("Step log"), "{visitor}");
     assert!(!visitor.contains("could not be read"), "{visitor}");
     assert!(
-        f.tracker_calls().iter().all(|c| c.path != "/tracker/items/ASH-2/step-events/list"),
+        f.tracker_calls()
+            .iter()
+            .all(|c| c.path != "/tracker/items/ASH-2/step-events/list"),
         "a visitor makes no step log call"
     );
 }
@@ -852,6 +976,9 @@ async fn a_failed_step_log_read_leaves_the_panel_out_and_marks_the_page_partial(
     assert_eq!(res.status(), StatusCode::OK);
     let page = body(res).await;
     assert!(!page.contains("Step log"), "{page}");
-    assert!(page.contains("Some of this page could not be read"), "a failed read shows the stale banner: {page}");
+    assert!(
+        page.contains("Some of this page could not be read"),
+        "a failed read shows the stale banner: {page}"
+    );
     assert!(page.contains("Logged item"), "the rest of the page renders: {page}");
 }

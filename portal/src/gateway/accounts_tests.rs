@@ -19,7 +19,10 @@ async fn the_list_is_a_get_with_the_key_and_the_bearer_and_no_body() {
     assert_eq!(agents[0].suspended_by, SuspendedBy::Operator);
     let calls = fake.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!((calls[0].method.as_str(), calls[0].path.as_str()), ("GET", "/accounts/agents"));
+    assert_eq!(
+        (calls[0].method.as_str(), calls[0].path.as_str()),
+        ("GET", "/accounts/agents")
+    );
     assert_eq!(calls[0].api_key.as_deref(), Some(API_KEY));
     assert_eq!(calls[0].bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()));
     assert_eq!(calls[0].body, serde_json::Value::Null, "a GET carries no body");
@@ -67,7 +70,9 @@ async fn the_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     let held = fake.state.lock().unwrap().agents.add("Held", "operator");
     let held = held["id"].as_str().unwrap();
 
-    assert!(matches!(agents.enable(held).await, Err(OpError::Forbidden(text)) if text == "an operator suspended this agent"));
+    assert!(
+        matches!(agents.enable(held).await, Err(OpError::Forbidden(text)) if text == "an operator suspended this agent")
+    );
     assert!(matches!(agents.create("").await, Err(OpError::Invalid(_))));
     assert!(matches!(agents.disable("no-such-agent").await, Err(OpError::NotFound)));
     for n in 1..MAX_AGENTS_PER_PARENT {
@@ -75,7 +80,10 @@ async fn the_ops_answer_the_rules_the_fake_keeps_as_their_errors() {
     }
     assert!(matches!(agents.create("OneTooMany").await, Err(OpError::Conflict(_))));
     agents.delete(held).await.unwrap();
-    assert!(matches!(agents.delete(held).await, Err(OpError::NotFound)), "a repeat delete is NotFound");
+    assert!(
+        matches!(agents.delete(held).await, Err(OpError::NotFound)),
+        "a repeat delete is NotFound"
+    );
 }
 
 #[test]
@@ -103,11 +111,22 @@ async fn every_agent_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), OpEr
 async fn each_refusing_status_of_every_agent_op_is_its_error_and_none_is_retried() {
     let cases: [Case; 7] = [
         (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
-        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "REASON")),
+        (
+            StatusCode::FORBIDDEN,
+            |e| matches!(e, OpError::Forbidden(text) if text == "REASON"),
+        ),
         (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
-        (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "REASON")),
-        (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "REASON")),
-        (StatusCode::SERVICE_UNAVAILABLE, |e| matches!(e, OpError::Unavailable(_))),
+        (
+            StatusCode::BAD_REQUEST,
+            |e| matches!(e, OpError::Invalid(text) if text == "REASON"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            |e| matches!(e, OpError::Conflict(text) if text == "REASON"),
+        ),
+        (StatusCode::SERVICE_UNAVAILABLE, |e| {
+            matches!(e, OpError::Unavailable(_))
+        }),
         (StatusCode::INTERNAL_SERVER_ERROR, |e| matches!(e, OpError::Failed(_))),
     ];
     let (gateway, fake) = client(Vec::new()).await;
@@ -130,8 +149,14 @@ async fn profile_sessions_and_pat_ops_send_expected_requests_and_decode_response
     let (gateway, fake) = client(Vec::new()).await;
     {
         let mut state = fake.state.lock().unwrap();
-        state.profile.add_session("00000000-0000-4000-a000-000000000001", "Lore Portal", "authorization_code");
-        state.profile.add_session("00000000-0000-4000-a000-000000000002", "Tracker CLI", "device_code");
+        state.profile.add_session(
+            "00000000-0000-4000-a000-000000000001",
+            "Lore Portal",
+            "authorization_code",
+        );
+        state
+            .profile
+            .add_session("00000000-0000-4000-a000-000000000002", "Tracker CLI", "device_code");
     }
     let profile = gateway.profile(BEARER);
 
@@ -150,11 +175,26 @@ async fn profile_sessions_and_pat_ops_send_expected_requests_and_decode_response
     let sessions = profile.list_sessions().await.unwrap();
     assert_eq!(sessions.len(), 2);
     assert_eq!(sessions[0].grant_kind, "authorization_code");
-    assert!(profile.revoke_session("00000000-0000-4000-a000-000000000002").await.unwrap().revoked);
-    assert!(!profile.revoke_session("00000000-0000-4000-a000-000000000002").await.unwrap().revoked);
+    assert!(
+        profile
+            .revoke_session("00000000-0000-4000-a000-000000000002")
+            .await
+            .unwrap()
+            .revoked
+    );
+    assert!(
+        !profile
+            .revoke_session("00000000-0000-4000-a000-000000000002")
+            .await
+            .unwrap()
+            .revoked
+    );
     assert_eq!(profile.list_sessions().await.unwrap().len(), 1);
 
-    let created = profile.create_pat("ci-read", "read", Some("urc-repo1"), 30).await.unwrap();
+    let created = profile
+        .create_pat("ci-read", "read", Some("urc-repo1"), 30)
+        .await
+        .unwrap();
     assert!(created.token.starts_with("lore_pat_"));
     assert_eq!(created.summary.name, "ci-read");
     assert_eq!(created.summary.access, "read");
@@ -171,16 +211,40 @@ async fn profile_sessions_and_pat_ops_send_expected_requests_and_decode_response
         calls,
         [
             ("GET".into(), "/accounts/me".into(), serde_json::Value::Null),
-            ("POST".into(), "/accounts/profile".into(), json!({ "profile_name": "Aiko Tanaka", "show_profile_name": true })),
+            (
+                "POST".into(),
+                "/accounts/profile".into(),
+                json!({ "profile_name": "Aiko Tanaka", "show_profile_name": true })
+            ),
             ("GET".into(), "/accounts/me".into(), serde_json::Value::Null),
             ("GET".into(), "/accounts/sessions".into(), serde_json::Value::Null),
-            ("POST".into(), "/accounts/sessions/revoke".into(), json!({ "family_id": "00000000-0000-4000-a000-000000000002" })),
-            ("POST".into(), "/accounts/sessions/revoke".into(), json!({ "family_id": "00000000-0000-4000-a000-000000000002" })),
+            (
+                "POST".into(),
+                "/accounts/sessions/revoke".into(),
+                json!({ "family_id": "00000000-0000-4000-a000-000000000002" })
+            ),
+            (
+                "POST".into(),
+                "/accounts/sessions/revoke".into(),
+                json!({ "family_id": "00000000-0000-4000-a000-000000000002" })
+            ),
             ("GET".into(), "/accounts/sessions".into(), serde_json::Value::Null),
-            ("POST".into(), "/accounts/pats".into(), json!({ "name": "ci-read", "access": "read", "resource": "urc-repo1", "expires_in_days": 30 })),
+            (
+                "POST".into(),
+                "/accounts/pats".into(),
+                json!({ "name": "ci-read", "access": "read", "resource": "urc-repo1", "expires_in_days": 30 })
+            ),
             ("GET".into(), "/accounts/pats".into(), serde_json::Value::Null),
-            ("POST".into(), "/accounts/pats/revoke".into(), json!({ "pat_id": created.summary.id })),
-            ("POST".into(), "/accounts/pats/revoke".into(), json!({ "pat_id": created.summary.id })),
+            (
+                "POST".into(),
+                "/accounts/pats/revoke".into(),
+                json!({ "pat_id": created.summary.id })
+            ),
+            (
+                "POST".into(),
+                "/accounts/pats/revoke".into(),
+                json!({ "pat_id": created.summary.id })
+            ),
             ("GET".into(), "/accounts/pats".into(), serde_json::Value::Null),
         ]
     );
@@ -195,17 +259,32 @@ async fn profile_and_pat_validation_errors_map_to_invalid() {
     let (gateway, _) = client(Vec::new()).await;
     let profile = gateway.profile(BEARER);
 
-    assert!(matches!(profile.update_profile(Some("bad\nname"), true).await, Err(OpError::Invalid(_))));
-    assert!(matches!(profile.create_pat("", "read", None, 30).await, Err(OpError::Invalid(_))));
-    assert!(matches!(profile.create_pat("ci", "admin", None, 30).await, Err(OpError::Invalid(_))));
-    assert!(matches!(profile.create_pat("ci", "read", None, 0).await, Err(OpError::Invalid(_))));
+    assert!(matches!(
+        profile.update_profile(Some("bad\nname"), true).await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        profile.create_pat("", "read", None, 30).await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        profile.create_pat("ci", "admin", None, 30).await,
+        Err(OpError::Invalid(_))
+    ));
+    assert!(matches!(
+        profile.create_pat("ci", "read", None, 0).await,
+        Err(OpError::Invalid(_))
+    ));
 }
 
 async fn every_profile_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), OpError>)> {
     let profile = gateway.profile(BEARER);
     vec![
         ("me", profile.me().await.map(drop)),
-        ("update_profile", profile.update_profile(Some("Aiko"), true).await.map(drop)),
+        (
+            "update_profile",
+            profile.update_profile(Some("Aiko"), true).await.map(drop),
+        ),
         ("list_sessions", profile.list_sessions().await.map(drop)),
         ("revoke_session", profile.revoke_session("s1").await.map(drop)),
         ("create_pat", profile.create_pat("ci", "read", None, 30).await.map(drop)),
@@ -218,11 +297,22 @@ async fn every_profile_op(gateway: &Gateway) -> Vec<(&'static str, Result<(), Op
 async fn each_refusing_status_and_outage_of_every_profile_op_maps_to_its_error_and_none_is_retried() {
     let cases: [Case; 7] = [
         (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
-        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "REASON")),
+        (
+            StatusCode::FORBIDDEN,
+            |e| matches!(e, OpError::Forbidden(text) if text == "REASON"),
+        ),
         (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
-        (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "REASON")),
-        (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "REASON")),
-        (StatusCode::SERVICE_UNAVAILABLE, |e| matches!(e, OpError::Unavailable(_))),
+        (
+            StatusCode::BAD_REQUEST,
+            |e| matches!(e, OpError::Invalid(text) if text == "REASON"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            |e| matches!(e, OpError::Conflict(text) if text == "REASON"),
+        ),
+        (StatusCode::SERVICE_UNAVAILABLE, |e| {
+            matches!(e, OpError::Unavailable(_))
+        }),
         (StatusCode::INTERNAL_SERVER_ERROR, |e| matches!(e, OpError::Failed(_))),
     ];
     let (gateway, fake) = client(Vec::new()).await;
@@ -237,5 +327,9 @@ async fn each_refusing_status_and_outage_of_every_profile_op_maps_to_its_error_a
             assert!(!text.contains(API_KEY) && !text.contains(BEARER), "{text}");
         }
     }
-    assert_eq!(fake.calls().len(), 7 * 7, "a refused or unavailable profile op is called once, never retried");
+    assert_eq!(
+        fake.calls().len(),
+        7 * 7,
+        "a refused or unavailable profile op is called once, never retried"
+    );
 }

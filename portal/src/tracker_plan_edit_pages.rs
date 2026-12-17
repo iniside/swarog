@@ -71,7 +71,9 @@ fn move_target(steps: &[DocumentStep], step: &str, up: bool) -> Result<Option<Op
     let mut live: Vec<&DocumentStep> = steps.iter().filter(|s| s.position.is_some()).collect();
     live.sort_by_key(|s| s.position);
     let Some(at) = live.iter().position(|s| s.id == step) else {
-        return Err(Failure::Form(format!("The plan has no step {step:?}. Reload and try again.")));
+        return Err(Failure::Form(format!(
+            "The plan has no step {step:?}. Reload and try again."
+        )));
     };
     let after = if up { at.checked_sub(2) } else { Some(at + 1) };
     Ok(match after {
@@ -83,13 +85,30 @@ fn move_target(steps: &[DocumentStep], step: &str, up: bool) -> Result<Option<Op
 
 async fn apply(tracker: &Tracker<'_>, key: &str, slug: &str, form: &PlanEditForm) -> Result<(), Failure> {
     let Ok(expected_version) = form.expected_version.trim().parse::<i64>() else {
-        return Err(Failure::Form("The form did not carry the plan version. Reload and try again.".to_string()));
+        return Err(Failure::Form(
+            "The form did not carry the plan version. Reload and try again.".to_string(),
+        ));
     };
-    let tags: Vec<String> = form.tags.split(',').map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).collect();
+    let tags: Vec<String> = form
+        .tags
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
     let step = form.step.trim();
     let edit = match form.op.trim() {
-        "section" => PlanEdit { op: PlanEditOp::Section, title: Some(form.section.trim()), body: Some(&form.body), ..PlanEdit::default() },
-        "remove_section" => PlanEdit { op: PlanEditOp::RemoveSection, title: Some(form.section.trim()), ..PlanEdit::default() },
+        "section" => PlanEdit {
+            op: PlanEditOp::Section,
+            title: Some(form.section.trim()),
+            body: Some(&form.body),
+            ..PlanEdit::default()
+        },
+        "remove_section" => PlanEdit {
+            op: PlanEditOp::RemoveSection,
+            title: Some(form.section.trim()),
+            ..PlanEdit::default()
+        },
         "add_step" => PlanEdit {
             op: PlanEditOp::AddStep,
             id: Some(form.id.trim()),
@@ -98,14 +117,28 @@ async fn apply(tracker: &Tracker<'_>, key: &str, slug: &str, form: &PlanEditForm
             tags: Some(&tags),
             after: Some(form.after.trim()).filter(|a| !a.is_empty()),
         },
-        "tags" => PlanEdit { op: PlanEditOp::Tags, id: Some(step), tags: Some(&tags), ..PlanEdit::default() },
-        "remove" => PlanEdit { op: PlanEditOp::RemoveStep, id: Some(step), ..PlanEdit::default() },
+        "tags" => PlanEdit {
+            op: PlanEditOp::Tags,
+            id: Some(step),
+            tags: Some(&tags),
+            ..PlanEdit::default()
+        },
+        "remove" => PlanEdit {
+            op: PlanEditOp::RemoveStep,
+            id: Some(step),
+            ..PlanEdit::default()
+        },
         direction @ ("up" | "down") => {
             let detail = tracker.get_document(key, slug).await?;
             let Some(after) = move_target(&detail.steps, step, direction == "up")? else {
                 return Ok(());
             };
-            let edit = PlanEdit { op: PlanEditOp::MoveStep, id: Some(step), after: after.as_deref(), ..PlanEdit::default() };
+            let edit = PlanEdit {
+                op: PlanEditOp::MoveStep,
+                id: Some(step),
+                after: after.as_deref(),
+                ..PlanEdit::default()
+            };
             tracker.edit_plan(key, slug, expected_version, &edit).await?;
             return Ok(());
         }
@@ -152,7 +185,10 @@ async fn edit_plan(
             refusal
         }
     };
-    let kept = Page { refusal: Some((status, banner)), ..Page::default() };
+    let kept = Page {
+        refusal: Some((status, banner)),
+        ..Page::default()
+    };
     render_doc(&portal, Some(&session), at, slug, Default::default(), kept).await
 }
 

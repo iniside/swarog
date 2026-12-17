@@ -30,7 +30,12 @@ fn render_with(source: &str, repo: Option<(&str, &str, &str)>) -> String {
     let mut dropped = false;
     let events = Parser::new_ext(source, options).filter_map(|event| match event {
         Event::Html(raw) | Event::InlineHtml(raw) => Some(Event::Text(raw)),
-        Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => {
             // An e-mail autolink's destination is the bare address; the writer adds `mailto:`.
             let dest_url = match (link_type, repo) {
                 (LinkType::Email, _) => Some(dest_url),
@@ -38,7 +43,12 @@ fn render_with(source: &str, repo: Option<(&str, &str, &str)>) -> String {
                 (_, None) => Some(safe(dest_url)),
             };
             match dest_url {
-                Some(dest_url) => Some(Event::Start(Tag::Link { link_type, dest_url, title, id })),
+                Some(dest_url) => Some(Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                })),
                 None => {
                     dropped = true;
                     None
@@ -49,9 +59,17 @@ fn render_with(source: &str, repo: Option<(&str, &str, &str)>) -> String {
             dropped = false;
             None
         }
-        Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
-            Some(Event::Start(Tag::Image { link_type, dest_url: safe(dest_url), title, id }))
-        }
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) => Some(Event::Start(Tag::Image {
+            link_type,
+            dest_url: safe(dest_url),
+            title,
+            id,
+        })),
         other => Some(other),
     });
     let mut out = String::new();
@@ -118,7 +136,10 @@ fn decode(path: &str) -> String {
     let mut at = 0;
     while at < bytes.len() {
         let hex = bytes.get(at + 1..at + 3).and_then(|h| std::str::from_utf8(h).ok());
-        match hex.filter(|_| bytes[at] == b'%').and_then(|h| u8::from_str_radix(h, 16).ok()) {
+        match hex
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
             Some(byte) => {
                 out.push(byte);
                 at += 3;
@@ -198,8 +219,16 @@ mod tests {
     #[test]
     fn a_relative_link_keeps_the_pages_branch_before_its_fragment() {
         let on = "?branch=feat%2Fa%26b";
-        let page = render("[l](./setup.md#install) [r](../../) [w](https://a.example/p)", REPO, on, "docs/guide");
-        assert!(page.contains("href=\"/r/0123/blob/docs/guide/setup.md?branch=feat%2Fa%26b#install\""), "{page}");
+        let page = render(
+            "[l](./setup.md#install) [r](../../) [w](https://a.example/p)",
+            REPO,
+            on,
+            "docs/guide",
+        );
+        assert!(
+            page.contains("href=\"/r/0123/blob/docs/guide/setup.md?branch=feat%2Fa%26b#install\""),
+            "{page}"
+        );
         assert!(page.contains("href=\"/r/0123?branch=feat%2Fa%26b\""), "{page}");
         assert!(page.contains("href=\"https://a.example/p\""), "{page}");
     }
@@ -211,7 +240,14 @@ mod tests {
             assert!(!page.contains("href") && !page.contains("<a"), "{dest}: {page}");
             assert!(page.contains("see the <em>x</em> here"), "{dest}: {page}");
         }
-        for dest in ["/abs/x.md", "https://a.example/x", "mailto:a@b.example", "#top", "?q=1", "HTTP://a.example"] {
+        for dest in [
+            "/abs/x.md",
+            "https://a.example/x",
+            "mailto:a@b.example",
+            "#top",
+            "?q=1",
+            "HTTP://a.example",
+        ] {
             let page = render(&format!("[l]({dest})"), REPO, "", "docs");
             assert!(page.contains(&format!("href=\"{dest}\"")), "{dest}: {page}");
         }
@@ -219,7 +255,10 @@ mod tests {
         assert!(page.contains("href=\"mailto:a@b.example\""), "{page}");
         // The blob route answers a page, not the bytes: an image keeps its source.
         let page = render("![i](pic.png) [![i](pic.png)](../y/)", REPO, "", "docs");
-        assert!(page.matches("src=\"pic.png\"").count() == 2 && page.contains("href=\"/r/0123/tree/y\""), "{page}");
+        assert!(
+            page.matches("src=\"pic.png\"").count() == 2 && page.contains("href=\"/r/0123/tree/y\""),
+            "{page}"
+        );
     }
 
     #[test]

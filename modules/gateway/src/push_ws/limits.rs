@@ -125,8 +125,8 @@ impl PushLimits {
     /// through `httpmw`'s parser — the same authority `core/app`'s rate limiter uses, so
     /// the two cannot disagree about which peers may forward a client address.
     pub fn with_trusted_proxies(mut self, csv: &str) -> anyhow::Result<PushLimits> {
-        self.trusted_proxies = httpmw::parse_cidrs(csv)
-            .map_err(|e| anyhow::anyhow!("push: parse trusted proxy CIDRs: {e}"))?;
+        self.trusted_proxies =
+            httpmw::parse_cidrs(csv).map_err(|e| anyhow::anyhow!("push: parse trusted proxy CIDRs: {e}"))?;
         Ok(self)
     }
 
@@ -210,11 +210,7 @@ impl PushLimits {
             }
         };
         let limits = PushLimits {
-            max_connections: count(
-                MAX_CONNECTIONS,
-                get(MAX_CONNECTIONS),
-                d.max_connections,
-            )?,
+            max_connections: count(MAX_CONNECTIONS, get(MAX_CONNECTIONS), d.max_connections)?,
             max_per_ip: count(MAX_PER_IP, get(MAX_PER_IP), d.max_per_ip)?,
             max_per_user: count(MAX_PER_USER, get(MAX_PER_USER), d.max_per_user)?,
             queue_depth: count(QUEUE_DEPTH, get(QUEUE_DEPTH), d.queue_depth)?,
@@ -225,11 +221,7 @@ impl PushLimits {
             max_stale: ms(MAX_STALE_MS, get(MAX_STALE_MS), d.max_stale)?,
             liveness_timeout,
             presence: flag(PRESENCE, get(PRESENCE), d.presence)?,
-            invoke_max_in_flight: count(
-                INVOKE_MAX_IN_FLIGHT,
-                get(INVOKE_MAX_IN_FLIGHT),
-                d.invoke_max_in_flight,
-            )?,
+            invoke_max_in_flight: count(INVOKE_MAX_IN_FLIGHT, get(INVOKE_MAX_IN_FLIGHT), d.invoke_max_in_flight)?,
             invoke_timeout: ms(INVOKE_TIMEOUT_MS, get(INVOKE_TIMEOUT_MS), d.invoke_timeout)?,
             inbound_rps: count(INBOUND_RPS, get(INBOUND_RPS), d.inbound_rps)?,
             inbound_burst: count(INBOUND_BURST, get(INBOUND_BURST), d.inbound_burst)?,

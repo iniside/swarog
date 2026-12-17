@@ -164,10 +164,7 @@ pub struct BorrowedChild<'lease> {
 
 impl RolloutLock {
     /// A lease that may never be lent — the devctl shape.
-    pub fn acquire_exclusive(
-        path: impl Into<PathBuf>,
-        run_id: impl Into<String>,
-    ) -> Result<OwnedLease, LeaseError> {
+    pub fn acquire_exclusive(path: impl Into<PathBuf>, run_id: impl Into<String>) -> Result<OwnedLease, LeaseError> {
         Self::acquire_inner(path.into(), run_id.into(), BTreeSet::new())
     }
 
@@ -179,11 +176,7 @@ impl RolloutLock {
         run_id: impl Into<String>,
         roles: impl IntoIterator<Item = impl Into<String>>,
     ) -> Result<OwnedLease, LeaseError> {
-        Self::acquire_inner(
-            path.into(),
-            run_id.into(),
-            roles.into_iter().map(Into::into).collect(),
-        )
+        Self::acquire_inner(path.into(), run_id.into(), roles.into_iter().map(Into::into).collect())
     }
 
     fn acquire_inner(
@@ -191,19 +184,15 @@ impl RolloutLock {
         run_id: String,
         allowed_borrower_roles: BTreeSet<String>,
     ) -> Result<OwnedLease, LeaseError> {
-        validate_identifier("run id", &run_id)
-            .map_err(|error| LeaseError::InvalidField(error.to_string()))?;
+        validate_identifier("run id", &run_id).map_err(|error| LeaseError::InvalidField(error.to_string()))?;
         for role in &allowed_borrower_roles {
-            validate_identifier("borrower role", role)
-                .map_err(|error| LeaseError::InvalidField(error.to_string()))?;
+            validate_identifier("borrower role", role).map_err(|error| LeaseError::InvalidField(error.to_string()))?;
         }
-        let parent = path.parent().ok_or_else(|| {
-            LeaseError::InvalidField("lock path must have a parent directory".into())
-        })?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| LeaseError::InvalidField("lock path must have a parent directory".into()))?;
         if !parent.is_dir() {
-            return Err(LeaseError::InvalidField(
-                "lock parent directory does not exist".into(),
-            ));
+            return Err(LeaseError::InvalidField("lock parent directory does not exist".into()));
         }
 
         let mut file = open_lock_file(&path)?;
@@ -283,9 +272,7 @@ impl OwnedLease {
         let credential = self.credential();
         let bytes = serde_json::to_vec(&credential)?;
         if bytes.len() as u64 > MAX_CREDENTIAL_BYTES {
-            return Err(LeaseError::InvalidField(
-                "borrower credential exceeds its bound".into(),
-            ));
+            return Err(LeaseError::InvalidField("borrower credential exceeds its bound".into()));
         }
         // One critical section spanning the credential pipe's non-atomic
         // create+cloexec AND the fork, so a concurrent spawn cannot inherit the
@@ -371,9 +358,7 @@ fn deliver_credential(
             })?;
             Err(LeaseError::CredentialDeliveryTimeout(timeout))
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(LeaseError::CredentialDeliveryPanicked)
-        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(LeaseError::CredentialDeliveryPanicked),
     };
     if delivery.join().is_err() {
         return Err(LeaseError::CredentialDeliveryPanicked);
@@ -426,9 +411,8 @@ fn cleanup_consumption_marker(path: &Path) {
 fn cleanup_consumption_marker(path: &Path) {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE,
-        FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
+        CreateFileW, FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_NORMAL,
+        FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, OPEN_EXISTING,
     };
     let Ok(wide) = crate::state::wide_path(path) else {
         return;
@@ -482,10 +466,7 @@ impl BorrowedChild<'_> {
         Ok(self.child_mut().try_wait()?)
     }
 
-    pub fn shutdown(
-        &mut self,
-        policy: crate::ShutdownPolicy,
-    ) -> Result<crate::ShutdownOutcome, LeaseError> {
+    pub fn shutdown(&mut self, policy: crate::ShutdownPolicy) -> Result<crate::ShutdownOutcome, LeaseError> {
         Ok(self.child_mut().shutdown(policy)?)
     }
 
@@ -617,10 +598,7 @@ fn inherited_credential_present() -> Result<bool, LeaseError> {
 /// Split out of `consume_inherited` so the version gate is reachable from a
 /// test — `consume_inherited` can only be driven through a real inherited stdin
 /// pipe, which a unit test cannot stage.
-pub(crate) fn credential_from_bytes(
-    bytes: &[u8],
-    expected_role: &str,
-) -> Result<BorrowedLease, LeaseError> {
+pub(crate) fn credential_from_bytes(bytes: &[u8], expected_role: &str) -> Result<BorrowedLease, LeaseError> {
     check_version(bytes)?;
     let credential: BorrowCredential = serde_json::from_slice(bytes)?;
     validate_credential(credential, expected_role)
@@ -635,11 +613,7 @@ pub(crate) fn validate_credential(
     if credential.version != ROLLOUT_LOCK_VERSION {
         return Err(LeaseError::UnsupportedVersion(credential.version));
     }
-    if !credential
-        .metadata
-        .allowed_borrower_roles
-        .contains(expected_role)
-    {
+    if !credential.metadata.allowed_borrower_roles.contains(expected_role) {
         return Err(LeaseError::WrongRole {
             expected: describe_roles(&credential.metadata.allowed_borrower_roles),
             received: expected_role.to_string(),
@@ -650,8 +624,7 @@ pub(crate) fn validate_credential(
     if metadata != credential.metadata {
         return Err(LeaseError::MetadataMismatch);
     }
-    let observed =
-        observe_process_identity(metadata.owner.pid).map_err(|_| LeaseError::OwnerNotLive)?;
+    let observed = observe_process_identity(metadata.owner.pid).map_err(|_| LeaseError::OwnerNotLive)?;
     if observed != metadata.owner || !is_locked_by_other(&lock_file)? {
         return Err(LeaseError::OwnerNotLive);
     }
@@ -686,11 +659,10 @@ fn write_metadata(file: &mut File, metadata: &LockMetadata) -> Result<(), LeaseE
 }
 
 fn read_metadata(file: &mut File) -> Result<LockMetadata, LeaseError> {
-    file.seek(SeekFrom::Start(0))
-        .map_err(|source| LeaseError::Io {
-            operation: "seek rollout lock metadata",
-            source,
-        })?;
+    file.seek(SeekFrom::Start(0)).map_err(|source| LeaseError::Io {
+        operation: "seek rollout lock metadata",
+        source,
+    })?;
     let mut bytes = Vec::new();
     file.take(MAX_METADATA_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -714,10 +686,7 @@ fn read_metadata(file: &mut File) -> Result<LockMetadata, LeaseError> {
 /// without `role` in the name every borrower of a lease would share a single
 /// marker and the second role would be refused as a replay.
 fn borrow_marker_path(lock: &Path, metadata: &LockMetadata, role: &str) -> PathBuf {
-    let file_name = lock
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default();
+    let file_name = lock.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     lock.with_file_name(format!(
         ".{file_name}.{}.{}.{role}.borrowed",
         metadata.run_id, metadata.lease_started_unix_nanos
@@ -791,9 +760,9 @@ fn validate_private_regular_posix(file: &File, kind: &'static str) -> Result<(),
 #[cfg(unix)]
 fn sync_parent_directory_posix(path: &Path, operation: &'static str) -> Result<(), LeaseError> {
     use std::os::unix::fs::OpenOptionsExt;
-    let parent = path.parent().ok_or_else(|| {
-        LeaseError::InvalidField("processctl file must have a parent directory".into())
-    })?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| LeaseError::InvalidField("processctl file must have a parent directory".into()))?;
     let directory = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -808,22 +777,20 @@ fn sync_parent_directory_posix(path: &Path, operation: &'static str) -> Result<(
 fn open_lock_file(path: &Path) -> Result<File, LeaseError> {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_ALWAYS,
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_ALWAYS,
     };
 
     let security = crate::state::OwnerOnlySecurity::new().map_err(|source| LeaseError::Io {
         operation: "build rollout lock owner DACL",
         source,
     })?;
-    let path_wide = crate::state::wide_path(path)
-        .map_err(|error| LeaseError::InvalidField(error.to_string()))?;
+    let path_wide = crate::state::wide_path(path).map_err(|error| LeaseError::InvalidField(error.to_string()))?;
     let attributes = security.attributes();
     let handle = unsafe {
         CreateFileW(
             path_wide.as_ptr(),
-            windows_sys::Win32::Foundation::GENERIC_READ
-                | windows_sys::Win32::Foundation::GENERIC_WRITE,
+            windows_sys::Win32::Foundation::GENERIC_READ | windows_sys::Win32::Foundation::GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             &attributes,
             OPEN_ALWAYS,
@@ -856,8 +823,7 @@ fn try_lock_exclusive(file: &File) -> Result<bool, LeaseError> {
         Ok(true)
     } else {
         let error = std::io::Error::last_os_error();
-        if matches!(error.raw_os_error(), Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN)
-        {
+        if matches!(error.raw_os_error(), Some(code) if code == libc::EWOULDBLOCK || code == libc::EAGAIN) {
             Ok(false)
         } else {
             Err(LeaseError::Io {
@@ -871,9 +837,7 @@ fn try_lock_exclusive(file: &File) -> Result<bool, LeaseError> {
 #[cfg(windows)]
 fn try_lock_exclusive(file: &File) -> Result<bool, LeaseError> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY};
     let mut overlapped = lock_overlapped();
     let result = unsafe {
         LockFileEx(
@@ -928,13 +892,7 @@ fn unlock(file: &File) -> Result<(), LeaseError> {
     use std::os::windows::io::AsRawHandle;
     let mut overlapped = lock_overlapped();
     if unsafe {
-        windows_sys::Win32::Storage::FileSystem::UnlockFileEx(
-            file.as_raw_handle() as _,
-            0,
-            1,
-            0,
-            &mut overlapped,
-        )
+        windows_sys::Win32::Storage::FileSystem::UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped)
     } != 0
     {
         Ok(())
@@ -957,17 +915,13 @@ fn lock_overlapped() -> windows_sys::Win32::System::IO::OVERLAPPED {
 
 #[cfg(unix)]
 fn flush_file(file: &File, operation: &'static str) -> Result<(), LeaseError> {
-    file.sync_all()
-        .map_err(|source| LeaseError::Io { operation, source })
+    file.sync_all().map_err(|source| LeaseError::Io { operation, source })
 }
 
 #[cfg(windows)]
 fn flush_file(file: &File, operation: &'static str) -> Result<(), LeaseError> {
     use std::os::windows::io::AsRawHandle;
-    if unsafe {
-        windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(file.as_raw_handle() as _)
-    } != 0
-    {
+    if unsafe { windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(file.as_raw_handle() as _) } != 0 {
         Ok(())
     } else {
         Err(LeaseError::Io {
@@ -1174,9 +1128,9 @@ fn install_consumed_stdin() -> Result<(), LeaseError> {
             source: std::io::Error::last_os_error(),
         });
     }
-    CONSUMED_STDIN.set(file).map_err(|_| {
-        LeaseError::InvalidField("retained borrower stdin was already installed".into())
-    })
+    CONSUMED_STDIN
+        .set(file)
+        .map_err(|_| LeaseError::InvalidField("retained borrower stdin was already installed".into()))
 }
 
 fn read_credential_to_eof(input: &mut File) -> Result<Vec<u8>, LeaseError> {
@@ -1189,9 +1143,7 @@ fn read_credential_to_eof(input: &mut File) -> Result<Vec<u8>, LeaseError> {
             source,
         })?;
     if bytes.len() as u64 > MAX_CREDENTIAL_BYTES {
-        return Err(LeaseError::InvalidField(
-            "borrower credential exceeds its bound".into(),
-        ));
+        return Err(LeaseError::InvalidField("borrower credential exceeds its bound".into()));
     }
     Ok(bytes)
 }
@@ -1215,11 +1167,10 @@ fn create_consumption_marker(path: &Path) -> Result<(), LeaseError> {
                 }
             }
         })?;
-    file.write_all(CONSUMED_MARKER)
-        .map_err(|source| LeaseError::Io {
-            operation: "write one-shot borrower marker",
-            source,
-        })?;
+    file.write_all(CONSUMED_MARKER).map_err(|source| LeaseError::Io {
+        operation: "write one-shot borrower marker",
+        source,
+    })?;
     flush_file(&file, "flush one-shot borrower marker")?;
     validate_private_regular_posix(&file, "borrower marker")?;
     sync_parent_directory_posix(path, "sync borrower marker parent directory")
@@ -1243,11 +1194,10 @@ fn create_consumption_marker(path: &Path) -> Result<(), LeaseError> {
         }
     })?;
     let mut file = unsafe { File::from_raw_handle(handle) };
-    file.write_all(CONSUMED_MARKER)
-        .map_err(|source| LeaseError::Io {
-            operation: "write one-shot borrower marker",
-            source,
-        })?;
+    file.write_all(CONSUMED_MARKER).map_err(|source| LeaseError::Io {
+        operation: "write one-shot borrower marker",
+        source,
+    })?;
     flush_file(&file, "flush one-shot borrower marker")
 }
 
@@ -1257,18 +1207,15 @@ fn super_private_create_new(
     security: &crate::state::OwnerOnlySecurity,
 ) -> std::io::Result<windows_sys::Win32::Foundation::HANDLE> {
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_READ,
+        CreateFileW, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
     };
-    let path = crate::state::wide_path(path).map_err(|error| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string())
-    })?;
+    let path = crate::state::wide_path(path)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error.to_string()))?;
     let attributes = security.attributes();
     let handle = unsafe {
         CreateFileW(
             path.as_ptr(),
-            windows_sys::Win32::Foundation::GENERIC_READ
-                | windows_sys::Win32::Foundation::GENERIC_WRITE,
+            windows_sys::Win32::Foundation::GENERIC_READ | windows_sys::Win32::Foundation::GENERIC_WRITE,
             FILE_SHARE_READ,
             &attributes,
             CREATE_NEW,

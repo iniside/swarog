@@ -36,7 +36,8 @@ pub(crate) struct DecisionFilter {
     pub(crate) deciders: Vec<String>,
 }
 
-const COLUMNS: &str = "d.n, i.n, doc.slug, d.id::text, d.recorded_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
+const COLUMNS: &str =
+    "d.n, i.n, doc.slug, d.id::text, d.recorded_by::text, d.on_behalf_of::text, d.on_behalf_of_deleted, d.model, \
                        d.decided_by::text, tracker.utc_text(d.decided_at), d.what, d.quote \
                        FROM tracker.decisions d LEFT JOIN tracker.items i ON i.id = d.item_id \
                        LEFT JOIN tracker.documents doc ON doc.id = d.document_id";
@@ -64,7 +65,9 @@ const SHOWN_LIMIT: i64 = MAX_SHOWN as i64 + 1;
 /// The newest [`MAX_SHOWN`] decisions of `item`, oldest first, and whether older ones exist.
 pub(crate) async fn of_item(pipe: &Pipe, item: &str) -> Result<(Vec<DecisionRow>, bool), Error> {
     let sql = format!("SELECT {COLUMNS} WHERE d.item_id = $1::uuid ORDER BY d.n DESC LIMIT $2");
-    let rows = pipe.query(&sql, &[(&item, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)]).await?;
+    let rows = pipe
+        .query(&sql, &[(&item, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)])
+        .await?;
     let mut decisions: Vec<DecisionRow> = rows.iter().map(row_of).collect();
     let more = decisions.len() > MAX_SHOWN;
     decisions.truncate(MAX_SHOWN);
@@ -75,7 +78,9 @@ pub(crate) async fn of_item(pipe: &Pipe, item: &str) -> Result<(Vec<DecisionRow>
 /// The newest [`MAX_SHOWN`] decisions of `document`, oldest first, and whether older ones exist.
 pub(crate) async fn of_document(pipe: &Pipe, document: &str) -> Result<(Vec<DecisionRow>, bool), Error> {
     let sql = format!("SELECT {COLUMNS} WHERE d.document_id = $1::uuid ORDER BY d.n DESC LIMIT $2");
-    let rows = pipe.query(&sql, &[(&document, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)]).await?;
+    let rows = pipe
+        .query(&sql, &[(&document, Type::TEXT), (&SHOWN_LIMIT, Type::INT8)])
+        .await?;
     let mut decisions: Vec<DecisionRow> = rows.iter().map(row_of).collect();
     let more = decisions.len() > MAX_SHOWN;
     decisions.truncate(MAX_SHOWN);

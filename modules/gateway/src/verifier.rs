@@ -165,11 +165,7 @@ struct VerifyKey {
 }
 
 impl Loaded {
-    fn new(
-        snapshot: accountsapi::TokenStateSnapshot,
-        pulled_at: Instant,
-        previous: Option<&Loaded>,
-    ) -> Loaded {
+    fn new(snapshot: accountsapi::TokenStateSnapshot, pulled_at: Instant, previous: Option<&Loaded>) -> Loaded {
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[snapshot.issuer.as_str()]);
         validation.set_audience(&[accountsapi::SWAROG_AUDIENCE]);
@@ -182,9 +178,9 @@ impl Loaded {
             if jwk.kty != "EC" || jwk.crv != "P-256" || jwk.alg != "ES256" {
                 continue;
             }
-            let same = previous.and_then(|p| p.keys.get(&jwk.kid)).filter(|k| {
-                k.issuer == snapshot.issuer && k.x == jwk.x && k.y == jwk.y
-            });
+            let same = previous
+                .and_then(|p| p.keys.get(&jwk.kid))
+                .filter(|k| k.issuer == snapshot.issuer && k.x == jwk.x && k.y == jwk.y);
             if let Some(same) = same {
                 keys.insert(jwk.kid, same.clone());
                 continue;
@@ -218,9 +214,7 @@ impl Loaded {
     /// `iss` and `aud` checks; `None` otherwise. [`Loaded::admits`] decides the rest.
     fn signature(&self, token: &str) -> Option<(AccessClaims, String, Arc<VerifyKey>)> {
         let header = jsonwebtoken::decode_header(token).ok()?;
-        if header.alg != Algorithm::ES256
-            || header.typ.as_deref() != Some(accountsapi::ACCESS_TOKEN_TYP)
-        {
+        if header.alg != Algorithm::ES256 || header.typ.as_deref() != Some(accountsapi::ACCESS_TOKEN_TYP) {
             return None;
         }
         let kid = header.kid?;
@@ -243,8 +237,7 @@ impl Loaded {
         let refused = |cut_offs: &HashMap<String, i64>, id: &str| {
             cut_offs.get(id).is_some_and(|revoked_at| claims.iat <= *revoked_at)
         };
-        !(refused(&self.revoked_users, &claims.sub)
-            || refused(&self.revoked_clients, &claims.client_id))
+        !(refused(&self.revoked_users, &claims.sub) || refused(&self.revoked_clients, &claims.client_id))
     }
 }
 
@@ -305,7 +298,10 @@ impl JwtVerifier {
             source,
             clocks,
             state: RwLock::new(None),
-            cache: Mutex::new(VerifiedCache { cap: cache_cap, entries: HashMap::new() }),
+            cache: Mutex::new(VerifiedCache {
+                cap: cache_cap,
+                entries: HashMap::new(),
+            }),
             #[cfg(test)]
             signature_checks: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -399,7 +395,10 @@ impl JwtVerifier {
     fn cached(&self, token: &str, loaded: &Loaded, unix_now: i64) -> Option<AccessClaims> {
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let cached = cache.entries.get(token)?;
-        let same_key = loaded.keys.get(&cached.kid).is_some_and(|k| Arc::ptr_eq(k, &cached.key));
+        let same_key = loaded
+            .keys
+            .get(&cached.kid)
+            .is_some_and(|k| Arc::ptr_eq(k, &cached.key));
         if same_key && !expired(cached.claims.exp, unix_now) {
             return Some(cached.claims.clone());
         }
@@ -475,23 +474,26 @@ pub(crate) fn resolve_verifier(ctx: &Context) -> anyhow::Result<ResolvedVerifier
     resolve_verifier_with(ctx, dev_verifier_on(|key| std::env::var(key).ok()))
 }
 
-pub(crate) fn resolve_verifier_with(
-    ctx: &Context,
-    dev_verifier: bool,
-) -> anyhow::Result<ResolvedVerifier> {
+pub(crate) fn resolve_verifier_with(ctx: &Context, dev_verifier: bool) -> anyhow::Result<ResolvedVerifier> {
     if let Some(source) = ctx
         .registry()
         .try_require::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY)
     {
         let jwt = Arc::new(JwtVerifier::new(source));
-        return Ok(ResolvedVerifier { verifier: jwt.clone(), pull: Some(jwt) });
+        return Ok(ResolvedVerifier {
+            verifier: jwt.clone(),
+            pull: Some(jwt),
+        });
     }
     if dev_verifier {
         tracing::warn!(
             "gateway: no accounts.token_state capability in this process; GATEWAY_DEV_VERIFIER \
              is explicitly set, so falling back to DevSessionVerifier (dev-<user_id> tokens)"
         );
-        return Ok(ResolvedVerifier { verifier: Arc::new(DevSessionVerifier::new()), pull: None });
+        return Ok(ResolvedVerifier {
+            verifier: Arc::new(DevSessionVerifier::new()),
+            pull: None,
+        });
     }
     anyhow::bail!(
         "gateway: no accounts.token_state capability is available in this process — add the \

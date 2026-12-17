@@ -73,8 +73,7 @@ const EPIC_CALLBACK: &str = "/accounts/epic/callback";
 const GOOGLE_START: &str = "/accounts/oidc/google";
 const GOOGLE_CALLBACK: &str = "/accounts/oidc/google/callback";
 /// The redirect URI the Proof fleet pins on accounts-svc for google (gateway-svc's origin).
-const GOOGLE_REDIRECT_URI: &str =
-    concat!(processctl::split_gateway_origin!(), "/accounts/oidc/google/callback");
+const GOOGLE_REDIRECT_URI: &str = concat!(processctl::split_gateway_origin!(), "/accounts/oidc/google/callback");
 /// Google's authorize endpoint, accounts' default: the Proof fleet does not pin it.
 const GOOGLE_AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 /// The cookie binding an OAuth state to the browser that started it, set on every start.
@@ -119,39 +118,87 @@ fn gateway_refill() -> Duration {
     Duration::from_secs_f64(from_empty) + GATEWAY_REFILL_MARGIN
 }
 
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = sign_in_checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[BL0{tag}] hosted browser sign-in pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[BL0{tag}] hosted browser sign-in pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     if let Err(e) = google_checks(ctx, pool, p, front, tag).await {
-        p.check(&format!("[BG0{tag}] Google browser sign-in pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[BG0{tag}] Google browser sign-in pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     if let Err(e) = bucket_checks(ctx, p, front, tag).await {
-        p.check(&format!("[BR0{tag}] per-IP sign-in bucket pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[BR0{tag}] per-IP sign-in bucket pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn sign_in_checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let email = format!("bl-{nonce}@test.local");
     let opener = page_head_opener(admin, front).await?;
-    let password = reveal(admin, front, &opener, "create-account", &[("email", email.as_str()), ("display_name", "BlA")]).await?;
-    let pid: String = sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'password' AND subject = $1")
-        .bind(&email)
-        .fetch_optional(pool)
-        .await
-        .context("read the created account's user")?
-        .with_context(|| format!("fixture: create-account answered a password but no password identity holds {email}"))?;
+    let password = reveal(
+        admin,
+        front,
+        &opener,
+        "create-account",
+        &[("email", email.as_str()), ("display_name", "BlA")],
+    )
+    .await?;
+    let pid: String = sqlx::query_scalar(
+        "SELECT user_id::text FROM accounts.identities WHERE provider = 'password' AND subject = $1",
+    )
+    .bind(&email)
+    .fetch_optional(pool)
+    .await
+    .context("read the created account's user")?
+    .with_context(|| format!("fixture: create-account answered a password but no password identity holds {email}"))?;
     // The handle the landing page must show, read the way a game client reads it: the revealed
     // password over the JSON login op, then `/accounts/me`.
-    let (login_code, login) = post_json(ctx, &format!("{front}/accounts/login"), serde_json::json!({ "email": email, "password": password, "clientId": accountsapi::DEV_GAME_CLIENT_ID })).await?;
-    let token = login.get("token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let (login_code, login) = post_json(
+        ctx,
+        &format!("{front}/accounts/login"),
+        serde_json::json!({ "email": email, "password": password, "clientId": accountsapi::DEV_GAME_CLIENT_ID }),
+    )
+    .await?;
+    let token = login
+        .get("token")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     if !(200..300).contains(&login_code) || token.is_empty() {
         bail!("fixture: the revealed password on /accounts/login -> {login_code} {login}");
     }
     let (me_code, me) = accounts_me(ctx, front, &token).await?;
-    let handle = me.get("handle").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let handle = me
+        .get("handle")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     if me_code != 200 || !handle.starts_with("BlA#") {
         bail!("fixture: accounts/me for {pid} -> {me_code} handle {handle:?}");
     }
@@ -202,12 +249,22 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
     );
 
     // [BL4] the landing page with that cookie shows the user's handle.
-    let landing = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
+    let landing = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LANDING}"))
+            .header(COOKIE, format!("{SESSION}={session}"))
+    })
+    .await?;
     let logout_csrf = field(&landing.body, "csrf");
     p.check(
         &format!("[BL4{tag}] GET {LANDING} with {SESSION} -> 200 showing the user's handle"),
         !session.is_empty() && landing.status == 200 && text(&landing.body).contains(&handle),
-        format!("code={} loc={:?} handle={handle} body={}", landing.status, landing.location, cut(&text(&landing.body))),
+        format!(
+            "code={} loc={:?} handle={handle} body={}",
+            landing.status,
+            landing.location,
+            cut(&text(&landing.body))
+        ),
     );
 
     // [BL5] logout clears the cookie and ends the session itself: the old cookie, replayed as a
@@ -220,7 +277,12 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
     })
     .await?;
     let cleared = set_cookie(&out.cookies, SESSION);
-    let replay = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
+    let replay = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LANDING}"))
+            .header(COOKIE, format!("{SESSION}={session}"))
+    })
+    .await?;
     let rows_after = browser_sessions(pool, &pid).await?;
     p.check(
         &format!("[BL5{tag}] POST {LOGOUT} -> 303 {LOGIN} clearing {SESSION}; the old cookie replayed on {LANDING} -> 303 {LOGIN}, no browser session row"),
@@ -242,12 +304,22 @@ async fn sign_in_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ad
     // session minted before the reset no longer reaches the landing page.
     let again = sign_in(ctx, front, &email, &password).await?;
     let before_reset = cookie_value(&set_cookie(&again.cookies, SESSION));
-    let held = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={before_reset}"))).await?;
+    let held = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LANDING}"))
+            .header(COOKIE, format!("{SESSION}={before_reset}"))
+    })
+    .await?;
     let new_password = match reset_opener(admin, front, &pid).await? {
         Some(url) => reveal(admin, front, &url, "reset-password", &[]).await?,
         None => bail!("fixture: the menu of user {pid} offers no Reset password"),
     };
-    let after_reset = browse(|| ctx.http_noredirect.get(format!("{front}{LANDING}")).header(COOKIE, format!("{SESSION}={before_reset}"))).await?;
+    let after_reset = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LANDING}"))
+            .header(COOKIE, format!("{SESSION}={before_reset}"))
+    })
+    .await?;
     let rows_reset = browser_sessions(pool, &pid).await?;
     p.check(
         &format!("[BL6{tag}] Reset password over cp.invoke ends the browser session minted before it: {LANDING} with that cookie 200 -> 303 {LOGIN}"),
@@ -299,17 +371,30 @@ async fn google_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag
     // [BG1] the form offers the Google button; its POST with the login CSRF is a 303 to Google's
     // authorize URL for the pinned client and redirect URI, sets the binding cookie, and persists
     // a google `browser` state carrying the form's return_to.
-    let page = browse(|| ctx.http_noredirect.get(format!("{front}{LOGIN}")).header("X-Forwarded-For", BG1_CLIENT)).await?;
-    let button = page.body.contains(&format!("action=\"{GOOGLE_START}\"")) && text(&page.body).contains("Continue with Google");
+    let page = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LOGIN}"))
+            .header("X-Forwarded-For", BG1_CLIENT)
+    })
+    .await?;
+    let button =
+        page.body.contains(&format!("action=\"{GOOGLE_START}\"")) && text(&page.body).contains("Continue with Google");
     let started = google_start(ctx, front, BG1_CLIENT, &page).await?;
     let authorize = reqwest::Url::parse(&started.location).ok();
-    let endpoint = authorize.as_ref().map(|u| format!("{}{}", u.origin().ascii_serialization(), u.path())).unwrap_or_default();
+    let endpoint = authorize
+        .as_ref()
+        .map(|u| format!("{}{}", u.origin().ascii_serialization(), u.path()))
+        .unwrap_or_default();
     let client_id = query_param(authorize.as_ref(), "client_id");
     let redirect_uri = query_param(authorize.as_ref(), "redirect_uri");
     let state = query_param(authorize.as_ref(), "state");
     let binding_cookie = set_cookie(&started.cookies, BINDING);
     let row = oauth_state(pool, &state).await?;
-    let want_row = Some(("google".to_string(), "browser".to_string(), Some(BG_RETURN_TO.to_string())));
+    let want_row = Some((
+        "google".to_string(),
+        "browser".to_string(),
+        Some(BG_RETURN_TO.to_string()),
+    ));
     p.check(
         &format!("[BG1{tag}] {LOGIN} shows Continue with Google; POST {GOOGLE_START} with the login CSRF -> 303 to Google's authorize URL (pinned client_id, redirect_uri, state) with {BINDING} and a google browser state row"),
         page.status == 200
@@ -335,17 +420,29 @@ async fn google_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag
     // [BG2] the callback for a state this browser started, with a code the dead token endpoint can
     // never exchange: the state is consumed and the browser goes back to the form with Google's
     // error and the start's return_to, where the form shows that error.
-    let page = browse(|| ctx.http_noredirect.get(format!("{front}{LOGIN}")).header("X-Forwarded-For", BG2_CLIENT)).await?;
+    let page = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{LOGIN}"))
+            .header("X-Forwarded-For", BG2_CLIENT)
+    })
+    .await?;
     let started = google_start(ctx, front, BG2_CLIENT, &page).await?;
     let state = query_param(reqwest::Url::parse(&started.location).ok().as_ref(), "state");
     let binding = cookie_value(&set_cookie(&started.cookies, BINDING));
     let back = callback(ctx, front, GOOGLE_CALLBACK, BG2_CLIENT, &state, &binding).await?;
-    let landed = reqwest::Url::parse("http://front.invalid").and_then(|base| base.join(&back.location)).ok();
+    let landed = reqwest::Url::parse("http://front.invalid")
+        .and_then(|base| base.join(&back.location))
+        .ok();
     let landed_path = landed.as_ref().map(|u| u.path().to_string()).unwrap_or_default();
     let error_key = query_param(landed.as_ref(), "google");
     let return_to = query_param(landed.as_ref(), "return_to");
     let row_after = oauth_state(pool, &state).await?;
-    let shown = browse(|| ctx.http_noredirect.get(format!("{front}{}", back.location)).header("X-Forwarded-For", BG2_CLIENT)).await?;
+    let shown = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{}", back.location))
+            .header("X-Forwarded-For", BG2_CLIENT)
+    })
+    .await?;
     p.check(
         &format!("[BG2{tag}] GET {GOOGLE_CALLBACK} with a bad code (dead-port token URL) -> 303 {LOGIN}?google=error&return_to=<the start's>, state consumed, the form shows Google's error"),
         !state.is_empty()
@@ -373,7 +470,12 @@ async fn google_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag
     // its own binding, is refused on Google's callback and left unconsumed, so Epic's callback still
     // redeems it (its failed exchange answering Epic's error redirect, never the 400 of a missing
     // state).
-    let epic = browse(|| ctx.http_noredirect.post(format!("{front}{EPIC_START}")).header("X-Forwarded-For", BG3_CLIENT)).await?;
+    let epic = browse(|| {
+        ctx.http_noredirect
+            .post(format!("{front}{EPIC_START}"))
+            .header("X-Forwarded-For", BG3_CLIENT)
+    })
+    .await?;
     let epic_url = serde_json::from_str::<serde_json::Value>(&epic.body)
         .ok()
         .and_then(|v| v.get("authorize_url").and_then(|u| u.as_str()).map(str::to_string))
@@ -385,7 +487,9 @@ async fn google_checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag
     let kept = oauth_state(pool, &state).await?;
     let own = callback(ctx, front, EPIC_CALLBACK, BG3_CLIENT, &state, &binding).await?;
     let row_after = oauth_state(pool, &state).await?;
-    let epic_provider = |row: &Option<(String, String, Option<String>)>| row.as_ref().is_some_and(|(provider, _, _)| provider == "epic");
+    let epic_provider = |row: &Option<(String, String, Option<String>)>| {
+        row.as_ref().is_some_and(|(provider, _, _)| provider == "epic")
+    };
     p.check(
         &format!("[BG3{tag}] a state minted by POST {EPIC_START}, presented with its binding on {GOOGLE_CALLBACK} -> 400 and the row kept; the same state on {EPIC_CALLBACK} -> 303 /?epic=error (redeemed)"),
         epic.status == 200
@@ -440,7 +544,8 @@ async fn callback(ctx: &Ctx, front: &str, path: &str, client: &str, state: &str,
 
 /// The first value of the query parameter `name`, empty when `url` or the parameter is absent.
 fn query_param(url: Option<&reqwest::Url>, name: &str) -> String {
-    url.and_then(|u| u.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())).unwrap_or_default()
+    url.and_then(|u| u.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned()))
+        .unwrap_or_default()
 }
 
 /// The `accounts.oauth_states` row for `state` as `(provider, intent, return_to)`, none when absent.
@@ -459,7 +564,12 @@ async fn bucket_checks(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str) -> Resu
         ctx.http_noredirect
             .post(format!("{front}{LOGIN}"))
             .header("X-Forwarded-For", client)
-            .form(&[("csrf", "none"), ("return_to", ""), ("email", "nobody@test.local"), ("password", "x")])
+            .form(&[
+                ("csrf", "none"),
+                ("return_to", ""),
+                ("email", "nobody@test.local"),
+                ("password", "x"),
+            ])
     };
     let br1 = two_clients(hosted, HOSTED_A, HOSTED_B, HOSTED_REFUSAL).await?;
     p.check(
@@ -470,7 +580,11 @@ async fn bucket_checks(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str) -> Resu
 
     // [BR2] the JSON Epic start draws from the same bucket kind, per client: A refused, B's
     // starts all answered (200 with an authorize_url).
-    let epic = |client: &str| ctx.http_noredirect.post(format!("{front}{EPIC_START}")).header("X-Forwarded-For", client);
+    let epic = |client: &str| {
+        ctx.http_noredirect
+            .post(format!("{front}{EPIC_START}"))
+            .header("X-Forwarded-For", client)
+    };
     let br2 = two_clients(&epic, EPIC_A, EPIC_B, EPIC_REFUSAL).await?;
     p.check(
         &format!("[BR2{tag}] a burst on POST {EPIC_START} from one X-Forwarded-For client -> 429, a second client's starts -> 200 within the refill budget"),
@@ -502,7 +616,13 @@ struct Burst {
 
 impl Burst {
     fn detail(&self) -> String {
-        format!("a_sent={} a_limited={} a_gateway_429={} {}", self.a_sent, self.limited, self.gateway, self.b.detail())
+        format!(
+            "a_sent={} a_limited={} a_gateway_429={} {}",
+            self.a_sent,
+            self.limited,
+            self.gateway,
+            self.b.detail()
+        )
     }
 }
 
@@ -525,7 +645,11 @@ impl Run {
     }
 
     fn detail(&self) -> String {
-        let verdict = if self.timely() { "" } else { " INCONCLUSIVE: the run met a gateway 429 or outlasted the refill budget" };
+        let verdict = if self.timely() {
+            ""
+        } else {
+            " INCONCLUSIVE: the run met a gateway 429 or outlasted the refill budget"
+        };
         format!(
             "codes={:?} run_ms={} budget_ms={} run_gateway_429={}{verdict}",
             self.codes,
@@ -547,10 +671,20 @@ fn run_budget_secs() -> f64 {
 
 /// Client A sends until accounts refuses it, then client B sends `B_REQUESTS` back to back, timed
 /// from just before A's refused request was sent.
-async fn two_clients(build: impl Fn(&str) -> reqwest::RequestBuilder, a: &str, b: &str, refusal: &str) -> Result<Burst> {
+async fn two_clients(
+    build: impl Fn(&str) -> reqwest::RequestBuilder,
+    a: &str,
+    b: &str,
+    refusal: &str,
+) -> Result<Burst> {
     let (a_sent, limited, gateway, refused_at) = drain(|| build(a), refusal).await?;
     let run = run(|| build(b), refusal, refused_at).await?;
-    Ok(Burst { a_sent, limited, gateway, b: run })
+    Ok(Burst {
+        a_sent,
+        limited,
+        gateway,
+        b: run,
+    })
 }
 
 /// Sends until accounts refuses (`refusal` in a 429's body; at most 100 requests): the requests
@@ -587,7 +721,11 @@ async fn drain(build: impl Fn() -> reqwest::RequestBuilder, refusal: &str) -> Re
 /// as in `drain` and counted.
 async fn run(build: impl Fn() -> reqwest::RequestBuilder, refusal: &str, refused_at: Instant) -> Result<Run> {
     let started = refused_at;
-    let mut run = Run { codes: Vec::new(), gateway: 0, elapsed: Duration::ZERO };
+    let mut run = Run {
+        codes: Vec::new(),
+        gateway: 0,
+        elapsed: Duration::ZERO,
+    };
     while run.codes.len() < B_REQUESTS {
         match met(build(), refusal).await? {
             None => run.gateway += 1,
@@ -595,7 +733,11 @@ async fn run(build: impl Fn() -> reqwest::RequestBuilder, refusal: &str, refused
         }
         if run.gateway > 50 {
             run.elapsed = started.elapsed();
-            bail!("the gateway's front door refused {} requests: {}", run.gateway, run.detail());
+            bail!(
+                "the gateway's front door refused {} requests: {}",
+                run.gateway,
+                run.detail()
+            );
         }
     }
     run.elapsed = started.elapsed();
@@ -627,10 +769,26 @@ pub(super) struct Answer {
 pub(super) async fn browse(build: impl Fn() -> reqwest::RequestBuilder) -> Result<Answer> {
     let r = patient(build).await?;
     let status = r.status().as_u16();
-    let location = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-    let cookies = r.headers().get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).map(str::to_string).collect();
+    let location = r
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let cookies = r
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::to_string)
+        .collect();
     let body = r.text().await.unwrap_or_default();
-    Ok(Answer { status, location, cookies, body })
+    Ok(Answer {
+        status,
+        location,
+        cookies,
+        body,
+    })
 }
 
 /// The form as a browser fills it: GET it for the login-CSRF cookie, then POST the credentials
@@ -638,20 +796,37 @@ pub(super) async fn browse(build: impl Fn() -> reqwest::RequestBuilder) -> Resul
 async fn sign_in(ctx: &Ctx, front: &str, email: &str, password: &str) -> Result<Answer> {
     let page = browse(|| ctx.http_noredirect.get(format!("{front}{LOGIN}"))).await?;
     let csrf = cookie_value(&set_cookie(&page.cookies, LOGIN_CSRF));
-    let form = [("csrf", csrf.as_str()), ("return_to", ""), ("email", email), ("password", password)];
-    browse(|| ctx.http_noredirect.post(format!("{front}{LOGIN}")).header(COOKIE, format!("{LOGIN_CSRF}={csrf}")).form(&form)).await
+    let form = [
+        ("csrf", csrf.as_str()),
+        ("return_to", ""),
+        ("email", email),
+        ("password", password),
+    ];
+    browse(|| {
+        ctx.http_noredirect
+            .post(format!("{front}{LOGIN}"))
+            .header(COOKIE, format!("{LOGIN_CSRF}={csrf}"))
+            .form(&form)
+    })
+    .await
 }
 
 /// The `Set-Cookie` for `name`, empty when the answer sets none.
 pub(super) fn set_cookie(cookies: &[String], name: &str) -> String {
     let prefix = format!("{name}=");
-    cookies.iter().find(|c| c.starts_with(&prefix)).cloned().unwrap_or_default()
+    cookies
+        .iter()
+        .find(|c| c.starts_with(&prefix))
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// The value a `Set-Cookie` line sets, empty for a cleared or absent cookie.
 pub(super) fn cookie_value(set_cookie: &str) -> String {
     let pair = set_cookie.split(';').next().unwrap_or_default();
-    pair.split_once('=').map(|(_, v)| v.trim().to_string()).unwrap_or_default()
+    pair.split_once('=')
+        .map(|(_, v)| v.trim().to_string())
+        .unwrap_or_default()
 }
 
 /// Whether a `Set-Cookie` line carries every attribute in `attrs`.
@@ -670,14 +845,25 @@ fn redact(set_cookie: &str) -> String {
 
 /// The value of the first input named `name` in `html`, empty when there is none.
 fn field(html: &str, name: &str) -> String {
-    extract_form_fields(html).into_iter().find(|(k, _)| k == name).map(|(_, v)| v).unwrap_or_default()
+    extract_form_fields(html)
+        .into_iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v)
+        .unwrap_or_default()
 }
 
 /// The users page's Create account opener.
 async fn page_head_opener(admin: &reqwest::Client, front: &str) -> Result<String> {
     let (code, page) = fetch(admin, &format!("{front}{USERS}")).await?;
-    let opener = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/create-account"));
-    opener.with_context(|| format!("fixture: {USERS} -> {code} draws no Create account opener: {}", cut(&text(&page))))
+    let opener = attr_values(&page, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_action/accounts/create-account"));
+    opener.with_context(|| {
+        format!(
+            "fixture: {USERS} -> {code} draws no Create account opener: {}",
+            cut(&text(&page))
+        )
+    })
 }
 
 /// The Reset password item of the user's row menu, none when the menu does not offer it.
@@ -686,30 +872,63 @@ async fn reset_opener(admin: &reqwest::Client, front: &str, pid: &str) -> Result
     if code != 200 {
         bail!("fixture: menu of user {pid}: status {code}: {}", cut(&menu));
     }
-    Ok(attr_values(&menu, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/reset-password?")))
+    Ok(attr_values(&menu, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_action/accounts/reset-password?")))
 }
 
 /// Opens the modal at `url` (accounts prepares it over `cp.*`), posts its `_csrf` and `_form` with
 /// `fields` to `accounts/{action}`, and reads the password off the one-shot reveal the 303 names.
-async fn reveal(admin: &reqwest::Client, front: &str, url: &str, action: &str, fields: &[(&str, &str)]) -> Result<String> {
+async fn reveal(
+    admin: &reqwest::Client,
+    front: &str,
+    url: &str,
+    action: &str,
+    fields: &[(&str, &str)],
+) -> Result<String> {
     let (code, modal) = fetch(admin, &format!("{front}{url}")).await?;
     let (csrf, form_id) = (field(&modal, "_csrf"), field(&modal, "_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("fixture: open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&text(&modal)));
+        bail!(
+            "fixture: open {url}: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&text(&modal))
+        );
     }
-    let mut form = vec![("_csrf", csrf.as_str()), ("_form", form_id.as_str()), ("_return", USERS)];
+    let mut form = vec![
+        ("_csrf", csrf.as_str()),
+        ("_form", form_id.as_str()),
+        ("_return", USERS),
+    ];
     form.extend_from_slice(fields);
-    let r = patient(|| admin.post(format!("{front}/admin/_action/accounts/{action}")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/accounts/{action}"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let location = r
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
     let posted = r.text().await.unwrap_or_default();
     if status != 303 || !location.contains("reveal=") {
-        bail!("fixture: {action} -> {status} loc={location:?}: {}", cut(&text(&posted)));
+        bail!(
+            "fixture: {action} -> {status} loc={location:?}: {}",
+            cut(&text(&posted))
+        );
     }
     let (_, revealed) = fetch(admin, &format!("{front}{location}")).await?;
-    secret_of(&revealed)
-        .filter(|s| !s.is_empty())
-        .with_context(|| format!("fixture: the {action} reveal shows no password: {}", cut(&text(&revealed))))
+    secret_of(&revealed).filter(|s| !s.is_empty()).with_context(|| {
+        format!(
+            "fixture: the {action} reveal shows no password: {}",
+            cut(&text(&revealed))
+        )
+    })
 }
 
 /// The user's browser sessions, expired ones included.

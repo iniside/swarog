@@ -96,7 +96,10 @@ impl<'a> Language<'a> {
                 "authz: resource template {name} must hold {RESOURCE_ID_PLACEHOLDER} exactly once"
             ))
         })?;
-        Ok(Language { prefix: prefix.as_bytes(), suffix: suffix.as_bytes() })
+        Ok(Language {
+            prefix: prefix.as_bytes(),
+            suffix: suffix.as_bytes(),
+        })
     }
 
     fn accepts(&self, state: State) -> bool {
@@ -128,7 +131,10 @@ impl<'a> Language<'a> {
                 (is_resource_id_digit(byte) && k < MAX_RESOURCE_ID_BYTES).then_some(State::Id(k + 1)),
                 (self.suffix.first() == Some(&byte)).then_some(State::Suffix(1)),
             ],
-            State::Suffix(j) => [(self.suffix.get(j) == Some(&byte)).then_some(State::Suffix(j + 1)), None],
+            State::Suffix(j) => [
+                (self.suffix.get(j) == Some(&byte)).then_some(State::Suffix(j + 1)),
+                None,
+            ],
         }
     }
 }

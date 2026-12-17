@@ -50,7 +50,10 @@ fn ago_truncates_to_the_largest_unit_and_clamps_a_negative_age() {
 
 #[test]
 fn decode_money_reads_the_encoded_shape_and_refuses_any_other() {
-    let value = FieldValue::Money { amount: "12.50".to_string(), currency: "gold".to_string() };
+    let value = FieldValue::Money {
+        amount: "12.50".to_string(),
+        currency: "gold".to_string(),
+    };
     let raw = encode_field(&FieldKind::Money(vec!["gold".to_string()]), &value);
     assert_eq!(decode_money(&raw), Ok(("12.50".to_string(), "gold".to_string())));
     for refused in [
@@ -94,11 +97,21 @@ fn variants_lists_every_variant_of_each_shape_in_order() {
         Point::DashboardPanel,
         Point::DashboardWide,
         Point::EntityHeader(s()),
-        Point::EntityTab { kind: s(), tab: s(), tab_label: s(), columns: 2, params: Vec::new() },
+        Point::EntityTab {
+            kind: s(),
+            tab: s(),
+            tab_label: s(),
+            columns: 2,
+            params: Vec::new(),
+        },
         Point::EntityTabCount { kind: s(), tab: s() },
         Point::EntityTabTile { kind: s(), tab: s() },
         Point::EntitySummary(s()),
-        Point::EntityListColumn { kind: s(), label: s(), align: Align::Left },
+        Point::EntityListColumn {
+            kind: s(),
+            label: s(),
+            align: Align::Left,
+        },
         Point::EntityLabel { kind: s() },
         Point::NavCounter,
     ];
@@ -114,8 +127,10 @@ fn variants_lists_every_variant_of_each_shape_in_order() {
 /// registered.
 #[test]
 fn declared_enums_registers_each_wrapped_enum_once() {
-    let registered: BTreeMap<&str, (&[&str], bool)> =
-        declared_enums().iter().map(|e| (e.name, (e.variants, e.drawn))).collect();
+    let registered: BTreeMap<&str, (&[&str], bool)> = declared_enums()
+        .iter()
+        .map(|e| (e.name, (e.variants, e.drawn)))
+        .collect();
     assert_eq!(registered.len(), declared_enums().len(), "a name is registered twice");
     for (name, variants, drawn) in [
         (Point::NAME, Point::VARIANTS, true),
@@ -170,7 +185,11 @@ fn write_refusal_is_the_module_writes_and_the_contributions_readonly() {
         when_empty: false,
         prepare: false,
     };
-    let link = Then::Link(Link::Page { module: "m".into(), page: "p".into(), params: BTreeMap::new() });
+    let link = Then::Link(Link::Page {
+        module: "m".into(),
+        page: "p".into(),
+        params: BTreeMap::new(),
+    });
     let saves = ContributionDecl {
         id: "saves".into(),
         point: Point::Page("p".into()),
@@ -194,12 +213,18 @@ fn write_refusal_is_the_module_writes_and_the_contributions_readonly() {
         writes: true,
         ..Manifest::default()
     };
-    let on_saves = Some(WriteRefusal { readonly: Some(("saves".into(), "inspection only".into())) });
+    let on_saves = Some(WriteRefusal {
+        readonly: Some(("saves".into(), "inspection only".into())),
+    });
     assert_eq!(m.write_refusal("wipe"), on_saves);
     assert_eq!(m.write_refusal("open"), None, "a link never writes");
     assert_eq!(m.write_refusal("copy"), None, "a copy never writes");
     assert_eq!(m.write_refusal("kick"), None);
-    assert_eq!(m.write_refusal("ghost"), None, "an undeclared action is judged by writes alone");
+    assert_eq!(
+        m.write_refusal("ghost"),
+        None,
+        "an undeclared action is judged by writes alone"
+    );
     m.writes = false;
     for id in ["wipe", "kick", "ghost"] {
         assert_eq!(m.write_refusal(id), Some(WriteRefusal { readonly: None }), "{id}");
@@ -230,7 +255,11 @@ fn an_entity_tabs_params_survive_the_manifest_wire() {
         deadline_ms: 0,
         readonly: None,
     };
-    let m = Manifest { module: "inventory".into(), contributions: vec![tab], ..Manifest::default() };
+    let m = Manifest {
+        module: "inventory".into(),
+        contributions: vec![tab],
+        ..Manifest::default()
+    };
     let wire = serde_json::to_string(&m).expect("a manifest encodes");
     let back: Manifest = serde_json::from_str(&wire).expect("a manifest decodes");
     assert_eq!(back, m);
@@ -252,7 +281,10 @@ struct Echo {
 
 impl Echo {
     fn new(manifest: Manifest) -> Arc<Echo> {
-        Arc::new(Echo { manifest, calls: std::sync::Mutex::new(Vec::new()) })
+        Arc::new(Echo {
+            manifest,
+            calls: std::sync::Mutex::new(Vec::new()),
+        })
     }
 
     fn calls(&self) -> Vec<&'static str> {
@@ -272,23 +304,41 @@ impl Provider for Echo {
 
     async fn panel(&self, _req: PanelQuery) -> Result<PanelBody, opsapi::Error> {
         self.log("panel");
-        Ok(PanelBody::new(Primitive::Empty { title: self.manifest.module.clone(), detail: String::new() }))
+        Ok(PanelBody::new(Primitive::Empty {
+            title: self.manifest.module.clone(),
+            detail: String::new(),
+        }))
     }
 
     async fn search(&self, _req: SearchQuery) -> Result<Vec<SearchHit>, opsapi::Error> {
         self.log("search");
-        let link = Link::Page { module: self.manifest.module.clone(), page: "p".into(), params: BTreeMap::new() };
-        Ok(vec![SearchHit { link, title: self.manifest.module.clone(), subtitle: String::new(), badge: None }])
+        let link = Link::Page {
+            module: self.manifest.module.clone(),
+            page: "p".into(),
+            params: BTreeMap::new(),
+        };
+        Ok(vec![SearchHit {
+            link,
+            title: self.manifest.module.clone(),
+            subtitle: String::new(),
+            badge: None,
+        }])
     }
 
     async fn invoke(&self, _req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
         self.log("invoke");
-        Ok(InvokeOutcome::NoOp { message: self.manifest.module.clone() })
+        Ok(InvokeOutcome::NoOp {
+            message: self.manifest.module.clone(),
+        })
     }
 
     async fn prepare(&self, _req: PrepareCall) -> Result<Then, opsapi::Error> {
         self.log("prepare");
-        Ok(Then::Link(Link::Page { module: self.manifest.module.clone(), page: "p".into(), params: BTreeMap::new() }))
+        Ok(Then::Link(Link::Page {
+            module: self.manifest.module.clone(),
+            page: "p".into(),
+            params: BTreeMap::new(),
+        }))
     }
 }
 
@@ -337,7 +387,12 @@ fn panel_query(module: &str) -> PanelQuery {
 }
 
 fn search_query(module: &str) -> SearchQuery {
-    SearchQuery { module: module.into(), kind: "user".into(), q: "x".into(), limit: 5 }
+    SearchQuery {
+        module: module.into(),
+        kind: "user".into(),
+        q: "x".into(),
+        limit: 5,
+    }
 }
 
 fn invoke_call(module: &str, action: &str) -> InvokeCall {
@@ -374,7 +429,13 @@ fn as_provider(echo: &Arc<Echo>) -> Arc<dyn Provider> {
 async fn local_face_routes_every_method_by_the_request_module() {
     let (alpha, beta) = (Echo::new(writer("alpha")), Echo::new(writer("beta")));
     let face = LocalFace::new(vec![as_provider(&beta), as_provider(&alpha)]);
-    let modules: Vec<String> = face.manifests().await.expect("manifests").into_iter().map(|m| m.module).collect();
+    let modules: Vec<String> = face
+        .manifests()
+        .await
+        .expect("manifests")
+        .into_iter()
+        .map(|m| m.module)
+        .collect();
     assert_eq!(modules, ["beta", "alpha"], "manifests keeps the providers' order");
 
     let body = face.panel(panel_query("beta")).await.expect("panel");
@@ -427,11 +488,18 @@ async fn local_face_refuses_every_invoke_of_a_module_without_writes() {
     let face = LocalFace::new(vec![as_provider(&quiet)]);
 
     for action in ["kick", "ghost"] {
-        let err = face.invoke(invoke_call("quiet", action)).await.expect_err("writes: false refuses");
+        let err = face
+            .invoke(invoke_call("quiet", action))
+            .await
+            .expect_err("writes: false refuses");
         assert_eq!(err.status, opsapi::Status::Forbidden, "{action}");
         assert!(err.msg.contains("does not declare writes"), "{action}: {}", err.msg);
     }
-    assert_eq!(quiet.calls(), Vec::<&str>::new(), "a refused invoke reached the provider");
+    assert_eq!(
+        quiet.calls(),
+        Vec::<&str>::new(),
+        "a refused invoke reached the provider"
+    );
 }
 
 /// A `Then::Copy` action runs in the browser: `LocalFace::invoke` refuses it as Invalid,
@@ -439,11 +507,17 @@ async fn local_face_refuses_every_invoke_of_a_module_without_writes() {
 #[tokio::test]
 async fn local_face_refuses_an_invoke_of_a_copy_action() {
     let mut m = writer("m");
-    m.actions.push(ActionDecl { then: Then::Copy, ..invoke_decl("copy", ActionPoint::PanelTool("saves".into())) });
+    m.actions.push(ActionDecl {
+        then: Then::Copy,
+        ..invoke_decl("copy", ActionPoint::PanelTool("saves".into()))
+    });
     let echo = Echo::new(m);
     let face = LocalFace::new(vec![as_provider(&echo)]);
 
-    let err = face.invoke(invoke_call("m", "copy")).await.expect_err("a copy has no invoke");
+    let err = face
+        .invoke(invoke_call("m", "copy"))
+        .await
+        .expect_err("a copy has no invoke");
     assert_eq!(err.status, opsapi::Status::Invalid);
     assert!(err.msg.contains("has no invoke"), "{}", err.msg);
     assert_eq!(echo.calls(), Vec::<&str>::new(), "a copy's invoke reached the provider");
@@ -468,9 +542,20 @@ fn multi_writer() -> Manifest {
     let row = ActionPoint::TableRow("locks".into());
     let mut m = writer("m");
     m.actions.extend([
-        ActionDecl { multi: true, then: confirm(), ..invoke_decl("unlock", row.clone()) },
-        ActionDecl { then: confirm(), ..invoke_decl("single", row) },
-        ActionDecl { multi: true, then: confirm(), ..invoke_decl("tool", ActionPoint::PanelTool("locks".into())) },
+        ActionDecl {
+            multi: true,
+            then: confirm(),
+            ..invoke_decl("unlock", row.clone())
+        },
+        ActionDecl {
+            then: confirm(),
+            ..invoke_decl("single", row)
+        },
+        ActionDecl {
+            multi: true,
+            then: confirm(),
+            ..invoke_decl("tool", ActionPoint::PanelTool("locks".into()))
+        },
     ]);
     m
 }
@@ -480,12 +565,25 @@ fn multi_decl_error_takes_a_prepared_table_row_confirm_or_unmoded_form_only() {
     let m = multi_writer();
     let decl = |id: &str| m.actions.iter().find(|a| a.id == id).expect("decl").clone();
     assert_eq!(multi_decl_error(&decl("unlock")), None);
-    assert_eq!(multi_decl_error(&decl("single")), None, "a decl without multi is never refused");
+    assert_eq!(
+        multi_decl_error(&decl("single")),
+        None,
+        "a decl without multi is never refused"
+    );
     assert!(multi_decl_error(&decl("tool")).is_some_and(|e| e.contains("not a TableRow")));
-    let invoke = ActionDecl { then: Then::Invoke, ..decl("unlock") };
+    let invoke = ActionDecl {
+        then: Then::Invoke,
+        ..decl("unlock")
+    };
     assert!(multi_decl_error(&invoke).is_some_and(|e| e.contains("no Then::Confirm or Then::Form")));
-    let unprepared = ActionDecl { prepare: false, ..decl("unlock") };
-    assert!(multi_decl_error(&unprepared).is_some_and(|e| e.contains("not prepare")), "a set the modal never shows");
+    let unprepared = ActionDecl {
+        prepare: false,
+        ..decl("unlock")
+    };
+    assert!(
+        multi_decl_error(&unprepared).is_some_and(|e| e.contains("not prepare")),
+        "a set the modal never shows"
+    );
     let form = |modes: Vec<FormMode>| FormSpec {
         fields: Vec::new(),
         hidden: BTreeMap::new(),
@@ -498,11 +596,29 @@ fn multi_decl_error_takes_a_prepared_table_row_confirm_or_unmoded_form_only() {
         reason_label: None,
         reason_hint: None,
     };
-    let plain = ActionDecl { then: Then::Form(form(Vec::new())), ..decl("unlock") };
-    assert_eq!(multi_decl_error(&plain), None, "a prepared form without modes runs on a set");
-    let mode = FormMode { id: "a".into(), label: "A".into(), action: "a".into(), submit_label: "A".into() };
-    let moded = ActionDecl { then: Then::Form(form(vec![mode])), ..decl("unlock") };
-    assert!(multi_decl_error(&moded).is_some_and(|e| e.contains("has modes")), "a mode's action is not multi");
+    let plain = ActionDecl {
+        then: Then::Form(form(Vec::new())),
+        ..decl("unlock")
+    };
+    assert_eq!(
+        multi_decl_error(&plain),
+        None,
+        "a prepared form without modes runs on a set"
+    );
+    let mode = FormMode {
+        id: "a".into(),
+        label: "A".into(),
+        action: "a".into(),
+        submit_label: "A".into(),
+    };
+    let moded = ActionDecl {
+        then: Then::Form(form(vec![mode])),
+        ..decl("unlock")
+    };
+    assert!(
+        multi_decl_error(&moded).is_some_and(|e| e.contains("has modes")),
+        "a mode's action is not multi"
+    );
 }
 
 /// Each element-set rule of `LocalFace` refuses both an invoke and a prepare as Invalid before
@@ -521,25 +637,48 @@ async fn local_face_refuses_an_item_set_that_breaks_the_multi_rules() {
         ("unlock", "over 512 bytes", None, vec!["x".repeat(MAX_ITEM_BYTES + 1)]),
     ];
     for (action, want, item, items) in cases {
-        let call = InvokeCall { item: item.clone(), items: items.clone(), ..invoke_call("m", action) };
+        let call = InvokeCall {
+            item: item.clone(),
+            items: items.clone(),
+            ..invoke_call("m", action)
+        };
         let err = face.invoke(call).await.expect_err("the invoke is refused");
         assert_eq!(err.status, opsapi::Status::Invalid, "{action}: {want}");
         assert!(err.msg.contains(want), "{action}: {}", err.msg);
-        let call = PrepareCall { action: action.into(), item, items, ..prepare_call("m") };
+        let call = PrepareCall {
+            action: action.into(),
+            item,
+            items,
+            ..prepare_call("m")
+        };
         let err = face.prepare(call).await.expect_err("the prepare is refused");
         assert_eq!(err.status, opsapi::Status::Invalid, "{action}: {want}");
         assert!(err.msg.contains(want), "{action}: {}", err.msg);
     }
     assert_eq!(echo.calls(), Vec::<&str>::new(), "a refused set reached the provider");
 
-    let call = InvokeCall { items: set(MAX_SELECTED), ..invoke_call("m", "unlock") };
+    let call = InvokeCall {
+        items: set(MAX_SELECTED),
+        ..invoke_call("m", "unlock")
+    };
     face.invoke(call).await.expect("a full set is served");
-    let call = PrepareCall { action: "unlock".into(), items: set(MAX_SELECTED), ..prepare_call("m") };
+    let call = PrepareCall {
+        action: "unlock".into(),
+        items: set(MAX_SELECTED),
+        ..prepare_call("m")
+    };
     face.prepare(call).await.expect("a full set is served");
     let full = vec!["x".repeat(MAX_ITEM_BYTES)];
-    let call = InvokeCall { items: full.clone(), ..invoke_call("m", "unlock") };
+    let call = InvokeCall {
+        items: full.clone(),
+        ..invoke_call("m", "unlock")
+    };
     face.invoke(call).await.expect("an item of exactly the cap is served");
-    let call = PrepareCall { action: "unlock".into(), items: full, ..prepare_call("m") };
+    let call = PrepareCall {
+        action: "unlock".into(),
+        items: full,
+        ..prepare_call("m")
+    };
     face.prepare(call).await.expect("an item of exactly the cap is served");
     assert_eq!(echo.calls(), ["invoke", "prepare", "invoke", "prepare"]);
 }
@@ -549,24 +688,47 @@ async fn local_face_refuses_an_item_set_that_breaks_the_multi_rules() {
 // ---------------------------------------------------------------------------
 
 fn section(id: &str, label: &str, order: i32) -> NavSection {
-    NavSection { id: id.into(), label: label.into(), order }
+    NavSection {
+        id: id.into(),
+        label: label.into(),
+        order,
+    }
 }
 
 #[test]
 fn merge_sections_keeps_a_fixed_id_and_gives_a_shared_id_to_the_smallest_module() {
-    let with =
-        |module: &str, sections: Vec<NavSection>| Manifest { module: module.into(), sections, ..Manifest::default() };
+    let with = |module: &str, sections: Vec<NavSection>| Manifest {
+        module: module.into(),
+        sections,
+        ..Manifest::default()
+    };
     // Passed out of name order: the merge sorts by module, not by argument position.
     let manifests = [
-        with("zeta", vec![section("users", "Zeta users", 1), section("ops", "Ops", 50)]),
+        with(
+            "zeta",
+            vec![section("users", "Zeta users", 1), section("ops", "Ops", 50)],
+        ),
         with("beta", vec![section("social", "Beta social", 20)]),
-        with("alpha", vec![section("social", "Alpha social", 25), section("social", "Alpha again", 5)]),
+        with(
+            "alpha",
+            vec![
+                section("social", "Alpha social", 25),
+                section("social", "Alpha again", 5),
+            ],
+        ),
     ];
     let merged = merge_sections(&manifests);
     let drawn: Vec<(&str, &str, i32, Option<&str>)> = merged
         .sections
         .iter()
-        .map(|s| (s.section.id.as_str(), s.section.label.as_str(), s.section.order, s.owner))
+        .map(|s| {
+            (
+                s.section.id.as_str(),
+                s.section.label.as_str(),
+                s.section.order,
+                s.owner,
+            )
+        })
         .collect();
     assert_eq!(
         drawn,
@@ -579,8 +741,19 @@ fn merge_sections_keeps_a_fixed_id_and_gives_a_shared_id_to_the_smallest_module(
             ("ops", "Ops", 50, Some("zeta")),
         ]
     );
-    let lost: Vec<(&str, &str)> = merged.lost.iter().map(|l| (l.module, l.declared.label.as_str())).collect();
-    assert_eq!(lost, [("alpha", "Alpha again"), ("beta", "Beta social"), ("zeta", "Zeta users")]);
+    let lost: Vec<(&str, &str)> = merged
+        .lost
+        .iter()
+        .map(|l| (l.module, l.declared.label.as_str()))
+        .collect();
+    assert_eq!(
+        lost,
+        [
+            ("alpha", "Alpha again"),
+            ("beta", "Beta social"),
+            ("zeta", "Zeta users")
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +765,10 @@ fn opts(values: &[&str]) -> Vec<String> {
 }
 
 fn money(amount: &str, currency: &str) -> FieldValue {
-    FieldValue::Money { amount: amount.into(), currency: currency.into() }
+    FieldValue::Money {
+        amount: amount.into(),
+        currency: currency.into(),
+    }
 }
 
 /// A kind, the raws it accepts with their value, and the raws it refuses.
@@ -603,15 +779,27 @@ fn codec_table() -> Vec<CodecRow> {
     let text = |s: &str| FieldValue::Text(s.into());
     vec![
         (FieldKind::String, vec![("", text("")), ("a b", text("a b"))], vec![]),
-        (FieldKind::Text, vec![("", text("")), ("line\nline", text("line\nline"))], vec![]),
+        (
+            FieldKind::Text,
+            vec![("", text("")), ("line\nline", text("line\nline"))],
+            vec![],
+        ),
         (
             FieldKind::Int,
-            vec![("0", FieldValue::Int(0)), ("-7", FieldValue::Int(-7)), ("01", FieldValue::Int(1))],
+            vec![
+                ("0", FieldValue::Int(0)),
+                ("-7", FieldValue::Int(-7)),
+                ("01", FieldValue::Int(1)),
+            ],
             vec!["", "1.5", " 1", "x", "9223372036854775808"],
         ),
         (
             FieldKind::Float,
-            vec![("1.5", FieldValue::Float(1.5)), ("-2", FieldValue::Float(-2.0)), ("1e3", FieldValue::Float(1000.0))],
+            vec![
+                ("1.5", FieldValue::Float(1.5)),
+                ("-2", FieldValue::Float(-2.0)),
+                ("1e3", FieldValue::Float(1000.0)),
+            ],
             vec!["", "x", "NaN", "inf", "-inf", "1e999"],
         ),
         (
@@ -619,7 +807,11 @@ fn codec_table() -> Vec<CodecRow> {
             vec![("true", FieldValue::Bool(true)), ("false", FieldValue::Bool(false))],
             vec!["", "True", "1", "yes"],
         ),
-        (FieldKind::Enum(opts(&["a", "b"])), vec![("a", text("a")), ("b", text("b"))], vec!["", "c", "A"]),
+        (
+            FieldKind::Enum(opts(&["a", "b"])),
+            vec![("a", text("a")), ("b", text("b"))],
+            vec!["", "c", "A"],
+        ),
         (
             FieldKind::Multi(opts(&["a", "b"])),
             vec![
@@ -652,7 +844,12 @@ fn codec_table() -> Vec<CodecRow> {
         ),
         (
             FieldKind::Duration,
-            vec![("10s", text("10s")), ("5m", text("5m")), ("2h", text("2h")), ("7d", text("7d"))],
+            vec![
+                ("10s", text("10s")),
+                ("5m", text("5m")),
+                ("2h", text("2h")),
+                ("7d", text("7d")),
+            ],
             vec!["", "s", "10", "10x", "1.5h", "-1s", "10S"],
         ),
         (FieldKind::RequestId, vec![], vec!["", "r-1"]),
@@ -681,7 +878,11 @@ fn table_row(kind: &FieldKind) -> &'static str {
 fn decode_field_accepts_and_refuses_per_the_step_8a_table() {
     let table = codec_table();
     let rows: Vec<&str> = table.iter().map(|(kind, _, _)| table_row(kind)).collect();
-    assert_eq!(rows, FieldKind::VARIANTS, "the table has one row per kind, in declaration order");
+    assert_eq!(
+        rows,
+        FieldKind::VARIANTS,
+        "the table has one row per kind, in declaration order"
+    );
     for (kind, accepted, refused) in &table {
         for (raw, want) in accepted {
             assert_eq!(decode_field(kind, raw).as_ref(), Ok(want), "{kind:?} {raw:?}");
@@ -696,25 +897,49 @@ fn decode_field_accepts_and_refuses_per_the_step_8a_table() {
 /// refuses with the same reason.
 #[test]
 fn duration_secs_converts_each_unit_and_refuses_what_decode_field_refuses() {
-    for (raw, want) in [("0s", 0), ("10s", 10), ("5m", 300), ("2h", 7_200), ("7d", 604_800), ("007m", 420)] {
+    for (raw, want) in [
+        ("0s", 0),
+        ("10s", 10),
+        ("5m", 300),
+        ("2h", 7_200),
+        ("7d", 604_800),
+        ("007m", 420),
+    ] {
         assert_eq!(duration_secs(raw), Ok(want), "{raw:?}");
     }
     for (suffix, secs) in DURATION_UNITS {
         assert_eq!(duration_secs(&format!("3{suffix}")), Ok(3 * secs), "{suffix}");
-        assert!(decode_field(&FieldKind::Duration, &format!("3{suffix}")).is_ok(), "{suffix}");
+        assert!(
+            decode_field(&FieldKind::Duration, &format!("3{suffix}")).is_ok(),
+            "{suffix}"
+        );
     }
     let shape = "must be digits followed by s, m, h or d";
-    for raw in ["", "s", "10", "10x", "1.5h", "-1s", "+1s", "10S", " 1s", "1s ", "m5", "1ms", "١s"] {
+    for raw in [
+        "", "s", "10", "10x", "1.5h", "-1s", "+1s", "10S", " 1s", "1s ", "m5", "1ms", "١s",
+    ] {
         let refused = decode_field(&FieldKind::Duration, raw).unwrap_err();
         assert_eq!(refused.reason, shape, "{raw:?}");
         assert_eq!(duration_secs(raw), Err(refused), "{raw:?}");
     }
     let max_days = u64::MAX / 86_400;
     assert_eq!(duration_secs(&format!("{max_days}d")), Ok(max_days * 86_400));
-    for raw in [format!("{}d", max_days + 1), format!("{}m", u64::MAX / 60 + 1), "18446744073709551616s".to_string()] {
-        assert_eq!(duration_secs(&raw).unwrap_err().reason, "is too long to count in seconds", "{raw}");
+    for raw in [
+        format!("{}d", max_days + 1),
+        format!("{}m", u64::MAX / 60 + 1),
+        "18446744073709551616s".to_string(),
+    ] {
+        assert_eq!(
+            duration_secs(&raw).unwrap_err().reason,
+            "is too long to count in seconds",
+            "{raw}"
+        );
     }
-    assert_eq!(duration_secs(&format!("{}s", u64::MAX)), Ok(u64::MAX), "the largest count fits");
+    assert_eq!(
+        duration_secs(&format!("{}s", u64::MAX)),
+        Ok(u64::MAX),
+        "the largest count fits"
+    );
 }
 
 /// value -> raw -> value is the identity; raw -> value -> raw may normalise.
@@ -723,13 +948,25 @@ fn encode_field_round_trips_every_value_decode_field_returns() {
     for (kind, accepted, _) in codec_table() {
         for (raw, value) in accepted {
             let encoded = encode_field(&kind, &value);
-            assert_eq!(decode_field(&kind, &encoded), Ok(value.clone()), "{kind:?} {raw:?} -> {encoded:?}");
+            assert_eq!(
+                decode_field(&kind, &encoded),
+                Ok(value.clone()),
+                "{kind:?} {raw:?} -> {encoded:?}"
+            );
         }
     }
-    assert_eq!(encode_field(&FieldKind::Int, &FieldValue::Int(1)), "1", "\"01\" normalises to \"1\"");
+    assert_eq!(
+        encode_field(&FieldKind::Int, &FieldValue::Int(1)),
+        "1",
+        "\"01\" normalises to \"1\""
+    );
     for value in [0.1, -0.0, 1e300, f64::MIN_POSITIVE, f64::MAX] {
         let encoded = encode_field(&FieldKind::Float, &FieldValue::Float(value));
-        assert_eq!(decode_field(&FieldKind::Float, &encoded), Ok(FieldValue::Float(value)), "{value:e}");
+        assert_eq!(
+            decode_field(&FieldKind::Float, &encoded),
+            Ok(FieldValue::Float(value)),
+            "{value:e}"
+        );
     }
     let tricky = FieldValue::Multi(opts(&["a,b", "q\"t"]));
     let kind = FieldKind::Multi(opts(&["a,b", "q\"t"]));

@@ -45,12 +45,12 @@ impl TlsFronts {
                 key: std::path::PathBuf::from(key),
             }),
             (None, None) => None,
-            (Some(_), None) => anyhow::bail!(
-                "CLIENT_TLS_CERT_PATH is set but CLIENT_TLS_KEY_PATH is not (set both or neither)"
-            ),
-            (None, Some(_)) => anyhow::bail!(
-                "CLIENT_TLS_KEY_PATH is set but CLIENT_TLS_CERT_PATH is not (set both or neither)"
-            ),
+            (Some(_), None) => {
+                anyhow::bail!("CLIENT_TLS_CERT_PATH is set but CLIENT_TLS_KEY_PATH is not (set both or neither)")
+            }
+            (None, Some(_)) => {
+                anyhow::bail!("CLIENT_TLS_KEY_PATH is set but CLIENT_TLS_CERT_PATH is not (set both or neither)")
+            }
         };
         Ok(TlsFronts { https, client_files })
     }
@@ -97,8 +97,8 @@ impl TlsFront {
             "files" => {
                 let cert = non_blank("TLS_CERT_PATH")
                     .ok_or_else(|| anyhow::anyhow!("TLS_MODE=files requires TLS_CERT_PATH"))?;
-                let key = non_blank("TLS_KEY_PATH")
-                    .ok_or_else(|| anyhow::anyhow!("TLS_MODE=files requires TLS_KEY_PATH"))?;
+                let key =
+                    non_blank("TLS_KEY_PATH").ok_or_else(|| anyhow::anyhow!("TLS_MODE=files requires TLS_KEY_PATH"))?;
                 Ok(Some(TlsFront::Files {
                     cert: std::path::PathBuf::from(cert),
                     key: std::path::PathBuf::from(key),
@@ -114,12 +114,9 @@ impl TlsFront {
                     .map(str::to_string)
                     .collect();
                 if domains.is_empty() {
-                    anyhow::bail!(
-                        "TLS_MODE=acme requires ACME_DOMAINS (comma-separated, at least one domain)"
-                    );
+                    anyhow::bail!("TLS_MODE=acme requires ACME_DOMAINS (comma-separated, at least one domain)");
                 }
-                let cache_dir = non_blank("ACME_CACHE_DIR")
-                    .unwrap_or_else(|| DEFAULT_ACME_CACHE_DIR.to_string());
+                let cache_dir = non_blank("ACME_CACHE_DIR").unwrap_or_else(|| DEFAULT_ACME_CACHE_DIR.to_string());
                 Ok(Some(TlsFront::Acme {
                     domains,
                     cache_dir: std::path::PathBuf::from(cache_dir),
@@ -157,9 +154,7 @@ type HttpsTlsPair = (Option<HttpsTls>, Option<Arc<dyn ResolvesServerCert>>);
 /// Resolves the HTTPS front, returning it with the certificate resolver the client
 /// front falls back to. PEM files go through the same loader as the client front's,
 /// with the ALPN list axum-server's own PEM loader sets (`h2`, `http/1.1`).
-pub(crate) fn resolve_https_tls(
-    front: Option<&TlsFront>,
-) -> anyhow::Result<HttpsTlsPair> {
+pub(crate) fn resolve_https_tls(front: Option<&TlsFront>) -> anyhow::Result<HttpsTlsPair> {
     match front {
         None => Ok((None, None)),
         Some(TlsFront::Files { cert, key }) => {
@@ -205,9 +200,7 @@ pub(crate) fn resolve_client_tls(
     https_certs: Option<Arc<dyn ResolvesServerCert>>,
 ) -> anyhow::Result<edge::ClientPlaneTlsConfig> {
     let certs = match (client_files, https_certs) {
-        (Some(files), _) => {
-            edge::pem_cert_resolver(&files.cert, &files.key).context("client front certificate")?
-        }
+        (Some(files), _) => edge::pem_cert_resolver(&files.cert, &files.key).context("client front certificate")?,
         (None, Some(certs)) => certs,
         (None, None) => {
             tracing::warn!(

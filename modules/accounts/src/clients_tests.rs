@@ -3,7 +3,9 @@
 
 use std::ffi::OsString;
 
-use accountsapi::{grant_types, AgentAccounts as _, Auth as _, DEV_GAME_CLIENT_ID, MAX_CLIENT_ID_BYTES, SWAROG_AUDIENCE};
+use accountsapi::{
+    grant_types, AgentAccounts as _, Auth as _, DEV_GAME_CLIENT_ID, MAX_CLIENT_ID_BYTES, SWAROG_AUDIENCE,
+};
 use lifecycle::Module as _;
 use testdb::test_pool;
 
@@ -13,8 +15,8 @@ use super::{
 };
 use crate::store::Store;
 use crate::tests::{cleanup_user, dev_kek, suffix, test_client, wired, GHOST_USER};
-use opsapi::Identity;
 use crate::Accounts;
+use opsapi::Identity;
 
 /// Held by every test here that touches the `dev-game` row, after `wired` (which takes
 /// `GHOST_USER` for read): the migrate tests delete and reseed it committed, which a
@@ -48,7 +50,10 @@ fn dev_seed_on_is_what_init_read_and_off_when_init_never_ran() {
 #[tokio::test]
 async fn init_with_the_env_unset_reads_the_dev_seed_off() {
     let Some(pool) = test_pool().await else { return };
-    assert!(std::env::var_os(DEV_SEED_ENV).is_none(), "the test process must not set {DEV_SEED_ENV}");
+    assert!(
+        std::env::var_os(DEV_SEED_ENV).is_none(),
+        "the test process must not set {DEV_SEED_ENV}"
+    );
     let (ctx, _svc) = wired(&pool).await;
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.register(&ctx).unwrap();
@@ -63,15 +68,26 @@ fn a_client_id_is_c_and_22_base64url_characters() {
         assert_eq!(id.len(), 24, "{id}");
         assert!(id.len() <= MAX_CLIENT_ID_BYTES);
         assert!(id.starts_with("c_"), "{id}");
-        assert!(id[2..].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{id}");
+        assert!(
+            id[2..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            "{id}"
+        );
     }
     assert_ne!(new_client_id(), new_client_id());
 }
 
 #[test]
 fn grants_keep_the_contract_order_whatever_the_pick_order() {
-    let picked = vec![grant_types::REFRESH_TOKEN.to_string(), grant_types::PASSWORD.to_string()];
-    assert_eq!(canonical_grants(&picked), [grant_types::PASSWORD, grant_types::REFRESH_TOKEN]);
+    let picked = vec![
+        grant_types::REFRESH_TOKEN.to_string(),
+        grant_types::PASSWORD.to_string(),
+    ];
+    assert_eq!(
+        canonical_grants(&picked),
+        [grant_types::PASSWORD, grant_types::REFRESH_TOKEN]
+    );
     assert!(canonical_grants(&[]).is_empty());
     let picked = vec!["offline_access".to_string(), "openid".to_string()];
     assert_eq!(canonical_scopes(&picked), ["openid", "offline_access"]);
@@ -86,7 +102,10 @@ fn listed_lines_trims_drops_blanks_and_keeps_each_once() {
 
 #[test]
 fn a_redirect_uri_is_https_or_loopback_http_with_no_fragment() {
-    let long = format!("https://a.example/{}", "p".repeat(MAX_REDIRECT_URI_BYTES - "https://a.example/".len()));
+    let long = format!(
+        "https://a.example/{}",
+        "p".repeat(MAX_REDIRECT_URI_BYTES - "https://a.example/".len())
+    );
     for ok in [
         "https://portal.example/callback",
         "https://portal.example:8443/cb?x=1",
@@ -150,7 +169,11 @@ async fn the_dev_seed_inserts_the_dev_client_once_and_keeps_an_edited_row() {
         .unwrap();
     seed_dev_client(&mut *tx).await.unwrap();
     let kept = ("edited".to_string(), all, SWAROG_AUDIENCE.to_string());
-    assert_eq!(dev_client(&mut tx).await, [kept], "a repeat seed inserts nothing and keeps the edit");
+    assert_eq!(
+        dev_client(&mut tx).await,
+        [kept],
+        "a repeat seed inserts nothing and keeps the edit"
+    );
     tx.rollback().await.unwrap();
 }
 
@@ -184,13 +207,25 @@ async fn the_dev_seed_inserts_the_public_tracker_cli_client_with_the_device_gran
     .fetch_optional(&mut *tx)
     .await
     .unwrap();
-    let grants = vec![grant_types::REFRESH_TOKEN.to_string(), grant_types::DEVICE_CODE.to_string()];
+    let grants = vec![
+        grant_types::REFRESH_TOKEN.to_string(),
+        grant_types::DEVICE_CODE.to_string(),
+    ];
     assert_eq!(row, Some((grants, SWAROG_AUDIENCE.to_string(), true)));
 
     let store = Store { pool: pool.clone() };
-    let device = store.client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::DEVICE_CODE)).await.unwrap();
-    assert!(device.is_some_and(|grants| grants.refresh_token), "a device mint is allowed and refreshes");
-    let password = store.client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::PASSWORD)).await.unwrap();
+    let device = store
+        .client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::DEVICE_CODE))
+        .await
+        .unwrap();
+    assert!(
+        device.is_some_and(|grants| grants.refresh_token),
+        "a device mint is allowed and refreshes"
+    );
+    let password = store
+        .client_allows_tx(&mut tx, DEV_TRACKER_CLIENT_ID, Some(grant_types::PASSWORD))
+        .await
+        .unwrap();
     assert!(password.is_none(), "the tracker CLI client lists no password grant");
     tx.rollback().await.unwrap();
 }
@@ -210,11 +245,19 @@ async fn the_seeded_dev_client_issues_an_agent_session() {
         .unwrap();
     seed_dev_client(&pool).await.unwrap();
     let pid = svc
-        .register(format!("dev-agent-{}@test.local", suffix()), "pw".into(), "DevAgentParent".into(), test_client())
+        .register(
+            format!("dev-agent-{}@test.local", suffix()),
+            "pw".into(),
+            "DevAgentParent".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
-    let agent = svc.create_agent(Identity::user(&pid), "DevAgentBot".into()).await.unwrap();
+    let agent = svc
+        .create_agent(Identity::user(&pid), "DevAgentBot".into())
+        .await
+        .unwrap();
     let issued = svc
         .issue_agent_session(Identity::user(&pid), agent.id.clone(), DEV_GAME_CLIENT_ID.to_string())
         .await;
@@ -277,7 +320,11 @@ async fn migrate_with_the_switch_on_reseeds_a_deleted_dev_client() {
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.dev_seed.set(true).unwrap();
     accounts.migrate(&ctx).await.unwrap();
-    assert_eq!(dev_client(&mut conn).await.len(), 1, "migrate with the switch on seeds the dev client");
+    assert_eq!(
+        dev_client(&mut conn).await.len(),
+        1,
+        "migrate with the switch on seeds the dev client"
+    );
 }
 
 /// The real `migrate` of an `Accounts` whose `init` never ran passes the switch off and leaves

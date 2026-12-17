@@ -63,8 +63,7 @@ use lifecycle::{App, Context};
 
 /// Dev-default DSN (mirrors CLAUDE.md). Only ever used to build a LAZY pool that never
 /// connects — `register`/`init` do no I/O.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// Sanctioned-sinkless registry: topics deliberately DEFINED and emitted today with no
 /// durable subscriber yet ("emitting now, consumer comes later"). Adding a topic here is
@@ -156,12 +155,7 @@ struct Recorded {
 
 #[async_trait::async_trait]
 impl Transport for RecordingTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        _contract: &EventContract,
-        _payload: &[u8],
-    ) -> Result<(), Error> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), Error> {
         Ok(())
     }
 
@@ -240,8 +234,7 @@ fn workspace_root() -> PathBuf {
 /// the hand list would never be checked by any profile; a listed pair no call declares is
 /// stale. Empty when the two agree.
 fn define_site_drift(on_disk: &BTreeSet<(String, u32)>, defined: &[Contract]) -> Vec<String> {
-    let listed: BTreeSet<(String, u32)> =
-        defined.iter().map(|c| (c.topic.clone(), c.version)).collect();
+    let listed: BTreeSet<(String, u32)> = defined.iter().map(|c| (c.topic.clone(), c.version)).collect();
     let missing = on_disk.difference(&listed).map(|(topic, version)| {
         format!("{topic} v{version}: a `bus::define` call declares it; defined_topics() lacks it")
     });
@@ -259,10 +252,7 @@ fn version_findings(defined: &[Contract], subs: &[Sub]) -> Vec<String> {
     // and v2 (`bus::define(topic, 2, …)`), so a topic-only key would collide the
     // two contracts and misreport drift. The value is the matched contract, whose
     // history the belt-and-suspenders check below reads.
-    let by_key: BTreeMap<(&str, u32), &Contract> = defined
-        .iter()
-        .map(|c| ((c.topic.as_str(), c.version), c))
-        .collect();
+    let by_key: BTreeMap<(&str, u32), &Contract> = defined.iter().map(|c| ((c.topic.as_str(), c.version), c)).collect();
     let mut out = Vec::new();
     for s in subs {
         match by_key.get(&(s.topic.as_str(), s.version)) {
@@ -284,8 +274,11 @@ fn version_findings(defined: &[Contract], subs: &[Sub]) -> Vec<String> {
                 // The (topic, version) pair is unmatched: distinguish an entirely
                 // undefined topic (a drifted string literal) from a defined topic
                 // subscribed at a version no contract publishes.
-                let versions: Vec<u32> =
-                    defined.iter().filter(|c| c.topic == s.topic).map(|c| c.version).collect();
+                let versions: Vec<u32> = defined
+                    .iter()
+                    .filter(|c| c.topic == s.topic)
+                    .map(|c| c.version)
+                    .collect();
                 if versions.is_empty() {
                     out.push(format!(
                         "subscription {:?} (process {}) subscribes UNDEFINED topic {:?} — no \
@@ -293,8 +286,7 @@ fn version_findings(defined: &[Contract], subs: &[Sub]) -> Vec<String> {
                         s.id, s.process, s.topic
                     ));
                 } else {
-                    let defined_str =
-                        versions.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ");
+                    let defined_str = versions.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(", ");
                     out.push(format!(
                         "subscription {:?} (process {}) subscribes {:?} at v{} but the contract defines {}",
                         s.id, s.process, s.topic, s.version, defined_str
@@ -369,9 +361,7 @@ fn inprocess_defined_contracts(
 ) -> Vec<String> {
     defined
         .iter()
-        .filter(|c| {
-            !allow.contains(&c.topic.as_str()) && inprocess.contains(&(c.topic.clone(), c.version))
-        })
+        .filter(|c| !allow.contains(&c.topic.as_str()) && inprocess.contains(&(c.topic.clone(), c.version)))
         .map(|c| c.topic.clone())
         .collect()
 }
@@ -380,16 +370,10 @@ fn inprocess_defined_contracts(
 /// in the profile and not in `allow` (the sanctioned-sinkless registry). Keyed on
 /// `(topic, version)`, so a topic present at one version but subscribed only at another
 /// still reports the unsubscribed version. A non-empty result fails `--durability-strict`.
-fn unsubscribed(
-    defined: &[Contract],
-    subscribed: &BTreeSet<(String, u32)>,
-    allow: &[&str],
-) -> Vec<String> {
+fn unsubscribed(defined: &[Contract], subscribed: &BTreeSet<(String, u32)>, allow: &[&str]) -> Vec<String> {
     defined
         .iter()
-        .filter(|c| {
-            !subscribed.contains(&(c.topic.clone(), c.version)) && !allow.contains(&c.topic.as_str())
-        })
+        .filter(|c| !subscribed.contains(&(c.topic.clone(), c.version)) && !allow.contains(&c.topic.as_str()))
         .map(|c| c.topic.clone())
         .collect()
 }
@@ -430,22 +414,16 @@ fn observe(profile: &DeploymentProfile) -> anyhow::Result<Observation> {
             .map_err(|e| anyhow::anyhow!("topiccheck: {process_id}: build lazy pool: {e}"))?;
         let recorded = Arc::new(Mutex::new(Vec::<Recorded>::new()));
         let ctx = Arc::new(
-            Context::with_db_and_transport(
-                pool,
-                Arc::new(RecordingTransport {
-                    subs: recorded.clone(),
-                }),
-            )
-            .with_pipe(pgpipe::Pipe::unreachable()),
+            Context::with_db_and_transport(pool, Arc::new(RecordingTransport { subs: recorded.clone() }))
+                .with_pipe(pgpipe::Pipe::unreachable()),
         );
 
         let mut app = App::new(ctx.clone());
         for m in mods {
             app.add(m);
         }
-        app.build().map_err(|e| {
-            anyhow::anyhow!("topiccheck: {process_id}: lifecycle build failed: {e:#}")
-        })?;
+        app.build()
+            .map_err(|e| anyhow::anyhow!("topiccheck: {process_id}: lifecycle build failed: {e:#}"))?;
 
         for r in recorded.lock().unwrap().iter() {
             subs.push(Sub {
@@ -478,8 +456,7 @@ fn run_profile(
     defined: &[Contract],
 ) -> anyhow::Result<(bool, bool, SubscribedKeys)> {
     let obs = observe(profile)?;
-    let subscribed: SubscribedKeys =
-        obs.subs.iter().map(|s| (s.topic.clone(), s.version)).collect();
+    let subscribed: SubscribedKeys = obs.subs.iter().map(|s| (s.topic.clone(), s.version)).collect();
 
     let versions = version_findings(defined, &obs.subs);
     let hosts = host_findings(&obs.subs);
@@ -488,8 +465,7 @@ fn run_profile(
     // registrations AND the topic-level pass over the raw `subscribe` set (which
     // carries no version). A finding from either fails — folding both into one
     // topic list so the table's status column reflects both.
-    let mut durability =
-        inprocess_defined_contracts(defined, &obs.inprocess_contracts, ALLOW_INPROCESS_DEFINED);
+    let mut durability = inprocess_defined_contracts(defined, &obs.inprocess_contracts, ALLOW_INPROCESS_DEFINED);
     for t in inprocess_defined(defined, &obs.inprocess, ALLOW_INPROCESS_DEFINED) {
         if !durability.contains(&t) {
             durability.push(t);

@@ -64,7 +64,10 @@ pub struct Summary {
 impl Summary {
     pub fn render(&self, base_url: &str) -> String {
         let row = |kind: &str, tally: &Tally, created: &str, existing: &str| {
-            format!("  {kind:<12} {:>4} {created:<10} {:>4} {existing}\n", tally.created, tally.existing)
+            format!(
+                "  {kind:<12} {:>4} {created:<10} {:>4} {existing}\n",
+                tally.created, tally.existing
+            )
         };
         let mut out = String::from("demoseed summary\n");
         out += &row("users", &self.users, "created", "already registered");
@@ -224,10 +227,16 @@ impl Report {
             }
         }
         if !coverage.failed_only.is_empty() {
-            text += &format!("\nops called but never answering their declared success: {}\n", coverage.failed_only.join(", "));
+            text += &format!(
+                "\nops called but never answering their declared success: {}\n",
+                coverage.failed_only.join(", ")
+            );
         }
         if !coverage.uncovered.is_empty() {
-            text += &format!("\nops not covered (no call answered the declared success): {}\n", coverage.uncovered.join(", "));
+            text += &format!(
+                "\nops not covered (no call answered the declared success): {}\n",
+                coverage.uncovered.join(", ")
+            );
         }
         let failed = !self.errors.is_empty() || !coverage.failed_only.is_empty() || !coverage.uncovered.is_empty();
         text += &if failed {
@@ -246,7 +255,9 @@ impl Report {
 /// The dev flag a 404 from a dev-gated route points at.
 fn hint(error: &CallError) -> Option<&'static str> {
     match (error.op, &error.got) {
-        ("accounts.register", Got::Status(404)) => Some("a 404 means the fleet runs without ACCOUNTS_OPEN_REGISTRATION"),
+        ("accounts.register", Got::Status(404)) => {
+            Some("a 404 means the fleet runs without ACCOUNTS_OPEN_REGISTRATION")
+        }
         ("inventory.grant", Got::Status(404)) => Some("a 404 means the fleet runs without INVENTORY_DEV_GRANT"),
         _ => None,
     }

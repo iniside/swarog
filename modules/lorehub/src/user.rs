@@ -13,8 +13,8 @@ use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use lorehubapi::{
-    ActivityPage, Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
-    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
+    ActivityPage, Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility,
+    MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
@@ -28,12 +28,11 @@ use crate::catalog::{KIND, PUBLIC_ROLE};
 use crate::client::{Answered, LazyClient, NewRepository};
 use crate::service::{
     check_name, from_hex, holds, internal, to_hex, Listed, Page, Service, CREATE_REPO, MALFORMED_CURSOR, MALFORMED_ID,
-    MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, READ, SET_PROTECTED, UNKNOWN_REPOSITORY,
-    ZERO_LIMIT,
+    MALFORMED_NAME, MAY_NOT_REGISTER, MAY_NOT_UNREGISTER, READ, SET_PROTECTED, UNKNOWN_REPOSITORY, ZERO_LIMIT,
 };
-use lorehubapi::OWNER_ACTION;
 use crate::store::{Creating, Store, CREATE_INTENT, DELETE_INTENT};
 use crate::token::is_setup_error;
+use lorehubapi::OWNER_ACTION;
 
 /// The default branch every created repository starts with.
 pub(crate) const DEFAULT_BRANCH: &str = "main";
@@ -64,7 +63,10 @@ pub(crate) struct LorehubUser {
 fn user(identity: &Identity) -> Result<Principal, Error> {
     identity
         .user_id()
-        .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
+        .map(|id| Principal {
+            kind: PrincipalKind::User,
+            id: id.to_string(),
+        })
         .ok_or_else(|| Error::invalid(MISSING_USER))
 }
 
@@ -114,19 +116,40 @@ impl LorehubUser {
         id: &crate::store::RepositoryId,
         client: &str,
     ) -> Result<(), NotPublic> {
-        let registration = self.store.registration(id).await.map_err(|e| NotPublic::Private(e.to_string()))?;
+        let registration = self
+            .store
+            .registration(id)
+            .await
+            .map_err(|e| NotPublic::Private(e.to_string()))?;
         match registration {
             Some(r) if r.granted && r.registered_by == caller.id => {}
             _ => return Err(NotPublic::Private(NOT_SETTLED.to_string())),
         }
-        let roles = self.query.roles(KIND.to_string()).await.map_err(|e| NotPublic::Private(e.msg))?;
+        let roles = self
+            .query
+            .roles(KIND.to_string())
+            .await
+            .map_err(|e| NotPublic::Private(e.msg))?;
         if let Some(refusal) = public_refusal(&roles) {
             return Err(NotPublic::Private(refusal.text()));
         }
-        let (resource, anonymous) = (to_hex(id), Principal { kind: PrincipalKind::Client, id: client.to_string() });
+        let (resource, anonymous) = (
+            to_hex(id),
+            Principal {
+                kind: PrincipalKind::Client,
+                id: client.to_string(),
+            },
+        );
         let granted = self
             .write
-            .grant_checked(KIND.to_string(), resource.clone(), anonymous.clone(), None, PUBLIC_ROLE.to_string(), None)
+            .grant_checked(
+                KIND.to_string(),
+                resource.clone(),
+                anonymous.clone(),
+                None,
+                PUBLIC_ROLE.to_string(),
+                None,
+            )
             .await;
         let lost = match granted {
             Ok(()) => return Ok(()),
@@ -144,8 +167,14 @@ impl LorehubUser {
     /// one query, and the last pusher's handle from one accounts lookup per page.
     pub(crate) async fn rows(&self, page: Page) -> Result<RepositoryPage, Error> {
         let ids: Vec<_> = page.repositories.iter().map(|r| r.id).collect();
-        let mut rows: HashMap<_, _> =
-            self.store.listing(&ids).await.map_err(internal)?.into_iter().map(|row| (row.id, row)).collect();
+        let mut rows: HashMap<_, _> = self
+            .store
+            .listing(&ids)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
         let mut pushers: Vec<String> = rows.values().filter_map(|row| row.last_push_by.clone()).collect();
         pushers.sort();
         pushers.dedup();
@@ -165,7 +194,10 @@ impl LorehubUser {
             .filter_map(|listed| {
                 let row = rows.remove(&listed.id)?;
                 let last_push_handle = row.last_push_by.as_ref().zip(handles.as_ref()).map(|(by, handles)| {
-                    handles.get(by).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
+                    handles
+                        .get(by)
+                        .cloned()
+                        .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
                 });
                 Some(Repository {
                     id: to_hex(&listed.id),
@@ -180,7 +212,10 @@ impl LorehubUser {
                 })
             })
             .collect();
-        Ok(RepositoryPage { repositories, next: page.next.unwrap_or_default() })
+        Ok(RepositoryPage {
+            repositories,
+            next: page.next.unwrap_or_default(),
+        })
     }
 }
 
@@ -206,12 +241,24 @@ impl lorehubapi::User for LorehubUser {
             if limit == 0 {
                 return Err(Error::invalid(ZERO_LIMIT));
             }
-            return Ok(RepositoryPage { repositories: Vec::new(), next: String::new() });
+            return Ok(RepositoryPage {
+                repositories: Vec::new(),
+                next: String::new(),
+            });
         };
-        let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
+        let anonymous = Principal {
+            kind: PrincipalKind::Client,
+            id: client.clone(),
+        };
         let (ids, next) = self.svc.readable(&anonymous, cursor, limit).await?;
         // An anonymous visitor holds nothing: no row names an action.
-        let repositories = ids.into_iter().map(|id| Listed { id, permissions: Vec::new() }).collect();
+        let repositories = ids
+            .into_iter()
+            .map(|id| Listed {
+                id,
+                permissions: Vec::new(),
+            })
+            .collect();
         let mut page = self.rows(Page { repositories, next }).await?;
         // A signed-out visitor sees the pusher's handle, never the user id behind it.
         for row in &mut page.repositories {
@@ -220,7 +267,13 @@ impl lorehubapi::User for LorehubUser {
         Ok(page)
     }
 
-    async fn create(&self, identity: Identity, name: String, description: String, public: bool) -> Result<Created, Error> {
+    async fn create(
+        &self,
+        identity: Identity,
+        name: String,
+        description: String,
+        public: bool,
+    ) -> Result<Created, Error> {
         let caller = user(&identity)?;
         check_name(&name)?;
         if description.len() > MAX_DESCRIPTION_BYTES || description.contains('\0') {
@@ -258,7 +311,11 @@ impl lorehubapi::User for LorehubUser {
             .map_err(|e| loreserver_error(e, MAY_NOT_REGISTER, MALFORMED_NAME))?;
         let id = to_hex(&new.id);
         let Some(client) = public_client else {
-            return Ok(Created { id, name: new.name, visibility: Visibility::Private });
+            return Ok(Created {
+                id,
+                name: new.name,
+                visibility: Visibility::Private,
+            });
         };
         let visibility = match self.make_public(&caller, &new.id, client).await {
             Ok(()) => Visibility::Public,
@@ -271,7 +328,11 @@ impl lorehubapi::User for LorehubUser {
                 Visibility::Unknown
             }
         };
-        Ok(Created { id, name: new.name, visibility })
+        Ok(Created {
+            id,
+            name: new.name,
+            visibility,
+        })
     }
 
     async fn delete(&self, identity: Identity, repository: String, confirm_name: String) -> Result<(), Error> {
@@ -285,7 +346,10 @@ impl lorehubapi::User for LorehubUser {
             Some(r) if r.granted => r,
             _ => return Err(Error::not_found(UNKNOWN_REPOSITORY)),
         };
-        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository)).await?;
+        let held = self
+            .query
+            .actions(caller.clone(), KIND.to_string(), Some(repository))
+            .await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
@@ -309,7 +373,13 @@ impl lorehubapi::User for LorehubUser {
         self.list_members(user(&identity)?, repository).await
     }
 
-    async fn add_member(&self, identity: Identity, repository: String, handle: String, role: String) -> Result<Member, Error> {
+    async fn add_member(
+        &self,
+        identity: Identity,
+        repository: String,
+        handle: String,
+        role: String,
+    ) -> Result<Member, Error> {
         self.add(user(&identity)?, repository, handle, role).await
     }
 
@@ -321,26 +391,48 @@ impl lorehubapi::User for LorehubUser {
         role: String,
         shown_role: String,
     ) -> Result<Member, Error> {
-        self.change(user(&identity)?, repository, user_id, role, shown_role).await
+        self.change(user(&identity)?, repository, user_id, role, shown_role)
+            .await
     }
 
-    async fn remove_member(&self, identity: Identity, repository: String, user_id: String, shown_role: String) -> Result<(), Error> {
+    async fn remove_member(
+        &self,
+        identity: Identity,
+        repository: String,
+        user_id: String,
+        shown_role: String,
+    ) -> Result<(), Error> {
         self.remove(user(&identity)?, repository, user_id, shown_role).await
     }
 
     /// Mirrors the admin Protection form: the branch is looked up by name in
     /// `lorehub.branch_heads` and the bridge's client sends the change; lorehub writes nothing.
-    async fn protect(&self, identity: Identity, repository: String, branch: String, protected: bool) -> Result<(), Error> {
+    async fn protect(
+        &self,
+        identity: Identity,
+        repository: String,
+        branch: String,
+        protected: bool,
+    ) -> Result<(), Error> {
         let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if branch.is_empty() || branch.len() > MAX_BRANCH_NAME_BYTES || branch.contains('\0') {
             return Err(Error::invalid(MALFORMED_BRANCH));
         }
         let lore = self.client.get(self.bridge.as_deref())?;
-        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+        if !self
+            .store
+            .registration(&id)
+            .await
+            .map_err(internal)?
+            .is_some_and(|r| r.granted)
+        {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
-        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.clone())).await?;
+        let held = self
+            .query
+            .actions(caller.clone(), KIND.to_string(), Some(repository.clone()))
+            .await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
@@ -362,7 +454,13 @@ impl lorehubapi::User for LorehubUser {
     /// through authz's checked grant or revoke against `shown_public` (admin::write_visibility).
     /// The read and owner check run in lorehub and the write in authz, so an operator's role edit
     /// between them is not seen, as for the panel.
-    async fn set_visibility(&self, identity: Identity, repository: String, public: bool, shown_public: bool) -> Result<(), Error> {
+    async fn set_visibility(
+        &self,
+        identity: Identity,
+        repository: String,
+        public: bool,
+        shown_public: bool,
+    ) -> Result<(), Error> {
         let caller = user(&identity)?;
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
         if public == shown_public {
@@ -371,17 +469,29 @@ impl lorehubapi::User for LorehubUser {
         let Some(client) = &self.public_client else {
             return Err(Error::invalid(PUBLIC_NOT_CONFIGURED));
         };
-        if !self.store.registration(&id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+        if !self
+            .store
+            .registration(&id)
+            .await
+            .map_err(internal)?
+            .is_some_and(|r| r.granted)
+        {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
-        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.clone())).await?;
+        let held = self
+            .query
+            .actions(caller.clone(), KIND.to_string(), Some(repository.clone()))
+            .await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
         if !holds(&held, OWNER_ACTION) {
             return Err(Error::forbidden(MAY_NOT_SET_VISIBILITY));
         }
-        let anonymous = Principal { kind: PrincipalKind::Client, id: client.clone() };
+        let anonymous = Principal {
+            kind: PrincipalKind::Client,
+            id: client.clone(),
+        };
         let (query, write) = (self.query.as_ref(), self.write.as_ref());
         write_visibility(query, write, &repository, anonymous, public, PublicRefusal::user_error).await?;
         tracing::info!(repository = %repository, by = %caller.id, public, "lorehub: repository visibility set");
@@ -397,7 +507,8 @@ impl lorehubapi::User for LorehubUser {
         limit: u32,
     ) -> Result<LockPage, Error> {
         let caller = user(&identity)?;
-        self.repository_locks(Some(caller), repository, branch, cursor, limit).await
+        self.repository_locks(Some(caller), repository, branch, cursor, limit)
+            .await
     }
 
     async fn my_locks(&self, identity: Identity, cursor: String, limit: u32) -> Result<LockPage, Error> {
@@ -405,7 +516,13 @@ impl lorehubapi::User for LorehubUser {
         self.caller_locks(caller, cursor, limit).await
     }
 
-    async fn public_locks(&self, repository: String, branch: String, cursor: String, limit: u32) -> Result<LockPage, Error> {
+    async fn public_locks(
+        &self,
+        repository: String,
+        branch: String,
+        cursor: String,
+        limit: u32,
+    ) -> Result<LockPage, Error> {
         let caller = crate::locks::anonymous(self.public_client.as_ref());
         let mut page = self.repository_locks(caller, repository, branch, cursor, limit).await?;
         // A signed-out visitor sees the owner's handle, never the user id behind it.

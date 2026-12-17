@@ -54,11 +54,8 @@ fn fresh_dir(tag: &str) -> PathBuf {
 }
 
 fn mint_localhost_cert(dir: &Path) -> (PathBuf, PathBuf, String) {
-    let ck = rcgen::generate_simple_self_signed(vec![
-        "localhost".to_string(),
-        "127.0.0.1".to_string(),
-    ])
-    .expect("mint cert");
+    let ck =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_string(), "127.0.0.1".to_string()]).expect("mint cert");
     let cert_path = dir.join("cert.pem");
     let key_path = dir.join("key.pem");
     let cert_pem = ck.cert.pem();
@@ -81,7 +78,9 @@ fn mint_client_certs(dir: &Path) -> ClientCerts {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("ca params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    ca_params.distinguished_name.push(DnType::CommonName, "server tls_front test CA");
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "server tls_front test CA");
     let ca = ca_params.self_signed(&ca_key).expect("ca cert");
     let leaf_key = KeyPair::generate().expect("leaf key");
     let mut leaf_params = CertificateParams::new(vec![CLIENT_NAME.to_string()]).expect("leaf params");
@@ -102,7 +101,8 @@ fn mint_client_certs(dir: &Path) -> ClientCerts {
 fn write_dev_ca(dir: &Path) -> (PathBuf, PathBuf, edge::TrustAnchor) {
     let ca = edge::DevCA::generate().expect("dev ca");
     let (cert, key) = (dir.join("edge-ca.pem"), dir.join("edge-ca.key"));
-    ca.write_pem(cert.to_str().unwrap(), key.to_str().unwrap()).expect("write dev ca");
+    ca.write_pem(cert.to_str().unwrap(), key.to_str().unwrap())
+        .expect("write dev ca");
     (cert, key, ca.trust_anchor())
 }
 
@@ -133,24 +133,24 @@ fn assert_certificate_rejected(res: Result<(), edge::Error>, what: &str, log: &s
             "{what}: handshake failed but not on the certificate: {text}; log:
 {log}"
         ),
-        other => panic!("{what}: expected a certificate rejection, got {other:?}; log:
-{log}"),
+        other => panic!(
+            "{what}: expected a certificate rejection, got {other:?}; log:
+{log}"
+        ),
     }
 }
 
 /// Retries until the QUIC front completes a handshake: it binds only after boot, and
 /// a dial before that gets no answer.
-async fn wait_for_handshake(
-    server: &mut ServerProcess,
-    addr: SocketAddr,
-    name: &str,
-    trust: &edge::TrustAnchor,
-) {
+async fn wait_for_handshake(server: &mut ServerProcess, addr: SocketAddr, name: &str, trust: &edge::TrustAnchor) {
     let deadline = Instant::now() + BOOT_HANG_GUARD;
     let mut backoff = Duration::from_millis(100);
     loop {
         if let Some(exit) = server.exited() {
-            panic!("server exited before serving QUIC ({exit}); log:\n{}", server.log_text());
+            panic!(
+                "server exited before serving QUIC ({exit}); log:\n{}",
+                server.log_text()
+            );
         }
         match dial_once(addr, name, trust, DIAL_ATTEMPT_GUARD).await {
             Ok(()) => return,
@@ -190,13 +190,7 @@ fn free_udp_port() -> u16 {
         .port()
 }
 
-fn spawn_server(
-    dir: &Path,
-    mode: &str,
-    tls_env: &[(&str, &Path)],
-    http_port: u16,
-    quic_port: u16,
-) -> ServerProcess {
+fn spawn_server(dir: &Path, mode: &str, tls_env: &[(&str, &Path)], http_port: u16, quic_port: u16) -> ServerProcess {
     let log = dir.join("server.log");
     let out = std::fs::File::create(&log).expect("create server log");
     let err = out.try_clone().expect("clone server log handle");
@@ -266,7 +260,10 @@ async fn monolith_serves_https_and_refuses_plain_http_under_tls_mode_files() {
     let mut backoff = Duration::from_millis(50);
     let status = loop {
         if let Some(exit) = server.exited() {
-            panic!("server exited before serving HTTPS ({exit}); log:\n{}", server.log_text());
+            panic!(
+                "server exited before serving HTTPS ({exit}); log:\n{}",
+                server.log_text()
+            );
         }
         match https.get(&url).send().await {
             Ok(resp) => break resp.status(),
@@ -324,7 +321,10 @@ fn tls_mode_files_without_key_path_fails_startup() {
         backoff = (backoff * 2).min(Duration::from_secs(1));
     };
     let log = server.log_text();
-    assert!(!exit.success(), "server exited cleanly with TLS_KEY_PATH unset; log:\n{log}");
+    assert!(
+        !exit.success(),
+        "server exited cleanly with TLS_KEY_PATH unset; log:\n{log}"
+    );
     assert!(
         log.contains("TLS_MODE=files requires TLS_KEY_PATH"),
         "server did not name the missing TLS_KEY_PATH; log:\n{log}"
@@ -359,7 +359,11 @@ async fn client_front_serves_the_tls_mode_files_certificate_not_the_dev_ca_leaf(
     wait_for_handshake(&mut server, addr, CLIENT_NAME, &minted_anchor(&certs)).await;
 
     let rejected = dial_once(addr, "localhost", &dev_anchor, DIAL_REJECT_GUARD).await;
-    assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front under TLS_MODE=files", &server.log_text());
+    assert_certificate_rejected(
+        rejected,
+        "a dev CA anchor on the QUIC front under TLS_MODE=files",
+        &server.log_text(),
+    );
     assert_no_dev_certificate_warning(&server.log_text());
 }
 
@@ -391,7 +395,11 @@ async fn client_tls_files_serve_on_quic_even_with_tls_mode_off() {
     wait_for_handshake(&mut server, addr, CLIENT_NAME, &minted_anchor(&certs)).await;
 
     let rejected = dial_once(addr, "localhost", &dev_anchor, DIAL_REJECT_GUARD).await;
-    assert_certificate_rejected(rejected, "a dev CA anchor on the QUIC front with CLIENT_TLS_* set", &server.log_text());
+    assert_certificate_rejected(
+        rejected,
+        "a dev CA anchor on the QUIC front with CLIENT_TLS_* set",
+        &server.log_text(),
+    );
     assert_no_dev_certificate_warning(&server.log_text());
 }
 
@@ -433,9 +441,12 @@ fn only_one_client_tls_path_fails_startup() {
     ] {
         let dir = fresh_dir(&format!("client-half-{set}"));
         let certs = mint_client_certs(&dir);
-        let path = if set == "CLIENT_TLS_CERT_PATH" { &certs.cert } else { &certs.key };
-        let mut server =
-            spawn_server(&dir, "off", &[(set, path.as_path())], free_tcp_port(), free_udp_port());
+        let path = if set == "CLIENT_TLS_CERT_PATH" {
+            &certs.cert
+        } else {
+            &certs.key
+        };
+        let mut server = spawn_server(&dir, "off", &[(set, path.as_path())], free_tcp_port(), free_udp_port());
 
         let deadline = Instant::now() + EXIT_HANG_GUARD;
         let mut backoff = Duration::from_millis(50);
@@ -454,6 +465,9 @@ fn only_one_client_tls_path_fails_startup() {
         let log = server.log_text();
         assert!(!exit.success(), "server exited cleanly with only {set}; log:\n{log}");
         let expected = format!("{set} is set but {missing} is not");
-        assert!(log.contains(&expected), "server did not report {expected:?}; log:\n{log}");
+        assert!(
+            log.contains(&expected),
+            "server did not report {expected:?}; log:\n{log}"
+        );
     }
 }

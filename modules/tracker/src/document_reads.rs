@@ -12,8 +12,9 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Transaction;
 use planmarkdown::{render, trim_blank, Plan, Section, Step};
 use trackerapi::{
-    DocSection, Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange, DocumentStep, DocumentSummary,
-    ItemPlanStep, RevisionPage, MAX_DOC_COMMITS, MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE, MAX_SHOWN,
+    DocSection, Document, DocumentAddress, DocumentDetail, DocumentPage, DocumentRevision, DocumentStatusChange,
+    DocumentStep, DocumentSummary, ItemPlanStep, RevisionPage, MAX_DOC_COMMITS, MAX_DOC_TYPE_BYTES, MAX_REVISION_PAGE,
+    MAX_SHOWN,
 };
 
 use crate::commits::{commit_columns, commit_of, hydrate_commit_handles};
@@ -22,7 +23,9 @@ use crate::decisions::{decision_of, decision_users};
 use crate::documents::{is_slug, MALFORMED_SLUG};
 use crate::items::shown;
 use crate::members::UNKNOWN_USER_NAME;
-use crate::query::{check_cursor_cap, decode_cursor, decode_text_cursor, encode_cursor, encode_text_cursor, page_limit, tokens};
+use crate::query::{
+    check_cursor_cap, decode_cursor, decode_text_cursor, encode_cursor, encode_text_cursor, page_limit, tokens,
+};
 use crate::service::{internal, Projects, MALFORMED_CURSOR, REGISTRATION_PENDING};
 use crate::store::ProjectRow;
 
@@ -42,8 +45,8 @@ fn composed_plan(
     steps: &[pgpipe::tokio_postgres::Row],
     edit: Option<&StepEdit<'_>>,
 ) -> Result<Plan, Error> {
-    let sections: Vec<DocSection> =
-        serde_json::from_str(&prose.get::<_, String>(2)).map_err(|e| Error::internal(format!("tracker: stored plan sections: {e}")))?;
+    let sections: Vec<DocSection> = serde_json::from_str(&prose.get::<_, String>(2))
+        .map_err(|e| Error::internal(format!("tracker: stored plan sections: {e}")))?;
     let steps = steps
         .iter()
         .filter(|s| s.get::<_, Option<i64>>(5).is_some())
@@ -52,11 +55,23 @@ fn composed_plan(
             let key: String = s.get(1);
             let task_title: String = s.get(2);
             let (task_title, task_body) = match edit.filter(|e| e.key == key) {
-                Some(e) => (e.title.map_or(task_title, str::to_string), e.body.map_or_else(|| s.get::<_, String>(7), str::to_string)),
+                Some(e) => (
+                    e.title.map_or(task_title, str::to_string),
+                    e.body.map_or_else(|| s.get::<_, String>(7), str::to_string),
+                ),
                 None => (task_title, s.get::<_, String>(7)),
             };
-            let title = task_title.strip_prefix(&format!("{id}: ")).unwrap_or(&task_title).to_string();
-            Step { id, key: Some(key), title, tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(), body: trim_blank(&task_body).to_string() }
+            let title = task_title
+                .strip_prefix(&format!("{id}: "))
+                .unwrap_or(&task_title)
+                .to_string();
+            Step {
+                id,
+                key: Some(key),
+                title,
+                tags: s.get::<_, Option<Vec<String>>>(6).unwrap_or_default(),
+                body: trim_blank(&task_body).to_string(),
+            }
         })
         .collect();
     Ok(Plan {
@@ -64,7 +79,13 @@ fn composed_plan(
         priority: prose.get(0),
         area: prose.get(1),
         version,
-        sections: sections.into_iter().map(|s| Section { title: s.title, body: s.body }).collect(),
+        sections: sections
+            .into_iter()
+            .map(|s| Section {
+                title: s.title,
+                body: s.body,
+            })
+            .collect(),
         steps,
     })
 }
@@ -88,17 +109,35 @@ pub(crate) struct StepEdit<'a> {
 
 /// The title, version, `PLAN_PROSE_SQL` row and `STEPS_SQL` rows of the structured plan `document`, read on `tx`
 /// (which holds the document's lock); none for a document that is no structured plan.
-async fn plan_parts(tx: &Transaction<'_>, document: &str) -> Result<Option<(String, i64, pgpipe::tokio_postgres::Row, Vec<pgpipe::tokio_postgres::Row>)>, Error> {
+async fn plan_parts(
+    tx: &Transaction<'_>,
+    document: &str,
+) -> Result<
+    Option<(
+        String,
+        i64,
+        pgpipe::tokio_postgres::Row,
+        Vec<pgpipe::tokio_postgres::Row>,
+    )>,
+    Error,
+> {
     let db = |e| internal(pgpipe::Error::Db(e));
     let one = [Type::TEXT];
     let args: [&(dyn pgpipe::tokio_postgres::types::ToSql + Sync); 1] = [&document];
     let head = tx
-        .prepare_typed("SELECT title, version::bigint FROM tracker.documents WHERE id = $1::uuid", &one)
+        .prepare_typed(
+            "SELECT title, version::bigint FROM tracker.documents WHERE id = $1::uuid",
+            &one,
+        )
         .await
         .map_err(db)?;
-    let Some(head) = tx.query_opt(&head, &args).await.map_err(db)? else { return Ok(None) };
+    let Some(head) = tx.query_opt(&head, &args).await.map_err(db)? else {
+        return Ok(None);
+    };
     let prose = tx.prepare_typed(PLAN_PROSE_SQL, &one).await.map_err(db)?;
-    let Some(prose) = tx.query_opt(&prose, &args).await.map_err(db)? else { return Ok(None) };
+    let Some(prose) = tx.query_opt(&prose, &args).await.map_err(db)? else {
+        return Ok(None);
+    };
     let steps = tx.prepare_typed(STEPS_SQL, &one).await.map_err(db)?;
     let steps = tx.query(&steps, &args).await.map_err(db)?;
     Ok(Some((head.get(0), head.get(1), prose, steps)))
@@ -106,9 +145,18 @@ async fn plan_parts(tx: &Transaction<'_>, document: &str) -> Result<Option<(Stri
 
 /// The structured plan `document` composed with `edit` applied, read on `tx` (which holds the document's
 /// lock); none for a plan whose step `edit.key` is not in the plan, or a document that is no structured plan.
-pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &StepEdit<'_>) -> Result<Option<Plan>, Error> {
-    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else { return Ok(None) };
-    if !steps.iter().any(|s| s.get::<_, String>(1) == edit.key && s.get::<_, Option<i64>>(5).is_some()) {
+pub(crate) async fn composed_with(
+    tx: &Transaction<'_>,
+    document: &str,
+    edit: &StepEdit<'_>,
+) -> Result<Option<Plan>, Error> {
+    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else {
+        return Ok(None);
+    };
+    if !steps
+        .iter()
+        .any(|s| s.get::<_, String>(1) == edit.key && s.get::<_, Option<i64>>(5).is_some())
+    {
         return Ok(None);
     }
     Ok(Some(composed_plan(&title, version, &prose, &steps, Some(edit))?))
@@ -117,7 +165,9 @@ pub(crate) async fn composed_with(tx: &Transaction<'_>, document: &str, edit: &S
 /// The structured plan `document` as it reads now, on `tx` (which holds the document's lock); none for a document
 /// that is no structured plan.
 pub(crate) async fn composed(tx: &Transaction<'_>, document: &str) -> Result<Option<Plan>, Error> {
-    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else { return Ok(None) };
+    let Some((title, version, prose, steps)) = plan_parts(tx, document).await? else {
+        return Ok(None);
+    };
     Ok(Some(composed_plan(&title, version, &prose, &steps, None)?))
 }
 
@@ -165,7 +215,8 @@ const STEPS_SQL: &str = concat!(
 );
 
 /// The header and sections of a structured plan; no row for any other document.
-const PLAN_PROSE_SQL: &str = "SELECT priority, area, sections::text FROM tracker.plan_prose WHERE document_id = $1::uuid";
+const PLAN_PROSE_SQL: &str =
+    "SELECT priority, area, sections::text FROM tracker.plan_prose WHERE document_id = $1::uuid";
 
 /// The plan place of the step task $1.
 const PLAN_STEP_SQL: &str = concat!(
@@ -204,7 +255,8 @@ const LIST_SQL: &str = "SELECT d.slug, d.doc_type, d.status, d.title, d.version,
        GROUP BY d.id \
        ORDER BY d.slug LIMIT $5";
 
-const REVISIONS_SQL: &str = "SELECT r.version, r.title, r.body, r.author::text, r.on_behalf_of::text, r.on_behalf_of_deleted, \
+const REVISIONS_SQL: &str =
+    "SELECT r.version, r.title, r.body, r.author::text, r.on_behalf_of::text, r.on_behalf_of_deleted, \
          r.model, tracker.utc_text(r.at) \
        FROM tracker.document_revisions r \
        WHERE r.document_id = $1::uuid AND ($2 = 0 OR r.version < $2) \
@@ -248,13 +300,21 @@ impl Projects {
     async fn document_id(&self, project: &str, slug: &str) -> Result<String, Error> {
         let row = self
             .pipe
-            .query_opt("SELECT id::text FROM tracker.documents WHERE project_id = $1::uuid AND slug = $2", &[(&project, Type::TEXT), (&slug, Type::TEXT)])
+            .query_opt(
+                "SELECT id::text FROM tracker.documents WHERE project_id = $1::uuid AND slug = $2",
+                &[(&project, Type::TEXT), (&slug, Type::TEXT)],
+            )
             .await
             .map_err(internal)?;
         row.map(|r| r.get(0)).ok_or_else(|| Error::not_found(UNKNOWN_DOCUMENT))
     }
 
-    pub(crate) async fn document_get(&self, caller: Option<&Principal>, project: String, slug: String) -> Result<DocumentDetail, Error> {
+    pub(crate) async fn document_get(
+        &self,
+        caller: Option<&Principal>,
+        project: String,
+        slug: String,
+    ) -> Result<DocumentDetail, Error> {
         if !is_slug(&slug) {
             return Err(Error::invalid(MALFORMED_SLUG));
         }
@@ -271,7 +331,15 @@ impl Projects {
         let scope = self.read_scope_to(caller, &held, &row.id).await?;
         let fetch = MAX_DOC_COMMITS as i64 + 1;
         let step_args = [(&id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT)];
-        let commit_args = [(&row.id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT), (&slug, Type::TEXT), (&id, Type::TEXT), (&fetch, Type::INT8)];
+        let commit_args = [
+            (
+                &row.id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync),
+                Type::TEXT,
+            ),
+            (&slug, Type::TEXT),
+            (&id, Type::TEXT),
+            (&fetch, Type::INT8),
+        ];
         let addr_args = [
             (&id as &(dyn pgpipe::tokio_postgres::types::ToSql + Sync), Type::TEXT),
             (&scope.all, Type::BOOL),
@@ -346,7 +414,11 @@ impl Projects {
             .collect();
         let addresses = addr_rows
             .iter()
-            .map(|a| DocumentAddress { key: a.get(0), title: a.get(1), state: a.get(2) })
+            .map(|a| DocumentAddress {
+                key: a.get(0),
+                title: a.get(1),
+                state: a.get(2),
+            })
             .collect();
         let decisions = decision_rows
             .into_iter()
@@ -366,7 +438,11 @@ impl Projects {
 
     /// Where the task `item_id` sits in its plan; none for a task that is no plan step.
     pub(crate) async fn plan_step_of(&self, item_id: &str) -> Result<Option<ItemPlanStep>, Error> {
-        let row = self.pipe.query_opt(PLAN_STEP_SQL, &[(&item_id, Type::TEXT)]).await.map_err(internal)?;
+        let row = self
+            .pipe
+            .query_opt(PLAN_STEP_SQL, &[(&item_id, Type::TEXT)])
+            .await
+            .map_err(internal)?;
         Ok(row.map(|r| ItemPlanStep {
             document: r.get(0),
             step_id: r.get(1),
@@ -377,7 +453,11 @@ impl Projects {
         }))
     }
 
-    pub(crate) async fn document_list(&self, caller: Option<&Principal>, list: ListDocuments) -> Result<DocumentPage, Error> {
+    pub(crate) async fn document_list(
+        &self,
+        caller: Option<&Principal>,
+        list: ListDocuments,
+    ) -> Result<DocumentPage, Error> {
         if list.doc_type.len() > MAX_DOC_TYPE_BYTES {
             return Err(Error::invalid(format!("doc_type: at most {MAX_DOC_TYPE_BYTES} bytes")));
         }
@@ -395,7 +475,13 @@ impl Projects {
             .pipe
             .query(
                 LIST_SQL,
-                &[(&row.id, Type::TEXT), (&list.doc_type, Type::TEXT), (&words, Type::TEXT), (&after, Type::TEXT), (&fetch, Type::INT8)],
+                &[
+                    (&row.id, Type::TEXT),
+                    (&list.doc_type, Type::TEXT),
+                    (&words, Type::TEXT),
+                    (&after, Type::TEXT),
+                    (&fetch, Type::INT8),
+                ],
             )
             .await
             .map_err(internal)?;
@@ -439,11 +525,18 @@ impl Projects {
         let fetch = limit + 1;
         let rows = self
             .pipe
-            .query(REVISIONS_SQL, &[(&id, Type::TEXT), (&before, Type::INT8), (&fetch, Type::INT8)])
+            .query(
+                REVISIONS_SQL,
+                &[(&id, Type::TEXT), (&before, Type::INT8), (&fetch, Type::INT8)],
+            )
             .await
             .map_err(internal)?;
         let page = &rows[..rows.len().min(limit as usize)];
-        let handles = self.handles(distinct(page.iter().flat_map(|r| [r.get::<_, Option<String>>(3), r.get(4)]))).await?;
+        let handles = self
+            .handles(distinct(
+                page.iter().flat_map(|r| [r.get::<_, Option<String>>(3), r.get(4)]),
+            ))
+            .await?;
         let revisions: Vec<DocumentRevision> = page
             .iter()
             .map(|r| DocumentRevision {

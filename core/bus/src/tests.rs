@@ -288,12 +288,7 @@ struct FakeTransport {
 
 #[async_trait::async_trait]
 impl Transport for FakeTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        contract: &EventContract,
-        payload: &[u8],
-    ) -> Result<(), Error> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, contract: &EventContract, payload: &[u8]) -> Result<(), Error> {
         self.enqueued
             .lock()
             .unwrap()
@@ -360,11 +355,7 @@ fn on_tx_and_on_tx_raw_record_topic_and_subscription_id() {
     });
     struct Raw;
     impl TxHandler for Raw {
-        fn call<'a>(
-            &'a self,
-            _delivery: Delivery<'a>,
-            _payload: Vec<u8>,
-        ) -> BoxFuture<'a, Result<(), Error>> {
+        fn call<'a>(&'a self, _delivery: Delivery<'a>, _payload: Vec<u8>) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
     }
@@ -423,12 +414,7 @@ fn on_tx_forwards_the_contract_version_and_raw_pins_v1() {
     }
     #[async_trait::async_trait]
     impl Transport for VersionRecorder {
-        async fn enqueue_tx(
-            &self,
-            _tx: AnyTx<'_>,
-            _contract: &EventContract,
-            _payload: &[u8],
-        ) -> Result<(), Error> {
+        async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), Error> {
             Ok(())
         }
         fn subscribe_tx(
@@ -439,19 +425,12 @@ fn on_tx_forwards_the_contract_version_and_raw_pins_v1() {
             _history: Option<HistoryPolicy>,
             _handler: Arc<dyn TxHandler>,
         ) {
-            self.versions
-                .lock()
-                .unwrap()
-                .push((spec.id.to_string(), version));
+            self.versions.lock().unwrap().push((spec.id.to_string(), version));
         }
     }
     struct Raw;
     impl TxHandler for Raw {
-        fn call<'a>(
-            &'a self,
-            _delivery: Delivery<'a>,
-            _payload: Vec<u8>,
-        ) -> BoxFuture<'a, Result<(), Error>> {
+        fn call<'a>(&'a self, _delivery: Delivery<'a>, _payload: Vec<u8>) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
     }
@@ -537,11 +516,7 @@ async fn _tx_threading_type_checks(bus: &Bus) {
     });
     struct H;
     impl TxHandler for H {
-        fn call<'a>(
-            &'a self,
-            _delivery: Delivery<'a>,
-            _payload: Vec<u8>,
-        ) -> BoxFuture<'a, Result<(), Error>> {
+        fn call<'a>(&'a self, _delivery: Delivery<'a>, _payload: Vec<u8>) -> BoxFuture<'a, Result<(), Error>> {
             Box::pin(async { Ok(()) })
         }
     }

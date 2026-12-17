@@ -54,10 +54,21 @@ pub(super) async fn panel_grant(
 ) -> Result<(u16, String)> {
     let (code, form) = get(admin, &format!("{front}/admin/_panel/wallet/grant")).await?;
     let fields = extract_form_fields(&form);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("render the grant form: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&form));
+        bail!(
+            "render the grant form: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&form)
+        );
     }
     let amount = amount.to_string();
     let r = admin
@@ -76,7 +87,14 @@ pub(super) async fn panel_grant(
     Ok((r.status().as_u16(), r.text().await.unwrap_or_default()))
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let (pid, _) = register_capture(ctx, front, &format!("lg-{nonce}@test.local"), "Ledger").await?;
     let handle: String =
@@ -86,7 +104,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             .await
             .context("read the registered user's handle")?;
 
-    let (grant_code, grant_body) = panel_grant(admin, front, &pid, GRANT, &format!("splitproof ledger {nonce}")).await?;
+    let (grant_code, grant_body) =
+        panel_grant(admin, front, &pid, GRANT, &format!("splitproof ledger {nonce}")).await?;
     let landed = poll_count(
         pool,
         sqlx::AssertSqlSafe(format!(
@@ -97,7 +116,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     )
     .await;
     if grant_code != 303 || !landed {
-        bail!("fixture: grant to {pid} answered {grant_code}, ledger row landed={landed}: {}", cut(&grant_body));
+        bail!(
+            "fixture: grant to {pid} answered {grant_code}, ledger row landed={landed}: {}",
+            cut(&grant_body)
+        );
     }
     let tx: String = sqlx::query_scalar("SELECT id::text FROM wallet.ledger WHERE user_id::text = $1 AND delta = $2")
         .bind(&pid)
@@ -130,9 +152,20 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
 /// The economy ledger's user label, drawn by the portal `admin` holds a session on. In the
 /// split that portal is admin-svc and the label comes from accounts-svc over the internal edge.
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[LG0{tag}] economy ledger label pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LG0{tag}] economy ledger label pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }

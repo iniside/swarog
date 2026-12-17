@@ -63,7 +63,10 @@ async fn deliver_push(
         revisions_truncated: false,
         on_default_branch: false,
     };
-    let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
+    let delivery = Delivery {
+        event_id: "review-test",
+        tx: AnyTx::new(&mut *tx),
+    };
     on_branch_pushed(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
 }
@@ -158,7 +161,10 @@ async fn due_in(pool: &PgPool, repository: &str, since: f64) -> f64 {
 }
 
 async fn db_now(pool: &PgPool) -> f64 {
-    sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// A merge request from `source` into `target` by a new author, the fake lorehub answering for
@@ -176,7 +182,16 @@ async fn create_request(f: &Fixture, repository: &str, source: &str, target: &st
 pub(super) async fn open_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let mr = create_request(f, repository, source, target).await;
     let drained = pass(f, repository).await;
-    assert_eq!(drained, vec![Outcome::Rechecked { moved: false }, Outcome::Done { merged: 0, truncated: false }]);
+    assert_eq!(
+        drained,
+        vec![
+            Outcome::Rechecked { moved: false },
+            Outcome::Done {
+                merged: 0,
+                truncated: false
+            }
+        ]
+    );
     f.lore.calls.lock().unwrap().clear();
     mr
 }
@@ -196,36 +211,82 @@ async fn a_target_push_marks_the_matching_request_merged_and_emits_once() {
         f.directory.insert(&pusher, "Pia#0007");
 
         push_by(&f, &p, &repository, &target, &rev('a'), &rev('b'), Some(&pusher)).await;
-        assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 0, true)]);
-        assert_eq!(pushers(&p, &repository, &target).await, vec![Some(pusher.clone())], "the target push row names its pusher");
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 2)], "walks the pushed range with every open source head");
+        assert_eq!(
+            checks(&p, &repository, &target).await,
+            vec![(rev('a'), rev('b'), 0, true)]
+        );
+        assert_eq!(
+            pushers(&p, &repository, &target).await,
+            vec![Some(pusher.clone())],
+            "the target push row names its pusher"
+        );
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            calls(&f),
+            vec![(rev('b'), rev('a'), 2)],
+            "walks the pushed range with every open source head"
+        );
 
         let merged = stored(&f, &mr.id).await;
         assert_eq!(merged.state, "merged");
         assert!(!merged.merged_at.is_empty());
-        assert_eq!(merged.merged_by_handle, "Pia#0007", "merged-by is the pusher of the push that merged");
-        assert_eq!(merged_by(&p, &mr.id).await, (Some(pusher.clone()), "Pia#0007".to_string()));
-        assert_eq!(stored(&f, &unmerged.id).await.state, STATE_OPEN, "a source the target does not hold stays open");
+        assert_eq!(
+            merged.merged_by_handle, "Pia#0007",
+            "merged-by is the pusher of the push that merged"
+        );
+        assert_eq!(
+            merged_by(&p, &mr.id).await,
+            (Some(pusher.clone()), "Pia#0007".to_string())
+        );
+        assert_eq!(
+            stored(&f, &unmerged.id).await.state,
+            STATE_OPEN,
+            "a source the target does not hold stays open"
+        );
         assert_eq!(merged_by(&p, &unmerged.id).await, (None, String::new()));
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["source_head"].as_str(), Some(head_of(&source).as_str()));
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('b').as_str()));
-        assert_eq!(events[0]["source_branch"].as_str(), Some(mr.source_branch.as_str()), "the Merged names the source branch");
+        assert_eq!(
+            events[0]["source_branch"].as_str(),
+            Some(mr.source_branch.as_str()),
+            "the Merged names the source branch"
+        );
         assert_eq!(events[0]["description"].as_str(), Some(mr.description.as_str()));
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some("Pia#0007"));
         assert_eq!(events[0]["number"].as_i64(), Some(mr.number));
-        assert_eq!(events[0]["into_default_branch"].as_bool(), Some(false), "a repository naming no default branch");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a finished check is gone");
+        assert_eq!(
+            events[0]["into_default_branch"].as_bool(),
+            Some(false),
+            "a repository naming no default branch"
+        );
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a finished check is gone"
+        );
 
         push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
         pass(&f, &repository).await;
-        assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1, "a merged request is never marked again");
+        assert_eq!(
+            events_of(&p, "review.merged", &mr.id).await.len(),
+            1,
+            "a merged request is never marked again"
+        );
         assert!(events_of(&p, "review.merged", &unmerged.id).await.is_empty());
         push(&f, &p, &repository, &source, &head_of(&source), &rev('f')).await;
-        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "a merged request's head never moves");
+        assert_eq!(
+            stored(&f, &mr.id).await.source_head,
+            head_of(&source),
+            "a merged request's head never moves"
+        );
         assert!(pass(&f, &repository).await.is_empty(), "nor queues a check");
     })
     .await;
@@ -241,15 +302,35 @@ async fn a_closed_request_or_a_purged_repository_is_not_marked() {
         let _serial = PASSES.lock().await;
         let _purges = PURGES.lock().await;
         let closed = open_request(&f, &repository, &source, &target).await;
-        f.svc.close(Identity::user(&closed.author_id), closed.id.clone()).await.unwrap();
+        f.svc
+            .close(Identity::user(&closed.author_id), closed.id.clone())
+            .await
+            .unwrap();
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert!(checks(&p, &repository, &target).await.is_empty(), "no open request targets the branch");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "no open request targets the branch"
+        );
 
         let open = open_request(&f, &repository, &other, &target).await;
-        f.lore.merged.lock().unwrap().extend([head_of(&source), head_of(&other)]);
+        f.lore
+            .merged
+            .lock()
+            .unwrap()
+            .extend([head_of(&source), head_of(&other)]);
         push(&f, &p, &repository, &target, &rev('b'), &rev('c')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(calls(&f), vec![(rev('c'), rev('b'), 1)], "a closed request is no candidate");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            calls(&f),
+            vec![(rev('c'), rev('b'), 1)],
+            "a closed request is no candidate"
+        );
         assert_eq!(stored(&f, &closed.id).await.state, STATE_CLOSED);
         assert!(events_of(&p, "review.merged", &closed.id).await.is_empty());
         assert_eq!(stored(&f, &open.id).await.state, "merged");
@@ -262,8 +343,15 @@ async fn a_closed_request_or_a_purged_repository_is_not_marked() {
             .unwrap();
         push(&f, &p, &repository, &third.source_branch, &rev('d'), &rev('e')).await;
         push(&f, &p, &repository, &target, &rev('c'), &rev('d')).await;
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a purged repository queues nothing");
-        assert_eq!(stored(&f, &third.id).await.source_head, third.source_head, "nor moves a source head");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a purged repository queues nothing"
+        );
+        assert_eq!(
+            stored(&f, &third.id).await.source_head,
+            third.source_head,
+            "nor moves a source head"
+        );
     })
     .await;
 }
@@ -283,9 +371,23 @@ async fn a_check_queued_before_its_repository_was_dropped_marks_and_emits_nothin
         assert_eq!(checks(&p, &repository, &target).await.len(), 1);
 
         super::purge::repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
-        assert_eq!(calls(&f), vec![(rev('b'), rev('a'), 1)], "lorehub answered the source head merged");
-        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "a dropped repository's request is never marked");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 0,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            calls(&f),
+            vec![(rev('b'), rev('a'), 1)],
+            "lorehub answered the source head merged"
+        );
+        assert_eq!(
+            stored(&f, &mr.id).await.state,
+            STATE_OPEN,
+            "a dropped repository's request is never marked"
+        );
         assert!(events_of(&p, "review.merged", &mr.id).await.is_empty());
     })
     .await;
@@ -309,8 +411,11 @@ async fn unavailable_keeps_the_check_and_backs_it_off() {
             let before = db_now(&p).await;
             assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry]);
             let after = db_now(&p).await;
-            let kept: Vec<(String, String, i32)> =
-                checks(&p, &repository, &target).await.into_iter().map(|(from, to, n, _)| (from, to, n)).collect();
+            let kept: Vec<(String, String, i32)> = checks(&p, &repository, &target)
+                .await
+                .into_iter()
+                .map(|(from, to, n, _)| (from, to, n))
+                .collect();
             assert_eq!(kept, vec![(rev('a'), rev('b'), attempts)], "kept");
             let (due, delay) = (due_in(&p, &repository, before).await, backoff(attempts).as_secs_f64());
             assert!(
@@ -322,7 +427,13 @@ async fn unavailable_keeps_the_check_and_backs_it_off() {
 
         *f.lore.unavailable.lock().unwrap() = false;
         make_due(&p, &repository).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         assert_eq!(stored(&f, &mr.id).await.state, "merged");
         assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
     })
@@ -340,7 +451,11 @@ async fn two_passes_never_both_process_a_check() {
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&source));
         let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        f.lore.gates.lock().unwrap().push_back((entered.clone(), release.clone()));
+        f.lore
+            .gates
+            .lock()
+            .unwrap()
+            .push_back((entered.clone(), release.clone()));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
 
         let first = {
@@ -350,7 +465,13 @@ async fn two_passes_never_both_process_a_check() {
         entered.notified().await;
         assert!(pass(&f, &repository).await.is_empty(), "the claimed check is skipped");
         release.notify_one();
-        assert_eq!(first.await.unwrap(), vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            first.await.unwrap(),
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         assert_eq!(calls(&f).len(), 1, "lorehub was asked once");
         assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
     })
@@ -372,21 +493,61 @@ async fn a_source_push_after_the_target_push_still_ends_merged() {
         f.directory.insert(&source_pusher, "Sol#0009");
 
         push_by(&f, &p, &repository, &target, &rev('a'), &rev('b'), Some(&target_pusher)).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
-        assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "the target holds a newer source head than the stored one");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 0,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            stored(&f, &mr.id).await.state,
+            STATE_OPEN,
+            "the target holds a newer source head than the stored one"
+        );
 
-        push_by(&f, &p, &repository, &source, &head_of(&source), &rev('e'), Some(&source_pusher)).await;
+        push_by(
+            &f,
+            &p,
+            &repository,
+            &source,
+            &head_of(&source),
+            &rev('e'),
+            Some(&source_pusher),
+        )
+        .await;
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('e'));
-        assert_eq!(checks(&p, &repository, &target).await, vec![(mr.base_head.clone(), String::new(), 0, true)]);
-        assert_eq!(pushers(&p, &repository, &target).await, vec![None], "a source push row credits nobody");
+        assert_eq!(
+            checks(&p, &repository, &target).await,
+            vec![(mr.base_head.clone(), String::new(), 0, true)]
+        );
+        assert_eq!(
+            pushers(&p, &repository, &target).await,
+            vec![None],
+            "a source push row credits nobody"
+        );
         f.lore.heads.lock().unwrap().insert(target.clone(), rev('c'));
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(calls(&f).last().cloned(), Some((rev('c'), mr.base_head.clone(), 1)), "the target's head at check time");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            calls(&f).last().cloned(),
+            Some((rev('c'), mr.base_head.clone(), 1)),
+            "the target's head at check time"
+        );
         assert_eq!(stored(&f, &mr.id).await.state, "merged");
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["target_head"].as_str(), Some(rev('c').as_str()));
-        assert_eq!(events[0]["merged_by_id"], serde_json::Value::Null, "the source author is not the merger");
+        assert_eq!(
+            events[0]["merged_by_id"],
+            serde_json::Value::Null,
+            "the source author is not the merger"
+        );
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some(""));
         assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()));
         assert_eq!(stored(&f, &mr.id).await.merged_by_handle, "");
@@ -407,11 +568,24 @@ async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_th
 
         f.lore.merged.lock().unwrap().push(head_of(&first));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         assert_eq!(stored(&f, &unnamed.id).await.state, "merged");
-        assert_eq!(merged_by(&p, &unnamed.id).await, (None, String::new()), "a push naming no pusher credits nobody");
+        assert_eq!(
+            merged_by(&p, &unnamed.id).await,
+            (None, String::new()),
+            "a push naming no pusher credits nobody"
+        );
         let events = events_of(&p, "review.merged", &unnamed.id).await;
-        assert_eq!((events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()), (serde_json::Value::Null, "".into()));
+        assert_eq!(
+            (events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()),
+            (serde_json::Value::Null, "".into())
+        );
 
         let pusher = user();
         f.directory.insert(&pusher, "Pia#0007");
@@ -420,8 +594,19 @@ async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_th
         push_by(&f, &p, &repository, &target, &rev('b'), &rev('c'), Some(&pusher)).await;
         let outcome = pass(&f, &repository).await;
         *f.directory.down.lock().unwrap() = false;
-        assert_eq!(outcome, vec![Outcome::Done { merged: 1, truncated: false }], "a directory outage never holds a merge back");
-        assert_eq!(merged_by(&p, &unresolved.id).await, (Some(pusher.clone()), String::new()), "the id stays without its handle");
+        assert_eq!(
+            outcome,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }],
+            "a directory outage never holds a merge back"
+        );
+        assert_eq!(
+            merged_by(&p, &unresolved.id).await,
+            (Some(pusher.clone()), String::new()),
+            "the id stays without its handle"
+        );
         let events = events_of(&p, "review.merged", &unresolved.id).await;
         assert_eq!(events[0]["merged_by_id"].as_str(), Some(pusher.as_str()));
         assert_eq!(events[0]["merged_by_handle"].as_str(), Some(""));
@@ -433,24 +618,45 @@ async fn an_unnamed_push_merges_with_no_merger_and_a_failed_lookup_keeps_only_th
 async fn a_merge_is_into_the_default_branch_only_when_lore_names_the_target() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, f) = wired(&pool).await;
-    let (repository, first, second, third, target, other) = (lore_id(), lore_id(), lore_id(), lore_id(), lore_id(), lore_id());
+    let (repository, first, second, third, target, other) =
+        (lore_id(), lore_id(), lore_id(), lore_id(), lore_id(), lore_id());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let into = |events: Vec<serde_json::Value>| events[0]["into_default_branch"].as_bool();
 
         let to_default = open_request(&f, &repository, &first, &target).await;
-        f.lore.defaults.lock().unwrap().insert(repository.clone(), target.clone());
+        f.lore
+            .defaults
+            .lock()
+            .unwrap()
+            .insert(repository.clone(), target.clone());
         f.lore.merged.lock().unwrap().push(head_of(&first));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         assert_eq!(into(events_of(&p, "review.merged", &to_default.id).await), Some(true));
 
         let to_other = open_request(&f, &repository, &second, &other).await;
         f.lore.merged.lock().unwrap().push(head_of(&second));
         push(&f, &p, &repository, &other, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(into(events_of(&p, "review.merged", &to_other.id).await), Some(false), "another branch than the default");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            into(events_of(&p, "review.merged", &to_other.id).await),
+            Some(false),
+            "another branch than the default"
+        );
 
         let unread = open_request(&f, &repository, &third, &target).await;
         f.lore.merged.lock().unwrap().push(head_of(&third));
@@ -458,8 +664,18 @@ async fn a_merge_is_into_the_default_branch_only_when_lore_names_the_target() {
         *f.lore.default_down.lock().unwrap() = true;
         let outcome = pass(&f, &repository).await;
         *f.lore.default_down.lock().unwrap() = false;
-        assert!(outcome.contains(&Outcome::Done { merged: 1, truncated: false }), "a failed read never holds a merge back: {outcome:?}");
-        assert_eq!(into(events_of(&p, "review.merged", &unread.id).await), Some(false), "a failed read closes nothing");
+        assert!(
+            outcome.contains(&Outcome::Done {
+                merged: 1,
+                truncated: false
+            }),
+            "a failed read never holds a merge back: {outcome:?}"
+        );
+        assert_eq!(
+            into(events_of(&p, "review.merged", &unread.id).await),
+            Some(false),
+            "a failed read closes nothing"
+        );
     })
     .await;
 }
@@ -475,17 +691,35 @@ async fn a_target_with_no_head_ends_the_check_unmerged() {
         let mr = open_request(&f, &repository, &source, &target).await;
         f.lore.no_head.lock().unwrap().push(target.clone());
         push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 0,
+                truncated: false
+            }]
+        );
         assert!(calls(&f).is_empty(), "no walk without a head");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "no head is an answer, not a failure");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "no head is an answer, not a failure"
+        );
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
 
         f.lore.no_head.lock().unwrap().clear();
         f.lore.unknown.lock().unwrap().push(target.clone());
         push(&f, &p, &repository, &source, &rev('e'), &rev('f')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 0, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 0,
+                truncated: false
+            }]
+        );
         assert!(calls(&f).is_empty(), "no walk of a deleted target");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a deleted target is an answer, not a failure");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a deleted target is an answer, not a failure"
+        );
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
     })
     .await;
@@ -504,13 +738,23 @@ async fn an_invalid_answer_drops_the_check_and_any_other_failure_retries_it() {
 
         *f.lore.failure.lock().unwrap() = Some(|| Error::internal("fake lorehub broke"));
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Retry], "an Internal answer is retried like Unavailable");
-        assert_eq!(checks(&p, &repository, &target).await, vec![(rev('a'), rev('b'), 1, false)]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Retry],
+            "an Internal answer is retried like Unavailable"
+        );
+        assert_eq!(
+            checks(&p, &repository, &target).await,
+            vec![(rev('a'), rev('b'), 1, false)]
+        );
 
         *f.lore.failure.lock().unwrap() = Some(|| Error::invalid("fake lorehub: bad range"));
         make_due(&p, &repository).await;
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
-        assert!(checks(&p, &repository, &target).await.is_empty(), "an Invalid answer drops the check");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "an Invalid answer drops the check"
+        );
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
         assert!(events_of(&p, "review.merged", &mr.id).await.is_empty());
     })
@@ -527,13 +771,19 @@ async fn a_worker_whose_lease_ran_out_cannot_delete_or_delay_the_reclaimed_check
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
-        let failures: [Option<fn() -> Error>; 3] =
-            [None, Some(|| Error::unavailable("fake lorehub down")), Some(|| Error::invalid("fake lorehub: bad range"))];
+        let failures: [Option<fn() -> Error>; 3] = [
+            None,
+            Some(|| Error::unavailable("fake lorehub down")),
+            Some(|| Error::invalid("fake lorehub: bad range")),
+        ];
         for failure in failures {
             let (source, target) = (lore_id(), lore_id());
             let mr = open_request(&f, &repository, &source, &target).await;
             f.lore.merged.lock().unwrap().push(head_of(&source));
-            let gates = [(Arc::new(Notify::new()), Arc::new(Notify::new())), (Arc::new(Notify::new()), Arc::new(Notify::new()))];
+            let gates = [
+                (Arc::new(Notify::new()), Arc::new(Notify::new())),
+                (Arc::new(Notify::new()), Arc::new(Notify::new())),
+            ];
             f.lore.gates.lock().unwrap().extend(gates.iter().cloned());
             push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
 
@@ -560,11 +810,21 @@ async fn a_worker_whose_lease_ran_out_cannot_delete_or_delay_the_reclaimed_check
             .await
             .expect("the reclaimed row is still there");
             assert!(leased, "the second claim's lease is untouched");
-            assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN, "the lost worker marked nothing");
+            assert_eq!(
+                stored(&f, &mr.id).await.state,
+                STATE_OPEN,
+                "the lost worker marked nothing"
+            );
 
             *f.lore.failure.lock().unwrap() = None;
             gates[1].1.notify_one();
-            assert_eq!(second.await.unwrap(), vec![Outcome::Done { merged: 1, truncated: false }]);
+            assert_eq!(
+                second.await.unwrap(),
+                vec![Outcome::Done {
+                    merged: 1,
+                    truncated: false
+                }]
+            );
             assert!(checks(&p, &repository, &target).await.is_empty());
             assert_eq!(events_of(&p, "review.merged", &mr.id).await.len(), 1);
         }
@@ -587,10 +847,22 @@ async fn a_push_between_creates_head_read_and_its_insert_ends_as_the_head() {
         f.lore.merged.lock().unwrap().push(rev('d'));
 
         let outcomes = pass(&f, &repository).await;
-        assert_eq!(outcomes, vec![Outcome::Rechecked { moved: true }, Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            outcomes,
+            vec![
+                Outcome::Rechecked { moved: true },
+                Outcome::Done {
+                    merged: 1,
+                    truncated: false
+                }
+            ]
+        );
         assert!(rechecks(&p, &repository).await.is_empty());
         let merged = stored(&f, &mr.id).await;
-        assert_eq!((merged.source_head.as_str(), merged.state.as_str()), (rev('d').as_str(), "merged"));
+        assert_eq!(
+            (merged.source_head.as_str(), merged.state.as_str()),
+            (rev('d').as_str(), "merged")
+        );
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["source_head"].as_str(), Some(rev('d').as_str()));
@@ -616,9 +888,20 @@ async fn the_source_recheck_never_overwrites_a_newer_head() {
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('e'));
 
         let closed = create_request(&f, &repository, &lore_id(), &target).await;
-        f.svc.close(Identity::user(&closed.author_id), closed.id.clone()).await.unwrap();
-        f.lore.heads.lock().unwrap().insert(closed.source_branch.clone(), rev('c'));
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: true }], "a closed request moves, unchecked");
+        f.svc
+            .close(Identity::user(&closed.author_id), closed.id.clone())
+            .await
+            .unwrap();
+        f.lore
+            .heads
+            .lock()
+            .unwrap()
+            .insert(closed.source_branch.clone(), rev('c'));
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Rechecked { moved: true }],
+            "a closed request moves, unchecked"
+        );
         assert_eq!(stored(&f, &closed.id).await.source_head, rev('c'));
 
         let merged = create_request(&f, &repository, &lore_id(), &target).await;
@@ -627,8 +910,16 @@ async fn the_source_recheck_never_overwrites_a_newer_head() {
             .execute(&p)
             .await
             .unwrap();
-        f.lore.heads.lock().unwrap().insert(merged.source_branch.clone(), rev('c'));
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }], "a merged request never moves");
+        f.lore
+            .heads
+            .lock()
+            .unwrap()
+            .insert(merged.source_branch.clone(), rev('c'));
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Rechecked { moved: false }],
+            "a merged request never moves"
+        );
         assert_eq!(stored(&f, &merged.id).await.source_head, merged.source_head);
     })
     .await;
@@ -653,7 +944,11 @@ async fn the_source_recheck_never_overwrites_a_forced_push_back_to_the_created_h
 
         let outcomes = pass(&f, &repository).await;
         assert!(outcomes.contains(&Outcome::Rechecked { moved: false }), "{outcomes:?}");
-        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "the delivered head stays");
+        assert_eq!(
+            stored(&f, &mr.id).await.source_head,
+            head_of(&source),
+            "the delivered head stays"
+        );
         assert!(rechecks(&p, &repository).await.is_empty());
     })
     .await;
@@ -674,17 +969,30 @@ async fn an_invalid_branch_head_answer_drops_the_target_check_and_the_source_rec
         push(&f, &p, &repository, &source, &head_of(&source), &rev('e')).await;
         assert_eq!(checks(&p, &repository, &target).await.len(), 1);
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
-        assert!(checks(&p, &repository, &target).await.is_empty(), "an Invalid target head read drops the check");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "an Invalid target head read drops the check"
+        );
         assert!(calls(&f).is_empty(), "nothing is walked");
         assert_eq!(stored(&f, &mr.id).await.state, STATE_OPEN);
 
         *f.lore.head_failure.lock().unwrap() = None;
         let created = create_request(&f, &repository, &lore_id(), &target).await;
-        f.lore.heads.lock().unwrap().insert(created.source_branch.clone(), rev('c'));
+        f.lore
+            .heads
+            .lock()
+            .unwrap()
+            .insert(created.source_branch.clone(), rev('c'));
         *f.lore.head_failure.lock().unwrap() = Some(|| Error::invalid("fake lorehub: bad branch"));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Dropped]);
-        assert!(rechecks(&p, &repository).await.is_empty(), "an Invalid source head read drops the re-check");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a dropped re-check queues no target check");
+        assert!(
+            rechecks(&p, &repository).await.is_empty(),
+            "an Invalid source head read drops the re-check"
+        );
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a dropped re-check queues no target check"
+        );
         assert_eq!(stored(&f, &created.id).await.source_head, created.source_head);
     })
     .await;
@@ -717,7 +1025,16 @@ async fn an_unavailable_source_recheck_backs_off_and_runs_again() {
         *f.lore.head_failure.lock().unwrap() = None;
         make_due(&p, &repository).await;
         let outcomes = pass(&f, &repository).await;
-        assert_eq!(outcomes, vec![Outcome::Rechecked { moved: true }, Outcome::Done { merged: 0, truncated: false }]);
+        assert_eq!(
+            outcomes,
+            vec![
+                Outcome::Rechecked { moved: true },
+                Outcome::Done {
+                    merged: 0,
+                    truncated: false
+                }
+            ]
+        );
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'));
     })
     .await;
@@ -739,8 +1056,19 @@ async fn a_source_with_no_head_or_deleted_keeps_the_stored_head() {
         f.lore.unknown.lock().unwrap().push(deleted.source_branch.clone());
 
         let outcomes = pass(&f, &repository).await;
-        let rechecked = outcomes.iter().filter(|o| **o == Outcome::Rechecked { moved: false }).count();
-        let checked = outcomes.iter().filter(|o| **o == Outcome::Done { merged: 0, truncated: false }).count();
+        let rechecked = outcomes
+            .iter()
+            .filter(|o| **o == Outcome::Rechecked { moved: false })
+            .count();
+        let checked = outcomes
+            .iter()
+            .filter(|o| {
+                **o == Outcome::Done {
+                    merged: 0,
+                    truncated: false,
+                }
+            })
+            .count();
         assert_eq!((rechecked, checked, outcomes.len()), (2, 2, 4), "{outcomes:?}");
         assert!(rechecks(&p, &repository).await.is_empty());
         assert_eq!(stored(&f, &no_head.id).await.source_head, no_head.source_head);
@@ -759,7 +1087,11 @@ async fn a_source_recheck_of_a_missing_request_drops_the_row() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = PASSES.lock().await;
         let mr = create_request(&f, &repository, &source, &target).await;
-        sqlx::query("DELETE FROM review.merge_requests WHERE id = $1::uuid").bind(&mr.id).execute(&p).await.unwrap();
+        sqlx::query("DELETE FROM review.merge_requests WHERE id = $1::uuid")
+            .bind(&mr.id)
+            .execute(&p)
+            .await
+            .unwrap();
         // A lorehub call would retry; the missing request must not make one.
         *f.lore.head_failure.lock().unwrap() = Some(|| Error::unavailable("fake lorehub down"));
         assert_eq!(pass(&f, &repository).await, vec![Outcome::Rechecked { moved: false }]);
@@ -818,9 +1150,20 @@ async fn a_source_recheck_that_lost_its_claim_rolls_back() {
         holder.commit().await.unwrap();
 
         assert_eq!(worker.await.unwrap(), vec![Outcome::Lost]);
-        assert_eq!(stored(&f, &mr.id).await.source_head, head_of(&source), "the head move rolled back");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "the target check rolled back");
-        assert_eq!(rechecks(&p, &repository).await.len(), 1, "the other claim's row is untouched");
+        assert_eq!(
+            stored(&f, &mr.id).await.source_head,
+            head_of(&source),
+            "the head move rolled back"
+        );
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "the target check rolled back"
+        );
+        assert_eq!(
+            rechecks(&p, &repository).await.len(),
+            1,
+            "the other claim's row is untouched"
+        );
     })
     .await;
 }
@@ -837,8 +1180,17 @@ async fn a_truncated_answer_warns_and_keeps_what_it_found() {
         f.lore.merged.lock().unwrap().push(head_of(&source));
         *f.lore.truncated.lock().unwrap() = true;
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: true }]);
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a truncated answer ends the check");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: true
+            }]
+        );
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a truncated answer ends the check"
+        );
         assert_eq!(stored(&f, &mr.id).await.state, "merged");
     })
     .await;
@@ -871,7 +1223,13 @@ async fn candidates_go_to_lore_in_chunks() {
         f.lore.merged.lock().unwrap().push(last.clone());
 
         push(&f, &p, &repository, &target, &rev('a'), &rev('b')).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         let sizes: Vec<usize> = calls(&f).into_iter().map(|(_, _, n)| n).collect();
         assert_eq!(sizes, vec![lorehubapi::MAX_CANDIDATES, 1]);
         let state: String =
@@ -898,8 +1256,15 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
         let author = Identity::user(&mr.author_id);
         f.svc.close(author.clone(), mr.id.clone()).await.unwrap();
         push(&f, &p, &repository, &source, &head_of(&source), &rev('d')).await;
-        assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'), "a closed request is tracked");
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a closed request queues no check");
+        assert_eq!(
+            stored(&f, &mr.id).await.source_head,
+            rev('d'),
+            "a closed request is tracked"
+        );
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a closed request queues no check"
+        );
 
         // reopen asks lorehub nothing: a deleted source keeps its last head.
         f.lore.unknown.lock().unwrap().push(source.clone());
@@ -909,7 +1274,10 @@ async fn a_source_pushed_while_closed_is_the_head_after_reopen() {
         assert_eq!(reopened.state, STATE_OPEN);
         assert_eq!(reopened.source_head, rev('d'));
         assert_eq!(stored(&f, &mr.id).await.source_head, rev('d'));
-        assert_eq!(checks(&p, &repository, &target).await, vec![(mr.base_head.clone(), String::new(), 0, true)]);
+        assert_eq!(
+            checks(&p, &repository, &target).await,
+            vec![(mr.base_head.clone(), String::new(), 0, true)]
+        );
     })
     .await;
 }
@@ -928,13 +1296,26 @@ async fn a_target_merged_while_closed_ends_merged_after_reopen() {
         f.lore.merged.lock().unwrap().push(head_of(&source));
         f.lore.heads.lock().unwrap().insert(target.clone(), rev('b'));
         push(&f, &p, &repository, &target, &head_of(&target), &rev('b')).await;
-        assert!(checks(&p, &repository, &target).await.is_empty(), "a closed request queues no check");
+        assert!(
+            checks(&p, &repository, &target).await.is_empty(),
+            "a closed request queues no check"
+        );
 
         f.svc.reopen(author, mr.id.clone()).await.unwrap();
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
         assert_eq!(calls(&f), vec![(rev('b'), mr.base_head.clone(), 1)]);
         assert_eq!(stored(&f, &mr.id).await.state, "merged");
-        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()), "a reopen's check credits nobody");
+        assert_eq!(
+            merged_by(&p, &mr.id).await,
+            (None, String::new()),
+            "a reopen's check credits nobody"
+        );
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["merged_by_id"], serde_json::Value::Null);
@@ -950,7 +1331,9 @@ async fn the_ready_check_is_red_only_when_the_loop_died() {
     assert!(liveness.check().is_err(), "a loop that exited while running");
 
     let panicked = Liveness::default();
-    supervise(async { panic!("pass panicked") }, panicked.clone()).await.unwrap();
+    supervise(async { panic!("pass panicked") }, panicked.clone())
+        .await
+        .unwrap();
     assert!(panicked.check().is_err(), "a loop that panicked");
 
     let stopping = Liveness::default();

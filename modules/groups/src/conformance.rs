@@ -114,11 +114,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         service()
     };
-    let outcome = rt.block_on(svc.list_mine(
-        Identity::user("conformance-cursor-probe"),
-        "a".repeat(len),
-        0,
-    ));
+    let outcome = rt.block_on(svc.list_mine(Identity::user("conformance-cursor-probe"), "a".repeat(len), 0));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != MALFORMED_CURSOR)
 }
 
@@ -214,7 +210,10 @@ fn promote_refused(input: BTreeMap<String, String>, user: String, group: String)
     let call = InvokeCall {
         module: "groups".to_string(),
         action: PROMOTE.to_string(),
-        entity: Some(EntityRef { kind: "user".to_string(), id: user }),
+        entity: Some(EntityRef {
+            kind: "user".to_string(),
+            id: user,
+        }),
         input,
         expected_revision: None,
         reason: None,

@@ -49,11 +49,7 @@ fn completion_carries_forced_remainder_separately_from_target_status() {
 #[test]
 fn guardian_failed_truncated_and_missing_completion_are_errors() {
     let mut failed = Vec::new();
-    write_frame(
-        &mut failed,
-        &Frame::GuardianFailed("drain timed out".into()),
-    )
-    .unwrap();
+    write_frame(&mut failed, &Frame::GuardianFailed("drain timed out".into())).unwrap();
     assert!(read_completion(&mut Cursor::new(failed))
         .unwrap_err()
         .to_string()
@@ -70,15 +66,11 @@ fn guardian_failed_truncated_and_missing_completion_are_errors() {
     .unwrap();
     truncated.pop();
     assert_eq!(
-        read_completion(&mut Cursor::new(truncated))
-            .unwrap_err()
-            .kind(),
+        read_completion(&mut Cursor::new(truncated)).unwrap_err().kind(),
         std::io::ErrorKind::UnexpectedEof
     );
     assert_eq!(
-        read_completion(&mut Cursor::new(Vec::<u8>::new()))
-            .unwrap_err()
-            .kind(),
+        read_completion(&mut Cursor::new(Vec::<u8>::new())).unwrap_err().kind(),
         std::io::ErrorKind::UnexpectedEof
     );
 }

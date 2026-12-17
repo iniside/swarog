@@ -10,18 +10,30 @@ use crate::fake_gateway::review::{text, Answer, NOW};
 use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, DOC_STATUSES, MAX_PAGE_LIMIT, MAX_REVISION_PAGE};
 
 const MAX_TITLE_BYTES: usize = 255;
-const EDIT_UNREADABLE: &str = "edit: the plan would not read back as edited (a `## ` or `### ` line outside a code fence, or an open fence)";
+const EDIT_UNREADABLE: &str =
+    "edit: the plan would not read back as edited (a `## ` or `### ` line outside a code fence, or an open fence)";
 const NOT_STRUCTURED: &str = "slug: the document is not a plan stored with its structure; sync it with the tracker CLI";
 
 /// Refuses a field of `edit` that `op` does not read and one of `needs` it lacks, as the module's `check_fields`.
-fn check_fields(edit: &Value, op: &'static str, needs: &[&str], optional: &[&str]) -> Result<(), (axum::http::StatusCode, &'static str)> {
+fn check_fields(
+    edit: &Value,
+    op: &'static str,
+    needs: &[&str],
+    optional: &[&str],
+) -> Result<(), (axum::http::StatusCode, &'static str)> {
     for field in ["title", "body", "id", "tags", "after"] {
         let set = !edit[field].is_null();
         if needs.contains(&field) && !set {
-            return Err((INVALID, Box::leak(format!("{field}: the {op} edit needs it").into_boxed_str())));
+            return Err((
+                INVALID,
+                Box::leak(format!("{field}: the {op} edit needs it").into_boxed_str()),
+            ));
         }
         if set && !needs.contains(&field) && !optional.contains(&field) {
-            return Err((INVALID, Box::leak(format!("{field}: the {op} edit does not use it").into_boxed_str())));
+            return Err((
+                INVALID,
+                Box::leak(format!("{field}: the {op} edit does not use it").into_boxed_str()),
+            ));
         }
     }
     Ok(())
@@ -38,7 +50,11 @@ impl Tracker {
         let proj = self.readable_project(id_or_key, false)?;
         let pid = text(&proj, "id");
         let slug = text(body, "slug");
-        if !self.documents.iter().any(|(p, d)| p == &pid && d["slug"] == slug.as_str()) {
+        if !self
+            .documents
+            .iter()
+            .any(|(p, d)| p == &pid && d["slug"] == slug.as_str())
+        {
             return Err((NOT_FOUND, ""));
         }
         let what = text(body, "what");
@@ -47,7 +63,11 @@ impl Tracker {
         }
         let decided_by = {
             let d = text(body, "decided_by");
-            if d.is_empty() { self.caller_handle.clone() } else { d }
+            if d.is_empty() {
+                self.caller_handle.clone()
+            } else {
+                d
+            }
         };
         let dec = self.add_decision(
             &pid,
@@ -79,9 +99,17 @@ impl Tracker {
         if doc.get("structured").is_none() {
             doc["structured"] = json!(false);
         }
-        let mut steps = self.doc_steps.get(&(pid.clone(), slug.clone())).cloned().unwrap_or_default();
+        let mut steps = self
+            .doc_steps
+            .get(&(pid.clone(), slug.clone()))
+            .cloned()
+            .unwrap_or_default();
         for step in &mut steps {
-            for (field, value) in [("position", Value::Null), ("tags", json!([])), ("edited_after_approval", json!(false))] {
+            for (field, value) in [
+                ("position", Value::Null),
+                ("tags", json!([])),
+                ("edited_after_approval", json!(false)),
+            ] {
                 if step.get(field).is_none() {
                     step[field] = value;
                 }
@@ -92,7 +120,9 @@ impl Tracker {
             .commits
             .iter()
             .rev()
-            .filter(|(p, c)| p == &pid && (c["plan"] == slug.as_str() || step_keys.iter().any(|k| c["task_key"] == k.as_str())))
+            .filter(|(p, c)| {
+                p == &pid && (c["plan"] == slug.as_str() || step_keys.iter().any(|k| c["task_key"] == k.as_str()))
+            })
             .map(|(_, c)| c.clone())
             .collect();
         let more_commits = all_commits.len() > self.max_doc_commits;
@@ -143,7 +173,11 @@ impl Tracker {
             })
             .map(|(p, d)| {
                 let slug = text(d, "slug");
-                let steps = self.doc_steps.get(&(p.clone(), slug.clone())).map(Vec::as_slice).unwrap_or(&[]);
+                let steps = self
+                    .doc_steps
+                    .get(&(p.clone(), slug.clone()))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
                 let done = steps.iter().filter(|s| s["state"] == "done").count() as i64;
                 json!({
                     "slug": slug,
@@ -166,7 +200,11 @@ impl Tracker {
         let proj = self.readable_project(id_or_key, public)?;
         let pid = text(&proj, "id");
         let slug = text(body, "slug");
-        if !self.documents.iter().any(|(p, d)| p == &pid && d["slug"] == slug.as_str()) {
+        if !self
+            .documents
+            .iter()
+            .any(|(p, d)| p == &pid && d["slug"] == slug.as_str())
+        {
             return Err((NOT_FOUND, ""));
         }
         let limit = check_limit(body, MAX_REVISION_PAGE, MAX_REVISION_PAGE)?;
@@ -183,7 +221,11 @@ impl Tracker {
         let proj = self.readable_project(id_or_key, false)?;
         let pid = text(&proj, "id");
         let slug = text(body, "slug");
-        let index = self.documents.iter().position(|(p, d)| p == &pid && d["slug"] == slug.as_str()).ok_or((NOT_FOUND, ""))?;
+        let index = self
+            .documents
+            .iter()
+            .position(|(p, d)| p == &pid && d["slug"] == slug.as_str())
+            .ok_or((NOT_FOUND, ""))?;
         if !proj["actions"].as_array().into_iter().flatten().any(|a| a == "write") {
             return Err((FORBIDDEN, "write action required"));
         }
@@ -193,7 +235,9 @@ impl Tracker {
         }
         let edit = &body["edit"];
         let str_of = |field: &str| edit[field].as_str().map(str::to_string);
-        let tags: Option<Vec<String>> = edit["tags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect());
+        let tags: Option<Vec<String>> = edit["tags"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect());
         let after = str_of("after");
         let leak = |m: String| -> &'static str { Box::leak(m.into_boxed_str()) };
         let op = edit["op"].as_str().unwrap_or("");
@@ -221,10 +265,20 @@ impl Tracker {
         let multi = title.contains(['\n', '\r']);
         match op {
             "section" | "remove_section" if title.is_empty() || title.len() > MAX_TITLE_BYTES || multi => {
-                return Err((INVALID, leak(format!("edit: a section title is 1 to {MAX_TITLE_BYTES} bytes on one line"))));
+                return Err((
+                    INVALID,
+                    leak(format!(
+                        "edit: a section title is 1 to {MAX_TITLE_BYTES} bytes on one line"
+                    )),
+                ));
             }
             "add_step" if title.is_empty() || step_id.len() + 2 + title.len() > MAX_TITLE_BYTES || multi => {
-                return Err((INVALID, leak(format!("title: a step title is one line, with `{step_id}: ` at most {MAX_TITLE_BYTES} bytes"))));
+                return Err((
+                    INVALID,
+                    leak(format!(
+                        "title: a step title is one line, with `{step_id}: ` at most {MAX_TITLE_BYTES} bytes"
+                    )),
+                ));
             }
             _ => {}
         }
@@ -233,13 +287,29 @@ impl Tracker {
         }
         let stored = self.documents[index].1["version"].as_i64().unwrap_or(1);
         if expected != stored {
-            return Err((CONFLICT, leak(format!("expected_version: the document is at version {stored}"))));
+            return Err((
+                CONFLICT,
+                leak(format!("expected_version: the document is at version {stored}")),
+            ));
         }
-        let parsed = planmarkdown::parse(&text(&self.documents[index].1, "body"), None).map_err(|e| (INVALID, leak(format!("the stored plan does not parse: {}", e.first().map(|e| e.message.as_str()).unwrap_or("")))))?;
+        let parsed = planmarkdown::parse(&text(&self.documents[index].1, "body"), None).map_err(|e| {
+            (
+                INVALID,
+                leak(format!(
+                    "the stored plan does not parse: {}",
+                    e.first().map(|e| e.message.as_str()).unwrap_or("")
+                )),
+            )
+        })?;
         let mut plan = parsed.plan;
         let before = plan.clone();
         let missing = |what: &str, name: &str| (INVALID, leak(format!("edit: the plan has no {what} {name}")));
-        let at = |plan: &planmarkdown::Plan, name: &str| plan.steps.iter().position(|s| s.id == name).ok_or_else(|| missing("step", name));
+        let at = |plan: &planmarkdown::Plan, name: &str| {
+            plan.steps
+                .iter()
+                .position(|s| s.id == name)
+                .ok_or_else(|| missing("step", name))
+        };
         let place = |plan: &planmarkdown::Plan| match &after {
             None => Ok(0),
             Some(a) => at(plan, a).map(|i| i + 1),
@@ -250,13 +320,20 @@ impl Tracker {
         match op {
             "section" => match plan.sections.iter().position(|s| s.title == title) {
                 Some(i) => plan.sections[i].body = body_text,
-                None => plan.sections.push(planmarkdown::Section { title: title.clone(), body: body_text }),
+                None => plan.sections.push(planmarkdown::Section {
+                    title: title.clone(),
+                    body: body_text,
+                }),
             },
             "remove_section" => {
                 if title == planmarkdown::STEPS_SECTION {
                     return Err((INVALID, "edit: the Steps section holds the steps and cannot be removed"));
                 }
-                let i = plan.sections.iter().position(|s| s.title == title).ok_or_else(|| missing("section", &title))?;
+                let i = plan
+                    .sections
+                    .iter()
+                    .position(|s| s.title == title)
+                    .ok_or_else(|| missing("section", &title))?;
                 plan.sections.remove(i);
             }
             "tags" => {
@@ -264,12 +341,29 @@ impl Tracker {
                 plan.steps[i].tags = tags.clone().unwrap_or_default();
             }
             "add_step" => {
-                let used = self.doc_steps.get(&slot).is_some_and(|rows| rows.iter().any(|r| r["id"] == step_id.as_str()));
+                let used = self
+                    .doc_steps
+                    .get(&slot)
+                    .is_some_and(|rows| rows.iter().any(|r| r["id"] == step_id.as_str()));
                 if used || plan.steps.iter().any(|s| s.id == step_id) {
-                    return Err((INVALID, leak(format!("id: step {step_id} is or was a step of this plan; a step id is never reused"))));
+                    return Err((
+                        INVALID,
+                        leak(format!(
+                            "id: step {step_id} is or was a step of this plan; a step id is never reused"
+                        )),
+                    ));
                 }
                 let to = place(&plan)?;
-                plan.steps.insert(to, planmarkdown::Step { id: step_id.clone(), key: None, title: title.clone(), tags: tags.clone().unwrap_or_default(), body: body_text });
+                plan.steps.insert(
+                    to,
+                    planmarkdown::Step {
+                        id: step_id.clone(),
+                        key: None,
+                        title: title.clone(),
+                        tags: tags.clone().unwrap_or_default(),
+                        body: body_text,
+                    },
+                );
                 added = Some(step_id.clone());
             }
             "remove_step" => {
@@ -286,10 +380,21 @@ impl Tracker {
             return Ok(Json(json!({ "version": stored })).into_response());
         }
         // The edit must read back as made: same sections, same steps in order, the added step whole.
-        let ids_tags = |p: &planmarkdown::Plan| p.steps.iter().map(|s| (s.id.clone(), s.tags.clone())).collect::<Vec<_>>();
-        let whole = |p: &planmarkdown::Plan| added.as_deref().and_then(|id| p.steps.iter().find(|s| s.id == id)).cloned();
-        let reads_back = planmarkdown::parse(&planmarkdown::render(&plan), None)
-            .is_ok_and(|p| p.plan.sections == plan.sections && ids_tags(&p.plan) == ids_tags(&plan) && whole(&p.plan) == whole(&plan));
+        let ids_tags = |p: &planmarkdown::Plan| {
+            p.steps
+                .iter()
+                .map(|s| (s.id.clone(), s.tags.clone()))
+                .collect::<Vec<_>>()
+        };
+        let whole = |p: &planmarkdown::Plan| {
+            added
+                .as_deref()
+                .and_then(|id| p.steps.iter().find(|s| s.id == id))
+                .cloned()
+        };
+        let reads_back = planmarkdown::parse(&planmarkdown::render(&plan), None).is_ok_and(|p| {
+            p.plan.sections == plan.sections && ids_tags(&p.plan) == ids_tags(&plan) && whole(&p.plan) == whole(&plan)
+        });
         if !reads_back {
             return Err((INVALID, EDIT_UNREADABLE));
         }
@@ -306,15 +411,26 @@ impl Tracker {
             }));
         }
         if op == "remove_step" {
-            let key = self.doc_steps.get(&slot).and_then(|rows| rows.iter().find(|r| r["id"] == step_id.as_str())).map(|r| text(r, "key"));
+            let key = self
+                .doc_steps
+                .get(&slot)
+                .and_then(|rows| rows.iter().find(|r| r["id"] == step_id.as_str()))
+                .map(|r| text(r, "key"));
             if let Some(key) = key {
                 // `tracker.retire_step_tasks`: a closed task and one in needs-decision stay as they are.
                 let stays = |state: &Value| matches!(state.as_str(), Some("done" | "obsolete" | "needs-decision"));
-                for task in self.items.iter_mut().filter(|i| i["key"] == key.as_str() && !stays(&i["state"])) {
+                for task in self
+                    .items
+                    .iter_mut()
+                    .filter(|i| i["key"] == key.as_str() && !stays(&i["state"]))
+                {
                     task["state"] = json!("obsolete");
                     task["claimed_for"] = json!("");
                 }
-                if let Some(row) = self.doc_steps.get_mut(&slot).and_then(|rows| rows.iter_mut().find(|r| r["id"] == step_id.as_str() && !stays(&r["state"]))) {
+                if let Some(row) = self.doc_steps.get_mut(&slot).and_then(|rows| {
+                    rows.iter_mut()
+                        .find(|r| r["id"] == step_id.as_str() && !stays(&r["state"]))
+                }) {
                     row["state"] = json!("obsolete");
                     row["claimed_for"] = Value::Null;
                 }
@@ -331,7 +447,14 @@ impl Tracker {
                     rows.push(row);
                 }
             }
-            let number = |r: &Value| text(r, "id").chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u64>().unwrap_or(0);
+            let number = |r: &Value| {
+                text(r, "id")
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse::<u64>()
+                    .unwrap_or(0)
+            };
             old.sort_by_key(|r| (number(r), text(r, "id")));
             for mut row in old {
                 row["position"] = Value::Null;
@@ -352,13 +475,20 @@ impl Tracker {
         let proj = self.readable_project(id_or_key, false)?;
         let pid = text(&proj, "id");
         let slug = text(body, "slug");
-        let index = self.documents.iter().position(|(p, d)| p == &pid && d["slug"] == slug.as_str()).ok_or((NOT_FOUND, ""))?;
+        let index = self
+            .documents
+            .iter()
+            .position(|(p, d)| p == &pid && d["slug"] == slug.as_str())
+            .ok_or((NOT_FOUND, ""))?;
         if !proj["actions"].as_array().into_iter().flatten().any(|a| a == "write") {
             return Err((FORBIDDEN, "write action required"));
         }
         let (from, to) = (text(body, "from_status"), text(body, "status"));
         if !DOC_STATUSES.contains(&from.as_str()) || !DOC_STATUSES.contains(&to.as_str()) || from == to {
-            return Err((INVALID, "from_status and status must be two different document statuses"));
+            return Err((
+                INVALID,
+                "from_status and status must be two different document statuses",
+            ));
         }
         let approves = to == "in progress" || from == "in progress" || from == "done";
         if approves && !proj["actions"].as_array().into_iter().flatten().any(|a| a == "admin") {
@@ -366,7 +496,10 @@ impl Tracker {
         }
         let stored = text(&self.documents[index].1, "status");
         if stored != from {
-            return Err((CONFLICT, Box::leak(format!("the document's status is {stored:?}").into_boxed_str())));
+            return Err((
+                CONFLICT,
+                Box::leak(format!("the document's status is {stored:?}").into_boxed_str()),
+            ));
         }
         let change = json!({
             "from_status": from,

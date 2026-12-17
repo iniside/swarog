@@ -13,11 +13,11 @@ use opsapi::{AuthReq, Identity, Status};
 use serde_json::value::RawValue;
 
 use crate::keys::{check_api_key, KeyCheck};
-use crate::push_ws::{self, PushHub};
 use crate::proxy;
+use crate::push_ws::{self, PushHub};
 use crate::{
-    AdmissionDenial, DEFAULT_ADMISSION_BUDGET, KeyVerifier, PushLimits, RouteTable,
-    SessionVerifier, TableCell, front_envelope, handle, verify_bearer,
+    front_envelope, handle, verify_bearer, AdmissionDenial, KeyVerifier, PushLimits, RouteTable, SessionVerifier,
+    TableCell, DEFAULT_ADMISSION_BUDGET,
 };
 
 /// The front-door façade both public planes dispatch through. The HTTP fallback
@@ -85,7 +85,10 @@ impl FrontDoor {
     /// Adds the gRPC passthrough routes (builder-style). Called by [`Gateway::init`](crate::Module::init)
     /// with the routes wired via [`Gateway::with_grpc_passthrough`](crate::Gateway::with_grpc_passthrough).
     pub fn with_grpc_passthrough(self, routes: Vec<(String, String)>) -> FrontDoor {
-        FrontDoor { proxy: self.proxy.with_grpc_routes(routes), ..self }
+        FrontDoor {
+            proxy: self.proxy.with_grpc_routes(routes),
+            ..self
+        }
     }
 
     /// Overrides the `/push` bounds (builder-style). Called by [`Gateway::init`](crate::Module::init) when the
@@ -155,9 +158,7 @@ impl FrontDoor {
         // unwinds `App::stop` and skips every remaining module's teardown.
         let table = match &self.table {
             TableCell::Slots(cell) => cell.get().cloned(),
-            TableCell::Dynamic(cell) => {
-                Some(cell.read().unwrap_or_else(|e| e.into_inner()).clone())
-            }
+            TableCell::Dynamic(cell) => Some(cell.read().unwrap_or_else(|e| e.into_inner()).clone()),
         };
         if let Some(table) = table {
             table.stop_pools().await;
@@ -199,12 +200,10 @@ impl FrontDoor {
                     },
                 ),
             )
-            .fallback(
-                move |peer: Option<Extension<ConnectInfo<SocketAddr>>>, req: Request| {
-                    let front = front.clone();
-                    async move { handle(front, peer.map(|Extension(info)| info.0), req).await }
-                },
-            )
+            .fallback(move |peer: Option<Extension<ConnectInfo<SocketAddr>>>, req: Request| {
+                let front = front.clone();
+                async move { handle(front, peer.map(|Extension(info)| info.0), req).await }
+            })
     }
 
     /// The client-plane dispatch handler, installed on an [`edge::ClientPlaneServer`].
@@ -321,12 +320,7 @@ impl FrontDoor {
         auth: AuthReq,
         key: KeyCheck<'_>,
     ) -> Result<Identity, AdmissionDenial> {
-        match tokio::time::timeout(
-            self.admission_budget,
-            self.admit_inner(api_key, bearer, auth, key),
-        )
-        .await
-        {
+        match tokio::time::timeout(self.admission_budget, self.admit_inner(api_key, bearer, auth, key)).await {
             Ok(result) => result,
             // The whole api-key + session admission exceeded the budget — a hung
             // backend. Fail closed into the existing Unavailable class.

@@ -10,7 +10,10 @@ fn added_columns_pins_schema_wave_columns() {
         ("comments", "resolved_by_id"),
         ("comments", "resolved_by_handle"),
     ] {
-        assert!(crate::ADDED_COLUMNS.contains(&required), "ADDED_COLUMNS missing {required:?}");
+        assert!(
+            crate::ADDED_COLUMNS.contains(&required),
+            "ADDED_COLUMNS missing {required:?}"
+        );
     }
 }
 
@@ -25,34 +28,60 @@ async fn stale_table_guard_names_every_added_column() {
         let pool = pool.clone();
         async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
     };
-    crate::refuse_stale_tables(&pool, &schema).await.expect("absent tables pass");
+    crate::refuse_stale_tables(&pool, &schema)
+        .await
+        .expect("absent tables pass");
     run(format!("CREATE SCHEMA {schema}")).await;
     let remedy = format!("DROP SCHEMA {schema} CASCADE");
     let tables = [
-        ("merge_requests", "merge_requests (id uuid PRIMARY KEY, state text NOT NULL)"),
+        (
+            "merge_requests",
+            "merge_requests (id uuid PRIMARY KEY, state text NOT NULL)",
+        ),
         ("merge_checks", "merge_checks (id uuid PRIMARY KEY, head text NOT NULL)"),
         ("comments", "comments (id uuid PRIMARY KEY, line bigint NOT NULL)"),
-        ("reviewers", "reviewers (merge_request_id uuid NOT NULL, user_id text NOT NULL)"),
+        (
+            "reviewers",
+            "reviewers (merge_request_id uuid NOT NULL, user_id text NOT NULL)",
+        ),
     ];
     let mut checked = 0;
     for (table, ddl) in tables {
         run(format!("CREATE TABLE {schema}.{ddl}")).await;
         for (owner, column) in crate::ADDED_COLUMNS.iter().filter(|(owner, _)| *owner == table) {
-            let refused = crate::refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
+            let refused = crate::refuse_stale_tables(&pool, &schema)
+                .await
+                .unwrap_err()
+                .to_string();
             let missing = format!("{owner} has no {column} column");
             assert!(refused.contains(&missing) && refused.contains(&remedy), "{refused}");
             run(format!("ALTER TABLE {schema}.{owner} ADD COLUMN {column} text")).await;
             checked += 1;
         }
         if table == "merge_requests" {
-            let refused = crate::refuse_stale_tables(&pool, &schema).await.unwrap_err().to_string();
-            assert!(refused.contains("merge_requests.number is not an identity column") && refused.contains(&remedy), "{refused}");
+            let refused = crate::refuse_stale_tables(&pool, &schema)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("merge_requests.number is not an identity column") && refused.contains(&remedy),
+                "{refused}"
+            );
             run(format!("ALTER TABLE {schema}.merge_requests DROP COLUMN number")).await;
-            run(format!("ALTER TABLE {schema}.merge_requests ADD COLUMN number bigint GENERATED ALWAYS AS IDENTITY")).await;
+            run(format!(
+                "ALTER TABLE {schema}.merge_requests ADD COLUMN number bigint GENERATED ALWAYS AS IDENTITY"
+            ))
+            .await;
         }
-        crate::refuse_stale_tables(&pool, &schema).await.expect("current tables pass");
+        crate::refuse_stale_tables(&pool, &schema)
+            .await
+            .expect("current tables pass");
     }
-    assert_eq!(checked, crate::ADDED_COLUMNS.len(), "every added column belongs to one of the four tables");
+    assert_eq!(
+        checked,
+        crate::ADDED_COLUMNS.len(),
+        "every added column belongs to one of the four tables"
+    );
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
@@ -69,10 +98,21 @@ async fn migrate_refuses_an_old_review_schema() {
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     };
     run(pool.clone(), format!("CREATE DATABASE {database}")).await;
-    let options = testdb::dsn().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&database);
-    let stale = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+    let options = testdb::dsn()
+        .parse::<sqlx::postgres::PgConnectOptions>()
+        .unwrap()
+        .database(&database);
+    let stale = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .unwrap();
     run(stale.clone(), "CREATE SCHEMA review".into()).await;
-    run(stale.clone(), "CREATE TABLE review.comments (id uuid PRIMARY KEY, line bigint NOT NULL)".into()).await;
+    run(
+        stale.clone(),
+        "CREATE TABLE review.comments (id uuid PRIMARY KEY, line bigint NOT NULL)".into(),
+    )
+    .await;
     let ctx = Context::with_db(stale.clone());
     let module = Review::new();
     module.register(&ctx).unwrap();

@@ -36,7 +36,12 @@ impl SessionKey {
 }
 
 pub fn key(env: &Env) -> Option<SessionKey> {
-    CHAIN.iter().find_map(|var| env.get(var).map(|value| SessionKey { var, value: value.to_string() }))
+    CHAIN.iter().find_map(|var| {
+        env.get(var).map(|value| SessionKey {
+            var,
+            value: value.to_string(),
+        })
+    })
 }
 
 #[cfg(test)]

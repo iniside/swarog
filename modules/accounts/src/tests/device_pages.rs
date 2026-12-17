@@ -32,7 +32,12 @@ async fn issue(svc: &Service, client_id: &str) -> String {
         requested_ip: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
         user_agent: Some(DEVICE_NAME),
     };
-    svc.store.insert_device_code(&new).await.unwrap().expect("a known client").user_code
+    svc.store
+        .insert_device_code(&new)
+        .await
+        .unwrap()
+        .expect("a known client")
+        .user_code
 }
 
 /// A signed-in browser: the user, the session cookie value and its CSRF token.
@@ -45,7 +50,11 @@ struct Browser {
 async fn browser(svc: &Service) -> Browser {
     let (_, pid) = registered(svc, "device").await;
     let session = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
-    Browser { pid, token: session.token, csrf: session.csrf_token }
+    Browser {
+        pid,
+        token: session.token,
+        csrf: session.csrf_token,
+    }
 }
 
 async fn page(base: &str, query: &[(&str, &str)], session: Option<&str>) -> reqwest::Response {
@@ -119,17 +128,26 @@ async fn a_signed_out_browser_goes_to_the_login_keeping_the_code() {
     assert_eq!(linked.status(), 303);
     assert_eq!(location(&linked), LOGIN_WITH_CODE);
 
-    let boxes: Vec<(String, String)> =
-        "bcdfghjk".chars().enumerate().map(|(i, c)| (format!("c{}", i + 1), c.to_string())).collect();
+    let boxes: Vec<(String, String)> = "bcdfghjk"
+        .chars()
+        .enumerate()
+        .map(|(i, c)| (format!("c{}", i + 1), c.to_string()))
+        .collect();
     let boxes: Vec<(&str, &str)> = boxes.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     let typed = page(&base, &boxes, None).await;
     assert_eq!(typed.status(), 303);
     assert_eq!(location(&typed), LOGIN_WITH_CODE);
 
     let empty = page(&base, &[], None).await;
-    assert_eq!(location(&empty), "/accounts/oidc/login?return_to=%2Faccounts%2Foidc%2Fdevice");
+    assert_eq!(
+        location(&empty),
+        "/accounts/oidc/login?return_to=%2Faccounts%2Foidc%2Fdevice"
+    );
     let malformed = page(&base, &[("user_code", "not a code")], None).await;
-    assert_eq!(location(&malformed), "/accounts/oidc/login?return_to=%2Faccounts%2Foidc%2Fdevice");
+    assert_eq!(
+        location(&malformed),
+        "/accounts/oidc/login?return_to=%2Faccounts%2Foidc%2Fdevice"
+    );
 
     let posted = decide(&base, DEVICE_APPROVE, "BCDF-GHJK", Some("x"), None).await;
     assert_eq!(posted.status(), 303);
@@ -146,7 +164,10 @@ async fn the_enter_form_draws_eight_boxes_and_the_lifetime_bound() {
 
     let html = body(page(&base, &[], Some(&b.token)).await, 200, "the empty form").await;
     for i in 1..=8 {
-        assert!(html.contains(&format!("name=\"c{i}\" aria-label=\"Character {i}\"")), "box {i}");
+        assert!(
+            html.contains(&format!("name=\"c{i}\" aria-label=\"Character {i}\"")),
+            "box {i}"
+        );
     }
     assert!(html.contains("aria-label=\"Device code\""));
     let minutes = crate::clients::MAX_DEVICE_CODE_TTL_SECS / 60;
@@ -203,18 +224,35 @@ async fn the_confirm_screen_shows_the_request_and_the_session_length() {
     let base = serve_web(svc, "", roomy()).await;
 
     let typed = short.to_ascii_lowercase();
-    let html = body(page(&base, &[("user_code", &typed)], Some(&b.token)).await, 200, "access only").await;
-    assert!(html.contains(&format!("<h1>Allow token test client on {DEVICE_NAME} to act as Hosted?</h1>")));
+    let html = body(
+        page(&base, &[("user_code", &typed)], Some(&b.token)).await,
+        200,
+        "access only",
+    )
+    .await;
+    assert!(html.contains(&format!(
+        "<h1>Allow token test client on {DEVICE_NAME} to act as Hosted?</h1>"
+    )));
     assert!(html.contains("token test client will be able to act as you in every service that accepts your account."));
     assert!(html.contains(&format!("<b>Code</b><span class=\"mono\">{short}</span>")));
-    assert!(html.contains(&format!("<b>Device</b><span class=\"mono\">{DEVICE_NAME}</span> (reported by the device)")));
-    let from = format!("<b>Requested from</b><span class=\"mono\">203.0.113.7</span> · {}", controlplane::ago(125));
+    assert!(html.contains(&format!(
+        "<b>Device</b><span class=\"mono\">{DEVICE_NAME}</span> (reported by the device)"
+    )));
+    let from = format!(
+        "<b>Requested from</b><span class=\"mono\">203.0.113.7</span> · {}",
+        controlplane::ago(125)
+    );
     assert!(html.contains(&from), "{from}");
     assert!(html.contains(&format!("<b>Session lasts</b>{} min<", accountsapi::ACCESS_TTL_MINUTES)));
     assert!(html.contains(&format!("name=\"csrf\" value=\"{}\"", b.csrf)));
     assert!(html.contains("action=\"/accounts/oidc/device/approve\""));
 
-    let html = body(page(&base, &[("user_code", &long)], Some(&b.token)).await, 200, "refreshing").await;
+    let html = body(
+        page(&base, &[("user_code", &long)], Some(&b.token)).await,
+        200,
+        "refreshing",
+    )
+    .await;
     assert!(html.contains(&format!("<b>Session lasts</b>{} d<", crate::store::REFRESH_TTL_DAYS)));
     assert_eq!(row(&pool, &short).await, pending(), "a lookup moves nothing");
 }
@@ -232,15 +270,26 @@ async fn approve_needs_the_sessions_csrf_and_moves_only_a_pending_code() {
     let base = serve_web(svc, "", roomy()).await;
 
     for (case, csrf) in [("no csrf", None), ("wrong csrf", Some("wrong"))] {
-        let html = body(decide(&base, DEVICE_APPROVE, &code, csrf, Some(&b.token)).await, 403, case).await;
+        let html = body(
+            decide(&base, DEVICE_APPROVE, &code, csrf, Some(&b.token)).await,
+            403,
+            case,
+        )
+        .await;
         assert!(html.contains(EXPIRED_PAGE_ERROR), "{case}");
         assert_eq!(row(&pool, &code).await, pending(), "{case}");
     }
 
-    let html = body(decide(&base, DEVICE_APPROVE, &code, Some(&b.csrf), Some(&b.token)).await, 200, "approve").await;
+    let html = body(
+        decide(&base, DEVICE_APPROVE, &code, Some(&b.csrf), Some(&b.token)).await,
+        200,
+        "approve",
+    )
+    .await;
     assert!(html.contains(&format!("{DEVICE_NAME} is connected")));
     assert!(html.contains("Return to your device. token test client is signed in as Hosted."));
-    let view_devices = "<button class=\"btn\" type=\"button\" disabled title=\"Not implemented yet\">View devices</button>";
+    let view_devices =
+        "<button class=\"btn\" type=\"button\" disabled title=\"Not implemented yet\">View devices</button>";
     assert!(html.contains(view_devices), "View devices is drawn disabled");
     let digest = web::session::digest(&b.token);
     let signed_in_at: i64 = sqlx::query_scalar(
@@ -250,11 +299,21 @@ async fn approve_needs_the_sessions_csrf_and_moves_only_a_pending_code() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let approved: Row = ("approved".to_string(), Some(b.pid.clone()), Some(digest), Some(signed_in_at));
+    let approved: Row = (
+        "approved".to_string(),
+        Some(b.pid.clone()),
+        Some(digest),
+        Some(signed_in_at),
+    );
     assert_eq!(row(&pool, &code).await, approved);
 
     for (case, path) in [("second approve", DEVICE_APPROVE), ("deny after approve", DEVICE_DENY)] {
-        let html = body(decide(&base, path, &code, Some(&b.csrf), Some(&b.token)).await, 400, case).await;
+        let html = body(
+            decide(&base, path, &code, Some(&b.csrf), Some(&b.token)).await,
+            400,
+            case,
+        )
+        .await;
         assert!(html.contains(INVALID_CODE_ERROR), "{case}");
         assert_eq!(row(&pool, &code).await, approved, "{case}");
     }
@@ -273,11 +332,21 @@ async fn deny_moves_only_a_pending_unexpired_code() {
     backdate(&pool, &expired, "expires_at = now() - interval '1 second'").await;
     let base = serve_web(svc, "", roomy()).await;
 
-    let html = body(decide(&base, DEVICE_DENY, &code, Some("wrong"), Some(&b.token)).await, 403, "wrong csrf").await;
+    let html = body(
+        decide(&base, DEVICE_DENY, &code, Some("wrong"), Some(&b.token)).await,
+        403,
+        "wrong csrf",
+    )
+    .await;
     assert!(html.contains(EXPIRED_PAGE_ERROR));
     assert_eq!(row(&pool, &code).await, pending());
 
-    let html = body(decide(&base, DEVICE_DENY, &code, Some(&b.csrf), Some(&b.token)).await, 200, "deny").await;
+    let html = body(
+        decide(&base, DEVICE_DENY, &code, Some(&b.csrf), Some(&b.token)).await,
+        200,
+        "deny",
+    )
+    .await;
     assert!(html.contains("Device not connected"));
     assert!(html.contains(&format!("You denied code <span class=\"mono\">{code}</span>.")));
     let denied: Row = ("denied".to_string(), None, None, None);
@@ -289,7 +358,12 @@ async fn deny_moves_only_a_pending_unexpired_code() {
     assert_eq!(row(&pool, &code).await, denied);
 
     for path in [DEVICE_APPROVE, DEVICE_DENY] {
-        let html = body(decide(&base, path, &expired, Some(&b.csrf), Some(&b.token)).await, 400, path).await;
+        let html = body(
+            decide(&base, path, &expired, Some(&b.csrf), Some(&b.token)).await,
+            400,
+            path,
+        )
+        .await;
         assert!(html.contains(INVALID_CODE_ERROR), "{path}");
         assert_eq!(row(&pool, &expired).await, pending(), "{path} on an expired code");
     }
@@ -307,9 +381,22 @@ async fn lookup_approve_and_deny_draw_from_the_sign_in_limiter() {
 
     let base = serve_web(svc.clone(), "", tight()).await;
     assert_eq!(page(&base, &[], Some(&b.token)).await.status(), 200, "the empty form");
-    assert_eq!(page(&base, &[("user_code", "BCDF-GHJK")], Some(&b.token)).await.status(), 400, "admitted");
+    assert_eq!(
+        page(&base, &[("user_code", "BCDF-GHJK")], Some(&b.token))
+            .await
+            .status(),
+        400,
+        "admitted"
+    );
     let limited = page(&base, &[("user_code", &code)], Some(&b.token)).await;
-    assert_eq!(limited.headers().get("retry-after").map(|v| v.to_str().unwrap().to_string()).as_deref(), Some("1"));
+    assert_eq!(
+        limited
+            .headers()
+            .get("retry-after")
+            .map(|v| v.to_str().unwrap().to_string())
+            .as_deref(),
+        Some("1")
+    );
     assert_eq!(limited.status(), 429, "the lookup bucket is empty");
 
     for path in [DEVICE_APPROVE, DEVICE_DENY] {

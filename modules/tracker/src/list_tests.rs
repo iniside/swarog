@@ -3,8 +3,9 @@
 
 use opsapi::{Error, Status};
 use trackerapi::{
-    Item, ItemPage, ItemSummary, Items, User, CONTRIBUTOR_ROLE, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES, MAX_QUERY_BYTES,
-    MAX_HANDLE_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS, QUERY_FIELDS, SIMILARITY_THRESHOLD, STATES, STATE_IN_PROGRESS,
+    Item, ItemPage, ItemSummary, Items, User, CONTRIBUTOR_ROLE, DEFAULT_SUMMARY_FIELDS, MAX_CURSOR_BYTES,
+    MAX_HANDLE_BYTES, MAX_QUERY_BYTES, MAX_QUERY_TOKENS, PRESENCE_FIELDS, QUERY_FIELDS, SIMILARITY_THRESHOLD, STATES,
+    STATE_IN_PROGRESS,
 };
 
 use crate::items::CreateItem;
@@ -17,9 +18,19 @@ fn items(f: &Fixture) -> &dyn Items {
     &f.projects
 }
 
-async fn list_as(f: &Fixture, user: &str, project: &str, query: &str, fields: &[&str], cursor: &str, limit: i64) -> Result<ItemPage, Error> {
+async fn list_as(
+    f: &Fixture,
+    user: &str,
+    project: &str,
+    query: &str,
+    fields: &[&str],
+    cursor: &str,
+    limit: i64,
+) -> Result<ItemPage, Error> {
     let fields = fields.iter().map(|field| field.to_string()).collect();
-    items(f).list_items(who(user), project.into(), query.into(), fields, cursor.into(), limit).await
+    items(f)
+        .list_items(who(user), project.into(), query.into(), fields, cursor.into(), limit)
+        .await
 }
 
 /// The keys ALICE's list of `project` answers for `query`.
@@ -46,7 +57,11 @@ async fn project(f: &Fixture, key: &str, public: bool) -> String {
 async fn each_field_filter_keeps_only_the_items_holding_its_value() {
     let f = fixture().await;
     let p = project(&f, "LST", true).await;
-    let area = f.projects.add_area(who(ALICE), p.clone(), "backend".into()).await.unwrap();
+    let area = f
+        .projects
+        .add_area(who(ALICE), p.clone(), "backend".into())
+        .await
+        .unwrap();
     let plain = create(&f, &p, "plain wombat", |_| {}).await;
     let full = create(&f, &p, "full quokka", |new| {
         new.item_type = "feature".into();
@@ -60,7 +75,18 @@ async fn each_field_filter_keeps_only_the_items_holding_its_value() {
     let version = full.version;
     let none = String::new;
     items(&f)
-        .set_state(who(ALICE), full.key.clone(), version, STATE_IN_PROGRESS.into(), none(), none(), none(), none(), none(), none())
+        .set_state(
+            who(ALICE),
+            full.key.clone(),
+            version,
+            STATE_IN_PROGRESS.into(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+        )
         .await
         .unwrap();
     let only_full = vec![full.key.clone()];
@@ -97,9 +123,21 @@ async fn each_user_field_filter_reads_its_own_column() {
     })
     .await;
     let claimed_for = create(&f, &p, "claimed bilby", |_| {}).await;
-    items(&f).claim(who(ALICE), claimed_for.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
-    for (field, item) in [("owner", &owner), ("delegate", &delegate), ("on_behalf_of", &on_behalf_of), ("claimed_for", &claimed_for)] {
-        assert_eq!(keys(&f, &p, &format!("{field}:Bob#0002")).await, vec![item.key.clone()], "{field}");
+    items(&f)
+        .claim(who(ALICE), claimed_for.key.clone(), "Bob#0002".into(), String::new(), 0)
+        .await
+        .unwrap();
+    for (field, item) in [
+        ("owner", &owner),
+        ("delegate", &delegate),
+        ("on_behalf_of", &on_behalf_of),
+        ("claimed_for", &claimed_for),
+    ] {
+        assert_eq!(
+            keys(&f, &p, &format!("{field}:Bob#0002")).await,
+            vec![item.key.clone()],
+            "{field}"
+        );
     }
 }
 
@@ -108,9 +146,15 @@ async fn has_claimed_for_needs_claimed_for_not_only_a_claim() {
     let f = fixture().await;
     let p = project(&f, "PRC", true).await;
     let own = create(&f, &p, "own claim", |_| {}).await;
-    items(&f).claim(who(ALICE), own.key.clone(), String::new(), String::new(), 0).await.unwrap();
+    items(&f)
+        .claim(who(ALICE), own.key.clone(), String::new(), String::new(), 0)
+        .await
+        .unwrap();
     let for_bob = create(&f, &p, "claim for bob", |_| {}).await;
-    items(&f).claim(who(ALICE), for_bob.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
+    items(&f)
+        .claim(who(ALICE), for_bob.key.clone(), "Bob#0002".into(), String::new(), 0)
+        .await
+        .unwrap();
     assert_eq!(keys(&f, &p, "has:claimed_for").await, vec![for_bob.key.clone()]);
     assert_eq!(keys(&f, &p, "no:claimed_for").await, vec![own.key.clone()]);
 }
@@ -138,21 +182,40 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
         })
         .await;
         if *field == "claimed_for" {
-            items(&f).claim(who(ALICE), item.key.clone(), "Bob#0002".into(), String::new(), 0).await.unwrap();
+            items(&f)
+                .claim(who(ALICE), item.key.clone(), "Bob#0002".into(), String::new(), 0)
+                .await
+                .unwrap();
         }
         if *field != "owner" {
-            sqlx::query("UPDATE tracker.items SET owner = NULL WHERE id = $1::uuid").bind(&item.id).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE tracker.items SET owner = NULL WHERE id = $1::uuid")
+                .bind(&item.id)
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         holders.push((*field, item.key));
     }
     let newest_first: Vec<String> = holders.iter().rev().map(|(_, key)| key.clone()).collect();
     for (field, key) in &holders {
         let others: Vec<String> = newest_first.iter().filter(|other| *other != key).cloned().collect();
-        assert_eq!(keys(&f, &p, &format!("has:{field}")).await, vec![key.clone()], "has:{field}");
+        assert_eq!(
+            keys(&f, &p, &format!("has:{field}")).await,
+            vec![key.clone()],
+            "has:{field}"
+        );
         assert_eq!(keys(&f, &p, &format!("no:{field}")).await, others, "no:{field}");
     }
-    assert_refused(list_as(&f, ALICE, &p, "no:state", &[], "", 0).await, Status::Invalid, &format!("no: one of {}", PRESENCE_FIELDS.join(", ")));
-    assert_refused(list_as(&f, ALICE, &p, "has:title", &[], "", 0).await, Status::Invalid, &format!("has: one of {}", PRESENCE_FIELDS.join(", ")));
+    assert_refused(
+        list_as(&f, ALICE, &p, "no:state", &[], "", 0).await,
+        Status::Invalid,
+        &format!("no: one of {}", PRESENCE_FIELDS.join(", ")),
+    );
+    assert_refused(
+        list_as(&f, ALICE, &p, "has:title", &[], "", 0).await,
+        Status::Invalid,
+        &format!("has: one of {}", PRESENCE_FIELDS.join(", ")),
+    );
 }
 
 #[tokio::test]
@@ -168,7 +231,9 @@ async fn a_cleared_on_behalf_of_still_has_one() {
         .unwrap();
     assert_eq!(keys(&f, &p, "has:on_behalf_of").await, vec![item.key.clone()]);
     assert_eq!(keys(&f, &p, "no:on_behalf_of").await, Vec::<String>::new());
-    let page = list_as(&f, ALICE, &p, "", &["on_behalf_of", "created_by"], "", 0).await.unwrap();
+    let page = list_as(&f, ALICE, &p, "", &["on_behalf_of", "created_by"], "", 0)
+        .await
+        .unwrap();
     let shown = &page.items[0];
     assert_eq!(shown.on_behalf_of.as_deref(), Some(UNKNOWN_USER_NAME));
     assert_eq!(shown.created_by.as_deref(), Some(UNKNOWN_USER_NAME));
@@ -179,7 +244,10 @@ async fn words_match_a_close_title_or_every_word_of_title_and_body() {
     let f = fixture().await;
     let p = project(&f, "TXT", true).await;
     let crash = create(&f, &p, "login crashes on startup", |_| {}).await;
-    let body = create(&f, &p, "session trouble", |new| new.body = "the gateway drops sockets".into()).await;
+    let body = create(&f, &p, "session trouble", |new| {
+        new.body = "the gateway drops sockets".into()
+    })
+    .await;
     create(&f, &p, "unrelated quokka", |_| {}).await;
     assert_eq!(keys(&f, &p, "login crashes on startp").await, vec![crash.key.clone()]);
     assert_eq!(keys(&f, &p, "gateway sockets").await, vec![body.key.clone()]);
@@ -196,7 +264,10 @@ async fn a_session_similarity_threshold_does_not_change_the_words_match() {
     create(&f, &p, "login crashes on startup", |_| {}).await;
     let pool = testdb::test_pool().await.unwrap();
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL pg_trgm.similarity_threshold = 0.95").execute(&mut *tx).await.unwrap();
+    sqlx::query("SET LOCAL pg_trgm.similarity_threshold = 0.95")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let titles: Vec<String> = sqlx::query_scalar(
         "SELECT out_title FROM tracker.list_items($1::uuid, 9223372036854775807, 10, false, '{}', '{}', '{}', \
          '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
@@ -224,7 +295,11 @@ fn every_listed_query_field_parses() {
         assert_ne!(parse(&token).unwrap(), Query::default(), "{token}");
     }
     for prefix in ["has", "no", "linked"] {
-        let values: &[&str] = if prefix == "linked" { &["LST-1"] } else { &PRESENCE_FIELDS[..] };
+        let values: &[&str] = if prefix == "linked" {
+            &["LST-1"]
+        } else {
+            &PRESENCE_FIELDS[..]
+        };
         for value in values {
             let token = format!("{prefix}:{value}");
             assert_ne!(parse(&token).unwrap(), Query::default(), "{token}");
@@ -242,9 +317,42 @@ async fn linked_never_matches_through_an_item_the_caller_cannot_read() {
     let hidden = create(&f, &private, "private numbat", |_| {}).await;
     let near = create(&f, &public, "public bilby", |_| {}).await;
     let none = String::new;
-    items(&f).link(who(ALICE), hidden.key.clone(), "blocks".into(), none(), open.key.clone(), none(), none()).await.unwrap();
-    items(&f).link(who(ALICE), other.key.clone(), "mentions".into(), none(), hidden.key.clone(), none(), none()).await.unwrap();
-    items(&f).link(who(ALICE), near.key.clone(), "blocks".into(), none(), open.key.clone(), none(), none()).await.unwrap();
+    items(&f)
+        .link(
+            who(ALICE),
+            hidden.key.clone(),
+            "blocks".into(),
+            none(),
+            open.key.clone(),
+            none(),
+            none(),
+        )
+        .await
+        .unwrap();
+    items(&f)
+        .link(
+            who(ALICE),
+            other.key.clone(),
+            "mentions".into(),
+            none(),
+            hidden.key.clone(),
+            none(),
+            none(),
+        )
+        .await
+        .unwrap();
+    items(&f)
+        .link(
+            who(ALICE),
+            near.key.clone(),
+            "blocks".into(),
+            none(),
+            open.key.clone(),
+            none(),
+            none(),
+        )
+        .await
+        .unwrap();
     let as_bob = |query: String| {
         let f = &f;
         let public = public.clone();
@@ -254,14 +362,25 @@ async fn linked_never_matches_through_an_item_the_caller_cannot_read() {
         }
     };
     let by_hidden = format!("linked:{}", hidden.key);
-    assert_eq!(keys(&f, &public, &by_hidden).await, vec![other.key.clone(), open.key.clone()]);
+    assert_eq!(
+        keys(&f, &public, &by_hidden).await,
+        vec![other.key.clone(), open.key.clone()]
+    );
     assert_eq!(as_bob(by_hidden).await, Vec::<String>::new());
     assert_eq!(as_bob(format!("linked:{}", open.key)).await, vec![near.key.clone()]);
     assert_eq!(as_bob(format!("linked:{}", near.key)).await, vec![open.key.clone()]);
     assert_eq!(as_bob("linked:PUB-99".into()).await, Vec::<String>::new());
-    assert_refused(list_as(&f, BOB, &public, "linked:pub-1", &[], "", 0).await, Status::Invalid, NOT_AN_ITEM_KEY);
+    assert_refused(
+        list_as(&f, BOB, &public, "linked:pub-1", &[], "", 0).await,
+        Status::Invalid,
+        NOT_AN_ITEM_KEY,
+    );
     // A private project is NotFound to a non-member, not an empty list.
-    assert_refused(list_as(&f, BOB, &private, "", &[], "", 0).await, Status::NotFound, crate::service::UNKNOWN_PROJECT);
+    assert_refused(
+        list_as(&f, BOB, &private, "", &[], "", 0).await,
+        Status::NotFound,
+        crate::service::UNKNOWN_PROJECT,
+    );
 }
 
 #[tokio::test]
@@ -273,7 +392,9 @@ async fn fields_select_what_a_summary_answers() {
         new.delegate = "Bob#0002".into();
     })
     .await;
-    let page = list_as(&f, ALICE, &p, "", &["title", "body", "delegate", "version"], "", 0).await.unwrap();
+    let page = list_as(&f, ALICE, &p, "", &["title", "body", "delegate", "version"], "", 0)
+        .await
+        .unwrap();
     let expected = ItemSummary {
         key: item.key.clone(),
         title: Some(item.title.clone()),
@@ -284,12 +405,22 @@ async fn fields_select_what_a_summary_answers() {
     };
     assert_eq!(page.items, vec![expected]);
     let page = list_as(&f, ALICE, &p, "", &["key"], "", 0).await.unwrap();
-    assert_eq!(page.items, vec![ItemSummary { key: item.key.clone(), ..ItemSummary::default() }]);
+    assert_eq!(
+        page.items,
+        vec![ItemSummary {
+            key: item.key.clone(),
+            ..ItemSummary::default()
+        }]
+    );
     let page = list_as(&f, ALICE, &p, "", &[], "", 0).await.unwrap();
     let json = serde_json::to_value(&page.items[0]).unwrap();
     let mut answered: Vec<String> = json.as_object().unwrap().keys().cloned().collect();
     answered.sort();
-    let mut default: Vec<String> = DEFAULT_SUMMARY_FIELDS.iter().map(|f| f.to_string()).chain(["key".to_string()]).collect();
+    let mut default: Vec<String> = DEFAULT_SUMMARY_FIELDS
+        .iter()
+        .map(|f| f.to_string())
+        .chain(["key".to_string()])
+        .collect();
     default.sort();
     assert_eq!(answered, default);
     assert_eq!(page.items[0].body, None);
@@ -309,16 +440,30 @@ async fn pages_run_newest_first_across_the_boundary_and_hold_to_their_project() 
         made.push(create(&f, &p, title, |_| {}).await.key);
     }
     let first = list_as(&f, ALICE, &p, "", &[], "", 2).await.unwrap();
-    assert_eq!(first.items.iter().map(|i| i.key.clone()).collect::<Vec<_>>(), vec![made[2].clone(), made[1].clone()]);
+    assert_eq!(
+        first.items.iter().map(|i| i.key.clone()).collect::<Vec<_>>(),
+        vec![made[2].clone(), made[1].clone()]
+    );
     assert_eq!(first.next, encode_cursor(&p, 2));
     let second = list_as(&f, ALICE, &p, "", &[], &first.next, 2).await.unwrap();
-    assert_eq!(second.items.iter().map(|i| i.key.clone()).collect::<Vec<_>>(), vec![made[0].clone()]);
+    assert_eq!(
+        second.items.iter().map(|i| i.key.clone()).collect::<Vec<_>>(),
+        vec![made[0].clone()]
+    );
     assert_eq!(second.next, "");
     let exact = list_as(&f, ALICE, &p, "", &[], "", 3).await.unwrap();
     assert_eq!((exact.items.len(), exact.next.as_str()), (3, ""));
-    assert_refused(list_as(&f, ALICE, &other, "", &[], &first.next, 2).await, Status::Invalid, FOREIGN_CURSOR);
+    assert_refused(
+        list_as(&f, ALICE, &other, "", &[], &first.next, 2).await,
+        Status::Invalid,
+        FOREIGN_CURSOR,
+    );
     for bad in ["not base64!", "bm9waXBl", &encode_cursor(&p, 0), &encode_cursor(&p, -1)] {
-        assert_refused(list_as(&f, ALICE, &p, "", &[], bad, 2).await, Status::Invalid, MALFORMED_CURSOR);
+        assert_refused(
+            list_as(&f, ALICE, &p, "", &[], bad, 2).await,
+            Status::Invalid,
+            MALFORMED_CURSOR,
+        );
     }
 }
 
@@ -334,29 +479,59 @@ async fn the_caps_and_unknown_names_are_invalid() {
     let at_cap = "a".repeat(MAX_QUERY_BYTES);
     assert!(list_as(&f, ALICE, &p, &at_cap, &[], "", 0).await.is_ok());
     let err = refused("a".repeat(MAX_QUERY_BYTES + 1)).await;
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "query: at most 512 bytes"));
+    assert_eq!(
+        (err.status, err.msg.as_str()),
+        (Status::Invalid, "query: at most 512 bytes")
+    );
     let tokens = |n: usize| vec!["w"; n].join(" ");
-    assert!(list_as(&f, ALICE, &p, &tokens(MAX_QUERY_TOKENS), &[], "", 0).await.is_ok());
+    assert!(list_as(&f, ALICE, &p, &tokens(MAX_QUERY_TOKENS), &[], "", 0)
+        .await
+        .is_ok());
     let err = refused(tokens(MAX_QUERY_TOKENS + 1)).await;
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "query: at most 16 tokens"));
+    assert_eq!(
+        (err.status, err.msg.as_str()),
+        (Status::Invalid, "query: at most 16 tokens")
+    );
     let err = refused("colour:red".into()).await;
     assert_eq!(err.status, Status::Invalid);
     assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, no, has, linked");
     let err = refused("owner:Nobody#9999".into()).await;
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "owner: no user has the handle Nobody#9999"));
+    assert_eq!(
+        (err.status, err.msg.as_str()),
+        (Status::Invalid, "owner: no user has the handle Nobody#9999")
+    );
     let err = refused("state:closed".into()).await;
     assert_eq!(err.status, Status::Invalid);
     assert!(err.msg.starts_with("state: one of open, in-progress"), "{}", err.msg);
     for field in ["owner", "delegate", "on_behalf_of"] {
-        assert!(list_as(&f, ALICE, &p, &format!("{field}:{}", "a".repeat(MAX_HANDLE_BYTES)), &[], "", 0).await.is_err_and(|err| !err.msg.contains("at most")));
+        assert!(list_as(
+            &f,
+            ALICE,
+            &p,
+            &format!("{field}:{}", "a".repeat(MAX_HANDLE_BYTES)),
+            &[],
+            "",
+            0
+        )
+        .await
+        .is_err_and(|err| !err.msg.contains("at most")));
         let err = refused(format!("{field}:{}", "a".repeat(MAX_HANDLE_BYTES + 1))).await;
-        assert_eq!((err.status, err.msg), (Status::Invalid, format!("{field}: at most {MAX_HANDLE_BYTES} bytes")));
+        assert_eq!(
+            (err.status, err.msg),
+            (Status::Invalid, format!("{field}: at most {MAX_HANDLE_BYTES} bytes"))
+        );
     }
     let err = refused("state:".into()).await;
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "state: a value is needed"));
+    assert_eq!(
+        (err.status, err.msg.as_str()),
+        (Status::Invalid, "state: a value is needed")
+    );
     let long = "A".repeat(MAX_CURSOR_BYTES + 1);
     let err = list_as(&f, ALICE, &p, "", &[], &long, 0).await.unwrap_err();
-    assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, "cursor: at most 256 bytes"));
+    assert_eq!(
+        (err.status, err.msg.as_str()),
+        (Status::Invalid, "cursor: at most 256 bytes")
+    );
     let err = list_as(&f, ALICE, &p, "", &[], "", -1).await.unwrap_err();
     assert_eq!(err.status, Status::Invalid);
     // Only a prefix of lowercase letters and underscores names a field; any other, such as a

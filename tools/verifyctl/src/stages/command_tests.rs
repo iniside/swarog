@@ -57,8 +57,5 @@ fn the_test_stage_consults_the_refusal_before_spawning_cargo() {
         .find("database_skip_refusal()")
         .expect("the test stage must consult the refusal");
     let cargo = body.find("ctx.cargo").expect("the test stage runs cargo");
-    assert!(
-        call < cargo,
-        "the refusal must be checked before the cargo invocation"
-    );
+    assert!(call < cargo, "the refusal must be checked before the cargo invocation");
 }

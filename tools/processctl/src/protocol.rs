@@ -37,10 +37,7 @@ pub(crate) fn write_frame(writer: &mut impl Write, frame: &Frame) -> std::io::Re
 pub(crate) fn read_frame(reader: &mut impl Read) -> std::io::Result<Frame> {
     let mut header = [0u8; HEADER_LEN];
     reader.read_exact(&mut header)?;
-    if u32::from_ne_bytes(header[0..4].try_into().unwrap()) != MAGIC
-        || header[4] != VERSION
-        || header[6..8] != [0, 0]
-    {
+    if u32::from_ne_bytes(header[0..4].try_into().unwrap()) != MAGIC || header[4] != VERSION || header[6..8] != [0, 0] {
         return Err(invalid("invalid guardian frame header"));
     }
     let kind = header[5];
@@ -57,8 +54,7 @@ fn encode(frame: &Frame) -> std::io::Result<(u8, Vec<u8>)> {
     match frame {
         Frame::Identity(identity) => {
             let path = identity.executable.as_os_str().as_bytes();
-            let path_len =
-                u32::try_from(path.len()).map_err(|_| invalid("target path too long"))?;
+            let path_len = u32::try_from(path.len()).map_err(|_| invalid("target path too long"))?;
             let mut payload = Vec::with_capacity(16 + path.len());
             payload.extend_from_slice(&identity.pid.to_ne_bytes());
             payload.extend_from_slice(&identity.started.0.to_ne_bytes());
@@ -77,10 +73,7 @@ fn encode(frame: &Frame) -> std::io::Result<(u8, Vec<u8>)> {
         }
         Frame::GuardianFailed(message) => {
             let bytes = message.as_bytes();
-            Ok((
-                GUARDIAN_FAILED,
-                bytes[..bytes.len().min(MAX_FAILURE)].to_vec(),
-            ))
+            Ok((GUARDIAN_FAILED, bytes[..bytes.len().min(MAX_FAILURE)].to_vec()))
         }
     }
 }
@@ -112,9 +105,7 @@ fn decode(kind: u8, payload: Vec<u8>) -> std::io::Result<Frame> {
                 forced_remainder: payload[4] == 1,
             })
         }
-        GUARDIAN_FAILED => Ok(Frame::GuardianFailed(
-            String::from_utf8_lossy(&payload).into_owned(),
-        )),
+        GUARDIAN_FAILED => Ok(Frame::GuardianFailed(String::from_utf8_lossy(&payload).into_owned())),
         _ => Err(invalid("unknown guardian frame kind")),
     }
 }

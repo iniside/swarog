@@ -31,7 +31,10 @@ pub fn key(args: &Args, session: &Session) -> Result<String, Fail> {
     match args.value("project")? {
         Some(key) => Ok(key.to_string()),
         None => session.profile().project.clone().ok_or_else(|| {
-            Fail::usage(format!("no project: pass --project <key> (profile `{}` names no default project)", session.name()))
+            Fail::usage(format!(
+                "no project: pass --project <key> (profile `{}` names no default project)",
+                session.name()
+            ))
         }),
     }
 }
@@ -44,10 +47,16 @@ pub fn call(session: &Session, key: &str, route: &Route, body: &Value) -> Result
         None => resolve(session, key)?,
     };
     match session.call(route, &[("id", &id)], Some(body)) {
-        Err(Fail::Failed { status: Some(404), message }) if cached.is_some() => {
+        Err(Fail::Failed {
+            status: Some(404),
+            message,
+        }) if cached.is_some() => {
             let fresh = resolve(session, key)?;
             if fresh == id {
-                return Err(Fail::Failed { status: Some(404), message });
+                return Err(Fail::Failed {
+                    status: Some(404),
+                    message,
+                });
             }
             session.call(route, &[("id", &fresh)], Some(body))
         }
@@ -59,9 +68,13 @@ pub fn call(session: &Session, key: &str, route: &Route, body: &Value) -> Result
 fn resolve(session: &Session, key: &str) -> Result<String, Fail> {
     let mut cursor = String::new();
     let found = loop {
-        let answer = session.call(route("tracker.list"), &[], Some(&json!({ "cursor": cursor, "limit": 0 })))?;
-        let page: ProjectPage =
-            serde_json::from_value(answer).map_err(|err| Fail::failed(format!("unreadable project list answer: {err}")))?;
+        let answer = session.call(
+            route("tracker.list"),
+            &[],
+            Some(&json!({ "cursor": cursor, "limit": 0 })),
+        )?;
+        let page: ProjectPage = serde_json::from_value(answer)
+            .map_err(|err| Fail::failed(format!("unreadable project list answer: {err}")))?;
         if let Some(project) = page.projects.into_iter().find(|project| project.key == key) {
             break Some(project.id);
         }
@@ -92,12 +105,19 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let answer = call(&session, &key, route("tracker.get"), &json!({}))?;
     let text = |name: &str| answer[name].as_str().unwrap_or_default().to_string();
     let repository = text("repository");
-    let actions: Vec<&str> = answer["actions"].as_array().map(|all| all.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let actions: Vec<&str> = answer["actions"]
+        .as_array()
+        .map(|all| all.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     let rendered = format!(
         "{}  {}\nvisibility  {}\nrepository  {}\nactions  {}",
         text("key"),
         text("name"),
-        if answer["public"].as_bool().unwrap_or(false) { "public" } else { "private" },
+        if answer["public"].as_bool().unwrap_or(false) {
+            "public"
+        } else {
+            "private"
+        },
         if repository.is_empty() { "(none)" } else { &repository },
         actions.join(", ")
     );
@@ -116,7 +136,11 @@ pub fn repository(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
     let shown_repository = shown["repository"].as_str().unwrap_or_default();
     let request = json!({ "repository": wanted, "shown_repository": shown_repository });
     call(&session, &key, route("tracker.setRepository"), &request)?;
-    let text = if wanted.is_empty() { format!("{key} repository unlinked") } else { format!("{key} repository {wanted}") };
+    let text = if wanted.is_empty() {
+        format!("{key} repository unlinked")
+    } else {
+        format!("{key} repository {wanted}")
+    };
     emit(ctx, out, &text, &json!({ "project": key, "repository": wanted }))
 }
 

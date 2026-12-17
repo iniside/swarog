@@ -39,10 +39,16 @@ async fn migrate_refuses_a_codes_table_without_a_session_digest() {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
     let refused = boot(&pool).await;
-    sqlx::query("DROP TABLE accounts.oidc_codes").execute(&pool).await.unwrap();
+    sqlx::query("DROP TABLE accounts.oidc_codes")
+        .execute(&pool)
+        .await
+        .unwrap();
     boot(&pool).await.unwrap();
 
     let err = format!("{:#}", refused.expect_err("an old codes table must refuse boot"));
-    assert!(err.contains("accounts.oidc_codes has no session_digest column"), "{err}");
+    assert!(
+        err.contains("accounts.oidc_codes has no session_digest column"),
+        "{err}"
+    );
     assert!(err.contains("DROP SCHEMA accounts CASCADE;"), "{err}");
 }

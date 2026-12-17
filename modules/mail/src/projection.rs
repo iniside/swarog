@@ -52,11 +52,7 @@ pub(crate) fn enqueue_conflicts() -> &'static IntCounter {
 /// Both refusals answer `Ok(())`: an `Err` backs the subscription off and eventually
 /// PAUSES it, taking the whole outbound channel down over one bad payload or one
 /// producer's reused key. Only infrastructure propagates.
-pub(crate) async fn enqueue_or_skip(
-    svc: &Service,
-    conn: &mut PgConnection,
-    m: &NewMail<'_>,
-) -> Result<(), BusError> {
+pub(crate) async fn enqueue_or_skip(svc: &Service, conn: &mut PgConnection, m: &NewMail<'_>) -> Result<(), BusError> {
     match svc.enqueue_on(conn, m).await {
         Ok(Enqueued::Inserted(id)) => {
             tracing::debug!(mail_id = %id, kind = m.kind, "mail: request enqueued");
@@ -146,11 +142,7 @@ pub(crate) struct PruneHandler {
 }
 
 impl TxHandler for PruneHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;

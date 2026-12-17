@@ -238,10 +238,7 @@ impl<'de> Deserializer<'de> for VariantSniffer<'_> {
         Err(SniffError("variant list captured".into()))
     }
 
-    fn deserialize_any<V: Visitor<'de>>(
-        self,
-        _visitor: V,
-    ) -> std::result::Result<V::Value, Self::Error> {
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> std::result::Result<V::Value, Self::Error> {
         Err(SniffError("not a serde enum".into()))
     }
 
@@ -471,9 +468,7 @@ struct ReadBack {
 fn read_back_diffs(label: &str, read_backs: &[ReadBack]) -> Vec<String> {
     let mut diffs = Vec::new();
     if read_backs.is_empty() {
-        diffs.push(format!(
-            "{label}: read back NO variants — this check proved nothing"
-        ));
+        diffs.push(format!("{label}: read back NO variants — this check proved nothing"));
         return diffs;
     }
     for read_back in read_backs {
@@ -605,8 +600,7 @@ fn error_code_read_backs() -> std::result::Result<Vec<ReadBack>, String> {
             // that is the code path `resolve_peer` runs, so a drift in either
             // the code spelling or the `code` field name lands here.
             let body = weles::agentapi::drift_probe_encode_error_response(weles, "drift probe");
-            let got = remote::resolve::drift_probe_parse_error_envelope(&body)
-                .map(|(code, _)| format!("{code:?}"));
+            let got = remote::resolve::drift_probe_parse_error_envelope(&body).map(|(code, _)| format!("{code:?}"));
             Ok(ReadBack {
                 variant: format!("{weles:?}"),
                 wire,
@@ -625,10 +619,7 @@ fn contract_diffs() -> Vec<String> {
     let mut diffs = Vec::new();
 
     // --- The one hand-copied fact that is not serde's: the path.
-    diffs.extend(path_diffs(
-        weles::agentapi::RESOLVE_PATH,
-        remote::resolve::RESOLVE_PATH,
-    ));
+    diffs.extend(path_diffs(weles::agentapi::RESOLVE_PATH, remote::resolve::RESOLVE_PATH));
 
     // --- The OTHER hand-copied wire between weles and this workspace.
     diffs.extend(borrow_marker_diffs(
@@ -668,16 +659,11 @@ fn contract_diffs() -> Vec<String> {
             diffs.extend(read_back_diffs("ErrorCode", &read_backs));
             let compared: Vec<String> = read_backs.iter().map(|r| r.wire.clone()).collect();
             for (side, declared) in [
-                (
-                    "weles::agentapi::ErrorCode",
-                    declared_variants::<WErrorCode>(),
-                ),
+                ("weles::agentapi::ErrorCode", declared_variants::<WErrorCode>()),
                 ("remote::ErrorCode", declared_variants::<RErrorCode>()),
             ] {
                 match declared {
-                    Ok(declared) => {
-                        diffs.extend(coverage_diffs("ErrorCode", side, &declared, &compared))
-                    }
+                    Ok(declared) => diffs.extend(coverage_diffs("ErrorCode", side, &declared, &compared)),
                     Err(error) => diffs.push(error),
                 }
             }

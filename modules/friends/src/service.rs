@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
 use friendsapi::{
-    Friend, FriendPage, User, DEFAULT_PAGE_LIMIT, DIRECTION_INCOMING, DIRECTION_OUTGOING,
-    MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING, STATE_ACCEPTED, STATE_PENDING,
+    Friend, FriendPage, User, DEFAULT_PAGE_LIMIT, DIRECTION_INCOMING, DIRECTION_OUTGOING, MAX_CURSOR_BYTES,
+    MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING, STATE_ACCEPTED, STATE_PENDING,
 };
 use friendsevents::{REASON_DECLINED, REASON_OPERATOR_REMOVED, REASON_UNFRIENDED, REASON_WITHDRAWN};
 use opsapi::{Error, Identity};
@@ -29,8 +29,7 @@ pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 /// the identity it carries. A tombstoned TARGET gets [`NO_SUCH_USER`], the directory miss.
 pub(crate) const USER_DELETED: &str = "this account has been deleted";
 
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// `N` is one ascii digit; every other byte matches literally. The shape `CREATED_TEXT`
 /// renders.
@@ -102,17 +101,11 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<(String, String)>, Er
         return Ok(None);
     }
     if !cursor_within_cap(cursor) {
-        return Err(Error::invalid(format!(
-            "cursor exceeds {MAX_CURSOR_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")));
     }
-    let raw = B64
-        .decode(cursor)
-        .map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
-    let (created_at, edge_id) = text
-        .split_once('|')
-        .ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    let (created_at, edge_id) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     if !is_cursor_time(created_at) || !is_uuid_text(edge_id) {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
@@ -165,9 +158,7 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
 /// two call sites cannot drift into disagreeing about what "the same user" means.
 fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
-    summaries
-        .iter()
-        .find(|s| s.user_id.eq_ignore_ascii_case(id))
+    summaries.iter().find(|s| s.user_id.eq_ignore_ascii_case(id))
 }
 
 /// One party of a relation as an event payload needs it: the id plus the handle SNAPSHOT
@@ -279,7 +270,11 @@ impl Service {
             return Ok(None);
         };
         let (requester, addressee) = self.parties(&view.requester_id, &view.other_id).await?;
-        Ok(Some(OperatorEdge { state: wire_state(&view.state)?, requester, addressee }))
+        Ok(Some(OperatorEdge {
+            state: wire_state(&view.state)?,
+            requester,
+            addressee,
+        }))
     }
 
     /// Deletes an accepted edge and emits `friend.removed` (`REASON_OPERATOR_REMOVED`) in one
@@ -342,13 +337,7 @@ impl Service {
             .emit_tx(AnyTx::new(&mut **tx), &friendsevents::REQUESTED, &evt)
             .await
             .map_err(internal)?;
-        Ok(friend_of(
-            edge_id,
-            STATE_PENDING,
-            true,
-            &target.user_id,
-            Some(target),
-        ))
+        Ok(friend_of(edge_id, STATE_PENDING, true, &target.user_id, Some(target)))
     }
 
     async fn request_tx(
@@ -405,13 +394,7 @@ impl Service {
                 .emit_tx(AnyTx::new(&mut **tx), &friendsevents::ACCEPTED, &evt)
                 .await
                 .map_err(internal)?;
-            let friend = friend_of(
-                edge_id,
-                STATE_ACCEPTED,
-                false,
-                &target.user_id,
-                Some(target),
-            );
+            let friend = friend_of(edge_id, STATE_ACCEPTED, false, &target.user_id, Some(target));
             return Ok((friend, true));
         }
 
@@ -452,13 +435,7 @@ impl Service {
         }
     }
 
-    async fn page(
-        &self,
-        identity: Identity,
-        cursor: String,
-        limit: i64,
-        state: &str,
-    ) -> Result<FriendPage, Error> {
+    async fn page(&self, identity: Identity, cursor: String, limit: i64, state: &str) -> Result<FriendPage, Error> {
         let me = Service::caller(&identity)?;
         let limit = resolve_limit(limit)?;
         let after = decode_cursor(&cursor)?;
@@ -466,11 +443,7 @@ impl Service {
 
         // One row past the page: its presence IS `next_cursor`, so a full last page never
         // hands out a cursor that would answer empty.
-        let mut rows: Vec<EdgeRow> = self
-            .store
-            .page(&me, state, after, limit + 1)
-            .await
-            .map_err(internal)?;
+        let mut rows: Vec<EdgeRow> = self.store.page(&me, state, after, limit + 1).await.map_err(internal)?;
         let has_more = rows.len() as i64 > limit;
         rows.truncate(limit as usize);
         let next_cursor = match rows.last() {
@@ -487,10 +460,7 @@ impl Service {
         let summaries = if ids.is_empty() {
             Vec::new()
         } else {
-            self.directory()
-                .users_by_id(ids)
-                .await
-                .map_err(directory_unavailable)?
+            self.directory().users_by_id(ids).await.map_err(directory_unavailable)?
         };
 
         let mut items = Vec::with_capacity(rows.len());
@@ -518,9 +488,7 @@ impl User for Service {
         let me = Service::caller(&identity)?;
         // `accountsapi`'s cap is the one authority for a handle's size.
         if target_handle.len() > MAX_HANDLE_BYTES {
-            return Err(Error::invalid(format!(
-                "handle exceeds {MAX_HANDLE_BYTES} bytes"
-            )));
+            return Err(Error::invalid(format!("handle exceeds {MAX_HANDLE_BYTES} bytes")));
         }
 
         let target = self
@@ -656,7 +624,13 @@ impl User for Service {
             .delete_tx(&mut tx, &edge_id, Some(&me))
             .await
             .map_err(internal)?;
-        let EdgeRow { edge_id, other_id, state, requester_is_caller, .. } = match removed {
+        let EdgeRow {
+            edge_id,
+            other_id,
+            state,
+            requester_is_caller,
+            ..
+        } = match removed {
             Some(row) => row,
             None => {
                 tx.rollback().await.map_err(internal)?;

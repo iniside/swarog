@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN};
 use accountsapi::{
-    AgentAccounts as _, Auth as _, Directory as _, Profile as _, ACCOUNT_SUSPENDED,
-    MAX_PROFILE_NAME_BYTES,
+    AgentAccounts as _, Auth as _, Directory as _, Profile as _, ACCOUNT_SUSPENDED, MAX_PROFILE_NAME_BYTES,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -17,9 +16,7 @@ use crate::codes::NewCode;
 use crate::device_codes::NewDeviceCode;
 use crate::jwt::IdClaims;
 use crate::store;
-use crate::tests::{
-    cleanup_user, delete_client, suffix, test_client, unverified_claims, wired,
-};
+use crate::tests::{cleanup_user, delete_client, suffix, test_client, unverified_claims, wired};
 use crate::web;
 use crate::web::device::DEVICE_AUTHORIZATION;
 use crate::web::token::TOKEN;
@@ -54,9 +51,13 @@ async fn serve_oidc(svc: Arc<Service>) -> String {
         accountsapi::LOGIN_LIMIT_PER_SEC,
         accountsapi::LOGIN_LIMIT_BURST,
     );
-    let hosted =
-        web::Web::new(svc, true, web::LoginLimiter::new(bucket, Vec::new()), web::Flows::default())
-            .unwrap();
+    let hosted = web::Web::new(
+        svc,
+        true,
+        web::LoginLimiter::new(bucket, Vec::new()),
+        web::Flows::default(),
+    )
+    .unwrap();
     let app = web::router(Arc::new(hosted));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -99,11 +100,7 @@ async fn update_profile_sets_clears_trims_and_syncs_me_and_directory_without_cha
     assert!(!initial_me.show_profile_name);
 
     let updated = svc
-        .update_profile(
-            Identity::user(&uid),
-            Some("  Display Alias  ".into()),
-            true,
-        )
+        .update_profile(Identity::user(&uid), Some("  Display Alias  ".into()), true)
         .await
         .unwrap();
     assert_eq!(updated.display_name, "ProfileUser");
@@ -144,10 +141,7 @@ async fn update_profile_sets_clears_trims_and_syncs_me_and_directory_without_cha
         .unwrap();
     assert_eq!(capped.profile_name.as_deref(), Some(at_cap.as_str()));
 
-    let cleared_none = svc
-        .update_profile(Identity::user(&uid), None, false)
-        .await
-        .unwrap();
+    let cleared_none = svc.update_profile(Identity::user(&uid), None, false).await.unwrap();
     assert_eq!(cleared_none.profile_name, None);
     assert!(!cleared_none.show_profile_name);
 
@@ -163,10 +157,7 @@ async fn update_profile_rejects_control_chars_overlong_agents_suspended_and_miss
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let uid = register_user(&svc, "ProfGuard").await;
-    let agent = svc
-        .create_agent(Identity::user(&uid), "ProfBot".into())
-        .await
-        .unwrap();
+    let agent = svc.create_agent(Identity::user(&uid), "ProfBot".into()).await.unwrap();
 
     for bad in ["line\nbreak", "tab\there", "null\0byte", "cr\rhere"] {
         let err = svc
@@ -248,7 +239,11 @@ async fn id_claims_carries_sid_matching_family_id_for_auth_code_and_device_code(
         requested_ip: None,
         user_agent: None,
     };
-    assert!(svc.store.insert_oidc_code(&code, &session_digest, &new_code).await.unwrap());
+    assert!(svc
+        .store
+        .insert_oidc_code(&code, &session_digest, &new_code)
+        .await
+        .unwrap());
 
     let auth_resp = http
         .post(format!("{base}{TOKEN}"))
@@ -313,10 +308,7 @@ async fn id_claims_carries_sid_matching_family_id_for_auth_code_and_device_code(
     let dev_id_claims: IdClaims = serde_json::from_value(unverified_claims(dev_id_token)).unwrap();
     assert_eq!(dev_id_claims.sid.as_deref(), Some(dev_access.sid.as_str()));
 
-    let _ = http
-        .post(format!("{base}{DEVICE_AUTHORIZATION}"))
-        .send()
-        .await;
+    let _ = http.post(format!("{base}{DEVICE_AUTHORIZATION}")).send().await;
     cleanup_user(&pool, &uid).await;
     delete_client(&pool, &auth_client).await;
     delete_client(&pool, &dev_client).await;
@@ -347,7 +339,10 @@ async fn refuse_stale_wave_b_columns_rejects_any_missing_column() {
             format!("{base}{extra}")
         };
         [
-            format!("CREATE TABLE {schema}.users ({})", cols_for("users", "id uuid PRIMARY KEY")),
+            format!(
+                "CREATE TABLE {schema}.users ({})",
+                cols_for("users", "id uuid PRIMARY KEY")
+            ),
             format!(
                 "CREATE TABLE {schema}.oidc_codes ({})",
                 cols_for("oidc_codes", "code_digest bytea PRIMARY KEY")
@@ -379,7 +374,10 @@ async fn refuse_stale_wave_b_columns_rejects_any_missing_column() {
 
     for (table, column, res) in refusals {
         let err = res.expect_err(column).to_string();
-        assert!(err.contains(&format!("{schema}.{table} has no {column} column")), "{err}");
+        assert!(
+            err.contains(&format!("{schema}.{table} has no {column} column")),
+            "{err}"
+        );
         assert!(err.contains(&format!("DROP SCHEMA {schema} CASCADE;")), "{err}");
     }
     complete.expect("schema with all Wave B columns must pass");

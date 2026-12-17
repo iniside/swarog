@@ -9,10 +9,12 @@ use crate::client::{LoreClient, Revision};
 use crate::reconcile::{Branch, READ_DEADLINE};
 use crate::revisions::LorehubRevisions;
 use crate::token::TokenCache;
+use lore_wire::lore::model::v1::Repository as WireRepository;
 use lore_wire::lore::model::v1::RevisionItem;
 use lore_wire::lore::revision::v1::revision_list_request::Start;
-use lore_wire::lore::model::v1::Repository as WireRepository;
-use lorehubapi::{BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH};
+use lorehubapi::{
+    BranchHead, DefaultBranch, MergedHeads, MergedMatch, Revisions, MAX_CANDIDATES, NO_HEAD, UNKNOWN_BRANCH,
+};
 use opsapi::Status;
 use tokio::time::Instant;
 
@@ -68,22 +70,52 @@ async fn branch_get_and_revision_list_carry_partition_bearer_and_deadline() {
     };
     fake.state.lock().unwrap().revisions = vec![item];
     let config = http_config(addr);
-    let lore = LoreClient::new(&config, Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config))).unwrap();
+    let lore = LoreClient::new(
+        &config,
+        Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config)),
+    )
+    .unwrap();
 
     let main = lore.branch_get(&REPO, &MAIN).await.unwrap();
-    assert_eq!(main, Some(Branch { id: MAIN.to_vec(), name: "main".into(), head: HEAD_A.to_vec(), fork_point: None }));
+    assert_eq!(
+        main,
+        Some(Branch {
+            id: MAIN.to_vec(),
+            name: "main".into(),
+            head: HEAD_A.to_vec(),
+            fork_point: None
+        })
+    );
     let page = lore.revision_list(&REPO, b"sig-4").await.unwrap();
-    assert_eq!(page, Some(vec![Revision { signature: b"sig-4".to_vec(), metadata: b"meta-4".to_vec(), state: b"state-4".to_vec() }]));
-    assert_eq!(lore.revision_list(&REPO, b"sig-5").await.unwrap(), None, "an unknown revision");
+    assert_eq!(
+        page,
+        Some(vec![Revision {
+            signature: b"sig-4".to_vec(),
+            metadata: b"meta-4".to_vec(),
+            state: b"state-4".to_vec()
+        }])
+    );
+    assert_eq!(
+        lore.revision_list(&REPO, b"sig-5").await.unwrap(),
+        None,
+        "an unknown revision"
+    );
 
-    let starts: Vec<_> = [b"sig-4", b"sig-5"].map(|anchor| Some(Start::Signature(anchor.to_vec().into()))).into();
+    let starts: Vec<_> = [b"sig-4", b"sig-5"]
+        .map(|anchor| Some(Start::Signature(anchor.to_vec().into())))
+        .into();
     assert_eq!(fake.state.lock().unwrap().revision_starts, starts);
     let seen = fake.seen();
-    assert_eq!(seen.iter().map(|s| s.method).collect::<Vec<_>>(), ["BranchGet", "RevisionList", "RevisionList"]);
+    assert_eq!(
+        seen.iter().map(|s| s.method).collect::<Vec<_>>(),
+        ["BranchGet", "RevisionList", "RevisionList"]
+    );
     for call in seen {
         assert_eq!(call.partition.as_deref(), Some(&REPO[..]), "{}", call.method);
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"), "{}", call.method);
-        let timeout = call.timeout.unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
+        let timeout = call
+            .timeout
+            .unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
         assert_eq!(grpc_timeout(&timeout), READ_DEADLINE, "{}", call.method);
     }
 }
@@ -94,19 +126,51 @@ async fn branch_head_answers_a_live_branch_and_not_found_otherwise() {
     let revisions = revisions_over(Some(addr));
     let repository = crate::service::to_hex(&REPO);
 
-    let main = revisions.branch_head(repository.clone(), crate::service::to_hex(&MAIN)).await.unwrap();
-    assert_eq!(main, BranchHead { name: "main".into(), head: crate::service::to_hex(&HEAD_A) });
-    let e = revisions.branch_head(repository.clone(), crate::service::to_hex(&EMPTY)).await.unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, NO_HEAD), "an all-zero head is no head");
-    let e = revisions.branch_head(repository.clone(), crate::service::to_hex(&ODD)).await.unwrap_err();
+    let main = revisions
+        .branch_head(repository.clone(), crate::service::to_hex(&MAIN))
+        .await
+        .unwrap();
+    assert_eq!(
+        main,
+        BranchHead {
+            name: "main".into(),
+            head: crate::service::to_hex(&HEAD_A)
+        }
+    );
+    let e = revisions
+        .branch_head(repository.clone(), crate::service::to_hex(&EMPTY))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::NotFound, NO_HEAD),
+        "an all-zero head is no head"
+    );
+    let e = revisions
+        .branch_head(repository.clone(), crate::service::to_hex(&ODD))
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Internal, "a head that is not 32 bytes: {e:?}");
-    let e = revisions.branch_head(repository.clone(), crate::service::to_hex(&BLANK)).await.unwrap_err();
-    assert_eq!(e.status, Status::Internal, "only 32 zero bytes is no head, an empty one is not: {e:?}");
+    let e = revisions
+        .branch_head(repository.clone(), crate::service::to_hex(&BLANK))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.status,
+        Status::Internal,
+        "only 32 zero bytes is no head, an empty one is not: {e:?}"
+    );
     for (branch, what) in [([9u8; 16], "an unknown branch"), (GONE, "a deleted branch")] {
-        let e = revisions.branch_head(repository.clone(), crate::service::to_hex(&branch)).await.unwrap_err();
+        let e = revisions
+            .branch_head(repository.clone(), crate::service::to_hex(&branch))
+            .await
+            .unwrap_err();
         assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, UNKNOWN_BRANCH), "{what}");
     }
-    let e = revisions.branch_head("7".repeat(31), crate::service::to_hex(&MAIN)).await.unwrap_err();
+    let e = revisions
+        .branch_head("7".repeat(31), crate::service::to_hex(&MAIN))
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Invalid, "{e:?}");
     let e = revisions.branch_head(repository, "MAIN".into()).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid, "{e:?}");
@@ -136,23 +200,47 @@ async fn default_branch_answers_the_repositorys_default_and_none_without_one() {
     let hex = crate::service::to_hex;
 
     let main = revisions.default_branch(hex(&REPO)).await.unwrap();
-    assert_eq!(main, Some(DefaultBranch { branch: hex(&MAIN), name: "main".into() }));
-    for (repository, what) in [(none, "no default branch id"), (zero, "an all-zero id"), ([12; 16], "an unknown repository")] {
-        assert_eq!(revisions.default_branch(hex(&repository)).await.unwrap(), None, "{what}");
+    assert_eq!(
+        main,
+        Some(DefaultBranch {
+            branch: hex(&MAIN),
+            name: "main".into()
+        })
+    );
+    for (repository, what) in [
+        (none, "no default branch id"),
+        (zero, "an all-zero id"),
+        ([12; 16], "an unknown repository"),
+    ] {
+        assert_eq!(
+            revisions.default_branch(hex(&repository)).await.unwrap(),
+            None,
+            "{what}"
+        );
     }
     let e = revisions.default_branch(hex(&odd)).await.unwrap_err();
-    assert_eq!(e.status, Status::Internal, "a default branch id that is not 16 bytes: {e:?}");
+    assert_eq!(
+        e.status,
+        Status::Internal,
+        "a default branch id that is not 16 bytes: {e:?}"
+    );
     let e = revisions.default_branch("7".repeat(31)).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid, "{e:?}");
 
     let seen = fake.seen();
     let partitions: Vec<_> = seen.iter().map(|call| call.partition.clone()).collect();
     let asked = [REPO, none, zero, [12; 16], odd].map(|id| Some(id.to_vec()));
-    assert_eq!(partitions, asked, "each call names its repository; the malformed id never reaches loreserver");
+    assert_eq!(
+        partitions, asked,
+        "each call names its repository; the malformed id never reaches loreserver"
+    );
     for call in seen {
         assert_eq!(call.method, "RepositoryGet");
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"));
-        assert_eq!(grpc_timeout(call.timeout.as_deref().expect("a grpc-timeout")), READ_DEADLINE);
+        assert_eq!(
+            grpc_timeout(call.timeout.as_deref().expect("a grpc-timeout")),
+            READ_DEADLINE
+        );
     }
 }
 
@@ -162,35 +250,65 @@ async fn a_refused_token_is_unavailable() {
     let revisions = LorehubRevisions::default();
     let bridge = Bridge::new(http_config(addr), Mint::answering(vec![token("t2"), token("t3")]));
     revisions.wire(Some(Arc::new(bridge))).unwrap();
-    let e = revisions.branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN)).await.unwrap_err();
+    let e = revisions
+        .branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN))
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Unavailable, "{e:?}");
 }
 
 #[tokio::test]
 async fn without_a_loreserver_both_answer_unavailable() {
     let revisions = revisions_over(None);
-    let e = revisions.branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN)).await.unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
+    let e = revisions
+        .branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::Unavailable, crate::client::NO_LORESERVER)
+    );
     let repository = crate::service::to_hex(&REPO);
-    let e = revisions.merged_heads(repository.clone(), "ab".repeat(32), "cd".repeat(32), vec![]).await.unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
+    let e = revisions
+        .merged_heads(repository.clone(), "ab".repeat(32), "cd".repeat(32), vec![])
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::Unavailable, crate::client::NO_LORESERVER)
+    );
     let e = revisions.default_branch(repository).await.unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER));
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::Unavailable, crate::client::NO_LORESERVER)
+    );
 }
 
 #[tokio::test]
 async fn register_provides_revisions_under_its_key() {
     let (ctx, _module) = try_wired(Arc::new(Silent), env(&[])).unwrap();
-    let revisions = ctx.registry().require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY);
-    let e = revisions.branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN)).await.unwrap_err();
-    assert_eq!((e.status, e.msg.as_str()), (Status::Unavailable, crate::client::NO_LORESERVER), "no bridge configured");
+    let revisions = ctx
+        .registry()
+        .require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY);
+    let e = revisions
+        .branch_head(crate::service::to_hex(&REPO), crate::service::to_hex(&MAIN))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.status, e.msg.as_str()),
+        (Status::Unavailable, crate::client::NO_LORESERVER),
+        "no bridge configured"
+    );
     let mut server = edge::Server::new();
     for reg in ctx.contributions(edge::EDGE_SLOT) {
         reg.apply(&mut server);
     }
     let methods = server.methods();
     for method in ["lorehub.branchHead", "lorehub.mergedHeads", "lorehub.defaultBranch"] {
-        assert!(methods.iter().any(|m| m == method), "init serves {method} on the internal edge: {methods:?}");
+        assert!(
+            methods.iter().any(|m| m == method),
+            "init serves {method} on the internal edge: {methods:?}"
+        );
     }
 }
 
@@ -220,7 +338,9 @@ async fn merged_heads(
     candidates: &[&RevisionItem],
 ) -> Result<MergedHeads, opsapi::Error> {
     let candidates = candidates.iter().map(|item| hex(item)).collect();
-    revisions.merged_heads(crate::service::to_hex(&REPO), hex(head), stop_at, candidates).await
+    revisions
+        .merged_heads(crate::service::to_hex(&REPO), hex(head), stop_at, candidates)
+        .await
 }
 
 fn found(expected: &[(&RevisionItem, &RevisionItem)], truncated: bool) -> MergedHeads {
@@ -228,7 +348,10 @@ fn found(expected: &[(&RevisionItem, &RevisionItem)], truncated: bool) -> Merged
         merged: expected.iter().map(|(source, _)| hex(source)).collect(),
         matches: expected
             .iter()
-            .map(|(source, merge)| MergedMatch { source_head: hex(source), merge_revision: hex(merge) })
+            .map(|(source, merge)| MergedMatch {
+                source_head: hex(source),
+                merge_revision: hex(merge),
+            })
             .collect(),
         truncated,
     }
@@ -269,7 +392,9 @@ async fn reversed_parents_walk_the_source_and_stop_at_stop_at_as_a_parent() {
     let known = vec![before.clone(), t0.clone(), s0.clone(), s1.clone(), m.clone()];
     let (_fake, revisions) = history(known, vec![]).await;
     // `s0` is merged with `s1`; `before` is `stop_at`'s parent, reached only past it.
-    let answer = merged_heads(&revisions, &m, hex(&t0), &[&s1, &s0, &before]).await.unwrap();
+    let answer = merged_heads(&revisions, &m, hex(&t0), &[&s1, &s0, &before])
+        .await
+        .unwrap();
     assert_eq!(answer, found(&[(&s1, &s1), (&s0, &s0)], false));
 }
 
@@ -285,9 +410,21 @@ async fn a_source_merged_into_a_branch_merged_later_is_reached() {
     let m = revision_item(6, [sig(&t0), sig(&x3)]);
     let t1 = revision_item(7, [sig(&m), ZERO]);
     let other = revision_item(8, [sig(&t0), ZERO]);
-    let known = vec![t0.clone(), s1.clone(), x0, x1, x2, x3.clone(), m.clone(), t1.clone(), other.clone()];
+    let known = vec![
+        t0.clone(),
+        s1.clone(),
+        x0,
+        x1,
+        x2,
+        x3.clone(),
+        m.clone(),
+        t1.clone(),
+        other.clone(),
+    ];
     let (_fake, revisions) = history(known, vec![]).await;
-    let answer = merged_heads(&revisions, &t1, hex(&t0), &[&s1, &other, &x3]).await.unwrap();
+    let answer = merged_heads(&revisions, &t1, hex(&t0), &[&s1, &other, &x3])
+        .await
+        .unwrap();
     assert_eq!(answer, found(&[(&s1, &m), (&x3, &m)], false));
 }
 
@@ -306,7 +443,10 @@ async fn a_side_branch_forked_below_stop_at_ends_at_stop_at_history() {
     let answer = merged_heads(&revisions, &m, hex(&base), &[&f, &r0]).await.unwrap();
     assert_eq!(answer, found(&[(&f, &m)], false));
     let starts = fake.state.lock().unwrap().revision_starts.len();
-    assert_eq!(starts, 2, "head's page holds stop_at's history; f's side costs one call");
+    assert_eq!(
+        starts, 2,
+        "head's page holds stop_at's history; f's side costs one call"
+    );
 }
 
 #[tokio::test]
@@ -346,19 +486,35 @@ async fn no_match_walks_to_the_first_revision() {
     let history_of = chain(4);
     let elsewhere = revision_item(9, [sig(&history_of[0]), ZERO]);
     let (fake, revisions) = history(history_of.clone(), vec![]).await;
-    let answer = merged_heads(&revisions, &history_of[3], "0".repeat(64), &[&elsewhere]).await.unwrap();
+    let answer = merged_heads(&revisions, &history_of[3], "0".repeat(64), &[&elsewhere])
+        .await
+        .unwrap();
     assert_eq!(answer, found(&[], false));
-    assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 1, "one page holds the whole chain");
+    assert_eq!(
+        fake.state.lock().unwrap().revision_starts.len(),
+        1,
+        "one page holds the whole chain"
+    );
 }
 
 #[tokio::test]
 async fn the_walk_stops_at_stop_at() {
     let c = chain(4);
     let (_fake, revisions) = history(c.clone(), vec![]).await;
-    let answer = merged_heads(&revisions, &c[3], hex(&c[2]), &[&c[1], &c[0], &c[2]]).await.unwrap();
-    assert_eq!(answer, found(&[(&c[2], &c[2])], false), "nothing below stop_at is tested");
+    let answer = merged_heads(&revisions, &c[3], hex(&c[2]), &[&c[1], &c[0], &c[2]])
+        .await
+        .unwrap();
+    assert_eq!(
+        answer,
+        found(&[(&c[2], &c[2])], false),
+        "nothing below stop_at is tested"
+    );
     let answer = merged_heads(&revisions, &c[3], "0".repeat(64), &[&c[0]]).await.unwrap();
-    assert_eq!(answer, found(&[(&c[0], &c[0])], false), "an all-zero stop_at walks to the first revision");
+    assert_eq!(
+        answer,
+        found(&[(&c[0], &c[0])], false),
+        "an all-zero stop_at walks to the first revision"
+    );
 }
 
 #[tokio::test]
@@ -367,18 +523,37 @@ async fn the_walk_answers_truncated_after_max_walk_revisions() {
     let long = chain(walk + 2);
     let (fake, revisions) = history(long.clone(), vec![]).await;
     let head = long.last().unwrap();
-    let answer = merged_heads(&revisions, head, "0".repeat(64), &[&long[0], &long[1]]).await.unwrap();
-    assert_eq!(answer, found(&[(&long[1], &long[1])], true), "the {walk}th revision's parent is tested, the first is past it");
-    assert!(fake.state.lock().unwrap().revision_starts.len() > 1, "the walk reads page after page");
+    let answer = merged_heads(&revisions, head, "0".repeat(64), &[&long[0], &long[1]])
+        .await
+        .unwrap();
+    assert_eq!(
+        answer,
+        found(&[(&long[1], &long[1])], true),
+        "the {walk}th revision's parent is tested, the first is past it"
+    );
+    assert!(
+        fake.state.lock().unwrap().revision_starts.len() > 1,
+        "the walk reads page after page"
+    );
 
     // A candidate outside the history keeps the walk going: it spends exactly the budget and
     // finds the queue empty.
     let exact = chain(walk);
     let elsewhere = revision_item(9999, [ZERO, ZERO]);
     let (_fake, revisions) = history(exact.clone(), vec![]).await;
-    let answer =
-        merged_heads(&revisions, exact.last().unwrap(), "0".repeat(64), &[&exact[0], &elsewhere]).await.unwrap();
-    assert_eq!(answer, found(&[(&exact[0], &exact[0])], false), "a history of exactly {walk} revisions is whole");
+    let answer = merged_heads(
+        &revisions,
+        exact.last().unwrap(),
+        "0".repeat(64),
+        &[&exact[0], &elsewhere],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        answer,
+        found(&[(&exact[0], &exact[0])], false),
+        "a history of exactly {walk} revisions is whole"
+    );
 }
 
 #[tokio::test]
@@ -388,7 +563,9 @@ async fn more_than_max_candidates_or_a_malformed_revision_is_invalid() {
     let many = vec![&t0; MAX_CANDIDATES + 1];
     let e = merged_heads(&revisions, &t0, hex(&t0), &many).await.unwrap_err();
     assert_eq!(e.status, Status::Invalid, "{e:?}");
-    let answer = merged_heads(&revisions, &t0, hex(&t0), &vec![&t0; MAX_CANDIDATES]).await.unwrap();
+    let answer = merged_heads(&revisions, &t0, hex(&t0), &vec![&t0; MAX_CANDIDATES])
+        .await
+        .unwrap();
     assert_eq!(answer.merged.len(), MAX_CANDIDATES);
     let repository = crate::service::to_hex(&REPO);
     let malformed = [
@@ -397,11 +574,17 @@ async fn more_than_max_candidates_or_a_malformed_revision_is_invalid() {
         (hex(&t0), hex(&t0), "x".into()),
     ];
     for (head, stop_at, candidate) in malformed {
-        let e = revisions.merged_heads(repository.clone(), head, stop_at, vec![candidate]).await.unwrap_err();
+        let e = revisions
+            .merged_heads(repository.clone(), head, stop_at, vec![candidate])
+            .await
+            .unwrap_err();
         assert_eq!(e.status, Status::Invalid, "{e:?}");
     }
     // The valid call's candidates are all its head, reached before any page is read.
-    assert!(fake.state.lock().unwrap().revision_starts.is_empty(), "an invalid call reads no page");
+    assert!(
+        fake.state.lock().unwrap().revision_starts.is_empty(),
+        "an invalid call reads no page"
+    );
 }
 
 #[tokio::test]
@@ -420,7 +603,13 @@ async fn a_state_that_does_not_check_out_is_internal() {
     let unknown = revision_item(6, [sig(&t0), ZERO]);
     let known = vec![t0.clone(), short.clone(), magic.clone(), format.clone(), forged.clone()];
     let (_fake, revisions) = history(known, vec![]).await;
-    let bad = [(&short, "length"), (&magic, "magic"), (&format, "format"), (&forged, "hash"), (&unknown, "unknown")];
+    let bad = [
+        (&short, "length"),
+        (&magic, "magic"),
+        (&format, "format"),
+        (&forged, "hash"),
+        (&unknown, "unknown"),
+    ];
     for (head, what) in bad {
         let e = merged_heads(&revisions, head, hex(&t0), &[&t0]).await.unwrap_err();
         assert_eq!(e.status, Status::Internal, "{what}: {e:?}");
@@ -429,7 +618,9 @@ async fn a_state_that_does_not_check_out_is_internal() {
     // A bad state behind a merge fails the walk too, never answering without the candidate.
     let hopped = revision_item(7, [sig(&t0), sig(&forged)]);
     let (_fake, revisions) = history(vec![t0.clone(), forged.clone(), hopped.clone()], vec![]).await;
-    let e = merged_heads(&revisions, &hopped, hex(&t0), &[&unknown]).await.unwrap_err();
+    let e = merged_heads(&revisions, &hopped, hex(&t0), &[&unknown])
+        .await
+        .unwrap_err();
     assert!(e.status == Status::Internal && e.msg.contains(&hex(&forged)), "{e:?}");
 }
 
@@ -438,12 +629,20 @@ async fn history_client(known: Vec<RevisionItem>) -> (FakeLore, LoreClient) {
     let (fake, addr) = serve_fake().await;
     fake.state.lock().unwrap().revisions = known;
     let config = http_config(addr);
-    let lore = LoreClient::new(&config, Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config))).unwrap();
+    let lore = LoreClient::new(
+        &config,
+        Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config)),
+    )
+    .unwrap();
     (fake, lore)
 }
 
 fn budget(revisions: usize, calls: usize) -> Budget {
-    Budget { revisions, calls, deadline: Instant::now() + std::time::Duration::from_secs(3600) }
+    Budget {
+        revisions,
+        calls,
+        deadline: Instant::now() + std::time::Duration::from_secs(3600),
+    }
 }
 
 /// `count` branches off `t0`, each merged in turn into the target: the target's own page holds
@@ -472,15 +671,22 @@ async fn the_walk_answers_truncated_when_its_calls_are_spent() {
     let wanted: Vec<[u8; 32]> = branches.iter().map(sig).collect();
     // Phase 1 reads head's page; Phase 2 walks oldest-merge-first, so two calls read head's page
     // and the first branch's, leaving the second reached and the third unvisited.
-    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 2)).await.unwrap();
+    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 2))
+        .await
+        .unwrap();
     assert_eq!(
         answer,
-        (vec![Some(sig(&merge_commits[0])), Some(sig(&merge_commits[1])), None], true),
+        (
+            vec![Some(sig(&merge_commits[0])), Some(sig(&merge_commits[1])), None],
+            true
+        ),
         "the second branch is reached, not read"
     );
     assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2);
 
-    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 4)).await.unwrap();
+    let answer = ancestry::merged(&lore, &REPO, sig(head), ZERO, &wanted, budget(MAX_WALK, 4))
+        .await
+        .unwrap();
     let expected: Vec<Option<[u8; 32]>> = merge_commits.iter().map(|m| Some(sig(m))).collect();
     assert_eq!(answer, (expected, false), "three calls reach every branch");
     assert_eq!(fake.state.lock().unwrap().revision_starts.len(), 2 + 3);
@@ -491,9 +697,17 @@ async fn the_walk_answers_truncated_when_its_revisions_are_spent() {
     let c = chain(4);
     let (_fake, lore) = history_client(c.clone()).await;
     let wanted = [sig(&c[0]), sig(&c[1])];
-    let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(2, MAX_CALLS)).await.unwrap();
-    assert_eq!(answer, (vec![None, Some(sig(&c[1]))], true), "c[1] is reached as the parent of the second walked");
-    let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(4, MAX_CALLS)).await.unwrap();
+    let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(2, MAX_CALLS))
+        .await
+        .unwrap();
+    assert_eq!(
+        answer,
+        (vec![None, Some(sig(&c[1]))], true),
+        "c[1] is reached as the parent of the second walked"
+    );
+    let answer = ancestry::merged(&lore, &REPO, sig(&c[3]), ZERO, &wanted, budget(4, MAX_CALLS))
+        .await
+        .unwrap();
     assert_eq!(answer, (vec![Some(sig(&c[0])), Some(sig(&c[1]))], false));
 }
 
@@ -502,11 +716,26 @@ async fn the_walk_is_unavailable_past_its_deadline() {
     let c = chain(2);
     let (_fake, lore) = history_client(c.clone()).await;
     // A deadline already passed gives up the first call: no page answers before it.
-    let spent = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: Instant::now() };
-    let e = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], spent).await.unwrap_err();
-    assert_eq!(e.status, Status::Unavailable, "a slow loreserver is retried, not a size limit: {e:?}");
-    assert!(e.msg.contains("ancestry walk ran past its"), "the walk's own deadline, not a call error: {e:?}");
-    let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request()).await.unwrap();
+    let spent = Budget {
+        revisions: MAX_WALK,
+        calls: MAX_CALLS,
+        deadline: Instant::now(),
+    };
+    let e = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], spent)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.status,
+        Status::Unavailable,
+        "a slow loreserver is retried, not a size limit: {e:?}"
+    );
+    assert!(
+        e.msg.contains("ancestry walk ran past its"),
+        "the walk's own deadline, not a call error: {e:?}"
+    );
+    let answer = ancestry::merged(&lore, &REPO, sig(&c[1]), ZERO, &[sig(&c[0])], Budget::per_request())
+        .await
+        .unwrap();
     assert_eq!(answer, (vec![Some(sig(&c[0]))], false));
 }
 
@@ -525,7 +754,11 @@ async fn merged_heads_reports_exact_merge_revisions_across_topologies() {
     let m_push = revision_item(4, [sig(&t0), sig(&s1)]);
     let above1 = revision_item(5, [sig(&m_push), ZERO]);
     let head = revision_item(6, [sig(&above1), ZERO]);
-    let (_fake, revisions) = history(vec![t0.clone(), s1.clone(), m_push.clone(), above1, head.clone()], vec![]).await;
+    let (_fake, revisions) = history(
+        vec![t0.clone(), s1.clone(), m_push.clone(), above1, head.clone()],
+        vec![],
+    )
+    .await;
     let answer = merged_heads(&revisions, &head, hex(&t0), &[&s1]).await.unwrap();
     assert_eq!(answer, found(&[(&s1, &m_push)], false));
 
@@ -538,9 +771,20 @@ async fn merged_heads_reports_exact_merge_revisions_across_topologies() {
     let b = revision_item(15, [sig(&a), ZERO]);
     let f2 = revision_item(16, [sig(&c0), ZERO]);
     let m2 = revision_item(17, [sig(&b), sig(&f2)]);
-    let known = vec![base.clone(), f0.clone(), m0.clone(), c0.clone(), a, b, f2.clone(), m2.clone()];
+    let known = vec![
+        base.clone(),
+        f0.clone(),
+        m0.clone(),
+        c0.clone(),
+        a,
+        b,
+        f2.clone(),
+        m2.clone(),
+    ];
     let (_fake, revisions) = history(known, vec![]).await;
-    let answer = merged_heads(&revisions, &m2, hex(&base), &[&c0, &f2, &f0]).await.unwrap();
+    let answer = merged_heads(&revisions, &m2, hex(&base), &[&c0, &f2, &f0])
+        .await
+        .unwrap();
     assert_eq!(answer, found(&[(&c0, &c0), (&f2, &m2), (&f0, &m0)], false));
 
     // (e) F2 branching from an earlier feature F1 merged at M1 before M2
@@ -564,7 +808,12 @@ async fn line_of(
     budget: &mut Budget,
 ) -> (Vec<[u8; 32]>, bool) {
     let (line, truncated) = ancestry::first_parent_line(lore, &REPO, sig(head), stop_at, max, budget).await;
-    (line.iter().map(|revision| <[u8; 32]>::try_from(revision.signature.as_slice()).unwrap()).collect(), truncated)
+    (
+        line.iter()
+            .map(|revision| <[u8; 32]>::try_from(revision.signature.as_slice()).unwrap())
+            .collect(),
+        truncated,
+    )
 }
 
 #[tokio::test]
@@ -581,11 +830,22 @@ async fn the_first_parent_line_never_walks_a_merged_parent_or_a_page_item() {
     fake.state.lock().unwrap().newer = vec![newer.clone(), s2.clone()];
     let mut spent = budget(MAX_WALK, MAX_CALLS);
     let (line, truncated) = ancestry::first_parent_line(&lore, &REPO, sig(&n), ZERO, MAX_WALK, &mut spent).await;
-    let signatures: Vec<[u8; 32]> = line.iter().map(|r| r.signature.as_slice().try_into().unwrap()).collect();
-    assert_eq!((signatures, truncated), (vec![sig(&n), sig(&m), sig(&t0)], false), "the merge's s2 and s1 are not on the line");
+    let signatures: Vec<[u8; 32]> = line
+        .iter()
+        .map(|r| r.signature.as_slice().try_into().unwrap())
+        .collect();
+    assert_eq!(
+        (signatures, truncated),
+        (vec![sig(&n), sig(&m), sig(&t0)], false),
+        "the merge's s2 and s1 are not on the line"
+    );
     assert_eq!(line[0].metadata, b"meta-n", "a revision carries its metadata");
     assert_eq!(line[0].state, n.state.to_vec(), "and the state that checked out");
-    assert_eq!((spent.revisions, spent.calls), (MAX_WALK - 3, MAX_CALLS - 1), "one page held the line");
+    assert_eq!(
+        (spent.revisions, spent.calls),
+        (MAX_WALK - 3, MAX_CALLS - 1),
+        "one page held the line"
+    );
 }
 
 #[tokio::test]
@@ -594,12 +854,28 @@ async fn the_first_parent_line_ends_before_stop_at_and_at_max() {
     let (_fake, lore) = history_client(c.clone()).await;
     let mut spent = budget(MAX_WALK, MAX_CALLS);
     let answer = line_of(&lore, &c[4], sig(&c[1]), MAX_WALK, &mut spent).await;
-    assert_eq!(answer, (vec![sig(&c[4]), sig(&c[3]), sig(&c[2])], false), "stop_at itself is not on the line");
-    assert_eq!(line_of(&lore, &c[4], sig(&c[4]), MAX_WALK, &mut spent).await, (vec![], false), "no push, no line");
-    assert_eq!(line_of(&lore, &c[4], ZERO, MAX_WALK, &mut spent).await.0.len(), 5, "no stop_at reads to the first");
+    assert_eq!(
+        answer,
+        (vec![sig(&c[4]), sig(&c[3]), sig(&c[2])], false),
+        "stop_at itself is not on the line"
+    );
+    assert_eq!(
+        line_of(&lore, &c[4], sig(&c[4]), MAX_WALK, &mut spent).await,
+        (vec![], false),
+        "no push, no line"
+    );
+    assert_eq!(
+        line_of(&lore, &c[4], ZERO, MAX_WALK, &mut spent).await.0.len(),
+        5,
+        "no stop_at reads to the first"
+    );
 
     let answer = line_of(&lore, &c[4], ZERO, 2, &mut spent).await;
-    assert_eq!(answer, (vec![sig(&c[4]), sig(&c[3])], true), "max stops a line that goes on");
+    assert_eq!(
+        answer,
+        (vec![sig(&c[4]), sig(&c[3])], true),
+        "max stops a line that goes on"
+    );
     let answer = line_of(&lore, &c[4], sig(&c[1]), 3, &mut spent).await;
     assert_eq!(answer.1, false, "max reached right at stop_at is the whole line");
     let answer = line_of(&lore, &c[4], ZERO, 5, &mut spent).await;
@@ -615,7 +891,11 @@ async fn a_stop_at_off_the_first_parent_line_truncates_it() {
     let (_fake, lore) = history_client(vec![t0.clone(), s1.clone(), m.clone()]).await;
     let mut spent = budget(MAX_WALK, MAX_CALLS);
     let answer = line_of(&lore, &m, sig(&s1), MAX_WALK, &mut spent).await;
-    assert_eq!(answer, (vec![sig(&m), sig(&t0)], true), "the first revision without stop_at is not the whole line");
+    assert_eq!(
+        answer,
+        (vec![sig(&m), sig(&t0)], true),
+        "the first revision without stop_at is not the whole line"
+    );
 }
 
 #[tokio::test]
@@ -624,24 +904,44 @@ async fn a_spent_budget_truncates_the_first_parent_line() {
     let (_fake, lore) = history_client(c.clone()).await;
     let mut shared = budget(3, MAX_CALLS);
     let answer = line_of(&lore, &c[3], ZERO, MAX_WALK, &mut shared).await;
-    assert_eq!(answer, (vec![sig(&c[3]), sig(&c[2]), sig(&c[1])], true), "the budget's revisions stop it");
+    assert_eq!(
+        answer,
+        (vec![sig(&c[3]), sig(&c[2]), sig(&c[1])], true),
+        "the budget's revisions stop it"
+    );
     assert_eq!(shared.revisions, 0);
     // A second walk on the same budget reads nothing.
     assert_eq!(line_of(&lore, &c[1], ZERO, MAX_WALK, &mut shared).await, (vec![], true));
 
     let mut no_calls = budget(MAX_WALK, 0);
-    assert_eq!(line_of(&lore, &c[3], ZERO, MAX_WALK, &mut no_calls).await, (vec![], true), "no call left");
+    assert_eq!(
+        line_of(&lore, &c[3], ZERO, MAX_WALK, &mut no_calls).await,
+        (vec![], true),
+        "no call left"
+    );
     // A passed deadline is truncated, not an error: a push event never fails on its line.
     // Timeout polls the call first, but a gRPC call is never ready on its first poll, so the
     // passed deadline gives it up before any answer.
     let (_fake, lore) = history_client(c.clone()).await;
     let passed = Instant::now() - std::time::Duration::from_secs(1);
-    let mut late = Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: passed };
-    assert_eq!(line_of(&lore, &c[3], ZERO, MAX_WALK, &mut late).await, (vec![], true), "past the deadline");
+    let mut late = Budget {
+        revisions: MAX_WALK,
+        calls: MAX_CALLS,
+        deadline: passed,
+    };
+    assert_eq!(
+        line_of(&lore, &c[3], ZERO, MAX_WALK, &mut late).await,
+        (vec![], true),
+        "past the deadline"
+    );
     assert_eq!(late.calls, MAX_CALLS - 1, "the call given up is spent");
     // A state that does not check out ends the line there, truncated.
     let forged = signed(9, vec![0; 320]);
     let (_fake, lore) = history_client(vec![forged.clone()]).await;
     let mut fresh = budget(MAX_WALK, MAX_CALLS);
-    assert_eq!(line_of(&lore, &forged, ZERO, MAX_WALK, &mut fresh).await, (vec![], true), "a bad state");
+    assert_eq!(
+        line_of(&lore, &forged, ZERO, MAX_WALK, &mut fresh).await,
+        (vec![], true),
+        "a bad state"
+    );
 }

@@ -163,13 +163,12 @@ impl Pipe {
         if config.statement_timeout < Duration::from_millis(1) {
             return Err(Error::Config("statement_timeout must be at least 1 ms".to_string()));
         }
-        let mut pg: tokio_postgres::Config =
-            dsn.parse().map_err(|e: tokio_postgres::Error| {
-                Error::Config(match std::error::Error::source(&e) {
-                    Some(cause) => format!("DSN: {e}: {cause}"),
-                    None => format!("DSN: {e}"),
-                })
-            })?;
+        let mut pg: tokio_postgres::Config = dsn.parse().map_err(|e: tokio_postgres::Error| {
+            Error::Config(match std::error::Error::source(&e) {
+                Some(cause) => format!("DSN: {e}: {cause}"),
+                None => format!("DSN: {e}"),
+            })
+        })?;
         match pg.get_ssl_mode() {
             SslMode::Disable => {}
             mode => return Err(Error::Tls(mode)),
@@ -183,8 +182,7 @@ impl Pipe {
             [port] => *port,
             _ => return Err(Error::Config("the DSN must name at most one port".to_string())),
         };
-        let statement_timeout =
-            format!("-c statement_timeout={}", config.statement_timeout.as_millis());
+        let statement_timeout = format!("-c statement_timeout={}", config.statement_timeout.as_millis());
         let options = match pg.get_options() {
             Some(options) => format!("{options} {statement_timeout}"),
             None => statement_timeout,
@@ -259,7 +257,10 @@ impl Pipe {
     pub async fn query_opt(&self, sql: &str, params: &[Param<'_>]) -> Result<Option<Row>, Error> {
         let mut rows = self.query(sql, params).await?;
         if rows.len() > 1 {
-            return Err(Error::RowCount { expected: "at most one row", returned: rows.len() });
+            return Err(Error::RowCount {
+                expected: "at most one row",
+                returned: rows.len(),
+            });
         }
         Ok(rows.pop())
     }
@@ -269,7 +270,10 @@ impl Pipe {
         let returned = rows.len();
         match <[Row; 1]>::try_from(rows) {
             Ok([row]) => Ok(row),
-            Err(_) => Err(Error::RowCount { expected: "one row", returned }),
+            Err(_) => Err(Error::RowCount {
+                expected: "one row",
+                returned,
+            }),
         }
     }
 
@@ -302,11 +306,7 @@ impl Pipe {
         self.inner.tx_pool.close();
     }
 
-    async fn prepared(
-        &self,
-        sql: &str,
-        params: &[Param<'_>],
-    ) -> Result<(Arc<Live>, Statement), Error> {
+    async fn prepared(&self, sql: &str, params: &[Param<'_>]) -> Result<(Arc<Live>, Statement), Error> {
         let live = self.client().await?;
         let types: Vec<Type> = params.iter().map(|(_, ty)| ty.clone()).collect();
         let cached = live
@@ -320,8 +320,7 @@ impl Pipe {
             Some(statement) => statement,
             None => {
                 let statement = live.client.prepare_typed(sql, &types).await.map_err(Error::Db)?;
-                live
-                    .statements
+                live.statements
                     .lock()
                     .unwrap()
                     .entry(sql.to_string())
@@ -356,17 +355,19 @@ impl Pipe {
             match &state.dialing {
                 Some(dial) => dial.clone(),
                 None => {
-                    let guard = DialGuard { inner: self.inner.clone(), index, settled: false };
+                    let guard = DialGuard {
+                        inner: self.inner.clone(),
+                        index,
+                        settled: false,
+                    };
                     let task = tokio::spawn(async move {
                         let outcome = dial(guard.inner.dial.clone()).await;
                         guard.settle(&outcome);
                         outcome
                     });
-                    let dial = async move {
-                        task.await.unwrap_or_else(|e| Err(Arc::new(DialError::Task(e))))
-                    }
-                    .boxed()
-                    .shared();
+                    let dial = async move { task.await.unwrap_or_else(|e| Err(Arc::new(DialError::Task(e)))) }
+                        .boxed()
+                        .shared();
                     state.dialing = Some(dial.clone());
                     dial
                 }
@@ -439,7 +440,10 @@ async fn dial(spec: Arc<DialSpec>) -> Result<Arc<Live>, Arc<DialError>> {
     spec.counters.dials.fetch_add(1, Ordering::Relaxed);
     let connect = async {
         let stream = socket(&spec).await?;
-        let stream = Counted { stream, counters: spec.counters.clone() };
+        let stream = Counted {
+            stream,
+            counters: spec.counters.clone(),
+        };
         spec.config.connect_raw(stream, NoTls).await.map_err(DialError::Pg)
     };
     let (client, connection) = tokio::time::timeout(spec.connect_timeout, connect)
@@ -474,12 +478,7 @@ async fn socket(spec: &DialSpec) -> Result<TcpStream, DialError> {
     }
     if spec.config.get_keepalives() {
         let mut keepalive = TcpKeepalive::new().with_time(spec.config.get_keepalives_idle());
-        #[cfg(not(any(
-            target_os = "aix",
-            target_os = "redox",
-            target_os = "solaris",
-            target_os = "openbsd"
-        )))]
+        #[cfg(not(any(target_os = "aix", target_os = "redox", target_os = "solaris", target_os = "openbsd")))]
         if let Some(interval) = spec.config.get_keepalives_interval() {
             keepalive = keepalive.with_interval(interval);
         }

@@ -159,14 +159,8 @@ impl Invalidation {
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        assert!(
-            !channel.is_empty(),
-            "invalidation channel must not be empty"
-        );
-        assert!(
-            !name.is_empty(),
-            "invalidation callback name must not be empty"
-        );
+        assert!(!channel.is_empty(), "invalidation channel must not be empty");
+        assert!(!name.is_empty(), "invalidation callback name must not be empty");
 
         let mut regs = self.regs.lock().unwrap();
         if regs.iter().any(|registration| registration.name == name) {
@@ -379,18 +373,9 @@ impl InvalidationPlane {
 
         let (stop_tx, stop_rx) = watch::channel(false);
         let tasks = vec![
-            tokio::spawn(listen(
-                self.listen_dsn.clone(),
-                channels,
-                ctx.clone(),
-                stop_rx.clone(),
-            )),
+            tokio::spawn(listen(self.listen_dsn.clone(), channels, ctx.clone(), stop_rx.clone())),
             tokio::spawn(poll_loop(ctx.clone(), self.poll, stop_rx.clone())),
-            tokio::spawn(gauges::refresh_loop(
-                self.gauges.clone(),
-                self.health.clone(),
-                stop_rx,
-            )),
+            tokio::spawn(gauges::refresh_loop(self.gauges.clone(), self.health.clone(), stop_rx)),
         ];
         self.stop = Some((stop_tx, tasks));
         Ok(())
@@ -432,12 +417,7 @@ impl InvalidationPlane {
 /// out to its channel's callbacks. A lost connection (a terminated backend / dropped
 /// session) surfaces from `try_recv` as `Ok(None)` or `Err` and drives a reconnect +
 /// heal; see the inner-loop comment for why `try_recv` (not `recv`) is required on darwin.
-async fn listen(
-    dsn: String,
-    channels: Vec<String>,
-    ctx: Arc<RunCtx>,
-    mut stop: watch::Receiver<bool>,
-) {
+async fn listen(dsn: String, channels: Vec<String>, ctx: Arc<RunCtx>, mut stop: watch::Receiver<bool>) {
     while !*stop.borrow() {
         let mut listener = match PgListener::connect(&dsn).await {
             Ok(l) => l,

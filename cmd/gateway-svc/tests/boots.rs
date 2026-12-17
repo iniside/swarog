@@ -36,8 +36,7 @@ fn gateway_svc_module_set_boots_and_every_http_provider_lands_in_peer_slot() {
     }
 
     let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
-    let providers: std::collections::BTreeSet<&str> =
-        peers.iter().map(|p| p.provider.as_str()).collect();
+    let providers: std::collections::BTreeSet<&str> = peers.iter().map(|p| p.provider.as_str()).collect();
     // Every stub in the real module set must land a peer entry. `Stub::name()` IS the provider
     // name, so the expectation is derived from `modules()` itself: this covers capability-only
     // providers (apikeys) that own no route and so never appear in `opscatalog`, and it does not

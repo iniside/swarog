@@ -317,7 +317,10 @@ impl Review {
     }
 
     fn svc(&self) -> Arc<Service> {
-        self.svc.get().expect("review.register must run before init/migrate").clone()
+        self.svc
+            .get()
+            .expect("review.register must run before init/migrate")
+            .clone()
     }
 }
 
@@ -334,10 +337,16 @@ impl Module for Review {
     }
 
     fn register(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("review requires a DB pool"))?.clone();
+        let pool = ctx
+            .db()
+            .ok_or_else(|| anyhow::anyhow!("review requires a DB pool"))?
+            .clone();
         let svc = Arc::new(Service::new(pool, ctx.bus().clone()));
-        self.svc.set(svc.clone()).map_err(|_| anyhow::anyhow!("review.register ran twice"))?;
-        ctx.registry().provide::<dyn User>(reviewapi::user_rpc::REGISTRY_KEY, svc);
+        self.svc
+            .set(svc.clone())
+            .map_err(|_| anyhow::anyhow!("review.register ran twice"))?;
+        ctx.registry()
+            .provide::<dyn User>(reviewapi::user_rpc::REGISTRY_KEY, svc);
         Ok(())
     }
 
@@ -422,10 +431,18 @@ impl Module for Review {
     fn init(&self, ctx: &Context) -> anyhow::Result<()> {
         let svc = self.svc();
         let registry = ctx.registry();
-        let _ = svc.query.set(registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY));
-        let _ = svc.revisions.set(registry.require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY));
-        let _ = svc.directory.set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
-        let _ = svc.agents.set(registry.require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY));
+        let _ = svc
+            .query
+            .set(registry.require::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY));
+        let _ = svc
+            .revisions
+            .set(registry.require::<dyn Revisions>(lorehubapi::revisions_rpc::REGISTRY_KEY));
+        let _ = svc
+            .directory
+            .set(registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY));
+        let _ = svc
+            .agents
+            .set(registry.require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY));
 
         for op in reviewapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
@@ -442,13 +459,17 @@ impl Module for Review {
         ctx.bus().on_tx(
             merge_checks::BRANCH_PUSHED_SUB,
             &lorehubevents::BRANCH_PUSHED,
-            move |delivery, e: lorehubevents::BranchPushed| merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e),
+            move |delivery, e: lorehubevents::BranchPushed| {
+                merge_checks::on_branch_pushed(pushed_svc.clone(), delivery, e)
+            },
         );
         let created_svc = self.svc();
         ctx.bus().on_tx(
             auto_open::BRANCH_CREATED_SUB,
             &lorehubevents::BRANCH_CREATED,
-            move |delivery, e: lorehubevents::BranchCreated| auto_open::on_branch_created(created_svc.clone(), delivery, e),
+            move |delivery, e: lorehubevents::BranchCreated| {
+                auto_open::on_branch_created(created_svc.clone(), delivery, e)
+            },
         );
         let planter = self.svc();
         ctx.bus().on_tx(
@@ -460,7 +481,9 @@ impl Module for Review {
         ctx.bus().on_tx(
             purge::REPOSITORY_CHANGED_SUB,
             &lorehubevents::REPOSITORY_CHANGED,
-            move |delivery, e: lorehubevents::RepositoryChanged| purge::on_repository_changed(planter.clone(), delivery, e),
+            move |delivery, e: lorehubevents::RepositoryChanged| {
+                purge::on_repository_changed(planter.clone(), delivery, e)
+            },
         );
         let sweeper = self.svc();
         ctx.bus().on_tx(

@@ -38,7 +38,9 @@ fn micros(elapsed: Duration) -> u64 {
 }
 
 pub fn unix_ms_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// One front's loop calls that ended inside one window.
@@ -111,7 +113,9 @@ impl FrontCounters {
     }
 
     fn stopped(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, u64>> {
-        self.users_stopped_by_close.lock().expect("loadgen: stopped-user tally poisoned")
+        self.users_stopped_by_close
+            .lock()
+            .expect("loadgen: stopped-user tally poisoned")
     }
 }
 
@@ -137,7 +141,11 @@ impl Stats {
         let mut windows = HashMap::new();
         for key in keys {
             windows.entry(key.0).or_insert_with(|| Mutex::new(BTreeMap::new()));
-            let cell = Cell { histogram: new_histogram(), ok: 0, failures: Vec::new() };
+            let cell = Cell {
+                histogram: new_histogram(),
+                ok: 0,
+                failures: Vec::new(),
+            };
             cells.insert(key, Mutex::new(cell));
             if key.0 != Front::Http {
                 fronts.entry(key.0).or_insert_with(FrontCounters::default);
@@ -146,11 +154,20 @@ impl Stats {
                 refresh_retries.insert(key.0, AtomicU64::new(0));
             }
         }
-        Stats { cells, fronts, refresh_retries, windows, users_started: AtomicU64::new(0), users_setup: AtomicU64::new(0) }
+        Stats {
+            cells,
+            fronts,
+            refresh_retries,
+            windows,
+            users_started: AtomicU64::new(0),
+            users_setup: AtomicU64::new(0),
+        }
     }
 
     pub fn front(&self, front: Front) -> &FrontCounters {
-        self.fronts.get(&front).unwrap_or_else(|| panic!("loadgen: no counters for front {}", front.name()))
+        self.fronts
+            .get(&front)
+            .unwrap_or_else(|| panic!("loadgen: no counters for front {}", front.name()))
     }
 
     pub fn user_stopped(&self, front: Front, close_code: &str) {
@@ -159,12 +176,18 @@ impl Stats {
 
     /// A refresh attempt repeated after an outcome that proves its token was not consumed.
     pub fn refresh_retried(&self, front: Front) {
-        let retries = self.refresh_retries.get(&front).unwrap_or_else(|| panic!("loadgen: no refresh cell for front {}", front.name()));
+        let retries = self
+            .refresh_retries
+            .get(&front)
+            .unwrap_or_else(|| panic!("loadgen: no refresh cell for front {}", front.name()));
         retries.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn users_stopped(&self) -> u64 {
-        self.fronts.values().map(|counters| counters.stopped().values().sum::<u64>()).sum()
+        self.fronts
+            .values()
+            .map(|counters| counters.stopped().values().sum::<u64>())
+            .sum()
     }
 
     pub fn record(&self, front: Front, op: &'static str, outcome: &Outcome, elapsed: Duration) {
@@ -172,13 +195,18 @@ impl Stats {
             .cells
             .get(&(front, op))
             .unwrap_or_else(|| panic!("loadgen: no stats cell for ({}, {op})", front.name()));
-        cell.lock().expect("loadgen: stats cell poisoned").record(outcome, elapsed);
+        cell.lock()
+            .expect("loadgen: stats cell poisoned")
+            .record(outcome, elapsed);
     }
 
     /// Counts a loop call that ended at `ended_unix_ms` in its front's window. The caller decides
     /// what a loop call is: the user's own setup and its refreshes are not.
     pub fn record_window(&self, front: Front, outcome: &Outcome, elapsed: Duration, ended_unix_ms: u64) {
-        let windows = self.windows.get(&front).unwrap_or_else(|| panic!("loadgen: no windows for front {}", front.name()));
+        let windows = self
+            .windows
+            .get(&front)
+            .unwrap_or_else(|| panic!("loadgen: no windows for front {}", front.name()));
         let start = ended_unix_ms - ended_unix_ms % WINDOW_MS;
         let mut windows = windows.lock().expect("loadgen: window tally poisoned");
         let tally = windows.entry(start).or_default();
@@ -189,8 +217,16 @@ impl Stats {
 
     /// Failed calls (ops and refreshes) plus failed connects no call recorded, so each failure counts once.
     pub fn failures(&self) -> u64 {
-        let calls: u64 = self.cells.values().map(|cell| cell.lock().expect("loadgen: stats cell poisoned").failed()).sum();
-        let connects: u64 = self.fronts.values().map(|counters| counters.connect_failures_outside_calls.load(Ordering::Relaxed)).sum();
+        let calls: u64 = self
+            .cells
+            .values()
+            .map(|cell| cell.lock().expect("loadgen: stats cell poisoned").failed())
+            .sum();
+        let connects: u64 = self
+            .fronts
+            .values()
+            .map(|counters| counters.connect_failures_outside_calls.load(Ordering::Relaxed))
+            .sum();
         calls + connects
     }
 
@@ -216,7 +252,10 @@ impl Stats {
             }
             let calls = OpReport::new(*front, op, &cell.histogram, cell.outcomes());
             if *op == REFRESH_OP {
-                let retries = self.refresh_retries.get(front).map_or(0, |retries| retries.load(Ordering::Relaxed));
+                let retries = self
+                    .refresh_retries
+                    .get(front)
+                    .map_or(0, |retries| retries.load(Ordering::Relaxed));
                 refresh.push(RefreshReport { retries, calls });
             } else {
                 ops.push(calls);
@@ -224,7 +263,11 @@ impl Stats {
         }
         ops.sort_by(|a, b| (a.front, &a.op).cmp(&(b.front, &b.op)));
         refresh.sort_by_key(|report| report.calls.front);
-        let mut fronts: Vec<FrontReport> = self.fronts.iter().map(|(front, counters)| counters.report(*front)).collect();
+        let mut fronts: Vec<FrontReport> = self
+            .fronts
+            .iter()
+            .map(|(front, counters)| counters.report(*front))
+            .collect();
         fronts.sort_by_key(|report| report.front);
         let mut windows = Vec::new();
         for (front, tallies) in &self.windows {
@@ -359,7 +402,9 @@ impl OpReport {
             ));
         }
         let mut histogram = self.decode_histogram()?;
-        histogram.add(other.decode_histogram()?).map_err(|err| format!("loadgen: merge histograms: {err:?}"))?;
+        histogram
+            .add(other.decode_histogram()?)
+            .map_err(|err| format!("loadgen: merge histograms: {err:?}"))?;
         let mut outcomes = std::mem::take(&mut self.outcomes);
         for (label, count) in &other.outcomes {
             *outcomes.entry(label.clone()).or_insert(0) += count;
@@ -371,12 +416,16 @@ impl OpReport {
 
 pub fn encode_histogram(histogram: &Histogram<u64>) -> String {
     let mut bytes = Vec::new();
-    V2Serializer::new().serialize(histogram, &mut bytes).expect("loadgen: serialize histogram into memory");
+    V2Serializer::new()
+        .serialize(histogram, &mut bytes)
+        .expect("loadgen: serialize histogram into memory");
     STANDARD.encode(bytes)
 }
 
 pub fn decode_histogram(encoded: &str) -> Result<Histogram<u64>, String> {
-    let bytes = STANDARD.decode(encoded).map_err(|err| format!("loadgen: histogram is not base64: {err}"))?;
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|err| format!("loadgen: histogram is not base64: {err}"))?;
     Deserializer::new()
         .deserialize(&mut bytes.as_slice())
         .map_err(|err| format!("loadgen: histogram does not decode: {err:?}"))

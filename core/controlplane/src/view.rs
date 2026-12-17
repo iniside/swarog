@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    DeclaredEnum, EntityRef, FormSpec, ReasonReq, Variants, DECLARED_ENUMS, EVENT_LOG_PAGE,
-    EVENT_LOG_PAGE_MODULE, PAGE_PARAM_SEARCH,
+    DeclaredEnum, EntityRef, FormSpec, ReasonReq, Variants, DECLARED_ENUMS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE,
+    PAGE_PARAM_SEARCH,
 };
 
 variants! {
@@ -34,7 +34,11 @@ pub fn purge_backlog_body(title: &str, pending: i64, oldest: &str, sweep_sub: &s
     if pending == 0 {
         return PanelBody::new(Primitive::AttentionItems(Vec::new()));
     }
-    let users = if pending == 1 { "1 user".to_string() } else { format!("{pending} users") };
+    let users = if pending == 1 {
+        "1 user".to_string()
+    } else {
+        format!("{pending} users")
+    };
     PanelBody::new(Primitive::AttentionItems(vec![AttentionItem {
         severity: Severity::Warn,
         title: title.to_string(),
@@ -254,7 +258,10 @@ pub struct Noun {
 
 impl Noun {
     pub fn new(one: &str, many: &str) -> Noun {
-        Noun { one: one.to_string(), many: many.to_string() }
+        Noun {
+            one: one.to_string(),
+            many: many.to_string(),
+        }
     }
 
     /// The form that agrees with `count`.
@@ -514,7 +521,15 @@ pub struct PanelBody {
 
 impl PanelBody {
     pub fn new(primitive: Primitive) -> PanelBody {
-        PanelBody { primitive, meta: None, heading: None, note: None, banner: None, foot: None, tag: None }
+        PanelBody {
+            primitive,
+            meta: None,
+            heading: None,
+            note: None,
+            banner: None,
+            foot: None,
+            tag: None,
+        }
     }
 }
 

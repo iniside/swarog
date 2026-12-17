@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use crate::input_inventory::{Exposure, InputKey};
 use crate::model::{
-    ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase,
-    OutageClass, Stance,
+    ArgonParams, CapCase, Convention, Entry, EnvCase, Fixture, InputPolicy, OutageCase, OutageClass, Stance,
 };
 
 fn na(why: &'static str) -> Stance {
@@ -27,12 +26,7 @@ fn widest_credential_cap() -> usize {
 /// the SAME two values, so a case cannot claim one (op, provider) and execute another; the
 /// probe drives the op itself (`accounts::conformance::conformance_credential_rejected`),
 /// never the cap helper under it.
-fn credential_case(
-    name: &'static str,
-    method: &'static str,
-    provider: &'static str,
-    cap: usize,
-) -> CapCase {
+fn credential_case(name: &'static str, method: &'static str, provider: &'static str, cap: usize) -> CapCase {
     let op = match method {
         "accounts.link" => accounts::conformance::CredentialOp::Link,
         "accounts.loginFederated" => accounts::conformance::CredentialOp::LoginFederated,
@@ -45,9 +39,7 @@ fn credential_case(
         writer: None,
         credential: Some((method, provider)),
         proves: &[],
-        probe: Arc::new(move |len| {
-            accounts::conformance::conformance_credential_rejected(op, provider, len)
-        }),
+        probe: Arc::new(move |len| accounts::conformance::conformance_credential_rejected(op, provider, len)),
     }
 }
 
@@ -859,9 +851,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("accounts.loginFederated", "provider")],
-                        probe: Arc::new(
-                            accounts::conformance::conformance_login_federated_provider_rejected,
-                        ),
+                        probe: Arc::new(accounts::conformance::conformance_login_federated_provider_rejected),
                     },
                     CapCase {
                         name: "accounts link provider name",
@@ -1068,9 +1058,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[],
-                        probe: Arc::new(
-                            accounts::conformance::conformance_admin_create_display_name_rejected,
-                        ),
+                        probe: Arc::new(accounts::conformance::conformance_admin_create_display_name_rejected),
                     },
                     CapCase {
                         name: "accounts update profile name",
@@ -1079,9 +1067,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("accounts.updateProfile", "profile_name")],
-                        probe: Arc::new(
-                            accounts::conformance::conformance_update_profile_name_rejected,
-                        ),
+                        probe: Arc::new(accounts::conformance::conformance_update_profile_name_rejected),
                     },
                     CapCase {
                         name: "accounts revoke session family id",
@@ -1090,9 +1076,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("accounts.revokeSession", "family_id")],
-                        probe: Arc::new(
-                            accounts::conformance::conformance_revoke_session_family_id_rejected,
-                        ),
+                        probe: Arc::new(accounts::conformance::conformance_revoke_session_family_id_rejected),
                     },
                     CapCase {
                         name: "accounts create pat name",
@@ -1110,9 +1094,7 @@ fn accounts() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("accounts.createPat", "resource")],
-                        probe: Arc::new(
-                            accounts::conformance::conformance_create_pat_resource_rejected,
-                        ),
+                        probe: Arc::new(accounts::conformance::conformance_create_pat_resource_rejected),
                     },
                     CapCase {
                         name: "accounts revoke pat id",
@@ -1131,20 +1113,16 @@ fn accounts() -> Entry {
                     name: "accounts loginFederated with a known but unconfigured provider",
                     probe: Arc::new(|| {
                         Box::pin(async {
-                            match accounts::conformance::conformance_login_federated_unconfigured_provider()
-                                .await
-                            {
-                                Err(error) if error.status.http() == 503 => {
-                                    OutageClass::Unavailable
-                                }
+                            match accounts::conformance::conformance_login_federated_unconfigured_provider().await {
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
                                 Err(error) if error.status.http() == 401 => OutageClass::Rejected,
                                 Err(error) => OutageClass::Other(format!(
                                     "unexpected error status {:?}: {}",
                                     error.status, error.msg
                                 )),
-                                Ok(_) => OutageClass::Other(
-                                    "login_federated succeeded with no provider configured".into(),
-                                ),
+                                Ok(_) => {
+                                    OutageClass::Other("login_federated succeeded with no provider configured".into())
+                                }
                             }
                         })
                     }),
@@ -1387,7 +1365,9 @@ fn authz() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("authz.declareResourceServer", "server.resource_template")],
-                        probe: Arc::new(authz::conformance::conformance_declare_resource_server_resource_template_rejected),
+                        probe: Arc::new(
+                            authz::conformance::conformance_declare_resource_server_resource_template_rejected,
+                        ),
                     },
                     CapCase {
                         name: "authz declare resource server resource id template",
@@ -1396,7 +1376,9 @@ fn authz() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("authz.declareResourceServer", "server.resource_id_template")],
-                        probe: Arc::new(authz::conformance::conformance_declare_resource_server_resource_id_template_rejected),
+                        probe: Arc::new(
+                            authz::conformance::conformance_declare_resource_server_resource_id_template_rejected,
+                        ),
                     },
                     CapCase {
                         name: "authz declare resource server resource wildcard",
@@ -1405,7 +1387,9 @@ fn authz() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("authz.declareResourceServer", "server.resource_wildcard")],
-                        probe: Arc::new(authz::conformance::conformance_declare_resource_server_resource_wildcard_rejected),
+                        probe: Arc::new(
+                            authz::conformance::conformance_declare_resource_server_resource_wildcard_rejected,
+                        ),
                     },
                     CapCase {
                         name: "authz declare resource server root domain",
@@ -1423,7 +1407,9 @@ fn authz() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("authz.declareResourceServer", "server.required_action")],
-                        probe: Arc::new(authz::conformance::conformance_declare_resource_server_required_action_rejected),
+                        probe: Arc::new(
+                            authz::conformance::conformance_declare_resource_server_required_action_rejected,
+                        ),
                     },
                     CapCase {
                         name: "authz declare resource server action",
@@ -1980,10 +1966,7 @@ fn authz() -> Entry {
                 Convention::InfraOutage503,
                 na("authz has no external credential verifier"),
             ),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -2023,10 +2006,7 @@ fn characters() -> Entry {
                 Convention::InfraOutage503,
                 na("characters has no external credential verifier"),
             ),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -2049,10 +2029,7 @@ fn config() -> Entry {
                 }])),
             ),
             (Convention::InfraOutage503, na("config has no credential verifier")),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -2061,10 +2038,7 @@ fn friends() -> Entry {
     Entry {
         module: "friends",
         stances: vec![
-            (
-                Convention::EnvValidation,
-                na("friends parses no process environment"),
-            ),
+            (Convention::EnvValidation, na("friends parses no process environment")),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(vec![
@@ -2124,26 +2098,20 @@ fn friends() -> Entry {
                     probe: Arc::new(|| {
                         Box::pin(async {
                             match friends::conformance::conformance_directory_outage().await {
-                                Err(error) if error.status.http() == 503 => {
-                                    OutageClass::Unavailable
-                                }
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
                                 Err(error) => OutageClass::Other(format!(
                                     "unexpected error status {:?}: {}",
                                     error.status, error.msg
                                 )),
-                                Ok(_) => OutageClass::Other(
-                                    "request succeeded with the directory capability down"
-                                        .into(),
-                                ),
+                                Ok(_) => {
+                                    OutageClass::Other("request succeeded with the directory capability down".into())
+                                }
                             }
                         })
                     }),
                 }])),
             ),
-            (
-                Convention::ArgonParity,
-                na("friends performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("friends performs no password hashing")),
         ],
     }
 }
@@ -2271,26 +2239,20 @@ fn groups() -> Entry {
                     probe: Arc::new(|| {
                         Box::pin(async {
                             match groups::conformance::conformance_directory_outage().await {
-                                Err(error) if error.status.http() == 503 => {
-                                    OutageClass::Unavailable
-                                }
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
                                 Err(error) => OutageClass::Other(format!(
                                     "unexpected error status {:?}: {}",
                                     error.status, error.msg
                                 )),
-                                Ok(_) => OutageClass::Other(
-                                    "the page hydrated with the directory capability down"
-                                        .into(),
-                                ),
+                                Ok(_) => {
+                                    OutageClass::Other("the page hydrated with the directory capability down".into())
+                                }
                             }
                         })
                     }),
                 }])),
             ),
-            (
-                Convention::ArgonParity,
-                na("groups performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("groups performs no password hashing")),
         ],
     }
 }
@@ -2365,9 +2327,9 @@ fn gateway() -> Entry {
                                 match gateway::conformance::conformance_key_outage().await {
                                     Err(_) => OutageClass::Unavailable,
                                     Ok(None) => OutageClass::Rejected,
-                                    Ok(Some(_)) => OutageClass::Other(
-                                        "lookup returned a record from a down dependency".into(),
-                                    ),
+                                    Ok(Some(_)) => {
+                                        OutageClass::Other("lookup returned a record from a down dependency".into())
+                                    }
                                 }
                             })
                         }),
@@ -2376,15 +2338,10 @@ fn gateway() -> Entry {
                         name: "gateway bearer admission over a failing session verifier",
                         probe: Arc::new(|| {
                             Box::pin(async {
-                                match gateway::conformance::conformance_session_outage_status()
-                                    .await
-                                    .as_u16()
-                                {
+                                match gateway::conformance::conformance_session_outage_status().await.as_u16() {
                                     503 => OutageClass::Unavailable,
                                     401 => OutageClass::Rejected,
-                                    status => OutageClass::Other(format!(
-                                        "unexpected HTTP status {status}"
-                                    )),
+                                    status => OutageClass::Other(format!("unexpected HTTP status {status}")),
                                 }
                             })
                         }),
@@ -2430,11 +2387,11 @@ fn inventory() -> Entry {
                     },
                 ])),
             ),
-            (Convention::InfraOutage503, na("inventory has no bespoke credential verifier")),
             (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
+                Convention::InfraOutage503,
+                na("inventory has no bespoke credential verifier"),
             ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -3155,10 +3112,7 @@ fn match_module() -> Entry {
     Entry {
         module: "match",
         stances: vec![
-            (
-                Convention::EnvValidation,
-                na("match parses no process environment"),
-            ),
+            (Convention::EnvValidation, na("match parses no process environment")),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(vec![
@@ -3191,14 +3145,8 @@ fn match_module() -> Entry {
                     },
                 ])),
             ),
-            (
-                Convention::InfraOutage503,
-                na("match has no credential verifier"),
-            ),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::InfraOutage503, na("match has no credential verifier")),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -3333,10 +3281,7 @@ fn review() -> Entry {
     Entry {
         module: "review",
         stances: vec![
-            (
-                Convention::EnvValidation,
-                na("review parses no process environment"),
-            ),
+            (Convention::EnvValidation, na("review parses no process environment")),
             (
                 Convention::InputByteCaps,
                 // Each case runs the op itself on a service whose authz answers Unavailable and
@@ -3978,10 +3923,7 @@ fn review() -> Entry {
                     },
                 ])),
             ),
-            (
-                Convention::ArgonParity,
-                na("review performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("review performs no password hashing")),
         ],
     }
 }
@@ -4007,10 +3949,7 @@ fn scheduler() -> Entry {
                 }])),
             ),
             (Convention::InfraOutage503, na("scheduler has no credential verifier")),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
@@ -4072,26 +4011,20 @@ fn party() -> Entry {
                     probe: Arc::new(|| {
                         Box::pin(async {
                             match party::conformance::conformance_directory_outage().await {
-                                Err(error) if error.status.http() == 503 => {
-                                    OutageClass::Unavailable
-                                }
+                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
                                 Err(error) => OutageClass::Other(format!(
                                     "unexpected error status {:?}: {}",
                                     error.status, error.msg
                                 )),
-                                Ok(_) => OutageClass::Other(
-                                    "the target resolved with the directory capability down"
-                                        .into(),
-                                ),
+                                Ok(_) => {
+                                    OutageClass::Other("the target resolved with the directory capability down".into())
+                                }
                             }
                         })
                     }),
                 }])),
             ),
-            (
-                Convention::ArgonParity,
-                na("party performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("party performs no password hashing")),
         ],
     }
 }
@@ -4206,10 +4139,7 @@ fn tracker() -> Entry {
     Entry {
         module: "tracker",
         stances: vec![
-            (
-                Convention::EnvValidation,
-                na("tracker parses no process environment"),
-            ),
+            (Convention::EnvValidation, na("tracker parses no process environment")),
             (
                 Convention::InputByteCaps,
                 Stance::Applies(Fixture::InputByteCaps(vec![
@@ -4842,7 +4772,9 @@ fn tracker() -> Entry {
                         writer: None,
                         credential: None,
                         proves: &[("tracker.publicProjectByRepository", "repository")],
-                        probe: Arc::new(tracker::conformance::conformance_public_project_by_repository_repository_rejected),
+                        probe: Arc::new(
+                            tracker::conformance::conformance_public_project_by_repository_repository_rejected,
+                        ),
                     },
                     CapCase {
                         name: "tracker public decisions query",
@@ -5460,45 +5392,44 @@ fn tracker() -> Entry {
                 // case drives the hydrate (`Projects::handles`) directly; it proves only that
                 // helper. The `find_by_handle` lookup and the callers of `handles` have no case
                 // yet (docs/todo/tracker.md).
-                Stance::Applies(Fixture::InfraOutage503(vec![OutageCase {
-                    name: "tracker create over an unreachable authz capability",
-                    probe: Arc::new(|| {
-                        Box::pin(async {
-                            match tracker::conformance::conformance_authz_outage().await {
-                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                                Err(error) => OutageClass::Other(format!(
-                                    "unexpected error status {:?}: {}",
-                                    error.status, error.msg
-                                )),
-                                Ok(()) => OutageClass::Other(
-                                    "create succeeded with the authz capability down".into(),
-                                ),
-                            }
-                        })
-                    }),
-                },
-                OutageCase {
-                    name: "tracker member handles over an unreachable accounts directory capability",
-                    probe: Arc::new(|| {
-                        Box::pin(async {
-                            match tracker::conformance::conformance_directory_outage().await {
-                                Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
-                                Err(error) => OutageClass::Other(format!(
-                                    "unexpected error status {:?}: {}",
-                                    error.status, error.msg
-                                )),
-                                Ok(()) => OutageClass::Other(
-                                    "the handles resolved with the directory capability down".into(),
-                                ),
-                            }
-                        })
-                    }),
-                }])),
+                Stance::Applies(Fixture::InfraOutage503(vec![
+                    OutageCase {
+                        name: "tracker create over an unreachable authz capability",
+                        probe: Arc::new(|| {
+                            Box::pin(async {
+                                match tracker::conformance::conformance_authz_outage().await {
+                                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                    Err(error) => OutageClass::Other(format!(
+                                        "unexpected error status {:?}: {}",
+                                        error.status, error.msg
+                                    )),
+                                    Ok(()) => {
+                                        OutageClass::Other("create succeeded with the authz capability down".into())
+                                    }
+                                }
+                            })
+                        }),
+                    },
+                    OutageCase {
+                        name: "tracker member handles over an unreachable accounts directory capability",
+                        probe: Arc::new(|| {
+                            Box::pin(async {
+                                match tracker::conformance::conformance_directory_outage().await {
+                                    Err(error) if error.status.http() == 503 => OutageClass::Unavailable,
+                                    Err(error) => OutageClass::Other(format!(
+                                        "unexpected error status {:?}: {}",
+                                        error.status, error.msg
+                                    )),
+                                    Ok(()) => OutageClass::Other(
+                                        "the handles resolved with the directory capability down".into(),
+                                    ),
+                                }
+                            })
+                        }),
+                    },
+                ])),
             ),
-            (
-                Convention::ArgonParity,
-                na("tracker performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("tracker performs no password hashing")),
         ],
     }
 }
@@ -5623,31 +5554,19 @@ fn wallet() -> Entry {
                 Convention::InfraOutage503,
                 na("wallet has no external credential verifier"),
             ),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
 
-fn all_na(
-    module: &'static str,
-    env_why: &'static str,
-    caps_why: &'static str,
-    outage_why: &'static str,
-) -> Entry {
+fn all_na(module: &'static str, env_why: &'static str, caps_why: &'static str, outage_why: &'static str) -> Entry {
     Entry {
         module,
         stances: vec![
             (Convention::EnvValidation, na(env_why)),
             (Convention::InputByteCaps, na(caps_why)),
             (Convention::InfraOutage503, na(outage_why)),
-            (
-                Convention::ArgonParity,
-                na("this module performs no password hashing"),
-            ),
+            (Convention::ArgonParity, na("this module performs no password hashing")),
         ],
     }
 }
-

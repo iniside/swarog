@@ -10,14 +10,14 @@ use super::token_cache::{token, Mint};
 use super::*;
 use crate::bridge::{BridgeConfig, CA_FILE_VAR, HTTP_URL_VAR};
 use crate::client::{health, Answered, LoreClient, NewRepository, HEALTH_DEADLINE};
-use crate::token::is_setup_error;
-use lore_wire::urc::lock::Resource;
-use lore_wire::urc::rpc::{HostInfo, ServerInfoResponse};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::reconcile::{Branch, Lock, LoreReads, READ_DEADLINE};
+use crate::token::is_setup_error;
 use crate::token::TokenCache;
 use lore_wire::lore::notification::{event, BranchCreated as WireBranchCreated, Event};
+use lore_wire::urc::lock::Resource;
+use lore_wire::urc::rpc::{HostInfo, ServerInfoResponse};
 use std::sync::atomic::AtomicUsize;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const REPO: RepositoryId = [7; 16];
 const MAIN: [u8; 16] = [1; 16];
@@ -51,13 +51,20 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
     let fake = FakeLore::default();
     {
         let mut state = fake.state.lock().unwrap();
-        state.branches = vec![wire_branch(&MAIN, "main", b"head-a"), wire_branch(&DEV, "dev", b"head-b")];
+        state.branches = vec![
+            wire_branch(&MAIN, "main", b"head-a"),
+            wire_branch(&DEV, "dev", b"head-b"),
+        ];
         state.locks = vec![wire_lock(&MAIN, b"hash", "Content/Map.umap", "ana")];
         let at = state.locks[0].locked_at.get_or_insert_with(Default::default);
         (at.seconds, at.nanos) = (1_700_000_000, 123_456_789);
         state.accept = Some("t1".into());
         // dev forked from main's "fork": stack[0] is its immediate parent, the root last.
-        let dev = state.branches.iter_mut().find_map(|item| item.branch.as_mut().filter(|b| b.id[..] == DEV)).unwrap();
+        let dev = state
+            .branches
+            .iter_mut()
+            .find_map(|item| item.branch.as_mut().filter(|b| b.id[..] == DEV))
+            .unwrap();
         dev.stack = ["fork", "root"]
             .map(|signature| lore_wire::lore::model::v1::BranchPoint {
                 branch_id: tonic::codegen::Bytes::copy_from_slice(&MAIN),
@@ -72,8 +79,18 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
     assert_eq!(
         branches,
         vec![
-            Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec(), fork_point: None },
-            Branch { id: DEV.to_vec(), name: "dev".into(), head: b"head-b".to_vec(), fork_point: Some(b"fork".to_vec()) },
+            Branch {
+                id: MAIN.to_vec(),
+                name: "main".into(),
+                head: b"head-a".to_vec(),
+                fork_point: None
+            },
+            Branch {
+                id: DEV.to_vec(),
+                name: "dev".into(),
+                head: b"head-b".to_vec(),
+                fork_point: Some(b"fork".to_vec())
+            },
         ]
     );
     let locks = lore.locks(&REPO).await.unwrap();
@@ -88,12 +105,22 @@ async fn the_reads_carry_partition_bearer_and_deadline() {
         }]
     );
     let seen = fake.seen();
-    assert_eq!(seen.iter().map(|s| s.method).collect::<Vec<_>>(), vec!["BranchList", "Query"]);
+    assert_eq!(
+        seen.iter().map(|s| s.method).collect::<Vec<_>>(),
+        vec!["BranchList", "Query"]
+    );
     for call in seen {
         assert_eq!(call.partition.as_deref(), Some(&REPO[..]), "{}", call.method);
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"), "{}", call.method);
-        assert_eq!(call.scheme.as_deref(), Some("http"), "{}: a plain call names http as its scheme", call.method);
-        let timeout = call.timeout.unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
+        assert_eq!(
+            call.scheme.as_deref(),
+            Some("http"),
+            "{}: a plain call names http as its scheme",
+            call.method
+        );
+        let timeout = call
+            .timeout
+            .unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
         assert_eq!(grpc_timeout(&timeout), READ_DEADLINE, "{}", call.method);
     }
 }
@@ -112,7 +139,11 @@ async fn ids_that_are_not_16_bytes_are_skipped() {
         state.locks = vec![
             wire_lock(&[2; 3], b"hash", "a.txt", "ana"),
             wire_lock(&[4; 17], b"hash", "c.txt", "cy"),
-            lore_wire::urc::lock::Lock { resource: None, owner: "ana".into(), locked_at: None },
+            lore_wire::urc::lock::Lock {
+                resource: None,
+                owner: "ana".into(),
+                locked_at: None,
+            },
             wire_lock(&DEV, b"hash", "b.txt", "bo"),
         ];
     }
@@ -120,11 +151,22 @@ async fn ids_that_are_not_16_bytes_are_skipped() {
     let lore = client(&http_config(addr), Mint::answering(vec![token("t1")]));
     assert_eq!(
         lore.branches(&REPO).await.unwrap(),
-        vec![Branch { id: MAIN.to_vec(), name: "main".into(), head: b"head-a".to_vec(), fork_point: None }]
+        vec![Branch {
+            id: MAIN.to_vec(),
+            name: "main".into(),
+            head: b"head-a".to_vec(),
+            fork_point: None
+        }]
     );
     assert_eq!(
         lore.locks(&REPO).await.unwrap(),
-        vec![Lock { branch: DEV.to_vec(), hash: b"hash".to_vec(), path: "b.txt".into(), owner: "bo".into(), locked_at: None }]
+        vec![Lock {
+            branch: DEV.to_vec(),
+            hash: b"hash".to_vec(),
+            path: "b.txt".into(),
+            owner: "bo".into(),
+            locked_at: None
+        }]
     );
 }
 
@@ -150,7 +192,10 @@ async fn an_unauthenticated_answer_renews_the_token_once() {
     assert_eq!(mint.calls(), 2);
     // A setup error until the sweep period passed: the next call asks neither the mint nor loreserver.
     let calls = fake.seen().len();
-    let e = lore.branches(&REPO).await.expect_err("the refused token's cool-down fails the call");
+    let e = lore
+        .branches(&REPO)
+        .await
+        .expect_err("the refused token's cool-down fails the call");
     assert!(e.to_string().contains("refused a fresh service token"), "{e}");
     assert_eq!(mint.calls(), 2, "no mint within the cool-down");
     assert_eq!(fake.seen().len(), calls, "no call within the cool-down");
@@ -163,19 +208,24 @@ async fn a_read_past_its_deadline_fails() {
     let addr = fake.serve(None).await;
     let config = http_config(addr);
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
+    let lore =
+        LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
     let e = lore.branches(&REPO).await.expect_err("a stalled BranchList fails");
     // The client's own timeout and tonic's grpc-timeout share the deadline; either may end it.
     let shown = e.to_string();
     assert!(
-        shown.contains("BranchList past its deadline") || shown.contains("BranchList: Cancelled") || shown.contains("BranchList: DeadlineExceeded"),
+        shown.contains("BranchList past its deadline")
+            || shown.contains("BranchList: Cancelled")
+            || shown.contains("BranchList: DeadlineExceeded"),
         "{shown}"
     );
 }
 
 /// A guard over a call that must end by itself: a hang fails the test instead of the run.
 async fn ends<T>(call: impl std::future::Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(10), call).await.expect("the call never ended")
+    tokio::time::timeout(Duration::from_secs(10), call)
+        .await
+        .expect("the call never ended")
 }
 
 #[tokio::test(start_paused = true)]
@@ -183,8 +233,11 @@ async fn a_mint_past_the_deadline_fails_the_call() {
     let config = http_config("127.0.0.1:1".parse().unwrap());
     let mint = Mint::stalled();
     let tokens = Arc::new(TokenCache::new(mint.clone(), &config));
-    let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
-    let e = ends(lore.branches(&REPO)).await.expect_err("a stalled mint fails the call");
+    let lore =
+        LoreClient::with_deadline(&config, tokens, Duration::from_millis(200), Duration::from_millis(200)).unwrap();
+    let e = ends(lore.branches(&REPO))
+        .await
+        .expect_err("a stalled mint fails the call");
     assert_eq!(e.to_string(), "lorehub: BranchList past its deadline");
     assert_eq!(mint.calls(), 1);
 }
@@ -199,7 +252,9 @@ async fn a_subscribe_past_the_deadline_fails() {
     // The connect bound outlasts the deadline, so a slow loopback connect cannot end the call first.
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_millis(500), Duration::from_secs(10)).unwrap();
     // The fake never answers, so the deadline is the only way the call ends.
-    let e = ends(lore.subscribe(&REPO)).await.expect_err("a stalled Subscribe fails");
+    let e = ends(lore.subscribe(&REPO))
+        .await
+        .expect_err("a stalled Subscribe fails");
     assert_eq!(e.to_string(), "lorehub: Subscribe past its deadline");
 }
 
@@ -220,11 +275,16 @@ async fn subscribe_streams_events_with_no_deadline() {
     let sent = Event {
         id: "e1".into(),
         repository: REPO.to_vec().into(),
-        event: Some(event::Event::BranchCreated(WireBranchCreated { branch: MAIN.to_vec().into() })),
+        event: Some(event::Event::BranchCreated(WireBranchCreated {
+            branch: MAIN.to_vec().into(),
+        })),
         ..Default::default()
     };
     fake.publish(sent.clone());
-    let got = tokio::time::timeout(Duration::from_secs(10), stream.message()).await.unwrap().unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), stream.message())
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(got, Some(sent));
 }
 
@@ -264,7 +324,11 @@ async fn https_with_the_configured_ca_reads_lore() {
     assert_eq!(lore.branches(&REPO).await.unwrap().len(), 1);
     let seen = fake.seen();
     assert_eq!(seen[0].bearer.as_deref(), Some("Bearer t1"));
-    assert_eq!(seen[0].scheme.as_deref(), Some("https"), "a TLS call names https as its scheme");
+    assert_eq!(
+        seen[0].scheme.as_deref(),
+        Some("https"),
+        "a TLS call names https as its scheme"
+    );
 }
 
 #[tokio::test]
@@ -276,9 +340,18 @@ async fn https_refuses_a_server_another_ca_signed() {
     let (config, _file) = https_config(addr, &trusted, "pinned-ca.pem");
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5), Duration::from_secs(5)).unwrap();
-    let e = lore.branches(&REPO).await.expect_err("a server outside the CA is refused");
-    assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
-    assert!(e.to_string().contains("UnknownIssuer"), "the refusal names the unknown issuer: {e}");
+    let e = lore
+        .branches(&REPO)
+        .await
+        .expect_err("a server outside the CA is refused");
+    assert!(
+        !e.to_string().contains("past its deadline"),
+        "the handshake must fail, not time out: {e}"
+    );
+    assert!(
+        e.to_string().contains("UnknownIssuer"),
+        "the refusal names the unknown issuer: {e}"
+    );
     assert!(fake.seen().is_empty(), "no call reached the server");
 }
 
@@ -286,7 +359,8 @@ async fn https_refuses_a_server_another_ca_signed() {
 fn system_trusting(
     ca: &TestCa,
     asked: Arc<AtomicUsize>,
-) -> impl Fn(Arc<rustls::crypto::CryptoProvider>) -> anyhow::Result<Arc<dyn rustls::client::danger::ServerCertVerifier>> {
+) -> impl Fn(Arc<rustls::crypto::CryptoProvider>) -> anyhow::Result<Arc<dyn rustls::client::danger::ServerCertVerifier>>
+{
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca.cert.der().clone()).unwrap();
     let roots = Arc::new(roots);
@@ -307,14 +381,29 @@ async fn a_pinned_ca_never_falls_back_to_the_system_trust_store() {
     let mut vars = bridge_vars(&format!("https://{addr}"));
     vars.push((CA_FILE_VAR, file.path().into()));
     let asked = Arc::new(AtomicUsize::new(0));
-    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone())).unwrap().unwrap();
-    assert_eq!(asked.load(Ordering::SeqCst), 0, "a pinned CA never asks for the system trust store");
+    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        0,
+        "a pinned CA never asks for the system trust store"
+    );
     let tokens = Arc::new(TokenCache::new(Mint::answering(vec![token("t1")]), &config));
     let lore = LoreClient::with_deadline(&config, tokens, Duration::from_secs(5), Duration::from_secs(5)).unwrap();
     // The system store trusts the server's CA; only the pinned CA counts, so the handshake fails.
-    let e = lore.branches(&REPO).await.expect_err("a server only the system store trusts is refused");
-    assert!(!e.to_string().contains("past its deadline"), "the handshake must fail, not time out: {e}");
-    assert!(e.to_string().contains("UnknownIssuer"), "the refusal names the unknown issuer: {e}");
+    let e = lore
+        .branches(&REPO)
+        .await
+        .expect_err("a server only the system store trusts is refused");
+    assert!(
+        !e.to_string().contains("past its deadline"),
+        "the handshake must fail, not time out: {e}"
+    );
+    assert!(
+        e.to_string().contains("UnknownIssuer"),
+        "the refusal names the unknown issuer: {e}"
+    );
     assert!(fake.seen().is_empty(), "no call reached the server");
 }
 
@@ -326,8 +415,14 @@ async fn without_a_ca_file_the_system_trust_store_decides() {
     let addr = fake.serve(Some(server_tls(&system))).await;
     let asked = Arc::new(AtomicUsize::new(0));
     let vars = bridge_vars(&format!("https://{addr}"));
-    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone())).unwrap().unwrap();
-    assert_eq!(asked.load(Ordering::SeqCst), 1, "an https URL with no CA file asks the system trust store once");
+    let config = config_trusting_of(&vars, &system_trusting(&system, asked.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "an https URL with no CA file asks the system trust store once"
+    );
     let lore = client(&config, Mint::answering(vec![token("t1")]));
     assert_eq!(lore.branches(&REPO).await.unwrap().len(), 1);
     assert_eq!(fake.seen()[0].scheme.as_deref(), Some("https"));
@@ -358,18 +453,38 @@ async fn the_writes_carry_bearer_partition_and_deadline() {
 
     let seen = fake.seen();
     let methods: Vec<_> = seen.iter().map(|s| s.method).collect();
-    assert_eq!(methods, ["Unlock", "BranchProtect", "BranchUnprotect", "RepositoryCreate", "RepositoryDelete"]);
+    assert_eq!(
+        methods,
+        [
+            "Unlock",
+            "BranchProtect",
+            "BranchUnprotect",
+            "RepositoryCreate",
+            "RepositoryDelete"
+        ]
+    );
     for call in &seen {
         assert_eq!(call.bearer.as_deref(), Some("Bearer t1"), "{}", call.method);
-        let timeout = call.timeout.as_deref().unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
+        let timeout = call
+            .timeout
+            .as_deref()
+            .unwrap_or_else(|| panic!("{} carries no grpc-timeout", call.method));
         assert_eq!(grpc_timeout(timeout), READ_DEADLINE, "{}", call.method);
         // RepositoryCreate names no partition: the repository does not exist yet.
         let partition = (call.method != "RepositoryCreate").then_some(&REPO[..]);
         assert_eq!(call.partition.as_deref(), partition, "{}", call.method);
     }
     let state = fake.state.lock().unwrap();
-    let resource = Resource { branch: MAIN.to_vec().into(), hash: b"hash".to_vec().into(), description: "Content/Map.umap".into() };
-    assert_eq!(state.unlocked, vec![vec![resource]], "the resource as the lock Query answered it");
+    let resource = Resource {
+        branch: MAIN.to_vec().into(),
+        hash: b"hash".to_vec().into(),
+        description: "Content/Map.umap".into(),
+    };
+    assert_eq!(
+        state.unlocked,
+        vec![vec![resource]],
+        "the resource as the lock Query answered it"
+    );
     assert_eq!(state.protected, vec![(DEV.to_vec(), true), (DEV.to_vec(), false)]);
     assert_eq!(state.created.len(), 1);
     let created = &state.created[0];
@@ -388,10 +503,18 @@ async fn a_name_clash_keeps_its_code() {
     fake.state.lock().unwrap().taken = vec!["games/taken".into()];
     let addr = fake.serve(None).await;
     let lore = client(&http_config(addr), Mint::answering(vec![token("t1")]));
-    let e = lore.create_repository(&new_repository("games/taken")).await.expect_err("the name is taken");
-    let answered = e.downcast_ref::<Answered>().unwrap_or_else(|| panic!("an Answered error: {e:#}"));
+    let e = lore
+        .create_repository(&new_repository("games/taken"))
+        .await
+        .expect_err("the name is taken");
+    let answered = e
+        .downcast_ref::<Answered>()
+        .unwrap_or_else(|| panic!("an Answered error: {e:#}"));
     assert_eq!(answered.code, Code::AlreadyExists);
-    assert!(e.to_string().starts_with("lorehub: RepositoryCreate: AlreadyExists"), "{e}");
+    assert!(
+        e.to_string().starts_with("lorehub: RepositoryCreate: AlreadyExists"),
+        "{e}"
+    );
     assert!(fake.state.lock().unwrap().created.is_empty());
 }
 
@@ -402,7 +525,10 @@ async fn a_write_with_a_refused_token_is_a_setup_error() {
     let addr = fake.serve(None).await;
     let mint = Mint::answering(vec![token("t1"), token("t2")]);
     let lore = client(&http_config(addr), mint.clone());
-    let e = lore.protect(&REPO, &MAIN, true).await.expect_err("loreserver refuses the renewed token too");
+    let e = lore
+        .protect(&REPO, &MAIN, true)
+        .await
+        .expect_err("loreserver refuses the renewed token too");
     assert!(is_setup_error(&e), "{e:#}");
     assert_eq!(mint.calls(), 2, "one renewal");
     assert!(fake.state.lock().unwrap().protected.is_empty());
@@ -415,7 +541,11 @@ async fn server_info_sends_no_token_and_no_partition() {
         version: "0.14.0".into(),
         features: vec!["locks".into()],
         settings: [("store".to_string(), "fs".to_string())].into(),
-        host: Some(HostInfo { arch: "x86_64".into(), hostname: "lore-1".into(), ..Default::default() }),
+        host: Some(HostInfo {
+            arch: "x86_64".into(),
+            hostname: "lore-1".into(),
+            ..Default::default()
+        }),
     };
     {
         let mut state = fake.state.lock().unwrap();
@@ -437,7 +567,10 @@ async fn server_info_sends_no_token_and_no_partition() {
 /// Two clients on one token cache, as the bridge's leader run and the admin provider hold it.
 fn sharing(config: &BridgeConfig, mint: Arc<Mint>) -> (LoreClient, LoreClient) {
     let tokens = Arc::new(TokenCache::new(mint, config));
-    (LoreClient::new(config, tokens.clone()).unwrap(), LoreClient::new(config, tokens).unwrap())
+    (
+        LoreClient::new(config, tokens.clone()).unwrap(),
+        LoreClient::new(config, tokens).unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -449,10 +582,16 @@ async fn a_refusal_the_provider_meets_holds_for_the_bridge_and_the_reverse() {
     // The provider's write meets the refusal: the bridge's next read is a setup error at once.
     let mint = Mint::answering(vec![token("t1"), token("t2")]);
     let (bridge, provider) = sharing(&config, mint.clone());
-    let e = provider.unlock(&REPO, &MAIN, b"hash", "a.txt").await.expect_err("refused");
+    let e = provider
+        .unlock(&REPO, &MAIN, b"hash", "a.txt")
+        .await
+        .expect_err("refused");
     assert!(is_setup_error(&e), "{e:#}");
     let calls = fake.seen().len();
-    let e = bridge.branches(&REPO).await.expect_err("the shared refusal answers the bridge");
+    let e = bridge
+        .branches(&REPO)
+        .await
+        .expect_err("the shared refusal answers the bridge");
     assert!(is_setup_error(&e), "{e:#}");
     assert!(e.to_string().contains("refused a fresh service token"), "{e}");
     assert_eq!(mint.calls(), 2, "the bridge does not mint within the cool-down");
@@ -464,7 +603,10 @@ async fn a_refusal_the_provider_meets_holds_for_the_bridge_and_the_reverse() {
     let e = bridge.locks(&REPO).await.expect_err("refused");
     assert!(is_setup_error(&e), "{e:#}");
     let calls = fake.seen().len();
-    let e = provider.create_repository(&new_repository("games/new")).await.expect_err("the shared refusal answers the write");
+    let e = provider
+        .create_repository(&new_repository("games/new"))
+        .await
+        .expect_err("the shared refusal answers the write");
     assert!(is_setup_error(&e), "{e:#}");
     assert_eq!(mint.calls(), 2);
     assert_eq!(fake.seen().len(), calls);
@@ -473,7 +615,9 @@ async fn a_refusal_the_provider_meets_holds_for_the_bridge_and_the_reverse() {
 
 /// An HTTP/1.1 listener answering each connection's first request with `status`, sending the
 /// request head it read to the returned channel; with `None` it reads and never answers.
-pub(super) async fn http_listener(status: Option<&'static str>) -> (std::net::SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>) {
+pub(super) async fn http_listener(
+    status: Option<&'static str>,
+) -> (std::net::SocketAddr, tokio::sync::mpsc::UnboundedReceiver<String>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (heads, received) = tokio::sync::mpsc::unbounded_channel();
@@ -517,7 +661,10 @@ async fn health_answers_the_status_of_get_health_check() {
         let head = heads.recv().await.unwrap().to_ascii_lowercase();
         assert!(head.starts_with("get /health_check http/1.1\r\n"), "{head}");
         assert!(head.contains(&format!("host: {addr}\r\n")), "{head}");
-        assert!(!head.contains("authorization"), "the health check sends no token: {head}");
+        assert!(
+            !head.contains("authorization"),
+            "the health check sends no token: {head}"
+        );
     }
 }
 
@@ -536,5 +683,9 @@ async fn a_health_check_with_nothing_listening_fails() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let e = ends(health(&health_target(addr))).await.expect_err("nothing listens");
-    assert!(e.to_string().starts_with(&format!("lorehub: /health_check at http://{addr}")), "{e}");
+    assert!(
+        e.to_string()
+            .starts_with(&format!("lorehub: /health_check at http://{addr}")),
+        "{e}"
+    );
 }

@@ -37,8 +37,7 @@ async fn scripted_server(
 }
 
 fn result_frame(id: i64, marker: &str) -> String {
-    serde_json::json!({"type":"result","id":id,"response":{"status":"Ok","marker":marker}})
-        .to_string()
+    serde_json::json!({"type":"result","id":id,"response":{"status":"Ok","marker":marker}}).to_string()
 }
 
 /// The branch that makes `invoke` safe next to a push stream: a `message` and a result for a
@@ -97,10 +96,9 @@ async fn invoke_buffers_foreign_frames_in_order_and_returns_the_matching_result(
 /// client that only bailed would lose the code the proof asserts on.
 #[tokio::test]
 async fn invoke_fails_on_a_typed_close_and_keeps_it_for_next_frame() {
-    let (addr, server) = scripted_server(|_id| {
-        vec![serde_json::json!({"type":"close","code":"capacity","retryable":true}).to_string()]
-    })
-    .await;
+    let (addr, server) =
+        scripted_server(|_id| vec![serde_json::json!({"type":"close","code":"capacity","retryable":true}).to_string()])
+            .await;
 
     let mut client = PushClient::connect(&format!("ws://{addr}"), "tok", "key")
         .await
@@ -113,7 +111,10 @@ async fn invoke_fails_on_a_typed_close_and_keeps_it_for_next_frame() {
 
     assert_eq!(
         client.next_frame(BUDGET).await.expect("buffered close"),
-        Some(Frame::Close { code: "capacity".into(), retryable: true }),
+        Some(Frame::Close {
+            code: "capacity".into(),
+            retryable: true
+        }),
     );
 
     client.disconnect().await;
@@ -172,13 +173,18 @@ fn ok(marker: &str) -> serde_json::Value {
 /// frames, the second call can only succeed from the buffer.
 #[tokio::test]
 async fn out_of_order_results_resolve_the_later_id_from_the_buffer() {
-    let (addr, server) =
-        pipelined_server(2, vec![result_frame(2, "two"), result_frame(1, "one")], false, None).await;
+    let (addr, server) = pipelined_server(2, vec![result_frame(2, "two"), result_frame(1, "one")], false, None).await;
     let mut client = PushClient::connect(&format!("ws://{addr}"), "tok", "key")
         .await
         .expect("connect");
-    client.send_invoke(1, "a.one", serde_json::json!({})).await.expect("send 1");
-    client.send_invoke(2, "a.two", serde_json::json!({})).await.expect("send 2");
+    client
+        .send_invoke(1, "a.one", serde_json::json!({}))
+        .await
+        .expect("send 1");
+    client
+        .send_invoke(2, "a.two", serde_json::json!({}))
+        .await
+        .expect("send 2");
 
     assert_eq!(client.await_result(1, BUDGET).await.expect("result 1"), ok("one"));
     assert_eq!(client.buffered.len(), 1, "result 2 was read past and buffered");
@@ -204,7 +210,10 @@ async fn results_before_a_close_stay_deliverable_after_another_id_fails() {
     let mut client = PushClient::connect(&format!("ws://{addr}"), "tok", "key")
         .await
         .expect("connect");
-    client.send_invoke(5, "a.five", serde_json::json!({})).await.expect("send");
+    client
+        .send_invoke(5, "a.five", serde_json::json!({}))
+        .await
+        .expect("send");
 
     let err = client.await_result(5, BUDGET).await.expect_err("the close fails id 5");
     assert!(err.to_string().contains("closed before the result"), "{err}");
@@ -227,9 +236,18 @@ async fn a_close_ahead_of_a_result_fails_the_await_and_stays_buffered() {
     let mut client = PushClient::connect(&format!("ws://{addr}"), "tok", "key")
         .await
         .expect("connect");
-    client.send_invoke(7, "a.seven", serde_json::json!({})).await.expect("send");
-    let close = Frame::Close { code: "capacity".into(), retryable: true };
-    let result = Frame::Result { id: 7, response: ok("seven") };
+    client
+        .send_invoke(7, "a.seven", serde_json::json!({}))
+        .await
+        .expect("send");
+    let close = Frame::Close {
+        code: "capacity".into(),
+        retryable: true,
+    };
+    let result = Frame::Result {
+        id: 7,
+        response: ok("seven"),
+    };
     client.buffered.push_back(close.clone());
     client.buffered.push_back(result.clone());
 
@@ -247,25 +265,30 @@ async fn a_close_ahead_of_a_result_fails_the_await_and_stays_buffered() {
 #[tokio::test]
 async fn a_buffered_close_fails_an_unmatched_await_without_reading() {
     let (written_tx, written_rx) = tokio::sync::oneshot::channel();
-    let (addr, server) = pipelined_server(
-        1,
-        vec![close_frame(), result_frame(99, "late")],
-        true,
-        Some(written_tx),
-    )
-    .await;
+    let (addr, server) =
+        pipelined_server(1, vec![close_frame(), result_frame(99, "late")], true, Some(written_tx)).await;
     let mut client = PushClient::connect(&format!("ws://{addr}"), "tok", "key")
         .await
         .expect("connect");
-    client.send_invoke(1, "a.one", serde_json::json!({})).await.expect("send");
+    client
+        .send_invoke(1, "a.one", serde_json::json!({}))
+        .await
+        .expect("send");
     client.await_result(1, BUDGET).await.expect_err("the close fails id 1");
     assert_eq!(client.buffered.len(), 1);
     written_rx.await.expect("server wrote result 99");
 
-    let err = client.await_result(99, BUDGET).await.expect_err("buffered close fails id 99");
+    let err = client
+        .await_result(99, BUDGET)
+        .await
+        .expect_err("buffered close fails id 99");
     let text = err.to_string();
     assert!(text.contains("closed before the result of invoke 99"), "{text}");
-    assert_eq!(client.buffered.len(), 1, "the Close stays buffered and nothing was read");
+    assert_eq!(
+        client.buffered.len(),
+        1,
+        "the Close stays buffered and nothing was read"
+    );
 
     client.disconnect().await;
     server.await.expect("server task");
@@ -280,9 +303,18 @@ async fn send_invoke_pipelines_frames_in_send_order() {
         .await
         .expect("connect");
     tokio::time::timeout(BUDGET, async {
-        client.send_invoke(11, "a.first", serde_json::json!({"n":1})).await.expect("send");
-        client.send_invoke(12, "b.second", serde_json::json!({"n":2})).await.expect("send");
-        client.send_invoke(13, "c.third", serde_json::json!({"n":3})).await.expect("send");
+        client
+            .send_invoke(11, "a.first", serde_json::json!({"n":1}))
+            .await
+            .expect("send");
+        client
+            .send_invoke(12, "b.second", serde_json::json!({"n":2}))
+            .await
+            .expect("send");
+        client
+            .send_invoke(13, "c.third", serde_json::json!({"n":3}))
+            .await
+            .expect("send");
     })
     .await
     .expect("send_invoke must not wait for a result");

@@ -15,7 +15,11 @@ fn content() -> Vec<u8> {
 /// writes: no window descriptor, the window being the content size given as Frame_Content_Size.
 fn single_segment(frame: &[u8], size: u64) -> Vec<u8> {
     let descriptor = frame[4];
-    assert_eq!(descriptor & 0b1110_0011, 0, "ruzstd writes a window descriptor, no content size or dictionary");
+    assert_eq!(
+        descriptor & 0b1110_0011,
+        0,
+        "ruzstd writes a window descriptor, no content size or dictionary"
+    );
     let size = u16::try_from(size - 256).expect("a fixture of 256..=65791 bytes");
     // Frame_Content_Size_flag 1 (two bytes, less 256) and Single_Segment_flag; the checksum flag kept.
     let mut out = frame[..4].to_vec();
@@ -58,17 +62,34 @@ fn plain_lz4_and_zstd_payloads_round_trip() {
 fn a_size_over_the_limit_is_refused_before_anything_else() {
     for flags in [0, LZ4, ZSTD, OODLE2, FRAGMENTED, OBLITERATED] {
         let refused = decode(flags, MAX + 1, b"abc", MAX).unwrap_err();
-        assert_eq!(refused, Error::TooLarge { size: MAX + 1, max: MAX }, "flags {flags:#b}");
+        assert_eq!(
+            refused,
+            Error::TooLarge {
+                size: MAX + 1,
+                max: MAX
+            },
+            "flags {flags:#b}"
+        );
     }
     let at_limit = vec![0; MAX as usize];
-    assert_eq!(decode(0, MAX, &at_limit, MAX).unwrap().map(|c| c.len()), Some(at_limit.len()));
+    assert_eq!(
+        decode(0, MAX, &at_limit, MAX).unwrap().map(|c| c.len()),
+        Some(at_limit.len())
+    );
 }
 
 #[test]
 fn oodle2_a_fragment_list_and_an_obliterated_payload_are_none() {
     let content = content();
     let size = content.len() as u64;
-    for flags in [OODLE2, FRAGMENTED, FRAGMENTED | LZ4, OBLITERATED, OBLITERATED << 1, 0b1000_0000] {
+    for flags in [
+        OODLE2,
+        FRAGMENTED,
+        FRAGMENTED | LZ4,
+        OBLITERATED,
+        OBLITERATED << 1,
+        0b1000_0000,
+    ] {
         assert_eq!(decode(flags, size, &content, MAX).unwrap(), None, "flags {flags:#b}");
     }
 }
@@ -81,12 +102,28 @@ fn a_decode_of_another_size_is_an_error() {
     let frame = zstd(&content);
     for (what, flags, payload) in [("plain", 0, &content), ("LZ4", LZ4, &lz4), ("Zstd", ZSTD, &frame)] {
         let short = decode(flags, longer, payload, MAX).unwrap_err();
-        assert_eq!(short, Error::Size { decoded: content.len() as u64, size: longer }, "{what}");
+        assert_eq!(
+            short,
+            Error::Size {
+                decoded: content.len() as u64,
+                size: longer
+            },
+            "{what}"
+        );
     }
     let shorter = content.len() as u64 - 1;
-    assert!(decode(ZSTD, shorter, &frame, MAX).is_err(), "a Zstd leaf past its fragment's size");
-    assert!(decode(LZ4, shorter, &lz4, MAX).is_err(), "an LZ4 leaf past its fragment's size");
-    assert!(decode(0, shorter, &content, MAX).is_err(), "a plain leaf past its fragment's size");
+    assert!(
+        decode(ZSTD, shorter, &frame, MAX).is_err(),
+        "a Zstd leaf past its fragment's size"
+    );
+    assert!(
+        decode(LZ4, shorter, &lz4, MAX).is_err(),
+        "an LZ4 leaf past its fragment's size"
+    );
+    assert!(
+        decode(0, shorter, &content, MAX).is_err(),
+        "a plain leaf past its fragment's size"
+    );
 }
 
 #[test]
@@ -105,5 +142,8 @@ fn bytes_past_a_zstd_frame_are_an_error() {
     let content = content();
     let mut frame = zstd(&content);
     frame.extend_from_slice(b"trailing");
-    assert_eq!(decode(ZSTD, content.len() as u64, &frame, MAX).unwrap_err(), Error::PastFrame);
+    assert_eq!(
+        decode(ZSTD, content.len() as u64, &frame, MAX).unwrap_err(),
+        Error::PastFrame
+    );
 }

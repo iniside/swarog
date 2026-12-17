@@ -420,14 +420,23 @@ function mount(m) {
 /// The body HTML the mockup page `key` renders with `search` as `location.search`, and with
 /// `UI.state.force = "ok"` when `force`.
 pub fn render(repo: &Path, key: &str, search: &str, force: bool) -> Result<String> {
-    let what = if force { format!("P.{key} forced ok") } else { format!("P.{key}") };
-    run_harness(repo, serde_json::json!({ "key": key, "search": search, "force": force }), &what)
+    let what = if force {
+        format!("P.{key} forced ok")
+    } else {
+        format!("P.{key}")
+    };
+    run_harness(
+        repo,
+        serde_json::json!({ "key": key, "search": search, "force": force }),
+        &what,
+    )
 }
 
 /// The menu `UI.openMenu(event, '<id>', '<arg>')` opens in the mockup (the first element appended
 /// under that call), as `<div class="menu">` around its HTML; with no `arg` the call passes none.
 pub fn render_menu(repo: &Path, id: &str, arg: Option<&str>) -> Result<String> {
-    let input = serde_json::json!({ "search": "", "menu": { "id": id, "arg": arg }, "appenders": production_appenders() });
+    let input =
+        serde_json::json!({ "search": "", "menu": { "id": id, "arg": arg }, "appenders": production_appenders() });
     run_harness(repo, input, &format!("menu {id}"))
 }
 
@@ -440,7 +449,10 @@ pub fn render_modal(repo: &Path, opener: &str, args: &[&str]) -> Result<String> 
 
 /// The `UI` calls of [`crate::pages::EXCLUDED_MOCK_APPENDS`], whose elements are no menu or modal.
 fn production_appenders() -> Vec<&'static str> {
-    crate::pages::EXCLUDED_MOCK_APPENDS.iter().map(|(name, _)| *name).collect()
+    crate::pages::EXCLUDED_MOCK_APPENDS
+        .iter()
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 /// Every `onclick` body the rendered mockup `doc` draws, verbatim, once each, in order.
@@ -545,32 +557,59 @@ impl Probe {
 /// does a `.tab` with no `onclick`, by host and element. A render (the mount, a timer it
 /// schedules, a re-render, a timer one schedules) that assigns `PAGES.tab` or a
 /// `declared.non_tab_keys` key fails: only a body's own assignments say which tab it is.
-pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scope: Onclicks, declared: &Declared) -> Result<Probe> {
+pub fn probe(
+    repo: &Path,
+    host: &str,
+    key: &str,
+    page: &Page,
+    doc: &[Node],
+    scope: Onclicks,
+    declared: &Declared,
+) -> Result<Probe> {
     let bodies = match scope {
         Onclicks::All => onclicks(doc),
         Onclicks::Tabs => tab_onclicks(doc),
     };
-    let mut probe =
-        Probe { key: key.to_string(), modals: Vec::new(), menus: Vec::new(), tabs: DrawnTabs::default(), non_tab_keys: Vec::new(), appenders: Vec::new() };
+    let mut probe = Probe {
+        key: key.to_string(),
+        modals: Vec::new(),
+        menus: Vec::new(),
+        tabs: DrawnTabs::default(),
+        non_tab_keys: Vec::new(),
+        appenders: Vec::new(),
+    };
     let mut failed = Vec::new();
     let mut bare = Vec::new();
     find_all(doc, &|e| e.has_class("tab") && e.attr("onclick").is_none(), &mut bare);
     for e in bare {
         let attrs: String = e.attrs.iter().map(|(k, v)| format!(" {k}={v:?}")).collect();
-        failed.push(format!("<{}{attrs}> ({:?}) drawn on {host} is a .tab with no onclick", e.tag, collapse(&e.text())));
+        failed.push(format!(
+            "<{}{attrs}> ({:?}) drawn on {host} is a .tab with no onclick",
+            e.tag,
+            collapse(&e.text())
+        ));
     }
     let input = serde_json::json!({ "key": key, "search": page.mock_search(), "force": page.force, "probe": bodies, "listed": declared.non_tab_keys, "appenders": declared.appenders });
     let out = run_harness(repo, input, &format!("the onclicks {host} draws"))?;
     let out: serde_json::Value = serde_json::from_str(&out).context("the harness's onclick probe is not JSON")?;
-    let mount = out.get("mount").with_context(|| format!("the harness's probe of {host} has no mount"))?;
-    let results = out.get("bodies").and_then(serde_json::Value::as_array).with_context(|| format!("the harness's probe of {host} has no body list"))?;
+    let mount = out
+        .get("mount")
+        .with_context(|| format!("the harness's probe of {host} has no mount"))?;
+    let results = out
+        .get("bodies")
+        .and_then(serde_json::Value::as_array)
+        .with_context(|| format!("the harness's probe of {host} has no body list"))?;
     // Each of `tab` and the listed keys a render assigned.
     let mut rendered: Vec<String> = Vec::new();
     let what = format!("the mount of {host}");
     if let Some(error) = mount.get("error").and_then(serde_json::Value::as_str) {
         failed.push(format!("{host}: the mount threw in the harness: {error}"));
     } else if results.len() != bodies.len() {
-        bail!("the harness ran {} of the {} onclicks {host} draws", results.len(), bodies.len());
+        bail!(
+            "the harness ran {} of the {} onclicks {host} draws",
+            results.len(),
+            bodies.len()
+        );
     }
     for k in strings(mount, "rendered", &what)? {
         if !rendered.iter().any(|r| r == k) {
@@ -586,12 +625,22 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
         failed.push(loose_failure(&format!("{host}: the mount"), loose)?);
     }
     for scrim in list(mount, "scrims", &what)? {
-        let opener = scrim.as_str().map_or_else(|| "outside every PAGES call".to_string(), |name| format!("in PAGES.{name}"));
-        failed.push(format!("{host}: the mount opened a modal {opener}, which no drawn control opens"));
+        let opener = scrim.as_str().map_or_else(
+            || "outside every PAGES call".to_string(),
+            |name| format!("in PAGES.{name}"),
+        );
+        failed.push(format!(
+            "{host}: the mount opened a modal {opener}, which no drawn control opens"
+        ));
     }
     for call in list(mount, "menus", &what)? {
-        let id = call.get(0).and_then(serde_json::Value::as_str).with_context(|| format!("a UI.openMenu call by {what} was recorded with no menu id"))?;
-        failed.push(format!("{host}: the mount opened menu {id}, which no drawn control opens"));
+        let id = call
+            .get(0)
+            .and_then(serde_json::Value::as_str)
+            .with_context(|| format!("a UI.openMenu call by {what} was recorded with no menu id"))?;
+        failed.push(format!(
+            "{host}: the mount opened menu {id}, which no drawn control opens"
+        ));
     }
     // Each body that assigned `PAGES.tab`, with the first value it assigned.
     let mut tab_of: Vec<(&str, String)> = Vec::new();
@@ -605,7 +654,10 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
             }
         }
         if let Some(error) = result.get("error") {
-            failed.push(format!("onclick {body:?} drawn on {host} threw in the harness: {}", error.as_str().unwrap_or_default()));
+            failed.push(format!(
+                "onclick {body:?} drawn on {host} threw in the harness: {}",
+                error.as_str().unwrap_or_default()
+            ));
             continue;
         }
         for scrim in list(result, "scrims", &what)? {
@@ -618,17 +670,18 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
             }
         }
         for call in list(result, "menus", &what)? {
-            let id = call
-                .get(0)
-                .and_then(serde_json::Value::as_str)
-                .with_context(|| format!("a UI.openMenu call by onclick {body:?} drawn on {host} was recorded with no menu id"))?;
+            let id = call.get(0).and_then(serde_json::Value::as_str).with_context(|| {
+                format!("a UI.openMenu call by onclick {body:?} drawn on {host} was recorded with no menu id")
+            })?;
             let arg = call.get(1).and_then(serde_json::Value::as_str).map(str::to_string);
             if !probe.menus.iter().any(|(m, _)| m == id) {
                 probe.menus.push((id.to_string(), arg));
             }
         }
         if let Some(tab) = list(result, "tabs", &what)?.first() {
-            let tab = tab.as_str().with_context(|| format!("a PAGES.tab value onclick {body:?} drawn on {host} assigned was recorded as no string"))?;
+            let tab = tab.as_str().with_context(|| {
+                format!("a PAGES.tab value onclick {body:?} drawn on {host} assigned was recorded as no string")
+            })?;
             tab_of.push((body.as_str(), tab.to_string()));
         }
         let mut keys = Vec::new();
@@ -654,15 +707,24 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
         }
     }
     for k in &rendered {
-        failed.push(format!("{host}: a render assigns PAGES.{k}; tab ownership is unattributable"));
+        failed.push(format!(
+            "{host}: a render assigns PAGES.{k}; tab ownership is unattributable"
+        ));
     }
     let mut buttons = Vec::new();
-    find_all(doc, &|e| e.has_class("tab") && e.attr("onclick").is_some(), &mut buttons);
+    find_all(
+        doc,
+        &|e| e.has_class("tab") && e.attr("onclick").is_some(),
+        &mut buttons,
+    );
     for b in &buttons {
         let body = b.attr("onclick").unwrap_or_default();
         // A body that threw has failed already.
-        let Some((_, keys)) = keys_of.iter().find(|(set, _)| *set == body) else { continue };
-        let error = format!("onclick {body:?} drawn on {host} is a .tab that assigns no PAGES.tab and no NON_TAB_KEYS key");
+        let Some((_, keys)) = keys_of.iter().find(|(set, _)| *set == body) else {
+            continue;
+        };
+        let error =
+            format!("onclick {body:?} drawn on {host} is a .tab that assigns no PAGES.tab and no NON_TAB_KEYS key");
         if keys.is_empty() && !tab_of.iter().any(|(set, _)| *set == body) && !failed.contains(&error) {
             failed.push(error);
         }
@@ -672,7 +734,9 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
     }
     for b in buttons {
         let body = b.attr("onclick").unwrap_or_default();
-        let Some((_, id)) = tab_of.iter().find(|(set, _)| *set == body) else { continue };
+        let Some((_, id)) = tab_of.iter().find(|(set, _)| *set == body) else {
+            continue;
+        };
         if b.has_class("on") && probe.tabs.selected.is_none() {
             probe.tabs.selected = Some(id.clone());
         }
@@ -684,7 +748,11 @@ pub fn probe(repo: &Path, host: &str, key: &str, page: &Page, doc: &[Node], scop
 /// Every `onclick` body of a `.tab` element the rendered mockup `doc` draws, once each, in order.
 fn tab_onclicks(doc: &[Node]) -> Vec<String> {
     let mut elements = Vec::new();
-    find_all(doc, &|e| e.has_class("tab") && e.attr("onclick").is_some(), &mut elements);
+    find_all(
+        doc,
+        &|e| e.has_class("tab") && e.attr("onclick").is_some(),
+        &mut elements,
+    );
     let mut bodies: Vec<String> = Vec::new();
     for e in elements {
         let body = e.attr("onclick").unwrap_or_default();
@@ -697,14 +765,20 @@ fn tab_onclicks(doc: &[Node]) -> Vec<String> {
 
 /// The list `field` of the harness's record of `what`.
 fn list<'a>(record: &'a serde_json::Value, field: &str, what: &str) -> Result<&'a Vec<serde_json::Value>> {
-    record.get(field).and_then(serde_json::Value::as_array).with_context(|| format!("the harness's record of {what} has no {field} list"))
+    record
+        .get(field)
+        .and_then(serde_json::Value::as_array)
+        .with_context(|| format!("the harness's record of {what} has no {field} list"))
 }
 
 /// The string list `field` of the harness's record of `what`.
 fn strings<'a>(record: &'a serde_json::Value, field: &str, what: &str) -> Result<Vec<&'a str>> {
     list(record, field, what)?
         .iter()
-        .map(|v| v.as_str().with_context(|| format!("the harness's record of {what} has a {field} entry that is no string")))
+        .map(|v| {
+            v.as_str()
+                .with_context(|| format!("the harness's record of {what} has a {field} entry that is no string"))
+        })
         .collect()
 }
 
@@ -717,15 +791,26 @@ fn loose_failure(by: &str, loose: &serde_json::Value) -> Result<String> {
         bail!("an element {by} appended was recorded with no element or drawers");
     };
     let drawers: Vec<&str> = drawers.iter().filter_map(serde_json::Value::as_str).collect();
-    let calls = if drawers.is_empty() { "no UI call".to_string() } else { drawers.join(" > ") };
-    Ok(format!("{by} appended {element} under {calls}, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"))
+    let calls = if drawers.is_empty() {
+        "no UI call".to_string()
+    } else {
+        drawers.join(" > ")
+    };
+    Ok(format!(
+        "{by} appended {element} under {calls}, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"
+    ))
 }
 
 /// Every menu id the mockup's registry defines through `UI.defineMenu`, once each, in order.
 /// A registry that defines none fails: the harness no longer sees its `UI.defineMenu` calls.
 pub fn defined_menus(repo: &Path) -> Result<Vec<String>> {
-    let out = run_harness(repo, serde_json::json!({ "search": "", "registry": true }), "the menu registry")?;
-    let all: Vec<String> = serde_json::from_str(&out).context("the harness's menu registry is not a JSON string list")?;
+    let out = run_harness(
+        repo,
+        serde_json::json!({ "search": "", "registry": true }),
+        "the menu registry",
+    )?;
+    let all: Vec<String> =
+        serde_json::from_str(&out).context("the harness's menu registry is not a JSON string list")?;
     let mut ids: Vec<String> = Vec::new();
     for id in all {
         if !ids.contains(&id) {
@@ -761,10 +846,19 @@ fn run_harness(repo: &Path, mut input: serde_json::Value, what: &str) -> Result<
         }
         Err(e) => return Err(e).context("spawn node"),
     };
-    child.stdin.take().expect("stdin is piped").write_all(HARNESS.as_bytes()).context("write the harness to node")?;
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(HARNESS.as_bytes())
+        .context("write the harness to node")?;
     let out = child.wait_with_output().context("wait for node")?;
     if !out.status.success() {
-        bail!("node failed rendering {what} ({}):\n{}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "node failed rendering {what} ({}):\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     String::from_utf8(out.stdout).context("node output is not UTF-8")
 }

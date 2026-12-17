@@ -29,11 +29,7 @@ fn describe_reflects_report_http_bind_with_body_names() {
         op.args.iter().map(|a| (a.param.as_str(), a)).collect();
     assert_eq!(op.args.len(), 3);
 
-    for (param, wire_key) in [
-        ("report_id", "ReportId"),
-        ("winner", "Winner"),
-        ("loser", "Loser"),
-    ] {
+    for (param, wire_key) in [("report_id", "ReportId"), ("winner", "Winner"), ("loser", "Loser")] {
         let a = by_param.get(param).unwrap_or_else(|| panic!("missing arg {param}"));
         assert_eq!(a.wire_key, wire_key, "param {param}");
         assert_eq!(a.source, ArgSource::Body, "param {param}");

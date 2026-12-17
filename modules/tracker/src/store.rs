@@ -5,7 +5,8 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
 
-const COLUMNS: &str = "id::text, key, name, description, public, registered_by::text, granted, coalesce(repository, '')";
+const COLUMNS: &str =
+    "id::text, key, name, description, public, registered_by::text, granted, coalesce(repository, '')";
 
 /// A `tracker.projects` row; `granted` false is a registration of `registered_by` whose
 /// creator grant has not been marked, and `repository` empty is no linked repository.
@@ -112,7 +113,12 @@ pub(crate) async fn mark_granted(pipe: &Pipe, id: &str) -> Result<Option<Project
 
 /// Sets the fields of `new` but its key on the row while it is a pending registration of `by`;
 /// `None` when it is not.
-pub(crate) async fn update_pending(pipe: &Pipe, id: &str, by: &str, new: &NewProject) -> Result<Option<ProjectRow>, Error> {
+pub(crate) async fn update_pending(
+    pipe: &Pipe,
+    id: &str,
+    by: &str,
+    new: &NewProject,
+) -> Result<Option<ProjectRow>, Error> {
     let sql = format!(
         "UPDATE tracker.projects SET name = $3, description = $4, public = $5 \
          WHERE id = $1::uuid AND registered_by = $2::uuid AND NOT granted RETURNING {COLUMNS}"
@@ -149,7 +155,10 @@ pub(crate) async fn set_pending_repository(pipe: &Pipe, id: &str, repository: &s
         "UPDATE tracker.projects SET repository = $2 \
          WHERE id = $1::uuid AND NOT granted AND (repository IS NULL OR repository = $2) RETURNING {COLUMNS}"
     );
-    match pipe.query_opt(&sql, &[(&id, Type::TEXT), (&repository, Type::TEXT)]).await {
+    match pipe
+        .query_opt(&sql, &[(&id, Type::TEXT), (&repository, Type::TEXT)])
+        .await
+    {
         Ok(Some(row)) => Ok(PendingLinked::Row(ProjectRow::from_row(&row))),
         Ok(None) => Ok(PendingLinked::Stale),
         Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => Ok(PendingLinked::Taken),
@@ -169,7 +178,9 @@ pub(crate) async fn delete_pending(pipe: &Pipe, id: &str, by: &str) -> Result<bo
 }
 
 pub(crate) async fn delete(pipe: &Pipe, id: &str) -> Result<bool, Error> {
-    let row = pipe.query_one("SELECT tracker.delete_project($1::uuid)", &[(&id, Type::TEXT)]).await?;
+    let row = pipe
+        .query_one("SELECT tracker.delete_project($1::uuid)", &[(&id, Type::TEXT)])
+        .await?;
     Ok(row.get(0))
 }
 
@@ -214,7 +225,13 @@ pub(crate) async fn set_repository(pipe: &Pipe, id: &str, shown: &str, repositor
 
 /// Up to `limit` granted rows with a key after `after`, by key: every one when `all`, else the
 /// public ones and those in `ids` (canonical uuids).
-pub(crate) async fn page(pipe: &Pipe, all: bool, ids: &[String], after: &str, limit: i64) -> Result<Vec<ProjectRow>, Error> {
+pub(crate) async fn page(
+    pipe: &Pipe,
+    all: bool,
+    ids: &[String],
+    after: &str,
+    limit: i64,
+) -> Result<Vec<ProjectRow>, Error> {
     let sql = format!(
         "SELECT {COLUMNS} FROM tracker.projects \
          WHERE granted AND ($1 OR public OR id = ANY($2::uuid[])) AND key COLLATE \"C\" > $3 \
@@ -224,7 +241,12 @@ pub(crate) async fn page(pipe: &Pipe, all: bool, ids: &[String], after: &str, li
     let rows = pipe
         .query(
             &sql,
-            &[(&all, Type::BOOL), (&ids, Type::TEXT_ARRAY), (&after, Type::TEXT), (&limit, Type::INT8)],
+            &[
+                (&all, Type::BOOL),
+                (&ids, Type::TEXT_ARRAY),
+                (&after, Type::TEXT),
+                (&limit, Type::INT8),
+            ],
         )
         .await?;
     Ok(rows.iter().map(ProjectRow::from_row).collect())

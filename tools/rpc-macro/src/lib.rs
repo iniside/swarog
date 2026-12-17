@@ -179,11 +179,7 @@ fn parse_methods(prefix: &str, item_trait: &mut ItemTrait) -> syn::Result<Vec<Me
 
 /// The `#[rpc]` expansion: the cleaned trait, the pure `<snake>_rpc` module, and the
 /// metadata-callback macro carrying the pre-strip tokens to `generate_glue!`.
-fn expand(
-    args: RpcArgs,
-    original: TokenStream2,
-    mut item_trait: ItemTrait,
-) -> syn::Result<TokenStream2> {
+fn expand(args: RpcArgs, original: TokenStream2, mut item_trait: ItemTrait) -> syn::Result<TokenStream2> {
     let trait_ident = item_trait.ident.clone();
     let vis = item_trait.vis.clone();
     let snake = to_snake(&trait_ident.to_string());
@@ -380,10 +376,7 @@ impl Parse for GlueInput {
         input.parse::<Token![,]>()?;
         let key: Ident = input.parse()?;
         if key != "api" {
-            return Err(syn::Error::new(
-                key.span(),
-                "expected `api = <crate ident>`",
-            ));
+            return Err(syn::Error::new(key.span(), "expected `api = <crate ident>`"));
         }
         input.parse::<Token![=]>()?;
         let api: Ident = input.parse()?;
@@ -414,14 +407,8 @@ fn expand_glue(glue: GlueInput) -> syn::Result<TokenStream2> {
     let mut methods = parse_methods(&glue.prefix, &mut item_trait)?;
     methods.sort_by(|a, b| a.pascal.cmp(&b.pascal));
 
-    let client_methods = methods
-        .iter()
-        .map(|m| gen_client_method(m, &qual))
-        .collect::<Vec<_>>();
-    let adapters = methods
-        .iter()
-        .map(|m| gen_server_adapter(m, &qual))
-        .collect::<Vec<_>>();
+    let client_methods = methods.iter().map(|m| gen_client_method(m, &qual)).collect::<Vec<_>>();
+    let adapters = methods.iter().map(|m| gen_server_adapter(m, &qual)).collect::<Vec<_>>();
 
     let expanded = quote! {
         #[doc = "Generated transport glue (see `rpc_macro`). One module per `#[rpc]` trait; re-exports the api crate's pure module."]
@@ -969,11 +956,7 @@ fn method_const_ident(m: &MethodModel) -> Ident {
 
 /// `owner_of` -> `OwnerOf`.
 fn to_pascal(snake: &str) -> String {
-    snake
-        .split('_')
-        .filter(|s| !s.is_empty())
-        .map(capitalize)
-        .collect()
+    snake.split('_').filter(|s| !s.is_empty()).map(capitalize).collect()
 }
 
 /// `owner_of` -> `ownerOf`.

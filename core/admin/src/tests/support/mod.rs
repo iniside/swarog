@@ -19,8 +19,8 @@ pub(super) use std::collections::BTreeMap;
 
 pub(super) use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, ContributionDecl, DataTable, Emphasis, EntityKindDecl, EntityRef,
-    InvokeCall, InvokeOutcome, KpiTile, Manifest, PageInfo, Palette, PanelBody, PanelQuery, Point, Primitive,
-    Link, PropertyList, Role, Row, SearchDecl, SearchHit, SearchQuery, Source, Then,
+    InvokeCall, InvokeOutcome, KpiTile, Link, Manifest, PageInfo, Palette, PanelBody, PanelQuery, Point, Primitive,
+    PropertyList, Role, Row, SearchDecl, SearchHit, SearchQuery, Source, Then,
 };
 
 pub(super) use crate::engine::columns::{self, ColumnOutcome};

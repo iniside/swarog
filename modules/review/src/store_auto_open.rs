@@ -111,7 +111,10 @@ impl Store {
 
     /// Deletes the auto-opens queued longer than `max_age` ago; answers each one's repository,
     /// source branch and attempts.
-    pub(crate) async fn drop_stale_auto_opens(&self, max_age: Duration) -> Result<Vec<(String, String, i32)>, sqlx::Error> {
+    pub(crate) async fn drop_stale_auto_opens(
+        &self,
+        max_age: Duration,
+    ) -> Result<Vec<(String, String, i32)>, sqlx::Error> {
         sqlx::query_as(
             "DELETE FROM review.auto_opens WHERE created_at < now() - make_interval(secs => $1) \
              RETURNING repository, source_branch, attempts",

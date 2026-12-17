@@ -59,8 +59,6 @@ impl WorkspaceLayout {
 
     /// Path to a built binary: `target_dir/<profile>/<package><EXE_SUFFIX>`.
     pub fn binary(&self, profile: &str, package: &str) -> PathBuf {
-        self.target_dir
-            .join(profile)
-            .join(format!("{package}{EXE_SUFFIX}"))
+        self.target_dir.join(profile).join(format!("{package}{EXE_SUFFIX}"))
     }
 }

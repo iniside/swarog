@@ -22,8 +22,7 @@ use sqlx::PgPool;
 use crate::service::{decode_cursor, is_uuid_text, resolve_limit, MALFORMED_CURSOR};
 use groupsapi::{DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT};
 
-pub(crate) const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub(crate) const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 pub(crate) use testdb::test_pool;
 
@@ -81,12 +80,10 @@ pub(crate) async fn cleanup_groups(pool: &PgPool, group_ids: &[String]) {
         .bind(group_ids)
         .execute(pool)
         .await;
-    let _ = sqlx::query(
-        "DELETE FROM asyncevents.events WHERE payload->>'group_id' = ANY($1)",
-    )
-    .bind(group_ids)
-    .execute(pool)
-    .await;
+    let _ = sqlx::query("DELETE FROM asyncevents.events WHERE payload->>'group_id' = ANY($1)")
+        .bind(group_ids)
+        .execute(pool)
+        .await;
 }
 
 /// Runs `body` on its own task and cleans up even when it panicked, then re-raises the
@@ -121,7 +118,10 @@ fn unique_suffix() -> u64 {
 /// left to `gen_random_uuid()` chance, so a test needing a STABLE user id across
 /// several calls (the self-kick guard) can reconstruct the same value.
 pub(crate) fn fixed_uuid(tier: u8) -> String {
-    format!("{tier:02x}000000-0000-4000-8000-{:012x}", unique_suffix() & 0xFFFF_FFFF_FFFF)
+    format!(
+        "{tier:02x}000000-0000-4000-8000-{:012x}",
+        unique_suffix() & 0xFFFF_FFFF_FFFF
+    )
 }
 
 /// An in-memory `accountsapi::Directory` — never the real `accounts` impl crate
@@ -169,7 +169,10 @@ impl Directory for FakeDirectory {
         Ok(ids
             .iter()
             .filter_map(|id| {
-                users.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v.clone())
+                users
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(id))
+                    .map(|(_, v)| v.clone())
             })
             .collect())
     }
@@ -236,8 +239,7 @@ fn non_base64_cursor_is_malformed() {
 #[test]
 fn non_utf8_cursor_payload_is_malformed() {
     use base64::Engine;
-    const B64: base64::engine::general_purpose::GeneralPurpose =
-        base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let cursor = B64.encode([0xff, 0xfe, 0xfd]);
     let err = decode_cursor(&cursor).unwrap_err();
     assert_eq!(err.status, Status::Invalid);
@@ -248,8 +250,7 @@ fn non_utf8_cursor_payload_is_malformed() {
 #[test]
 fn cursor_missing_separator_is_malformed() {
     use base64::Engine;
-    const B64: base64::engine::general_purpose::GeneralPurpose =
-        base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let cursor = B64.encode("2026-01-01T00:00:00.000000Z-no-pipe-here");
     let err = decode_cursor(&cursor).unwrap_err();
     assert_eq!(err.status, Status::Invalid);

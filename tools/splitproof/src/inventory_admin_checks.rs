@@ -28,18 +28,38 @@ type Drawn = (String, String, String, String);
 /// - admin-svc without its `characters` peer: IV1 and IV2 red in the split (the character
 ///   row's owner cell draws the character id, not its name), IV3 and IV4 green, the monolith
 ///   green (2026-11-22, step 16e).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[IV0{tag}] inventory admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[IV0{tag}] inventory admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let (pid, token) = register_capture(ctx, front, &format!("iv-{nonce}@test.local"), "IvA").await?;
     let name = format!("IvChar-{nonce}");
-    let cid = create_character(ctx, front, &token, &name).await.context("create the character")?;
+    let cid = create_character(ctx, front, &token, &name)
+        .await
+        .context("create the character")?;
     let (code, body) = friends_call(
         ctx,
         front,
@@ -54,7 +74,13 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
     // character.created is durable and consumed by inventory: wait for both of its effects (the
     // owner record the tab's query joins and the starter holding) before reading the panel.
-    let owner_rec = poll_count(pool, "SELECT count(*) FROM inventory.character_owners WHERE character_id::text = $1", &cid, 1).await;
+    let owner_rec = poll_count(
+        pool,
+        "SELECT count(*) FROM inventory.character_owners WHERE character_id::text = $1",
+        &cid,
+        1,
+    )
+    .await;
     let starter = poll_count(
         pool,
         "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'character' AND owner_id::text = $1",
@@ -65,7 +91,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     if !(owner_rec && starter) {
         bail!("fixture: character.created not applied by inventory for {cid}: owner_record={owner_rec} starter_holding={starter}");
     }
-    let mine = count_of(pool, "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'user' AND owner_id::text = $1", &pid).await;
+    let mine = count_of(
+        pool,
+        "SELECT count(*) FROM inventory.holdings WHERE owner_type = 'user' AND owner_id::text = $1",
+        &pid,
+    )
+    .await;
     if mine != 1 {
         bail!("fixture: user {pid} holds {mine} items directly, expected 1");
     }
@@ -73,7 +104,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // since [C2] can retarget it. Each read takes every row of its owner and `only` bails unless
     // there is exactly one, so a second holding cannot pass for the one the tab must draw.
     let item_of = |sql: &'static str, id: String| async move {
-        sqlx::query_as::<_, (String, String, i64)>(sql).bind(id).fetch_all(pool).await
+        sqlx::query_as::<_, (String, String, i64)>(sql)
+            .bind(id)
+            .fetch_all(pool)
+            .await
     };
     let user_rows = item_of(
         "SELECT i.name, i.kind, h.quantity::bigint FROM inventory.holdings h JOIN inventory.items i ON i.id = h.item_id \
@@ -106,7 +140,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let want = |c: &str| format!("/admin/_panel/inventory/{c}?{entity}");
     let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{pid}?tab=inventory")).await?;
     let hx = attr_values(&page, "hx-get");
-    let (slot, count_slot) = (hx.iter().any(|u| *u == want("inventory")), hx.iter().any(|u| *u == want("tab.count")));
+    let (slot, count_slot) = (
+        hx.iter().any(|u| *u == want("inventory")),
+        hx.iter().any(|u| *u == want("tab.count")),
+    );
     let (all_code, all, all_head, all_rows) = panel(admin, &format!("{front}{}", want("inventory"))).await?;
     p.check(&format!("[IV1{tag}] Inventory tab draws the user's own row and its character's starter row, owner cell labelled"),
         page_code == 200 && slot && count_slot && all_code == 200 && attr(&all, "data-state") == "ok"
@@ -118,21 +155,41 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // [IV2] owner=character narrows to the character's row, and the meta counts the filtered set.
     let (ch_code, ch, _, ch_rows) = panel(admin, &format!("{front}{}&owner=character", want("inventory"))).await?;
-    p.check(&format!("[IV2{tag}] owner=character narrows the tab to the character's row, meta total 1"),
-        ch_code == 200 && attr(&ch, "data-state") == "ok" && ch_rows == [char_row.clone()] && text(&ch).contains(&meta(1, &pid)),
-        format!("status={ch_code} state={:?} rows={ch_rows:?} body={}", attr(&ch, "data-state"), cut(&ch)));
+    p.check(
+        &format!("[IV2{tag}] owner=character narrows the tab to the character's row, meta total 1"),
+        ch_code == 200
+            && attr(&ch, "data-state") == "ok"
+            && ch_rows == [char_row.clone()]
+            && text(&ch).contains(&meta(1, &pid)),
+        format!(
+            "status={ch_code} state={:?} rows={ch_rows:?} body={}",
+            attr(&ch, "data-state"),
+            cut(&ch)
+        ),
+    );
 
     // [IV3] owner=user narrows to the user's own row.
     let (pl_code, pl, _, pl_rows) = panel(admin, &format!("{front}{}&owner=user", want("inventory"))).await?;
-    p.check(&format!("[IV3{tag}] owner=user narrows the tab to the user's own row, meta total 1"),
-        pl_code == 200 && attr(&pl, "data-state") == "ok" && pl_rows == [user_row.clone()] && text(&pl).contains(&meta(1, &pid)),
-        format!("status={pl_code} state={:?} rows={pl_rows:?} body={}", attr(&pl, "data-state"), cut(&pl)));
+    p.check(
+        &format!("[IV3{tag}] owner=user narrows the tab to the user's own row, meta total 1"),
+        pl_code == 200
+            && attr(&pl, "data-state") == "ok"
+            && pl_rows == [user_row.clone()]
+            && text(&pl).contains(&meta(1, &pid)),
+        format!(
+            "status={pl_code} state={:?} rows={pl_rows:?} body={}",
+            attr(&pl, "data-state"),
+            cut(&pl)
+        ),
+    );
 
     // [IV4] the unfiltered tab count counts both holdings.
     let (count_code, count) = get(admin, &format!("{front}{}", want("tab.count"))).await?;
-    p.check(&format!("[IV4{tag}] Inventory tab count is 2 (user and character holdings)"),
+    p.check(
+        &format!("[IV4{tag}] Inventory tab count is 2 (user and character holdings)"),
         count_code == 200 && attr(&count, "data-state") == "ok" && count.contains(r#"<span class="count">2</span>"#),
-        format!("status={count_code} body={:?}", cut(&count)));
+        format!("status={count_code} body={:?}", cut(&count)),
+    );
     Ok(())
 }
 

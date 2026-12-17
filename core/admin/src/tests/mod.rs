@@ -31,7 +31,11 @@ mod classify {
     }
 
     fn who() -> Claimant {
-        Claimant { login: "op".to_string(), module: "ledger".to_string(), action: "grant".to_string() }
+        Claimant {
+            login: "op".to_string(),
+            module: "ledger".to_string(),
+            action: "grant".to_string(),
+        }
     }
 
     /// A free row of `who()`: unclaimed, unconsumed, expiring a minute after `NOW`.
@@ -55,7 +59,10 @@ mod classify {
     }
 
     fn form() -> FormRow {
-        free(StoredSpec::Form { form: Box::new(super::moded_spec(Vec::new())), chrome: Default::default() })
+        free(StoredSpec::Form {
+            form: Box::new(super::moded_spec(Vec::new())),
+            chrome: Default::default(),
+        })
     }
 
     fn click() -> FormRow {
@@ -66,9 +73,18 @@ mod classify {
     /// repeat, a repeat beats expiry.
     #[test]
     fn classify_form_follows_the_table_in_order() {
-        let other_login = FormRow { login: "other".to_string(), ..form() };
-        let other_module = FormRow { module: "other".to_string(), ..form() };
-        let other_action = FormRow { action: "other".to_string(), ..form() };
+        let other_login = FormRow {
+            login: "other".to_string(),
+            ..form()
+        };
+        let other_module = FormRow {
+            module: "other".to_string(),
+            ..form()
+        };
+        let other_action = FormRow {
+            action: "other".to_string(),
+            ..form()
+        };
         let cases: Vec<(&str, Option<FormRow>, Claim)> = vec![
             ("1: a missing row", None, Claim::Reject),
             ("2: a click row posted as a form", Some(click()), Claim::Reject),
@@ -77,31 +93,92 @@ mod classify {
             ("2: another action", Some(other_action), Claim::Reject),
             (
                 "2 before 3: another login's consumed row",
-                Some(FormRow { consumed_at: ago(1), ..other_login }),
+                Some(FormRow {
+                    consumed_at: ago(1),
+                    ..other_login
+                }),
                 Claim::Reject,
             ),
-            ("3: consumed", Some(FormRow { consumed_at: ago(60_000_000), ..form() }), Claim::Repeated),
-            ("3: claimed 29.99 s ago", Some(FormRow { claimed_at: ago(29_990_000), ..form() }), Claim::Repeated),
-            ("3: claimed exactly 30 s ago", Some(FormRow { claimed_at: ago(30_000_000), ..form() }), Claim::Repeated),
+            (
+                "3: consumed",
+                Some(FormRow {
+                    consumed_at: ago(60_000_000),
+                    ..form()
+                }),
+                Claim::Repeated,
+            ),
+            (
+                "3: claimed 29.99 s ago",
+                Some(FormRow {
+                    claimed_at: ago(29_990_000),
+                    ..form()
+                }),
+                Claim::Repeated,
+            ),
+            (
+                "3: claimed exactly 30 s ago",
+                Some(FormRow {
+                    claimed_at: ago(30_000_000),
+                    ..form()
+                }),
+                Claim::Repeated,
+            ),
             (
                 "3 before 4: expired, claimed < 30 s ago",
-                Some(FormRow { claimed_at: ago(1_000_000), expires_at: NOW - 1, ..form() }),
+                Some(FormRow {
+                    claimed_at: ago(1_000_000),
+                    expires_at: NOW - 1,
+                    ..form()
+                }),
                 Claim::Repeated,
             ),
             (
                 "3 before 4: expired and consumed",
-                Some(FormRow { consumed_at: ago(1), expires_at: NOW - 1, ..form() }),
+                Some(FormRow {
+                    consumed_at: ago(1),
+                    expires_at: NOW - 1,
+                    ..form()
+                }),
                 Claim::Repeated,
             ),
-            ("4: expired", Some(FormRow { expires_at: NOW - 1, ..form() }), Claim::Reject),
-            ("4: expiring exactly now", Some(FormRow { expires_at: NOW, ..form() }), Claim::Reject),
             (
-                "4: expired, claimed 30.01 s ago",
-                Some(FormRow { claimed_at: ago(30_010_000), expires_at: NOW - 1, ..form() }),
+                "4: expired",
+                Some(FormRow {
+                    expires_at: NOW - 1,
+                    ..form()
+                }),
                 Claim::Reject,
             ),
-            ("5: claimed 30.01 s ago", Some(FormRow { claimed_at: ago(30_010_000), ..form() }), Claim::Retry),
-            ("5: free (released between UPDATE and SELECT)", Some(form()), Claim::Retry),
+            (
+                "4: expiring exactly now",
+                Some(FormRow {
+                    expires_at: NOW,
+                    ..form()
+                }),
+                Claim::Reject,
+            ),
+            (
+                "4: expired, claimed 30.01 s ago",
+                Some(FormRow {
+                    claimed_at: ago(30_010_000),
+                    expires_at: NOW - 1,
+                    ..form()
+                }),
+                Claim::Reject,
+            ),
+            (
+                "5: claimed 30.01 s ago",
+                Some(FormRow {
+                    claimed_at: ago(30_010_000),
+                    ..form()
+                }),
+                Claim::Retry,
+            ),
+            (
+                "5: free (released between UPDATE and SELECT)",
+                Some(form()),
+                Claim::Retry,
+            ),
         ];
         for (case, row, want) in cases {
             assert_eq!(classify_form(row.as_ref(), &who(), NOW), want, "{case}");
@@ -112,45 +189,102 @@ mod classify {
     /// recently consumed, anything else.
     #[test]
     fn classify_click_is_the_inverse_of_the_claim() {
-        let other_login = FormRow { login: "other".to_string(), ..click() };
+        let other_login = FormRow {
+            login: "other".to_string(),
+            ..click()
+        };
         let cases: Vec<(&str, Option<FormRow>, Claim)> = vec![
             ("a missing row (wiped between upsert and UPDATE)", None, Claim::Retry),
             ("another login's free row", Some(other_login.clone()), Claim::Reject),
-            ("another login's held row", Some(FormRow { claimed_at: ago(1), ..other_login }), Claim::Reject),
-            ("another module", Some(FormRow { module: "other".to_string(), ..click() }), Claim::Reject),
-            ("another action", Some(FormRow { action: "other".to_string(), ..click() }), Claim::Reject),
+            (
+                "another login's held row",
+                Some(FormRow {
+                    claimed_at: ago(1),
+                    ..other_login
+                }),
+                Claim::Reject,
+            ),
+            (
+                "another module",
+                Some(FormRow {
+                    module: "other".to_string(),
+                    ..click()
+                }),
+                Claim::Reject,
+            ),
+            (
+                "another action",
+                Some(FormRow {
+                    action: "other".to_string(),
+                    ..click()
+                }),
+                Claim::Reject,
+            ),
             (
                 "claimed 29.99 s ago, unconsumed",
-                Some(FormRow { claimed_at: ago(29_990_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(29_990_000),
+                    ..click()
+                }),
                 Claim::Repeated,
             ),
             (
                 "claimed exactly 30 s ago, unconsumed",
-                Some(FormRow { claimed_at: ago(30_000_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(30_000_000),
+                    ..click()
+                }),
                 Claim::Repeated,
             ),
-            ("claimed 30.01 s ago, unconsumed", Some(FormRow { claimed_at: ago(30_010_000), ..click() }), Claim::Retry),
+            (
+                "claimed 30.01 s ago, unconsumed",
+                Some(FormRow {
+                    claimed_at: ago(30_010_000),
+                    ..click()
+                }),
+                Claim::Retry,
+            ),
             (
                 "consumed 4.99 s ago",
-                Some(FormRow { claimed_at: ago(6_000_000), consumed_at: ago(4_990_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(6_000_000),
+                    consumed_at: ago(4_990_000),
+                    ..click()
+                }),
                 Claim::Repeated,
             ),
             (
                 "consumed exactly 5 s ago",
-                Some(FormRow { claimed_at: ago(6_000_000), consumed_at: ago(5_000_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(6_000_000),
+                    consumed_at: ago(5_000_000),
+                    ..click()
+                }),
                 Claim::Repeated,
             ),
             (
                 "consumed 5.01 s ago",
-                Some(FormRow { claimed_at: ago(6_000_000), consumed_at: ago(5_010_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(6_000_000),
+                    consumed_at: ago(5_010_000),
+                    ..click()
+                }),
                 Claim::Retry,
             ),
             (
                 "consumed 5.01 s ago, its claim < 30 s old",
-                Some(FormRow { claimed_at: ago(5_020_000), consumed_at: ago(5_010_000), ..click() }),
+                Some(FormRow {
+                    claimed_at: ago(5_020_000),
+                    consumed_at: ago(5_010_000),
+                    ..click()
+                }),
                 Claim::Retry,
             ),
-            ("free (claimable between UPDATE and SELECT)", Some(click()), Claim::Retry),
+            (
+                "free (claimable between UPDATE and SELECT)",
+                Some(click()),
+                Claim::Retry,
+            ),
         ];
         for (case, row, want) in cases {
             assert_eq!(classify_click(row.as_ref(), &who(), NOW), want, "{case}");

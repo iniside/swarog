@@ -98,16 +98,39 @@ pub(super) async fn assertions(
         tag,
     };
     if let Err(e) = checks(ctx, pool, p, &pass, edge, &nonce).await {
-        p.check(&format!("[AZA0{tag}] authz admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[AZA0{tag}] authz admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     drop_kind(pool, &pass.kind).await;
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Option<SocketAddr>, nonce: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    s: &Pass<'_>,
+    edge: Option<SocketAddr>,
+    nonce: &str,
+) -> Result<()> {
     let tag = s.tag;
-    let a = friends_user(ctx, s.front, &format!("azp-a-{nonce}@test.local"), &format!("AzpA{nonce}")).await?;
-    let b = friends_user(ctx, s.front, &format!("azp-b-{nonce}@test.local"), &format!("AzpB{nonce}")).await?;
+    let a = friends_user(
+        ctx,
+        s.front,
+        &format!("azp-a-{nonce}@test.local"),
+        &format!("AzpA{nonce}"),
+    )
+    .await?;
+    let b = friends_user(
+        ctx,
+        s.front,
+        &format!("azp-b-{nonce}@test.local"),
+        &format!("AzpB{nonce}"),
+    )
+    .await?;
     let declared_by = declare(ctx, pool, edge, &s.kind).await?;
 
     // [AZA1] the nav page slots the kinds panel, whose row for the pass's kind links to its
@@ -123,10 +146,14 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
         .find(|(href, _)| *href == entity_url)
         .map(|(_, cells)| cells.iter().map(|c| text(c)).collect());
     let want_cells = [s.kind.as_str(), OWNER, "2", CREATOR_ROLE];
-    let row_ok = kind_cells.as_ref().is_some_and(|c| c.len() == 5 && c[..4] == want_cells);
+    let row_ok = kind_cells
+        .as_ref()
+        .is_some_and(|c| c.len() == 5 && c[..4] == want_cells);
     let (ent_code, ent) = s.get(&entity_url).await?;
     let hrefs = attr_values(&ent, "data-href");
-    let tabs_ok = ["roles", "global", "grants", "effective"].iter().all(|t| hrefs.contains(&format!("{entity_url}?tab={t}")));
+    let tabs_ok = ["roles", "global", "grants", "effective"]
+        .iter()
+        .all(|t| hrefs.contains(&format!("{entity_url}?tab={t}")));
     let ent_hx = attr_values(&ent, "hx-get");
     let slots_ok = ent_hx.contains(&s.panel(HEADER, &[])) && ent_hx.contains(&s.panel(ROLES, &[]));
     let (head_code, head) = s.get(&s.panel(HEADER, &[])).await?;
@@ -168,9 +195,17 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
         let form = open(s, &url).await?;
         let values = attr_values(&form.html, "value");
         let offered = ["read", "write"].iter().all(|a| values.iter().any(|v| v == a));
-        let created = post(s, "role.create", &form, "roles", &[("name", &s.role), ("actions", "read")]).await?;
+        let created = post(
+            s,
+            "role.create",
+            &form,
+            "roles",
+            &[("name", &s.role), ("actions", "read")],
+        )
+        .await?;
         let row = role_row(pool, &s.kind, &s.role).await?;
-        let ok = offered && created == (303, "Role created".to_string()) && row.as_ref().is_some_and(|r| r.0 == ["read"]);
+        let ok =
+            offered && created == (303, "Role created".to_string()) && row.as_ref().is_some_and(|r| r.0 == ["read"]);
         let detail = format!("offered={offered} post={created:?} row={row:?}");
         anyhow::Ok((ok, row.map(|r| r.1), detail))
     }
@@ -281,20 +316,31 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
             bail!("no authz/grant.set tool on the Grants tab: {}", cut(&grants));
         };
         let form = open(s, &url).await?;
-        let fields = [("resource", s.resource.as_str()), ("user", &b.handle), ("role", &s.role)];
+        let fields = [
+            ("resource", s.resource.as_str()),
+            ("user", &b.handle),
+            ("role", &s.role),
+        ];
         let granted = post(s, "grant.set", &form, "grants", &fields).await?;
         let rows = grant_rows(pool, &s.kind, &s.resource, &b).await?;
         let (drawn_code, drawn) = s.get(&s.panel(GRANTS, &[])).await?;
         let drawn_rows = table(&drawn).1;
         let labelled = drawn_rows.len() == 1
             && drawn_rows[0].1.first().is_some_and(|c| text(c) == s.resource)
-            && drawn_rows[0].1.get(1).is_some_and(|c| user_cell_ok(c, &b.user_id, &b.handle));
-        let ok = granted == (303, "Role granted".to_string()) && rows == [s.role.clone()] && drawn_code == 200 && labelled;
+            && drawn_rows[0]
+                .1
+                .get(1)
+                .is_some_and(|c| user_cell_ok(c, &b.user_id, &b.handle));
+        let ok =
+            granted == (303, "Role granted".to_string()) && rows == [s.role.clone()] && drawn_code == 200 && labelled;
         anyhow::Ok((
             ok,
             format!(
                 "post={granted:?} rows={rows:?} grants={drawn_code} labelled={labelled} cells={:?} want={} {}",
-                drawn_rows.iter().map(|r| r.1.iter().map(|c| cut(&text(c))).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                drawn_rows
+                    .iter()
+                    .map(|r| r.1.iter().map(|c| cut(&text(c))).collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
                 b.handle,
                 b.user_id
             ),
@@ -317,12 +363,17 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
             bail!("no authz/grant.revoke on the long grant's row: {}", cut(&grants));
         };
         let item = query_value(&url, "item").unwrap_or_default();
-        let long = item.len() > 256 && item.starts_with(&format!("{} ", s.role)) && item.ends_with(&format!(" {}", s.resource));
+        let long = item.len() > 256
+            && item.starts_with(&format!("{} ", s.role))
+            && item.ends_with(&format!(" {}", s.resource));
         let form = open(s, &url).await?;
         let revoked = post(s, "grant.revoke", &form, "grants", &[]).await?;
         let rows = grant_rows(pool, &s.kind, &s.resource, &b).await?;
         let ok = long && revoked == (303, "Grant revoked".to_string()) && rows.is_empty();
-        anyhow::Ok((ok, format!("item_len={} long={long} post={revoked:?} rows={rows:?}", item.len())))
+        anyhow::Ok((
+            ok,
+            format!("item_len={} long={long} post={revoked:?} rows={rows:?}", item.len()),
+        ))
     }
     .await;
     let (aza6_ok, aza6_detail) = aza6.unwrap_or_else(|e| (false, format!("{e:#}")));
@@ -339,7 +390,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, s: &Pass<'_>, edge: Opt
     let mut aza7_ok = true;
     for contribution in [GRANTS, EFFECTIVE] {
         let (code, html) = s.get(&s.panel(contribution, &[("user", &ghost)])).await?;
-        let input = extract_form_fields(&html).iter().any(|(k, v)| k == "user" && *v == ghost);
+        let input = extract_form_fields(&html)
+            .iter()
+            .any(|(k, v)| k == "user" && *v == ghost);
         let note = text(&html).contains(&format!("No user has the handle {ghost}."));
         aza7_ok &= code == 200 && attr(&html, "data-state") != "error" && input && note;
         seen.push(format!(
@@ -406,7 +459,9 @@ async fn declare(ctx: &Ctx, pool: &PgPool, edge: Option<SocketAddr>, kind: &str)
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
     )
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
-    let client = edge::Client::dial(addr, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
+    let client = edge::Client::dial(addr, &ca)
+        .await
+        .map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
     let req = json!({"kind": kind, "owner": OWNER, "actions": ["read", "write"]});
     let raw = client.call_raw("authz.declareKind", req.to_string().as_bytes()).await;
     client.close();
@@ -421,10 +476,12 @@ async fn declare(ctx: &Ctx, pool: &PgPool, edge: Option<SocketAddr>, kind: &str)
 /// Deletes every row of `kind`; authz itself never deletes a kind.
 async fn drop_kind(pool: &PgPool, kind: &str) {
     for table in ["grants", "global_roles", "dropped_resources", "kinds", "roles"] {
-        let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
-            .bind(kind)
-            .execute(pool)
-            .await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM authz.{table} WHERE kind = $1"
+        )))
+        .bind(kind)
+        .execute(pool)
+        .await;
     }
 }
 
@@ -453,7 +510,9 @@ fn encode(raw: &str) -> String {
 /// The percent-decoded value of `key` in `url`'s query, none when absent or undecodable.
 fn query_value(url: &str, key: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
-    let raw = query.split('&').find_map(|pair| pair.strip_prefix(&format!("{key}=")))?;
+    let raw = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(&format!("{key}=")))?;
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -490,10 +549,21 @@ struct Opened {
 async fn open(s: &Pass<'_>, url: &str) -> Result<Opened> {
     let (code, html) = s.get(url).await?;
     let fields = extract_form_fields(&html);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&text(&html)));
+        bail!(
+            "open {url}: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&text(&html))
+        );
     }
     Ok(Opened { html, csrf, form_id })
 }
@@ -503,11 +573,24 @@ async fn open(s: &Pass<'_>, url: &str) -> Result<Opened> {
 /// Answers (status, toast text); without a `Location` the text is the answer's own.
 async fn post(s: &Pass<'_>, action: &str, o: &Opened, tab: &str, fields: &[(&str, &str)]) -> Result<(u16, String)> {
     let back = format!("{}?tab={tab}", s.entity_url());
-    let mut form = vec![("_csrf", o.csrf.as_str()), ("_form", o.form_id.as_str()), ("_return", back.as_str())];
+    let mut form = vec![
+        ("_csrf", o.csrf.as_str()),
+        ("_form", o.form_id.as_str()),
+        ("_return", back.as_str()),
+    ];
     form.extend_from_slice(fields);
-    let r = patient(|| s.admin.post(format!("{}/admin/_action/authz/{action}", s.front)).form(&form)).await?;
+    let r = patient(|| {
+        s.admin
+            .post(format!("{}/admin/_action/authz/{action}", s.front))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));
@@ -518,7 +601,9 @@ async fn post(s: &Pass<'_>, action: &str, o: &Opened, tab: &str, fields: &[(&str
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
 fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else { return String::new() };
+    let Some(at) = html.find("<div data-toast") else {
+        return String::new();
+    };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])

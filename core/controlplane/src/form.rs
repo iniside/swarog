@@ -120,7 +120,10 @@ pub fn decode_field(kind: &FieldKind, raw: &str) -> Result<FieldValue, FieldErro
         FieldKind::String | FieldKind::Text => Ok(FieldValue::Text(raw.to_string())),
         FieldKind::Ref(_) if raw.is_empty() => Err(FieldError::new("must not be empty")),
         FieldKind::Ref(_) => Ok(FieldValue::Text(raw.to_string())),
-        FieldKind::Int => raw.parse().map(FieldValue::Int).map_err(|_| FieldError::new("must be an integer")),
+        FieldKind::Int => raw
+            .parse()
+            .map(FieldValue::Int)
+            .map_err(|_| FieldError::new("must be an integer")),
         FieldKind::Float => match raw.parse::<f64>() {
             Ok(v) if v.is_finite() => Ok(FieldValue::Float(v)),
             _ => Err(FieldError::new("must be a finite number")),
@@ -156,7 +159,9 @@ pub fn decode_field(kind: &FieldKind, raw: &str) -> Result<FieldValue, FieldErro
                 return Err(FieldError::new("amount must be a decimal number"));
             }
             if !currencies.contains(&currency) {
-                return Err(FieldError::new(format!("currency {currency:?} is not one of the options")));
+                return Err(FieldError::new(format!(
+                    "currency {currency:?} is not one of the options"
+                )));
             }
             Ok(FieldValue::Money { amount, currency })
         }
@@ -172,13 +177,14 @@ pub(crate) const DURATION_UNITS: [(char, u64); 4] = [('s', 1), ('m', 60), ('h', 
 fn duration_parts(raw: &str) -> Result<(&str, u64), FieldError> {
     let unit = DURATION_UNITS.iter().find(|(suffix, _)| raw.ends_with(*suffix));
     match unit.map(|(suffix, secs)| (&raw[..raw.len() - suffix.len_utf8()], *secs)) {
-        Some((digits, secs)) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
-            Ok((digits, secs))
-        }
+        Some((digits, secs)) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => Ok((digits, secs)),
         _ => {
             let suffixes: Vec<String> = DURATION_UNITS.iter().map(|(suffix, _)| suffix.to_string()).collect();
             let (last, rest) = suffixes.split_last().expect("DURATION_UNITS is not empty");
-            Err(FieldError::new(format!("must be digits followed by {} or {last}", rest.join(", "))))
+            Err(FieldError::new(format!(
+                "must be digits followed by {} or {last}",
+                rest.join(", ")
+            )))
         }
     }
 }
@@ -261,7 +267,9 @@ pub fn form_spec_errors(spec: &FormSpec) -> Vec<String> {
         }
         if field.kind == FieldKind::RequestId {
             if field.default.is_some() {
-                errors.push(format!("field {key:?} is a request id, which the portal fills, and declares a default"));
+                errors.push(format!(
+                    "field {key:?} is a request id, which the portal fills, and declares a default"
+                ));
             }
         } else if let Some(default) = &field.default {
             if let Err(e) = decode_field(&field.kind, default) {
@@ -275,7 +283,10 @@ pub fn form_spec_errors(spec: &FormSpec) -> Vec<String> {
 /// Every reason the modes of `spec`, the form of an action at `point` in `manifest`, cannot
 /// be served: [`form_mode_error`] of each mode.
 pub fn form_mode_errors(manifest: &Manifest, point: &ActionPoint, spec: &FormSpec) -> Vec<String> {
-    spec.modes.iter().filter_map(|mode| form_mode_error(manifest, point, mode)).collect()
+    spec.modes
+        .iter()
+        .filter_map(|mode| form_mode_error(manifest, point, mode))
+        .collect()
 }
 
 /// Why `mode` of the form of an action at `point` in `manifest` cannot be served: its action
@@ -292,7 +303,10 @@ pub fn form_mode_error(manifest: &Manifest, point: &ActionPoint, mode: &FormMode
         return Some(format!("{named}, which is not a Then::Invoke action without prepare"));
     }
     if action.point != *point {
-        return Some(format!("{named}, which sits at {:?}, not at the form's point {point:?}", action.point));
+        return Some(format!(
+            "{named}, which sits at {:?}, not at the form's point {point:?}",
+            action.point
+        ));
     }
     if !matches!(point, ActionPoint::PanelForm(_)) && !manifest.is_mode_action(&action.id) {
         return Some(format!("{named}, which no declared Then::Form names as a mode"));
@@ -314,10 +328,18 @@ pub fn multi_decl_error(decl: &ActionDecl) -> Option<String> {
         Then::Confirm(_) => {}
         Then::Form(form) if form.modes.is_empty() => {}
         Then::Form(_) => return Some(format!("action {:?} is multi but its Then::Form has modes", decl.id)),
-        _ => return Some(format!("action {:?} is multi but opens no Then::Confirm or Then::Form modal", decl.id)),
+        _ => {
+            return Some(format!(
+                "action {:?} is multi but opens no Then::Confirm or Then::Form modal",
+                decl.id
+            ))
+        }
     }
     if !decl.prepare {
-        return Some(format!("action {:?} is multi but not prepare, so its modal never shows the set", decl.id));
+        return Some(format!(
+            "action {:?} is multi but not prepare, so its modal never shows the set",
+            decl.id
+        ));
     }
     None
 }
@@ -325,7 +347,12 @@ pub fn multi_decl_error(decl: &ActionDecl) -> Option<String> {
 /// Why the element set of a call to `action` of `manifest` cannot reach the provider: a
 /// non-empty `items` on an action that is not a valid `multi` one ([`multi_decl_error`]),
 /// both `item` and `items`, more than [`MAX_SELECTED`] items or one over [`MAX_ITEM_BYTES`].
-pub(crate) fn items_refusal(manifest: &Manifest, action: &str, item: Option<&String>, items: &[String]) -> Option<String> {
+pub(crate) fn items_refusal(
+    manifest: &Manifest,
+    action: &str,
+    item: Option<&String>,
+    items: &[String],
+) -> Option<String> {
     if items.is_empty() {
         return None;
     }
@@ -340,7 +367,10 @@ pub(crate) fn items_refusal(manifest: &Manifest, action: &str, item: Option<&Str
         return Some(format!("{named} got both an item and an item set"));
     }
     if items.len() > MAX_SELECTED {
-        return Some(format!("{named} got {} items, over the cap of {MAX_SELECTED}", items.len()));
+        return Some(format!(
+            "{named} got {} items, over the cap of {MAX_SELECTED}",
+            items.len()
+        ));
     }
     if items.iter().any(|i| i.len() > MAX_ITEM_BYTES) {
         return Some(format!("{named} got an item over {MAX_ITEM_BYTES} bytes"));

@@ -38,7 +38,10 @@ pub(crate) fn router(portal: Portal) -> Router {
         .route("/admin/_panel/{module}/{contribution}", get(panel))
         .route("/admin/_menu/{kind}/{id}", get(menu))
         .route("/admin/_search", get(search_route))
-        .route("/admin/_action/{module}/{action}", get(action_modal).post(action_submit))
+        .route(
+            "/admin/_action/{module}/{action}",
+            get(action_modal).post(action_submit),
+        )
         .layer(middleware::from_fn(crate::security_headers))
         .with_state(portal)
 }
@@ -55,7 +58,10 @@ struct Ctx {
 async fn authorize(p: &Portal, jar: &CookieJar, is_post: bool) -> Result<Ctx, Box<Response>> {
     let authed = p.st.gate(jar, is_post).await?;
     let operator = roles::resolve(&p.st, &authed).await?;
-    Ok(Ctx { csrf: authed.csrf, operator })
+    Ok(Ctx {
+        csrf: authed.csrf,
+        operator,
+    })
 }
 
 fn nav_key(module: &str, id: &str) -> String {
@@ -63,5 +69,9 @@ fn nav_key(module: &str, id: &str) -> String {
 }
 
 fn panel_url(module: &str, contribution: &str) -> String {
-    format!("/admin/_panel/{}/{}", render::encode(module), render::encode(contribution))
+    format!(
+        "/admin/_panel/{}/{}",
+        render::encode(module),
+        render::encode(contribution)
+    )
 }

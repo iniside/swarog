@@ -38,11 +38,7 @@ impl Module for Fake {
 pub(super) struct CountingSink(std::sync::atomic::AtomicUsize);
 
 impl push::Sink for CountingSink {
-    fn send(
-        &self,
-        _target: &push::Target,
-        _msg: &push::Message,
-    ) -> Result<push::Delivered, push::Error> {
+    fn send(&self, _target: &push::Target, _msg: &push::Message) -> Result<push::Delivered, push::Error> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(push::Delivered::Queued)
     }
@@ -109,9 +105,7 @@ impl Drop for EnvRestore {
 /// Reads a Response's status + body into (StatusCode, String).
 pub(super) async fn read_response(resp: axum::response::Response) -> (StatusCode, String) {
     let status = resp.status();
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
@@ -153,8 +147,7 @@ impl Module for ReadyzCollider {
         Ok(())
     }
     async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
-        self.started
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.started.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }
@@ -162,11 +155,8 @@ impl Module for ReadyzCollider {
 /// Mints a self-signed localhost cert (SANs: localhost + 127.0.0.1) and writes the
 /// PEM pair under a unique temp dir; returns (cert_path, key_path, cert_pem).
 pub(super) fn mint_localhost_cert(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
-    let ck = rcgen::generate_simple_self_signed(vec![
-        "localhost".to_string(),
-        "127.0.0.1".to_string(),
-    ])
-    .expect("mint cert");
+    let ck =
+        rcgen::generate_simple_self_signed(vec!["localhost".to_string(), "127.0.0.1".to_string()]).expect("mint cert");
     let dir = std::env::temp_dir().join(format!("app-tls-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mk temp dir");
     let cert_path = dir.join("cert.pem");
@@ -280,11 +270,7 @@ impl Module for OrderProbe {
             }
         });
 
-        let et = bus::define::<serde_json::Value>(
-            self.topic,
-            1,
-            bus::HistoryPolicy::MinRetention { days: 7 },
-        );
+        let et = bus::define::<serde_json::Value>(self.topic, 1, bus::HistoryPolicy::MinRetention { days: 7 });
         let refreshes = self.refreshes.clone();
         let at_delivery = self.refreshes_at_delivery.clone();
         ctx.bus().on_tx(
@@ -297,8 +283,7 @@ impl Module for OrderProbe {
                 let refreshes = refreshes.clone();
                 let at_delivery = at_delivery.clone();
                 Box::pin(async move {
-                    at_delivery
-                        .store(refreshes.load(Ordering::SeqCst) as i32, Ordering::SeqCst);
+                    at_delivery.store(refreshes.load(Ordering::SeqCst) as i32, Ordering::SeqCst);
                     Ok(())
                 })
             },
@@ -310,11 +295,7 @@ impl Module for OrderProbe {
         // Module start runs BEFORE both planes start: the probe event is already
         // in the log when the first delivery pass begins.
         let pool = ctx.db().expect("db-backed test").clone();
-        let et = bus::define::<serde_json::Value>(
-            self.topic,
-            1,
-            bus::HistoryPolicy::MinRetention { days: 7 },
-        );
+        let et = bus::define::<serde_json::Value>(self.topic, 1, bus::HistoryPolicy::MinRetention { days: 7 });
         let mut tx = pool.begin().await?;
         ctx.bus()
             .emit_tx(
@@ -374,9 +355,7 @@ impl Module for UpgradeAndSlowRoutes {
 /// Round-trips one text frame, bounded by a hang guard with generous headroom (the
 /// assertion is correctness — the echo comes back — never latency).
 pub(super) async fn ws_echo_roundtrip(
-    ws: &mut tokio_tungstenite::WebSocketStream<
-        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-    >,
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     payload: &str,
 ) {
     use futures::{SinkExt, StreamExt};
@@ -400,7 +379,11 @@ pub(super) async fn ws_echo_roundtrip(
 pub(super) const CP_FIXTURE_MODULE: &str = "appcpfixture";
 
 pub(super) fn cp_fixture_manifest() -> controlplane::Manifest {
-    controlplane::Manifest { module: CP_FIXTURE_MODULE.into(), writes: true, ..controlplane::Manifest::default() }
+    controlplane::Manifest {
+        module: CP_FIXTURE_MODULE.into(),
+        writes: true,
+        ..controlplane::Manifest::default()
+    }
 }
 
 /// A provider whose only answer that matters is its manifest.
@@ -416,17 +399,11 @@ impl controlplane::Provider for CpFixtureProvider {
         Err(opsapi::Error::not_found("no panels"))
     }
 
-    async fn search(
-        &self,
-        _req: controlplane::SearchQuery,
-    ) -> Result<Vec<controlplane::SearchHit>, opsapi::Error> {
+    async fn search(&self, _req: controlplane::SearchQuery) -> Result<Vec<controlplane::SearchHit>, opsapi::Error> {
         Ok(Vec::new())
     }
 
-    async fn invoke(
-        &self,
-        _req: controlplane::InvokeCall,
-    ) -> Result<controlplane::InvokeOutcome, opsapi::Error> {
+    async fn invoke(&self, _req: controlplane::InvokeCall) -> Result<controlplane::InvokeOutcome, opsapi::Error> {
         Err(opsapi::Error::not_found("no actions"))
     }
 }
@@ -462,8 +439,7 @@ pub(super) async fn manifests_served_by_run(modules: Vec<Box<dyn Module>>) -> Ve
     use controlplane::ControlPlane;
 
     let edge_port = free_udp_port();
-    let mut cfg =
-        Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{}", free_port());
     cfg.edge_addr = format!("127.0.0.1:{edge_port}");
     let edge_server = Some(std::sync::Arc::new(std::sync::Mutex::new(edge::Server::new())));

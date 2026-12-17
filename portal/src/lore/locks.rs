@@ -26,7 +26,11 @@ pub(crate) fn lock_path(path: &str) -> &str {
 pub(crate) fn resource(branch: Bytes, path: &str) -> Resource {
     let path = lock_path(path);
     let hash = Bytes::copy_from_slice(blake3::hash(path.as_bytes()).as_bytes());
-    Resource { branch, hash, description: path.to_string() }
+    Resource {
+        branch,
+        hash,
+        description: path.to_string(),
+    }
 }
 
 /// Whether the user `user_id` holds `lock`: the owner id against theirs, compared as
@@ -45,11 +49,15 @@ impl Lore {
         branch: Option<Bytes>,
         description: Option<&str>,
     ) -> Result<Vec<Lock>, LoreError> {
-        let message =
-            QueryRequest { branch, owner: None, description: description.map(|path| lock_path(path).to_string()) };
+        let message = QueryRequest {
+            branch,
+            owner: None,
+            description: description.map(|path| lock_path(path).to_string()),
+        };
         let request = self.request(message, Some(repository), token)?;
         let mut client = LockServiceClient::new(self.channel.clone());
-        self.bounded(async move { Ok(client.query(request).await?.into_inner().result) }).await
+        self.bounded(async move { Ok(client.query(request).await?.into_inner().result) })
+            .await
     }
 
     /// Takes the lock of `path` on the branch with id `branch` for the token's user; the locks
@@ -61,10 +69,13 @@ impl Lore {
         branch: Bytes,
         path: &str,
     ) -> Result<Vec<Lock>, LoreError> {
-        let message = LockRequest { resources: vec![resource(branch, path)] };
+        let message = LockRequest {
+            resources: vec![resource(branch, path)],
+        };
         let request = self.request(message, Some(repository), token)?;
         let mut client = LockServiceClient::new(self.channel.clone());
-        self.bounded(async move { Ok(client.lock(request).await?.into_inner().locks) }).await
+        self.bounded(async move { Ok(client.lock(request).await?.into_inner().locks) })
+            .await
     }
 
     /// Releases the lock of `path` on the branch with id `branch`: `Query` by branch and path, then
@@ -84,6 +95,7 @@ impl Lore {
         }
         let request = self.request(UnlockRequest { resources }, Some(repository), token)?;
         let mut client = LockServiceClient::new(self.channel.clone());
-        self.bounded(async move { Ok(client.unlock(request).await?.into_inner().resources) }).await
+        self.bounded(async move { Ok(client.unlock(request).await?.into_inner().resources) })
+            .await
     }
 }

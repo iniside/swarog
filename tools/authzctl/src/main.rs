@@ -77,13 +77,20 @@ fn grant_args(flags: &[&str]) -> Result<Grant, String> {
             "--role" => &mut role,
             other => return Err(format!("unknown argument {other}")),
         };
-        let value = it.next().filter(|v| !v.is_empty()).ok_or_else(|| format!("{flag} needs a value"))?;
+        let value = it
+            .next()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("{flag} needs a value"))?;
         if slot.replace(value.to_string()).is_some() {
             return Err(format!("{flag} given twice"));
         }
     }
     let need = |v: Option<String>, flag: &str| v.ok_or_else(|| format!("{flag} is required"));
-    Ok(Grant { kind: need(kind, "--kind")?, client: need(client, "--client")?, role: need(role, "--role")? })
+    Ok(Grant {
+        kind: need(kind, "--kind")?,
+        client: need(client, "--client")?,
+        role: need(role, "--role")?,
+    })
 }
 
 async fn connect() -> Result<PgPool, String> {
@@ -99,9 +106,15 @@ async fn connect() -> Result<PgPool, String> {
 /// Sets the global role through authz's own checks; the exit code, with the refusal on stderr.
 async fn grant_global(pool: &PgPool, grant: &Grant) -> u8 {
     let svc = Service::new(pool.clone());
-    match svc.set_client_global_role_unchecked(&grant.kind, &grant.client, &grant.role).await {
+    match svc
+        .set_client_global_role_unchecked(&grant.kind, &grant.client, &grant.role)
+        .await
+    {
         Ok(()) => {
-            println!("client {} holds role {} on kind {}", grant.client, grant.role, grant.kind);
+            println!(
+                "client {} holds role {} on kind {}",
+                grant.client, grant.role, grant.kind
+            );
             0
         }
         Err(OperatorGrantError::NotDeclared(e)) => {

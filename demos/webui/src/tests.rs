@@ -23,19 +23,14 @@ async fn root_serves_the_demo_page() {
         .to_string();
     assert!(content_type.starts_with("text/html"));
 
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     assert_eq!(bytes, INDEX_HTML.as_bytes());
 }
 
 #[tokio::test]
 async fn unmatched_path_is_not_found() {
     let router = test_router();
-    let req = Request::builder()
-        .uri("/nonexistent")
-        .body(Body::empty())
-        .unwrap();
+    let req = Request::builder().uri("/nonexistent").body(Body::empty()).unwrap();
     let resp = router.oneshot(req).await.unwrap();
 
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);

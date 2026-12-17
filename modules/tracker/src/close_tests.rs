@@ -63,7 +63,10 @@ async fn last_history(pool: &PgPool, item: &Item) -> (Option<String>, String, se
 async fn close_item_closes_bumps_the_version_and_writes_history() {
     let (f, pool) = (fixture().await, pool().await);
     let (project, item) = project_item(&f).await;
-    assert_eq!(close(&pool, &project, &item, BOB, "commit-close").await, ("ok".into(), None));
+    assert_eq!(
+        close(&pool, &project, &item, BOB, "commit-close").await,
+        ("ok".into(), None)
+    );
     assert_eq!(stored(&pool, &item).await, (STATE_DONE.into(), item.version + 1, None));
     let (actor, reason, changes) = last_history(&pool, &item).await;
     assert_eq!((actor.as_deref(), reason.as_str()), (Some(BOB), "commit-close"));
@@ -92,7 +95,10 @@ async fn close_item_skips_closed_and_undecided_items() {
         .await
         .unwrap();
         let before = stored(&pool, &item).await;
-        assert_eq!(close(&pool, &project, &item, BOB, "commit-close").await, ("skipped".into(), Some(state.into())));
+        assert_eq!(
+            close(&pool, &project, &item, BOB, "commit-close").await,
+            ("skipped".into(), Some(state.into()))
+        );
         assert_eq!(stored(&pool, &item).await, before, "{state}");
     }
     for state in ["needs-check", "blocked"] {
@@ -102,7 +108,11 @@ async fn close_item_skips_closed_and_undecided_items() {
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(close(&pool, &project, &item, BOB, "commit-close").await.0, "ok", "{state}");
+        assert_eq!(
+            close(&pool, &project, &item, BOB, "commit-close").await.0,
+            "ok",
+            "{state}"
+        );
         assert_eq!(stored(&pool, &item).await.0, STATE_DONE);
     }
 }
@@ -111,7 +121,10 @@ async fn close_item_skips_closed_and_undecided_items() {
 async fn close_item_ends_a_live_claim() {
     let (f, pool) = (fixture().await, pool().await);
     let (project, item) = project_item(&f).await;
-    let claim = items(&f).claim(who(BOB), item.key.clone(), String::new(), "opus".into(), 0).await.unwrap();
+    let claim = items(&f)
+        .claim(who(BOB), item.key.clone(), String::new(), "opus".into(), 0)
+        .await
+        .unwrap();
     assert!(stored(&pool, &item).await.2.is_some());
     assert_eq!(close(&pool, &project, &item, ALICE, "commit-close").await.0, "ok");
     let ended: (String, Option<String>, Option<String>, String, Option<String>) = sqlx::query_as(
@@ -133,9 +146,24 @@ async fn a_human_write_that_read_the_item_before_the_close_is_stale() {
     assert_eq!(close(&pool, &project, &item, BOB, "commit-close").await.0, "ok");
     let none = String::new;
     let written: Result<Item, Error> = items(&f)
-        .set_state(who(ALICE), item.key.clone(), item.version, "open".into(), none(), none(), none(), none(), none(), none())
+        .set_state(
+            who(ALICE),
+            item.key.clone(),
+            item.version,
+            "open".into(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+            none(),
+        )
         .await;
-    assert_refused(written, Status::Conflict, &format!("expected_version: the item is at version {}", item.version + 1));
+    assert_refused(
+        written,
+        Status::Conflict,
+        &format!("expected_version: the item is at version {}", item.version + 1),
+    );
     assert_eq!(stored(&pool, &item).await.0, STATE_DONE);
 }
 
@@ -189,7 +217,12 @@ async fn intent(pool: &PgPool, project: &str, item: &Item, branch: &str, source_
     .execute(pool)
     .await
     .map(|_| ())
-    .map_err(|e| e.as_database_error().and_then(|d| d.constraint()).unwrap_or_default().to_owned())
+    .map_err(|e| {
+        e.as_database_error()
+            .and_then(|d| d.constraint())
+            .unwrap_or_default()
+            .to_owned()
+    })
 }
 
 #[tokio::test]
@@ -197,18 +230,34 @@ async fn an_intent_names_a_branch_id_once_per_source_and_branch_and_goes_with_it
     let (f, pool) = (fixture().await, pool().await);
     let (project, item) = project_item(&f).await;
     intent(&pool, &project, &item, BRANCH, "abc123").await.unwrap();
-    assert_eq!(intent(&pool, &project, &item, BRANCH, "abc123").await.unwrap_err(), "close_intents_pkey");
+    assert_eq!(
+        intent(&pool, &project, &item, BRANCH, "abc123").await.unwrap_err(),
+        "close_intents_pkey"
+    );
     intent(&pool, &project, &item, &"4".repeat(32), "abc123").await.unwrap();
     intent(&pool, &project, &item, BRANCH, "def456").await.unwrap();
-    assert_eq!(intent(&pool, &project, &item, "main", "ghi789").await.unwrap_err(), "close_intents_branch_check");
-    assert_eq!(intent(&pool, &project, &item, BRANCH, "").await.unwrap_err(), "close_intents_source_ref_check");
+    assert_eq!(
+        intent(&pool, &project, &item, "main", "ghi789").await.unwrap_err(),
+        "close_intents_branch_check"
+    );
+    assert_eq!(
+        intent(&pool, &project, &item, BRANCH, "").await.unwrap_err(),
+        "close_intents_source_ref_check"
+    );
     let applied: Option<String> = sqlx::query_scalar("SELECT applied_at::text FROM tracker.close_intents LIMIT 1")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(applied, None);
 
-    sqlx::query("SELECT tracker.delete_project($1::uuid)").bind(&project).execute(&pool).await.unwrap();
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.close_intents").fetch_one(&pool).await.unwrap();
+    sqlx::query("SELECT tracker.delete_project($1::uuid)")
+        .bind(&project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.close_intents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(left, 0);
 }

@@ -30,19 +30,35 @@ use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::mr::{self, Open};
 use crate::routes::route;
-use crate::step::{self, Branches, GitLog, Step, StepState, EXIT_CLAIMED, EXIT_NEVER, EXIT_OUT_OF_SCOPE, EXIT_STAGED, EXIT_WRONG_BRANCH};
+use crate::step::{
+    self, Branches, GitLog, Step, StepState, EXIT_CLAIMED, EXIT_NEVER, EXIT_OUT_OF_SCOPE, EXIT_STAGED,
+    EXIT_WRONG_BRANCH,
+};
 use crate::step_start::{lore_ok, parse_scan, Baseline, Scan};
 use crate::{emit, session, Ctx, Fail};
 
 /// Paths no step commits, in any scope mode, read as `.gitignore` reads them: a pattern without `/` matches at
 /// any depth, one ending in `/` is a directory and everything under it.
-pub const NEVER_PATHS: &[&str] = &["*.pyc", "__pycache__/", ".claude/launch.json", ".claude/settings.local.json", "target/", ".env*", "*.pem", "*.key"];
+pub const NEVER_PATHS: &[&str] = &[
+    "*.pyc",
+    "__pycache__/",
+    ".claude/launch.json",
+    ".claude/settings.local.json",
+    "target/",
+    ".env*",
+    "*.pem",
+    "*.key",
+];
 
 static NEVER: LazyLock<GlobSet> = LazyLock::new(|| {
     let mut set = GlobSetBuilder::new();
     for pattern in NEVER_PATHS {
         let bare = pattern.trim_end_matches('/');
-        let anchored = if bare.contains('/') { bare.to_string() } else { format!("**/{bare}") };
+        let anchored = if bare.contains('/') {
+            bare.to_string()
+        } else {
+            format!("**/{bare}")
+        };
         set.add(glob(&anchored).expect("a never pattern"));
         if pattern.ends_with('/') {
             set.add(glob(&format!("{anchored}/**")).expect("a never pattern"));
@@ -63,10 +79,15 @@ fn glob(pattern: &str) -> Result<Glob, globset::Error> {
 fn pattern_set(patterns: &[String]) -> Result<GlobSet, Fail> {
     let mut set = GlobSetBuilder::new();
     for pattern in patterns {
-        let pattern = if pattern.ends_with('/') { format!("{pattern}**") } else { pattern.clone() };
+        let pattern = if pattern.ends_with('/') {
+            format!("{pattern}**")
+        } else {
+            pattern.clone()
+        };
         set.add(glob(&pattern).map_err(|err| Fail::failed(format!("bad path pattern {pattern}: {err}")))?);
     }
-    set.build().map_err(|err| Fail::failed(format!("bad path patterns: {err}")))
+    set.build()
+        .map_err(|err| Fail::failed(format!("bad path patterns: {err}")))
 }
 
 /// An extension of the step's scope: `kind` `path` (a pattern) or `area` (an area name).
@@ -100,7 +121,9 @@ pub struct Submitted {
 pub(crate) fn one_line(args: &Args, name: &str) -> Result<Option<String>, Fail> {
     match args.value(name)? {
         None => Ok(None),
-        Some(value) if value.trim().is_empty() || value.contains(['\n', '\r']) => Err(Fail::usage(format!("`--{name}` must be one non-empty line"))),
+        Some(value) if value.trim().is_empty() || value.contains(['\n', '\r']) => {
+            Err(Fail::usage(format!("`--{name}` must be one non-empty line")))
+        }
         Some(value) => Ok(Some(value.trim().to_string())),
     }
 }
@@ -120,12 +143,21 @@ fn extensions(args: &Args) -> Result<Vec<Extension>, Fail> {
     match (why, asked.is_empty()) {
         (None, false) => Err(Fail::usage("`--extend` and `--extend-area` need `--why <reason>`")),
         (Some(_), true) => Err(Fail::usage("`--why` applies only with `--extend` or `--extend-area`")),
-        (why, _) => Ok(asked.into_iter().map(|(kind, value)| Extension { kind, value, why: why.clone().unwrap_or_default() }).collect()),
+        (why, _) => Ok(asked
+            .into_iter()
+            .map(|(kind, value)| Extension {
+                kind,
+                value,
+                why: why.clone().unwrap_or_default(),
+            })
+            .collect()),
     }
 }
 
 fn in_baseline(path: &str, baseline: &[String]) -> bool {
-    baseline.iter().any(|held| held == path || (held.ends_with('/') && path.starts_with(held.as_str())))
+    baseline
+        .iter()
+        .any(|held| held == path || (held.ends_with('/') && path.starts_with(held.as_str())))
 }
 
 fn changed_set(scan: &Scan, baseline: &[String], include: &[&str]) -> Result<Vec<String>, Fail> {
@@ -138,10 +170,15 @@ fn changed_set(scan: &Scan, baseline: &[String], include: &[&str]) -> Result<Vec
     }
     for path in include {
         if !all.iter().any(|held| held == path && in_baseline(held, baseline)) {
-            return Err(Fail::usage(format!("`--include {path}`: not a changed file of the baseline")));
+            return Err(Fail::usage(format!(
+                "`--include {path}`: not a changed file of the baseline"
+            )));
         }
     }
-    let mut set: Vec<String> = all.into_iter().filter(|path| !in_baseline(path, baseline) || include.contains(&path.as_str())).collect();
+    let mut set: Vec<String> = all
+        .into_iter()
+        .filter(|path| !in_baseline(path, baseline) || include.contains(&path.as_str()))
+        .collect();
     set.sort();
     set.dedup();
     Ok(set)
@@ -156,7 +193,8 @@ pub(crate) fn own_claim_model(session: &Session, key: &str) -> Result<String, Fa
     let answer = my_claims(session)?;
     let now = now_secs();
     let claim = items(&answer).iter().find(|claim| {
-        text(claim, "key").eq_ignore_ascii_case(key) && rfc3339_secs(&text(claim, "claim_expires_at")).is_some_and(|expires| expires >= now)
+        text(claim, "key").eq_ignore_ascii_case(key)
+            && rfc3339_secs(&text(claim, "claim_expires_at")).is_some_and(|expires| expires >= now)
     });
     let Some(claim) = claim else {
         return Err(Fail::Step {
@@ -167,7 +205,9 @@ pub(crate) fn own_claim_model(session: &Session, key: &str) -> Result<String, Fa
         });
     };
     match text(claim, "claim_model").trim() {
-        "" => Err(Fail::usage(format!("{key}: your claim names no model; claim it again with `tracker step start`"))),
+        "" => Err(Fail::usage(format!(
+            "{key}: your claim names no model; claim it again with `tracker step start`"
+        ))),
         model => Ok(model.to_string()),
     }
 }
@@ -177,7 +217,11 @@ fn scope(session: &Session, item: &Value) -> Result<(String, Vec<String>, Value)
     if area.is_empty() {
         return Ok(("off".to_string(), Vec::new(), Value::Null));
     }
-    let answer = session.call(route("tracker.stepScope"), &[("id", &text(item, "project"))], Some(&json!({})))?;
+    let answer = session.call(
+        route("tracker.stepScope"),
+        &[("id", &text(item, "project"))],
+        Some(&json!({})),
+    )?;
     let patterns: Vec<String> = answer["areas"]
         .as_array()
         .into_iter()
@@ -186,7 +230,11 @@ fn scope(session: &Session, item: &Value) -> Result<(String, Vec<String>, Value)
         .and_then(|held| held["patterns"].as_array())
         .map(|patterns| patterns.iter().filter_map(Value::as_str).map(str::to_string).collect())
         .unwrap_or_default();
-    let mode = if patterns.is_empty() { "off".to_string() } else { text(&answer["mode"], "mode") };
+    let mode = if patterns.is_empty() {
+        "off".to_string()
+    } else {
+        text(&answer["mode"], "mode")
+    };
     Ok((mode, patterns, answer))
 }
 
@@ -197,14 +245,32 @@ fn check_extensions(outside: &[String], extensions: &[Extension], scope: &Value,
             patterns.push(extension.value.clone());
             continue;
         }
-        let area = scope["areas"].as_array().into_iter().flatten().find(|area| text(area, "name").eq_ignore_ascii_case(&extension.value));
+        let area = scope["areas"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|area| text(area, "name").eq_ignore_ascii_case(&extension.value));
         let Some(area) = area else {
-            return Err(Fail::usage(format!("`--extend-area {}`: no live area of that name", extension.value)));
+            return Err(Fail::usage(format!(
+                "`--extend-area {}`: no live area of that name",
+                extension.value
+            )));
         };
-        patterns.extend(area["patterns"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
+        patterns.extend(
+            area["patterns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_string),
+        );
     }
     let covered = pattern_set(&patterns)?;
-    let uncovered: Vec<&str> = outside.iter().filter(|path| !covered.is_match(path.as_str())).map(String::as_str).collect();
+    let uncovered: Vec<&str> = outside
+        .iter()
+        .filter(|path| !covered.is_match(path.as_str()))
+        .map(String::as_str)
+        .collect();
     if uncovered.is_empty() {
         return Ok(());
     }
@@ -226,7 +292,11 @@ const SIGNED_TRAILERS: [&str; 5] = ["Task", "Agent", "Model", "Kind", "Co-Author
 /// older one: every commit of a review round carries `Kind: review-fix`, also the ones after its first push.
 fn changes_requested(step: &Step) -> bool {
     let reviewers = step.view.as_ref().and_then(|view| view["reviewers"].as_array());
-    reviewers.is_some_and(|reviewers| reviewers.iter().any(|reviewer| reviewer["state"].as_str() == Some("changes_requested")))
+    reviewers.is_some_and(|reviewers| {
+        reviewers
+            .iter()
+            .any(|reviewer| reviewer["state"].as_str() == Some("changes_requested"))
+    })
 }
 
 pub(crate) struct StepBranches<'a>(pub(crate) &'a LoreSteps<'a>);
@@ -245,9 +315,7 @@ impl Branches for StepBranches<'_> {
 fn added_parent(scan: &Scan, path: &str, changed: &[String]) -> bool {
     path.ends_with('/')
         && scan.files.iter().any(|file| {
-            file.directory
-                && file.action == "add"
-                && format!("{}/", file.path.trim_end_matches('/')) == path
+            file.directory && file.action == "add" && format!("{}/", file.path.trim_end_matches('/')) == path
         })
         && changed.iter().any(|file| file.starts_with(path))
 }
@@ -256,7 +324,11 @@ fn added_parent(scan: &Scan, path: &str, changed: &[String]) -> bool {
 pub(crate) fn saved_baseline(session: &Session, stem: &str, key: &str) -> Result<Baseline, Fail> {
     read_json::<Baseline>(&session.store().step_path(session.name(), stem))?
         .filter(|saved| saved.task.eq_ignore_ascii_case(key))
-        .ok_or_else(|| Fail::failed(format!("{key}: this session holds no baseline for it: run `tracker step start {key}` first")))
+        .ok_or_else(|| {
+            Fail::failed(format!(
+                "{key}: this session holds no baseline for it: run `tracker step start {key}` first"
+            ))
+        })
 }
 
 /// The agent that signs the step: `--agent`, else the one the baseline names.
@@ -264,24 +336,61 @@ pub(crate) fn signing_agent(args: &Args, baseline: &Baseline, key: &str) -> Resu
     match one_line(args, "agent")? {
         Some(agent) => Ok(agent),
         None if !baseline.agent.trim().is_empty() => Ok(baseline.agent.trim().to_string()),
-        None => Err(Fail::usage(format!("{key}: the session's baseline names no agent: pass `--agent <type>`"))),
+        None => Err(Fail::usage(format!(
+            "{key}: the session's baseline names no agent: pass `--agent <type>`"
+        ))),
     }
 }
 
 /// The commit half of `step submit`; the merge request half continues from what it returns.
-pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner, git: &dyn GitLog) -> Result<Submitted, Fail> {
-    args.only(&["message", "include", "extend", "extend-area", "why", "desc", "agent", "reviewer", "repo", "project", "on-behalf-of"])?;
+pub fn commit_and_push(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    runner: &dyn Runner,
+    git: &dyn GitLog,
+) -> Result<Submitted, Fail> {
+    args.only(&[
+        "message",
+        "include",
+        "extend",
+        "extend-area",
+        "why",
+        "desc",
+        "agent",
+        "reviewer",
+        "repo",
+        "project",
+        "on-behalf-of",
+    ])?;
     let key = args::one_word(rest, "an item key")?;
-    let message = args.value("message")?.map(|message| message.replace("\r\n", "\n").trim().to_string()).filter(|message| !message.is_empty());
-    if let Some(held) = message.as_deref().and_then(|message| SIGNED_TRAILERS.iter().find(|name| lore::trailer_value(message, name).is_some())) {
-        return Err(Fail::usage(format!("`-m` holds a `{held}:` trailer: submit signs the commit from the step; leave the trailers out")));
+    let message = args
+        .value("message")?
+        .map(|message| message.replace("\r\n", "\n").trim().to_string())
+        .filter(|message| !message.is_empty());
+    if let Some(held) = message.as_deref().and_then(|message| {
+        SIGNED_TRAILERS
+            .iter()
+            .find(|name| lore::trailer_value(message, name).is_some())
+    }) {
+        return Err(Fail::usage(format!(
+            "`-m` holds a `{held}:` trailer: submit signs the commit from the step; leave the trailers out"
+        )));
     }
     let desc = args.value("desc")?.map(str::to_string);
     let extensions = extensions(args)?;
     let include = args.values("include");
-    let session_key = session::key(ctx.env).ok_or_else(|| Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID"))?;
+    let session_key = session::key(ctx.env).ok_or_else(|| {
+        Fail::usage(
+            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
+        )
+    })?;
     let session = Session::open(ctx)?;
-    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let steps = LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    };
     let branch = key.to_ascii_lowercase();
 
     let (code, stdout) = steps.capture(&["--json", "status", "--scan"])?;
@@ -302,9 +411,15 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
     let step = step::compute(&session, key, git, &StepBranches(&steps))?;
     match step.state {
         // A closed request is refused before anything is staged, committed or pushed.
-        StepState::ClaimedByOther | StepState::Closed => return Err(step.refusal().unwrap_or_else(|| Fail::failed(step.message()))),
+        StepState::ClaimedByOther | StepState::Closed => {
+            return Err(step.refusal().unwrap_or_else(|| Fail::failed(step.message())))
+        }
         StepState::Merged | StepState::NotCopied | StepState::Done | StepState::TaskClosed => {
-            return Err(Fail::failed(format!("{}: nothing to submit; next {}", step.message(), step.next().as_deref().unwrap_or("none"))));
+            return Err(Fail::failed(format!(
+                "{}: nothing to submit; next {}",
+                step.message(),
+                step.next().as_deref().unwrap_or("none")
+            )));
         }
         _ => {}
     }
@@ -328,7 +443,11 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
         Vec::new()
     } else {
         let area = pattern_set(&patterns)?;
-        changed.iter().filter(|path| !area.is_match(path.as_str())).cloned().collect()
+        changed
+            .iter()
+            .filter(|path| !area.is_match(path.as_str()))
+            .cloned()
+            .collect()
     };
     if mode == "enforce" {
         check_extensions(&outside, &extensions, &scope_answer, &key)?;
@@ -347,14 +466,26 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
             code: EXIT_STAGED,
             state: "staged-changes".to_string(),
             next: None,
-            message: format!("{key}: staged changes outside the step ({}): unstage them first", foreign.join(", ")),
+            message: format!(
+                "{key}: staged changes outside the step ({}): unstage them first",
+                foreign.join(", ")
+            ),
         });
     }
 
     let committed = !changed.is_empty();
     if committed {
-        let message = message.as_deref().ok_or_else(|| Fail::usage(format!("{key}: `-m <message>` is required to commit {} changed files", changed.len())))?;
-        let mut trailers = vec![("Task", key.as_str()), ("Agent", agent.as_str()), ("Model", model.as_str())];
+        let message = message.as_deref().ok_or_else(|| {
+            Fail::usage(format!(
+                "{key}: `-m <message>` is required to commit {} changed files",
+                changed.len()
+            ))
+        })?;
+        let mut trailers = vec![
+            ("Task", key.as_str()),
+            ("Agent", agent.as_str()),
+            ("Model", model.as_str()),
+        ];
         if changes_requested(&step) {
             trailers.push(("Kind", "review-fix"));
         }
@@ -368,7 +499,20 @@ pub fn commit_and_push(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runne
     if pushed {
         lore_ok(&steps, &["push"])?;
     }
-    Ok(Submitted { step, model, branch, mode, patterns, changed, outside, extensions, committed, pushed, message, desc })
+    Ok(Submitted {
+        step,
+        model,
+        branch,
+        mode,
+        patterns,
+        changed,
+        outside,
+        extensions,
+        committed,
+        pushed,
+        message,
+        desc,
+    })
 }
 
 const OUT_OF_SCOPE: &str = "## Out of scope";
@@ -411,7 +555,9 @@ fn branch_files(steps: &LoreSteps, branch: &str) -> Result<Vec<String>, Fail> {
     let words = ["--json", "branch", "diff", "main", "--source", branch];
     let (code, stdout) = steps.capture(&words)?;
     if code != 0 {
-        return Err(Fail::failed(format!("`lore branch diff main --source {branch}` exited {code}")));
+        return Err(Fail::failed(format!(
+            "`lore branch diff main --source {branch}` exited {code}"
+        )));
     }
     let mut paths: Vec<String> = stdout
         .lines()
@@ -434,10 +580,18 @@ fn branch_files(steps: &LoreSteps, branch: &str) -> Result<Vec<String>, Fail> {
 fn out_of_scope_lines(ctx: &Ctx, runner: &dyn Runner, done: &Submitted, earlier: &str) -> Result<Vec<String>, Fail> {
     match done.mode.as_str() {
         "warn" => {
-            let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+            let steps = LoreSteps {
+                runner,
+                program: lore::program(ctx),
+                token: lore::token(ctx)?,
+            };
             let area = pattern_set(&done.patterns)?;
             let files = branch_files(&steps, &done.branch)?;
-            Ok(files.iter().filter(|path| !area.is_match(path.as_str())).map(|path| format!("- `{path}`")).collect())
+            Ok(files
+                .iter()
+                .filter(|path| !area.is_match(path.as_str()))
+                .map(|path| format!("- `{path}`"))
+                .collect())
         }
         "enforce" => {
             let mut lines = section_lines(earlier);
@@ -497,7 +651,11 @@ fn merge_request_half(
     let title = match (subject, current_title.as_deref()) {
         (Some(subject), _) => subject,
         (None, Some(title)) if !title.is_empty() => title,
-        _ => return Err(Fail::usage(format!("{key}: `-m <message>` is required to open the merge request: its first line is the title"))),
+        _ => {
+            return Err(Fail::usage(format!(
+                "{key}: `-m <message>` is required to open the merge request: its first line is the title"
+            )))
+        }
     };
     let base = match (&done.desc, existing) {
         (Some(desc), _) => desc.clone(),
@@ -531,7 +689,15 @@ fn merge_request_half(
 }
 
 /// `tracker step submit <item>`.
-pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write, runner: &dyn Runner, git: &dyn GitLog) -> Result<(), Fail> {
+pub fn submit(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    runner: &dyn Runner,
+    git: &dyn GitLog,
+) -> Result<(), Fail> {
     let done = commit_and_push(ctx, args, rest, runner, git)?;
     let key = done.step.key.clone();
     let session = mr::own_session(ctx)?;
@@ -557,11 +723,7 @@ pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
         "model": done.model,
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
     });
-    if let Err(fail) = session.call(
-        route("tracker.recordStepEvent"),
-        &[("key", &key)],
-        Some(&event),
-    ) {
+    if let Err(fail) = session.call(route("tracker.recordStepEvent"), &[("key", &key)], Some(&event)) {
         let _ = writeln!(
             err,
             "tracker: warning: the submit event of {key} was not recorded: {}",
@@ -574,12 +736,19 @@ pub fn submit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &
         (false, true) => "nothing to commit; pushed".to_string(),
         (false, false) => "nothing to commit; the branch is pushed".to_string(),
     };
-    let mut rendered = format!("{}: {what} on branch {} (scope {})", done.step.key, done.branch, done.mode);
+    let mut rendered = format!(
+        "{}: {what} on branch {} (scope {})",
+        done.step.key, done.branch, done.mode
+    );
     if !done.outside.is_empty() {
         rendered.push_str(&format!("\noutside the area: {}", done.outside.join(", ")));
     }
     rendered.push_str(&format!("\nmerge request !{number} {action}"));
-    rendered.push_str(&format!("\nstate  {}\nnext  {}", state.name(), next.as_deref().unwrap_or("none")));
+    rendered.push_str(&format!(
+        "\nstate  {}\nnext  {}",
+        state.name(),
+        next.as_deref().unwrap_or("none")
+    ));
     let document = json!({
         "task": done.step.key,
         "state": state.name(),

@@ -70,9 +70,12 @@ pub(crate) fn links_and_labels(c: &Cell) -> bool {
 pub(crate) fn body_error(body: &Primitive) -> Option<String> {
     let refused = match body {
         Primitive::ColumnCells(cells) => cells.values().any(links_and_labels),
-        _ => drawn(body).into_iter().any(|d| matches!(d, Drawn::Cell(c) if links_and_labels(c))),
+        _ => drawn(body)
+            .into_iter()
+            .any(|d| matches!(d, Drawn::Cell(c) if links_and_labels(c))),
     };
-    refused.then(|| "answered a cell with both a link and a label".to_string())}
+    refused.then(|| "answered a cell with both a link and a label".to_string())
+}
 
 /// The distinct refs `body` draws, by kind, in first-drawn order: each cell, at any depth
 /// of its `more`, that draws an entity as its raw id, each timeline target and each queue
@@ -87,7 +90,10 @@ pub(crate) fn refs(body: &Primitive) -> BTreeMap<String, Vec<String>> {
     }
     let mut seen = BTreeSet::new();
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for e in refs.into_iter().filter(|e| seen.insert((e.kind.as_str(), e.id.as_str()))) {
+    for e in refs
+        .into_iter()
+        .filter(|e| seen.insert((e.kind.as_str(), e.id.as_str())))
+    {
         out.entry(e.kind.clone()).or_default().push(e.id.clone());
     }
     out
@@ -107,7 +113,10 @@ pub(crate) async fn pass(snapshot: &Snapshot, operator: &Operator, body: &Primit
         let (module, decl) = owned_label(snapshot, &kind).filter(|(_, d)| roles::allows(operator, d.min_role))?;
         Some(async move {
             match columns::cells(snapshot, module, decl, &ids).await {
-                Ok(cells) => cells.into_iter().map(|(id, cell)| ((kind.clone(), id), cell.value)).collect(),
+                Ok(cells) => cells
+                    .into_iter()
+                    .map(|(id, cell)| ((kind.clone(), id), cell.value))
+                    .collect(),
                 Err(why) => {
                     tracing::warn!(module = %module, contribution = %decl.id, %why, "admin: an entity label failed");
                     Vec::new()

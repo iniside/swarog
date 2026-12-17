@@ -32,7 +32,10 @@ pub(crate) struct Writer<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LinkWritten {
     /// The comment's or decision's id (empty for a link) and the write's time (empty for an unlink).
-    Done { id: String, at: String },
+    Done {
+        id: String,
+        at: String,
+    },
     /// A user of the write is deleted.
     Purged(String),
     /// The from item is gone.
@@ -46,9 +49,17 @@ pub(crate) enum LinkWritten {
     Unexpected(String),
 }
 
-pub(crate) fn link_written(status: &str, detail: Option<String>, id: Option<String>, at: Option<String>) -> LinkWritten {
+pub(crate) fn link_written(
+    status: &str,
+    detail: Option<String>,
+    id: Option<String>,
+    at: Option<String>,
+) -> LinkWritten {
     match status {
-        "ok" => LinkWritten::Done { id: id.unwrap_or_default(), at: at.unwrap_or_default() },
+        "ok" => LinkWritten::Done {
+            id: id.unwrap_or_default(),
+            at: at.unwrap_or_default(),
+        },
         "purged" => LinkWritten::Purged(detail.unwrap_or_default()),
         "gone" => LinkWritten::Gone,
         "gone-to" => LinkWritten::GoneTo,
@@ -67,7 +78,8 @@ pub(crate) async fn add_comment(
     by: &Writer<'_>,
     mentions: &Mentions,
 ) -> Result<LinkWritten, Error> {
-    let sql = "SELECT out_status, out_detail, out_id, out_at FROM tracker.add_comment($1::uuid, $2::uuid, $3, $4::uuid, \
+    let sql =
+        "SELECT out_status, out_detail, out_id, out_at FROM tracker.add_comment($1::uuid, $2::uuid, $3, $4::uuid, \
                NULLIF($5, '')::uuid, $6, $7::text[], $8::bigint[], $9, $10::text[]::uuid[])";
     let row = pipe
         .query_one(

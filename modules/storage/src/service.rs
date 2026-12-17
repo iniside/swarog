@@ -4,14 +4,11 @@ use opsapi::{Error, Identity};
 use pgpipe::Pipe;
 use sqlx::PgPool;
 use storageapi::{
-    is_legal_segment, ObjectPage, ObjectVersion, User, StorageObject, ACL_PRIVATE,
-    ACL_PUBLIC_READ, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_OBJECTS_PER_OWNER,
-    MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
+    is_legal_segment, ObjectPage, ObjectVersion, StorageObject, User, ACL_PRIVATE, ACL_PUBLIC_READ, DEFAULT_PAGE_LIMIT,
+    MAX_CURSOR_BYTES, MAX_OBJECTS_PER_OWNER, MAX_PAGE_LIMIT, MAX_VALUE_BYTES,
 };
 
-use crate::store::{
-    pipe_error, CasOutcome, ColumnCap, CreateOutcome, Store, COLLECTION_CAP, KEY_CAP,
-};
+use crate::store::{pipe_error, CasOutcome, ColumnCap, CreateOutcome, Store, COLLECTION_CAP, KEY_CAP};
 
 /// The address verdict for a caller who may not see the object, and for one writing to an
 /// address that holds nothing: the same answer, or the write path becomes an oracle.
@@ -44,12 +41,9 @@ pub(crate) fn validate_address(collection: &str, key: &str) -> Result<(), Error>
 /// contract promises 400.
 pub(crate) fn validate_value(value: &str) -> Result<(), Error> {
     if value.len() > MAX_VALUE_BYTES {
-        return Err(Error::invalid(format!(
-            "value exceeds {MAX_VALUE_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("value exceeds {MAX_VALUE_BYTES} bytes")));
     }
-    serde_json::from_str::<serde_json::Value>(value)
-        .map_err(|_| Error::invalid("value is not valid json"))?;
+    serde_json::from_str::<serde_json::Value>(value).map_err(|_| Error::invalid("value is not valid json"))?;
     Ok(())
 }
 
@@ -101,8 +95,7 @@ pub(crate) fn cursor_within_cap(cursor: &str) -> Result<(), Error> {
 
 pub(crate) const MALFORMED_CURSOR: &str = "cursor is malformed";
 
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// `N` is one ascii digit; every other byte matches literally. The shape `store`'s
 /// `to_char` renders.
@@ -174,13 +167,9 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<(String, String)>, Er
         return Ok(None);
     }
     cursor_within_cap(cursor)?;
-    let raw = B64
-        .decode(cursor)
-        .map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
-    let (created_at, key) = text
-        .split_once('|')
-        .ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    let (created_at, key) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     if !is_cursor_time(created_at) || !is_legal_segment(key) || key.len() > KEY_CAP.max_bytes {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
@@ -203,13 +192,10 @@ pub(crate) fn decode_admin_cursor(cursor: &str) -> Result<Option<(String, String
         return Ok(None);
     }
     cursor_within_cap(cursor)?;
-    let raw = B64
-        .decode(cursor)
-        .map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let mut parts = text.splitn(3, '|');
-    let (Some(updated_at), Some(collection), Some(key)) = (parts.next(), parts.next(), parts.next())
-    else {
+    let (Some(updated_at), Some(collection), Some(key)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(Error::invalid(MALFORMED_CURSOR));
     };
     let legal = |seg: &str, cap: &ColumnCap| is_legal_segment(seg) && seg.len() <= cap.max_bytes;
@@ -290,9 +276,7 @@ impl Service {
             CreateOutcome::Taken => Err(Error::conflict(
                 "an object already exists at this address; read it and write with its version",
             )),
-            CreateOutcome::Unknown(answer) => {
-                Err(crate::internal(format!("storage.create_object answered {answer}")))
-            }
+            CreateOutcome::Unknown(answer) => Err(crate::internal(format!("storage.create_object answered {answer}"))),
         }
     }
 }
@@ -357,12 +341,7 @@ impl User for Service {
             .ok_or_else(|| Error::not_found(NOT_FOUND))
     }
 
-    async fn delete(
-        &self,
-        identity: Identity,
-        collection: String,
-        key: String,
-    ) -> Result<(), Error> {
+    async fn delete(&self, identity: Identity, collection: String, key: String) -> Result<(), Error> {
         let me = Service::caller(&identity)?;
         validate_address(&collection, &key)?;
         let dropped = self

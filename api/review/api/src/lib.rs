@@ -507,14 +507,24 @@ pub trait User: Send + Sync {
     /// [`MAX_COUNTED_REPOSITORIES`] ids, or an id that is not [`LORE_ID_LEN`] lowercase hex, is
     /// Invalid. A repository the caller cannot read is left out of the answer, never an error; a
     /// readable one with no open merge request answers `open: 0`.
-    #[http(verb = "POST", path = "/review/merge-requests/open-counts", auth = "user", success = 200)]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/open-counts",
+        auth = "user",
+        success = 200
+    )]
     #[retry_safe]
     async fn open_counts(&self, identity: Identity, repositories: Vec<String>) -> Result<Vec<RepositoryCount>, Error>;
 
     /// One merge request with its reviewers, approvals and a page of comments from
     /// `cursor`. The only read of comments and reviewer states.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/get", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/get",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     #[retry_safe]
     async fn get(
         &self,
@@ -554,18 +564,33 @@ pub trait User: Send + Sync {
     /// repository): marks a draft ready for review by clearing its draft flag. A merge
     /// request that is not a draft is Invalid. Only an open merge request is marked ready; a
     /// closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/ready", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/ready",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     async fn ready(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
     /// repository): replaces the title and description, both checked as in [`User::create`].
     /// Only an open merge request is edited; a closed or merged one is
     /// [`opsapi::Status::Conflict`]. The same title and description as stored change nothing.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/edit", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
-    async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
-        -> Result<MergeRequest, Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/edit",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn edit(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        title: String,
+        description: String,
+    ) -> Result<MergeRequest, Error>;
 
     /// AUTHOR ONLY (anyone else, or an author without `write` on the repository, gets
     /// [`opsapi::Status::Forbidden`] when they can read the repository; the wire method is
@@ -577,10 +602,19 @@ pub trait User: Send + Sync {
     /// handle, a user without `write` on the repository, the author's own, or a list naming
     /// one handle twice is Invalid. Only an open
     /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
-    async fn set_reviewers(&self, identity: Identity, merge_request_id: String, reviewers: Vec<String>)
-        -> Result<Vec<Reviewer>, Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/reviewers",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn set_reviewers(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        reviewers: Vec<String>,
+    ) -> Result<Vec<Reviewer>, Error>;
 
     /// Adds a comment. `file`, `line` and `revision` are optional (empty, `0`, empty); a
     /// `line` needs a `file` and a negative `line` is Invalid. A `line` above `0` needs `side`
@@ -590,8 +624,13 @@ pub trait User: Send + Sync {
     /// a closed or merged one is [`opsapi::Status::Conflict`]. `@Name#1234` handles in
     /// `body` are resolved for `review.commented`; accounts or authz unreachable while
     /// resolving them is Unavailable.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/comments", auth = "user", success = 201,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/comments",
+        auth = "user",
+        success = 201,
+        path_args(merge_request_id = "id")
+    )]
     async fn comment(
         &self,
         identity: Identity,
@@ -608,10 +647,14 @@ pub trait User: Send + Sync {
     /// A reply, or a comment of another merge request, is Invalid. The thread's author, the merge
     /// request's author or a `write` holder may resolve; anyone else is Forbidden. Only a thread of an open
     /// merge request is resolved; a closed or merged one is [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/resolve", auth = "user", success = 204,
-           path_args(merge_request_id = "id"))]
-    async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String)
-        -> Result<(), Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/resolve",
+        auth = "user",
+        success = 204,
+        path_args(merge_request_id = "id")
+    )]
+    async fn resolve(&self, identity: Identity, merge_request_id: String, comment_id: String) -> Result<(), Error>;
 
     /// Records the caller's verdict ([`VERDICT_APPROVE`] or [`VERDICT_REQUEST_CHANGES`],
     /// anything else Invalid), adding the caller as a reviewer when it is not one; the
@@ -624,10 +667,21 @@ pub trait User: Send + Sync {
     /// head the reviewer saw; when the merge request moved on since, the review is
     /// [`opsapi::Status::Conflict`] and records nothing. An empty `head` (absent from an HTTP
     /// body) reviews whatever the head is.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/review", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
-    async fn review(&self, identity: Identity, merge_request_id: String, verdict: String, body: String, head: String)
-        -> Result<Reviewer, Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/review",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn review(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        verdict: String,
+        body: String,
+        head: String,
+    ) -> Result<Reviewer, Error>;
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier
     /// mark), `0` removes the mark (removing an absent mark is Ok); anything else is
@@ -635,8 +689,13 @@ pub trait User: Send + Sync {
     /// alike; any other length, empty included, is Invalid. Only an open merge request takes
     /// marks; a closed or merged one is [`opsapi::Status::Conflict`].
     /// [`User::viewed_files`] reads the marks back.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed", auth = "user", success = 204,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/viewed",
+        auth = "user",
+        success = 204,
+        path_args(merge_request_id = "id")
+    )]
     async fn viewed(
         &self,
         identity: Identity,
@@ -654,8 +713,13 @@ pub trait User: Send + Sync {
     /// negative `limit`, or a cursor that is malformed or longer than
     /// [`MAX_VIEWED_CURSOR_BYTES`], is Invalid. A merge request in a repository the caller cannot
     /// read is [`opsapi::Status::NotFound`]. The wire method is `review.viewedFiles`.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/viewed/list", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/viewed/list",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     #[retry_safe]
     async fn viewed_files(
         &self,
@@ -667,22 +731,37 @@ pub trait User: Send + Sync {
 
     /// Closes an open merge request; the author or a `write` holder may, anyone else is Forbidden. A closed or merged one is
     /// [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/close", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/close",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     async fn close(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// Reopens a closed merge request; the author or a `write` holder may, anyone else is Forbidden. An open or merged one, or a
     /// second open merge request for the same source and target, is
     /// [`opsapi::Status::Conflict`].
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/reopen",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     async fn reopen(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
     /// The merge rules of `repository` (exactly [`LORE_ID_LEN`] lowercase hex, else Invalid);
     /// [`RepositoryRules::default`] when none are stored. A repository the caller cannot read is
     /// [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/review/repositories/{id}/rules/get", auth = "user", success = 200,
-           path_args(repository = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{id}/rules/get",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
     #[retry_safe]
     async fn rules(&self, identity: Identity, repository: String) -> Result<RepositoryRules, Error>;
 
@@ -694,10 +773,20 @@ pub trait User: Send + Sync {
     /// nothing. `rules.revision` is ignored. A `round_limit` outside `1..=`[`MAX_ROUND_LIMIT`],
     /// an `approvals_required` outside `0..=`[`MAX_APPROVALS_REQUIRED`] or a negative `revision` is
     /// Invalid. An unregistered repository is NotFound as soon as its tombstone is planted.
-    #[http(verb = "POST", path = "/review/repositories/{id}/rules", auth = "user", success = 200,
-           path_args(repository = "id"))]
-    async fn set_rules(&self, identity: Identity, repository: String, rules: RepositoryRules, revision: i64)
-        -> Result<RepositoryRules, Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{id}/rules",
+        auth = "user",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    async fn set_rules(
+        &self,
+        identity: Identity,
+        repository: String,
+        rules: RepositoryRules,
+        revision: i64,
+    ) -> Result<RepositoryRules, Error>;
 
     /// The author records "merge despite changes requested" at `head` with `reason`; while
     /// `head` stays the source head the merge gate of [`User::get`] passes the review, a later
@@ -710,16 +799,31 @@ pub trait User: Send + Sync {
     /// request, or a `head` that is no longer the source head, is [`opsapi::Status::Conflict`].
     /// `head` is exactly [`REVISION_LEN`] lowercase hex and `reason` 1 to
     /// [`MAX_OVERRIDE_REASON_BYTES`] bytes, else Invalid. The wire method is `review.overrideReview`.
-    #[http(verb = "POST", path = "/review/merge-requests/{id}/override", auth = "user", success = 200,
-           path_args(merge_request_id = "id"))]
-    async fn override_review(&self, identity: Identity, merge_request_id: String, head: String, reason: String)
-        -> Result<ReviewComment, Error>;
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{id}/override",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
+    async fn override_review(
+        &self,
+        identity: Identity,
+        merge_request_id: String,
+        head: String,
+        reason: String,
+    ) -> Result<ReviewComment, Error>;
 
     /// Looks up merged merge requests in `repository` whose `merge_revision` is in `revisions`.
     /// More than [`MAX_MERGE_REVISIONS`] revisions or a malformed revision is Invalid; a repository
     /// the caller cannot read is [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/review/repositories/{repository}/merge-revisions", auth = "user",
-           success = 200, path_args(repository = "repository"))]
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{repository}/merge-revisions",
+        auth = "user",
+        success = 200,
+        path_args(repository = "repository")
+    )]
     #[retry_safe]
     async fn by_merge_revisions(
         &self,
@@ -732,8 +836,13 @@ pub trait User: Send + Sync {
     /// `cursor`. `limit == 0` uses [`DEFAULT_PAGE_LIMIT`] and values over [`MAX_TIMELINE_LIMIT`]
     /// are clamped. A merge request in a repository the caller cannot read is
     /// [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/review/merge-requests/{merge_request_id}/timeline", auth = "user",
-           success = 200, path_args(merge_request_id = "merge_request_id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/merge-requests/{merge_request_id}/timeline",
+        auth = "user",
+        success = 200,
+        path_args(merge_request_id = "merge_request_id")
+    )]
     #[retry_safe]
     async fn timeline(
         &self,
@@ -757,7 +866,12 @@ pub trait User: Send + Sync {
     /// anonymous client must hold `read` there (`lorehubapi::Revisions::public_read`), else NotFound,
     /// as for an unknown repository. An empty `repository` is Invalid. Needs no identity, only the
     /// gateway's API key. Every user id in the answer is empty; handles stay.
-    #[http(verb = "POST", path = "/review/public/merge-requests/list", auth = "none", success = 200)]
+    #[http(
+        verb = "POST",
+        path = "/review/public/merge-requests/list",
+        auth = "none",
+        success = 200
+    )]
     #[retry_safe]
     async fn public_list(
         &self,
@@ -771,25 +885,46 @@ pub trait User: Send + Sync {
     /// in [`User::public_list`]; else NotFound, as for an unknown merge request. Every user id in the
     /// answer is empty (`author_id`, each reviewer's `user_id`, each comment's `author_id`,
     /// `override_by`); handles, bodies, verdicts and the merge gate stay.
-    #[http(verb = "POST", path = "/review/public/merge-requests/{id}/get", auth = "none", success = 200,
-           path_args(merge_request_id = "id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/public/merge-requests/{id}/get",
+        auth = "none",
+        success = 200,
+        path_args(merge_request_id = "id")
+    )]
     #[retry_safe]
-    async fn public_get(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<MergeRequestView, Error>;
+    async fn public_get(&self, merge_request_id: String, cursor: String, limit: i64)
+        -> Result<MergeRequestView, Error>;
 
     /// [`User::timeline`] for anyone who may read the merge request's repository without signing in,
     /// as in [`User::public_get`]. Each event's `actor_id` is empty, and a [`TIMELINE_REVIEWERS`]
     /// `detail` names a removed reviewer whose handle was cleared "unknown user", never by user id.
-    #[http(verb = "POST", path = "/review/public/merge-requests/{merge_request_id}/timeline", auth = "none",
-           success = 200, path_args(merge_request_id = "merge_request_id"))]
+    #[http(
+        verb = "POST",
+        path = "/review/public/merge-requests/{merge_request_id}/timeline",
+        auth = "none",
+        success = 200,
+        path_args(merge_request_id = "merge_request_id")
+    )]
     #[retry_safe]
-    async fn public_timeline(&self, merge_request_id: String, cursor: String, limit: i64) -> Result<TimelinePage, Error>;
+    async fn public_timeline(
+        &self,
+        merge_request_id: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<TimelinePage, Error>;
 
     /// One page of comments on `revision` in `repository`, oldest first and keyset-paged by
     /// `cursor`. `limit == 0` uses [`DEFAULT_PAGE_LIMIT`] and values over
     /// [`MAX_REVISION_COMMENTS_LIMIT`] are clamped. A repository the caller cannot read is
     /// [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/review/repositories/{repository}/revisions/{revision}/comments/list",
-           auth = "user", success = 200, path_args(repository = "repository", revision = "revision"))]
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{repository}/revisions/{revision}/comments/list",
+        auth = "user",
+        success = 200,
+        path_args(repository = "repository", revision = "revision")
+    )]
     #[retry_safe]
     async fn revision_comments(
         &self,
@@ -803,8 +938,13 @@ pub trait User: Send + Sync {
     /// Adds a comment on `revision` in `repository`. `file`, `line`, `side`, and `thread_root`
     /// follow the validation rules of [`User::comment`]. A repository the caller cannot read is
     /// [`opsapi::Status::NotFound`].
-    #[http(verb = "POST", path = "/review/repositories/{repository}/revisions/{revision}/comments",
-           auth = "user", success = 201, path_args(repository = "repository", revision = "revision"))]
+    #[http(
+        verb = "POST",
+        path = "/review/repositories/{repository}/revisions/{revision}/comments",
+        auth = "user",
+        success = 201,
+        path_args(repository = "repository", revision = "revision")
+    )]
     async fn comment_revision(
         &self,
         identity: Identity,

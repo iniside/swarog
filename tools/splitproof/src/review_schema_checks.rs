@@ -5,8 +5,8 @@
 use anyhow::Result;
 use reqwest::Method;
 use reviewapi::{
-    REVIEWER_CHANGES_REQUESTED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_MERGED, TIMELINE_OPENED,
-    TIMELINE_REOPENED, TIMELINE_RESOLVED, TIMELINE_REVIEWED, VERDICT_REQUEST_CHANGES,
+    REVIEWER_CHANGES_REQUESTED, TIMELINE_CLOSED, TIMELINE_EDITED, TIMELINE_MERGED, TIMELINE_OPENED, TIMELINE_REOPENED,
+    TIMELINE_RESOLVED, TIMELINE_REVIEWED, VERDICT_REQUEST_CHANGES,
 };
 use serde_json::{json, Value};
 
@@ -33,13 +33,7 @@ fn text<'a>(v: &'a Value, pointer: &str) -> &'a str {
     v.pointer(pointer).and_then(Value::as_str).unwrap_or_default()
 }
 
-pub(super) async fn assertions(
-    ctx: &Ctx,
-    p: &mut Proof,
-    front: &str,
-    tag: &str,
-    r: ReviewContext<'_>,
-) -> Result<()> {
+pub(super) async fn assertions(ctx: &Ctx, p: &mut Proof, front: &str, tag: &str, r: ReviewContext<'_>) -> Result<()> {
     let m_hex = hex(r.m);
     let s1_hex = hex(r.s1);
     let s2_hex = hex(r.s2);
@@ -147,12 +141,13 @@ pub(super) async fn assertions(
         .as_array()
         .and_then(|arr| arr.iter().find(|c| text(c, "/id") == r.old_comment));
     p.check(
-        &format!("[RV14{tag}] A resolves MR2's comment -> 204, and review.get surfaces resolved=1 with resolved_by_handle"),
+        &format!(
+            "[RV14{tag}] A resolves MR2's comment -> 204, and review.get surfaces resolved=1 with resolved_by_handle"
+        ),
         resolve_code == 204
             && resolved_get_code == 200
-            && resolved_comment.is_some_and(|c| {
-                c["resolved"] == json!(1) && text(c, "/resolved_by_handle") == r.a.handle
-            }),
+            && resolved_comment
+                .is_some_and(|c| c["resolved"] == json!(1) && text(c, "/resolved_by_handle") == r.a.handle),
         format!("resolve={resolve_code} get={resolved_get_code} comment={resolved_comment:?}"),
     );
 

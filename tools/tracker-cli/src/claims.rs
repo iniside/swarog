@@ -88,17 +88,34 @@ pub fn current(ctx: &Ctx, args: &Args, store: &Store, profile: &str) -> Result<C
     };
     if let Some(key) = named {
         let token = find(store, profile, own.as_deref(), key)?.map(|held| held.token);
-        return Ok(Current { key: key.to_string(), token });
+        return Ok(Current {
+            key: key.to_string(),
+            token,
+        });
     }
     let path = own.ok_or_else(|| Fail::usage(NO_SESSION))?;
     let now = now_secs();
-    let live: Vec<Held> = load(&path)?.claims.into_iter().filter(|held| held.expires_at > now).collect();
+    let live: Vec<Held> = load(&path)?
+        .claims
+        .into_iter()
+        .filter(|held| held.expires_at > now)
+        .collect();
     match live.as_slice() {
-        [one] => Ok(Current { key: one.key.clone(), token: Some(one.token.clone()) }),
-        [] => Err(Fail::usage(format!("no live claim in this session's claim file {}: name the item with --claim <key>", path.display()))),
+        [one] => Ok(Current {
+            key: one.key.clone(),
+            token: Some(one.token.clone()),
+        }),
+        [] => Err(Fail::usage(format!(
+            "no live claim in this session's claim file {}: name the item with --claim <key>",
+            path.display()
+        ))),
         many => {
             let keys: Vec<&str> = many.iter().map(|held| held.key.as_str()).collect();
-            Err(Fail::usage(format!("{} live claims in this session's claim file ({}): name one with --claim <key>", many.len(), keys.join(", "))))
+            Err(Fail::usage(format!(
+                "{} live claims in this session's claim file ({}): name one with --claim <key>",
+                many.len(),
+                keys.join(", ")
+            )))
         }
     }
 }
@@ -129,7 +146,11 @@ fn find(store: &Store, profile: &str, own: Option<&Path>, key: &str) -> Result<O
 fn files_holding(store: &Store, profile: &str, key: &str) -> Result<Vec<PathBuf>, Fail> {
     let mut found = Vec::new();
     for path in store.claim_files(profile)? {
-        if load(&path)?.claims.iter().any(|held| held.key.eq_ignore_ascii_case(key)) {
+        if load(&path)?
+            .claims
+            .iter()
+            .any(|held| held.key.eq_ignore_ascii_case(key))
+        {
             found.push(path);
         }
     }
@@ -139,14 +160,20 @@ fn files_holding(store: &Store, profile: &str, key: &str) -> Result<Vec<PathBuf>
 /// Drops `key` from every claim file of the profile.
 pub fn forget(store: &Store, profile: &str, key: &str) -> Result<(), Fail> {
     for path in files_holding(store, profile, key)? {
-        change(&path, |claims| claims.retain(|held| !held.key.eq_ignore_ascii_case(key)))?;
+        change(&path, |claims| {
+            claims.retain(|held| !held.key.eq_ignore_ascii_case(key))
+        })?;
     }
     Ok(())
 }
 
 /// RFC 3339 (`2026-12-12T23:00:00Z`, an optional fraction, `Z` or `±hh:mm`) as Unix seconds.
 pub fn rfc3339_secs(text: &str) -> Option<u64> {
-    let num = |part: &str| -> Option<i64> { (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten() };
+    let num = |part: &str| -> Option<i64> {
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
     let (date, time) = text.split_once(['T', 't'])?;
     let mut ymd = date.splitn(3, '-');
     let (year, month, day) = (num(ymd.next()?)?, num(ymd.next()?)?, num(ymd.next()?)?);
@@ -160,7 +187,11 @@ pub fn rfc3339_secs(text: &str) -> Option<u64> {
             let (sign, rest) = offset.split_at(1);
             let (oh, om) = rest.split_once(':')?;
             let secs = num(oh)? * 3600 + num(om)? * 60;
-            if sign == "-" { -secs } else { secs }
+            if sign == "-" {
+                -secs
+            } else {
+                secs
+            }
         }
     };
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
@@ -178,8 +209,12 @@ pub fn rfc3339_secs(text: &str) -> Option<u64> {
 }
 
 fn expiry(item: &Item) -> Result<u64, Fail> {
-    rfc3339_secs(&item.claim_expires_at)
-        .ok_or_else(|| Fail::failed(format!("unreadable claim_expires_at `{}` for {}", item.claim_expires_at, item.key)))
+    rfc3339_secs(&item.claim_expires_at).ok_or_else(|| {
+        Fail::failed(format!(
+            "unreadable claim_expires_at `{}` for {}",
+            item.claim_expires_at, item.key
+        ))
+    })
 }
 
 fn ttl(args: &Args) -> Result<i64, Fail> {
@@ -217,7 +252,11 @@ pub fn ready(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let body = json!({ "limit": args::int(args, "limit")?.unwrap_or(0) });
     let answer = projects::call(&session, &project, route("tracker.ready"), &body)?;
     let lines: Vec<String> = items(&answer).iter().map(summary).collect();
-    let text = if lines.is_empty() { format!("nothing ready in {project}") } else { lines.join("\n") };
+    let text = if lines.is_empty() {
+        format!("nothing ready in {project}")
+    } else {
+        lines.join("\n")
+    };
     emit(ctx, out, &text, &answer)
 }
 
@@ -228,10 +267,23 @@ pub fn claim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
         Some(model) => Some(model),
         None => ctx.env.get("TRACKER_MODEL"),
     };
-    let answer = acquire(ctx, key, model.unwrap_or_default(), ttl(args)?, args.value("for")?.unwrap_or_default())?;
+    let answer = acquire(
+        ctx,
+        key,
+        model.unwrap_or_default(),
+        ttl(args)?,
+        args.value("for")?.unwrap_or_default(),
+    )?;
     let claimed: ClaimAnswer = parse(answer.clone(), "claim")?;
-    let held_for = if claimed.item.claimed_for.is_empty() { String::new() } else { format!(" for {}", claimed.item.claimed_for) };
-    let text = format!("claimed {}{held_for} until {}", claimed.item.key, claimed.item.claim_expires_at);
+    let held_for = if claimed.item.claimed_for.is_empty() {
+        String::new()
+    } else {
+        format!(" for {}", claimed.item.claimed_for)
+    };
+    let text = format!(
+        "claimed {}{held_for} until {}",
+        claimed.item.key, claimed.item.claim_expires_at
+    );
     emit(ctx, out, &text, &answer)
 }
 
@@ -246,7 +298,11 @@ pub(crate) fn acquire(ctx: &Ctx, key: &str, model: &str, ttl_secs: i64, claimed_
     let claimed: ClaimAnswer = parse(answer.clone(), "claim")?;
     let path = session.store().claim_path(session.name(), &session_key.stem());
     let kept = expiry(&claimed.item).and_then(|expires_at| {
-        let held = Held { key: claimed.item.key.clone(), token: claimed.token.clone(), expires_at };
+        let held = Held {
+            key: claimed.item.key.clone(),
+            token: claimed.token.clone(),
+            expires_at,
+        };
         change(&path, |claims| {
             claims.retain(|known| !known.key.eq_ignore_ascii_case(&held.key));
             claims.push(held);
@@ -268,19 +324,32 @@ pub(crate) fn acquire(ctx: &Ctx, key: &str, model: &str, ttl_secs: i64, claimed_
 /// nothing moves when `from` holds none.
 pub(crate) fn move_claim(store: &Store, profile: &str, from: &str, to: &str, key: &str) -> Result<(), Fail> {
     let source = store.claim_path(profile, from);
-    let Some(held) = load(&source)?.claims.into_iter().find(|held| held.key.eq_ignore_ascii_case(key)) else { return Ok(()) };
+    let Some(held) = load(&source)?
+        .claims
+        .into_iter()
+        .find(|held| held.key.eq_ignore_ascii_case(key))
+    else {
+        return Ok(());
+    };
     change(&store.claim_path(profile, to), |claims| {
         claims.retain(|known| !known.key.eq_ignore_ascii_case(key));
         claims.push(held);
     })?;
-    change(&source, |claims| claims.retain(|known| !known.key.eq_ignore_ascii_case(key)))
+    change(&source, |claims| {
+        claims.retain(|known| !known.key.eq_ignore_ascii_case(key))
+    })
 }
 
 /// The live lease on `key` in this session's claim file, if any.
 pub(crate) fn held_here(ctx: &Ctx, store: &Store, profile: &str, key: &str) -> Result<Option<Held>, Fail> {
-    let Some(session_key) = session::key(ctx.env) else { return Ok(None) };
+    let Some(session_key) = session::key(ctx.env) else {
+        return Ok(None);
+    };
     let now = now_secs();
-    Ok(load(&store.claim_path(profile, &session_key.stem()))?.claims.into_iter().find(|held| held.expires_at > now && held.key.eq_ignore_ascii_case(key)))
+    Ok(load(&store.claim_path(profile, &session_key.stem()))?
+        .claims
+        .into_iter()
+        .find(|held| held.expires_at > now && held.key.eq_ignore_ascii_case(key)))
 }
 
 pub fn unclaim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
@@ -300,7 +369,11 @@ pub fn renew(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let session = Session::open(ctx)?;
     let current = current(ctx, args, session.store(), session.name())?;
     let token = current.token.ok_or_else(|| {
-        Fail::failed(format!("no claim file of profile `{}` holds a token for {}: only `tracker unclaim` works without it", session.name(), current.key))
+        Fail::failed(format!(
+            "no claim file of profile `{}` holds a token for {}: only `tracker unclaim` works without it",
+            session.name(),
+            current.key
+        ))
     })?;
     let body = json!({ "token": token, "ttl_secs": ttl(args)? });
     let answer = session.call(route("tracker.renew"), &[("key", &current.key)], Some(&body))?;
@@ -313,22 +386,34 @@ pub fn renew(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
             }
         })?;
     }
-    emit(ctx, out, &format!("renewed {} until {}", item.key, item.claim_expires_at), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("renewed {} until {}", item.key, item.claim_expires_at),
+        &answer,
+    )
 }
 
 pub fn mine(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["cursor", "limit"])?;
     args::no_words(rest)?;
     let session = Session::open(ctx)?;
-    let body = json!({ "cursor": args.value("cursor")?.unwrap_or_default(), "limit": args::int(args, "limit")?.unwrap_or(0) });
+    let body =
+        json!({ "cursor": args.value("cursor")?.unwrap_or_default(), "limit": args::int(args, "limit")?.unwrap_or(0) });
     let answer = session.call(route("tracker.myClaims"), &[], Some(&body))?;
     let mut lines: Vec<String> = items(&answer).iter().map(summary).collect();
     if lines.is_empty() {
         lines.push("no claims".to_string());
     }
     if let Some(next) = answer["next"].as_str().filter(|next| !next.is_empty()) {
-        let limit = args.value("limit")?.map(|limit| format!(" --limit {}", crate::items::shell_word(limit))).unwrap_or_default();
-        lines.push(format!("more: tracker mine{limit} --cursor {}", crate::items::shell_word(next)));
+        let limit = args
+            .value("limit")?
+            .map(|limit| format!(" --limit {}", crate::items::shell_word(limit)))
+            .unwrap_or_default();
+        lines.push(format!(
+            "more: tracker mine{limit} --cursor {}",
+            crate::items::shell_word(next)
+        ));
     }
     emit(ctx, out, &lines.join("\n"), &answer)
 }

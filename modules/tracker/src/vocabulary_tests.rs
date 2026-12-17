@@ -15,7 +15,10 @@ use crate::vocabulary_store::{self as store, Kind, Outcome, ValueRow, MAX_PRIORI
 /// waited, past the deadline means the portal had already answered "timeout".
 fn assert_waited_its_lock_timeout(took: Duration, what: &str) {
     let waited = store::REMAP_LOCK_TIMEOUT - Duration::from_millis(200);
-    assert!(took >= waited && took < controlplane::INVOKE_DEADLINE, "{what} took {took:?}");
+    assert!(
+        took >= waited && took < controlplane::INVOKE_DEADLINE,
+        "{what} took {took:?}"
+    );
 }
 
 /// Rows this file inserts, with every `vt-` name; deleted before and after each test, so the seeded
@@ -34,7 +37,10 @@ impl Fixture {
     async fn insert_value(&self, table: &str, name: &str, position: i16, archived: bool) {
         let sql = format!("INSERT INTO {table} (name, description, position, archived) VALUES ($1, 'test', $2, $3)");
         self.pipe
-            .execute(&sql, &[(&name, Type::TEXT), (&position, Type::INT2), (&archived, Type::BOOL)])
+            .execute(
+                &sql,
+                &[(&name, Type::TEXT), (&position, Type::INT2), (&archived, Type::BOOL)],
+            )
             .await
             .unwrap();
     }
@@ -79,18 +85,29 @@ async fn the_vocabulary_lists_every_value_by_position_then_name_and_marks_the_ar
         [("now", false), ("next", false), ("later", false), ("zz-archived", true)]
     );
     let later = &vocabulary.priorities[2];
-    assert_eq!((later.description.as_str(), later.position), ("With a decision record, replaces Deferred.", 3));
+    assert_eq!(
+        (later.description.as_str(), later.position),
+        ("With a decision record, replaces Deferred.", 3)
+    );
 }
 
 #[tokio::test]
 async fn the_vocabulary_needs_a_user_identity() {
     let f = fixture().await;
-    assert_refused(f.projects.vocabulary(Identity::none()).await, Status::Invalid, MISSING_USER);
+    assert_refused(
+        f.projects.vocabulary(Identity::none()).await,
+        Status::Invalid,
+        MISSING_USER,
+    );
 }
 
 impl Fixture {
     async fn value_row(&self, kind: Kind, name: &str) -> Option<ValueRow> {
-        store::values(&self.pipe, kind).await.unwrap().into_iter().find(|v| v.name == name)
+        store::values(&self.pipe, kind)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|v| v.name == name)
     }
 
     async fn value_version(&self, kind: Kind, name: &str) -> i32 {
@@ -103,7 +120,9 @@ impl Fixture {
 
     async fn archive_value(&self, kind: Kind, name: &str, archived: bool) -> Outcome {
         let version = self.value_version(kind, name).await;
-        store::set_archived(&self.pipe, kind, name, version, archived).await.unwrap()
+        store::set_archived(&self.pipe, kind, name, version, archived)
+            .await
+            .unwrap()
     }
 
     async fn delete_value(&self, kind: Kind, name: &str) -> Outcome {
@@ -152,7 +171,10 @@ async fn an_add_writes_a_live_value_at_version_one_and_a_taken_name_is_refused()
     let flag = f.value_row(Kind::Flag, "vt-new").await.unwrap();
     f.clear_test_values().await;
     assert_eq!((row.position, row.archived, row.version), (40, true, 2));
-    assert_eq!((flag.description.as_str(), flag.position, flag.archived, flag.version), ("test", 41, false, 1));
+    assert_eq!(
+        (flag.description.as_str(), flag.position, flag.archived, flag.version),
+        ("test", 41, false, 1)
+    );
 }
 
 #[tokio::test]
@@ -161,7 +183,10 @@ async fn the_count_cap_counts_archived_values_and_a_delete_frees_a_slot() {
     f.clear_test_values().await;
     let seeded = store::values(&f.pipe, Kind::Priority).await.unwrap().len();
     for n in seeded..MAX_PRIORITIES {
-        assert_eq!(f.add_value(Kind::Priority, &format!("vt-cap-{n}"), 50).await, Outcome::Ok);
+        assert_eq!(
+            f.add_value(Kind::Priority, &format!("vt-cap-{n}"), 50).await,
+            Outcome::Ok
+        );
     }
     let full = f.add_value(Kind::Priority, "vt-over", 50).await;
     let first = format!("vt-cap-{seeded}");
@@ -173,7 +198,14 @@ async fn the_count_cap_counts_archived_values_and_a_delete_frees_a_slot() {
     f.clear_test_values().await;
     assert_eq!(
         [full, archived, still_full, deleted, freed, full_again],
-        [Outcome::CapReached, Outcome::Ok, Outcome::CapReached, Outcome::Ok, Outcome::Ok, Outcome::CapReached]
+        [
+            Outcome::CapReached,
+            Outcome::Ok,
+            Outcome::CapReached,
+            Outcome::Ok,
+            Outcome::Ok,
+            Outcome::CapReached
+        ]
     );
 }
 
@@ -182,7 +214,9 @@ async fn an_edit_is_compare_and_set_on_the_version() {
     let f = fixture().await;
     f.clear_test_values().await;
     f.add_value(Kind::Flag, "vt-edit", 40).await;
-    let edit = |version, description: &'static str, position| store::edit(&f.pipe, Kind::Flag, "vt-edit", version, description, position);
+    let edit = |version, description: &'static str, position| {
+        store::edit(&f.pipe, Kind::Flag, "vt-edit", version, description, position)
+    };
     let edited = edit(1, "new words", 42).await.unwrap();
     let row = f.value_row(Kind::Flag, "vt-edit").await.unwrap();
     let stale = edit(1, "other words", 42).await.unwrap();
@@ -191,8 +225,14 @@ async fn an_edit_is_compare_and_set_on_the_version() {
     let after = f.value_row(Kind::Flag, "vt-edit").await.unwrap();
     f.clear_test_values().await;
     assert_eq!(edited, Outcome::Ok);
-    assert_eq!((row.description.as_str(), row.position, row.version), ("new words", 42, 2));
-    assert_eq!((stale, unchanged, gone), (Outcome::Stale(2), Outcome::NoOp, Outcome::Gone));
+    assert_eq!(
+        (row.description.as_str(), row.position, row.version),
+        ("new words", 42, 2)
+    );
+    assert_eq!(
+        (stale, unchanged, gone),
+        (Outcome::Stale(2), Outcome::NoOp, Outcome::Gone)
+    );
     assert_eq!(after, row);
 }
 
@@ -207,12 +247,21 @@ async fn archive_and_unarchive_are_compare_and_set_and_a_repeat_is_a_no_op() {
     let again = archive(1, true).await.unwrap();
     let stale = archive(1, false).await.unwrap();
     let unarchived = archive(2, false).await.unwrap();
-    let gone = store::set_archived(&f.pipe, Kind::Type, "vt-absent", 1, true).await.unwrap();
+    let gone = store::set_archived(&f.pipe, Kind::Type, "vt-absent", 1, true)
+        .await
+        .unwrap();
     let row = f.value_row(Kind::Type, "vt-arch").await.unwrap();
     f.clear_test_values().await;
     assert_eq!(
         [unarchive_live, archived, again, stale, unarchived, gone],
-        [Outcome::NoOp, Outcome::Ok, Outcome::NoOp, Outcome::Stale(2), Outcome::Ok, Outcome::Gone]
+        [
+            Outcome::NoOp,
+            Outcome::Ok,
+            Outcome::NoOp,
+            Outcome::Stale(2),
+            Outcome::Ok,
+            Outcome::Gone
+        ]
     );
     assert_eq!((row.archived, row.version), (false, 3));
 }
@@ -253,10 +302,16 @@ async fn an_archived_value_is_refused_on_write_and_kept_on_the_items_holding_it(
     f.clear_test_values().await;
     assert_eq!(archived, Outcome::Ok);
     let err = refused.unwrap_err();
-    assert!(err.status == Status::Invalid && err.msg.starts_with("item_type: not one of ") && !err.msg.contains("vt-kept"), "{err:?}");
+    assert!(
+        err.status == Status::Invalid && err.msg.starts_with("item_type: not one of ") && !err.msg.contains("vt-kept"),
+        "{err:?}"
+    );
     assert_eq!(read, holder);
     let retitled = retitled.unwrap();
-    assert_eq!((retitled.title.as_str(), retitled.item_type.as_str()), ("alpha hare renamed", "vt-kept"));
+    assert_eq!(
+        (retitled.title.as_str(), retitled.item_type.as_str()),
+        ("alpha hare renamed", "vt-kept")
+    );
     assert_eq!(unarchived, Outcome::Ok);
     assert_eq!(writable.unwrap().item_type, "vt-kept");
 }
@@ -265,12 +320,18 @@ async fn an_archived_value_is_refused_on_write_and_kept_on_the_items_holding_it(
 async fn a_delete_takes_only_an_archived_value_no_item_holds() {
     let f = fixture().await;
     f.clear_test_values().await;
-    let values = [(Kind::Type, "vt-del-type"), (Kind::Priority, "vt-del-prio"), (Kind::Flag, "vt-del-flag")];
+    let values = [
+        (Kind::Type, "vt-del-type"),
+        (Kind::Priority, "vt-del-prio"),
+        (Kind::Flag, "vt-del-flag"),
+    ];
     for (kind, name) in values {
         f.add_value(kind, name, 40).await;
     }
     let p = f.voc_project().await;
-    f.item_with(&p, "alpha hare", "vt-del-type", "vt-del-prio", &["vt-del-flag"]).await.unwrap();
+    f.item_with(&p, "alpha hare", "vt-del-type", "vt-del-prio", &["vt-del-flag"])
+        .await
+        .unwrap();
     let mut live = Vec::new();
     let mut in_use = Vec::new();
     let mut deleted = Vec::new();
@@ -304,9 +365,25 @@ async fn a_priority_reorder_changes_the_ready_order() {
     let a = f.item_with(&p, "alpha hare", "bug", "vt-first", &[]).await.unwrap();
     let b = f.item_with(&p, "beta caracal", "bug", "vt-second", &[]).await.unwrap();
     let items: &dyn Items = &f.projects;
-    let before: Vec<String> = items.ready(who(BOB), p.clone(), 0).await.unwrap().items.into_iter().map(|it| it.key).collect();
-    let moved = store::edit(&f.pipe, Kind::Priority, "vt-first", 1, "test", 42).await.unwrap();
-    let after: Vec<String> = items.ready(who(BOB), p.clone(), 0).await.unwrap().items.into_iter().map(|it| it.key).collect();
+    let before: Vec<String> = items
+        .ready(who(BOB), p.clone(), 0)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|it| it.key)
+        .collect();
+    let moved = store::edit(&f.pipe, Kind::Priority, "vt-first", 1, "test", 42)
+        .await
+        .unwrap();
+    let after: Vec<String> = items
+        .ready(who(BOB), p.clone(), 0)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|it| it.key)
+        .collect();
     f.clear_items().await;
     f.clear_test_values().await;
     assert_eq!(before, [a.key.clone(), b.key.clone()]);
@@ -320,7 +397,10 @@ async fn an_add_holds_the_table_lock_so_a_concurrent_add_waits() {
     f.clear_test_values().await;
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SELECT * FROM tracker.add_value('priority', 'vt-held', '', 50::smallint, 16)").execute(&mut *tx).await.unwrap();
+    sqlx::query("SELECT * FROM tracker.add_value('priority', 'vt-held', '', 50::smallint, 16)")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let waited = store::add(&f.pipe, Kind::Priority, "vt-other", "", 50).await;
     tx.rollback().await.unwrap();
     f.clear_test_values().await;
@@ -361,22 +441,31 @@ impl Fixture {
             )
             .await
             .unwrap();
-        rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), r.get(6))).collect()
+        rows.iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4), r.get(5), r.get(6)))
+            .collect()
     }
 
     async fn item_rows(&self) -> Vec<ItemRow> {
         let rows = self
             .pipe
-            .query("SELECT id::text, version, type, priority, flags FROM tracker.items ORDER BY id", &[])
+            .query(
+                "SELECT id::text, version, type, priority, flags FROM tracker.items ORDER BY id",
+                &[],
+            )
             .await
             .unwrap();
-        rows.iter().map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4))).collect()
+        rows.iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)))
+            .collect()
     }
 
     /// Remaps `from` at its current version.
     async fn remap(&self, kind: Kind, from: &str, to: &str) -> Outcome {
         let version = self.value_version(kind, from).await;
-        store::remap(&self.pipe, kind, from, to, version, OPERATOR).await.unwrap()
+        store::remap(&self.pipe, kind, from, to, version, OPERATOR)
+            .await
+            .unwrap()
     }
 
     /// An item of type `item_type` with the id `id`, written straight into the table.
@@ -453,13 +542,25 @@ async fn a_remap_rewrites_the_items_of_every_project_with_one_history_row_by_the
     f.clear_items().await;
     f.clear_test_values().await;
     assert_eq!(remapped, Outcome::Remapped(2));
-    let kept: Vec<&HistoryRow> = history_after.iter().filter(|row| history_before.contains(row)).collect();
+    let kept: Vec<&HistoryRow> = history_after
+        .iter()
+        .filter(|row| history_before.contains(row))
+        .collect();
     assert_eq!(kept.len(), history_before.len(), "an earlier history row changed");
-    let added: Vec<&HistoryRow> = history_after.iter().filter(|row| !history_before.contains(row)).collect();
+    let added: Vec<&HistoryRow> = history_after
+        .iter()
+        .filter(|row| !history_before.contains(row))
+        .collect();
     assert_eq!(added.len(), 2, "{added:?}");
     for row in added {
         assert_eq!(
-            (row.1, row.2.as_deref(), row.4.as_str(), row.5.as_str(), row.6.as_deref()),
+            (
+                row.1,
+                row.2.as_deref(),
+                row.4.as_str(),
+                row.5.as_str(),
+                row.6.as_deref()
+            ),
             (2, None, "remap", r#"{"type": ["vt-src", "vt-dst"]}"#, Some(OPERATOR))
         );
     }
@@ -474,14 +575,28 @@ async fn a_remap_rewrites_the_items_of_every_project_with_one_history_row_by_the
 async fn a_flag_remap_dedupes_and_sorts_and_an_empty_target_clears_a_flag_or_a_priority() {
     let f = fixture().await;
     f.clear_test_values().await;
-    for (kind, name) in [(Kind::Flag, "vt-fz"), (Kind::Flag, "vt-fa"), (Kind::Flag, "vt-fm"), (Kind::Priority, "vt-pz")] {
+    for (kind, name) in [
+        (Kind::Flag, "vt-fz"),
+        (Kind::Flag, "vt-fa"),
+        (Kind::Flag, "vt-fm"),
+        (Kind::Priority, "vt-pz"),
+    ] {
         f.add_value(kind, name, 40).await;
     }
     f.add_value(Kind::Type, "vt-tz", 40).await;
     let p = f.voc_project().await;
-    f.item_with(&p, "alpha hare", "bug", "", &["vt-fa", "vt-fz"]).await.unwrap();
-    f.item_with(&p, "beta caracal", "bug", "vt-pz", &["vt-fm", "vt-fz"]).await.unwrap();
-    for (kind, name) in [(Kind::Flag, "vt-fz"), (Kind::Flag, "vt-fm"), (Kind::Priority, "vt-pz"), (Kind::Type, "vt-tz")] {
+    f.item_with(&p, "alpha hare", "bug", "", &["vt-fa", "vt-fz"])
+        .await
+        .unwrap();
+    f.item_with(&p, "beta caracal", "bug", "vt-pz", &["vt-fm", "vt-fz"])
+        .await
+        .unwrap();
+    for (kind, name) in [
+        (Kind::Flag, "vt-fz"),
+        (Kind::Flag, "vt-fm"),
+        (Kind::Priority, "vt-pz"),
+        (Kind::Type, "vt-tz"),
+    ] {
         f.archive_value(kind, name, true).await;
     }
     let onto_flag = f.remap(Kind::Flag, "vt-fz", "vt-fa").await;
@@ -495,11 +610,27 @@ async fn a_flag_remap_dedupes_and_sorts_and_an_empty_target_clears_a_flag_or_a_p
     assert_eq!(onto_flag, Outcome::Remapped(2));
     let mut flags: Vec<Vec<String>> = after_flag.into_iter().map(|it| it.4).collect();
     flags.sort();
-    assert_eq!(flags, [vec!["vt-fa".to_string()], vec!["vt-fa".to_string(), "vt-fm".to_string()]]);
-    assert_eq!((cleared_flag, cleared_priority, no_type), (Outcome::Remapped(1), Outcome::Remapped(1), Outcome::BadTarget));
-    let mut cleared: Vec<(i64, Option<String>, Vec<String>)> = after_clear.into_iter().map(|it| (it.1, it.3, it.4)).collect();
+    assert_eq!(
+        flags,
+        [
+            vec!["vt-fa".to_string()],
+            vec!["vt-fa".to_string(), "vt-fm".to_string()]
+        ]
+    );
+    assert_eq!(
+        (cleared_flag, cleared_priority, no_type),
+        (Outcome::Remapped(1), Outcome::Remapped(1), Outcome::BadTarget)
+    );
+    let mut cleared: Vec<(i64, Option<String>, Vec<String>)> =
+        after_clear.into_iter().map(|it| (it.1, it.3, it.4)).collect();
     cleared.sort();
-    assert_eq!(cleared, [(2, None, vec!["vt-fa".to_string()]), (4, None, vec!["vt-fa".to_string()])]);
+    assert_eq!(
+        cleared,
+        [
+            (2, None, vec!["vt-fa".to_string()]),
+            (4, None, vec!["vt-fa".to_string()])
+        ]
+    );
 }
 
 #[tokio::test]
@@ -516,7 +647,8 @@ async fn a_remap_refuses_a_live_source_a_bad_target_itself_and_a_stale_version()
     f.archive_value(Kind::Type, "vt-arch", true).await;
     let items_before = f.item_rows().await;
     let history_before = f.history().await;
-    let remap = |from: &'static str, to: &'static str, version| store::remap(&f.pipe, Kind::Type, from, to, version, OPERATOR);
+    let remap =
+        |from: &'static str, to: &'static str, version| store::remap(&f.pipe, Kind::Type, from, to, version, OPERATOR);
     let answers = [
         remap("vt-live", "vt-dst", 1).await.unwrap(),
         remap("vt-old", "vt-none", 2).await.unwrap(),
@@ -574,13 +706,21 @@ async fn an_archive_of_the_target_waits_for_the_remap_holding_it() {
     f.archive_value(Kind::Type, "vt-src", true).await;
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM tracker.items WHERE type = 'vt-src' FOR UPDATE").execute(&mut *holder).await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE type = 'vt-src' FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
     let pipe = f.pipe.clone();
     let remap = tokio::spawn(async move { store::remap(&pipe, Kind::Type, "vt-src", "vt-dst", 2, OPERATOR).await });
     lock_waiter("tracker.remap_value").await;
     let mut archiver = pool.begin().await.unwrap();
-    sqlx::query("SET LOCAL lock_timeout = '300ms'").execute(&mut *archiver).await.unwrap();
-    let blocked = sqlx::query("SELECT * FROM tracker.set_value_archived('type', 'vt-dst', 1, true)").execute(&mut *archiver).await;
+    sqlx::query("SET LOCAL lock_timeout = '300ms'")
+        .execute(&mut *archiver)
+        .await
+        .unwrap();
+    let blocked = sqlx::query("SELECT * FROM tracker.set_value_archived('type', 'vt-dst', 1, true)")
+        .execute(&mut *archiver)
+        .await;
     archiver.rollback().await.unwrap();
     holder.rollback().await.unwrap();
     let remapped = remap.await.unwrap().unwrap();
@@ -643,7 +783,11 @@ async fn a_project_delete_and_a_remap_over_the_same_items_both_finish() {
     f.archive_value(Kind::Type, "vt-src", true).await;
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE").bind(MID).execute(&mut *holder).await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE")
+        .bind(MID)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
     let pipe = f.pipe.clone();
     let remap = tokio::spawn(async move { store::remap(&pipe, Kind::Type, "vt-src", "vt-dst", 2, OPERATOR).await });
     lock_waiter("tracker.remap_value").await;
@@ -652,7 +796,10 @@ async fn a_project_delete_and_a_remap_over_the_same_items_both_finish() {
     let delete = tokio::spawn(async move {
         let mut tx = deleter.begin().await?;
         sqlx::query("SET LOCAL lock_timeout = '20s'").execute(&mut *tx).await?;
-        let (deleted,): (bool,) = sqlx::query_as("SELECT tracker.delete_project($1::uuid)").bind(&id).fetch_one(&mut *tx).await?;
+        let (deleted,): (bool,) = sqlx::query_as("SELECT tracker.delete_project($1::uuid)")
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok::<bool, sqlx::Error>(deleted)
     });
@@ -672,7 +819,9 @@ impl Fixture {
     /// Renames `from` at its current version.
     async fn rename(&self, kind: Kind, from: &str, to: &str) -> Outcome {
         let version = self.value_version(kind, from).await;
-        store::rename(&self.pipe, kind, from, to, version, OPERATOR).await.unwrap()
+        store::rename(&self.pipe, kind, from, to, version, OPERATOR)
+            .await
+            .unwrap()
     }
 }
 
@@ -683,7 +832,9 @@ async fn a_rename_moves_the_items_with_a_rename_history_row_and_frees_the_old_na
     f.add_value(Kind::Type, "vt-old", 42).await;
     f.add_value(Kind::Flag, "vt-flag-old", 43).await;
     let p = f.voc_project().await;
-    f.item_with(&p, "alpha hare", "vt-old", "", &["vt-flag-old"]).await.unwrap();
+    f.item_with(&p, "alpha hare", "vt-old", "", &["vt-flag-old"])
+        .await
+        .unwrap();
     f.item_with(&p, "beta caracal", "vt-old", "", &[]).await.unwrap();
     let other = f.item_with(&p, "gamma okapi", "bug", "", &[]).await.unwrap();
     let old = f.value_row(Kind::Type, "vt-old").await.unwrap();
@@ -717,12 +868,24 @@ async fn a_rename_moves_the_items_with_a_rename_history_row_and_frees_the_old_na
         [
             (2, "rename", r#"{"type": ["vt-old", "vt-new"]}"#, Some(OPERATOR)),
             (2, "rename", r#"{"type": ["vt-old", "vt-new"]}"#, Some(OPERATOR)),
-            (3, "rename", r#"{"flags": [["vt-flag-old"], ["vt-flag-new"]]}"#, Some(OPERATOR)),
+            (
+                3,
+                "rename",
+                r#"{"flags": [["vt-flag-old"], ["vt-flag-new"]]}"#,
+                Some(OPERATOR)
+            ),
         ]
     );
     let mut held: Vec<(&str, &[String])> = items.iter().map(|it| (it.2.as_str(), it.4.as_slice())).collect();
     held.sort();
-    assert_eq!(held, [("bug", &[][..]), ("vt-new", &[][..]), ("vt-new", &["vt-flag-new".to_string()][..])]);
+    assert_eq!(
+        held,
+        [
+            ("bug", &[][..]),
+            ("vt-new", &[][..]),
+            ("vt-new", &["vt-flag-new".to_string()][..])
+        ]
+    );
     assert_eq!(other.version, 1);
 }
 
@@ -738,15 +901,24 @@ async fn a_rename_refuses_before_it_writes() {
     let before = store::values(&f.pipe, Kind::Type).await.unwrap();
     let taken = f.rename(Kind::Type, "vt-a", "vt-b").await;
     let same = f.rename(Kind::Type, "vt-a", "vt-a").await;
-    let stale = store::rename(&f.pipe, Kind::Type, "vt-a", "vt-c", version + 1, OPERATOR).await.unwrap();
+    let stale = store::rename(&f.pipe, Kind::Type, "vt-a", "vt-c", version + 1, OPERATOR)
+        .await
+        .unwrap();
     let archived = f.rename(Kind::Type, "vt-gone", "vt-c").await;
-    let gone = store::rename(&f.pipe, Kind::Type, "vt-none", "vt-c", 1, OPERATOR).await.unwrap();
+    let gone = store::rename(&f.pipe, Kind::Type, "vt-none", "vt-c", 1, OPERATOR)
+        .await
+        .unwrap();
     let after = store::values(&f.pipe, Kind::Type).await.unwrap();
     let seeded = store::values(&f.pipe, Kind::Priority).await.unwrap().len();
     for n in seeded..MAX_PRIORITIES {
-        assert_eq!(f.add_value(Kind::Priority, &format!("vt-cap-{n}"), 50).await, Outcome::Ok);
+        assert_eq!(
+            f.add_value(Kind::Priority, &format!("vt-cap-{n}"), 50).await,
+            Outcome::Ok
+        );
     }
-    let full = f.rename(Kind::Priority, &format!("vt-cap-{seeded}"), "vt-cap-new").await;
+    let full = f
+        .rename(Kind::Priority, &format!("vt-cap-{seeded}"), "vt-cap-new")
+        .await;
     let renamed_value = f.value_row(Kind::Priority, "vt-cap-new").await;
     f.clear_test_values().await;
     assert_eq!(
@@ -794,14 +966,23 @@ async fn a_rename_cut_off_after_its_first_transaction_leaves_a_state_remap_and_d
     let old_done = f.value_row(Kind::Type, "vt-old").await;
     f.clear_items().await;
     f.clear_test_values().await;
-    assert_eq!(cut, Outcome::RenameUnfinished { remapped: None, cause: Box::new(Outcome::Busy) });
+    assert_eq!(
+        cut,
+        Outcome::RenameUnfinished {
+            remapped: None,
+            cause: Box::new(Outcome::Busy)
+        }
+    );
     assert_waited_its_lock_timeout(took, "the rename's remap");
     let (old, new) = (old.expect("the old value stays"), new.expect("the new value exists"));
     assert_eq!((old.archived, old.version), (true, 2));
     assert_eq!((new.archived, new.version, new.position), (false, 1, 42));
     assert_eq!((items_cut, history_cut), (items_before, history_before));
     assert_eq!((remapped, deleted, old_done), (Outcome::Remapped(1), Outcome::Ok, None));
-    assert_eq!(items_done.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(), ["vt-new"]);
+    assert_eq!(
+        items_done.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(),
+        ["vt-new"]
+    );
 }
 
 #[tokio::test]
@@ -812,7 +993,10 @@ async fn a_rename_blocked_in_its_first_transaction_is_busy_and_writes_nothing() 
     let before = store::values(&f.pipe, Kind::Type).await.unwrap();
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM tracker.types WHERE name = 'vt-old' FOR UPDATE").execute(&mut *holder).await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.types WHERE name = 'vt-old' FOR UPDATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
     let started = Instant::now();
     let busy = f.rename(Kind::Type, "vt-old", "vt-new").await;
     let took = started.elapsed();
@@ -845,7 +1029,10 @@ async fn a_remap_waiting_for_a_pool_connection_past_its_budget_is_busy() {
     drop(f);
     assert_eq!(busy.unwrap(), Outcome::Busy);
     let waited = store::REMAP_BUDGET - Duration::from_millis(200);
-    assert!(took >= waited && took < controlplane::INVOKE_DEADLINE, "the remap took {took:?}");
+    assert!(
+        took >= waited && took < controlplane::INVOKE_DEADLINE,
+        "the remap took {took:?}"
+    );
 }
 
 #[tokio::test]
@@ -867,7 +1054,10 @@ async fn a_rename_whose_delete_is_blocked_is_unfinished_with_its_items_moved() {
     let block_the_delete = async {
         lock_waiter("remap_value").await;
         let mut row_holder = pool.begin().await.unwrap();
-        sqlx::query("SELECT 1 FROM tracker.types WHERE name = 'vt-old' FOR SHARE").execute(&mut *row_holder).await.unwrap();
+        sqlx::query("SELECT 1 FROM tracker.types WHERE name = 'vt-old' FOR SHARE")
+            .execute(&mut *row_holder)
+            .await
+            .unwrap();
         item_holder.rollback().await.unwrap();
         row_holder
     };
@@ -878,7 +1068,13 @@ async fn a_rename_whose_delete_is_blocked_is_unfinished_with_its_items_moved() {
     let deleted = f.delete_value(Kind::Type, "vt-old").await;
     f.clear_items().await;
     f.clear_test_values().await;
-    assert_eq!(cut, Outcome::RenameUnfinished { remapped: Some(1), cause: Box::new(Outcome::Busy) });
+    assert_eq!(
+        cut,
+        Outcome::RenameUnfinished {
+            remapped: Some(1),
+            cause: Box::new(Outcome::Busy)
+        }
+    );
     assert!(old.expect("the old value stays").archived);
     assert_eq!(items.iter().map(|it| it.2.as_str()).collect::<Vec<_>>(), ["vt-new"]);
     assert_eq!(deleted, Outcome::Ok);
@@ -919,9 +1115,17 @@ async fn a_purge_sweep_and_a_remap_over_the_same_items_both_finish() {
         .unwrap();
     f.archive_value(Kind::Type, "vt-src", true).await;
     let version = f.value_version(Kind::Type, "vt-src").await;
-    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)").bind(PURGED).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO tracker.purged_users (user_id) VALUES ($1::uuid)")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE").bind(LOW).execute(&mut *holder).await.unwrap();
+    sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE")
+        .bind(LOW)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
     let remap_done = AtomicBool::new(false);
     let sweep = async {
         let mut tx = pool.begin().await.unwrap();
@@ -956,7 +1160,11 @@ async fn a_purge_sweep_and_a_remap_over_the_same_items_both_finish() {
     };
     let (swept, remapped, ()) = tokio::join!(sweep, remap, release);
     let items = f.item_rows().await;
-    sqlx::query("DELETE FROM tracker.purged_users WHERE user_id = $1::uuid").bind(PURGED).execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.purged_users WHERE user_id = $1::uuid")
+        .bind(PURGED)
+        .execute(&pool)
+        .await
+        .unwrap();
     f.clear_items().await;
     f.clear_test_values().await;
     assert!(swept.is_ok(), "the sweep failed: {swept:?}");
@@ -996,11 +1204,10 @@ async fn a_purge_fire_locks_only_the_items_its_entries_may_change() {
     let swept = sweep_tx(&mut tx, 2).await;
     let mut lock = Vec::new();
     for id in IDS {
-        let locked =
-            sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE NOWAIT")
-                .bind(id)
-                .execute(&pool)
-                .await;
+        let locked = sqlx::query("SELECT 1 FROM tracker.items WHERE id = $1::uuid FOR UPDATE NOWAIT")
+            .bind(id)
+            .execute(&pool)
+            .await;
         lock.push(locked.map(|_| ()).map_err(|e| sqlstate(&e)));
     }
     tx.rollback().await.unwrap();
@@ -1026,43 +1233,39 @@ async fn an_item_purge_entry_changes_only_the_items_the_sweep_locked() {
     f.insert_item(LOW, &p, 1, "bug").await;
     f.insert_item(HIGH, &p, 2, "bug").await;
     let pool = testdb::test_pool().await.expect("live Postgres required");
-    sqlx::query("UPDATE tracker.items SET owner = $1::uuid, claimed_by = $1::uuid, state = 'in-progress', \
-         claim_token = gen_random_uuid(), claim_expires_at = now() + interval '1 hour'")
-        .bind(PURGED)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let mut done = Vec::new();
-    for (col, action) in [("owner", "clear-item"), ("claimed_by", "release-claim")] {
-        let (n,): (i64,) = sqlx::query_as(
-            "SELECT tracker.purge_entry('items', $1, $2, ARRAY[$3::uuid], 10, ARRAY[$4::uuid])",
-        )
-        .bind(col)
-        .bind(action)
-        .bind(PURGED)
-        .bind(HIGH)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        done.push(n);
-    }
-    let left: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id::text, owner::text, claimed_by::text FROM tracker.items ORDER BY id",
+    sqlx::query(
+        "UPDATE tracker.items SET owner = $1::uuid, claimed_by = $1::uuid, state = 'in-progress', \
+         claim_token = gen_random_uuid(), claim_expires_at = now() + interval '1 hour'",
     )
-    .fetch_all(&pool)
+    .bind(PURGED)
+    .execute(&pool)
     .await
     .unwrap();
+    let mut done = Vec::new();
+    for (col, action) in [("owner", "clear-item"), ("claimed_by", "release-claim")] {
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT tracker.purge_entry('items', $1, $2, ARRAY[$3::uuid], 10, ARRAY[$4::uuid])")
+                .bind(col)
+                .bind(action)
+                .bind(PURGED)
+                .bind(HIGH)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        done.push(n);
+    }
+    let left: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT id::text, owner::text, claimed_by::text FROM tracker.items ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     f.clear_items().await;
     // LOW matches both entries but is not in the locked set, so both leave it.
     assert_eq!(done, [1, 1]);
     assert_eq!(
         left,
         [
-            (
-                LOW.to_string(),
-                Some(PURGED.to_string()),
-                Some(PURGED.to_string())
-            ),
+            (LOW.to_string(), Some(PURGED.to_string()), Some(PURGED.to_string())),
             (HIGH.to_string(), None, None)
         ]
     );

@@ -79,18 +79,37 @@ fn manifest_declares_the_page_and_its_writes() {
     assert_eq!(m.module, "config");
     assert_eq!(m.entries.len(), 1);
     let nav = &m.entries[0];
-    assert_eq!((nav.section.as_str(), nav.id.as_str(), nav.page.as_str()), ("platform", "config", "settings"));
+    assert_eq!(
+        (nav.section.as_str(), nav.id.as_str(), nav.page.as_str()),
+        ("platform", "config", "settings")
+    );
     assert_eq!((nav.label.as_str(), nav.icon.as_str()), ("Config & flags", "sliders"));
     assert_eq!(nav.order, order::platform_nav::CONFIG);
     assert!(nav.counter.is_none());
     let page = &m.pages[0];
-    assert_eq!((page.id.as_str(), page.title.as_str(), page.subtitle.as_str()), (PAGE, TITLE, SUBTITLE));
-    assert_eq!(page.layout, Layout::Grid21(vec!["keys".into()], vec!["edit".into(), "revisions".into()]));
+    assert_eq!(
+        (page.id.as_str(), page.title.as_str(), page.subtitle.as_str()),
+        (PAGE, TITLE, SUBTITLE)
+    );
+    assert_eq!(
+        page.layout,
+        Layout::Grid21(vec!["keys".into()], vec!["edit".into(), "revisions".into()])
+    );
     assert_eq!(page.params, vec!["key".to_string(), "type".to_string()]);
     assert_eq!(page.head_actions, vec![CREATE.to_string()]);
-    let got: Vec<(&str, i32, &str)> =
-        m.contributions.iter().map(|c| (c.id.as_str(), c.order, c.title.as_str())).collect();
-    assert_eq!(got, vec![("keys", 10, "Keys"), ("edit", 20, "Edit"), ("revisions", 30, "Revisions")]);
+    let got: Vec<(&str, i32, &str)> = m
+        .contributions
+        .iter()
+        .map(|c| (c.id.as_str(), c.order, c.title.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("keys", 10, "Keys"),
+            ("edit", 20, "Edit"),
+            ("revisions", 30, "Revisions")
+        ]
+    );
     for c in &m.contributions {
         assert_eq!(c.point, Point::Page(PAGE.into()));
         assert_eq!(c.min_role, Role::Viewer);
@@ -101,7 +120,16 @@ fn manifest_declares_the_page_and_its_writes() {
     let got: Vec<(&str, &ActionPoint, &str, &str, i32, Emphasis)> = m
         .actions
         .iter()
-        .map(|a| (a.id.as_str(), &a.point, a.label.as_str(), a.icon.as_str(), a.order, a.emphasis))
+        .map(|a| {
+            (
+                a.id.as_str(),
+                &a.point,
+                a.label.as_str(),
+                a.icon.as_str(),
+                a.order,
+                a.emphasis,
+            )
+        })
         .collect();
     let head = ActionPoint::PageHead(PAGE.into());
     let edit = ActionPoint::PanelForm(EDIT.into());
@@ -118,12 +146,23 @@ fn manifest_declares_the_page_and_its_writes() {
         assert!(m.write_refusal(&a.id).is_none(), "{}", a.id);
     }
     assert_eq!(m.actions[1].then, Then::Invoke);
-    let Then::Form(create) = &m.actions[0].then else { panic!("the create is a form") };
+    let Then::Form(create) = &m.actions[0].then else {
+        panic!("the create is a form")
+    };
     assert!(form_spec_errors(create).is_empty(), "{:?}", form_spec_errors(create));
     let fields: Vec<FieldShape<'_>> = create
         .fields
         .iter()
-        .map(|f| (f.key.as_str(), &f.kind, f.required, f.mono, f.default.as_deref(), f.placeholder.as_deref()))
+        .map(|f| {
+            (
+                f.key.as_str(),
+                &f.kind,
+                f.required,
+                f.mono,
+                f.default.as_deref(),
+                f.placeholder.as_deref(),
+            )
+        })
         .collect();
     let types = FieldKind::Enum(["bool", "int", "float", "string", "json"].map(String::from).to_vec());
     assert_eq!(
@@ -134,7 +173,10 @@ fn manifest_declares_the_page_and_its_writes() {
             ("value", &FieldKind::Text, true, true, None, None),
         ]
     );
-    assert_eq!((create.submit_label.as_str(), create.title.as_deref()), ("Create key", Some("New key")));
+    assert_eq!(
+        (create.submit_label.as_str(), create.title.as_deref()),
+        ("Create key", Some("New key"))
+    );
     assert_eq!(create.reason, ReasonReq::Optional);
 }
 
@@ -172,7 +214,10 @@ fn value_type_follows_the_stored_text() {
 fn pick_reads_the_key_param() {
     let params = |v: &str| BTreeMap::from([(PARAM_KEY.to_string(), v.to_string())]);
     assert_eq!(pick(&BTreeMap::new()), Pick::First);
-    assert_eq!(pick(&params("store.featured_rotation")), Pick::Key("store", "featured_rotation"));
+    assert_eq!(
+        pick(&params("store.featured_rotation")),
+        Pick::Key("store", "featured_rotation")
+    );
     for bad in ["", "nodot", "Bad.key", "a.b.c", ".k", "ns."] {
         assert_eq!(pick(&params(bad)), Pick::None, "{bad:?}");
     }
@@ -184,7 +229,10 @@ fn keys_body_draws_each_column_and_the_selection() {
         rows: vec![
             row("game", "hardcore", "true", 4),
             row("game", "limit", "42", 7),
-            KeyRow { by: None, ..row("store", "rot", "[1]", 9) },
+            KeyRow {
+                by: None,
+                ..row("store", "rot", "[1]", 9)
+            },
         ],
         total: 12,
         first: Some("game.hardcore".into()),
@@ -208,22 +256,44 @@ fn keys_body_draws_each_column_and_the_selection() {
     let highlighted: Vec<bool> = t.rows.iter().map(|r| r.highlight).collect();
     assert_eq!(highlighted, [false, true, false]);
     let flag = &t.rows[0].cells;
-    assert_eq!((flag[0].kind, flag[0].value.as_str()), (CellKind::Mono, "game.hardcore"));
+    assert_eq!(
+        (flag[0].kind, flag[0].value.as_str()),
+        (CellKind::Mono, "game.hardcore")
+    );
     assert_eq!((flag[1].kind, flag[1].value.as_str()), (CellKind::Ref, "bool"));
     assert_eq!((flag[2].kind, flag[2].value.as_str()), (CellKind::Toggle, "true"));
     assert_eq!((flag[3].kind, flag[3].value.as_str()), (CellKind::Number, "4"));
-    assert_eq!((flag[4].kind, flag[4].value.as_str(), flag[4].row), (CellKind::Dim, "12:30", true));
+    assert_eq!(
+        (flag[4].kind, flag[4].value.as_str(), flag[4].row),
+        (CellKind::Dim, "12:30", true)
+    );
     assert_eq!(flag[4].more.len(), 1);
-    assert_eq!((flag[4].more[0].kind, flag[4].more[0].value.as_str()), (CellKind::User, "ola.w"));
+    assert_eq!(
+        (flag[4].more[0].kind, flag[4].more[0].value.as_str()),
+        (CellKind::User, "ola.w")
+    );
     let rot = &t.rows[2].cells;
-    assert_eq!((rot[4].more[0].kind, rot[4].more[0].value.as_str()), (CellKind::Muted, "—"));
-    assert_eq!((rot[1].value.as_str(), rot[2].kind, rot[2].value.as_str()), ("json", CellKind::Mono, "[1]"));
-    assert_eq!(link_params(&flag[0]), BTreeMap::from([("key".to_string(), "game.hardcore".to_string())]));
+    assert_eq!(
+        (rot[4].more[0].kind, rot[4].more[0].value.as_str()),
+        (CellKind::Muted, "—")
+    );
+    assert_eq!(
+        (rot[1].value.as_str(), rot[2].kind, rot[2].value.as_str()),
+        ("json", CellKind::Mono, "[1]")
+    );
+    assert_eq!(
+        link_params(&flag[0]),
+        BTreeMap::from([("key".to_string(), "game.hardcore".to_string())])
+    );
 }
 
 #[test]
 fn key_link_keeps_the_search_and_the_type() {
-    let page = KeyPage { rows: vec![row("game", "limit", "42", 7)], total: 1, first: Some("game.limit".into()) };
+    let page = KeyPage {
+        rows: vec![row("game", "limit", "42", 7)],
+        total: 1,
+        first: Some("game.limit".into()),
+    };
     let body = keys_body(&page, Some(ValueType::Int), Some("game."), None);
     let t = table(&body);
     assert!(!t.rows[0].highlight);
@@ -239,7 +309,11 @@ fn key_link_keeps_the_search_and_the_type() {
 fn keys_body_filters_the_read_then_caps_the_draw() {
     let mut rows: Vec<KeyRow> = (0..150).map(|i| row("a", &format!("n{i:03}"), "1", 1)).collect();
     rows.extend((0..150).map(|i| row("b", &format!("s{i:03}"), "text", 1)));
-    let page = KeyPage { rows, total: 300, first: Some("a.n000".into()) };
+    let page = KeyPage {
+        rows,
+        total: 300,
+        first: Some("a.n000".into()),
+    };
 
     let ints = keys_body(&page, Some(ValueType::Int), None, None);
     assert_eq!(table(&ints).rows.len(), MAX_ROWS);
@@ -256,10 +330,20 @@ fn keys_body_filters_the_read_then_caps_the_draw() {
     let json = keys_body(&page, Some(ValueType::Json), None, None);
     assert!(table(&json).rows.is_empty());
     assert!(json.foot.is_none());
-    assert_eq!(json.meta.as_deref(), Some("300"), "the meta counts every key, whatever the filter");
+    assert_eq!(
+        json.meta.as_deref(),
+        Some("300"),
+        "the meta counts every key, whatever the filter"
+    );
 
-    let over: Vec<KeyRow> = (0..=MAX_READ).map(|i| row("c", &format!("k{i:04}"), "text", 1)).collect();
-    let page = KeyPage { rows: over, total: 900, first: Some("c.k0000".into()) };
+    let over: Vec<KeyRow> = (0..=MAX_READ)
+        .map(|i| row("c", &format!("k{i:04}"), "text", 1))
+        .collect();
+    let page = KeyPage {
+        rows: over,
+        total: 900,
+        first: Some("c.k0000".into()),
+    };
     let all = keys_body(&page, None, None, None);
     assert_eq!(table(&all).rows.len(), MAX_ROWS);
     assert!(all.foot.is_some());
@@ -329,8 +413,11 @@ fn revisions_body_draws_each_stored_revision_newest_first() {
     // The timeline draws actor, title, verb, summary, then badges (primitives.html.tmpl
     // `timeline`): with only a summary and one badge an entry reads "rev N by <writer>".
     assert!(tl.date_only && !tl.live && tl.cursor_before.is_none());
-    let drawn: Vec<(&str, &str, Option<&str>, Option<Tone>)> =
-        tl.entries.iter().map(|e| (e.at.as_str(), e.summary.as_str(), e.detail.as_deref(), e.tone)).collect();
+    let drawn: Vec<(&str, &str, Option<&str>, Option<Tone>)> = tl
+        .entries
+        .iter()
+        .map(|e| (e.at.as_str(), e.summary.as_str(), e.detail.as_deref(), e.tone))
+        .collect();
     assert_eq!(
         drawn,
         [
@@ -339,15 +426,28 @@ fn revisions_body_draws_each_stored_revision_newest_first() {
             ("at-20", "rev 20 by", Some("7"), None),
         ]
     );
-    let writers: Vec<(CellKind, &str)> =
-        tl.entries.iter().flat_map(|e| e.badges.iter().map(|b| (b.kind, b.value.as_str()))).collect();
-    assert_eq!(writers, [(CellKind::User, "marta.k"), (CellKind::User, "gamebackend"), (CellKind::User, "system")]);
+    let writers: Vec<(CellKind, &str)> = tl
+        .entries
+        .iter()
+        .flat_map(|e| e.badges.iter().map(|b| (b.kind, b.value.as_str())))
+        .collect();
+    assert_eq!(
+        writers,
+        [
+            (CellKind::User, "marta.k"),
+            (CellKind::User, "gamebackend"),
+            (CellKind::User, "system")
+        ]
+    );
     for entry in &tl.entries {
         assert!(entry.verb.is_empty() && entry.actor.is_none() && entry.title.is_none() && entry.target.is_none());
         assert_eq!(entry.icon, "edit");
     }
 
-    let none = revisions_body(&Selected { row: row("game", "limit", "42", 30), revisions: Vec::new() });
+    let none = revisions_body(&Selected {
+        row: row("game", "limit", "42", 30),
+        revisions: Vec::new(),
+    });
     assert!(timeline(&none).entries.is_empty());
 }
 
@@ -370,10 +470,21 @@ fn is_mon_dd(s: &str) -> bool {
 #[tokio::test]
 async fn updated_time_is_the_time_today_else_the_date() {
     let Some(pool) = test_pool().await else { return };
-    let sql = |age: &str| format!("SELECT {} FROM (SELECT now() - interval '{age}' AS updated_at) v", store::UPDATED_EXPR);
-    let (today,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("0 seconds"))).fetch_one(&pool).await.unwrap();
+    let sql = |age: &str| {
+        format!(
+            "SELECT {} FROM (SELECT now() - interval '{age}' AS updated_at) v",
+            store::UPDATED_EXPR
+        )
+    };
+    let (today,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("0 seconds")))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(is_hh_mm(&today), "{today:?}");
-    let (older,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("40 days"))).fetch_one(&pool).await.unwrap();
+    let (older,): (String,) = sqlx::query_as(sqlx::AssertSqlSafe(sql("40 days")))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(is_mon_dd(&older), "{older:?}");
 }
 
@@ -383,12 +494,21 @@ async fn panels_read_the_store() {
     let Some(pool) = test_pool().await else { return };
     let ns = unique_ns(&pool).await;
     let svc = Service::new(pool.clone());
-    for (key, value) in [("ratio", "2.5"), ("flag", "true"), ("limit", "42"), ("rot", "[\"a\"]"), ("name", "arena")] {
+    for (key, value) in [
+        ("ratio", "2.5"),
+        ("flag", "true"),
+        ("limit", "42"),
+        ("rot", "[\"a\"]"),
+        ("name", "arena"),
+    ] {
         svc.set(&ns, key, value).await.unwrap();
     }
     let admin = ConfigAdmin::new(pool.clone());
     let prefix = format!("{ns}.");
-    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM config.settings").fetch_one(&pool).await.unwrap();
+    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM config.settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let limit_key = format!("{ns}.limit");
     let (limit_rev, limit_at): (i64, String) = sqlx::query_as(
         "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -399,24 +519,48 @@ async fn panels_read_the_store() {
     .await
     .unwrap();
 
-    let keys = admin.panel(query(KEYS, Some(&prefix), &[("key", &limit_key)])).await.unwrap();
+    let keys = admin
+        .panel(query(KEYS, Some(&prefix), &[("key", &limit_key)]))
+        .await
+        .unwrap();
     assert_eq!(keys.meta, Some(count.to_string()));
     let t = table(&keys);
-    let drawn: Vec<(&str, &str)> = t.rows.iter().map(|r| (r.cells[0].value.as_str(), r.cells[1].value.as_str())).collect();
-    let want: Vec<(String, &str)> = [("flag", "bool"), ("limit", "int"), ("name", "string"), ("ratio", "float"), ("rot", "json")]
-        .into_iter()
-        .map(|(k, t)| (format!("{ns}.{k}"), t))
+    let drawn: Vec<(&str, &str)> = t
+        .rows
+        .iter()
+        .map(|r| (r.cells[0].value.as_str(), r.cells[1].value.as_str()))
         .collect();
+    let want: Vec<(String, &str)> = [
+        ("flag", "bool"),
+        ("limit", "int"),
+        ("name", "string"),
+        ("ratio", "float"),
+        ("rot", "json"),
+    ]
+    .into_iter()
+    .map(|(k, t)| (format!("{ns}.{k}"), t))
+    .collect();
     assert_eq!(drawn, want.iter().map(|(k, t)| (k.as_str(), *t)).collect::<Vec<_>>());
-    let highlighted: Vec<&str> = t.rows.iter().filter(|r| r.highlight).map(|r| r.cells[0].value.as_str()).collect();
+    let highlighted: Vec<&str> = t
+        .rows
+        .iter()
+        .filter(|r| r.highlight)
+        .map(|r| r.cells[0].value.as_str())
+        .collect();
     assert_eq!(highlighted, [limit_key.as_str()]);
     assert_eq!(t.rows[1].cells[3].value, limit_rev.to_string());
     assert!(t.rows.iter().all(|r| is_hh_mm(&r.cells[4].value)));
-    let writers: Vec<(CellKind, &str)> =
-        t.rows.iter().map(|r| (r.cells[4].more[0].kind, r.cells[4].more[0].value.as_str())).collect();
+    let writers: Vec<(CellKind, &str)> = t
+        .rows
+        .iter()
+        .map(|r| (r.cells[4].more[0].kind, r.cells[4].more[0].value.as_str()))
+        .collect();
     assert_eq!(writers, [(CellKind::User, "system"); 5]);
 
-    let ints = admin.panel(query(KEYS, Some(&prefix), &[("type", "int")])).await.unwrap();
+    let ints = admin
+        .panel(query(KEYS, Some(&prefix), &[("type", "int")]))
+        .await
+        .unwrap();
     let names: Vec<&str> = table(&ints).rows.iter().map(|r| r.cells[0].value.as_str()).collect();
     assert_eq!(names, [limit_key.as_str()]);
     assert_eq!(ints.meta, Some(count.to_string()));
@@ -429,7 +573,10 @@ async fn panels_read_the_store() {
     assert_eq!(form(&edit).fields[0].kind, FieldKind::Int);
     assert_eq!(form(&edit).revision, Some(limit_rev as u64));
 
-    let revisions = admin.panel(query(REVISIONS, None, &[("key", &limit_key)])).await.unwrap();
+    let revisions = admin
+        .panel(query(REVISIONS, None, &[("key", &limit_key)]))
+        .await
+        .unwrap();
     let entries = &timeline(&revisions).entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].at, limit_at);
@@ -466,8 +613,12 @@ async fn no_key_param_selects_the_first_key_in_byte_order() {
     let edit = admin.panel(query(EDIT, None, &[])).await.unwrap();
     assert_eq!(edit.heading.as_deref(), Some(first.as_str()));
     let keys = admin.panel(query(KEYS, None, &[])).await.unwrap();
-    let highlighted: Vec<&str> =
-        table(&keys).rows.iter().filter(|r| r.highlight).map(|r| r.cells[0].value.as_str()).collect();
+    let highlighted: Vec<&str> = table(&keys)
+        .rows
+        .iter()
+        .filter(|r| r.highlight)
+        .map(|r| r.cells[0].value.as_str())
+        .collect();
     assert_eq!(highlighted, [first.as_str()]);
     // Byte order puts '_' (0x5F) before 'b'; a linguistic collation ignores '_' and sorts
     // "ab" before "a_z".
@@ -495,10 +646,20 @@ async fn the_type_filter_sees_past_the_drawn_rows() {
 
     let all = admin.panel(query(KEYS, Some(&prefix), &[])).await.unwrap();
     assert_eq!(table(&all).rows.len(), MAX_ROWS);
-    assert!(table(&all).rows.iter().all(|r| r.cells[0].value != int_key), "the int key sorts past the drawn rows");
-    let ints = admin.panel(query(KEYS, Some(&prefix), &[("type", "int")])).await.unwrap();
+    assert!(
+        table(&all).rows.iter().all(|r| r.cells[0].value != int_key),
+        "the int key sorts past the drawn rows"
+    );
+    let ints = admin
+        .panel(query(KEYS, Some(&prefix), &[("type", "int")]))
+        .await
+        .unwrap();
     let names: Vec<&str> = table(&ints).rows.iter().map(|r| r.cells[0].value.as_str()).collect();
-    assert_eq!(names, [int_key.as_str()], "the filter reads up to MAX_READ keys, not the drawn MAX_ROWS");
+    assert_eq!(
+        names,
+        [int_key.as_str()],
+        "the filter reads up to MAX_READ keys, not the drawn MAX_ROWS"
+    );
     cleanup(&pool, &ns).await;
 }
 
@@ -557,7 +718,10 @@ fn field_errors(outcome: InvokeOutcome) -> BTreeMap<String, String> {
 fn the_input_cap_is_the_first_check() {
     let cap = crate::conformance::CP_INVOKE_INPUT_VALUE_BYTES;
     assert_eq!(cap, controlplane::MAX_INPUT_VALUE_BYTES);
-    assert!(!crate::conformance::conformance_cp_invoke_input_rejected(cap), "at the cap the save reaches the store");
+    assert!(
+        !crate::conformance::conformance_cp_invoke_input_rejected(cap),
+        "at the cap the save reaches the store"
+    );
     assert!(crate::conformance::conformance_cp_invoke_input_rejected(cap + 1));
 }
 
@@ -565,7 +729,9 @@ fn the_input_cap_is_the_first_check() {
 /// key's own check, which at the cap answers a field error, and before the lazy pool connects.
 #[tokio::test]
 async fn the_input_cap_covers_the_key() {
-    let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://x@127.0.0.1:1/x").unwrap();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://x@127.0.0.1:1/x")
+        .unwrap();
     let admin = ConfigAdmin::new(pool);
     let cap = controlplane::MAX_INPUT_VALUE_BYTES;
     let create = |key: String| call(CREATE, &[("key", &key), ("type", "int"), ("value", "1")], None);
@@ -578,26 +744,50 @@ async fn the_input_cap_covers_the_key() {
 /// Refusals that answer before any statement: the lazy pool never connects.
 #[tokio::test]
 async fn invoke_refuses_bad_input_before_the_store() {
-    let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://x@127.0.0.1:1/x").unwrap();
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://x@127.0.0.1:1/x")
+        .unwrap();
     let admin = ConfigAdmin::new(pool);
     for bad in ["nodot", "a.b.c", "A.b", ".b", "a."] {
-        let errors = field_errors(admin.invoke(call(SAVE, &[("key", bad), ("value", "1")], Some(1))).await.unwrap());
+        let errors = field_errors(
+            admin
+                .invoke(call(SAVE, &[("key", bad), ("value", "1")], Some(1)))
+                .await
+                .unwrap(),
+        );
         assert_eq!(errors.keys().collect::<Vec<_>>(), ["key"], "{bad:?}");
     }
-    let no_rev = admin.invoke(call(SAVE, &[("key", "a.b"), ("value", "1")], None)).await.unwrap_err();
+    let no_rev = admin
+        .invoke(call(SAVE, &[("key", "a.b"), ("value", "1")], None))
+        .await
+        .unwrap_err();
     assert_eq!(no_rev.status, opsapi::Status::Invalid);
-    let errors =
-        field_errors(admin.invoke(call(CREATE, &[("key", "a"), ("type", "text"), ("value", "1")], None)).await.unwrap());
+    let errors = field_errors(
+        admin
+            .invoke(call(CREATE, &[("key", "a"), ("type", "text"), ("value", "1")], None))
+            .await
+            .unwrap(),
+    );
     assert_eq!(
         errors,
         BTreeMap::from([
-            ("key".to_string(), "must be namespace.key, each of a-z, 0-9 and _".to_string()),
+            (
+                "key".to_string(),
+                "must be namespace.key, each of a-z, 0-9 and _".to_string()
+            ),
             ("type".to_string(), "is not one of the types".to_string()),
         ])
     );
-    let errors =
-        field_errors(admin.invoke(call(CREATE, &[("key", "a.b"), ("type", "json"), ("value", "5")], None)).await.unwrap());
-    assert_eq!(errors, BTreeMap::from([("value".to_string(), "reads as int, not json".to_string())]));
+    let errors = field_errors(
+        admin
+            .invoke(call(CREATE, &[("key", "a.b"), ("type", "json"), ("value", "5")], None))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        errors,
+        BTreeMap::from([("value".to_string(), "reads as int, not json".to_string())])
+    );
     let unknown = admin.invoke(call("setting.delete", &[], None)).await.unwrap_err();
     assert_eq!(unknown.status, opsapi::Status::NotFound);
 }
@@ -623,19 +813,44 @@ async fn save_compares_and_swaps_on_the_revision() {
     let (_, rev) = stored(&pool, &ns, "limit").await.unwrap();
     let events = changed_event_count(&pool, &ns).await;
 
-    let saved = admin.invoke(call(SAVE, &[("key", &id), ("value", "43")], Some(rev as u64))).await.unwrap();
+    let saved = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "43")], Some(rev as u64)))
+        .await
+        .unwrap();
     let (value, now) = stored(&pool, &ns, "limit").await.unwrap();
     assert_eq!(value, "43");
     assert!(now > rev);
-    assert_eq!(saved, InvokeOutcome::Ok { message: format!("Saved {id} at rev {now}"), reveal: None, redirect: None });
-    assert_eq!(changed_event_count(&pool, &ns).await, events + 1, "the save goes through the trigger");
+    assert_eq!(
+        saved,
+        InvokeOutcome::Ok {
+            message: format!("Saved {id} at rev {now}"),
+            reveal: None,
+            redirect: None
+        }
+    );
+    assert_eq!(
+        changed_event_count(&pool, &ns).await,
+        events + 1,
+        "the save goes through the trigger"
+    );
 
-    let stale = admin.invoke(call(SAVE, &[("key", &id), ("value", "44")], Some(rev as u64))).await.unwrap();
-    assert_eq!(stale, InvokeOutcome::Conflict { current_revision: now as u64 });
+    let stale = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "44")], Some(rev as u64)))
+        .await
+        .unwrap();
+    assert_eq!(
+        stale,
+        InvokeOutcome::Conflict {
+            current_revision: now as u64
+        }
+    );
     assert_eq!(stored(&pool, &ns, "limit").await, Some(("43".to_string(), now)));
 
     let missing = format!("{ns}.missing");
-    let gone = admin.invoke(call(SAVE, &[("key", &missing), ("value", "1")], Some(now as u64))).await.unwrap_err();
+    let gone = admin
+        .invoke(call(SAVE, &[("key", &missing), ("value", "1")], Some(now as u64)))
+        .await
+        .unwrap_err();
     assert_eq!(gone.status, opsapi::Status::Conflict);
     assert_eq!(stored(&pool, &ns, "missing").await, None);
     cleanup(&pool, &ns).await;
@@ -656,7 +871,12 @@ async fn a_write_between_the_check_and_the_update_is_a_conflict() {
     assert!(now > checked);
 
     let raced = swap(&pool, &ns, "k", "3", checked, "tester").await.unwrap();
-    assert_eq!(raced, InvokeOutcome::Conflict { current_revision: now as u64 });
+    assert_eq!(
+        raced,
+        InvokeOutcome::Conflict {
+            current_revision: now as u64
+        }
+    );
     assert_eq!(stored(&pool, &ns, "k").await, Some(("2".to_string(), now)));
 
     let vanished = swap(&pool, &ns, "missing", "3", now, "tester").await.unwrap_err();
@@ -673,11 +893,17 @@ async fn the_update_statement_matches_only_the_expected_revision() {
     let ns = unique_ns(&pool).await;
     Service::new(pool.clone()).set(&ns, "k", "1").await.unwrap();
     let (_, rev) = stored(&pool, &ns, "k").await.unwrap();
-    assert_eq!(store::update(&pool, &ns, "k", "2", rev - 1, "tester").await.unwrap(), None);
+    assert_eq!(
+        store::update(&pool, &ns, "k", "2", rev - 1, "tester").await.unwrap(),
+        None
+    );
     assert_eq!(stored(&pool, &ns, "k").await, Some(("1".to_string(), rev)));
     let stamped = store::update(&pool, &ns, "k", "2", rev, "tester").await.unwrap();
     assert_eq!(stored(&pool, &ns, "k").await, Some(("2".to_string(), stamped.unwrap())));
-    assert_eq!(store::update(&pool, &ns, "nope", "2", rev, "tester").await.unwrap(), None);
+    assert_eq!(
+        store::update(&pool, &ns, "nope", "2", rev, "tester").await.unwrap(),
+        None
+    );
     cleanup(&pool, &ns).await;
 }
 
@@ -694,14 +920,25 @@ async fn save_keeps_the_type_and_normalises_the_value() {
 
     let (rot, rot_rev) = stored(&pool, &ns, "rot").await.unwrap();
     let id = format!("{ns}.rot");
-    let errors = field_errors(admin.invoke(call(SAVE, &[("key", &id), ("value", "5")], Some(rot_rev as u64))).await.unwrap());
-    assert_eq!(errors, BTreeMap::from([("value".to_string(), "reads as int, not json".to_string())]));
+    let errors = field_errors(
+        admin
+            .invoke(call(SAVE, &[("key", &id), ("value", "5")], Some(rot_rev as u64)))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        errors,
+        BTreeMap::from([("value".to_string(), "reads as int, not json".to_string())])
+    );
     assert_eq!(stored(&pool, &ns, "rot").await, Some((rot, rot_rev)));
 
     // The portal posts a float as f64's Display text: 2.0 arrives as "2".
     let (_, ratio_rev) = stored(&pool, &ns, "ratio").await.unwrap();
     let id = format!("{ns}.ratio");
-    let saved = admin.invoke(call(SAVE, &[("key", &id), ("value", "2")], Some(ratio_rev as u64))).await.unwrap();
+    let saved = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "2")], Some(ratio_rev as u64)))
+        .await
+        .unwrap();
     assert!(matches!(saved, InvokeOutcome::Ok { .. }), "{saved:?}");
     let (value, _) = stored(&pool, &ns, "ratio").await.unwrap();
     assert_eq!(value, "2.0");
@@ -711,7 +948,10 @@ async fn save_keeps_the_type_and_normalises_the_value() {
     let id = format!("{ns}.motd");
     let edit = admin.panel(query(EDIT, None, &[("key", &id)])).await.unwrap();
     assert!(!form(&edit).fields[0].required, "a blank string value can be posted");
-    let saved = admin.invoke(call(SAVE, &[("key", &id), ("value", "")], Some(motd_rev as u64))).await.unwrap();
+    let saved = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "")], Some(motd_rev as u64)))
+        .await
+        .unwrap();
     assert!(matches!(saved, InvokeOutcome::Ok { .. }), "{saved:?}");
     let (value, now) = stored(&pool, &ns, "motd").await.unwrap();
     assert_eq!(value, "");
@@ -727,20 +967,39 @@ async fn create_inserts_only_a_new_key() {
     let admin = ConfigAdmin::new(pool.clone());
     let id = format!("{ns}.fresh");
 
-    let created = admin.invoke(call(CREATE, &[("key", &id), ("type", "float"), ("value", "3")], None)).await.unwrap();
-    assert_eq!(created, InvokeOutcome::Ok { message: format!("Key {id} created"), reveal: None, redirect: None });
+    let created = admin
+        .invoke(call(CREATE, &[("key", &id), ("type", "float"), ("value", "3")], None))
+        .await
+        .unwrap();
+    assert_eq!(
+        created,
+        InvokeOutcome::Ok {
+            message: format!("Key {id} created"),
+            reveal: None,
+            redirect: None
+        }
+    );
     let (value, rev) = stored(&pool, &ns, "fresh").await.unwrap();
     assert_eq!(value, "3.0");
     let events = changed_event_count(&pool, &ns).await;
     assert_eq!(events, 1, "the create goes through the trigger");
 
-    let again = admin.invoke(call(CREATE, &[("key", &id), ("type", "float"), ("value", "9")], None)).await.unwrap();
-    assert_eq!(again, InvokeOutcome::FieldErrors(BTreeMap::from([("key".to_string(), "already exists".to_string())])));
-    assert_eq!(stored(&pool, &ns, "fresh").await, Some(("3.0".to_string(), rev)), "nothing is written");
+    let again = admin
+        .invoke(call(CREATE, &[("key", &id), ("type", "float"), ("value", "9")], None))
+        .await
+        .unwrap();
+    assert_eq!(
+        again,
+        InvokeOutcome::FieldErrors(BTreeMap::from([("key".to_string(), "already exists".to_string())]))
+    );
+    assert_eq!(
+        stored(&pool, &ns, "fresh").await,
+        Some(("3.0".to_string(), rev)),
+        "nothing is written"
+    );
     assert_eq!(changed_event_count(&pool, &ns).await, events);
     cleanup(&pool, &ns).await;
 }
-
 
 /// The `config.setting_history` rows of `(ns, key)`, oldest first: revision, value, operation,
 /// writer.
@@ -770,14 +1029,26 @@ async fn every_write_appends_one_history_row_with_its_writer() {
     let admin = ConfigAdmin::new(pool.clone());
     let id = format!("{ns}.limit");
 
-    let created = admin.invoke(call(CREATE, &[("key", &id), ("type", "int"), ("value", "1")], None)).await.unwrap();
+    let created = admin
+        .invoke(call(CREATE, &[("key", &id), ("type", "int"), ("value", "1")], None))
+        .await
+        .unwrap();
     assert!(matches!(created, InvokeOutcome::Ok { .. }), "{created:?}");
     let (_, rev) = stored(&pool, &ns, "limit").await.unwrap();
-    let saved = admin.invoke(call(SAVE, &[("key", &id), ("value", "2")], Some(rev as u64))).await.unwrap();
+    let saved = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "2")], Some(rev as u64)))
+        .await
+        .unwrap();
     assert!(matches!(saved, InvokeOutcome::Ok { .. }), "{saved:?}");
-    let stale = admin.invoke(call(SAVE, &[("key", &id), ("value", "9")], Some(rev as u64))).await.unwrap();
+    let stale = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "9")], Some(rev as u64)))
+        .await
+        .unwrap();
     assert!(matches!(stale, InvokeOutcome::Conflict { .. }), "{stale:?}");
-    let again = admin.invoke(call(CREATE, &[("key", &id), ("type", "int"), ("value", "9")], None)).await.unwrap();
+    let again = admin
+        .invoke(call(CREATE, &[("key", &id), ("type", "int"), ("value", "9")], None))
+        .await
+        .unwrap();
     assert!(matches!(again, InvokeOutcome::FieldErrors(_)), "{again:?}");
     svc.set(&ns, "limit", "3").await.unwrap();
     let mut tx = pool.begin().await.unwrap();
@@ -788,8 +1059,10 @@ async fn every_write_appends_one_history_row_with_its_writer() {
     tx.rollback().await.unwrap();
 
     let rows = history(&pool, &ns, "limit").await;
-    let drawn: Vec<(Option<&str>, &str, &str)> =
-        rows.iter().map(|(_, v, op, by)| (v.as_deref(), op.as_str(), by.as_str())).collect();
+    let drawn: Vec<(Option<&str>, &str, &str)> = rows
+        .iter()
+        .map(|(_, v, op, by)| (v.as_deref(), op.as_str(), by.as_str()))
+        .collect();
     assert_eq!(
         drawn,
         [
@@ -799,12 +1072,25 @@ async fn every_write_appends_one_history_row_with_its_writer() {
             (Some("4"), "update", "system"),
         ]
     );
-    assert!(rows.windows(2).all(|w| w[0].0 < w[1].0), "strictly increasing revisions: {rows:?}");
-    assert_eq!(rows[0].0, rev, "the history row carries the revision the stamp trigger assigned");
+    assert!(
+        rows.windows(2).all(|w| w[0].0 < w[1].0),
+        "strictly increasing revisions: {rows:?}"
+    );
+    assert_eq!(
+        rows[0].0, rev,
+        "the history row carries the revision the stamp trigger assigned"
+    );
     let (value, current) = stored(&pool, &ns, "limit").await.unwrap();
-    assert_eq!((rows[3].0, rows[3].1.as_deref()), (current, Some(value.as_str())), "the newest is the stored row");
+    assert_eq!(
+        (rows[3].0, rows[3].1.as_deref()),
+        (current, Some(value.as_str())),
+        "the newest is the stored row"
+    );
 
-    let (role,): (String,) = sqlx::query_as("SELECT session_user::text").fetch_one(&pool).await.unwrap();
+    let (role,): (String,) = sqlx::query_as("SELECT session_user::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM config.settings WHERE namespace = $1 AND key = 'limit'")
         .bind(&ns)
         .execute(&pool)
@@ -813,7 +1099,10 @@ async fn every_write_appends_one_history_row_with_its_writer() {
     let rows = history(&pool, &ns, "limit").await;
     assert_eq!(rows.len(), 5);
     let (deleted_rev, value, op, by) = &rows[4];
-    assert!(*deleted_rev > current, "a delete carries its own bump past the deleted row's revision");
+    assert!(
+        *deleted_rev > current,
+        "a delete carries its own bump past the deleted row's revision"
+    );
     let drawn = (value.as_deref(), op.as_str(), by.as_str());
     assert_eq!(drawn, (None, "delete", role.as_str()), "an unset writer is the role");
     let (event_rev,): (i64,) = sqlx::query_as(
@@ -824,7 +1113,10 @@ async fn every_write_appends_one_history_row_with_its_writer() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(*deleted_rev, event_rev, "the history and the event carry the same revision");
+    assert_eq!(
+        *deleted_rev, event_rev,
+        "the history and the event carry the same revision"
+    );
     cleanup(&pool, &ns).await;
 }
 
@@ -843,11 +1135,18 @@ async fn revisions_panel_draws_the_newest_stored_revisions() {
         svc.set(&ns, "limit", &i.to_string()).await.unwrap();
     }
     let (_, rev) = stored(&pool, &ns, "limit").await.unwrap();
-    let saved = admin.invoke(call(SAVE, &[("key", &id), ("value", "99")], Some(rev as u64))).await.unwrap();
+    let saved = admin
+        .invoke(call(SAVE, &[("key", &id), ("value", "99")], Some(rev as u64)))
+        .await
+        .unwrap();
     assert!(matches!(saved, InvokeOutcome::Ok { .. }), "{saved:?}");
 
     let rows = history(&pool, &ns, "limit").await;
-    assert_eq!(rows.len() as i64, store::MAX_REVISIONS, "the trigger trims the history to the panel's bound");
+    assert_eq!(
+        rows.len() as i64,
+        store::MAX_REVISIONS,
+        "the trigger trims the history to the panel's bound"
+    );
     let revisions = admin.panel(query(REVISIONS, None, &[("key", &id)])).await.unwrap();
     let entries = &timeline(&revisions).entries;
     let want: Vec<(String, String, Option<String>)> = rows
@@ -856,11 +1155,16 @@ async fn revisions_panel_draws_the_newest_stored_revisions() {
         .take(store::MAX_REVISIONS as usize)
         .map(|(r, v, _, by)| (format!("rev {r} by"), by.clone(), v.clone()))
         .collect();
-    let drawn: Vec<(String, String, Option<String>)> =
-        entries.iter().map(|e| (e.summary.clone(), e.badges[0].value.clone(), e.detail.clone())).collect();
+    let drawn: Vec<(String, String, Option<String>)> = entries
+        .iter()
+        .map(|e| (e.summary.clone(), e.badges[0].value.clone(), e.detail.clone()))
+        .collect();
     assert_eq!(drawn, want);
     assert_eq!((drawn[0].1.as_str(), drawn[0].2.as_deref()), ("tester", Some("99")));
-    assert!(entries.iter().all(|e| e.at.ends_with('Z') && e.at.len() == 20), "RFC 3339 UTC");
+    assert!(
+        entries.iter().all(|e| e.at.ends_with('Z') && e.at.len() == 20),
+        "RFC 3339 UTC"
+    );
 
     let keys = admin.panel(query(KEYS, Some(&id), &[])).await.unwrap();
     let writer = &table(&keys).rows[0].cells[4].more[0];
@@ -890,7 +1194,11 @@ async fn history_keeps_only_the_newest_revisions_per_key() {
     let values: Vec<String> = rows.iter().map(|r| r.1.clone().unwrap()).collect();
     let want: Vec<String> = (3..bound + 3).map(|i| i.to_string()).collect();
     assert_eq!(values, want, "the newest rows remain, oldest first");
-    assert_eq!(history(&pool, &ns, "quiet").await, quiet_before, "another key's history is untouched");
+    assert_eq!(
+        history(&pool, &ns, "quiet").await,
+        quiet_before,
+        "another key's history is untouched"
+    );
 
     sqlx::query("DELETE FROM config.settings WHERE namespace = $1 AND key = 'busy'")
         .bind(&ns)
@@ -899,8 +1207,16 @@ async fn history_keeps_only_the_newest_revisions_per_key() {
         .unwrap();
     let rows = history(&pool, &ns, "busy").await;
     assert_eq!(rows.len(), bound);
-    assert_eq!(rows.last().unwrap().2, "delete", "a delete entry is trimmed like any other");
-    assert_eq!(rows[0].1.as_deref(), Some("4"), "the delete pushed the oldest remaining row out");
+    assert_eq!(
+        rows.last().unwrap().2,
+        "delete",
+        "a delete entry is trimmed like any other"
+    );
+    assert_eq!(
+        rows[0].1.as_deref(),
+        Some("4"),
+        "the delete pushed the oldest remaining row out"
+    );
 
     svc.set(&ns, "busy", "again").await.unwrap();
     let revisions = admin.panel(query(REVISIONS, None, &[("key", &id)])).await.unwrap();

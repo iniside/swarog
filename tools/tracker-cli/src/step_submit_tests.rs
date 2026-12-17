@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
 use super::{branch_files, commit_and_push, never, submit, Submitted};
-use crate::lore_steps::LoreSteps;
 use crate::auth::{self, Tokens};
 use crate::config::{write_json, Env, Settings};
+use crate::lore_steps::LoreSteps;
 use crate::step::GitLog;
 use crate::step_start::Baseline;
 use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
@@ -33,19 +33,38 @@ fn caller() -> TempDir {
     let mut me = profile("http://unused");
     me.lore_client_id = "lore-cli".into();
     store.save_profile("me", &me).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
-    let lore = Tokens { access_token: "lore-access".into(), refresh_token: None, expires_at: auth::now_secs() + 900 };
+    let lore = Tokens {
+        access_token: "lore-access".into(),
+        refresh_token: None,
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Lore, &lore).unwrap();
-    let baseline = Baseline { task: "SWG-7".into(), baseline: vec!["notes.md".into(), "scratch/".into(), "x.pyc".into()], agent: "core-implementer".into() };
+    let baseline = Baseline {
+        task: "SWG-7".into(),
+        baseline: vec!["notes.md".into(), "scratch/".into(), "x.pyc".into()],
+        agent: "core-implementer".into(),
+    };
     let stem = session::key(&env(&dir)).unwrap().stem();
     write_json(&store.step_path("me", &stem), &baseline).unwrap();
     dir
 }
 
 fn env(dir: &TempDir) -> Env {
-    Env::from_pairs(&[("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()), ("TRACKER_SESSION_ID", "s1")])
+    Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
+        ("TRACKER_SESSION_ID", "s1"),
+    ])
 }
 
 /// A file event of the scan: (path, action, from).
@@ -66,10 +85,18 @@ fn changed(files: &[(&str, &str, &str)]) -> (i32, String) {
     scan("swg-7", files, false, false)
 }
 
-const WORK: &[(&str, &str, &str)] = &[("portal/app.js", "modify", ""), ("docs/guide.md", "add", ""), ("notes.md", "add", ""), ("x.pyc", "add", "")];
+const WORK: &[(&str, &str, &str)] = &[
+    ("portal/app.js", "modify", ""),
+    ("docs/guide.md", "add", ""),
+    ("notes.md", "add", ""),
+    ("x.pyc", "add", ""),
+];
 
 fn item(area: &str, requests: &[&str]) -> &'static str {
-    let links: Vec<Value> = requests.iter().map(|id| json!({ "kind": "implemented-by", "to_kind": "lore-review", "to": id })).collect();
+    let links: Vec<Value> = requests
+        .iter()
+        .map(|id| json!({ "kind": "implemented-by", "to_kind": "lore-review", "to": id }))
+        .collect();
     leak(json!({
         "item": { "key": "SWG-7", "project": "p-1", "state": "in-progress", "claimed_by": "u-1", "claim_expires_at": LIVE, "area": area },
         "links": links,
@@ -128,7 +155,11 @@ impl Ran {
     }
 
     fn commit_message(&self) -> &str {
-        let commit = self.commands.iter().find(|command| command.starts_with("commit ")).expect("a commit");
+        let commit = self
+            .commands
+            .iter()
+            .find(|command| command.starts_with("commit "))
+            .expect("a commit");
         &commit["commit ".len()..]
     }
 }
@@ -159,22 +190,18 @@ fn run_in(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: V
     argv.extend(flags.iter().map(|flag| flag.to_string()));
     let runner = Scripted::new(lore);
     let env = env(dir);
-    let ctx = Ctx { env: &env, json: true, profile: None };
+    let ctx = Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = match args::parse(&argv) {
         Err(fail) => report(&fail, true, &mut out, &mut err),
         Ok(parsed) => {
             let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
             let outcome = if full {
-                submit(
-                    &ctx,
-                    &parsed,
-                    &words[2..],
-                    &mut out,
-                    &mut err,
-                    &runner,
-                    &NoGit,
-                )
+                submit(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner, &NoGit)
             } else {
                 commit_and_push(&ctx, &parsed, &words[2..], &runner, &NoGit)
                     .map(|done| out.extend(document_of(&done).to_string().bytes()))
@@ -185,7 +212,12 @@ fn run_in(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: V
             }
         }
     };
-    Ran { code, out: String::from_utf8(out).unwrap(), seen: seen.try_iter().collect(), commands: runner.commands() }
+    Ran {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        seen: seen.try_iter().collect(),
+        commands: runner.commands(),
+    }
 }
 
 const M: [&str; 2] = ["-m", "feat(x): add x (plan step 5)"];
@@ -200,13 +232,20 @@ fn off_mode_commits_the_changed_files_outside_the_baseline_and_lists_nothing() {
     let ran = run(&dir, &M, in_mode("off"), committed(changed(WORK)));
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.commands[1], "stage docs/guide.md portal/app.js");
-    assert_eq!(ran.commit_message(), "feat(x): add x (plan step 5)\n\nTask: SWG-7\nAgent: core-implementer\nModel: claude-x");
+    assert_eq!(
+        ran.commit_message(),
+        "feat(x): add x (plan step 5)\n\nTask: SWG-7\nAgent: core-implementer\nModel: claude-x"
+    );
     assert_eq!(ran.commands[3], "push");
     let document = ran.document();
     assert_eq!(document["mode"], "off");
     assert_eq!(document["outside"], json!([]));
     assert_eq!(document["committed"], true);
-    assert!(ran.seen[3].line.contains("/tracker/projects/p-1/scope"), "{}", ran.seen[3].line);
+    assert!(
+        ran.seen[3].line.contains("/tracker/projects/p-1/scope"),
+        "{}",
+        ran.seen[3].line
+    );
 }
 
 #[test]
@@ -225,20 +264,48 @@ fn enforce_mode_refuses_a_file_outside_the_area_with_112() {
     assert_eq!(ran.code, 112, "{}", ran.out);
     let document = ran.document();
     assert_eq!(document["state"], "out-of-scope");
-    assert!(document["error"]["message"].as_str().unwrap().contains("docs/guide.md"), "{document}");
+    assert!(
+        document["error"]["message"].as_str().unwrap().contains("docs/guide.md"),
+        "{document}"
+    );
     assert_eq!(ran.commands, ["--json status --scan"]);
 }
 
 #[test]
 fn enforce_mode_passes_a_file_an_extension_covers() {
     let dir = caller();
-    let by_path = run(&dir, &[M[0], M[1], "--extend", "docs/guide.md", "--why", "the guide names the flag"], in_mode("enforce"), committed(changed(WORK)));
+    let by_path = run(
+        &dir,
+        &[
+            M[0],
+            M[1],
+            "--extend",
+            "docs/guide.md",
+            "--why",
+            "the guide names the flag",
+        ],
+        in_mode("enforce"),
+        committed(changed(WORK)),
+    );
     assert_eq!(by_path.code, 0, "{}", by_path.out);
-    assert_eq!(by_path.document()["extensions"], json!([{ "kind": "path", "value": "docs/guide.md", "why": "the guide names the flag" }]));
-    let by_area = run(&dir, &[M[0], M[1], "--extend-area", "docs", "--why", "the guide"], in_mode("enforce"), committed(changed(WORK)));
+    assert_eq!(
+        by_path.document()["extensions"],
+        json!([{ "kind": "path", "value": "docs/guide.md", "why": "the guide names the flag" }])
+    );
+    let by_area = run(
+        &dir,
+        &[M[0], M[1], "--extend-area", "docs", "--why", "the guide"],
+        in_mode("enforce"),
+        committed(changed(WORK)),
+    );
     assert_eq!(by_area.code, 0, "{}", by_area.out);
     assert_eq!(by_area.document()["outside"], json!(["docs/guide.md"]));
-    let elsewhere = run(&dir, &[M[0], M[1], "--extend", "docs/other.md", "--why", "no"], in_mode("enforce"), vec![changed(WORK)]);
+    let elsewhere = run(
+        &dir,
+        &[M[0], M[1], "--extend", "docs/other.md", "--why", "no"],
+        in_mode("enforce"),
+        vec![changed(WORK)],
+    );
     assert_eq!(elsewhere.code, 112, "{}", elsewhere.out);
 }
 
@@ -266,21 +333,48 @@ fn a_pathless_area_in_warn_lists_nothing() {
 #[test]
 fn a_never_path_is_refused_with_113_in_every_mode() {
     let dir = caller();
-    let files = [("portal/app.js", "modify", ""), (".env.local", "add", ""), ("tools/__pycache__/a.cpython-314.pyc", "add", "")];
+    let files = [
+        ("portal/app.js", "modify", ""),
+        (".env.local", "add", ""),
+        ("tools/__pycache__/a.cpython-314.pyc", "add", ""),
+    ];
     let ran = run(&dir, &M, task(""), vec![changed(&files)]);
     assert_eq!(ran.code, 113, "{}", ran.out);
     let document = ran.document();
     assert_eq!(document["state"], "never-path");
     let message = document["error"]["message"].as_str().unwrap();
-    assert!(message.contains(".env.local") && message.contains("a.cpython-314.pyc") && !message.contains("portal"), "{message}");
+    assert!(
+        message.contains(".env.local") && message.contains("a.cpython-314.pyc") && !message.contains("portal"),
+        "{message}"
+    );
 }
 
 #[test]
 fn never_paths_match_as_gitignore_reads_them() {
-    for path in ["x.pyc", "a/b/c.pyc", "a/__pycache__/", "a/__pycache__/b", ".claude/launch.json", ".claude/settings.local.json", "target/", "tools/x/target/debug/a", ".env", "cfg/.env.prod", "tls/k.pem", "k.key"] {
+    for path in [
+        "x.pyc",
+        "a/b/c.pyc",
+        "a/__pycache__/",
+        "a/__pycache__/b",
+        ".claude/launch.json",
+        ".claude/settings.local.json",
+        "target/",
+        "tools/x/target/debug/a",
+        ".env",
+        "cfg/.env.prod",
+        "tls/k.pem",
+        "k.key",
+    ] {
         assert!(never(path), "{path}");
     }
-    for path in ["src/launch.json", "docs/target.md", "environment.md", "a.keys", "pyc/x.rs", ".claude/settings.json"] {
+    for path in [
+        "src/launch.json",
+        "docs/target.md",
+        "environment.md",
+        "a.keys",
+        "pyc/x.rs",
+        ".claude/settings.json",
+    ] {
         assert!(!never(path), "{path}");
     }
 }
@@ -288,14 +382,28 @@ fn never_paths_match_as_gitignore_reads_them() {
 #[test]
 fn a_baseline_file_is_left_out_unless_include_names_it() {
     let dir = caller();
-    let files = [("portal/app.js", "modify", ""), ("notes.md", "modify", ""), ("scratch/a.txt", "add", "")];
+    let files = [
+        ("portal/app.js", "modify", ""),
+        ("notes.md", "modify", ""),
+        ("scratch/a.txt", "add", ""),
+    ];
     let left = run(&dir, &M, task(""), committed(changed(&files)));
     assert_eq!(left.code, 0, "{}", left.out);
     assert_eq!(left.commands[1], "stage portal/app.js");
-    let taken = run(&dir, &[M[0], M[1], "--include", "notes.md"], task(""), committed(changed(&files)));
+    let taken = run(
+        &dir,
+        &[M[0], M[1], "--include", "notes.md"],
+        task(""),
+        committed(changed(&files)),
+    );
     assert_eq!(taken.code, 0, "{}", taken.out);
     assert_eq!(taken.commands[1], "stage notes.md portal/app.js");
-    let unknown = run(&dir, &[M[0], M[1], "--include", "portal/app.js"], task(""), vec![changed(&files)]);
+    let unknown = run(
+        &dir,
+        &[M[0], M[1], "--include", "portal/app.js"],
+        task(""),
+        vec![changed(&files)],
+    );
     assert_eq!(unknown.code, 2, "{}", unknown.out);
 }
 
@@ -305,25 +413,61 @@ fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
     let dir = caller();
     let store = dir.store();
     std::fs::remove_file(store.step_path("me", "s1")).unwrap();
-    let baseline = Baseline { task: "SWG-7".into(), baseline: vec!["notes.md".into()], agent: "core-implementer".into() };
+    let baseline = Baseline {
+        task: "SWG-7".into(),
+        baseline: vec!["notes.md".into()],
+        agent: "core-implementer".into(),
+    };
     write_json(&store.step_path("me", "s0"), &baseline).unwrap();
-    let held = crate::claims::Held { key: "SWG-7".into(), token: "tok-s0".into(), expires_at: 32_503_680_000 };
-    write_json(&store.claim_path("me", "s0"), &crate::claims::ClaimFile { claims: vec![held] }).unwrap();
-    let files = [("portal/app.js", "modify", ""), ("docs/guide.md", "add", ""), ("notes.md", "add", "")];
+    let held = crate::claims::Held {
+        key: "SWG-7".into(),
+        token: "tok-s0".into(),
+        expires_at: 32_503_680_000,
+    };
+    write_json(
+        &store.claim_path("me", "s0"),
+        &crate::claims::ClaimFile { claims: vec![held] },
+    )
+    .unwrap();
+    let files = [
+        ("portal/app.js", "modify", ""),
+        ("docs/guide.md", "add", ""),
+        ("notes.md", "add", ""),
+    ];
 
     // step start in the new session: adopts, claims nothing, switches nothing.
     let (base, _seen) = stub(vec![(200, r#"{"id":1}"#)]);
     let mut me = store.profile("me").unwrap().unwrap();
     me.gateway = base;
     store.save_profile("me", &me).unwrap();
-    let argv: Vec<String> = ["--json", "step", "start", "SWG-7", "--agent", "core-implementer", "--model", "claude-x"].iter().map(|word| word.to_string()).collect();
+    let argv: Vec<String> = [
+        "--json",
+        "step",
+        "start",
+        "SWG-7",
+        "--agent",
+        "core-implementer",
+        "--model",
+        "claude-x",
+    ]
+    .iter()
+    .map(|word| word.to_string())
+    .collect();
     let parsed = args::parse(&argv).unwrap();
     let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
-    let runner = Scripted::new(vec![scan("swg-7", &files, false, true), (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"))]);
+    let runner = Scripted::new(vec![
+        scan("swg-7", &files, false, true),
+        (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n")),
+    ]);
     let env = env(&dir);
-    let ctx = Ctx { env: &env, json: true, profile: None };
+    let ctx = Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner).unwrap_or_else(|fail| panic!("{}", fail.message()));
+    crate::step_start::start(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner)
+        .unwrap_or_else(|fail| panic!("{}", fail.message()));
     let started: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(started["adopted"], true);
     assert_eq!(started["baseline"], json!(["notes.md"]));
@@ -338,7 +482,12 @@ fn an_adopting_session_submits_only_the_files_outside_the_adopted_baseline() {
 #[test]
 fn a_move_is_staged_as_its_delete_and_its_add() {
     let dir = caller();
-    let ran = run(&dir, &M, task(""), committed(changed(&[("portal/new.js", "move", "portal/old.js")])));
+    let ran = run(
+        &dir,
+        &M,
+        task(""),
+        committed(changed(&[("portal/new.js", "move", "portal/old.js")])),
+    );
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.commands[1], "stage portal/new.js portal/old.js");
 }
@@ -346,7 +495,11 @@ fn a_move_is_staged_as_its_delete_and_its_add() {
 #[test]
 fn an_extension_without_why_and_why_without_an_extension_are_usage_errors() {
     let dir = caller();
-    for flags in [&["--extend", "docs/guide.md"][..], &["--extend-area", "docs"], &["--why", "because"]] {
+    for flags in [
+        &["--extend", "docs/guide.md"][..],
+        &["--extend-area", "docs"],
+        &["--why", "because"],
+    ] {
         let ran = run(&dir, flags, vec![], vec![]);
         assert_eq!(ran.code, 2, "{flags:?}: {}", ran.out);
         assert!(ran.commands.is_empty() && ran.seen.is_empty());
@@ -356,37 +509,66 @@ fn an_extension_without_why_and_why_without_an_extension_are_usage_errors() {
 #[test]
 fn a_commit_while_changes_are_requested_carries_kind_review_fix() {
     let dir = caller();
-    let http = vec![(200, item("", &[MR])), (200, changes_requested(true)), (200, claims()), (200, claims())];
+    let http = vec![
+        (200, item("", &[MR])),
+        (200, changes_requested(true)),
+        (200, claims()),
+        (200, claims()),
+    ];
     let branch = (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"));
     let ran = run(&dir, &M, http, vec![changed(WORK), branch, ok(), ok(), ok()]);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.commands[1], "branch info swg-7");
-    assert!(ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"), "{}", ran.commit_message());
+    assert!(
+        ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"),
+        "{}",
+        ran.commit_message()
+    );
     assert_eq!(ran.document()["state"], "changes-requested");
 }
 
 #[test]
 fn a_second_fix_commit_after_the_head_moved_still_carries_kind_review_fix() {
     let dir = caller();
-    let http = vec![(200, item("", &[MR])), (200, changes_requested(false)), (200, claims()), (200, claims())];
+    let http = vec![
+        (200, item("", &[MR])),
+        (200, changes_requested(false)),
+        (200, claims()),
+        (200, claims()),
+    ];
     let branch = (0, format!("Branch swg-7\n  ID: {BRANCH_ID}\n  Latest: r1\n"));
     let ran = run(&dir, &M, http, vec![changed(WORK), branch, ok(), ok(), ok()]);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.document()["state"], "waiting-for-review");
-    assert!(ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"), "{}", ran.commit_message());
+    assert!(
+        ran.commit_message().ends_with("Model: claude-x\nKind: review-fix"),
+        "{}",
+        ran.commit_message()
+    );
 }
 
 #[test]
 fn a_message_holding_a_signing_trailer_is_a_usage_error() {
     let dir = caller();
-    for trailer in ["Task: SWG-1", "Agent: other", "Model: other", "Kind: review-fix", "Co-Authored-By: X <x@y>"] {
+    for trailer in [
+        "Task: SWG-1",
+        "Agent: other",
+        "Model: other",
+        "Kind: review-fix",
+        "Co-Authored-By: X <x@y>",
+    ] {
         let message = format!("feat(x): y\n\n{trailer}");
         let ran = run(&dir, &["-m", &message], task(""), vec![changed(WORK)]);
         assert_eq!(ran.code, 2, "{trailer}: {}", ran.out);
         assert!(ran.commands.is_empty(), "{trailer}: {:?}", ran.commands);
     }
     // A colon line in the body is not a trailer paragraph.
-    let ran = run(&dir, &["-m", "feat(x): y\n\nTask: rename\nwhy it moved"], task(""), committed(changed(WORK)));
+    let ran = run(
+        &dir,
+        &["-m", "feat(x): y\n\nTask: rename\nwhy it moved"],
+        task(""),
+        committed(changed(WORK)),
+    );
     assert_eq!(ran.code, 0, "{}", ran.out);
 }
 
@@ -396,7 +578,9 @@ fn node(path: &str, kind: &str, staged: bool) -> Value {
 }
 
 fn scan_of(nodes: &[Value]) -> (i32, String) {
-    let mut lines = vec![json!({ "tagName": "repositoryStatusRevision", "data": { "branchName": "swg-7", "isLocalAhead": 0, "remoteBranchExist": 0 } })];
+    let mut lines = vec![
+        json!({ "tagName": "repositoryStatusRevision", "data": { "branchName": "swg-7", "isLocalAhead": 0, "remoteBranchExist": 0 } }),
+    ];
     lines.extend(nodes.iter().cloned());
     lines.push(json!({ "tagName": "complete", "data": { "status": 0 } }));
     (0, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))
@@ -405,7 +589,11 @@ fn scan_of(nodes: &[Value]) -> (i32, String) {
 #[test]
 fn a_rerun_after_a_failed_commit_takes_the_staged_parent_directories_as_its_own() {
     let dir = caller();
-    let staged = [node("new", "directory", true), node("new/dir", "directory", true), node("new/dir/x.rs", "file", true)];
+    let staged = [
+        node("new", "directory", true),
+        node("new/dir", "directory", true),
+        node("new/dir/x.rs", "file", true),
+    ];
     let ran = run(&dir, &M, task(""), committed(scan_of(&staged)));
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(ran.commands[1], "stage new/dir/x.rs");
@@ -436,7 +624,12 @@ fn a_rerun_with_nothing_to_commit_pushes_only_what_is_not_pushed() {
     assert_eq!(pushed.code, 0, "{}", pushed.out);
     assert_eq!(pushed.commands, ["--json status --scan"]);
     assert_eq!(pushed.document()["pushed"], false);
-    let ahead = run(&dir, &[], task(""), vec![scan("swg-7", &only_baseline, true, true), ok()]);
+    let ahead = run(
+        &dir,
+        &[],
+        task(""),
+        vec![scan("swg-7", &only_baseline, true, true), ok()],
+    );
     assert_eq!(ahead.code, 0, "{}", ahead.out);
     assert_eq!(ahead.commands, ["--json status --scan", "push"]);
     assert_eq!(ahead.document()["committed"], false);
@@ -470,11 +663,25 @@ fn the_commit_half_returns_what_the_merge_request_half_needs() {
     let mut me = dir.store().profile("me").unwrap().unwrap();
     me.gateway = base;
     dir.store().save_profile("me", &me).unwrap();
-    let argv: Vec<String> = ["-m", "feat(x): y", "--desc", "What changed."].iter().map(|word| word.to_string()).collect();
+    let argv: Vec<String> = ["-m", "feat(x): y", "--desc", "What changed."]
+        .iter()
+        .map(|word| word.to_string())
+        .collect();
     let parsed = args::parse(&argv).unwrap();
     let env = env(&dir);
-    let ctx = Ctx { env: &env, json: true, profile: None };
-    let done = commit_and_push(&ctx, &parsed, &["SWG-7"], &Scripted::new(committed(changed(WORK))), &NoGit).unwrap();
+    let ctx = Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
+    let done = commit_and_push(
+        &ctx,
+        &parsed,
+        &["SWG-7"],
+        &Scripted::new(committed(changed(WORK))),
+        &NoGit,
+    )
+    .unwrap();
     assert_eq!(done.outside, ["docs/guide.md"]);
     assert_eq!(done.desc.as_deref(), Some("What changed."));
     assert_eq!(done.message.as_deref(), Some("feat(x): y"));
@@ -483,8 +690,7 @@ fn the_commit_half_returns_what_the_merge_request_half_needs() {
 
 const MAIN_ID: &str = "02b38cdd2f9f875aa6c44d28a30015b3";
 const REPO: &str = "0123456789abcdef0123456789abcdef";
-const NO_DRAFTS: &str =
-    r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
+const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
 const CREATED: &str = r#"{"id":"7da470ed-6c6e-4c4a-a4fe-198dd6d5e39f","number":9,"title":"feat(x): add x","source_branch":"01a27bcc1e8f764995b33c17f20004a2","target_branch":"02b38cdd2f9f875aa6c44d28a30015b3","state":"open","draft":0}"#;
 const EVENT: &str = "{}";
 const FULL: [&str; 6] = [
@@ -502,10 +708,7 @@ fn branch_info(name: &str, id: &str) -> (i32, String) {
 
 /// The scripted Lore answers of a first submit: the scan, stage, commit and push, then the branch ids of the create.
 fn first_submit(scan: (i32, String)) -> Vec<(i32, String)> {
-    let status = (
-        0,
-        format!("Repository {REPO}\nOn branch swg-7 revision 3 -> abc\n"),
-    );
+    let status = (0, format!("Repository {REPO}\nOn branch swg-7 revision 3 -> abc\n"));
     vec![
         scan,
         ok(),
@@ -551,10 +754,7 @@ fn a_first_submit_creates_the_merge_request_and_logs_the_event() {
     let event: Value = serde_json::from_str(&event.body).unwrap();
     assert_eq!(event["command"], "submit");
     assert_eq!(event["model"], "claude-x");
-    assert_eq!(
-        event["detail"]["changed"],
-        json!(["docs/guide.md", "portal/app.js"])
-    );
+    assert_eq!(event["detail"]["changed"], json!(["docs/guide.md", "portal/app.js"]));
     assert_eq!(event["detail"]["merge_request"]["action"], "created");
 }
 
@@ -566,12 +766,7 @@ fn existing(description: &str, draft: i64, state: &str) -> &'static str {
 }
 
 fn linked(view: &'static str) -> Vec<(u16, &'static str)> {
-    vec![
-        (200, item("", &[MR])),
-        (200, view),
-        (200, claims()),
-        (200, claims()),
-    ]
+    vec![(200, item("", &[MR])), (200, view), (200, claims()), (200, claims())]
 }
 
 fn push_only(scan: (i32, String)) -> Vec<(i32, String)> {
@@ -609,7 +804,13 @@ fn without_project_or_repo_the_request_opens_in_the_task_keys_project() {
     ]);
     let ran = run_full(&dir, &flags, http, first_submit(changed(WORK)));
     assert_eq!(ran.code, 0, "{}", ran.out);
-    assert!(ran.seen.iter().any(|seen| seen.line == "POST /tracker/projects/p-swg/get HTTP/1.1"), "{:?}", ran.seen.iter().map(|seen| &seen.line).collect::<Vec<_>>());
+    assert!(
+        ran.seen
+            .iter()
+            .any(|seen| seen.line == "POST /tracker/projects/p-swg/get HTTP/1.1"),
+        "{:?}",
+        ran.seen.iter().map(|seen| &seen.line).collect::<Vec<_>>()
+    );
     assert_eq!(ran.document()["action"], "created");
 }
 
@@ -663,10 +864,23 @@ fn a_review_fix_submit_inside_the_area_keeps_the_warn_files_an_earlier_submit_co
         with_diff(push_only(changed(&only_in_area)), 5, &["old.md", "portal/app.js"]),
     );
     assert_eq!(ran.code, 0, "{}", ran.out);
-    let edit = ran.seen.iter().find(|seen| seen.line.contains("/edit ")).expect("an edit");
+    let edit = ran
+        .seen
+        .iter()
+        .find(|seen| seen.line.contains("/edit "))
+        .expect("an edit");
     let edit: Value = serde_json::from_str(&edit.body).unwrap();
-    assert_eq!(edit["description"], "Body.\n\nCloses SWG-7\n\n## Out of scope\n\n- `old.md`");
-    assert!(ran.commands.iter().any(|command| command == "--json branch diff main --source swg-7"), "{:?}", ran.commands);
+    assert_eq!(
+        edit["description"],
+        "Body.\n\nCloses SWG-7\n\n## Out of scope\n\n- `old.md`"
+    );
+    assert!(
+        ran.commands
+            .iter()
+            .any(|command| command == "--json branch diff main --source swg-7"),
+        "{:?}",
+        ran.commands
+    );
 }
 
 #[test]
@@ -685,25 +899,30 @@ fn a_later_enforce_submit_keeps_the_extensions_an_earlier_submit_recorded() {
     let only_in_area = [("portal/app.js", "modify", "")];
     let ran = run_full(&dir, &["-m", "feat(x): add x"], http, push_only(changed(&only_in_area)));
     assert_eq!(ran.code, 0, "{}", ran.out);
-    let edit = ran.seen.iter().find(|seen| seen.line.contains("/edit ")).expect("an edit");
+    let edit = ran
+        .seen
+        .iter()
+        .find(|seen| seen.line.contains("/edit "))
+        .expect("an edit");
     let edit: Value = serde_json::from_str(&edit.body).unwrap();
     assert_eq!(edit["description"], old);
 }
 
 #[test]
-fn the_out_of_scope_section_lists_the_warn_files_and_the_enforce_extensions_and_closes_is_not_duplicated(
-) {
+fn the_out_of_scope_section_lists_the_warn_files_and_the_enforce_extensions_and_closes_is_not_duplicated() {
     let dir = caller();
     let mut flags = FULL.to_vec();
     flags.extend(["--desc", "Does x.\n\nCloses SWG-7"]);
     let mut http = in_mode("warn");
     http.extend([(200, NO_DRAFTS), (201, CREATED), (200, EVENT)]);
-    let warn = run_full(&dir, &flags, http, with_diff(first_submit(changed(WORK)), 4, &["docs/guide.md", "portal/app.js"]));
+    let warn = run_full(
+        &dir,
+        &flags,
+        http,
+        with_diff(first_submit(changed(WORK)), 4, &["docs/guide.md", "portal/app.js"]),
+    );
     assert_eq!(warn.code, 0, "{}", warn.out);
-    let description = create_body(&warn)["description"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    let description = create_body(&warn)["description"].as_str().unwrap().to_string();
     assert_eq!(
         description,
         "Does x.\n\nCloses SWG-7\n\n## Out of scope\n\n- `docs/guide.md`"
@@ -711,12 +930,7 @@ fn the_out_of_scope_section_lists_the_warn_files_and_the_enforce_extensions_and_
     assert_eq!(description.matches("Closes SWG-7").count(), 1);
 
     let mut flags = FULL.to_vec();
-    flags.extend([
-        "--extend",
-        "docs/guide.md",
-        "--why",
-        "the guide names the flag",
-    ]);
+    flags.extend(["--extend", "docs/guide.md", "--why", "the guide names the flag"]);
     let mut http = in_mode("enforce");
     http.extend([(200, NO_DRAFTS), (201, CREATED), (200, EVENT)]);
     let enforce = run_full(&dir, &flags, http, first_submit(changed(WORK)));
@@ -737,12 +951,7 @@ fn a_draft_is_made_ready_and_a_closed_request_is_reported_with_123() {
     let dir = caller();
     let mut http = linked(existing("Closes SWG-7", 1, "open"));
     http.extend([(200, CREATED), (200, CREATED), (200, EVENT)]);
-    let ran = run_full(
-        &dir,
-        &["-m", "feat(x): add x"],
-        http,
-        push_only(changed(WORK)),
-    );
+    let ran = run_full(&dir, &["-m", "feat(x): add x"], http, push_only(changed(WORK)));
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert!(
         ran.seen
@@ -759,9 +968,16 @@ fn a_draft_is_made_ready_and_a_closed_request_is_reported_with_123() {
     );
     assert_eq!(closed.code, 123, "{}", closed.out);
     assert_eq!(closed.document()["state"], "closed");
-    assert!(closed.document()["next"].is_null(), "a closed request has no next: {}", closed.out);
     assert!(
-        closed.commands.iter().all(|command| !command.starts_with("stage") && !command.starts_with("commit") && command != "push"),
+        closed.document()["next"].is_null(),
+        "a closed request has no next: {}",
+        closed.out
+    );
+    assert!(
+        closed
+            .commands
+            .iter()
+            .all(|command| !command.starts_with("stage") && !command.starts_with("commit") && command != "push"),
         "a closed request changes nothing: {:?}",
         closed.commands
     );
@@ -771,12 +987,7 @@ fn a_draft_is_made_ready_and_a_closed_request_is_reported_with_123() {
 fn a_first_submit_without_a_message_cannot_title_the_request() {
     let dir = caller();
     let only_baseline = [("notes.md", "add", "")];
-    let ran = run_full(
-        &dir,
-        &[],
-        task(""),
-        vec![scan("swg-7", &only_baseline, false, true)],
-    );
+    let ran = run_full(&dir, &[], task(""), vec![scan("swg-7", &only_baseline, false, true)]);
     assert_eq!(ran.code, 2, "{}", ran.out);
 }
 
@@ -791,13 +1002,19 @@ fn a_staged_directory_move_with_an_unstaged_edit_below_it_is_refused() {
     assert_eq!(ran.commands, ["--json status --scan"]);
 }
 
-
 /// Recorded with `lore --json branch diff swg-16 --source swg-6`: swg-16 changed other files (tools/tracker-cli, docs)
 /// after the common base, as main does when it moves ahead of a step branch.
 #[test]
 fn branch_diff_lists_only_the_source_files_when_the_target_moved_ahead() {
-    let runner = Scripted::new(vec![(0, include_str!("../tests/data/lore_branch_diff_target_ahead.jsonl").to_string())]);
-    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    let runner = Scripted::new(vec![(
+        0,
+        include_str!("../tests/data/lore_branch_diff_target_ahead.jsonl").to_string(),
+    )]);
+    let steps = LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: "t".into(),
+    };
     let files = branch_files(&steps, "swg-6").unwrap();
     assert_eq!(
         files,
@@ -816,7 +1033,14 @@ fn branch_diff_lists_only_the_source_files_when_the_target_moved_ahead() {
 /// Recorded with `lore --json branch diff main --source swg-74` after swg-74 was merged: nothing is listed.
 #[test]
 fn branch_diff_of_a_merged_branch_lists_nothing() {
-    let runner = Scripted::new(vec![(0, include_str!("../tests/data/lore_branch_diff_merged.jsonl").to_string())]);
-    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    let runner = Scripted::new(vec![(
+        0,
+        include_str!("../tests/data/lore_branch_diff_merged.jsonl").to_string(),
+    )]);
+    let steps = LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: "t".into(),
+    };
     assert!(branch_files(&steps, "swg-74").unwrap().is_empty());
 }

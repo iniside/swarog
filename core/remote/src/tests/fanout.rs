@@ -126,10 +126,7 @@ async fn fanout_state_separates_never_resolved_from_resolved_to_nothing() {
             }
         })
     });
-    let pool = Pool::with_factory(
-        list,
-        fanout_factory(recorder, Duration::ZERO, true, health_map(&[])),
-    );
+    let pool = Pool::with_factory(list, fanout_factory(recorder, Duration::ZERO, true, health_map(&[])));
 
     assert_eq!(pool.fanout_state(), FanoutState::Unresolved, "before any resolve");
 

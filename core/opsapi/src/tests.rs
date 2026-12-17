@@ -47,11 +47,12 @@ async fn opset_closures_compose() {
     let invoke: LocalInvoker = Arc::new(|ident, req| {
         Box::pin(async move {
             // Requires an identity, mirroring an AuthPlayer op.
-            let pid = ident
-                .user_id()
-                .ok_or_else(|| Error::invalid("no identity"))?;
-            Ok(format!(r#"{{"status":"ok","pid":"{pid}","echo":{}}}"#, String::from_utf8(req).unwrap())
-                .into_bytes())
+            let pid = ident.user_id().ok_or_else(|| Error::invalid("no identity"))?;
+            Ok(format!(
+                r#"{{"status":"ok","pid":"{pid}","echo":{}}}"#,
+                String::from_utf8(req).unwrap()
+            )
+            .into_bytes())
         })
     });
     let encode: EncodeFn = Arc::new(|resp| Ok((Some(resp.to_vec()), Status::Ok)));
@@ -79,9 +80,7 @@ async fn opset_closures_compose() {
     let mut path = PathArgs::new();
     path.insert("id".into(), "42".into());
     let wire_req = (op.binding.decode)(Some(b"123"), &path).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::user("alice"), wire_req)
-        .await
-        .unwrap();
+    let wire_resp = (op.local.invoke)(Identity::user("alice"), wire_req).await.unwrap();
     let (body, status) = (op.binding.encode)(&wire_resp).unwrap();
     assert_eq!(status, Status::Ok);
     let body = String::from_utf8(body.unwrap()).unwrap();

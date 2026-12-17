@@ -79,9 +79,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::{
-    ArgSource, DecodeFn, EncodeFn, Error, OpBinding, OpManifest, Operation, RouteBinding, Status,
-};
+use crate::{ArgSource, DecodeFn, EncodeFn, Error, OpBinding, OpManifest, Operation, RouteBinding, Status};
 
 /// The [`Operation`] an [`OpManifest`] declares — route + auth + success + the faithful
 /// `retry_mode` (carried through describe from the SAME `#[retry_safe]` authority the macro
@@ -146,8 +144,7 @@ fn decode(m: &OpManifest) -> DecodeFn {
 /// typed `<Method>Response`'s `status`/`err`/`value` fields.
 fn encode() -> EncodeFn {
     Arc::new(|resp: &[u8]| {
-        let v: Value =
-            serde_json::from_slice(resp).map_err(|e| Error::internal(e.to_string()))?;
+        let v: Value = serde_json::from_slice(resp).map_err(|e| Error::internal(e.to_string()))?;
         let obj = v
             .as_object()
             .ok_or_else(|| Error::internal("response envelope must be a json object"))?;
@@ -163,8 +160,7 @@ fn encode() -> EncodeFn {
         match obj.get("value") {
             // Key present (even `null`): the op returns a value → the domain body.
             Some(value) => {
-                let body =
-                    serde_json::to_vec(value).map_err(|e| Error::internal(e.to_string()))?;
+                let body = serde_json::to_vec(value).map_err(|e| Error::internal(e.to_string()))?;
                 Ok((Some(body), Status::Ok))
             }
             // Absent: a no-return op → 204.

@@ -3,8 +3,7 @@
 
 use bus::AnyTx;
 use notificationsapi::{
-    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES,
-    MAX_TITLE_BYTES,
+    MAX_ACTOR_HANDLE_BYTES, MAX_BODY_BYTES, MAX_FILE_BYTES, MAX_REPOSITORY_BYTES, MAX_SUBJECT_BYTES, MAX_TITLE_BYTES,
 };
 use reviewevents::Change;
 use sqlx::PgPool;
@@ -110,12 +109,18 @@ fn opened_asks_the_reviewers_unless_it_is_a_draft() {
     let fan = opened_fan(opened(0, &[REVIEWER, OTHER_REVIEWER]));
     assert_eq!(
         rows(&fan),
-        vec![row(REVIEWER, KIND_REVIEW_REQUESTED), row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)]
+        vec![
+            row(REVIEWER, KIND_REVIEW_REQUESTED),
+            row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)
+        ]
     );
     assert_eq!(fan.actor_handle, "Author#0001");
     assert_eq!(fan.subject, "mr-1");
     assert_eq!(fan.number, 3);
-    assert!(rows(&opened_fan(opened(1, &[REVIEWER]))).is_empty(), "a draft asks nobody");
+    assert!(
+        rows(&opened_fan(opened(1, &[REVIEWER]))).is_empty(),
+        "a draft asks nobody"
+    );
 }
 
 #[test]
@@ -123,15 +128,30 @@ fn ready_asks_every_reviewer() {
     let fan = updated_fan(updated(Change::Ready, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[]));
     assert_eq!(
         rows(&fan),
-        vec![row(REVIEWER, KIND_REVIEW_REQUESTED), row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)]
+        vec![
+            row(REVIEWER, KIND_REVIEW_REQUESTED),
+            row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)
+        ]
     );
 }
 
 #[test]
 fn set_reviewers_asks_only_the_added_ones_and_not_on_a_draft() {
-    let fan = updated_fan(updated(Change::Reviewers, 0, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
+    let fan = updated_fan(updated(
+        Change::Reviewers,
+        0,
+        AUTHOR,
+        &[REVIEWER, OTHER_REVIEWER],
+        &[OTHER_REVIEWER],
+    ));
     assert_eq!(rows(&fan), vec![row(OTHER_REVIEWER, KIND_REVIEW_REQUESTED)]);
-    let draft = updated_fan(updated(Change::Reviewers, 1, AUTHOR, &[REVIEWER, OTHER_REVIEWER], &[OTHER_REVIEWER]));
+    let draft = updated_fan(updated(
+        Change::Reviewers,
+        1,
+        AUTHOR,
+        &[REVIEWER, OTHER_REVIEWER],
+        &[OTHER_REVIEWER],
+    ));
     assert!(rows(&draft).is_empty(), "adding a reviewer to a draft asks nobody");
 }
 
@@ -153,7 +173,10 @@ fn a_comment_reaches_the_mentioned_the_author_and_the_reviewers() {
         ],
         "the commenting reviewer is the actor and gets nothing"
     );
-    assert_eq!((fan.body.as_str(), fan.file.as_str(), fan.line), ("looks fine", "src/lib.rs", 7));
+    assert_eq!(
+        (fan.body.as_str(), fan.file.as_str(), fan.line),
+        ("looks fine", "src/lib.rs", 7)
+    );
 }
 
 #[test]
@@ -161,7 +184,10 @@ fn a_comment_on_a_draft_skips_the_reviewers_but_not_the_author_or_a_mention() {
     let fan = commented_fan(commented(MENTIONED, 1, &[REVIEWER], &[OTHER_REVIEWER]));
     assert_eq!(
         rows(&fan),
-        vec![row(AUTHOR, KIND_REVIEW_COMMENTED), row(OTHER_REVIEWER, KIND_REVIEW_MENTIONED)]
+        vec![
+            row(AUTHOR, KIND_REVIEW_COMMENTED),
+            row(OTHER_REVIEWER, KIND_REVIEW_MENTIONED)
+        ]
     );
 }
 
@@ -176,7 +202,11 @@ fn a_review_tells_the_author_its_verdict_and_the_mentioned() {
     let changes = reviewed_fan(reviewed(reviewapi::VERDICT_REQUEST_CHANGES, &[]));
     assert_eq!(rows(&changes), vec![row(AUTHOR, KIND_REVIEW_CHANGES_REQUESTED)]);
     let unknown = reviewed_fan(reviewed("shrug", &[MENTIONED]));
-    assert_eq!(rows(&unknown), vec![row(MENTIONED, KIND_REVIEW_MENTIONED)], "no guessed author kind");
+    assert_eq!(
+        rows(&unknown),
+        vec![row(MENTIONED, KIND_REVIEW_MENTIONED)],
+        "no guessed author kind"
+    );
     let author_mentioned = reviewed_fan(reviewed(reviewapi::VERDICT_APPROVE, &[AUTHOR]));
     assert_eq!(
         rows(&author_mentioned),
@@ -313,7 +343,10 @@ async fn review_rows(pool: &PgPool, user_id: &str) -> Vec<ReviewRow> {
 /// Runs `deliver_fan` once in its own transaction, as the plane's delivery would.
 async fn deliver(svc: &std::sync::Arc<crate::service::Service>, pool: &PgPool, event_id: &str, fan: Fan) {
     let mut tx = pool.begin().await.unwrap();
-    let delivery = bus::Delivery { event_id, tx: AnyTx::new(&mut *tx) };
+    let delivery = bus::Delivery {
+        event_id,
+        tx: AnyTx::new(&mut *tx),
+    };
     deliver_fan(svc.clone(), delivery, fan)
         .await
         .expect("a review delivery must answer Ok(())");
@@ -370,7 +403,10 @@ async fn a_purged_user_still_listed_as_a_reviewer_is_skipped_and_the_rest_delive
     let event_id = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &purged, "Purged#0001")
+        .await
+        .unwrap();
     drop(conn);
 
     // review keeps a deleted reviewer's id in `reviewer_ids`.
@@ -378,7 +414,10 @@ async fn a_purged_user_still_listed_as_a_reviewer_is_skipped_and_the_rest_delive
     e.author_id = author.clone();
     deliver(&svc, &pool, &event_id, opened_fan(e)).await;
 
-    assert!(review_rows(&pool, &purged).await.is_empty(), "no row for a tombstoned reviewer");
+    assert!(
+        review_rows(&pool, &purged).await.is_empty(),
+        "no row for a tombstoned reviewer"
+    );
     let rows = review_rows(&pool, &live).await;
     assert_eq!(rows.len(), 1, "the live reviewer is still asked");
     assert_eq!(rows[0].0, KIND_REVIEW_REQUESTED);
@@ -545,17 +584,39 @@ async fn every_emitted_review_event_reaches_the_inbox_through_its_subscription()
         ("review.merged", authors[6].as_str(), KIND_REVIEW_MERGED),
     ];
     for (topic, recipient, kind) in expected {
-        let rows: Vec<(String, i64)> = review_rows(&pool, recipient).await.into_iter().map(|r| (r.0, r.6)).collect();
-        assert_eq!(rows, vec![(kind.to_string(), 3)], "{topic} is wired to the inbox and stores the number");
+        let rows: Vec<(String, i64)> = review_rows(&pool, recipient)
+            .await
+            .into_iter()
+            .map(|r| (r.0, r.6))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(kind.to_string(), 3)],
+            "{topic} is wired to the inbox and stores the number"
+        );
     }
     for (i, author) in authors[..2].iter().enumerate() {
-        assert!(review_rows(&pool, author).await.is_empty(), "author {i} acted and gets nothing");
+        assert!(
+            review_rows(&pool, author).await.is_empty(),
+            "author {i} acted and gets nothing"
+        );
     }
-    assert!(review_rows(&pool, &commenter).await.is_empty(), "the commenter gets nothing");
-    assert!(review_rows(&pool, &edited_reviewer).await.is_empty(), "an edit writes no row");
+    assert!(
+        review_rows(&pool, &commenter).await.is_empty(),
+        "the commenter gets nothing"
+    );
+    assert!(
+        review_rows(&pool, &edited_reviewer).await.is_empty(),
+        "an edit writes no row"
+    );
 
     let mut users: Vec<&str> = authors.iter().map(String::as_str).collect();
-    users.extend([opened_reviewer.as_str(), ready_reviewer.as_str(), commenter.as_str(), edited_reviewer.as_str()]);
+    users.extend([
+        opened_reviewer.as_str(),
+        ready_reviewer.as_str(),
+        commenter.as_str(),
+        edited_reviewer.as_str(),
+    ]);
     cleanup(&pool, &users).await;
     for author in &authors {
         let _ = asyncevents::testing::cleanup_events(&pool, "author_id", author).await;

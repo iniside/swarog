@@ -49,10 +49,7 @@ fn cargo(executable: PathBuf) -> ExitCode {
                     .join(format!("{}.txt", args[index + 1])),
             )
             .expect("public-api fixture snapshot");
-            for line in snapshot
-                .lines()
-                .filter(|line| !line.starts_with("# cargo-public-api"))
-            {
+            for line in snapshot.lines().filter(|line| !line.starts_with("# cargo-public-api")) {
                 println!("{line}");
             }
         } else {
@@ -94,16 +91,10 @@ fn cargo(executable: PathBuf) -> ExitCode {
     if control("route-fail") && args.join(" ").contains("routecheck") {
         return ExitCode::FAILURE;
     }
-    if control("advisory-fail")
-        && args.iter().any(|arg| arg == "public-api")
-        && args.iter().any(|arg| arg == "-p")
-    {
+    if control("advisory-fail") && args.iter().any(|arg| arg == "public-api") && args.iter().any(|arg| arg == "-p") {
         return ExitCode::FAILURE;
     }
-    if control("slow-fail")
-        && args.iter().any(|arg| arg == "mutants")
-        && !args.iter().any(|arg| arg == "--version")
-    {
+    if control("slow-fail") && args.iter().any(|arg| arg == "mutants") && !args.iter().any(|arg| arg == "--version") {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
@@ -217,9 +208,7 @@ fn sqlite_premise(args: &[String]) -> ExitCode {
     }
     if control("sqlite-stale") {
         // The crate left the lock.
-        eprintln!(
-            "error: package ID specification `libsqlite3-sys` did not match any packages"
-        );
+        eprintln!("error: package ID specification `libsqlite3-sys` did not match any packages");
         return ExitCode::from(101);
     }
     if control("sqlite-compiled") {
@@ -247,8 +236,7 @@ fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
     for entry in std::fs::read_dir(source).expect("read generated tree") {
         let path = entry.expect("generated entry").path();
         if path.is_file() {
-            std::fs::copy(&path, target.join(path.file_name().unwrap()))
-                .expect("copy generated file");
+            std::fs::copy(&path, target.join(path.file_name().unwrap())).expect("copy generated file");
         }
     }
 }

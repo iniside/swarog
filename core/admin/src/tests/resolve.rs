@@ -9,7 +9,10 @@ use super::support::*;
 #[tokio::test]
 async fn an_unimplemented_row_or_tool_action_is_no_write_affordance() {
     let decl = contribution("list", Point::Page("users".to_string()), Role::Viewer);
-    let points = [ActionPoint::TableRow("list".to_string()), ActionPoint::PanelTool("list".to_string())];
+    let points = [
+        ActionPoint::TableRow("list".to_string()),
+        ActionPoint::PanelTool("list".to_string()),
+    ];
     for point in points {
         for (implemented, want) in [(false, PanelState::Ok), (true, PanelState::Readonly)] {
             let action = action_decl("ban", point.clone(), implemented);
@@ -25,16 +28,30 @@ async fn an_unimplemented_row_or_tool_action_is_no_write_affordance() {
 /// copy it is stale on that copy, the error kept.
 #[tokio::test]
 async fn a_page_panel_answering_column_cells_is_an_error_or_stale_on_its_cache() {
-    let cells = || answer(Primitive::ColumnCells(BTreeMap::from([("p-1".to_string(), text("12"))])));
+    let cells = || {
+        answer(Primitive::ColumnCells(BTreeMap::from([(
+            "p-1".to_string(),
+            text("12"),
+        )])))
+    };
     let cold = contribution("summary", Point::Page("users".to_string()), Role::Viewer);
     let (engine, rec) = single(cold.clone(), Vec::new(), true, cells()).await;
     let view = resolve(&engine, &cold).await;
     assert_eq!(view.state, PanelState::Error);
     assert!(view.body.is_none());
-    assert!(view.error.as_deref().is_some_and(|e| e.contains("answered ColumnCells")), "{:?}", view.error);
+    assert!(
+        view.error
+            .as_deref()
+            .is_some_and(|e| e.contains("answered ColumnCells")),
+        "{:?}",
+        view.error
+    );
     assert_eq!(rec.calls().len(), 1);
 
-    let warm = ContributionDecl { cache_ttl_s: Some(3600), ..cold };
+    let warm = ContributionDecl {
+        cache_ttl_s: Some(3600),
+        ..cold
+    };
     let props = Primitive::PropertyList(PropertyList {
         items: vec![("Level".to_string(), text("12"))],
         columns: 1,
@@ -42,12 +59,26 @@ async fn a_page_panel_answering_column_cells_is_an_error_or_stale_on_its_cache()
         code: None,
     });
     let (engine, rec) = single(warm.clone(), Vec::new(), true, answer(props.clone())).await;
-    assert_eq!(resolve(&engine, &warm).await.state, PanelState::Ok, "the first answer is cached");
+    assert_eq!(
+        resolve(&engine, &warm).await.state,
+        PanelState::Ok,
+        "the first answer is cached"
+    );
     rec.answer("summary", cells());
     let view = resolve(&engine, &warm).await;
     assert_eq!(view.state, PanelState::Stale);
-    assert_eq!(view.body.map(|b| b.primitive), Some(props), "the cached copy, never the cells");
-    assert!(view.error.as_deref().is_some_and(|e| e.contains("answered ColumnCells")), "{:?}", view.error);
+    assert_eq!(
+        view.body.map(|b| b.primitive),
+        Some(props),
+        "the cached copy, never the cells"
+    );
+    assert!(
+        view.error
+            .as_deref()
+            .is_some_and(|e| e.contains("answered ColumnCells")),
+        "{:?}",
+        view.error
+    );
 }
 
 /// A table or queue filter on a key its tab declares draws; one on a key it does not declare
@@ -73,27 +104,48 @@ async fn a_panel_filter_on_an_undeclared_key_is_an_error() {
             selected: String::new(),
             items: Vec::new(),
             item_label: "Id".to_string(),
-            item_noun: controlplane::Noun { one: "item".to_string(), many: "items".to_string() },
+            item_noun: controlplane::Noun {
+                one: "item".to_string(),
+                many: "items".to_string(),
+            },
             columns: Vec::new(),
-            page: PageInfo { next_cursor: None, size: 25, total: None },
+            page: PageInfo {
+                next_cursor: None,
+                size: 25,
+                total: None,
+            },
             filters: keys.iter().map(|k| filter(k)).collect(),
             search_placeholder: None,
             selectable: false,
         }))
     };
     let (kind, tab, tab_label) = ("user".to_string(), "items".to_string(), "Items".to_string());
-    let point = Point::EntityTab { kind, tab, tab_label, columns: 1, params: vec!["owner".to_string()] };
+    let point = Point::EntityTab {
+        kind,
+        tab,
+        tab_label,
+        columns: 1,
+        params: vec!["owner".to_string()],
+    };
     let decl = contribution("items", point, Role::Viewer);
     let (engine, rec) = single(decl.clone(), Vec::new(), false, table(&["owner"])).await;
     let view = resolve(&engine, &decl).await;
-    assert_eq!(view.state, PanelState::Ok, "a declared filter key draws: {:?}", view.error);
+    assert_eq!(
+        view.state,
+        PanelState::Ok,
+        "a declared filter key draws: {:?}",
+        view.error
+    );
 
     for (what, body) in [("table", table(&["owner", "type"])), ("queue", queue(&["type"]))] {
         rec.answer("items", body);
         let view = resolve(&engine, &decl).await;
         assert_eq!(view.state, PanelState::Error, "{what}");
         assert!(view.body.is_none(), "{what}");
-        let named = view.error.as_deref().is_some_and(|e| e.contains("filter \"type\" is not a param"));
+        let named = view
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("filter \"type\" is not a param"));
         assert!(named, "{what}: {:?}", view.error);
     }
 }
@@ -103,8 +155,14 @@ async fn a_panel_filter_on_an_undeclared_key_is_an_error() {
 #[tokio::test]
 async fn a_panel_answering_a_linked_and_labelled_cell_is_an_error() {
     let decl = contribution("summary", Point::Page("users".to_string()), Role::Viewer);
-    let both = Cell { label: Some(user_ref("p-1")), ..user_link("p-1", "p-1") };
-    let nested = Cell { more: vec![both.clone()], ..text("Level 12") };
+    let both = Cell {
+        label: Some(user_ref("p-1")),
+        ..user_link("p-1", "p-1")
+    };
+    let nested = Cell {
+        more: vec![both.clone()],
+        ..text("Level 12")
+    };
     for (c, at) in [(both, "top"), (nested, "more")] {
         let props = Primitive::PropertyList(PropertyList {
             items: vec![("Owner".to_string(), c)],
@@ -117,7 +175,10 @@ async fn a_panel_answering_a_linked_and_labelled_cell_is_an_error() {
         assert_eq!(view.state, PanelState::Error, "{at}");
         assert!(view.body.is_none(), "{at}");
         let error = view.error.as_deref();
-        assert!(error.is_some_and(|e| e.contains("both a link and a label")), "{at}: {error:?}");
+        assert!(
+            error.is_some_and(|e| e.contains("both a link and a label")),
+            "{at}: {error:?}"
+        );
     }
 }
 
@@ -138,9 +199,16 @@ async fn panel_queries_differing_only_in_refs_cache_apart() {
     let (engine, rec) = single(decl.clone(), Vec::new(), true, answer(props)).await;
     assert_eq!(resolve_refs(&engine, &decl, &["a", "b"]).await.state, PanelState::Ok);
 
-    rec.answer("summary", Answer::Fail(opsapi::Error::unavailable("summary store down")));
+    rec.answer(
+        "summary",
+        Answer::Fail(opsapi::Error::unavailable("summary store down")),
+    );
     for refs in [&["ab"][..], &[]] {
-        assert_eq!(resolve_refs(&engine, &decl, refs).await.state, PanelState::Error, "refs {refs:?}");
+        assert_eq!(
+            resolve_refs(&engine, &decl, refs).await.state,
+            PanelState::Error,
+            "refs {refs:?}"
+        );
     }
     assert_eq!(resolve_refs(&engine, &decl, &["a", "b"]).await.state, PanelState::Stale);
 }
@@ -149,7 +217,10 @@ async fn panel_queries_differing_only_in_refs_cache_apart() {
 #[tokio::test]
 async fn an_empty_kpi_tiles_answer_resolves_empty() {
     let decl = contribution("tiles", Point::Page("overview".to_string()), Role::Viewer);
-    for (tiles, want) in [(Vec::new(), PanelState::Empty), (vec![kpi_tile(vec![1.0], None)], PanelState::Ok)] {
+    for (tiles, want) in [
+        (Vec::new(), PanelState::Empty),
+        (vec![kpi_tile(vec![1.0], None)], PanelState::Ok),
+    ] {
         let count = tiles.len();
         let (engine, _) = single(decl.clone(), Vec::new(), false, answer(Primitive::KpiTiles(tiles))).await;
         assert_eq!(resolve(&engine, &decl).await.state, want, "{count} tile(s)");
@@ -161,7 +232,10 @@ async fn an_empty_kpi_tiles_answer_resolves_empty() {
 #[tokio::test]
 async fn every_kpi_tiles_tile_is_made_finite() {
     let decl = contribution("tiles", Point::Page("overview".to_string()), Role::Viewer);
-    let tiles = vec![kpi_tile(vec![1.0], None), kpi_tile(vec![f64::NAN, 2.0], Some((f64::INFINITY, 10.0)))];
+    let tiles = vec![
+        kpi_tile(vec![1.0], None),
+        kpi_tile(vec![f64::NAN, 2.0], Some((f64::INFINITY, 10.0))),
+    ];
     let (engine, _) = single(decl.clone(), Vec::new(), false, answer(Primitive::KpiTiles(tiles))).await;
     let view = resolve(&engine, &decl).await;
     let Some(Primitive::KpiTiles(tiles)) = view.body.map(|b| b.primitive) else {
@@ -179,10 +253,20 @@ async fn a_two_column_entity_tab_draws_a_grid() {
     let cookie = operator_cookie(&pool, &user).await;
     let tab = |id: &str, columns: u8| {
         let (kind, tab, tab_label, params) = ("user".to_string(), id.to_string(), id.to_string(), Vec::new());
-        let point = Point::EntityTab { kind, tab, tab_label, columns, params };
+        let point = Point::EntityTab {
+            kind,
+            tab,
+            tab_label,
+            columns,
+            params,
+        };
         contribution(id, point, Role::Viewer)
     };
-    let kind = EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
+    let kind = EntityKindDecl {
+        kind: "user".to_string(),
+        label: "User".to_string(),
+        icon: String::new(),
+    };
     let manifest = Manifest {
         entity_kinds: vec![kind],
         ..module("users", vec![tab("stats", 2), tab("notes", 1)], Vec::new(), false)
@@ -219,10 +303,23 @@ async fn a_row_is_clickable_only_when_its_kind_has_an_entity_header() {
 
     let (status, raw) = portal_get(&engine, &st, &cookie, USERS_PANEL).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1">"#), "{raw}");
-    assert!(raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-2">"#), "{raw}");
-    assert_eq!(raw.matches(r#"<tr class="clickable""#).count(), 2, "only the user rows open a page: {raw}");
-    assert!(!raw.contains("&#x2f;e&#x2f;guild"), "a kind with no EntityHeader has no entity page: {raw}");
+    assert!(
+        raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1">"#),
+        "{raw}"
+    );
+    assert!(
+        raw.contains(r#"<tr class="clickable" data-href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-2">"#),
+        "{raw}"
+    );
+    assert_eq!(
+        raw.matches(r#"<tr class="clickable""#).count(),
+        2,
+        "only the user rows open a page: {raw}"
+    );
+    assert!(
+        !raw.contains("&#x2f;e&#x2f;guild"),
+        "a kind with no EntityHeader has no entity page: {raw}"
+    );
     let menu = r#"data-menu-url="&#x2f;admin&#x2f;_menu&#x2f;guild&#x2f;g-7""#;
     assert!(raw.contains(menu), "the guild row keeps its menu: {raw}");
 
@@ -252,33 +349,60 @@ async fn a_row_menu_group_of_a_down_module_is_unavailable_and_disabled() {
     let engine = Arc::new(Engine::new());
     let sources = [("accounts-svc", accounts.clone()), ("wallet-svc", wallet.clone())]
         .into_iter()
-        .map(|(peer, face)| Source { peer: peer.to_string(), face })
+        .map(|(peer, face)| Source {
+            peer: peer.to_string(),
+            face,
+        })
         .collect();
     engine.install(Snapshot::seeded(sources, None));
     refresh_once(&engine).await;
     wallet.down.store(true, std::sync::atomic::Ordering::SeqCst);
     refresh_once(&engine).await;
     assert!(engine.snapshot().module_ok("accounts"));
-    assert!(!engine.snapshot().module_ok("wallet"), "wallet keeps its last-good manifest, unhealthy");
+    assert!(
+        !engine.snapshot().module_ok("wallet"),
+        "wallet keeps its last-good manifest, unhealthy"
+    );
 
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.starts_with(r#"<div class="menu" data-menu-popup="" data-state="ok">"#), "{raw}");
+    assert!(
+        raw.starts_with(r#"<div class="menu" data-menu-popup="" data-state="ok">"#),
+        "{raw}"
+    );
     let unavailable = r#"<span style="color:var(--err)">unavailable</span>"#;
     let (accounts_group, wallet_group) = raw.split_once(r#"<div class="menu-sep">"#).expect("two groups");
-    assert!(accounts_group.contains("<span>accounts</span>") && !accounts_group.contains(unavailable), "{raw}");
-    assert!(accounts_group.contains(r#"<button type="button" class="menu-item""#), "{raw}");
-    assert!(accounts_group.contains(r#"<div class="menu-group" data-state="ok">"#), "{raw}");
+    assert!(
+        accounts_group.contains("<span>accounts</span>") && !accounts_group.contains(unavailable),
+        "{raw}"
+    );
+    assert!(
+        accounts_group.contains(r#"<button type="button" class="menu-item""#),
+        "{raw}"
+    );
+    assert!(
+        accounts_group.contains(r#"<div class="menu-group" data-state="ok">"#),
+        "{raw}"
+    );
     assert!(!accounts_group.contains(r#"data-state="error""#), "{raw}");
-    assert!(wallet_group.contains(r#"<div class="menu-group" data-state="error">"#), "{raw}");
-    assert!(wallet_group.contains("<span>wallet</span>") && wallet_group.contains(unavailable), "{raw}");
+    assert!(
+        wallet_group.contains(r#"<div class="menu-group" data-state="error">"#),
+        "{raw}"
+    );
+    assert!(
+        wallet_group.contains("<span>wallet</span>") && wallet_group.contains(unavailable),
+        "{raw}"
+    );
     assert!(
         wallet_group.contains(
             r#"<div class="menu-item disabled" title="wallet module unavailable" data-refused-action="wallet/grant" data-refusal="module-down">"#
         ),
         "{raw}"
     );
-    assert!(!wallet_group.contains("<button"), "a down module's item is not actionable: {raw}");
+    assert!(
+        !wallet_group.contains("<button"),
+        "a down module's item is not actionable: {raw}"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -294,18 +418,33 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     let user = uniq("t-root-incomplete");
     let cookie = operator_cookie(&pool, &user).await;
     let row_action = |id: &str| action_decl(id, ActionPoint::RowAction("user".to_string()), true);
-    let face = |name: &str, action: &str| flaky(vec![Recording::new(module(name, Vec::new(), vec![row_action(action)], true), &[])]);
+    let face = |name: &str, action: &str| {
+        flaky(vec![Recording::new(
+            module(name, Vec::new(), vec![row_action(action)], true),
+            &[],
+        )])
+    };
     let (accounts, wallet) = (face("accounts", "suspend"), face("wallet", "grant"));
     wallet.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let engine = Arc::new(Engine::new());
-    let sources = [("accounts-svc", accounts), ("wallet-svc", wallet.clone()), ("empty-svc", flaky(Vec::new()))]
-        .into_iter()
-        .map(|(peer, face)| Source { peer: peer.to_string(), face })
-        .collect();
+    let sources = [
+        ("accounts-svc", accounts),
+        ("wallet-svc", wallet.clone()),
+        ("empty-svc", flaky(Vec::new())),
+    ]
+    .into_iter()
+    .map(|(peer, face)| Source {
+        peer: peer.to_string(),
+        face,
+    })
+    .collect();
     engine.install(Snapshot::seeded(sources, None));
     refresh_once(&engine).await;
     assert!(engine.snapshot().module_ok("accounts"));
-    assert!(engine.snapshot().route("wallet").is_none(), "wallet-svc has never answered");
+    assert!(
+        engine.snapshot().route("wallet").is_none(),
+        "wallet-svc has never answered"
+    );
     assert!(!engine.snapshot().complete());
 
     let page_root = |state: &str| format!(r#"<div class="app" data-state="{state}">"#);
@@ -316,8 +455,14 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{menu}");
     assert!(menu.starts_with(&menu_root("error")), "{menu}");
-    assert!(menu.contains(r#"<div class="menu-group" data-state="ok"><span>accounts</span>"#), "{menu}");
-    assert!(!menu.contains("<span>wallet</span>"), "a source that never answered draws no group: {menu}");
+    assert!(
+        menu.contains(r#"<div class="menu-group" data-state="ok"><span>accounts</span>"#),
+        "{menu}"
+    );
+    assert!(
+        !menu.contains("<span>wallet</span>"),
+        "a source that never answered draws no group: {menu}"
+    );
 
     wallet.down.store(false, std::sync::atomic::Ordering::SeqCst);
     refresh_once(&engine).await;
@@ -327,7 +472,10 @@ async fn a_source_that_never_answered_marks_the_page_and_menu_root_error() {
     assert!(page.contains(&page_root("ok")), "{page}");
     let (status, menu) = portal_get(&engine, &st, &cookie, "/admin/_menu/user/p-1").await;
     assert_eq!(status, StatusCode::OK, "{menu}");
-    assert!(menu.starts_with(&menu_root("ok")) && menu.contains("<span>wallet</span>"), "{menu}");
+    assert!(
+        menu.starts_with(&menu_root("ok")) && menu.contains("<span>wallet</span>"),
+        "{menu}"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -340,16 +488,30 @@ async fn a_tab_of_a_down_module_draws_the_error_dot() {
     let (_ctx, st) = wired(&pool, false, true).await;
     let user = uniq("t-tab-down");
     let cookie = operator_cookie(&pool, &user).await;
-    let accounts = user_owner(module("accounts", vec![user_tab("profile", "profile")], Vec::new(), true));
+    let accounts = user_owner(module(
+        "accounts",
+        vec![user_tab("profile", "profile")],
+        Vec::new(),
+        true,
+    ));
     let accounts = flaky(vec![Recording::new(accounts, &[])]);
-    let count = Point::EntityTabCount { kind: "user".to_string(), tab: "wallet".to_string() };
-    let wallet_tab = vec![user_tab("balances", "wallet"), contribution("balance-count", count, Role::Viewer)];
+    let count = Point::EntityTabCount {
+        kind: "user".to_string(),
+        tab: "wallet".to_string(),
+    };
+    let wallet_tab = vec![
+        user_tab("balances", "wallet"),
+        contribution("balance-count", count, Role::Viewer),
+    ];
     let wallet = module("wallet", wallet_tab, Vec::new(), true);
     let wallet = flaky(vec![Recording::new(wallet, &[])]);
     let engine = Arc::new(Engine::new());
     let sources = [("accounts-svc", accounts.clone()), ("wallet-svc", wallet.clone())]
         .into_iter()
-        .map(|(peer, face)| Source { peer: peer.to_string(), face: face as Arc<dyn controlplane::ControlPlane> })
+        .map(|(peer, face)| Source {
+            peer: peer.to_string(),
+            face: face as Arc<dyn controlplane::ControlPlane>,
+        })
         .collect();
     engine.install(Snapshot::seeded(sources, None));
     refresh_once(&engine).await;
@@ -377,11 +539,24 @@ async fn a_readonly_decl_forces_the_readonly_state_with_its_text() {
     let user = uniq("t-readonly-decl");
     let cookie = operator_cookie(&pool, &user).await;
     let reason = "Read-only: storage exposes saves for inspection only.";
-    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..user_tab("saves", "saves") };
-    let storage = user_owner(module("storage", vec![saves, user_tab("quota", "quota")], Vec::new(), true));
+    let saves = ContributionDecl {
+        readonly: Some(reason.to_string()),
+        ..user_tab("saves", "saves")
+    };
+    let storage = user_owner(module(
+        "storage",
+        vec![saves, user_tab("quota", "quota")],
+        Vec::new(),
+        true,
+    ));
     let props = || {
         let items = vec![("Slots".to_string(), text("3"))];
-        Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: None })
+        Primitive::PropertyList(PropertyList {
+            items,
+            columns: 1,
+            item: None,
+            code: None,
+        })
     };
     let storage = Recording::new(storage, &[("saves", answer(props())), ("quota", answer(props()))]);
     let engine = Arc::new(sourced(vec![storage as Arc<dyn controlplane::Provider>]).await);
@@ -394,7 +569,10 @@ async fn a_readonly_decl_forces_the_readonly_state_with_its_text() {
 
     let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/saves?entity=user:p-1").await;
     assert!(raw.contains(r#"data-state="readonly""#), "{raw}");
-    assert!(raw.contains(&format!("{reason}</div>")), "the declared text is the banner: {raw}");
+    assert!(
+        raw.contains(&format!("{reason}</div>")),
+        "the declared text is the banner: {raw}"
+    );
     assert!(!raw.contains("does not accept remote edits"), "{raw}");
     let (_, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/storage/quota?entity=user:p-1").await;
     assert!(raw.contains(r#"data-state="ok""#), "{raw}");
@@ -411,7 +589,14 @@ async fn only_the_selected_tabs_tiles_draw_above_its_panels() {
     let user = uniq("t-tab-tiles");
     let cookie = operator_cookie(&pool, &user).await;
     let tile = |id: &str, kind: &str, tab: &str| {
-        contribution(id, Point::EntityTabTile { kind: kind.to_string(), tab: tab.to_string() }, Role::Viewer)
+        contribution(
+            id,
+            Point::EntityTabTile {
+                kind: kind.to_string(),
+                tab: tab.to_string(),
+            },
+            Role::Viewer,
+        )
     };
     let contributions = vec![
         user_tab("items", "items"),
@@ -426,8 +611,13 @@ async fn only_the_selected_tabs_tiles_draw_above_its_panels() {
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/e/user/p-1?tab=items").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let url = |id: &str| format!("&#x2f;admin&#x2f;_panel&#x2f;inventory&#x2f;{id}?");
-    let at = raw.find(r#"<div class="grid g-tiles""#).unwrap_or_else(|| panic!("a tiles row in {raw}"));
-    let row = &raw[at..at + raw[at..].find(&url("items")).expect("the tab's panel follows its tiles")];
+    let at = raw
+        .find(r#"<div class="grid g-tiles""#)
+        .unwrap_or_else(|| panic!("a tiles row in {raw}"));
+    let row = &raw[at..at
+        + raw[at..]
+            .find(&url("items"))
+            .expect("the tab's panel follows its tiles")];
     assert!(row.contains(&url("items-tile")), "{row}");
     for other in ["history-tile", "guild-tile"] {
         assert!(!raw.contains(&url(other)), "{other} draws on the items tab: {raw}");
@@ -445,11 +635,19 @@ async fn a_tool_on_a_readonly_contribution_is_disabled_and_its_post_refused() {
     let user = uniq("t-readonly-tool");
     let cookie = operator_cookie(&pool, &user).await;
     let reason = "Read-only: storage exposes saves for inspection only.";
-    let saves = ContributionDecl { readonly: Some(reason.to_string()), ..user_tab("saves", "saves") };
+    let saves = ContributionDecl {
+        readonly: Some(reason.to_string()),
+        ..user_tab("saves", "saves")
+    };
     let wipe = action_decl("wipe", ActionPoint::PanelTool("saves".to_string()), true);
     let storage = user_owner(module("storage", vec![saves], vec![wipe], true));
     let items = vec![("Slots".to_string(), text("3"))];
-    let props = Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: None });
+    let props = Primitive::PropertyList(PropertyList {
+        items,
+        columns: 1,
+        item: None,
+        code: None,
+    });
     let storage = Recording::new(storage, &[("saves", answer(props))]);
     let engine = Arc::new(sourced(vec![storage.clone() as Arc<dyn controlplane::Provider>]).await);
 
@@ -458,8 +656,11 @@ async fn a_tool_on_a_readonly_contribution_is_disabled_and_its_post_refused() {
     let (status, raw) = portal_post(&engine, &st, &cookie, "/admin/_action/storage/wipe", "_csrf=csrf").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{raw}");
     assert!(raw.contains(reason), "{raw}");
-    assert_eq!(storage.invokes.load(Ordering::SeqCst), 0, "a refused write never reaches the provider");
+    assert_eq!(
+        storage.invokes.load(Ordering::SeqCst),
+        0,
+        "a refused write never reaches the provider"
+    );
 
     cleanup_user(&pool, &user).await;
 }
-

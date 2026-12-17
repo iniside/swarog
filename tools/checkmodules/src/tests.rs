@@ -53,10 +53,7 @@ fn split_fleet_matches_cmd_dirs() {
 /// why the monolith deliberately excludes it.
 #[test]
 fn monolith_hosts_every_modules_dir() {
-    let monolith_names: BTreeSet<String> = monolith_modules()
-        .iter()
-        .map(|m| m.name().to_string())
-        .collect();
+    let monolith_names: BTreeSet<String> = monolith_modules().iter().map(|m| m.name().to_string()).collect();
 
     let modules_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
     let from_fs: BTreeSet<String> = std::fs::read_dir(&modules_dir)
@@ -177,8 +174,8 @@ fn http_domains_needing_a_stub(workspace_root: &Path) -> BTreeSet<String> {
             let sources = rpc_contract_model::contract_sources(&src)
                 .unwrap_or_else(|e| panic!("failed to list {}: {e}", src.display()));
             let has_http = sources.iter().any(|path| {
-                let text = std::fs::read_to_string(path)
-                    .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+                let text =
+                    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
                 text.lines().any(|line| {
                     let t = line.trim_start();
                     !t.starts_with("//") && t.contains("#[http(")

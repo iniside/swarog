@@ -41,7 +41,6 @@ fn parse_cursor_refuses_a_malformed_cursor() {
     }
 }
 
-
 // ============================================================================
 // The provider over its service: the panels' data mapping and every REAL action's
 // success and failure path. The cursor rule is above; the input and id caps are the
@@ -152,13 +151,23 @@ fn a_row_shows_its_tab_and_only_that_tabs_actions() {
     for (state, attempts, last_error, shown, actions) in [
         (STATE_PENDING, 0, None, "pending", vec!["cancel"]),
         (STATE_PENDING, 1, None, "pending", vec!["cancel"]),
-        (STATE_PENDING, 1, failed, "retrying", vec!["retry-now", "park", "cancel"]),
+        (
+            STATE_PENDING,
+            1,
+            failed,
+            "retrying",
+            vec!["retry-now", "park", "cancel"],
+        ),
         (STATE_PARKED, 3, failed, "parked", vec!["resume", "cancel-parked"]),
         (STATE_SENT, 1, None, "sent", vec![]),
         (STATE_CANCELLED, 0, None, "cancelled", vec![]),
     ] {
         let row = listed(state, attempts, last_error);
-        assert_eq!(shown_state(&row), shown, "{state} after {attempts} attempts, last error {last_error:?}");
+        assert_eq!(
+            shown_state(&row),
+            shown,
+            "{state} after {attempts} attempts, last error {last_error:?}"
+        );
         assert_eq!(row_actions(shown_state(&row)), actions, "{shown}");
     }
 }
@@ -181,7 +190,12 @@ fn next_attempt_is_relative_and_now_once_due() {
 
 #[test]
 fn the_attention_tab_counts_retrying_and_parked() {
-    let stats = OutboxStats { pending: 1, retrying: 2, parked: 4, sent_24h: 8 };
+    let stats = OutboxStats {
+        pending: 1,
+        retrying: 2,
+        parked: 4,
+        sent_24h: 8,
+    };
     assert_eq!(tab_counts(&stats), [6, 1, 2, 4, 8]);
 }
 
@@ -190,21 +204,44 @@ fn the_attention_tab_counts_retrying_and_parked() {
 async fn refusals_decided_before_the_store() {
     let p = offline();
     let status = |r: Result<InvokeOutcome, opsapi::Error>| r.expect_err("refused").status;
-    assert_eq!(status(p.invoke(call("pause-sending", &[], Some(ID), None)).await), Status::Forbidden);
+    assert_eq!(
+        status(p.invoke(call("pause-sending", &[], Some(ID), None)).await),
+        Status::Forbidden
+    );
     for action in ["retry-now", "park", "cancel-parked"] {
-        assert_eq!(status(p.invoke(call(action, &[], None, None)).await), Status::Invalid, "{action} needs a row");
+        assert_eq!(
+            status(p.invoke(call(action, &[], None, None)).await),
+            Status::Invalid,
+            "{action} needs a row"
+        );
     }
     assert_eq!(status(p.invoke(call("nope", &[], None, None)).await), Status::NotFound);
     assert_eq!(status(p.invoke(call("cancel", &[], None, None)).await), Status::Invalid);
     assert_eq!(status(p.invoke(call("resume", &[], None, None)).await), Status::Invalid);
-    assert_eq!(status(p.invoke(call("test-send", &[("to", "a@example.com")], None, None)).await), Status::Invalid);
-    match p.invoke(call("test-send", &[("to", "not an address")], None, Some("r1"))).await.unwrap() {
+    assert_eq!(
+        status(
+            p.invoke(call("test-send", &[("to", "a@example.com")], None, None))
+                .await
+        ),
+        Status::Invalid
+    );
+    match p
+        .invoke(call("test-send", &[("to", "not an address")], None, Some("r1")))
+        .await
+        .unwrap()
+    {
         InvokeOutcome::FieldErrors(errors) => assert_eq!(errors.keys().collect::<Vec<_>>(), ["to"]),
         other => panic!("a bad recipient is a field error, got {other:?}"),
     }
-    let panel = p.panel(query("outbox", Some("failed"), None)).await.expect_err("unknown state");
+    let panel = p
+        .panel(query("outbox", Some("failed"), None))
+        .await
+        .expect_err("unknown state");
     assert_eq!(panel.status, Status::Invalid);
-    assert_eq!(p.panel(query("nope", None, None)).await.expect_err("unknown").status, Status::NotFound);
+    assert_eq!(
+        p.panel(query("nope", None, None)).await.expect_err("unknown").status,
+        Status::NotFound
+    );
     let mut other = prepare(Some(ID));
     other.action = "resume".to_string();
     assert_eq!(p.prepare(other).await.expect_err("unprepared").status, Status::NotFound);
@@ -231,9 +268,18 @@ async fn a_test_send_queues_once_per_request_and_refuses_a_second_recipient() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!((recipient.as_str(), kind.as_str()), ("ops@example.com", "admin.test"), "stored trimmed");
-    assert!(matches!(send("ops@example.com").await.unwrap(), InvokeOutcome::NoOp { .. }), "a repeat is a no-op");
-    let conflict = send("other@example.com").await.expect_err("another recipient under one request");
+    assert_eq!(
+        (recipient.as_str(), kind.as_str()),
+        ("ops@example.com", "admin.test"),
+        "stored trimmed"
+    );
+    assert!(
+        matches!(send("ops@example.com").await.unwrap(), InvokeOutcome::NoOp { .. }),
+        "a repeat is a no-op"
+    );
+    let conflict = send("other@example.com")
+        .await
+        .expect_err("another recipient under one request");
     assert_eq!(conflict.status, Status::Conflict);
 }
 
@@ -250,17 +296,37 @@ async fn cancel_prepares_from_the_row_then_moves_a_pending_row_once() {
 
     match p.prepare(prepare(Some(&id))).await.unwrap() {
         Then::Confirm(spec) => {
-            let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
-            assert_eq!(impact, [("Recipient", "user@example.com"), ("Template", "verification")]);
+            let impact: Vec<_> = spec
+                .impact
+                .iter()
+                .map(|(k, c)| (k.as_str(), c.value.as_str()))
+                .collect();
+            assert_eq!(
+                impact,
+                [("Recipient", "user@example.com"), ("Template", "verification")]
+            );
         }
         other => panic!("cancel prepares a confirm, got {other:?}"),
     }
-    assert!(matches!(p.invoke(call("cancel", &[], Some(&id), None)).await.unwrap(), InvokeOutcome::Ok { .. }));
+    assert!(matches!(
+        p.invoke(call("cancel", &[], Some(&id), None)).await.unwrap(),
+        InvokeOutcome::Ok { .. }
+    ));
     assert_eq!(row_of(&pool, &key).await.0, STATE_CANCELLED);
-    assert!(matches!(p.invoke(call("cancel", &[], Some(&id), None)).await.unwrap(), InvokeOutcome::NoOp { .. }));
+    assert!(matches!(
+        p.invoke(call("cancel", &[], Some(&id), None)).await.unwrap(),
+        InvokeOutcome::NoOp { .. }
+    ));
 
-    sqlx::query("DELETE FROM mail.outbox WHERE idempotency_key = $1").bind(&key).execute(&pool).await.unwrap();
-    assert_eq!(p.prepare(prepare(Some(&id))).await.expect_err("gone").status, Status::NotFound);
+    sqlx::query("DELETE FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        p.prepare(prepare(Some(&id))).await.expect_err("gone").status,
+        Status::NotFound
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -274,14 +340,20 @@ async fn resume_moves_a_parked_row_once() {
     enqueue(&svc, &pool, &mail_of(&key, "hello")).await;
     let id = id_of(&pool, &key).await;
     // Not parked yet: a resume of a pending row moves nothing.
-    assert!(matches!(p.invoke(call("resume", &[], Some(&id), None)).await.unwrap(), InvokeOutcome::NoOp { .. }));
+    assert!(matches!(
+        p.invoke(call("resume", &[], Some(&id), None)).await.unwrap(),
+        InvokeOutcome::NoOp { .. }
+    ));
 
     sqlx::query("UPDATE mail.outbox SET state = 'parked' WHERE idempotency_key = $1")
         .bind(&key)
         .execute(&pool)
         .await
         .unwrap();
-    assert!(matches!(p.invoke(call("resume", &[], Some(&id), None)).await.unwrap(), InvokeOutcome::Ok { .. }));
+    assert!(matches!(
+        p.invoke(call("resume", &[], Some(&id), None)).await.unwrap(),
+        InvokeOutcome::Ok { .. }
+    ));
     assert_eq!(row_of(&pool, &key).await.0, STATE_PENDING);
 }
 
@@ -318,7 +390,13 @@ async fn resume_clears_last_error_so_the_row_lists_as_pending() {
         (OutboxTab::Attention, false),
         (OutboxTab::Parked, false),
     ] {
-        let listing = OutboxListing { tab, needle: Some(&id), kind: None, after: None, limit: 10 };
+        let listing = OutboxListing {
+            tab,
+            needle: Some(&id),
+            kind: None,
+            after: None,
+            limit: 10,
+        };
         let (_, rows) = svc.outbox_page(&listing).await.unwrap();
         assert_eq!(rows.iter().any(|r| r.id == id), listed, "{tab:?} tab");
     }
@@ -342,7 +420,9 @@ async fn the_outbox_maps_a_row_and_drops_the_total_when_narrowed() {
     let narrowed: WorkQueue = queue(p.panel(query("outbox", Some("pending"), Some(&id))).await.unwrap());
     assert_eq!(narrowed.selected, "pending");
     assert_eq!(narrowed.page.total, None, "a search has no total");
-    let [item] = narrowed.items.as_slice() else { panic!("the id search finds its one row") };
+    let [item] = narrowed.items.as_slice() else {
+        panic!("the id search finds its one row")
+    };
     assert_eq!((item.id.as_str(), item.state.as_str()), (id.as_str(), "pending"));
     assert_eq!(item.actions, ["cancel"]);
     assert_eq!(item.max_attempts, DEFAULT_MAX_ATTEMPTS as u32);
@@ -354,7 +434,11 @@ async fn the_outbox_maps_a_row_and_drops_the_total_when_narrowed() {
     ]);
     assert_eq!(
         item.cells[0].link,
-        Some(Link::Page { module: "mail".to_string(), page: "outbox".to_string(), params: to })
+        Some(Link::Page {
+            module: "mail".to_string(),
+            page: "outbox".to_string(),
+            params: to
+        })
     );
 
     let whole = queue(p.panel(query("outbox", None, None)).await.unwrap());
@@ -365,7 +449,11 @@ async fn the_outbox_maps_a_row_and_drops_the_total_when_narrowed() {
     let pending = queue(p.panel(query("outbox", Some("pending"), None)).await.unwrap());
     assert_eq!(pending.selected, "pending");
     assert!(pending.states[1].count >= 1, "this test's row is pending");
-    assert_eq!(pending.page.total, Some(pending.states[1].count), "the total is the SELECTED tab's count");
+    assert_eq!(
+        pending.page.total,
+        Some(pending.states[1].count),
+        "the total is the SELECTED tab's count"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -384,7 +472,15 @@ async fn the_template_filter_pages_past_a_full_page_by_cursor() {
     let _cleanup = cleanup(&pool, &refs);
     let mut ids = Vec::new();
     for key in &keys {
-        enqueue(&svc, &pool, &NewMail { kind: &kind, ..mail_of(key, "hello") }).await;
+        enqueue(
+            &svc,
+            &pool,
+            &NewMail {
+                kind: &kind,
+                ..mail_of(key, "hello")
+            },
+        )
+        .await;
         ids.push(id_of(&pool, key).await);
     }
 
@@ -403,11 +499,20 @@ async fn the_template_filter_pages_past_a_full_page_by_cursor() {
     let first = page(None).await;
     assert_eq!(first.items.len(), PAGE_SIZE, "one row past the page is held back");
     assert_eq!(first.page.total, None, "a template filter has no total");
-    assert!(first.items.iter().all(|i| i.cells[1].value == kind), "only the filtered template");
-    let cursor = first.page.next_cursor.clone().expect("a row past the page leaves a cursor");
+    assert!(
+        first.items.iter().all(|i| i.cells[1].value == kind),
+        "only the filtered template"
+    );
+    let cursor = first
+        .page
+        .next_cursor
+        .clone()
+        .expect("a row past the page leaves a cursor");
 
     let second = page(Some(cursor)).await;
-    let [last] = second.items.as_slice() else { panic!("the cursor resumes at the one row left") };
+    let [last] = second.items.as_slice() else {
+        panic!("the cursor resumes at the one row left")
+    };
     assert_eq!(second.page.next_cursor, None, "the last page has no cursor");
     let mut seen: Vec<String> = first.items.iter().chain([last]).map(|i| i.id.clone()).collect();
     seen.sort();
@@ -432,15 +537,28 @@ async fn a_row_claimed_for_its_first_send_is_pending_until_an_attempt_fails() {
     let before = svc.outbox_stats().await.unwrap();
 
     let mut tx = bounded_tx(&pool, std::time::Duration::from_secs(5)).await.unwrap();
-    let claimed = Store.claim_due_tx(&mut tx, 30.0).await.unwrap().expect("this test's row is due");
+    let claimed = Store
+        .claim_due_tx(&mut tx, 30.0)
+        .await
+        .unwrap()
+        .expect("this test's row is due");
     tx.commit().await.unwrap();
-    assert_eq!((claimed.id.as_str(), claimed.attempts), (id.as_str(), 1), "the claim burnt the first attempt");
+    assert_eq!(
+        (claimed.id.as_str(), claimed.attempts),
+        (id.as_str(), 1),
+        "the claim burnt the first attempt"
+    );
 
     let tab = |state: &'static str| {
         let p = &p;
         let id = id.clone();
         async move {
-            match p.panel(query("outbox", Some(state), Some(&id))).await.unwrap().primitive {
+            match p
+                .panel(query("outbox", Some(state), Some(&id)))
+                .await
+                .unwrap()
+                .primitive
+            {
                 Primitive::WorkQueue(q) => q.items,
                 other => panic!("the outbox is a work queue, got {other:?}"),
             }
@@ -453,7 +571,9 @@ async fn a_row_claimed_for_its_first_send_is_pending_until_an_attempt_fails() {
         "a first send is not retrying"
     );
     let pending = tab("pending").await;
-    let [item] = pending.as_slice() else { panic!("the claimed row lists under Pending, got {pending:?}") };
+    let [item] = pending.as_slice() else {
+        panic!("the claimed row lists under Pending, got {pending:?}")
+    };
     assert_eq!((item.state.as_str(), item.attempts), ("pending", 1));
     assert_eq!(item.actions, ["cancel"]);
     assert!(tab("retrying").await.is_empty(), "a first send is not under Retrying");
@@ -476,10 +596,15 @@ async fn a_row_claimed_for_its_first_send_is_pending_until_an_attempt_fails() {
     assert!(tab("pending").await.is_empty(), "a failed row leaves Pending");
     for state in ["retrying", "attention"] {
         let items = tab(state).await;
-        let [item] = items.as_slice() else { panic!("the failed row lists once under {state}, got {items:?}") };
+        let [item] = items.as_slice() else {
+            panic!("the failed row lists once under {state}, got {items:?}")
+        };
         assert_eq!(item.state, "retrying", "under {state}");
         assert_eq!(item.actions, ["retry-now", "park", "cancel"]);
-        assert_eq!(item.last_error.as_deref(), Some("mail provider unavailable: transient error (421)"));
+        assert_eq!(
+            item.last_error.as_deref(),
+            Some("mail provider unavailable: transient error (421)")
+        );
     }
 }
 
@@ -511,7 +636,11 @@ async fn claim(pool: &sqlx::PgPool, key: &str) -> crate::store::Claimed {
     quarantine_foreign_pending(pool, key).await;
     crate::tests::expire_lease(pool, key).await;
     let mut tx = bounded_tx(pool, std::time::Duration::from_secs(5)).await.unwrap();
-    let claimed = Store.claim_due_tx(&mut tx, 30.0).await.unwrap().expect("this test's row is due");
+    let claimed = Store
+        .claim_due_tx(&mut tx, 30.0)
+        .await
+        .unwrap()
+        .expect("this test's row is due");
     tx.commit().await.unwrap();
     assert_eq!(claimed.id, id_of(pool, key).await, "the claim took this test's row");
     claimed
@@ -519,7 +648,10 @@ async fn claim(pool: &sqlx::PgPool, key: &str) -> crate::store::Claimed {
 
 async fn finish_sent(pool: &sqlx::PgPool, claimed: &crate::store::Claimed) -> u64 {
     let mut tx = bounded_tx(pool, std::time::Duration::from_secs(5)).await.unwrap();
-    let hit = Store.finish_tx(&mut tx, claimed, &Disposition::Sent, "fake").await.unwrap();
+    let hit = Store
+        .finish_tx(&mut tx, claimed, &Disposition::Sent, "fake")
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     hit
 }
@@ -535,7 +667,13 @@ fn is_ok(outcome: InvokeOutcome) -> bool {
 #[test]
 fn the_row_actions_are_implemented_and_cancel_parked_confirms() {
     let manifest = super::manifest();
-    let decl = |id: &str| manifest.actions.iter().find(|a| a.id == id).unwrap_or_else(|| panic!("no action {id}"));
+    let decl = |id: &str| {
+        manifest
+            .actions
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap_or_else(|| panic!("no action {id}"))
+    };
     for id in ["retry-now", "park", "cancel-parked", "cancel", "resume"] {
         assert!(decl(id).implemented, "{id}");
     }
@@ -587,8 +725,16 @@ async fn retry_now_makes_a_failed_pending_row_due_and_bumps_its_generation() {
     let (state, _, now_attempts, now_generation, now_error) = row_of(&pool, &key).await;
     assert_eq!(state, STATE_PENDING);
     assert!(is_due(&pool, &key).await, "the row is due now");
-    assert_eq!(now_generation, generation + 1, "an in-flight attempt must lose its write");
-    assert_eq!((now_attempts, now_error), (attempts, last_error), "the ladder and the failure stay visible");
+    assert_eq!(
+        now_generation,
+        generation + 1,
+        "an in-flight attempt must lose its write"
+    );
+    assert_eq!(
+        (now_attempts, now_error),
+        (attempts, last_error),
+        "the ladder and the failure stay visible"
+    );
 }
 
 /// The reason for the generation bump: an attempt claimed before the operator's retry must not
@@ -607,9 +753,17 @@ async fn an_attempt_in_flight_when_retry_now_lands_loses_its_status_write() {
     let claimed = claim(&pool, &key).await;
 
     assert!(is_ok(p.invoke(call("retry-now", &[], Some(&id), None)).await.unwrap()));
-    assert_eq!(finish_sent(&pool, &claimed).await, 0, "the superseded attempt's write is a CAS miss");
+    assert_eq!(
+        finish_sent(&pool, &claimed).await,
+        0,
+        "the superseded attempt's write is a CAS miss"
+    );
     let (state, body, ..) = row_of(&pool, &key).await;
-    assert_eq!((state.as_str(), body.as_str()), (STATE_PENDING, "hello"), "still queued, body intact");
+    assert_eq!(
+        (state.as_str(), body.as_str()),
+        (STATE_PENDING, "hello"),
+        "still queued, body intact"
+    );
 }
 
 /// Park stops the retries and keeps the failure; only a retrying row (pending with a failed
@@ -639,11 +793,23 @@ async fn park_moves_a_pending_row_once_keeps_its_error_and_bumps_its_generation(
     assert!(is_ok(park().await.unwrap()));
     let (state, body, now_attempts, now_generation, now_error) = row_of(&pool, &key).await;
     assert_eq!(state, STATE_PARKED);
-    assert_eq!(now_generation, generation + 1, "an in-flight attempt must lose its write");
-    assert_eq!((now_attempts, now_error.as_str()), (attempts, "relay refused (421)"), "the failure is kept");
+    assert_eq!(
+        now_generation,
+        generation + 1,
+        "an in-flight attempt must lose its write"
+    );
+    assert_eq!(
+        (now_attempts, now_error.as_str()),
+        (attempts, "relay refused (421)"),
+        "the failure is kept"
+    );
     assert_eq!((now_error, body.as_str()), (last_error, "hello"));
     assert!(is_noop(park().await.unwrap()), "a second park finds the row parked");
-    assert_eq!(row_of(&pool, &key).await.3, now_generation, "the no-op did not bump again");
+    assert_eq!(
+        row_of(&pool, &key).await.3,
+        now_generation,
+        "the no-op did not bump again"
+    );
 
     // Pending with no failed attempt (a stale form over a row another operator resumed): the
     // park answers a no-op and writes nothing.
@@ -652,7 +818,9 @@ async fn park_moves_a_pending_row_once_keeps_its_error_and_bumps_its_generation(
     enqueue(&svc, &pool, &mail_of(&fresh, "hello")).await;
     let fresh_id = id_of(&pool, &fresh).await;
     let before = row_of(&pool, &fresh).await;
-    assert!(is_noop(p.invoke(call("park", &[], Some(&fresh_id), None)).await.unwrap()));
+    assert!(is_noop(
+        p.invoke(call("park", &[], Some(&fresh_id), None)).await.unwrap()
+    ));
     assert_eq!(row_of(&pool, &fresh).await, before, "nothing written");
     assert_eq!(before.0, STATE_PENDING);
 }
@@ -671,7 +839,11 @@ async fn an_attempt_in_flight_when_the_row_is_parked_loses_its_status_write() {
     let claimed = claim(&pool, &key).await;
 
     assert!(is_ok(p.invoke(call("park", &[], Some(&id), None)).await.unwrap()));
-    assert_eq!(finish_sent(&pool, &claimed).await, 0, "the parked row is not flipped to sent");
+    assert_eq!(
+        finish_sent(&pool, &claimed).await,
+        0,
+        "the parked row is not flipped to sent"
+    );
     let (state, body, ..) = row_of(&pool, &key).await;
     assert_eq!((state.as_str(), body.as_str()), (STATE_PARKED, "hello"));
 }
@@ -692,8 +864,15 @@ async fn cancel_parked_moves_a_parked_row_once_and_keeps_its_body() {
 
     match p.prepare(prepare_action("cancel-parked", Some(&id))).await.unwrap() {
         Then::Confirm(spec) => {
-            let impact: Vec<_> = spec.impact.iter().map(|(k, c)| (k.as_str(), c.value.as_str())).collect();
-            assert_eq!(impact, [("Recipient", "user@example.com"), ("Template", "verification")]);
+            let impact: Vec<_> = spec
+                .impact
+                .iter()
+                .map(|(k, c)| (k.as_str(), c.value.as_str()))
+                .collect();
+            assert_eq!(
+                impact,
+                [("Recipient", "user@example.com"), ("Template", "verification")]
+            );
         }
         other => panic!("cancel-parked prepares a confirm, got {other:?}"),
     }
@@ -711,10 +890,19 @@ async fn cancel_parked_moves_a_parked_row_once_and_keeps_its_body() {
     assert!(is_ok(cancel_parked().await.unwrap()));
     assert_eq!(
         row_of(&pool, &key).await,
-        (STATE_CANCELLED.to_string(), "hello".to_string(), attempts, generation, last_error),
+        (
+            STATE_CANCELLED.to_string(),
+            "hello".to_string(),
+            attempts,
+            generation,
+            last_error
+        ),
         "only the state moved: body kept (a replay compares equal), failure kept"
     );
-    assert!(is_noop(cancel_parked().await.unwrap()), "a second cancel finds it cancelled");
+    assert!(
+        is_noop(cancel_parked().await.unwrap()),
+        "a second cancel finds it cancelled"
+    );
 
     // The pending-only cancel still refuses a parked row.
     backed_off_failure(&pool, &key, STATE_PARKED).await;

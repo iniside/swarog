@@ -70,9 +70,7 @@ async fn marker_is_invalid_request_while_a_bare_serde_error_stays_remote() {
     let mut srv = Server::new();
     srv.handle(
         "bad_body",
-        handler(|_p| {
-            Box::pin(async move { Err(Box::new(InvalidRequestBody(decode_class_error())) as _) })
-        }),
+        handler(|_p| Box::pin(async move { Err(Box::new(InvalidRequestBody(decode_class_error())) as _) })),
     );
     srv.handle(
         "bad_encode",
@@ -129,9 +127,7 @@ async fn handler_propagating_inner_invalid_request_is_remote_not_invalid_request
     let mut inner = Server::new();
     inner.handle(
         "inner_op",
-        handler(|_p| {
-            Box::pin(async move { Err(Box::new(InvalidRequestBody(decode_class_error())) as _) })
-        }),
+        handler(|_p| Box::pin(async move { Err(Box::new(InvalidRequestBody(decode_class_error())) as _) })),
     );
     let inner_running = inner.listen(loopback(), &ca).unwrap();
     let inner_client = Arc::new(Client::dial(inner_running.local_addr(), &ca).await.unwrap());
@@ -203,7 +199,10 @@ async fn malformed_request_envelope_stays_code_less() {
 
     assert!(!resp.ok, "a corrupt envelope is an ok:false reply");
     assert!(
-        resp.error.as_deref().unwrap_or_default().contains("malformed request envelope"),
+        resp.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("malformed request envelope"),
         "expected the envelope-decode message, got {:?}",
         resp.error
     );

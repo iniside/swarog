@@ -12,8 +12,8 @@ use accountsapi::MAX_LOOKUP_IDS;
 use authzapi::{Actions, Holder, Principal, PrincipalKind, RoleInfo, CREATOR_ROLE};
 use opsapi::{Error, Status};
 use trackerapi::{
-    Member, Members, ADMIN, AUTHZ_KIND, DEFAULT_ROLES, MAX_HANDLE_BYTES, MAX_ROLE_BYTES,
-    MAX_USER_ID_BYTES, PROJECT_CREATOR_ROLE,
+    Member, Members, ADMIN, AUTHZ_KIND, DEFAULT_ROLES, MAX_HANDLE_BYTES, MAX_ROLE_BYTES, MAX_USER_ID_BYTES,
+    PROJECT_CREATOR_ROLE,
 };
 
 use crate::service::{authz, holds, is_project_action, Projects, UNKNOWN_PROJECT};
@@ -39,22 +39,35 @@ const _: () = assert!(MAX_USER_ID_BYTES == authzapi::MAX_PRINCIPAL_ID_BYTES);
 /// Whether `held` holds every project action of `role` ([`is_project_action`]), so the creator role,
 /// which also holds the global [`trackerapi::CREATE_PROJECT`], asks no more than `admin`.
 fn covers(held: &Actions, role: &RoleInfo) -> bool {
-    role.actions.iter().filter(|action| is_project_action(action)).all(|action| holds(held, action))
+    role.actions
+        .iter()
+        .filter(|action| is_project_action(action))
+        .all(|action| holds(held, action))
 }
 
 /// The role `name` of `roles`; a role `roles` lacks (deleted meanwhile) holds nothing.
 fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     let found = roles.iter().find(|r| r.name == name);
-    found.cloned().unwrap_or_else(|| RoleInfo { name: name.to_string(), actions: Vec::new() })
+    found.cloned().unwrap_or_else(|| RoleInfo {
+        name: name.to_string(),
+        actions: Vec::new(),
+    })
 }
 
 /// The roles of `roles` a member may be given: the [`DEFAULT_ROLES`] in their order, then the others
 /// by name; never authz's creator role, which only a project's create gives, nor
 /// [`PROJECT_CREATOR_ROLE`], which acts only globally.
 fn offered(roles: Vec<RoleInfo>) -> Vec<RoleInfo> {
-    let rank = |name: &str| DEFAULT_ROLES.iter().position(|(preset, _)| *preset == name).unwrap_or(DEFAULT_ROLES.len());
-    let mut roles: Vec<RoleInfo> =
-        roles.into_iter().filter(|r| r.name != CREATOR_ROLE && r.name != PROJECT_CREATOR_ROLE).collect();
+    let rank = |name: &str| {
+        DEFAULT_ROLES
+            .iter()
+            .position(|(preset, _)| *preset == name)
+            .unwrap_or(DEFAULT_ROLES.len())
+    };
+    let mut roles: Vec<RoleInfo> = roles
+        .into_iter()
+        .filter(|r| r.name != CREATOR_ROLE && r.name != PROJECT_CREATOR_ROLE)
+        .collect();
     roles.sort_by(|a, b| (rank(&a.name), &a.name).cmp(&(rank(&b.name), &b.name)));
     roles
 }
@@ -110,7 +123,11 @@ impl Projects {
                 .holders(AUTHZ_KIND.into(), project.to_string(), cursor, authzapi::MAX_PAGE_LIMIT)
                 .await
                 .map_err(authz)?;
-            holders.extend(page.holders.into_iter().filter(|h| !h.global && h.principal.kind == PrincipalKind::User));
+            holders.extend(
+                page.holders
+                    .into_iter()
+                    .filter(|h| !h.global && h.principal.kind == PrincipalKind::User),
+            );
             match page.next {
                 Some(next) => cursor = Some(next),
                 None => return Ok(holders),
@@ -131,21 +148,40 @@ impl Projects {
     pub(crate) async fn member_list(&self, caller: Principal, project: String) -> Result<Members, Error> {
         let (row, held, roles) = self.managed(&caller, &project).await?;
         let holders = self.user_holders(&row.id).await?;
-        let handles = self.handles(holders.iter().map(|h| h.principal.id.clone()).collect()).await?;
+        let handles = self
+            .handles(holders.iter().map(|h| h.principal.id.clone()).collect())
+            .await?;
         let mut members: Vec<Member> = holders
             .into_iter()
             .map(|h| {
-                let handle = handles.get(&h.principal.id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
-                Member { user: h.principal.id, handle, role: h.role }
+                let handle = handles
+                    .get(&h.principal.id)
+                    .cloned()
+                    .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+                Member {
+                    user: h.principal.id,
+                    handle,
+                    role: h.role,
+                }
             })
             .collect();
         members.sort_by(|a, b| (a.handle.to_lowercase(), &a.user).cmp(&(b.handle.to_lowercase(), &b.user)));
-        let grantable = offered(roles).into_iter().filter(|r| covers(&held, r)).map(|r| r.name).collect();
+        let grantable = offered(roles)
+            .into_iter()
+            .filter(|r| covers(&held, r))
+            .map(|r| r.name)
+            .collect();
         Ok(Members { members, grantable })
     }
 
     /// The handle resolves before the grant, so no authz write waits on accounts.
-    pub(crate) async fn member_add(&self, caller: Principal, project: String, handle: String, role: String) -> Result<Member, Error> {
+    pub(crate) async fn member_add(
+        &self,
+        caller: Principal,
+        project: String,
+        handle: String,
+        role: String,
+    ) -> Result<Member, Error> {
         if handle.len() > MAX_HANDLE_BYTES {
             return Err(Error::invalid(MALFORMED_HANDLE));
         }
@@ -160,8 +196,13 @@ impl Projects {
         let Some(found) = self.users.find_by_handle(handle).await? else {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
-        let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
-        let granted = self.write.grant_checked(AUTHZ_KIND.into(), row.id.clone(), principal, None, role.clone(), None);
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: found.user_id.clone(),
+        };
+        let granted = self
+            .write
+            .grant_checked(AUTHZ_KIND.into(), row.id.clone(), principal, None, role.clone(), None);
         match granted.await {
             Ok(()) => {}
             Err(e) if e.status == Status::Conflict && e.msg == authzapi::ALREADY_GRANTED => {
@@ -170,7 +211,11 @@ impl Projects {
             Err(e) => return Err(member_write(e)),
         }
         tracing::info!(project = %row.id, by = %caller.id, user = %found.user_id, role = %role, "tracker: member added");
-        Ok(Member { user: found.user_id, handle: found.handle, role })
+        Ok(Member {
+            user: found.user_id,
+            handle: found.handle,
+            role,
+        })
     }
 
     /// The member `user` a change or remove acts on: the caller administers the project
@@ -185,15 +230,28 @@ impl Projects {
             return Err(Error::invalid(MALFORMED_ROLE));
         }
         let (row, held, roles) = self.managed(caller, project).await?;
-        let current = self.user_holders(&row.id).await?.into_iter().find(|h| h.principal.id == user).map(|h| h.role);
+        let current = self
+            .user_holders(&row.id)
+            .await?
+            .into_iter()
+            .find(|h| h.principal.id == user)
+            .map(|h| h.role);
         let Some(current) = current.filter(|role| role == shown_role) else {
             return Err(Error::conflict(MEMBER_CHANGED));
         };
         if !covers(&held, &role_named(&roles, &current)) {
             return Err(Error::forbidden(MEMBER_ROLE_NOT_HELD));
         }
-        let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
-        Ok(Target { project: row.id, held, roles, principal })
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: user.to_string(),
+        };
+        Ok(Target {
+            project: row.id,
+            held,
+            roles,
+            principal,
+        })
     }
 
     pub(crate) async fn member_change(
@@ -214,19 +272,41 @@ impl Projects {
         }
         if role != shown_role {
             let keep = Some(ADMIN.to_string());
-            let granted =
-                self.write.grant_checked(AUTHZ_KIND.into(), target.project.clone(), target.principal, Some(shown_role), role.clone(), keep);
+            let granted = self.write.grant_checked(
+                AUTHZ_KIND.into(),
+                target.project.clone(),
+                target.principal,
+                Some(shown_role),
+                role.clone(),
+                keep,
+            );
             granted.await.map_err(member_write)?;
             tracing::info!(project = %target.project, by = %caller.id, user = %user, role = %role, "tracker: member role changed");
         }
         let handle = self.handles(vec![user.clone()]).await?.remove(&user);
-        Ok(Member { user, handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()), role })
+        Ok(Member {
+            user,
+            handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            role,
+        })
     }
 
-    pub(crate) async fn member_remove(&self, caller: Principal, project: String, user: String, shown_role: String) -> Result<(), Error> {
+    pub(crate) async fn member_remove(
+        &self,
+        caller: Principal,
+        project: String,
+        user: String,
+        shown_role: String,
+    ) -> Result<(), Error> {
         let target = self.target(&caller, &project, &user, &shown_role).await?;
         let keep = Some(ADMIN.to_string());
-        let removed = self.write.revoke_checked(AUTHZ_KIND.into(), target.project.clone(), target.principal, shown_role, keep);
+        let removed = self.write.revoke_checked(
+            AUTHZ_KIND.into(),
+            target.project.clone(),
+            target.principal,
+            shown_role,
+            keep,
+        );
         removed.await.map_err(member_write)?;
         tracing::info!(project = %target.project, by = %caller.id, user = %user, "tracker: member removed");
         Ok(())

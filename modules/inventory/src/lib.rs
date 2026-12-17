@@ -120,9 +120,7 @@ fn internal<E: std::fmt::Display>(e: E) -> Error {
 /// Env boolean mirroring Go's `envBool` (`"1"`/`"true"`/`"on"`, case-insensitive).
 fn env_bool(key: &str, def: bool) -> bool {
     match std::env::var(key) {
-        Ok(v) if !v.is_empty() => {
-            v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on")
-        }
+        Ok(v) if !v.is_empty() => v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on"),
         _ => def,
     }
 }
@@ -247,7 +245,9 @@ impl Module for Inventory {
         // 1. The ownership capability backs list_character's authz; the registry
         // resolves it to the real service (monolith) or the generated edge client
         // (split). Inject it into the state Provided in register.
-        let ownership = ctx.registry().require::<dyn Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY);
+        let ownership = ctx
+            .registry()
+            .require::<dyn Ownership>(charactersapi::ownership_rpc::REGISTRY_KEY);
         let _ = inner.ownership.set(ownership);
 
         // 2/3. React to character lifecycle. INDEPENDENT durable subscriptions,
@@ -341,14 +341,9 @@ impl Module for Inventory {
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            inner: inner.clone(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { inner: inner.clone() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
         // The retention of operator grant request ids, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the `inventory-grants-prune` name.

@@ -63,9 +63,11 @@ async fn run() -> Result<()> {
 
     match command {
         Command::Help => Ok(()),
-        Command::CreateUser { username, role, password_stdin } => {
-            cmd_create_user(&pool, &username, &role, password_stdin).await
-        }
+        Command::CreateUser {
+            username,
+            role,
+            password_stdin,
+        } => cmd_create_user(&pool, &username, &role, password_stdin).await,
         Command::SetRole { username, role } => cmd_set_role(&pool, &username, &role).await,
         Command::List => cmd_list(&pool).await,
         Command::Delete { username } => cmd_delete(&pool, &username).await,
@@ -94,12 +96,7 @@ fn resolve_password(stdin_flag: bool) -> Result<String> {
     }
 }
 
-async fn cmd_create_user(
-    pool: &PgPool,
-    username: &str,
-    role: &str,
-    password_stdin: bool,
-) -> Result<()> {
+async fn cmd_create_user(pool: &PgPool, username: &str, role: &str, password_stdin: bool) -> Result<()> {
     let password = resolve_password(password_stdin)?;
     let inserted = create_user(pool, username, &password, role).await?;
     if inserted {

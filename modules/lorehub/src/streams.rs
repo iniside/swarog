@@ -135,7 +135,11 @@ impl Activity {
     fn heard(&self, event: &Event) {
         if let Some(hint) = hint_of(event) {
             *self.last_pusher.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint.pushed_by.clone());
-            let held = Held { hint, heard: Instant::now(), rechecks: 0 };
+            let held = Held {
+                hint,
+                heard: Instant::now(),
+                rechecks: 0,
+            };
             self.lock_pushes().insert(held.hint.branch.clone(), held);
         }
         self.hints.fetch_add(1, Ordering::SeqCst);
@@ -148,7 +152,11 @@ impl Activity {
 
     /// The held pushes younger than `hold`, left in place.
     fn pushes(&self, hold: Duration) -> Vec<Hint> {
-        self.lock_pushes().values().filter(|held| held.fresh(hold)).map(|held| held.hint.clone()).collect()
+        self.lock_pushes()
+            .values()
+            .filter(|held| held.fresh(hold))
+            .map(|held| held.hint.clone())
+            .collect()
     }
 
     /// Drops the held pushes older than `hold` and those a committed reconcile's listing `heads`
@@ -164,8 +172,10 @@ impl Activity {
     /// answering the fewest such count before it, if any.
     fn recheck(&self, copied: &[Hint]) -> Option<u32> {
         let mut held = self.lock_pushes();
-        let mut due: Vec<&mut Held> =
-            held.values_mut().filter(|held| held.rechecks < RECHECKS && copied.contains(&held.hint)).collect();
+        let mut due: Vec<&mut Held> = held
+            .values_mut()
+            .filter(|held| held.rechecks < RECHECKS && copied.contains(&held.hint))
+            .collect();
         let fewest = due.iter().map(|held| held.rechecks).min()?;
         for held in &mut due {
             held.rechecks += 1;
@@ -243,7 +253,10 @@ impl StreamBoard {
     }
 
     pub(crate) fn snapshot(&self) -> Vec<(RepositoryId, Arc<Activity>)> {
-        self.map().iter().map(|(id, activity)| (*id, activity.clone())).collect()
+        self.map()
+            .iter()
+            .map(|(id, activity)| (*id, activity.clone()))
+            .collect()
     }
 
     #[cfg(test)]
@@ -267,16 +280,31 @@ pub(crate) struct Streams {
 impl Streams {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, lore: LoreClient, board: Arc<StreamBoard>) -> Streams {
         let bound = Semaphore::new(CONCURRENT_RECONCILES);
-        let shared =
-            Arc::new(Shared { pool, bus, lore, bound, first_retry: FIRST_BACKOFF, first_recheck: FIRST_RECHECK, hold: HOLD });
-        Streams { shared, followers: BTreeMap::new(), board, scope: None, swept: 0 }
+        let shared = Arc::new(Shared {
+            pool,
+            bus,
+            lore,
+            bound,
+            first_retry: FIRST_BACKOFF,
+            first_recheck: FIRST_RECHECK,
+            hold: HOLD,
+        });
+        Streams {
+            shared,
+            followers: BTreeMap::new(),
+            board,
+            scope: None,
+            swept: 0,
+        }
     }
 
     /// Hinted reconciles that wait `first_retry` after their first failure, so a test can order a
     /// sweep before the retry without racing the clock. Set before any stream opens.
     #[cfg(test)]
     pub(crate) fn first_retry(mut self, first_retry: Duration) -> Streams {
-        Arc::get_mut(&mut self.shared).expect("set before any stream opens").first_retry = first_retry;
+        Arc::get_mut(&mut self.shared)
+            .expect("set before any stream opens")
+            .first_retry = first_retry;
         self
     }
 
@@ -284,14 +312,18 @@ impl Streams {
     /// any stream opens.
     #[cfg(test)]
     pub(crate) fn first_recheck(mut self, first_recheck: Duration) -> Streams {
-        Arc::get_mut(&mut self.shared).expect("set before any stream opens").first_recheck = first_recheck;
+        Arc::get_mut(&mut self.shared)
+            .expect("set before any stream opens")
+            .first_recheck = first_recheck;
         self
     }
 
     /// Streams that hold an unmatched push for `hold`. Set before any stream opens.
     #[cfg(test)]
     pub(crate) fn hold(mut self, hold: Duration) -> Streams {
-        Arc::get_mut(&mut self.shared).expect("set before any stream opens").hold = hold;
+        Arc::get_mut(&mut self.shared)
+            .expect("set before any stream opens")
+            .hold = hold;
         self
     }
 
@@ -369,11 +401,21 @@ impl Streams {
         let mut failed = 0;
         for repository in &listed {
             let activity = self.followers.get(repository).map(|follower| follower.activity.clone());
-            let pushes = activity.as_ref().map(|activity| activity.pushes(shared.hold)).unwrap_or_default();
+            let pushes = activity
+                .as_ref()
+                .map(|activity| activity.pushes(shared.hold))
+                .unwrap_or_default();
             self.swept += 1;
-            let reconciled =
-                reconcile_listing(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes, READ_DEADLINE)
-                    .await;
+            let reconciled = reconcile_listing(
+                &shared.bound,
+                &shared.pool,
+                &shared.bus,
+                &shared.lore,
+                repository,
+                &pushes,
+                READ_DEADLINE,
+            )
+            .await;
             if let (Ok((_, heads)), Some(activity)) = (&reconciled, &activity) {
                 activity.settle(heads.as_ref(), shared.hold);
             }
@@ -390,7 +432,10 @@ impl Streams {
             }
         }
         if failed > 0 {
-            anyhow::bail!("lorehub bridge: {failed} of {} repositories failed to reconcile", listed.len());
+            anyhow::bail!(
+                "lorehub bridge: {failed} of {} repositories failed to reconcile",
+                listed.len()
+            );
         }
         Ok(())
     }
@@ -424,7 +469,10 @@ impl Drop for Streams {
         let mut board = self.board.map();
         for (repository, follower) in &self.followers {
             follower.task.abort();
-            if board.get(repository).is_some_and(|shown| Arc::ptr_eq(shown, &follower.activity)) {
+            if board
+                .get(repository)
+                .is_some_and(|shown| Arc::ptr_eq(shown, &follower.activity))
+            {
                 board.remove(repository);
             }
         }
@@ -433,7 +481,10 @@ impl Drop for Streams {
 
 /// One repository's stream and the reconciles it asks for, until aborted.
 async fn follow(shared: Arc<Shared>, repository: RepositoryId, activity: Arc<Activity>) {
-    let (never, _) = tokio::join!(listen(&shared, &repository, &activity), apply(&shared, &repository, &activity));
+    let (never, _) = tokio::join!(
+        listen(&shared, &repository, &activity),
+        apply(&shared, &repository, &activity)
+    );
     match never {}
 }
 
@@ -451,7 +502,9 @@ async fn listen(shared: &Shared, repository: &RepositoryId, activity: &Activity)
                     match stream.message().await {
                         Ok(Some(event)) => activity.heard(&event),
                         Ok(None) => break anyhow::anyhow!("lorehub: the Subscribe stream ended"),
-                        Err(status) => break anyhow::anyhow!("lorehub: Subscribe: {:?}: {}", status.code(), status.message()),
+                        Err(status) => {
+                            break anyhow::anyhow!("lorehub: Subscribe: {:?}: {}", status.code(), status.message())
+                        }
                     }
                 }
             }
@@ -511,9 +564,16 @@ async fn apply(shared: &Shared, repository: &RepositoryId, activity: &Activity) 
             write_last_push(&shared.pool, repository, &by).await;
         }
         let pushes = activity.pushes(shared.hold);
-        let reconciled =
-            reconcile_listing(&shared.bound, &shared.pool, &shared.bus, &shared.lore, repository, &pushes, READ_DEADLINE)
-                .await;
+        let reconciled = reconcile_listing(
+            &shared.bound,
+            &shared.pool,
+            &shared.bus,
+            &shared.lore,
+            repository,
+            &pushes,
+            READ_DEADLINE,
+        )
+        .await;
         match reconciled {
             Ok((_, heads)) => {
                 retry = shared.first_retry;

@@ -135,7 +135,11 @@ pub(crate) fn normalize_user_code(input: &str) -> Option<String> {
     if input.len() > MAX_USER_CODE_INPUT_BYTES {
         return None;
     }
-    let code: String = input.chars().filter(|c| *c != '-' && *c != ' ').map(|c| c.to_ascii_uppercase()).collect();
+    let code: String = input
+        .chars()
+        .filter(|c| *c != '-' && *c != ' ')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
     (code.len() == USER_CODE_LEN && code.bytes().all(|b| USER_CODE_ALPHABET.contains(&b))).then_some(code)
 }
 
@@ -213,7 +217,9 @@ impl Store {
 
     /// The pending, unexpired code a typed `user_code` names; `None` for any other.
     pub(crate) async fn pending_device_code(&self, user_code: &str) -> sqlx::Result<Option<PendingDevice>> {
-        let Some(code) = normalize_user_code(user_code) else { return Ok(None) };
+        let Some(code) = normalize_user_code(user_code) else {
+            return Ok(None);
+        };
         type Row = (String, String, Option<String>, i64);
         let row: Option<Row> = sqlx::query_as(
             "SELECT client_id, requested_ip, user_agent, floor(EXTRACT(EPOCH FROM now() - created_at))::int8 \
@@ -223,12 +229,14 @@ impl Store {
         .bind(digest(&code))
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(client_id, requested_ip, user_agent, age_secs)| PendingDevice {
-            client_id,
-            requested_ip,
-            user_agent,
-            age_secs,
-        }))
+        Ok(
+            row.map(|(client_id, requested_ip, user_agent, age_secs)| PendingDevice {
+                client_id,
+                requested_ip,
+                user_agent,
+                age_secs,
+            }),
+        )
     }
 
     /// Approves the pending, unexpired code a typed `user_code` names under the live browser
@@ -238,7 +246,9 @@ impl Store {
     /// was deleted before the update, which its foreign-key checks refuse as
     /// [`Store::insert_oidc_code`]'s insert does.
     pub(crate) async fn approve_device_code(&self, user_code: &str, session_digest: &[u8]) -> sqlx::Result<bool> {
-        let Some(code) = normalize_user_code(user_code) else { return Ok(false) };
+        let Some(code) = normalize_user_code(user_code) else {
+            return Ok(false);
+        };
         let res = sqlx::query(
             "UPDATE accounts.device_codes d \
                 SET status = 'approved', user_id = s.user_id, session_digest = s.token_digest, \
@@ -260,7 +270,9 @@ impl Store {
 
     /// Denies the pending, unexpired code a typed `user_code` names; `false` for any other.
     pub(crate) async fn deny_device_code(&self, user_code: &str) -> sqlx::Result<bool> {
-        let Some(code) = normalize_user_code(user_code) else { return Ok(false) };
+        let Some(code) = normalize_user_code(user_code) else {
+            return Ok(false);
+        };
         let res = sqlx::query(
             "UPDATE accounts.device_codes SET status = 'denied' \
               WHERE user_code_digest = $1 AND status = 'pending' AND expires_at > now()",
@@ -377,7 +389,11 @@ impl Store {
         .bind(SLOW_DOWN_STEP_SECS)
         .execute(pool)
         .await?;
-        Ok(if too_soon.rows_affected() == 1 { PollCheck::Answer(DevicePoll::SlowDown) } else { PollCheck::OnTime })
+        Ok(if too_soon.rows_affected() == 1 {
+            PollCheck::Answer(DevicePoll::SlowDown)
+        } else {
+            PollCheck::OnTime
+        })
     }
 
     /// Check 5: stamps the poll on an unredeemed, unexpired row whose interval has passed and
@@ -413,16 +429,14 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(redeemed.map(
-            |(client_id, user_id, scope, auth_time, family_id, requested_ip, user_agent)| {
-                RedeemedDevice {
-                    client_id,
-                    user_id,
-                    scope,
-                    auth_time,
-                    family_id,
-                    requested_ip: Some(requested_ip),
-                    user_agent,
-                }
+            |(client_id, user_id, scope, auth_time, family_id, requested_ip, user_agent)| RedeemedDevice {
+                client_id,
+                user_id,
+                scope,
+                auth_time,
+                family_id,
+                requested_ip: Some(requested_ip),
+                user_agent,
             },
         ))
     }

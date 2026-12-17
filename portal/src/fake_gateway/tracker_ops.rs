@@ -7,7 +7,15 @@ use super::{next_uuid, texts, Tracker, CONFLICT, FORBIDDEN, INVALID, NOT_FOUND};
 use crate::fake_gateway::review::{is_lore_id, text, Answer, NOW};
 use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, STATES};
 
-const DEFAULT_FIELDS: [&str; 7] = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"];
+const DEFAULT_FIELDS: [&str; 7] = [
+    "title",
+    "item_type",
+    "priority",
+    "state",
+    "owner",
+    "delegate",
+    "updated_at",
+];
 
 /// The checks of `modules/tracker/src/scope.rs` `check_patterns`, in the same order and messages (index included).
 fn check_patterns(patterns: &[String]) -> Result<(), String> {
@@ -51,14 +59,22 @@ pub(super) fn check_limit(body: &Value, default: i64, max: i64) -> Result<usize,
     }
 }
 
-pub(super) fn page_vec(rows: Vec<Value>, cursor: &str, limit: usize) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
+pub(super) fn page_vec(
+    rows: Vec<Value>,
+    cursor: &str,
+    limit: usize,
+) -> Result<(Vec<Value>, String), (StatusCode, &'static str)> {
     let start: usize = if cursor.is_empty() {
         0
     } else {
         cursor.parse().map_err(|_| (INVALID, "cursor is malformed"))?
     };
     let end = (start + limit).min(rows.len());
-    let next = if end < rows.len() { end.to_string() } else { String::new() };
+    let next = if end < rows.len() {
+        end.to_string()
+    } else {
+        String::new()
+    };
     Ok((rows[start.min(end)..end].to_vec(), next))
 }
 
@@ -70,7 +86,10 @@ fn public_project_view(mut project: Value) -> Value {
 
 impl Tracker {
     pub(super) fn project_id(&self, id_or_key: &str) -> Option<String> {
-        self.projects.iter().find(|p| p["id"] == id_or_key || p["key"] == id_or_key).map(|p| text(p, "id"))
+        self.projects
+            .iter()
+            .find(|p| p["id"] == id_or_key || p["key"] == id_or_key)
+            .map(|p| text(p, "id"))
     }
 
     pub(super) fn readable_project(&self, id_or_key: &str, public: bool) -> Result<Value, (StatusCode, &'static str)> {
@@ -117,7 +136,11 @@ impl Tracker {
         let (other_kind, other) = if link["from"] == key {
             (text(link, "to_kind"), text(link, "to"))
         } else {
-            let kind = if link["kind"] == "addresses" { "document" } else { "item" };
+            let kind = if link["kind"] == "addresses" {
+                "document"
+            } else {
+                "item"
+            };
             (kind.to_string(), text(link, "from"))
         };
         match other_kind.as_str() {
@@ -178,7 +201,13 @@ impl Tracker {
             .projects
             .iter()
             .filter(|p| self.is_project_readable(&text(p, "id"), public))
-            .map(|p| if public { public_project_view(p.clone()) } else { p.clone() })
+            .map(|p| {
+                if public {
+                    public_project_view(p.clone())
+                } else {
+                    p.clone()
+                }
+            })
             .collect();
         rows.sort_by(|a, b| text(a, "key").cmp(&text(b, "key")));
         if !cursor.is_empty() {
@@ -186,7 +215,11 @@ impl Tracker {
         }
         let has_more = rows.len() > limit;
         rows.truncate(limit);
-        let next = if has_more { rows.last().map(|p| text(p, "key")).unwrap_or_default() } else { String::new() };
+        let next = if has_more {
+            rows.last().map(|p| text(p, "key")).unwrap_or_default()
+        } else {
+            String::new()
+        };
         Ok(Json(json!({ "projects": rows, "next": next })).into_response())
     }
 
@@ -200,7 +233,11 @@ impl Tracker {
             .iter()
             .find(|p| p["repository"] == repo.as_str() && self.is_project_readable(&text(p, "id"), public))
             .ok_or((NOT_FOUND, ""))?;
-        let out = if public { public_project_view(proj.clone()) } else { proj.clone() };
+        let out = if public {
+            public_project_view(proj.clone())
+        } else {
+            proj.clone()
+        };
         Ok(Json(out).into_response())
     }
 
@@ -258,7 +295,10 @@ impl Tracker {
         let proj = self.admin_project(id_or_key)?;
         let pid = text(&proj, "id");
         let members = self.members.get(&pid).cloned().unwrap_or_default();
-        Ok(Json(json!({ "members": members, "grantable": ["viewer", "contributor", "maintainer", "admin"] })).into_response())
+        Ok(
+            Json(json!({ "members": members, "grantable": ["viewer", "contributor", "maintainer", "admin"] }))
+                .into_response(),
+        )
     }
 
     pub(super) fn add_member(&mut self, id_or_key: &str, body: &Value) -> Answer {
@@ -354,10 +394,16 @@ impl Tracker {
             return Err((INVALID, "area name must not be empty"));
         }
         let list = self.areas.entry(pid).or_default();
-        if list.iter().any(|a| a["id"] != area_id.as_str() && a["name"] == name.as_str()) {
+        if list
+            .iter()
+            .any(|a| a["id"] != area_id.as_str() && a["name"] == name.as_str())
+        {
             return Err((INVALID, "area already exists"));
         }
-        let area = list.iter_mut().find(|a| a["id"] == area_id.as_str()).ok_or((NOT_FOUND, ""))?;
+        let area = list
+            .iter_mut()
+            .find(|a| a["id"] == area_id.as_str())
+            .ok_or((NOT_FOUND, ""))?;
         if area["archived"] == true {
             return Err((INVALID, "archived area cannot be renamed"));
         }
@@ -437,7 +483,10 @@ impl Tracker {
         let set = self.scope_modes.contains_key(&pid);
         let by = if set { self.caller_handle.as_str() } else { "" };
         let at = if set { NOW } else { "" };
-        Ok(Json(json!({ "mode": { "mode": mode, "updated_by": by, "updated_at": at }, "areas": areas })).into_response())
+        Ok(
+            Json(json!({ "mode": { "mode": mode, "updated_by": by, "updated_at": at }, "areas": areas }))
+                .into_response(),
+        )
     }
 
     pub(super) fn archive_area(&mut self, id_or_key: &str, body: &Value) -> Answer {
@@ -445,7 +494,10 @@ impl Tracker {
         let pid = text(&proj, "id");
         let area_id = text(body, "area");
         let list = self.areas.entry(pid).or_default();
-        let area = list.iter_mut().find(|a| a["id"] == area_id.as_str()).ok_or((NOT_FOUND, ""))?;
+        let area = list
+            .iter_mut()
+            .find(|a| a["id"] == area_id.as_str())
+            .ok_or((NOT_FOUND, ""))?;
         area["archived"] = json!(true);
         Ok(StatusCode::NO_CONTENT.into_response())
     }
@@ -467,7 +519,10 @@ impl Tracker {
             let candidates: Vec<Value> = self
                 .items
                 .iter()
-                .filter(|i| i["project"] == pid.as_str() && !matches!(text(i, "state").as_str(), "done" | "obsolete" | "duplicate"))
+                .filter(|i| {
+                    i["project"] == pid.as_str()
+                        && !matches!(text(i, "state").as_str(), "done" | "obsolete" | "duplicate")
+                })
                 .filter(|i| {
                     let t = text(i, "title").to_lowercase();
                     t == needle || t.contains(&needle) || needle.contains(&t)
@@ -500,19 +555,35 @@ impl Tracker {
         let more_comments = all_comments.len() > self.max_shown;
         let comments_start = all_comments.len().saturating_sub(self.max_shown);
         let comments = all_comments[comments_start..].to_vec();
-        let next_comments = if more_comments { self.max_shown.to_string() } else { String::new() };
+        let next_comments = if more_comments {
+            self.max_shown.to_string()
+        } else {
+            String::new()
+        };
 
         let all_links: Vec<Value> = self
             .links
             .iter()
-            .filter(|l| (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key)) && self.link_target_readable(l, key, public))
+            .filter(|l| {
+                (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
+                    && self.link_target_readable(l, key, public)
+            })
             .cloned()
             .collect();
         let more_links = all_links.len() > self.max_shown;
         let links: Vec<Value> = all_links.into_iter().take(self.max_shown).collect();
-        let next_links = if more_links { self.max_shown.to_string() } else { String::new() };
+        let next_links = if more_links {
+            self.max_shown.to_string()
+        } else {
+            String::new()
+        };
 
-        let all_decisions: Vec<Value> = self.decisions.iter().filter(|(_, d)| d["item"] == key).map(|(_, d)| d.clone()).collect();
+        let all_decisions: Vec<Value> = self
+            .decisions
+            .iter()
+            .filter(|(_, d)| d["item"] == key)
+            .map(|(_, d)| d.clone())
+            .collect();
         let more_decisions = all_decisions.len() > self.max_shown;
         let dec_start = all_decisions.len().saturating_sub(self.max_shown);
         let decisions = all_decisions[dec_start..].to_vec();
@@ -543,7 +614,11 @@ impl Tracker {
                 _ => true,
             })
             .collect();
-        if kept.is_empty() { Value::Null } else { Value::Array(kept) }
+        if kept.is_empty() {
+            Value::Null
+        } else {
+            Value::Array(kept)
+        }
     }
 
     pub(super) fn item_history(&self, key: &str, body: &Value, public: bool) -> Answer {
@@ -600,7 +675,10 @@ impl Tracker {
         let all: Vec<Value> = self
             .links
             .iter()
-            .filter(|l| (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key)) && self.link_target_readable(l, key, public))
+            .filter(|l| {
+                (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
+                    && self.link_target_readable(l, key, public)
+            })
             .cloned()
             .collect();
         let (links, next) = page_vec(all, &text(body, "cursor"), limit)?;
@@ -651,7 +729,11 @@ impl Tracker {
         let pid = text(&item, "project");
         let decided_by = {
             let d = text(body, "decided_by");
-            if d.is_empty() { self.caller_handle.clone() } else { d }
+            if d.is_empty() {
+                self.caller_handle.clone()
+            } else {
+                d
+            }
         };
         let dec = self.add_decision(
             &pid,
@@ -704,7 +786,11 @@ impl Tracker {
         let kind = text(body, "kind");
         let to_kind = {
             let k = text(body, "to_kind");
-            if k.is_empty() { "item".to_string() } else { k }
+            if k.is_empty() {
+                "item".to_string()
+            } else {
+                k
+            }
         };
         let to = text(body, "to");
         if to_kind == "item" {
@@ -713,7 +799,9 @@ impl Tracker {
                 return Err((INVALID, "cannot link item to itself"));
             }
         }
-        if self.links.iter().any(|l| l["from"] == key && l["kind"] == kind.as_str() && l["to_kind"] == to_kind.as_str() && l["to"] == to.as_str()) {
+        if self.links.iter().any(|l| {
+            l["from"] == key && l["kind"] == kind.as_str() && l["to_kind"] == to_kind.as_str() && l["to"] == to.as_str()
+        }) {
             return Err((INVALID, "link already exists"));
         }
         let link = json!({
@@ -737,11 +825,20 @@ impl Tracker {
         let kind = text(body, "kind");
         let to_kind = {
             let k = text(body, "to_kind");
-            if k.is_empty() { "item".to_string() } else { k }
+            if k.is_empty() {
+                "item".to_string()
+            } else {
+                k
+            }
         };
         let to = text(body, "to");
         let before = self.links.len();
-        self.links.retain(|l| !(l["from"] == key && l["kind"] == kind.as_str() && l["to_kind"] == to_kind.as_str() && l["to"] == to.as_str()));
+        self.links.retain(|l| {
+            !(l["from"] == key
+                && l["kind"] == kind.as_str()
+                && l["to_kind"] == to_kind.as_str()
+                && l["to"] == to.as_str())
+        });
         if self.links.len() == before {
             return Err((NOT_FOUND, ""));
         }
@@ -800,7 +897,11 @@ impl Tracker {
             return Err((INVALID, "decision what is required when leaving needs-decision"));
         }
         item["state"] = json!(state);
-        item["decision_subject"] = json!(if state == "needs-decision" { subject } else { String::new() });
+        item["decision_subject"] = json!(if state == "needs-decision" {
+            subject
+        } else {
+            String::new()
+        });
         let ver = item["version"].as_i64().unwrap_or(1) + 1;
         item["version"] = json!(ver);
         item["updated_at"] = json!(NOW);
@@ -842,13 +943,28 @@ impl Tracker {
 
     pub(super) fn my_claims(&self, body: &Value) -> Answer {
         let limit = check_limit(body, DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT)?;
-        let fields = ["title", "item_type", "priority", "state", "owner", "delegate", "version", "updated_at", "claimed_by", "claimed_for", "claim_model", "claim_expires_at"]
-            .map(str::to_string);
+        let fields = [
+            "title",
+            "item_type",
+            "priority",
+            "state",
+            "owner",
+            "delegate",
+            "version",
+            "updated_at",
+            "claimed_by",
+            "claimed_for",
+            "claim_model",
+            "claim_expires_at",
+        ]
+        .map(str::to_string);
         let rows: Vec<Value> = self
             .items
             .iter()
             .filter(|i| self.is_project_readable(&text(i, "project"), false))
-            .filter(|i| i["claimed_by"] == self.caller_handle.as_str() || i["claimed_for"] == self.caller_handle.as_str())
+            .filter(|i| {
+                i["claimed_by"] == self.caller_handle.as_str() || i["claimed_for"] == self.caller_handle.as_str()
+            })
             .map(|i| project_item_summary(i, &fields))
             .collect();
         let (items, next) = page_vec(rows, &text(body, "cursor"), limit)?;
@@ -901,7 +1017,9 @@ fn item_matches(item: &Value, token: &str) -> bool {
             "on_behalf_of" => item["on_behalf_of"] == val,
             "model" => item["model"] == val,
             "no" => item[val].as_str().is_some_and(str::is_empty) || item[val].as_array().is_some_and(Vec::is_empty),
-            "has" => item[val].as_str().is_some_and(|s| !s.is_empty()) || item[val].as_array().is_some_and(|a| !a.is_empty()),
+            "has" => {
+                item[val].as_str().is_some_and(|s| !s.is_empty()) || item[val].as_array().is_some_and(|a| !a.is_empty())
+            }
             _ => false,
         }
     } else {

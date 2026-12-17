@@ -8,7 +8,9 @@ fn a_client_secret_is_cs_and_43_base64url_characters() {
         let secret = new_client_secret();
         let body = secret.strip_prefix(CLIENT_SECRET_PREFIX).expect("the cs_ prefix");
         assert_eq!(body.len(), 43, "32 bytes unpadded");
-        assert!(body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        assert!(body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     }
     assert_ne!(new_client_secret(), new_client_secret());
 }

@@ -25,10 +25,7 @@ async fn hung_boot_hook_times_out_naming_provider_and_bound() {
     let mut srv = edge::Server::new();
     // A handler that never resolves — the stand-in for a peer that accepted the
     // connection but is not answering.
-    srv.handle(
-        "hang",
-        Arc::new(|_payload: Vec<u8>| Box::pin(std::future::pending())),
-    );
+    srv.handle("hang", Arc::new(|_payload: Vec<u8>| Box::pin(std::future::pending())));
     let running = srv
         .listen(std::net::SocketAddr::from(([127, 0, 0, 1], 0)), &ca)
         .expect("listen on loopback");
@@ -60,10 +57,7 @@ async fn hung_boot_hook_times_out_naming_provider_and_bound() {
     let short_bound = Duration::from_millis(200);
 
     let started = std::time::Instant::now();
-    let err = stub
-        .start_with_boot_timeout(&ctx, short_bound)
-        .await
-        .unwrap_err();
+    let err = stub.start_with_boot_timeout(&ctx, short_bound).await.unwrap_err();
     let elapsed = started.elapsed();
 
     assert!(
@@ -123,11 +117,7 @@ async fn failing_boot_hook_keeps_its_own_error_context() {
         }),
     );
 
-    let stub = Stub::new(
-        "broken",
-        "127.0.0.1:9000",
-        vec![Box::new(|_ctx, _caller| {})],
-    );
+    let stub = Stub::new("broken", "127.0.0.1:9000", vec![Box::new(|_ctx, _caller| {})]);
     let err = stub
         .start_with_boot_timeout(&ctx, Duration::from_secs(5))
         .await

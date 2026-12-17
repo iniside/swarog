@@ -17,12 +17,30 @@ pub(in crate::tests) fn contribution(id: &str, point: Point, min_role: Role) -> 
 }
 
 pub(in crate::tests) fn list_column(id: &str, kind: &str, label: &str, min_role: Role, order: i32) -> ContributionDecl {
-    let point = Point::EntityListColumn { kind: kind.to_string(), label: label.to_string(), align: Align::Left };
-    ContributionDecl { order, ..contribution(id, point, min_role) }
+    let point = Point::EntityListColumn {
+        kind: kind.to_string(),
+        label: label.to_string(),
+        align: Align::Left,
+    };
+    ContributionDecl {
+        order,
+        ..contribution(id, point, min_role)
+    }
 }
 
-pub(in crate::tests) fn module(name: &str, contributions: Vec<ContributionDecl>, actions: Vec<ActionDecl>, writes: bool) -> Manifest {
-    Manifest { module: name.to_string(), contributions, actions, writes, ..Manifest::default() }
+pub(in crate::tests) fn module(
+    name: &str,
+    contributions: Vec<ContributionDecl>,
+    actions: Vec<ActionDecl>,
+    writes: bool,
+) -> Manifest {
+    Manifest {
+        module: name.to_string(),
+        contributions,
+        actions,
+        writes,
+        ..Manifest::default()
+    }
 }
 
 pub(in crate::tests) fn action_decl(id: &str, point: ActionPoint, implemented: bool) -> ActionDecl {
@@ -46,12 +64,24 @@ pub(in crate::tests) fn action_decl(id: &str, point: ActionPoint, implemented: b
 }
 
 pub(in crate::tests) fn text(value: &str) -> Cell {
-    Cell { kind: CellKind::Text, value: value.to_string(), tone: None, link: None, bar: None, more: Vec::new(), row: false, label: None }
+    Cell {
+        kind: CellKind::Text,
+        value: value.to_string(),
+        tone: None,
+        link: None,
+        bar: None,
+        more: Vec::new(),
+        row: false,
+        label: None,
+    }
 }
 
 pub(in crate::tests) fn table_row(entity: Option<(&str, &str)>, name: &str) -> Row {
     Row {
-        entity: entity.map(|(kind, id)| EntityRef { kind: kind.to_string(), id: id.to_string() }),
+        entity: entity.map(|(kind, id)| EntityRef {
+            kind: kind.to_string(),
+            id: id.to_string(),
+        }),
         cells: vec![text(name), text("active")],
         highlight: false,
         item: None,
@@ -73,7 +103,11 @@ pub(in crate::tests) fn users_table(rows: Vec<Row>) -> Primitive {
     Primitive::DataTable(DataTable {
         columns: vec![column("name", "Name"), column("status", "Status")],
         rows,
-        page: PageInfo { next_cursor: None, size: 25, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 25,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -100,8 +134,13 @@ pub(in crate::tests) fn user_ids(count: usize) -> Vec<String> {
 
 /// A `user` label, `handle`, under a 100 ms deadline.
 pub(in crate::tests) fn user_label(min_role: Role) -> ContributionDecl {
-    let point = Point::EntityLabel { kind: "user".to_string() };
-    ContributionDecl { deadline_ms: 100, ..contribution("handle", point, min_role) }
+    let point = Point::EntityLabel {
+        kind: "user".to_string(),
+    };
+    ContributionDecl {
+        deadline_ms: 100,
+        ..contribution("handle", point, min_role)
+    }
 }
 
 /// Module `accounts` declaring the `user` kind, with `label` as its one contribution.
@@ -110,12 +149,18 @@ pub(in crate::tests) fn label_owner(label: ContributionDecl) -> Manifest {
 }
 
 pub(in crate::tests) fn user_ref(id: &str) -> EntityRef {
-    EntityRef { kind: "user".to_string(), id: id.to_string() }
+    EntityRef {
+        kind: "user".to_string(),
+        id: id.to_string(),
+    }
 }
 
 /// A cell linking user `id` that draws `value`.
 pub(in crate::tests) fn user_link(id: &str, value: &str) -> Cell {
-    Cell { link: Some(controlplane::Link::Entity(user_ref(id))), ..text(value) }
+    Cell {
+        link: Some(controlplane::Link::Entity(user_ref(id))),
+        ..text(value)
+    }
 }
 
 /// `mixed_rows` with each entity row's name cell drawing its entity as its raw id.
@@ -124,7 +169,10 @@ pub(in crate::tests) fn drawn_rows() -> Vec<Row> {
         .into_iter()
         .map(|mut r| {
             if let Some(e) = &r.entity {
-                r.cells[0] = Cell { link: Some(controlplane::Link::Entity(e.clone())), ..text(&e.id) };
+                r.cells[0] = Cell {
+                    link: Some(controlplane::Link::Entity(e.clone())),
+                    ..text(&e.id)
+                };
             }
             r
         })
@@ -132,7 +180,10 @@ pub(in crate::tests) fn drawn_rows() -> Vec<Row> {
 }
 
 pub(in crate::tests) fn labelled(pairs: &[(&str, &str)]) -> labels::Labels {
-    pairs.iter().map(|(id, text)| (("user".to_string(), id.to_string()), text.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(id, text)| (("user".to_string(), id.to_string()), text.to_string()))
+        .collect()
 }
 
 /// An entity tab declared with `columns: 2` lays its panels out in a two-column grid; a
@@ -152,14 +203,30 @@ pub(in crate::tests) fn kpi_tile(series: Vec<f64>, capacity: Option<(f64, f64)>)
 
 pub(in crate::tests) fn user_tab(id: &str, tab: &str) -> ContributionDecl {
     let (kind, tab, tab_label) = ("user".to_string(), tab.to_string(), tab.to_string());
-    contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params: Vec::new() }, Role::Viewer)
+    contribution(
+        id,
+        Point::EntityTab {
+            kind,
+            tab,
+            tab_label,
+            columns: 1,
+            params: Vec::new(),
+        },
+        Role::Viewer,
+    )
 }
 
 /// `module` declaring the `user` entity kind.
 pub(in crate::tests) fn user_owner(module: Manifest) -> Manifest {
-    let user =
-        controlplane::EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
-    Manifest { entity_kinds: vec![user], ..module }
+    let user = controlplane::EntityKindDecl {
+        kind: "user".to_string(),
+        label: "User".to_string(),
+        icon: String::new(),
+    };
+    Manifest {
+        entity_kinds: vec![user],
+        ..module
+    }
 }
 
 /// A form of no fields switching between `modes`.
@@ -181,7 +248,12 @@ pub(in crate::tests) fn moded_spec(modes: Vec<controlplane::FormMode>) -> contro
 /// A mode running the action of its own id.
 pub(in crate::tests) fn form_mode(id: &str, label: &str) -> controlplane::FormMode {
     let (id, label) = (id.to_string(), label.to_string());
-    controlplane::FormMode { action: id.clone(), submit_label: label.clone(), id, label }
+    controlplane::FormMode {
+        action: id.clone(),
+        submit_label: label.clone(),
+        id,
+        label,
+    }
 }
 
 /// A form of one optional `note` field and a request id switching between `modes`.
@@ -197,8 +269,14 @@ pub(in crate::tests) fn request_id_spec(modes: Vec<controlplane::FormMode>) -> c
         mono: false,
         placeholder: None,
     };
-    let fields = vec![field("note", controlplane::FieldKind::String), field("rid", controlplane::FieldKind::RequestId)];
-    controlplane::FormSpec { fields, ..moded_spec(modes) }
+    let fields = vec![
+        field("note", controlplane::FieldKind::String),
+        field("rid", controlplane::FieldKind::RequestId),
+    ];
+    controlplane::FormSpec {
+        fields,
+        ..moded_spec(modes)
+    }
 }
 
 /// The note-and-request-id form asking for a change note of `reason`.
@@ -214,13 +292,21 @@ pub(in crate::tests) fn reason_spec(reason: controlplane::ReasonReq) -> controlp
 /// A modal `Then::Form` row action of no fields.
 pub(in crate::tests) fn modal_form(id: &str) -> ActionDecl {
     let point = ActionPoint::RowAction("user".to_string());
-    ActionDecl { then: Then::Form(moded_spec(Vec::new())), ..action_decl(id, point, true) }
+    ActionDecl {
+        then: Then::Form(moded_spec(Vec::new())),
+        ..action_decl(id, point, true)
+    }
 }
 
 /// A `multi` prepared `Then::Confirm` table-row action of no reason.
 pub(in crate::tests) fn multi_confirm(id: &str) -> ActionDecl {
     let point = ActionPoint::TableRow("locks".to_string());
-    ActionDecl { multi: true, prepare: true, then: Then::Confirm(confirm_spec(None)), ..action_decl(id, point, true) }
+    ActionDecl {
+        multi: true,
+        prepare: true,
+        then: Then::Confirm(confirm_spec(None)),
+        ..action_decl(id, point, true)
+    }
 }
 
 /// The modal URL of `ledger/<action>` opened on `items`.
@@ -230,7 +316,11 @@ pub(in crate::tests) fn items_url(action: &str, items: &[&str]) -> String {
 }
 
 /// An optional field `key` of `kind` with `default`.
-pub(in crate::tests) fn plain_field(key: &str, kind: controlplane::FieldKind, default: Option<&str>) -> controlplane::Field {
+pub(in crate::tests) fn plain_field(
+    key: &str,
+    kind: controlplane::FieldKind,
+    default: Option<&str>,
+) -> controlplane::Field {
     controlplane::Field {
         key: key.to_string(),
         label: key.to_string(),
@@ -246,9 +336,15 @@ pub(in crate::tests) fn plain_field(key: &str, kind: controlplane::FieldKind, de
 
 /// A modal `Then::Form` row action of `fields`.
 pub(in crate::tests) fn modal_form_of(id: &str, fields: Vec<controlplane::Field>) -> ActionDecl {
-    let spec = controlplane::FormSpec { fields, ..moded_spec(Vec::new()) };
+    let spec = controlplane::FormSpec {
+        fields,
+        ..moded_spec(Vec::new())
+    };
     let point = ActionPoint::RowAction("user".to_string());
-    ActionDecl { then: Then::Form(spec), ..action_decl(id, point, true) }
+    ActionDecl {
+        then: Then::Form(spec),
+        ..action_decl(id, point, true)
+    }
 }
 
 /// A confirm of no reason, asking for `type_to_confirm` when given.

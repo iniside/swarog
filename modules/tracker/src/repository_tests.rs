@@ -5,11 +5,11 @@ use bus::{AnyTx, Delivery};
 use opsapi::{Error, Status};
 use trackerapi::{User, VIEWER_ROLE};
 
+use crate::repository::on_repository_changed;
 use crate::service::{
     LOREHUB_KIND_NOT_DECLARED, MALFORMED_REPOSITORY, MALFORMED_SHOWN_REPOSITORY, MAY_NOT_ADMINISTER, MAY_NOT_LINK,
     REPOSITORY_CHANGED, REPOSITORY_TAKEN, REPOSITORY_UNCHANGED,
 };
-use crate::repository::on_repository_changed;
 use crate::test_support::{assert_refused, fixture, who, Fixture, ALICE, BOB};
 
 const REPO: &str = "0123456789abcdef0123456789abcdef";
@@ -20,7 +20,9 @@ async fn linked(f: &Fixture, id: &str) -> String {
 }
 
 async fn set(f: &Fixture, user: &str, id: &str, repository: &str, shown: &str) -> Result<(), Error> {
-    f.projects.set_repository(who(user), id.to_string(), repository.to_string(), shown.to_string()).await
+    f.projects
+        .set_repository(who(user), id.to_string(), repository.to_string(), shown.to_string())
+        .await
 }
 
 #[tokio::test]
@@ -28,7 +30,8 @@ async fn an_admin_on_both_links_and_unlinks() {
     let f = fixture().await;
     let id = f.create(ALICE, "SWG", false).await.unwrap().id;
     assert_eq!(linked(&f, &id).await, "", "a new project links nothing");
-    f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::READ_ACTION, lorehubapi::ADMIN_ACTION]);
+    f.authz
+        .holds_lore_on(ALICE, REPO, &[lorehubapi::READ_ACTION, lorehubapi::ADMIN_ACTION]);
     set(&f, ALICE, &id, REPO, "").await.unwrap();
     assert_eq!(linked(&f, &id).await, REPO);
     let page = f.projects.list(who(ALICE), String::new(), 0).await.unwrap();
@@ -37,7 +40,11 @@ async fn an_admin_on_both_links_and_unlinks() {
     f.authz.lore_on.lock().unwrap().clear();
     f.authz.holds_lore_on(ALICE, OTHER_REPO, &[lorehubapi::OWNER_ACTION]);
     set(&f, ALICE, &id, OTHER_REPO, REPO).await.unwrap();
-    assert_eq!(linked(&f, &id).await, OTHER_REPO, "owner on the resource links as admin does");
+    assert_eq!(
+        linked(&f, &id).await,
+        OTHER_REPO,
+        "owner on the resource links as admin does"
+    );
 
     f.authz.lore_on.lock().unwrap().clear();
     set(&f, ALICE, &id, "", OTHER_REPO).await.unwrap();
@@ -63,7 +70,11 @@ async fn the_public_reads_hide_the_link_and_a_signed_in_read_keeps_it() {
 async fn a_global_lore_admin_or_owner_links_any_repository() {
     let f = fixture().await;
     let id = f.create(ALICE, "SWG", false).await.unwrap().id;
-    f.authz.lore_global.lock().unwrap().insert(ALICE.into(), vec![lorehubapi::OWNER_ACTION.into()]);
+    f.authz
+        .lore_global
+        .lock()
+        .unwrap()
+        .insert(ALICE.into(), vec![lorehubapi::OWNER_ACTION.into()]);
     set(&f, ALICE, &id, REPO, "").await.unwrap();
     assert_eq!(linked(&f, &id).await, REPO);
 }
@@ -90,7 +101,11 @@ async fn a_repository_links_one_project() {
     let second = f.create(ALICE, "OTHER", false).await.unwrap().id;
     f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::ADMIN_ACTION]);
     set(&f, ALICE, &first, REPO, "").await.unwrap();
-    assert_refused(set(&f, ALICE, &second, REPO, "").await, Status::Conflict, REPOSITORY_TAKEN);
+    assert_refused(
+        set(&f, ALICE, &second, REPO, "").await,
+        Status::Conflict,
+        REPOSITORY_TAKEN,
+    );
     assert_eq!(linked(&f, &second).await, "");
     set(&f, ALICE, &first, "", REPO).await.unwrap();
     set(&f, ALICE, &second, REPO, "").await.unwrap();
@@ -103,11 +118,27 @@ async fn a_stale_or_unchanged_form_writes_nothing() {
     let id = f.create(ALICE, "SWG", false).await.unwrap().id;
     f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::ADMIN_ACTION]);
     f.authz.holds_lore_on(ALICE, OTHER_REPO, &[lorehubapi::ADMIN_ACTION]);
-    assert_refused(set(&f, ALICE, &id, REPO, OTHER_REPO).await, Status::Conflict, REPOSITORY_CHANGED);
+    assert_refused(
+        set(&f, ALICE, &id, REPO, OTHER_REPO).await,
+        Status::Conflict,
+        REPOSITORY_CHANGED,
+    );
     set(&f, ALICE, &id, REPO, "").await.unwrap();
-    assert_refused(set(&f, ALICE, &id, OTHER_REPO, "").await, Status::Conflict, REPOSITORY_CHANGED);
-    assert_refused(set(&f, ALICE, &id, "", OTHER_REPO).await, Status::Conflict, REPOSITORY_CHANGED);
-    assert_refused(set(&f, ALICE, &id, REPO, REPO).await, Status::Invalid, REPOSITORY_UNCHANGED);
+    assert_refused(
+        set(&f, ALICE, &id, OTHER_REPO, "").await,
+        Status::Conflict,
+        REPOSITORY_CHANGED,
+    );
+    assert_refused(
+        set(&f, ALICE, &id, "", OTHER_REPO).await,
+        Status::Conflict,
+        REPOSITORY_CHANGED,
+    );
+    assert_refused(
+        set(&f, ALICE, &id, REPO, REPO).await,
+        Status::Invalid,
+        REPOSITORY_UNCHANGED,
+    );
     assert_refused(set(&f, ALICE, &id, "", "").await, Status::Invalid, REPOSITORY_UNCHANGED);
     assert_eq!(linked(&f, &id).await, REPO);
 }
@@ -122,8 +153,16 @@ async fn a_malformed_id_is_invalid_before_any_authz_call() {
     let long = format!("{REPO}0");
     let uuid = "01234567-89ab-cdef-0123-456789abcdef";
     for malformed in [upper.as_str(), short, long.as_str(), uuid, " "] {
-        assert_refused(set(&f, ALICE, &id, malformed, "").await, Status::Invalid, MALFORMED_REPOSITORY);
-        assert_refused(set(&f, ALICE, &id, "", malformed).await, Status::Invalid, MALFORMED_SHOWN_REPOSITORY);
+        assert_refused(
+            set(&f, ALICE, &id, malformed, "").await,
+            Status::Invalid,
+            MALFORMED_REPOSITORY,
+        );
+        assert_refused(
+            set(&f, ALICE, &id, "", malformed).await,
+            Status::Invalid,
+            MALFORMED_SHOWN_REPOSITORY,
+        );
     }
 }
 
@@ -134,7 +173,11 @@ async fn a_link_without_the_lore_kind_is_unavailable_and_an_unlink_still_works()
     f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::ADMIN_ACTION]);
     set(&f, ALICE, &id, REPO, "").await.unwrap();
     f.authz.lore_undeclared.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert_refused(set(&f, ALICE, &id, OTHER_REPO, REPO).await, Status::Unavailable, LOREHUB_KIND_NOT_DECLARED);
+    assert_refused(
+        set(&f, ALICE, &id, OTHER_REPO, REPO).await,
+        Status::Unavailable,
+        LOREHUB_KIND_NOT_DECLARED,
+    );
     assert_eq!(linked(&f, &id).await, REPO);
     set(&f, ALICE, &id, "", REPO).await.unwrap();
     assert_eq!(linked(&f, &id).await, "");
@@ -149,7 +192,15 @@ async fn changed(repository: &str, change: &str) {
         change: change.into(),
         by: ALICE.into(),
     };
-    on_repository_changed(Delivery { event_id: "tracker-test", tx: AnyTx::new(&mut *tx) }, event).await.unwrap();
+    on_repository_changed(
+        Delivery {
+            event_id: "tracker-test",
+            tx: AnyTx::new(&mut *tx),
+        },
+        event,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -170,7 +221,11 @@ async fn an_unregister_unlinks_only_its_repository_and_a_repeat_is_a_no_op() {
     assert_eq!(linked(&f, &first).await, "");
 
     changed(REPO, lorehubevents::CHANGE_REGISTERED).await;
-    assert_eq!(linked(&f, &first).await, "", "a re-registered repository stays unlinked");
+    assert_eq!(
+        linked(&f, &first).await,
+        "",
+        "a re-registered repository stays unlinked"
+    );
     set(&f, ALICE, &second, REPO, OTHER_REPO).await.unwrap();
     assert_eq!(linked(&f, &second).await, REPO, "the unlinked repository is free again");
 }
@@ -181,7 +236,11 @@ async fn a_register_a_rename_or_an_unknown_change_keeps_the_link() {
     let id = f.create(ALICE, "SWG", false).await.unwrap().id;
     f.authz.holds_lore_on(ALICE, REPO, &[lorehubapi::ADMIN_ACTION]);
     set(&f, ALICE, &id, REPO, "").await.unwrap();
-    for change in [lorehubevents::CHANGE_REGISTERED, lorehubevents::CHANGE_RENAMED, "archived"] {
+    for change in [
+        lorehubevents::CHANGE_REGISTERED,
+        lorehubevents::CHANGE_RENAMED,
+        "archived",
+    ] {
         changed(REPO, change).await;
         assert_eq!(linked(&f, &id).await, REPO, "{change}");
     }

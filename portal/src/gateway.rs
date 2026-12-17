@@ -290,13 +290,23 @@ impl Gateway {
 
     /// Calls the op at `path` (relative to the gateway, no leading `/`) with `body`, as the user
     /// whose access token is `bearer` (none: the API key alone), and decodes its answer.
-    async fn call<T: DeserializeOwned>(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<T, OpError> {
+    async fn call<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        body: &serde_json::Value,
+    ) -> Result<T, OpError> {
         let response = self.send(path, bearer, body).await?;
         decode(path, response).await
     }
 
     /// Calls the op at `path` as [`Gateway::call`] does; a success answer's body is not read.
-    async fn send(&self, path: &str, bearer: Option<&str>, body: &serde_json::Value) -> Result<reqwest::Response, OpError> {
+    async fn send(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        body: &serde_json::Value,
+    ) -> Result<reqwest::Response, OpError> {
         self.request(Method::Post, path, bearer, Some(body)).await
     }
 
@@ -309,7 +319,10 @@ impl Gateway {
         bearer: Option<&str>,
         body: Option<&serde_json::Value>,
     ) -> Result<reqwest::Response, OpError> {
-        let url = self.base.join(path).map_err(|e| OpError::Failed(format!("the op path {path}: {e}")))?;
+        let url = self
+            .base
+            .join(path)
+            .map_err(|e| OpError::Failed(format!("the op path {path}: {e}")))?;
         let request = match method {
             Method::Get => self.http.get(url),
             Method::Post => self.http.post(url),
@@ -391,7 +404,10 @@ impl Gateway {
         let body = serde_json::json!({ "cursor": "", "limit": LIST_PAGE });
         let page: RepositoryPage = self.call(PATH, Some(bearer), &body).await?;
         let more = !page.next.is_empty();
-        Ok((page.repositories.into_iter().filter_map(|r| listed(PATH, r)).collect(), more))
+        Ok((
+            page.repositories.into_iter().filter_map(|r| listed(PATH, r)).collect(),
+            more,
+        ))
     }
 
     /// The pages of the list op at `path` read to the end, as the user whose access token is
@@ -498,7 +514,9 @@ impl Gateway {
     /// token is `bearer`; an id no account has is left out. NotFound when the user cannot read the repository.
     pub(crate) async fn users(&self, bearer: &str, id: &RepositoryId, ids: &[&str]) -> Result<Vec<Account>, OpError> {
         let path = format!("lorehub/repositories/{}/users", id.hex());
-        let accounts: Accounts = self.call(&path, Some(bearer), &serde_json::json!({ "ids": ids })).await?;
+        let accounts: Accounts = self
+            .call(&path, Some(bearer), &serde_json::json!({ "ids": ids }))
+            .await?;
         Ok(accounts.users)
     }
 
@@ -511,7 +529,13 @@ impl Gateway {
 
     /// Gives the user whose handle is `handle` the role `role` on repository `id`
     /// (`lorehub.addMember`), as the user whose access token is `bearer`.
-    pub(crate) async fn add_member(&self, bearer: &str, id: &RepositoryId, handle: &str, role: &str) -> Result<(), OpError> {
+    pub(crate) async fn add_member(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        handle: &str,
+        role: &str,
+    ) -> Result<(), OpError> {
         let path = format!("lorehub/repositories/{}/members", id.hex());
         let body = serde_json::json!({ "handle": handle, "role": role });
         self.send(&path, Some(bearer), &body).await.map(drop)
@@ -548,7 +572,13 @@ impl Gateway {
 
     /// Protects (`protected`) or unprotects the branch named `branch` of repository `id`
     /// (`lorehub.protect`), as the user whose access token is `bearer`.
-    pub(crate) async fn protect(&self, bearer: &str, id: &RepositoryId, branch: &str, protected: bool) -> Result<(), OpError> {
+    pub(crate) async fn protect(
+        &self,
+        bearer: &str,
+        id: &RepositoryId,
+        branch: &str,
+        protected: bool,
+    ) -> Result<(), OpError> {
         let path = format!("lorehub/repositories/{}/protect", id.hex());
         let body = serde_json::json!({ "branch": branch, "protected": protected });
         self.send(&path, Some(bearer), &body).await.map(drop)
@@ -590,7 +620,10 @@ fn listed(path: &str, repository: Repository) -> Option<ListedRepository> {
 
 /// The answer of the op at `path` decoded as `T`.
 async fn decode<T: DeserializeOwned>(path: &str, response: reqwest::Response) -> Result<T, OpError> {
-    response.json::<T>().await.map_err(|e| OpError::Failed(format!("{path}: {e}")))
+    response
+        .json::<T>()
+        .await
+        .map_err(|e| OpError::Failed(format!("{path}: {e}")))
 }
 
 #[cfg(test)]

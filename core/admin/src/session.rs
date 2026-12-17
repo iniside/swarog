@@ -25,8 +25,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::engine;
 use crate::{
-    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS, PORTAL_CSS,
-    TOKENS_CSS,
+    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS,
+    PORTAL_CSS, TOKENS_CSS,
 };
 
 /// The session cookie name.
@@ -107,9 +107,7 @@ pub(crate) async fn security_headers(req: Request, next: Next) -> Response {
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
-        ),
+        HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -151,16 +149,15 @@ impl AdminState {
         let Some(token_key) = jar.get(SESSION_COOKIE).map(|c| token_digest(c.value())) else {
             return Err(Box::new(deny(is_post)));
         };
-        let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT username, csrf_token FROM admin.sessions WHERE token = $1 AND expires_at > now()",
-        )
-        .bind(&token_key)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(err = %e, "admin session lookup failed");
-            Box::new((StatusCode::INTERNAL_SERVER_ERROR, "session check failed").into_response())
-        })?;
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT username, csrf_token FROM admin.sessions WHERE token = $1 AND expires_at > now()")
+                .bind(&token_key)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| {
+                    tracing::error!(err = %e, "admin session lookup failed");
+                    Box::new((StatusCode::INTERNAL_SERVER_ERROR, "session check failed").into_response())
+                })?;
         match row {
             Some((username, csrf)) => Ok(Authed {
                 username,
@@ -230,7 +227,11 @@ impl AdminState {
         argon: OwnedSemaphorePermit,
     ) -> anyhow::Result<LoginOutcome> {
         const LOCK_NAMESPACE: i64 = 4_702_968_888_123_215_687;
-        let effective_username = if valid_input { username.clone() } else { "<invalid>".to_string() };
+        let effective_username = if valid_input {
+            username.clone()
+        } else {
+            "<invalid>".to_string()
+        };
         let user_subject = format!("user:{effective_username}");
         let ip_subject = format!("ip:{ip}");
         let mut subjects = [user_subject.clone(), ip_subject.clone()];
@@ -238,121 +239,126 @@ impl AdminState {
 
         let mut tx = self.pool.begin().await?;
         let result: anyhow::Result<LoginOutcome> = async {
-        for subject in &subjects {
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
-                .bind(subject)
-                .bind(LOCK_NAMESPACE)
-                .execute(&mut *tx)
-                .await?;
-        }
+            for subject in &subjects {
+                sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, $2))")
+                    .bind(subject)
+                    .bind(LOCK_NAMESPACE)
+                    .execute(&mut *tx)
+                    .await?;
+            }
 
-        let locked: (bool,) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM admin.login_attempts
+            let locked: (bool,) = sqlx::query_as(
+                "SELECT EXISTS (SELECT 1 FROM admin.login_attempts
              WHERE subject = ANY($1) AND locked_until > now())",
-        )
-        .bind(&subjects)
-        .fetch_one(&mut *tx)
-        .await?;
-        let row: Option<(String,)> = if valid_input {
-            sqlx::query_as("SELECT pass_hash FROM admin.users WHERE username = $1")
-                .bind(&effective_username)
-                .fetch_optional(&mut *tx)
-                .await?
-        } else {
-            None
-        };
-        let known_user = row.is_some();
-        let (hash, candidate) = if locked.0 || !valid_input || !known_user {
-            (crate::DUMMY_HASH.clone(), "admin-invalid-credentials".to_string())
-        } else {
-            (row.expect("known row").0, submitted)
-        };
-        let verifier = self.verifier.clone();
-        // The argon permit MUST live inside the blocking closure: spawn_blocking is
-        // not cancelled when its JoinHandle drops, so a permit held in this async
-        // frame would be released on client disconnect while the detached 64 MiB
-        // hash keeps running — defeating the RAM cap.
-        let verified = tokio::task::spawn_blocking(move || {
-            let _permit = argon;
-            verifier.verify(&hash, &candidate)
-        })
-        .await
-        .map_err(|error| anyhow::anyhow!("admin password verifier task failed: {error}"))?;
-        let ok = verified && known_user && valid_input && !locked.0;
-
-        if locked.0 {
-            return Ok(LoginOutcome::Denied);
-        }
-        if !ok {
-            let failures = if known_user && valid_input {
-                vec![(&user_subject, USER_LOCK_THRESHOLD, true), (&ip_subject, IP_LOCK_THRESHOLD, false)]
+            )
+            .bind(&subjects)
+            .fetch_one(&mut *tx)
+            .await?;
+            let row: Option<(String,)> = if valid_input {
+                sqlx::query_as("SELECT pass_hash FROM admin.users WHERE username = $1")
+                    .bind(&effective_username)
+                    .fetch_optional(&mut *tx)
+                    .await?
             } else {
-                vec![(&ip_subject, IP_LOCK_THRESHOLD, false)]
+                None
             };
-            for (subject, threshold, is_user) in failures {
-            let (fails,): (i32,) = sqlx::query_as(
-                "INSERT INTO admin.login_attempts (subject, fails) VALUES ($1, 1)
+            let known_user = row.is_some();
+            let (hash, candidate) = if locked.0 || !valid_input || !known_user {
+                (crate::DUMMY_HASH.clone(), "admin-invalid-credentials".to_string())
+            } else {
+                (row.expect("known row").0, submitted)
+            };
+            let verifier = self.verifier.clone();
+            // The argon permit MUST live inside the blocking closure: spawn_blocking is
+            // not cancelled when its JoinHandle drops, so a permit held in this async
+            // frame would be released on client disconnect while the detached 64 MiB
+            // hash keeps running — defeating the RAM cap.
+            let verified = tokio::task::spawn_blocking(move || {
+                let _permit = argon;
+                verifier.verify(&hash, &candidate)
+            })
+            .await
+            .map_err(|error| anyhow::anyhow!("admin password verifier task failed: {error}"))?;
+            let ok = verified && known_user && valid_input && !locked.0;
+
+            if locked.0 {
+                return Ok(LoginOutcome::Denied);
+            }
+            if !ok {
+                let failures = if known_user && valid_input {
+                    vec![
+                        (&user_subject, USER_LOCK_THRESHOLD, true),
+                        (&ip_subject, IP_LOCK_THRESHOLD, false),
+                    ]
+                } else {
+                    vec![(&ip_subject, IP_LOCK_THRESHOLD, false)]
+                };
+                for (subject, threshold, is_user) in failures {
+                    let (fails,): (i32,) = sqlx::query_as(
+                        "INSERT INTO admin.login_attempts (subject, fails) VALUES ($1, 1)
                  ON CONFLICT (subject) DO UPDATE
                  SET fails = admin.login_attempts.fails + 1, updated_at = now()
                  RETURNING fails",
-            )
-            .bind(subject)
-            .fetch_one(&mut *tx)
-            .await?;
-            if fails >= threshold {
-                let backoff = backoff_secs(fails);
-                sqlx::query(
-                    "UPDATE admin.login_attempts
+                    )
+                    .bind(subject)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if fails >= threshold {
+                        let backoff = backoff_secs(fails);
+                        sqlx::query(
+                            "UPDATE admin.login_attempts
                      SET locked_until = now() + ($2::float8) * interval '1 second'
                      WHERE subject = $1",
-                )
-                .bind(subject)
-                .bind(backoff as f64)
-                .execute(&mut *tx)
-                .await?;
-                if is_user && fails == threshold {
-                    let evt = controlplane::events::AdminAction {
-                        actor: username.to_string(),
-                        action: "login-locked".into(),
-                        target: subject.clone(),
-                        detail: format!("{fails} consecutive failures; locked for {backoff}s"),
-                    };
-                    self.bus
-                        .emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt)
+                        )
+                        .bind(subject)
+                        .bind(backoff as f64)
+                        .execute(&mut *tx)
                         .await?;
+                        if is_user && fails == threshold {
+                            let evt = controlplane::events::AdminAction {
+                                actor: username.to_string(),
+                                action: "login-locked".into(),
+                                target: subject.clone(),
+                                detail: format!("{fails} consecutive failures; locked for {backoff}s"),
+                            };
+                            self.bus
+                                .emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt)
+                                .await?;
+                        }
                     }
                 }
+                return Ok(LoginOutcome::Denied);
             }
-            return Ok(LoginOutcome::Denied);
-        }
 
-        sqlx::query("DELETE FROM admin.login_attempts WHERE subject = ANY($1)")
-            .bind(&subjects)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM admin.sessions WHERE expires_at <= now()")
-            .execute(&mut *tx)
-            .await?;
-        let token = new_token();
-        let csrf = new_token();
-        sqlx::query(
-            "INSERT INTO admin.sessions (token, username, csrf_token, expires_at)
+            sqlx::query("DELETE FROM admin.login_attempts WHERE subject = ANY($1)")
+                .bind(&subjects)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("DELETE FROM admin.sessions WHERE expires_at <= now()")
+                .execute(&mut *tx)
+                .await?;
+            let token = new_token();
+            let csrf = new_token();
+            sqlx::query(
+                "INSERT INTO admin.sessions (token, username, csrf_token, expires_at)
              VALUES ($1, $2, $3, now() + ($4::float8) * interval '1 second')",
-        )
-        .bind(token_digest(&token))
-        .bind(&username)
-        .bind(&csrf)
-        .bind(SESSION_TTL_SECS as f64)
-        .execute(&mut *tx)
-        .await?;
-        let evt = controlplane::events::AdminAction {
-            actor: username.clone(),
-            action: "login-succeeded".into(),
-            target: user_subject,
-            detail: format!("ip:{ip}"),
-        };
-        self.bus.emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt).await?;
-        Ok(LoginOutcome::Success { username, token })
+            )
+            .bind(token_digest(&token))
+            .bind(&username)
+            .bind(&csrf)
+            .bind(SESSION_TTL_SECS as f64)
+            .execute(&mut *tx)
+            .await?;
+            let evt = controlplane::events::AdminAction {
+                actor: username.clone(),
+                action: "login-succeeded".into(),
+                target: user_subject,
+                detail: format!("ip:{ip}"),
+            };
+            self.bus
+                .emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt)
+                .await?;
+            Ok(LoginOutcome::Success { username, token })
         }
         .await;
         match result {
@@ -437,7 +443,10 @@ fn clear_session_cookie(secure: bool) -> HeaderValue {
 pub(crate) fn see_other(loc: &str) -> Response {
     (
         StatusCode::SEE_OTHER,
-        [(header::LOCATION, HeaderValue::from_str(loc).unwrap_or_else(|_| HeaderValue::from_static("/admin")))],
+        [(
+            header::LOCATION,
+            HeaderValue::from_str(loc).unwrap_or_else(|_| HeaderValue::from_static("/admin")),
+        )],
     )
         .into_response()
 }
@@ -459,8 +468,7 @@ struct LoginView {
 fn render_login(st: &AdminState, status: StatusCode, error: &str) -> Response {
     let view = LoginView { error: error.into() };
     match st.env.get_template("login.html").and_then(|t| t.render(&view)) {
-        Ok(html) => (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], html)
-            .into_response(),
+        Ok(html) => (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response(),
         Err(e) => {
             tracing::error!(err = %e, "admin login render failed");
             (StatusCode::INTERNAL_SERVER_ERROR, "render failed").into_response()
@@ -491,7 +499,10 @@ async fn login_submit(
     if st.open {
         return see_other("/admin"); // no sessions to mint on an open portal
     }
-    if headers.get("sec-fetch-site").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site")) {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"))
+    {
         return (StatusCode::FORBIDDEN, "cross-site login refused").into_response();
     }
     let raw_username = body.get("username").map(String::as_str).unwrap_or("");
@@ -500,9 +511,7 @@ async fn login_submit(
     if !st.login_limiter.allow(ip) {
         return too_many_logins();
     }
-    let gc_request = st
-        .login_attempt_gc_requests
-        .fetch_add(1, Ordering::Relaxed);
+    let gc_request = st.login_attempt_gc_requests.fetch_add(1, Ordering::Relaxed);
     let Ok(_slot) = st.login_slots.clone().try_acquire_owned() else {
         return too_many_logins();
     };
@@ -521,19 +530,18 @@ async fn login_submit(
         Err(_) => (String::new(), false),
     };
     let valid_input = username_valid && crate::password_within_cap(&submitted);
-    match st.authenticate_and_mint(username, submitted, ip, valid_input, argon).await {
+    match st
+        .authenticate_and_mint(username, submitted, ip, valid_input, argon)
+        .await
+    {
         Ok(LoginOutcome::Success { username, token }) => {
             tracing::debug!(%username, "admin login succeeded");
             let mut resp = see_other("/admin");
-            resp.headers_mut().insert(
-                header::SET_COOKIE,
-                session_set_cookie(&token, st.cookie_secure),
-            );
+            resp.headers_mut()
+                .insert(header::SET_COOKIE, session_set_cookie(&token, st.cookie_secure));
             resp
         }
-        Ok(LoginOutcome::Denied) => {
-            render_login(&st, StatusCode::UNAUTHORIZED, GENERIC_LOGIN_ERROR)
-        }
+        Ok(LoginOutcome::Denied) => render_login(&st, StatusCode::UNAUTHORIZED, GENERIC_LOGIN_ERROR),
         Err(error) => {
             tracing::error!(%error, "admin login transaction failed");
             (StatusCode::INTERNAL_SERVER_ERROR, "login failed").into_response()
@@ -579,7 +587,9 @@ async fn logout(
             target: format!("user:{}", authed.username),
             detail: String::new(),
         };
-        st.bus.emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt).await?;
+        st.bus
+            .emit_tx(AnyTx::new(&mut *tx), &controlplane::events::ACTION, &evt)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -590,7 +600,8 @@ async fn logout(
     }
 
     let mut resp = see_other("/admin/login");
-    resp.headers_mut().insert(header::SET_COOKIE, clear_session_cookie(st.cookie_secure));
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, clear_session_cookie(st.cookie_secure));
     resp
 }
 

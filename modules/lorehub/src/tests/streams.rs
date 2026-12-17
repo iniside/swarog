@@ -40,7 +40,12 @@ async fn rig() -> Option<Rig> {
     let fake = FakeLore::default();
     let addr = fake.serve(None).await;
     let config = config_of(&bridge_vars(&format!("http://{addr}"))).unwrap().unwrap();
-    Some(Rig { pool, bus, fake, config })
+    Some(Rig {
+        pool,
+        bus,
+        fake,
+        config,
+    })
 }
 
 impl Rig {
@@ -65,8 +70,10 @@ impl Rig {
     }
 
     fn set_heads(&self, main: u8, side: u8) {
-        self.fake.state.lock().unwrap().branches =
-            vec![wire_branch(&MAIN, "main", &[main; 32]), wire_branch(&SIDE, "side", &[side; 32])];
+        self.fake.state.lock().unwrap().branches = vec![
+            wire_branch(&MAIN, "main", &[main; 32]),
+            wire_branch(&SIDE, "side", &[side; 32]),
+        ];
     }
 
     /// The next `BranchList` parks: the first is notified once it entered, the second releases it.
@@ -78,7 +85,11 @@ impl Rig {
 
     /// The `BranchList` calls of `id` the fake saw.
     fn branch_lists(&self, id: &RepositoryId) -> usize {
-        self.fake.seen().iter().filter(|s| s.method == "BranchList" && s.partition.as_deref() == Some(&id[..])).count()
+        self.fake
+            .seen()
+            .iter()
+            .filter(|s| s.method == "BranchList" && s.partition.as_deref() == Some(&id[..]))
+            .count()
     }
 }
 
@@ -91,8 +102,15 @@ async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Va
         let walked = topic == lorehubevents::BRANCH_PUSHED.topic()
             || (topic == lorehubevents::BRANCH_CREATED.topic() && payload["seeded"] == false);
         if walked {
-            assert_eq!(payload["revisions"], serde_json::json!([]), "{topic}: the fake knows no revision");
-            assert_eq!(payload["revisions_truncated"], true, "{topic}: a failed walk is truncated");
+            assert_eq!(
+                payload["revisions"],
+                serde_json::json!([]),
+                "{topic}: the fake knows no revision"
+            );
+            assert_eq!(
+                payload["revisions_truncated"], true,
+                "{topic}: a failed walk is truncated"
+            );
             payload["revisions_truncated"] = false.into();
         }
     }
@@ -100,11 +118,21 @@ async fn events(pool: &PgPool, id: &RepositoryId) -> Vec<(String, serde_json::Va
 }
 
 fn main_at(head: u8) -> Branch {
-    Branch { id: MAIN.to_vec(), name: "main".into(), head: vec![head; 32], fork_point: None }
+    Branch {
+        id: MAIN.to_vec(),
+        name: "main".into(),
+        head: vec![head; 32],
+        fork_point: None,
+    }
 }
 
 fn side_at(head: u8) -> Branch {
-    Branch { id: SIDE.to_vec(), name: "side".into(), head: vec![head; 32], fork_point: None }
+    Branch {
+        id: SIDE.to_vec(),
+        name: "side".into(),
+        head: vec![head; 32],
+        fork_point: None,
+    }
 }
 
 /// The stream's report that `by` pushed revision `number` of `head` to `branch`.
@@ -122,13 +150,21 @@ fn push_event(id: &RepositoryId, branch: &[u8; 16], head: u8, by: &str, number: 
 }
 
 fn push_hint(branch: &[u8; 16], head: u8, by: &str, number: u64) -> Hint {
-    Hint { branch: branch.to_vec(), revision: vec![head; 32], pushed_by: by.into(), revision_number: number }
+    Hint {
+        branch: branch.to_vec(),
+        revision: vec![head; 32],
+        pushed_by: by.into(),
+        revision_number: number,
+    }
 }
 
 fn lock_event(id: &RepositoryId) -> Event {
     Event {
         repository: id.to_vec().into(),
-        event: Some(event::Event::ResourceLocked(ResourceLocked { user_id: "ana".into(), ..Default::default() })),
+        event: Some(event::Event::ResourceLocked(ResourceLocked {
+            user_id: "ana".into(),
+            ..Default::default()
+        })),
         ..Default::default()
     }
 }
@@ -157,16 +193,28 @@ async fn a_stream_reconciles_only_once_its_headers_arrived() {
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
 
-    until("the Subscribe reached the fake", || rig.fake.seen().iter().any(|s| s.method == "Subscribe")).await;
+    until("the Subscribe reached the fake", || {
+        rig.fake.seen().iter().any(|s| s.method == "Subscribe")
+    })
+    .await;
     // Room for a reconcile that does not wait for the headers to show itself; the pass below does
     // not depend on it.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(rig.branch_lists(&id), 0, "no reconcile while the headers are held");
     hold.notify_one();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
-    let lists: Vec<usize> =
-        rig.fake.seen().iter().filter(|s| s.method == "BranchList").map(|s| s.answered).collect();
-    assert_eq!(lists, vec![1], "one reconcile, after the Subscribe answered its headers");
+    let lists: Vec<usize> = rig
+        .fake
+        .seen()
+        .iter()
+        .filter(|s| s.method == "BranchList")
+        .map(|s| s.answered)
+        .collect();
+    assert_eq!(
+        lists,
+        vec![1],
+        "one reconcile, after the Subscribe answered its headers"
+    );
     assert_eq!(events(&rig.pool, &id).await, vec![created(&id, &main_at(0xaa))]);
     drop(streams);
 }
@@ -193,7 +241,10 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     }
     until("four hints heard", || activity.hints() == 4).await;
     release.notify_one();
-    until("the parked reconcile and one for the three after it", || activity.reconciles() == 3 && !activity.pending()).await;
+    until("the parked reconcile and one for the three after it", || {
+        activity.reconciles() == 3 && !activity.pending()
+    })
+    .await;
 
     // A push hint whose revision is the new head names the pusher; it runs after any reconcile
     // still queued, so an uncoalesced queue would show here as more BranchList calls.
@@ -212,9 +263,16 @@ async fn hints_coalesce_into_one_reconcile_and_a_push_names_its_pusher() {
     until("the push hint's reconcile", || activity.reconciles() == 4).await;
     assert_eq!(activity.held_pushes(), 0, "the push's reconcile dropped it");
     let hint = push_hint(&MAIN, 0xbb, "ana", 7);
-    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&hint))];
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&hint)),
+    ];
     assert_eq!(events(&rig.pool, &id).await, want);
-    assert_eq!(rig.branch_lists(&id), 4, "the open, the parked hint, the three coalesced, the push");
+    assert_eq!(
+        rig.branch_lists(&id),
+        4,
+        "the open, the parked hint, the three coalesced, the push"
+    );
     drop(streams);
 }
 
@@ -244,16 +302,33 @@ async fn pushes_on_two_branches_before_one_reconcile_each_name_their_pusher() {
     entered.notified().await;
     rig.set_heads(0xbb, 0xcc);
     next.notify_one();
-    until("the reconcile of both pushes", || activity.reconciles() == 3 && !activity.pending()).await;
+    until("the reconcile of both pushes", || {
+        activity.reconciles() == 3 && !activity.pending()
+    })
+    .await;
 
     let want = vec![
         created(&id, &main_at(0xaa)),
         created(&id, &side_at(0xaa)),
-        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
-        pushed(&id, &side_at(0xaa), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 9))),
+        pushed(
+            &id,
+            &main_at(0xaa),
+            &main_at(0xbb),
+            Some(&push_hint(&MAIN, 0xbb, "ana", 7)),
+        ),
+        pushed(
+            &id,
+            &side_at(0xaa),
+            &side_at(0xcc),
+            Some(&push_hint(&SIDE, 0xcc, "bob", 9)),
+        ),
     ];
     assert_eq!(events(&rig.pool, &id).await, want);
-    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("bob"), "the push heard last is the last push");
+    assert_eq!(
+        last_push(&rig.pool, &id).await.1.as_deref(),
+        Some("bob"),
+        "the push heard last is the last push"
+    );
     drop(streams);
 }
 
@@ -271,12 +346,20 @@ async fn a_heard_push_writes_the_last_push_and_the_later_one_wins() {
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
-    assert_eq!(last_push(&rig.pool, &id).await, (None, None), "a first sighting is no last push");
+    assert_eq!(
+        last_push(&rig.pool, &id).await,
+        (None, None),
+        "a first sighting is no last push"
+    );
 
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 2));
     until("the first push's reconcile", || activity.reconciles() == 2).await;
     let (first, by) = last_push(&rig.pool, &id).await;
-    assert_eq!((first.is_some(), by.as_deref()), (true, Some("ana")), "the push heard is the last push");
+    assert_eq!(
+        (first.is_some(), by.as_deref()),
+        (true, Some("ana")),
+        "the push heard is the last push"
+    );
 
     rig.fake.publish(push_event(&id, &SIDE, 0xcc, "bob", 3));
     until("the second push's reconcile", || activity.reconciles() == 3).await;
@@ -302,10 +385,18 @@ async fn a_failed_last_push_write_leaves_the_stream_open() {
 
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "a\0b", 2));
     until("the refused push's reconcile", || activity.reconciles() == 2).await;
-    assert_eq!(last_push(&rig.pool, &id).await, (None, None), "the refused write left the row");
+    assert_eq!(
+        last_push(&rig.pool, &id).await,
+        (None, None),
+        "the refused write left the row"
+    );
     rig.fake.publish(push_event(&id, &MAIN, 0xcc, "ana", 3));
     until("the next push's reconcile", || activity.reconciles() == 3).await;
-    assert_eq!(last_push(&rig.pool, &id).await.1.as_deref(), Some("ana"), "the loops went on");
+    assert_eq!(
+        last_push(&rig.pool, &id).await.1.as_deref(),
+        Some("ana"),
+        "the loops went on"
+    );
     assert_eq!((activity.is_open(), activity.opens()), (true, 1), "never reopened");
     drop(streams);
 }
@@ -318,8 +409,9 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     // The hinted retry waits an hour, so the sweep below runs before it without racing a clock.
-    let mut streams =
-        rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_retry(Duration::from_secs(3600));
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .first_retry(Duration::from_secs(3600));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
@@ -328,17 +420,37 @@ async fn a_sweep_while_the_hinted_reconcile_backs_off_names_the_pusher() {
     rig.fake.state.lock().unwrap().fail_branch_list = 1;
     rig.set_head(0xbb);
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
-    until("the hinted reconcile failed", || rig.fake.state.lock().unwrap().fail_branch_list == 0).await;
+    until("the hinted reconcile failed", || {
+        rig.fake.state.lock().unwrap().fail_branch_list == 0
+    })
+    .await;
     until("the push kept for the retry", || activity.held_pushes() == 1).await;
 
     streams.sweep().await.unwrap();
-    assert_eq!(rig.branch_lists(&id), 3, "the open, the failed hinted reconcile, the sweep");
+    assert_eq!(
+        rig.branch_lists(&id),
+        3,
+        "the open, the failed hinted reconcile, the sweep"
+    );
     let want = vec![
         created(&id, &main_at(0xaa)),
-        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+        pushed(
+            &id,
+            &main_at(0xaa),
+            &main_at(0xbb),
+            Some(&push_hint(&MAIN, 0xbb, "ana", 7)),
+        ),
     ];
-    assert_eq!(events(&rig.pool, &id).await, want, "the sweep committed the push with its pusher");
-    assert_eq!(activity.held_pushes(), 0, "the sweep's listing matched the push, so it drops it");
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        want,
+        "the sweep committed the push with its pusher"
+    );
+    assert_eq!(
+        activity.held_pushes(),
+        0,
+        "the sweep's listing matched the push, so it drops it"
+    );
     drop(streams);
 }
 
@@ -350,7 +462,9 @@ async fn a_retried_reconcile_that_succeeds_drops_the_push() {
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     // A zero backoff retries at once, so nothing below waits on a clock.
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_retry(Duration::ZERO);
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .first_retry(Duration::ZERO);
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
@@ -359,13 +473,25 @@ async fn a_retried_reconcile_that_succeeds_drops_the_push() {
     rig.fake.state.lock().unwrap().fail_branch_list = 1;
     rig.set_head(0xbb);
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
-    until("the retried reconcile of the push", || activity.reconciles() == 2 && !activity.pending()).await;
-    assert_eq!(rig.fake.state.lock().unwrap().fail_branch_list, 0, "the first reconcile of the push failed");
+    until("the retried reconcile of the push", || {
+        activity.reconciles() == 2 && !activity.pending()
+    })
+    .await;
+    assert_eq!(
+        rig.fake.state.lock().unwrap().fail_branch_list,
+        0,
+        "the first reconcile of the push failed"
+    );
 
     assert_eq!(activity.held_pushes(), 0, "the successful retry dropped the push");
     let want = vec![
         created(&id, &main_at(0xaa)),
-        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+        pushed(
+            &id,
+            &main_at(0xaa),
+            &main_at(0xbb),
+            Some(&push_hint(&MAIN, 0xbb, "ana", 7)),
+        ),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "one push event, naming its pusher");
     drop(streams);
@@ -380,7 +506,9 @@ async fn a_push_listed_after_its_event_names_its_pusher() {
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(200));
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .first_recheck(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
@@ -393,7 +521,12 @@ async fn a_push_listed_after_its_event_names_its_pusher() {
 
     let want = vec![
         created(&id, &main_at(0xaa)),
-        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+        pushed(
+            &id,
+            &main_at(0xaa),
+            &main_at(0xbb),
+            Some(&push_hint(&MAIN, 0xbb, "ana", 7)),
+        ),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the push names its pusher");
     drop(streams);
@@ -408,7 +541,9 @@ async fn a_branch_listed_after_its_push_event_is_created_naming_its_pusher() {
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(Duration::from_millis(200));
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .first_recheck(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
@@ -419,8 +554,15 @@ async fn a_branch_listed_after_its_push_event_is_created_naming_its_pusher() {
     rig.set_heads(0xaa, 0xcc);
     until("a recheck listing the branch", || activity.held_pushes() == 0).await;
 
-    let want = vec![created(&id, &main_at(0xaa)), created_new(&id, &side_at(0xcc), Some("bob"))];
-    assert_eq!(events(&rig.pool, &id).await, want, "the branch is created naming its pusher");
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        created_new(&id, &side_at(0xcc), Some("bob")),
+    ];
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        want,
+        "the branch is created naming its pusher"
+    );
     drop(streams);
 }
 
@@ -443,7 +585,11 @@ async fn a_push_heard_before_its_branch_is_listed_names_its_pusher_after_the_cre
     rig.set_heads(0xaa, 0xbb);
     rig.fake.publish(lock_event(&id));
     until("a reconcile listing the creation head", || activity.reconciles() == 3).await;
-    assert_eq!(activity.held_pushes(), 1, "the push stays held past a listing of another head");
+    assert_eq!(
+        activity.held_pushes(),
+        1,
+        "the push stays held past a listing of another head"
+    );
     rig.set_heads(0xaa, 0xcc);
     rig.fake.publish(lock_event(&id));
     until("a reconcile listing the pushed head", || activity.reconciles() == 4).await;
@@ -452,7 +598,12 @@ async fn a_push_heard_before_its_branch_is_listed_names_its_pusher_after_the_cre
     let want = vec![
         created(&id, &main_at(0xaa)),
         created_new(&id, &side_at(0xbb), None),
-        first_pushed(&id, &side_at(0xbb), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 3))),
+        first_pushed(
+            &id,
+            &side_at(0xbb),
+            &side_at(0xcc),
+            Some(&push_hint(&SIDE, 0xcc, "bob", 3)),
+        ),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the first push names its pusher");
     drop(streams);
@@ -466,7 +617,9 @@ async fn a_push_older_than_the_hold_is_hidden_from_the_sweep_and_dropped() {
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).hold(Duration::from_millis(200));
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .hold(Duration::from_millis(200));
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
@@ -477,9 +630,20 @@ async fn a_push_older_than_the_hold_is_hidden_from_the_sweep_and_dropped() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     rig.set_head(0xbb);
     streams.sweep().await.unwrap();
-    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), None)];
-    assert_eq!(events(&rig.pool, &id).await, want, "the sweep is not offered the stale push");
-    assert_eq!(activity.held_pushes(), 0, "the sweep's committed reconcile drops the stale push");
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), None),
+    ];
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        want,
+        "the sweep is not offered the stale push"
+    );
+    assert_eq!(
+        activity.held_pushes(),
+        0,
+        "the sweep's committed reconcile drops the stale push"
+    );
     drop(streams);
 }
 
@@ -499,7 +663,10 @@ async fn a_sweep_committing_a_push_before_the_stream_reconcile_names_its_pusher(
     until("the reconcile of the open", || activity.reconciles() == 1).await;
     rig.set_heads(0xaa, 0xbb);
     rig.fake.publish(lock_event(&id));
-    until("a reconcile creating the branch with no pusher", || activity.reconciles() == 2).await;
+    until("a reconcile creating the branch with no pusher", || {
+        activity.reconciles() == 2
+    })
+    .await;
 
     let (entered, release) = rig.hold_branch_list();
     rig.set_heads(0xaa, 0xcc);
@@ -509,14 +676,27 @@ async fn a_sweep_committing_a_push_before_the_stream_reconcile_names_its_pusher(
     let want = vec![
         created(&id, &main_at(0xaa)),
         created_new(&id, &side_at(0xbb), None),
-        first_pushed(&id, &side_at(0xbb), &side_at(0xcc), Some(&push_hint(&SIDE, 0xcc, "bob", 3))),
+        first_pushed(
+            &id,
+            &side_at(0xbb),
+            &side_at(0xcc),
+            Some(&push_hint(&SIDE, 0xcc, "bob", 3)),
+        ),
     ];
-    assert_eq!(events(&rig.pool, &id).await, want, "the sweep's first push names its pusher");
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        want,
+        "the sweep's first push names its pusher"
+    );
     assert_eq!(activity.held_pushes(), 0, "the sweep's listing matched the push");
 
     release.notify_one();
     until("the parked stream reconcile", || activity.reconciles() == 3).await;
-    assert_eq!(events(&rig.pool, &id).await, want, "the stream's reconcile adds nothing");
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        want,
+        "the stream's reconcile adds nothing"
+    );
     drop(streams);
 }
 
@@ -530,14 +710,19 @@ async fn rechecks_stop_at_their_cap_and_the_push_stays_held() {
     insert_row(&inserted, &id).await;
     rig.set_head(0xaa);
     let first = Duration::from_millis(20);
-    let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[id]).first_recheck(first);
+    let mut streams = rig
+        .streams(Mint::answering(vec![token("t1")]), &[id])
+        .first_recheck(first);
     streams.open(id);
     let activity = streams.activity(&id).unwrap();
     until("the reconcile of the open", || activity.reconciles() == 1).await;
 
     let capped = 2 + crate::streams::RECHECKS as usize;
     rig.fake.publish(push_event(&id, &MAIN, 0xbb, "ana", 7));
-    until("the push's reconcile and its rechecks", || activity.reconciles() == capped).await;
+    until("the push's reconcile and its rechecks", || {
+        activity.reconciles() == capped
+    })
+    .await;
     tokio::time::sleep(first * 2u32.pow(crate::streams::RECHECKS + 1)).await;
     assert_eq!(activity.reconciles(), capped, "no recheck past the cap");
     assert_eq!(activity.held_pushes(), 1, "the push stays held");
@@ -547,7 +732,12 @@ async fn rechecks_stop_at_their_cap_and_the_push_stays_held() {
     until("a reconcile on the pushed head", || activity.reconciles() == capped + 1).await;
     let want = vec![
         created(&id, &main_at(0xaa)),
-        pushed(&id, &main_at(0xaa), &main_at(0xbb), Some(&push_hint(&MAIN, 0xbb, "ana", 7))),
+        pushed(
+            &id,
+            &main_at(0xaa),
+            &main_at(0xbb),
+            Some(&push_hint(&MAIN, 0xbb, "ana", 7)),
+        ),
     ];
     assert_eq!(events(&rig.pool, &id).await, want, "the push names its pusher");
     drop(streams);
@@ -569,7 +759,10 @@ async fn the_sweep_catches_a_dropped_event() {
     rig.set_head(0xbb);
     assert_eq!(events(&rig.pool, &id).await, vec![created(&id, &main_at(0xaa))]);
     streams.sweep().await.unwrap();
-    let want = vec![created(&id, &main_at(0xaa)), pushed(&id, &main_at(0xaa), &main_at(0xbb), None)];
+    let want = vec![
+        created(&id, &main_at(0xaa)),
+        pushed(&id, &main_at(0xaa), &main_at(0xbb), None),
+    ];
     assert_eq!(events(&rig.pool, &id).await, want);
     assert_eq!(activity.hints(), 0, "no stream event told of the push");
     drop(streams);
@@ -584,12 +777,19 @@ async fn the_sweep_picks_up_a_new_repository() {
     rig.set_head(0xaa);
     let mut streams = rig.streams(Mint::answering(vec![token("t1")]), &[old, new]);
     streams.sweep().await.unwrap();
-    assert!(streams.activity(&new).is_none(), "an unregistered repository has no stream");
+    assert!(
+        streams.activity(&new).is_none(),
+        "an unregistered repository has no stream"
+    );
     assert!(events(&rig.pool, &new).await.is_empty());
 
     insert_row(&inserted, &new).await;
     streams.sweep().await.unwrap();
-    assert_eq!(events(&rig.pool, &new).await[0], created(&new, &main_at(0xaa)), "the sweep reconciled it");
+    assert_eq!(
+        events(&rig.pool, &new).await[0],
+        created(&new, &main_at(0xaa)),
+        "the sweep reconciled it"
+    );
     until("the new repository's stream", || rig.fake.open_streams(&new) == 1).await;
     assert_eq!(rig.fake.open_streams(&old), 1);
     drop(streams);
@@ -605,17 +805,27 @@ async fn the_sweep_closes_an_unregistered_repository_s_stream() {
     let board = Arc::new(StreamBoard::default());
     let mut streams = rig.streams_on(Mint::answering(vec![token("t1")]), &[kept, gone], board.clone());
     streams.sweep().await.unwrap();
-    until("both streams", || rig.fake.open_streams(&kept) == 1 && rig.fake.open_streams(&gone) == 1).await;
+    until("both streams", || {
+        rig.fake.open_streams(&kept) == 1 && rig.fake.open_streams(&gone) == 1
+    })
+    .await;
     let shown = |board: &StreamBoard| board.snapshot().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let mut both = vec![kept, gone];
     both.sort();
     assert_eq!(shown(&board), both);
 
-    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1").bind(&gone[..]).execute(&rig.pool).await.unwrap();
+    sqlx::query("DELETE FROM lorehub.repositories WHERE id = $1")
+        .bind(&gone[..])
+        .execute(&rig.pool)
+        .await
+        .unwrap();
     streams.sweep().await.unwrap();
     assert!(streams.activity(&gone).is_none());
     assert_eq!(shown(&board), vec![kept], "the closed stream leaves the board");
-    until("the unregistered repository's stream closed", || rig.fake.open_streams(&gone) == 0).await;
+    until("the unregistered repository's stream closed", || {
+        rig.fake.open_streams(&gone) == 0
+    })
+    .await;
     assert_eq!(rig.fake.open_streams(&kept), 1, "the other stream stays open");
     drop(streams);
 }
@@ -634,12 +844,18 @@ async fn the_board_shows_opens_and_the_last_error_and_empties_when_the_streams_d
     until("the stream open", || activity.is_open()).await;
     let shown = board.snapshot();
     assert_eq!(shown.len(), 1);
-    assert!(shown[0].0 == id && Arc::ptr_eq(&shown[0].1, &activity), "the board holds the stream's activity");
+    assert!(
+        shown[0].0 == id && Arc::ptr_eq(&shown[0].1, &activity),
+        "the board holds the stream's activity"
+    );
     assert_eq!((activity.opens(), activity.last_error()), (1, None));
 
     rig.fake.fail_streams();
     until("the stream reopened", || activity.opens() == 2 && activity.is_open()).await;
-    assert_eq!(activity.last_error().as_deref(), Some("lorehub: Subscribe: Unavailable: the fake ends this stream"));
+    assert_eq!(
+        activity.last_error().as_deref(),
+        Some("lorehub: Subscribe: Unavailable: the fake ends this stream")
+    );
     drop(streams);
     assert!(board.snapshot().is_empty(), "a dropped lead leaves no rows");
 }
@@ -659,7 +875,11 @@ async fn a_complete_sweep_restarts_the_stall_clock() {
         () = until("a recorded sweep", || health.stall_since().unwrap() > seeded) => {}
     }
     assert_eq!(health.check(), Ok(()));
-    assert_eq!(events(&rig.pool, &id).await, Vec::new(), "an empty repository emits nothing");
+    assert_eq!(
+        events(&rig.pool, &id).await,
+        Vec::new(),
+        "an empty repository emits nothing"
+    );
     drop(streams);
 }
 

@@ -73,7 +73,12 @@ pub(crate) struct SchedulerAdmin {
 
 impl SchedulerAdmin {
     pub(crate) fn new(pool: PgPool, bus: Arc<Bus>, enabled: bool) -> SchedulerAdmin {
-        SchedulerAdmin { pool, bus, enabled, firing: Mutex::new(()) }
+        SchedulerAdmin {
+            pool,
+            bus,
+            enabled,
+            firing: Mutex::new(()),
+        }
     }
 
     async fn fire_now(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
@@ -85,31 +90,37 @@ impl SchedulerAdmin {
             return Err(Error::conflict(FIRE_BUSY));
         };
         let fire_now = fire(&self.pool, &self.bus, name, FIRE_NOW_DEADLINE, Due::Forced);
-        let fired = tokio::time::timeout(FIRE_NOW_TOTAL, fire_now)
-            .await
-            .map_err(|_| {
-                Error::unavailable(format!(
-                    "Fire now of {name} did not finish in {} s; check last_fired",
-                    FIRE_NOW_TOTAL.as_secs()
-                ))
-            })?;
+        let fired = tokio::time::timeout(FIRE_NOW_TOTAL, fire_now).await.map_err(|_| {
+            Error::unavailable(format!(
+                "Fire now of {name} did not finish in {} s; check last_fired",
+                FIRE_NOW_TOTAL.as_secs()
+            ))
+        })?;
         match fired.map_err(internal)? {
-            FireOutcome::Fired => {
-                Ok(InvokeOutcome::Ok { message: format!("Fired {name}"), reveal: None, redirect: None })
-            }
+            FireOutcome::Fired => Ok(InvokeOutcome::Ok {
+                message: format!("Fired {name}"),
+                reveal: None,
+                redirect: None,
+            }),
             FireOutcome::LockHeld => Err(Error::conflict(format!("{name} is firing now; try again"))),
             FireOutcome::Missing => Err(Error::not_found(format!("no schedule {name:?}"))),
-            FireOutcome::NotDue => Ok(InvokeOutcome::NoOp { message: format!("{name} is not due") }),
+            FireOutcome::NotDue => Ok(InvokeOutcome::NoOp {
+                message: format!("{name} is not due"),
+            }),
         }
     }
 
     async fn schedules(&self) -> Result<PanelBody, Error> {
-        let (rows, total) = store::schedules(&self.pool, MAX_ROWS as i64 + 1).await.map_err(internal)?;
+        let (rows, total) = store::schedules(&self.pool, MAX_ROWS as i64 + 1)
+            .await
+            .map_err(internal)?;
         Ok(schedules_body(&rows, total, self.enabled))
     }
 
     async fn fires(&self) -> Result<PanelBody, Error> {
-        let rows = store::recent_fires(&self.pool, MAX_FIRES as i64).await.map_err(internal)?;
+        let rows = store::recent_fires(&self.pool, MAX_FIRES as i64)
+            .await
+            .map_err(internal)?;
         Ok(fires_body(&rows))
     }
 }

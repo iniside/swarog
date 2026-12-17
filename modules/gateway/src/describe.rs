@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use opsapi::{Caller, OpBinding, Operation};
 
-use crate::{FrontDoor, RouteTable, provider_of};
+use crate::{provider_of, FrontDoor, RouteTable};
 
 /// How often the describe-driven route table (D2, managed `cmd/gateway-svc`) re-fetches
 /// each peer's `__describe` manifest and rebuilds itself. Mirrors `remote`'s
@@ -128,9 +128,8 @@ pub(crate) const DESCRIBE_STOP_GRACE: Duration = Duration::from_secs(2);
 /// Fetches one peer's `__describe` manifest given its provider name and address SET. Injected
 /// so the refresh loop is testable with an in-process fake (production dials the real edge via
 /// [`production_describe_fetcher`]).
-type DescribeFuture = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<opsapi::DescribeManifest, opsapi::Error>> + Send>,
->;
+type DescribeFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<opsapi::DescribeManifest, opsapi::Error>> + Send>>;
 pub(crate) type DescribeFetcher = Arc<dyn Fn(String, Vec<String>) -> DescribeFuture + Send + Sync>;
 
 /// The production [`DescribeFetcher`]: builds (and reuses) one self-healing `remote::Pool`
@@ -227,10 +226,7 @@ pub(crate) fn build_describe_table(
             // `"<provider>."` rejects both. An empty provider key is rejected outright — it
             // would otherwise compare equal to the empty prefix of a method like `".op"`.
             let advertised = provider_of(&m.method);
-            if provider.is_empty()
-                || advertised != provider.as_str()
-                || m.method.len() <= provider.len() + 1
-            {
+            if provider.is_empty() || advertised != provider.as_str() || m.method.len() <= provider.len() + 1 {
                 anyhow::bail!(
                     "gateway: peer {:?} advertised method {:?} in its describe manifest — \
                      a peer may only advertise its own ops (expected prefix {:?})",
@@ -273,11 +269,7 @@ pub(crate) struct DescribeRouter {
 }
 
 impl DescribeRouter {
-    pub(crate) fn new(
-        front: Arc<FrontDoor>,
-        peers: Vec<opsapi::PeerAddr>,
-        fetch: DescribeFetcher,
-    ) -> Self {
+    pub(crate) fn new(front: Arc<FrontDoor>, peers: Vec<opsapi::PeerAddr>, fetch: DescribeFetcher) -> Self {
         DescribeRouter {
             front,
             peers,
@@ -312,13 +304,11 @@ impl DescribeRouter {
         // otherwise depend on which fetch happened to finish first (and the pass would be
         // nondeterministic across runs). Applying in peer order keeps the serial semantics —
         // last contribution for a provider wins — exactly as before.
-        let mut fetched: Vec<Option<opsapi::DescribeManifest>> =
-            (0..self.peers.len()).map(|_| None).collect();
+        let mut fetched: Vec<Option<opsapi::DescribeManifest>> = (0..self.peers.len()).map(|_| None).collect();
         // `JoinSet` (as in [`RouteTable::stop_pools`]) rather than a `futures` combinator: this
         // crate has no `futures` dependency, and the set aborts every still-running fetch when it
         // drops — so a `Gateway::stop` that force-aborts the loop mid-pass leaves nothing behind.
-        let mut set: tokio::task::JoinSet<(usize, Option<opsapi::DescribeManifest>)> =
-            tokio::task::JoinSet::new();
+        let mut set: tokio::task::JoinSet<(usize, Option<opsapi::DescribeManifest>)> = tokio::task::JoinSet::new();
         // Task id → peer index, so a panicking fetcher can still be reported by provider name
         // (the panic payload takes the return value, index included, with it).
         let mut ids: HashMap<tokio::task::Id, usize> = HashMap::new();
@@ -387,8 +377,7 @@ impl DescribeRouter {
         }
         for (idx, p) in self.peers.iter().enumerate() {
             if let Some(manifest) = fetched[idx].take() {
-                self.last_known
-                    .insert(p.provider.clone(), (p.addrs.clone(), manifest));
+                self.last_known.insert(p.provider.clone(), (p.addrs.clone(), manifest));
             }
         }
         // Nothing changed since the installed table was built → keep it (and its permanent
@@ -435,10 +424,7 @@ impl DescribeRouter {
     /// `Gateway::front_door`, the axum router and the client-plane handler — keeps alive well past
     /// this task, so `Gateway::stop` stops them explicitly via [`FrontDoor::stop_pools`].
     /// `stop_rx` is observed only between passes; see [`DESCRIBE_STOP_GRACE`].
-    pub(crate) fn spawn(
-        mut self,
-        mut stop_rx: tokio::sync::watch::Receiver<bool>,
-    ) -> tokio::task::JoinHandle<()> {
+    pub(crate) fn spawn(mut self, mut stop_rx: tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(DESCRIBE_REFRESH_INTERVAL);
             // The first tick fires immediately; skip it — the synchronous `refresh_once` in

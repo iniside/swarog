@@ -37,9 +37,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bus::{
-    AnyTx, Error as BusError, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler,
-};
+use bus::{AnyTx, Error as BusError, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler};
 use lifecycle::{App, Context};
 
 mod checks;
@@ -50,16 +48,15 @@ mod policy;
 mod tests;
 
 use checks::{
-    argon_parity_findings, completeness_findings, control_plane_cap_findings, conv_label,
-    coverage_boundary_findings, credential_cap_findings, drift_findings, eval_cap_case,
-    input_policy_case_findings, input_policy_prose_findings, COVERAGE_BOUNDARIES,
+    argon_parity_findings, completeness_findings, control_plane_cap_findings, conv_label, coverage_boundary_findings,
+    credential_cap_findings, drift_findings, eval_cap_case, input_policy_case_findings, input_policy_prose_findings,
+    COVERAGE_BOUNDARIES,
 };
 use model::{ArgonParams, Convention, EnvCase, Fixture, InputPolicy, OutageClass, Stance};
 
 /// Dev-default DSN (mirrors CLAUDE.md). Only ever used to build a LAZY pool that
 /// never connects — `register`/`init` do no I/O.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// A `bus::Transport` that ignores everything — nothing is emitted during
 /// `register`/`init`, and this harness does not care about subscriptions (that
@@ -70,12 +67,7 @@ struct NoopTransport;
 
 #[async_trait::async_trait]
 impl Transport for NoopTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        _contract: &EventContract,
-        _payload: &[u8],
-    ) -> Result<(), BusError> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), BusError> {
         Ok(())
     }
 
@@ -117,10 +109,8 @@ fn build_full_monolith() -> anyhow::Result<()> {
     let dsn = std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DSN.to_string());
     let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
         .map_err(|e| anyhow::anyhow!("conformancecheck: build lazy pool: {e}"))?;
-    let ctx = Arc::new(
-        Context::with_db_and_transport(pool, Arc::new(NoopTransport))
-            .with_pipe(pgpipe::Pipe::unreachable()),
-    );
+    let ctx =
+        Arc::new(Context::with_db_and_transport(pool, Arc::new(NoopTransport)).with_pipe(pgpipe::Pipe::unreachable()));
     let mut app = App::new(ctx);
     for m in checkmodules::monolith_modules() {
         app.add(m);
@@ -188,10 +178,7 @@ impl Cell {
 }
 
 fn fail_phase(phase: &str, findings: &[String]) -> ! {
-    eprintln!(
-        "conformancecheck: {phase} FAILED — {} finding(s):",
-        findings.len()
-    );
+    eprintln!("conformancecheck: {phase} FAILED — {} finding(s):", findings.len());
     for f in findings {
         eprintln!("  - {f}");
     }
@@ -204,7 +191,9 @@ const USAGE: &str = "usage: conformancecheck [--deny-gaps]\n       conformancech
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
-    Check { deny_gaps: bool },
+    Check {
+        deny_gaps: bool,
+    },
     /// Renders the discovered inventory to `path` — the ONE writer for
     /// `tools/conformance/input-fields.golden.tsv`, so a stale row is regenerated
     /// rather than hand-transcribed from a failure message.
@@ -249,10 +238,7 @@ fn write_input_golden(path: &Path) {
     let discovered = discovered_inputs();
     let rendered = input_inventory::render_golden(&discovered);
     if let Err(error) = std::fs::write(path, rendered) {
-        fail_phase(
-            "write input golden",
-            &[format!("write {}: {error}", path.display())],
-        );
+        fail_phase("write input golden", &[format!("write {}: {error}", path.display())]);
     }
     println!(
         "conformancecheck: wrote {} ({} fields)",
@@ -282,10 +268,7 @@ fn main() {
         .iter()
         .filter(|(_, policy)| matches!(policy, InputPolicy::KnownGap { .. }))
         .count();
-    let policy_keys = input_policies
-        .iter()
-        .map(|(key, _)| key.clone())
-        .collect::<Vec<_>>();
+    let policy_keys = input_policies.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
     let input_policy_drift = input_inventory::policy_key_findings(&discovered_inputs, &policy_keys);
     if !input_policy_drift.is_empty() {
         fail_phase("input policy drift", &input_policy_drift);
@@ -317,10 +300,8 @@ fn main() {
         fail_phase("credential cap drift", &credential_caps);
     }
     let actual_golden = input_inventory::render_golden(&discovered_inputs);
-    let committed_golden =
-        std::fs::read_to_string(input_inventory::golden_path()).unwrap_or_else(|error| {
-            fail_phase("input golden", &[format!("read committed golden: {error}")])
-        });
+    let committed_golden = std::fs::read_to_string(input_inventory::golden_path())
+        .unwrap_or_else(|error| fail_phase("input golden", &[format!("read committed golden: {error}")]));
     let golden = input_inventory::golden_findings(&actual_golden, &committed_golden);
     if !golden.is_empty() {
         fail_phase("input golden", &golden);
@@ -348,16 +329,12 @@ fn main() {
         );
     }
     println!();
-    let disk: BTreeSet<String> = rpc_contract_model::module_dirs(&modules_dir())
-        .unwrap_or_else(|e| {
-            fail_phase(
-                "drift preflight",
-                &[format!(
-                    "list module crate dirs under {}: {e}",
-                    modules_dir().display()
-                )],
-            )
-        });
+    let disk: BTreeSet<String> = rpc_contract_model::module_dirs(&modules_dir()).unwrap_or_else(|e| {
+        fail_phase(
+            "drift preflight",
+            &[format!("list module crate dirs under {}: {e}", modules_dir().display())],
+        )
+    });
     let entry_names: BTreeSet<String> = entries.iter().map(|e| e.module.to_string()).collect();
     let monolith = monolith_module_names();
     let drift = drift_findings(&disk, &entry_names, &monolith);
@@ -416,12 +393,7 @@ fn main() {
                 }
                 Fixture::InputByteCaps(cases) => {
                     for case in cases {
-                        case_failures.extend(eval_cap_case(
-                            case.name,
-                            case.cap,
-                            case.exact,
-                            &*case.probe,
-                        ));
+                        case_failures.extend(eval_cap_case(case.name, case.cap, case.exact, &*case.probe));
                     }
                 }
                 Fixture::InfraOutage503(cases) => {
@@ -464,8 +436,7 @@ fn main() {
 
     // T2 is cross-module: any pairwise mismatch fails EVERY participant's cell
     // (parity is a property of the set, not of one module).
-    let argon_params: Vec<(&str, ArgonParams)> =
-        argon.iter().map(|(m, p, _, _)| (*m, *p)).collect();
+    let argon_params: Vec<(&str, ArgonParams)> = argon.iter().map(|(m, p, _, _)| (*m, *p)).collect();
     let parity = argon_parity_findings(&argon_params);
     if !parity.is_empty() {
         for (_, _, i, j) in &argon {
@@ -488,10 +459,7 @@ fn main() {
         .max()
         .unwrap_or(6)
         .max("module".len());
-    let col_ws: Vec<usize> = Convention::ALL
-        .iter()
-        .map(|&c| conv_label(c).len().max(4))
-        .collect();
+    let col_ws: Vec<usize> = Convention::ALL.iter().map(|&c| conv_label(c).len().max(4)).collect();
 
     if !COVERAGE_BOUNDARIES.is_empty() {
         println!(
@@ -519,10 +487,7 @@ fn main() {
 
     let any_fail = cells.iter().flatten().any(|c| *c == Cell::Fail);
     if any_fail {
-        eprintln!(
-            "\nconformancecheck: FAIL — {} detail line(s):",
-            details.len()
-        );
+        eprintln!("\nconformancecheck: FAIL — {} detail line(s):", details.len());
         for d in &details {
             eprintln!("  - {d}");
         }

@@ -229,7 +229,11 @@ pub(crate) struct Store {
 impl Store {
     /// The repository's lock, held to the end of the transaction. Every review write and the
     /// purge sweep take it, so a write never lands in a repository the sweep is dropping.
-    pub(crate) async fn lock_repository_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_repository_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(REPOSITORY_LOCK_NS)
             .bind(repository)
@@ -244,7 +248,11 @@ impl Store {
     /// purged. Every write storing a row attributed to a user and the user sweep take them, and
     /// the sweep reads a user's rows only under the lock, so a write that saw no tombstone commits
     /// before the sweep reads its rows.
-    pub(crate) async fn lock_users_tx(&self, conn: &mut PgConnection, users: &[&str]) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn lock_users_tx(
+        &self,
+        conn: &mut PgConnection,
+        users: &[&str],
+    ) -> Result<Vec<String>, sqlx::Error> {
         let keys: Vec<i32> = sqlx::query_scalar("SELECT DISTINCT hashtext(p) FROM unnest($1::text[]) AS p ORDER BY 1")
             .bind(users)
             .fetch_all(&mut *conn)
@@ -262,7 +270,11 @@ impl Store {
             .await
     }
 
-    pub(crate) async fn repository_purged_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<bool, sqlx::Error> {
+    pub(crate) async fn repository_purged_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<bool, sqlx::Error> {
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM review.purged_repositories WHERE repository = $1)")
             .bind(repository)
             .fetch_one(conn)
@@ -275,10 +287,12 @@ impl Store {
         conn: &mut PgConnection,
         repository: &str,
     ) -> Result<Option<(bool, bool)>, sqlx::Error> {
-        sqlx::query_as("SELECT swept_at IS NOT NULL, clear_after_sweep FROM review.purged_repositories WHERE repository = $1")
-            .bind(repository)
-            .fetch_optional(conn)
-            .await
+        sqlx::query_as(
+            "SELECT swept_at IS NOT NULL, clear_after_sweep FROM review.purged_repositories WHERE repository = $1",
+        )
+        .bind(repository)
+        .fetch_optional(conn)
+        .await
     }
 
     /// The repository's registration generation: `0` until its first unregister, which raises it.
@@ -321,7 +335,11 @@ impl Store {
         .await
     }
 
-    pub(crate) async fn insert_comment_tx(&self, conn: &mut PgConnection, new: &NewComment<'_>) -> Result<ReviewComment, sqlx::Error> {
+    pub(crate) async fn insert_comment_tx(
+        &self,
+        conn: &mut PgConnection,
+        new: &NewComment<'_>,
+    ) -> Result<ReviewComment, sqlx::Error> {
         let sql = format!(
             "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, side, \
              revision, thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $9, $7, $8::uuid) RETURNING {}",
@@ -470,7 +488,10 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows.into_iter().map(|(file, revision)| ViewedFile { file, revision }).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(file, revision)| ViewedFile { file, revision })
+            .collect())
     }
 
     /// The row's number comes from the column's identity sequence, one for every repository.
@@ -555,13 +576,20 @@ impl Store {
     }
 
     /// Clears the draft flag; `None` when the merge request is not a draft.
-    pub(crate) async fn clear_draft_tx(&self, conn: &mut PgConnection, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
+    pub(crate) async fn clear_draft_tx(
+        &self,
+        conn: &mut PgConnection,
+        id: &str,
+    ) -> Result<Option<MergeRequest>, sqlx::Error> {
         let sql = format!(
             "UPDATE review.merge_requests SET draft = false, updated_at = clock_timestamp() \
              WHERE id = $1::uuid AND draft RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_optional(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(conn)
+            .await?;
         row.as_ref().map(merge_request).transpose()
     }
 
@@ -664,7 +692,10 @@ impl Store {
     /// `id` is a canonical uuid (the caller checked its shape).
     pub(crate) async fn merge_request(&self, id: &str) -> Result<Option<MergeRequest>, sqlx::Error> {
         let sql = format!("SELECT {} FROM review.merge_requests WHERE id = $1::uuid", *MR_COLUMNS);
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).fetch_optional(&self.pool).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
         row.as_ref().map(merge_request).transpose()
     }
 
@@ -689,7 +720,11 @@ impl Store {
             });
         }
         if before.is_some() {
-            terms.push(format!("(created_at, id) < ({}, ${}::uuid)", at_micros(param + 1), param + 2));
+            terms.push(format!(
+                "(created_at, id) < ({}, ${}::uuid)",
+                at_micros(param + 1),
+                param + 2
+            ));
             param += 2;
         }
         let sql = format!(
@@ -723,11 +758,17 @@ impl Store {
             "SELECT state, draft, count(*) AS n FROM review.merge_requests{} GROUP BY state, draft",
             where_clause(&filter.terms()),
         );
-        let rows = filter.bind(sqlx::query(sqlx::AssertSqlSafe(sql))).fetch_all(&self.pool).await?;
+        let rows = filter
+            .bind(sqlx::query(sqlx::AssertSqlSafe(sql)))
+            .fetch_all(&self.pool)
+            .await?;
         let mut counts = StateCounts::default();
         for row in &rows {
             let n: i64 = row.try_get("n")?;
-            match (row.try_get::<String, _>("state")?.as_str(), row.try_get::<bool, _>("draft")?) {
+            match (
+                row.try_get::<String, _>("state")?.as_str(),
+                row.try_get::<bool, _>("draft")?,
+            ) {
                 (STATE_OPEN, true) => counts.draft += n,
                 (STATE_OPEN, false) => counts.open += n,
                 (STATE_MERGED, _) => counts.merged += n,
@@ -758,25 +799,37 @@ impl Store {
 
     /// The reviewers of each of `merge_request_ids` in one read, each list in [`Store::reviewers`] order;
     /// an id with no reviewer is absent.
-    pub(crate) async fn reviewers_of(&self, merge_request_ids: &[String]) -> Result<HashMap<String, Vec<Reviewer>>, sqlx::Error> {
+    pub(crate) async fn reviewers_of(
+        &self,
+        merge_request_ids: &[String],
+    ) -> Result<HashMap<String, Vec<Reviewer>>, sqlx::Error> {
         let sql = format!(
             "SELECT r.merge_request_id::text AS merge_request_id, {} FROM review.reviewers r \
              JOIN review.merge_requests m ON m.id = r.merge_request_id \
              WHERE r.merge_request_id = ANY($1::uuid[]) ORDER BY r.merge_request_id, r.ord, r.user_id",
             reviewer_columns("m.source_head"),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(merge_request_ids).fetch_all(&self.pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(merge_request_ids)
+            .fetch_all(&self.pool)
+            .await?;
         let mut by_id: HashMap<String, Vec<Reviewer>> = HashMap::new();
         for row in &rows {
-            by_id.entry(row.try_get("merge_request_id")?).or_default().push(reviewer(row)?);
+            by_id
+                .entry(row.try_get("merge_request_id")?)
+                .or_default()
+                .push(reviewer(row)?);
         }
         Ok(by_id)
     }
 
     /// The merge request's draft flag (`0`/`1`) and its reviewers' ids in list order, read inside a
     /// write's transaction after its row lock.
-    pub(crate) async fn draft_and_reviewer_ids_tx(&self, conn: &mut PgConnection, merge_request_id: &str)
-        -> Result<(i64, Vec<String>), sqlx::Error> {
+    pub(crate) async fn draft_and_reviewer_ids_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+    ) -> Result<(i64, Vec<String>), sqlx::Error> {
         sqlx::query_as(
             "SELECT m.draft::int4::int8, \
                     COALESCE((SELECT array_agg(r.user_id ORDER BY r.ord, r.user_id) \
@@ -789,13 +842,20 @@ impl Store {
     }
 
     /// [`Store::reviewers`] inside a write's transaction.
-    pub(crate) async fn reviewers_tx(&self, conn: &mut PgConnection, merge_request_id: &str) -> Result<Vec<Reviewer>, sqlx::Error> {
+    pub(crate) async fn reviewers_tx(
+        &self,
+        conn: &mut PgConnection,
+        merge_request_id: &str,
+    ) -> Result<Vec<Reviewer>, sqlx::Error> {
         let sql = format!(
             "SELECT {} FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
              WHERE r.merge_request_id = $1::uuid ORDER BY r.ord, r.user_id",
             reviewer_columns("m.source_head"),
         );
-        let rows = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(merge_request_id).fetch_all(conn).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(merge_request_id)
+            .fetch_all(conn)
+            .await?;
         rows.iter().map(reviewer).collect()
     }
 
@@ -839,7 +899,11 @@ impl Store {
              WHERE id = $1::uuid RETURNING {}",
             *MR_COLUMNS
         );
-        let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).bind(STATE_OPEN).fetch_one(conn).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(id)
+            .bind(STATE_OPEN)
+            .fetch_one(conn)
+            .await?;
         merge_request(&row)
     }
 

@@ -52,7 +52,12 @@ pub enum Fail {
     Duplicates { text: String, json: Value },
     /// A step command stopped in a state with its own exit code (110 and above); `next` is the one
     /// command allowed next, none when the step waits or is over.
-    Step { code: i32, state: String, next: Option<String>, message: String },
+    Step {
+        code: i32,
+        state: String,
+        next: Option<String>,
+        message: String,
+    },
 }
 
 impl Fail {
@@ -61,12 +66,18 @@ impl Fail {
     }
 
     pub fn failed(message: impl Into<String>) -> Self {
-        Fail::Failed { status: None, message: message.into() }
+        Fail::Failed {
+            status: None,
+            message: message.into(),
+        }
     }
 
     pub fn message(&self) -> &str {
         match self {
-            Fail::Usage(message) | Fail::Failed { message, .. } | Fail::Duplicates { text: message, .. } | Fail::Step { message, .. } => message,
+            Fail::Usage(message)
+            | Fail::Failed { message, .. }
+            | Fail::Duplicates { text: message, .. }
+            | Fail::Step { message, .. } => message,
         }
     }
 }
@@ -212,7 +223,11 @@ pub fn run(argv: &[String], env: &config::Env, out: &mut dyn Write, err: &mut dy
         Ok(args) => args,
         Err(fail) => return report(&fail, false, out, err),
     };
-    let ctx = Ctx { env, json: args.json, profile: args.profile.clone() };
+    let ctx = Ctx {
+        env,
+        json: args.json,
+        profile: args.profile.clone(),
+    };
     match dispatch(&ctx, &args, out, err) {
         Ok(code) => code,
         Err(fail) => report(&fail, ctx.json, out, err),
@@ -271,12 +286,35 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["review", "start", rest @ ..] => review_cmd::start(ctx, args, rest, out),
         ["review", "pass", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "approve"),
         ["review", "reject", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "request_changes"),
-        ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &git::Git(None), &step::LoreBranches { ctx, runner: &lore::Process }),
+        ["step", "status", rest @ ..] => step::status(
+            ctx,
+            args,
+            rest,
+            out,
+            &git::Git(None),
+            &step::LoreBranches {
+                ctx,
+                runner: &lore::Process,
+            },
+        ),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
-        ["step", "submit", rest @ ..] => step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
-        ["step", "finish", rest @ ..] => step_finish::finish(ctx, args, rest, out, err, &lore::Process, &git::Git(None)),
+        ["step", "submit", rest @ ..] => {
+            step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None))
+        }
+        ["step", "finish", rest @ ..] => {
+            step_finish::finish(ctx, args, rest, out, err, &lore::Process, &git::Git(None))
+        }
         ["step", "show", rest @ ..] => step::show(ctx, args, rest, out),
-        ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &step::LoreBranches { ctx, runner: &lore::Process }),
+        ["step", "comments", rest @ ..] => step::comments(
+            ctx,
+            args,
+            rest,
+            out,
+            &step::LoreBranches {
+                ctx,
+                runner: &lore::Process,
+            },
+        ),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),
@@ -337,7 +375,11 @@ fn help(words: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32,
 /// USAGE's command list, one entry per command: its line, then the deeper-indented continuation lines.
 fn command_entries() -> Vec<Vec<&'static str>> {
     let mut entries: Vec<Vec<&str>> = Vec::new();
-    let list = USAGE.lines().skip_while(|line| *line != "commands:").skip(1).take_while(|line| !line.is_empty());
+    let list = USAGE
+        .lines()
+        .skip_while(|line| *line != "commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty());
     for line in list {
         match entries.last_mut() {
             Some(entry) if line.starts_with("   ") => entry.push(line),
@@ -351,12 +393,19 @@ fn command_entries() -> Vec<Vec<&'static str>> {
 fn names_command(line: &str, words: &[&str]) -> bool {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     tokens.len() >= words.len()
-        && words.iter().zip(&tokens).all(|(word, token)| token.split('|').any(|name| name == *word))
+        && words
+            .iter()
+            .zip(&tokens)
+            .all(|(word, token)| token.split('|').any(|name| name == *word))
 }
 
 /// Writes a command's result: `json` with `--json`, else `text`.
 pub fn emit(ctx: &Ctx, out: &mut dyn Write, text: &str, json: &Value) -> Result<(), Fail> {
-    let written = if ctx.json { writeln!(out, "{json}") } else { writeln!(out, "{text}") };
+    let written = if ctx.json {
+        writeln!(out, "{json}")
+    } else {
+        writeln!(out, "{text}")
+    };
     written.map_err(|err| Fail::failed(format!("stdout: {err}")))
 }
 
@@ -385,7 +434,12 @@ pub fn report(fail: &Fail, json: bool, out: &mut dyn Write, err: &mut dyn Write)
             }
             EXIT_FAILED
         }
-        Fail::Step { code, state, next, message } => {
+        Fail::Step {
+            code,
+            state,
+            next,
+            message,
+        } => {
             if json {
                 let mut document = http::error_json(None, message);
                 document["state"] = Value::from(state.as_str());

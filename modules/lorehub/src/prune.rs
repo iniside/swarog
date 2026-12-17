@@ -98,8 +98,15 @@ impl TxHandler for PruneHandler {
                 return Ok(());
             }
             let deleted = prune(conn).await.map_err(BusError::transport)?;
-            let intents = sqlx::query(PRUNE_INTENTS_SQL).execute(&mut *conn).await.map_err(BusError::transport)?;
-            tracing::debug!(deleted, intents = intents.rows_affected(), "lorehub: pruned lorehub.events and expired intents");
+            let intents = sqlx::query(PRUNE_INTENTS_SQL)
+                .execute(&mut *conn)
+                .await
+                .map_err(BusError::transport)?;
+            tracing::debug!(
+                deleted,
+                intents = intents.rows_affected(),
+                "lorehub: pruned lorehub.events and expired intents"
+            );
             Ok(())
         })
     }

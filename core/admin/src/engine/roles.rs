@@ -18,7 +18,10 @@ pub(crate) struct Operator {
 /// `ADMIN_OPEN=1` acts as `Admin`; otherwise the session user's `admin.users.role`.
 pub(crate) async fn resolve(st: &AdminState, authed: &Authed) -> Result<Operator, Box<Response>> {
     if st.open {
-        return Ok(Operator { login: OPEN_OPERATOR.to_string(), role: Role::Admin });
+        return Ok(Operator {
+            login: OPEN_OPERATOR.to_string(),
+            role: Role::Admin,
+        });
     }
     let row: Option<(String,)> = sqlx::query_as("SELECT role FROM admin.users WHERE username = $1")
         .bind(&authed.username)
@@ -35,7 +38,10 @@ pub(crate) async fn resolve(st: &AdminState, authed: &Authed) -> Result<Operator
         tracing::error!(err = %e, user = %authed.username, "admin.users holds an unknown role");
         Box::new((StatusCode::INTERNAL_SERVER_ERROR, "role lookup failed").into_response())
     })?;
-    Ok(Operator { login: authed.username.clone(), role })
+    Ok(Operator {
+        login: authed.username.clone(),
+        role,
+    })
 }
 
 pub(crate) fn allows(operator: &Operator, min_role: Role) -> bool {

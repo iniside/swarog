@@ -25,7 +25,7 @@ use walletapi::{Movement, Wallet as _};
 
 use crate::admin::{
     WalletAdmin, ADMIN_KEY_PREFIX, CURRENCY_CREATE, FIELD_AMOUNT, FIELD_CODE, FIELD_DECIMALS, FIELD_KIND, FIELD_NAME,
-    FIELD_USER, FIELD_REASON, LEDGER_GRANT,
+    FIELD_REASON, FIELD_USER, LEDGER_GRANT,
 };
 use crate::Service;
 
@@ -164,7 +164,11 @@ fn create_refused(key: &str, len: usize) -> bool {
         (FIELD_DECIMALS.to_string(), "0".to_string()),
     ]);
     input.insert(key.to_string(), "a".repeat(len));
-    let call = InvokeCall { action: CURRENCY_CREATE.to_string(), request_id: None, ..call(input, String::new()) };
+    let call = InvokeCall {
+        action: CURRENCY_CREATE.to_string(),
+        request_id: None,
+        ..call(input, String::new())
+    };
     matches!(run(call), Ok(InvokeOutcome::FieldErrors(errors)) if errors.contains_key(key))
 }
 
@@ -201,7 +205,10 @@ impl accountsapi::Directory for EveryUser {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         Ok(ids
             .into_iter()
-            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary {
+                user_id,
+                ..Default::default()
+            })
             .collect())
     }
 

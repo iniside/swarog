@@ -10,21 +10,37 @@ const RULES_COLUMNS: &str = "review_required, round_limit, approvals_required, o
 type RulesRow = (bool, i64, i64, bool, i64);
 
 fn rules((review_required, round_limit, approvals_required, override_allowed, revision): RulesRow) -> RepositoryRules {
-    RepositoryRules { review_required, round_limit, approvals_required, override_allowed, revision }
+    RepositoryRules {
+        review_required,
+        round_limit,
+        approvals_required,
+        override_allowed,
+        revision,
+    }
 }
 
 impl Store {
     /// The stored rules of `repository`, the defaults without a row.
     pub(crate) async fn rules(&self, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
         let sql = format!("SELECT {RULES_COLUMNS} FROM review.repository_rules WHERE repository = $1");
-        let row: Option<RulesRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repository).fetch_optional(&self.pool).await?;
+        let row: Option<RulesRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repository)
+            .fetch_optional(&self.pool)
+            .await?;
         Ok(row.map(rules).unwrap_or_default())
     }
 
     /// [`Store::rules`] inside a write's transaction, after the repository's lock.
-    pub(crate) async fn rules_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<RepositoryRules, sqlx::Error> {
+    pub(crate) async fn rules_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<RepositoryRules, sqlx::Error> {
         let sql = format!("SELECT {RULES_COLUMNS} FROM review.repository_rules WHERE repository = $1");
-        let row: Option<RulesRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(repository).fetch_optional(conn).await?;
+        let row: Option<RulesRow> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(repository)
+            .fetch_optional(conn)
+            .await?;
         Ok(row.map(rules).unwrap_or_default())
     }
 

@@ -80,9 +80,8 @@ impl PasswordVerifier for ArgonVerifier {
 /// an unknown email costs the same argon2 work as a wrong password (no timing
 /// oracle). Never matches: a FIXED decoy candidate is compared against this hash —
 /// the submitted password is never verified against a decoy.
-pub(crate) static DUMMY_HASH: LazyLock<String> = LazyLock::new(|| {
-    hash_password("accounts-timing-equalizer").expect("static argon2 hash")
-});
+pub(crate) static DUMMY_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("accounts-timing-equalizer").expect("static argon2 hash"));
 
 /// Test-only: exposes this module's argon2 cost parameters (memory KiB, time,
 /// parallelism, output key length) so `cmd/server`'s cross-module parity test can

@@ -11,15 +11,11 @@ use opsapi::{OpBinding, Operation, PathArgs};
 
 use crate::keys::KeyCheck;
 use crate::{
-    admission_denial_response, api_key_header, bearer, error_response, op_error_response,
-    stamp_route_pattern, success_response, FrontDoor, RouteTable, MAX_BODY_BYTES,
+    admission_denial_response, api_key_header, bearer, error_response, op_error_response, stamp_route_pattern,
+    success_response, FrontDoor, RouteTable, MAX_BODY_BYTES,
 };
 
-pub(crate) async fn handle(
-    front: Arc<FrontDoor>,
-    peer: Option<SocketAddr>,
-    req: Request,
-) -> Response {
+pub(crate) async fn handle(front: Arc<FrontDoor>, peer: Option<SocketAddr>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let method = parts.method.as_str();
     let path = parts.uri.path();
@@ -51,8 +47,7 @@ pub(crate) async fn handle(
     // or `/characters/{id}`), which `metrics::record` reads in place of the absent
     // `MatchedPath` (the front door dispatches from an axum fallback).
     let pattern = op.path.clone();
-    let mut resp =
-        dispatch_matched_op(&front, &table, op, binding, path_args, parts.headers, body).await;
+    let mut resp = dispatch_matched_op(&front, &table, op, binding, path_args, parts.headers, body).await;
     stamp_route_pattern(&mut resp, Some(pattern));
     resp
 }

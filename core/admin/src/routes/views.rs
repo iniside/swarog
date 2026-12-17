@@ -9,8 +9,8 @@ use crate::engine::manifests::Snapshot;
 use crate::engine::roles::{self, Operator};
 use crate::fakes;
 use crate::render::{
-    self, ActionItem, Crumb, FlashView, HealthView, NavSectionView, NavView, OperatorView, ScopeView,
-    ShellView, SlotView,
+    self, ActionItem, Crumb, FlashView, HealthView, NavSectionView, NavView, OperatorView, ScopeView, ShellView,
+    SlotView,
 };
 
 use super::{nav_key, panel_url, Ctx, Portal};
@@ -43,7 +43,10 @@ pub(super) fn nav_sections(snapshot: &Snapshot) -> Vec<NavSectionView> {
 /// The breadcrumb of a nav entry's section, linked to the section's first entry.
 pub(super) fn section_crumb(sections: &[NavSectionView], section: &str) -> Option<Crumb> {
     let s = sections.iter().find(|s| s.id == section)?;
-    Some(Crumb { label: s.label.clone(), href: s.items.first().map(|n| n.href.clone()) })
+    Some(Crumb {
+        label: s.label.clone(),
+        href: s.items.first().map(|n| n.href.clone()),
+    })
 }
 
 pub(super) async fn shell(
@@ -61,7 +64,11 @@ pub(super) async fn shell(
     let mut scopes: Vec<ScopeView> = Vec::new();
     for decl in snapshot.modules.values().flat_map(|r| r.manifest.search.iter()) {
         if scopes.iter().all(|s| s.kind != decl.kind) {
-            scopes.push(ScopeView { kind: decl.kind.clone(), label: decl.label.clone(), icon: decl.icon.clone() });
+            scopes.push(ScopeView {
+                kind: decl.kind.clone(),
+                label: decl.label.clone(),
+                icon: decl.icon.clone(),
+            });
         }
     }
     ShellView {
@@ -85,8 +92,10 @@ pub(super) async fn shell(
 /// The top-bar health pill and its popover.
 pub(super) fn health() -> HealthView {
     let services = fakes::services();
-    let (running, unhealthy): (Vec<_>, Vec<_>) =
-        services.iter().cloned().partition(|s| s.state == controlplane::ServiceState::Running);
+    let (running, unhealthy): (Vec<_>, Vec<_>) = services
+        .iter()
+        .cloned()
+        .partition(|s| s.state == controlplane::ServiceState::Running);
     HealthView {
         healthy: running.len(),
         total: services.len(),
@@ -100,10 +109,20 @@ pub(super) fn in_tiles(manifest: &Manifest, decl: &ContributionDecl) -> bool {
     let Point::Page(page) = &decl.point else {
         return false;
     };
-    manifest.pages.iter().filter(|pg| &pg.id == page).any(|pg| pg.tiles.contains(&decl.id))
+    manifest
+        .pages
+        .iter()
+        .filter(|pg| &pg.id == page)
+        .any(|pg| pg.tiles.contains(&decl.id))
 }
 
-pub(crate) fn slot(operator: &Operator, module: &str, decl: &ContributionDecl, entity: Option<&EntityRef>, tiles: bool) -> SlotView {
+pub(crate) fn slot(
+    operator: &Operator,
+    module: &str,
+    decl: &ContributionDecl,
+    entity: Option<&EntityRef>,
+    tiles: bool,
+) -> SlotView {
     let mut url = panel_url(module, &decl.id);
     if let Some(e) = entity {
         url.push_str(&format!("?entity={}", render::encode(&render::entity_param(e))));
@@ -194,12 +213,18 @@ pub(crate) fn panel_tools(
         })
         .collect();
     tools.sort_by(|a, b| (a.order, &a.id).cmp(&(b.order, &b.id)));
-    tools.into_iter().map(|a| action_item(operator, csrf, module, manifest, a, None)).collect()
+    tools
+        .into_iter()
+        .map(|a| action_item(operator, csrf, module, manifest, a, None))
+        .collect()
 }
 
 /// The `PanelForm` action of `contribution` in `manifest`.
 pub(super) fn panel_form_action<'a>(manifest: &'a Manifest, contribution: &str) -> Option<&'a ActionDecl> {
-    manifest.actions.iter().find(|a| matches!(&a.point, ActionPoint::PanelForm(c) if c == contribution))
+    manifest
+        .actions
+        .iter()
+        .find(|a| matches!(&a.point, ActionPoint::PanelForm(c) if c == contribution))
 }
 
 /// The Save of `contribution`'s panel form and the URL the form posts to: `None` when the

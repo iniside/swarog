@@ -45,9 +45,7 @@ impl Caller for RecordingCaller {
     ) -> Result<Vec<u8>, Error> {
         self.modes.lock().unwrap().push(retry_mode);
         match method {
-            "sample.ownerOf" => Ok(
-                br#"{"status":"Ok","value":{"user_id":"p","ok":true}}"#.to_vec(),
-            ),
+            "sample.ownerOf" => Ok(br#"{"status":"Ok","value":{"user_id":"p","ok":true}}"#.to_vec()),
             "sample.grant" => Ok(br#"{"status":"Ok","value":[]}"#.to_vec()),
             _ => unreachable!("unexpected method {method}"),
         }
@@ -56,15 +54,8 @@ impl Caller for RecordingCaller {
 
 #[async_trait]
 impl Sample for SampleImpl {
-    async fn grant(
-        &self,
-        caller: Identity,
-        item_id: String,
-        qty: i64,
-    ) -> Result<Vec<Holding>, Error> {
-        let pid = caller
-            .user_id()
-            .ok_or_else(|| Error::invalid("no identity"))?;
+    async fn grant(&self, caller: Identity, item_id: String, qty: i64) -> Result<Vec<Holding>, Error> {
+        let pid = caller.user_id().ok_or_else(|| Error::invalid("no identity"))?;
         Ok(vec![Holding {
             item_id,
             qty,
@@ -72,17 +63,11 @@ impl Sample for SampleImpl {
         }])
     }
 
-    async fn list_character(
-        &self,
-        caller: Identity,
-        character_id: String,
-    ) -> Result<Vec<Holding>, Error> {
+    async fn list_character(&self, caller: Identity, character_id: String) -> Result<Vec<Holding>, Error> {
         if character_id == "forbidden" {
             return Err(Error::forbidden("not your character"));
         }
-        let pid = caller
-            .user_id()
-            .ok_or_else(|| Error::invalid("no identity"))?;
+        let pid = caller.user_id().ok_or_else(|| Error::invalid("no identity"))?;
         Ok(vec![Holding {
             item_id: "starter".into(),
             qty: 1,
@@ -90,15 +75,8 @@ impl Sample for SampleImpl {
         }])
     }
 
-    async fn annotate(
-        &self,
-        caller: Identity,
-        _character_id: String,
-        _note_text: String,
-    ) -> Result<(), Error> {
-        caller
-            .user_id()
-            .ok_or_else(|| Error::invalid("no identity"))?;
+    async fn annotate(&self, caller: Identity, _character_id: String, _note_text: String) -> Result<(), Error> {
+        caller.user_id().ok_or_else(|| Error::invalid("no identity"))?;
         Ok(())
     }
 
@@ -143,10 +121,7 @@ async fn client_server_roundtrip_over_edge() {
     let client = sample_rpc::Client::new(caller);
 
     // Identity threads through: grant sees the user_id the client stamped.
-    let holdings = client
-        .grant(Identity::user("alice"), "sword".into(), 3)
-        .await
-        .unwrap();
+    let holdings = client.grant(Identity::user("alice"), "sword".into(), 3).await.unwrap();
     assert_eq!(
         holdings,
         vec![Holding {
@@ -326,8 +301,7 @@ fn describe_surfaces_orthogonal_path_and_renamed_body_args() {
     // describe() covers exactly the #[http] ops (grant, list_character, annotate) —
     // wire-only owner_of/find_owner/failing_value are excluded, so a new #[http] op
     // auto-appears with no route change.
-    let described: std::collections::BTreeSet<String> =
-        manifest.ops.iter().map(|o| o.method.clone()).collect();
+    let described: std::collections::BTreeSet<String> = manifest.ops.iter().map(|o| o.method.clone()).collect();
     assert_eq!(
         described,
         ["sample.grant", "sample.listCharacter", "sample.annotate"]
@@ -363,14 +337,13 @@ fn describe_surfaces_orthogonal_path_and_renamed_body_args() {
 
 #[tokio::test]
 async fn retry_marker_reaches_generated_client_and_missing_marker_defaults_never() {
-    let caller = Arc::new(RecordingCaller { modes: std::sync::Mutex::new(Vec::new()) });
+    let caller = Arc::new(RecordingCaller {
+        modes: std::sync::Mutex::new(Vec::new()),
+    });
     let client = sample_rpc::Client::new(caller.clone());
 
     client.owner_of("c1".into()).await.unwrap();
-    client
-        .grant(Identity::user("alice"), "sword".into(), 1)
-        .await
-        .unwrap();
+    client.grant(Identity::user("alice"), "sword".into(), 1).await.unwrap();
 
     assert_eq!(
         *caller.modes.lock().unwrap(),
@@ -392,9 +365,7 @@ async fn gateway_glue_decode_invoke_encode() {
     let mut path = PathArgs::new();
     path.insert("id".into(), "c7".into());
     let wire_req = (op.binding.decode)(None, &path).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req)
-        .await
-        .unwrap();
+    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req).await.unwrap();
     let (body, status) = (op.binding.encode)(&wire_resp).unwrap();
     assert_eq!(status, Status::Ok);
     let holdings: Vec<Holding> = serde_json::from_slice(&body.unwrap()).unwrap();
@@ -404,9 +375,7 @@ async fn gateway_glue_decode_invoke_encode() {
     let mut bad = PathArgs::new();
     bad.insert("id".into(), "forbidden".into());
     let wire_req = (op.binding.decode)(None, &bad).unwrap();
-    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req)
-        .await
-        .unwrap();
+    let wire_resp = (op.local.invoke)(Identity::user("carol"), wire_req).await.unwrap();
     let err = (op.binding.encode)(&wire_resp).unwrap_err();
     assert_eq!(err.status, Status::Forbidden);
 }

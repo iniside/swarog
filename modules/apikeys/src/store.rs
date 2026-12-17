@@ -33,8 +33,7 @@ use sqlx::PgPool;
 /// `hex` dependency would be a redundant second encoder. The digest is thus a 43-char
 /// base64url string, not 64-char hex — any consumer that recomputes it (e.g. a
 /// cross-process proof) MUST use this same `URL_SAFE_NO_PAD.encode(Sha256::digest(..))`.
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// SHA-256 of `input`, base64url-no-pad encoded — the on-disk `secret_hash` form.
 pub(crate) fn secret_hash(input: &str) -> String {
@@ -283,7 +282,16 @@ const KEY_COLUMNS: &str = "name, prefix, role, revision, (revoked_at IS NOT NULL
 type KeyTuple = (String, String, String, i64, bool, String, i64, String);
 
 fn key_row((name, prefix, role, revision, revoked, created, created_us, created_by): KeyTuple) -> KeyRow {
-    KeyRow { name, prefix, role, revision, revoked, created, created_us, created_by }
+    KeyRow {
+        name,
+        prefix,
+        role,
+        revision,
+        revoked,
+        created,
+        created_us,
+        created_by,
+    }
 }
 
 /// Every role with its key count (revoked keys included); a reader appends its WHERE and
@@ -345,7 +353,12 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(name, policy, revision, keys)| RoleRow { name, policy, revision, keys })
+            .map(|(name, policy, revision, keys)| RoleRow {
+                name,
+                policy,
+                revision,
+                keys,
+            })
             .collect())
     }
 
@@ -357,7 +370,12 @@ impl Store {
         .bind(name)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(name, policy, revision, keys)| RoleRow { name, policy, revision, keys }))
+        Ok(row.map(|(name, policy, revision, keys)| RoleRow {
+            name,
+            policy,
+            revision,
+            keys,
+        }))
     }
 
     /// Creates a role. A duplicate name (PK) is [`WriteError::Taken`].
@@ -377,12 +395,7 @@ impl Store {
     /// `expected_revision`, bumping `revision`. A miss (stale form OR missing role) is a
     /// [`WriteError::Conflict`] — never a not-found. The change is seen by every key that
     /// references the role on its next lookup (JOIN).
-    pub async fn set_role_policy(
-        &self,
-        name: &str,
-        expected_revision: i64,
-        policy: &str,
-    ) -> Result<(), WriteError> {
+    pub async fn set_role_policy(&self, name: &str, expected_revision: i64, policy: &str) -> Result<(), WriteError> {
         validate_name(&ROLE_NAME, name)?;
         validate_policy(policy)?;
         let affected = sqlx::query(
@@ -426,11 +439,10 @@ impl Store {
             match result {
                 Ok(done) => return Ok(done.rows_affected() == 1),
                 Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23503") => {
-                    let keys: i64 =
-                        sqlx::query_scalar("SELECT count(*) FROM apikeys.keys WHERE role = $1")
-                            .bind(name)
-                            .fetch_one(&self.pool)
-                            .await?;
+                    let keys: i64 = sqlx::query_scalar("SELECT count(*) FROM apikeys.keys WHERE role = $1")
+                        .bind(name)
+                        .fetch_one(&self.pool)
+                        .await?;
                     if keys > 0 {
                         return Err(WriteError::Conflict(format!(
                             "role {name} is still used by {keys} key(s), revoked keys included"
@@ -454,11 +466,12 @@ impl Store {
 
     /// One key, or `None` when absent. Never the secret or its hash.
     pub async fn key(&self, name: &str) -> Result<Option<KeyRow>, sqlx::Error> {
-        let row: Option<KeyTuple> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {KEY_COLUMNS} FROM apikeys.keys WHERE name = $1")))
-                .bind(name)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<KeyTuple> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {KEY_COLUMNS} FROM apikeys.keys WHERE name = $1"
+        )))
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?;
         Ok(row.map(key_row))
     }
 
@@ -501,11 +514,9 @@ impl Store {
     /// `(total, active)` over every key. Exact `count(*)`: there is no index on
     /// `created_at` or `role`.
     pub async fn key_counts(&self) -> Result<(i64, i64), sqlx::Error> {
-        sqlx::query_as(
-            "SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL) FROM apikeys.keys",
-        )
-        .fetch_one(&self.pool)
-        .await
+        sqlx::query_as("SELECT count(*), count(*) FILTER (WHERE revoked_at IS NULL) FROM apikeys.keys")
+            .fetch_one(&self.pool)
+            .await
     }
 
     /// Mints a new key under an existing `role` and returns `(secret, prefix)` — the
@@ -514,12 +525,7 @@ impl Store {
     /// [`WriteError::Conflict`] (finding #2: never a not-found), as is a digest collision
     /// (unique, astronomically unlikely). `created_by` is the operator login recorded on the
     /// key.
-    pub async fn create_key(
-        &self,
-        name: &str,
-        role: &str,
-        created_by: &str,
-    ) -> Result<(String, String), WriteError> {
+    pub async fn create_key(&self, name: &str, role: &str, created_by: &str) -> Result<(String, String), WriteError> {
         validate_name(&KEY_NAME, name)?;
         validate_name(&ROLE_NAME, role)?;
         validate_name(&KEY_CREATOR, created_by)?;
@@ -541,12 +547,7 @@ impl Store {
 
     /// CAS-repoints a live key at a different `role`. A missing target role (FK `23503`),
     /// a stale/absent revision or a revoked key is a [`WriteError::Conflict`].
-    pub async fn set_key_role(
-        &self,
-        name: &str,
-        expected_revision: i64,
-        role: &str,
-    ) -> Result<(), WriteError> {
+    pub async fn set_key_role(&self, name: &str, expected_revision: i64, role: &str) -> Result<(), WriteError> {
         validate_name(&KEY_NAME, name)?;
         validate_name(&ROLE_NAME, role)?;
         let affected = sqlx::query(
@@ -620,12 +621,7 @@ impl Store {
     /// creator, clears any stray `revoked_at`, and bumps
     /// `revision` (so a form rendered before a re-seed CAS-conflicts). Must be called AFTER
     /// its role is seeded (FK order). Self-healing, idempotent.
-    pub async fn upsert_seed_key(
-        &self,
-        name: &str,
-        secret: &str,
-        role: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub async fn upsert_seed_key(&self, name: &str, secret: &str, role: &str) -> Result<(), sqlx::Error> {
         let hash = secret_hash(secret);
         let prefix: String = secret.chars().take(PREFIX_CHARS).collect();
         sqlx::query(

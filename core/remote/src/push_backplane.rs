@@ -230,12 +230,7 @@ impl Module for PushSender {
         };
         let (stop_tx, stop_rx) = watch::channel(false);
         let refresh = tokio::spawn(pool_refresh_loop(self.pool.clone(), stop_rx.clone()));
-        let drain = tokio::spawn(drain_loop(
-            self.pool.clone(),
-            rx,
-            stop_rx,
-            self.drops.clone(),
-        ));
+        let drain = tokio::spawn(drain_loop(self.pool.clone(), rx, stop_rx, self.drops.clone()));
         *self.stop.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop_tx);
         *self.tasks.lock().unwrap_or_else(|e| e.into_inner()) = vec![refresh, drain];
         Ok(())
@@ -254,8 +249,7 @@ impl Module for PushSender {
             let _ = tx.send(true);
         }
         // Take the handles into a local so the std guard is dropped before the awaits.
-        let mut tasks =
-            std::mem::take(&mut *self.tasks.lock().unwrap_or_else(|e| e.into_inner()));
+        let mut tasks = std::mem::take(&mut *self.tasks.lock().unwrap_or_else(|e| e.into_inner()));
         let joined = {
             let joins = futures::future::join_all(tasks.iter_mut());
             tokio::time::timeout(STOP_JOIN_GRACE, joins).await.is_ok()

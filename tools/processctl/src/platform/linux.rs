@@ -194,15 +194,13 @@ pub(crate) fn observe_process_identity(pid: u32) -> std::io::Result<ProcessIdent
     let proc_dir = Path::new("/proc").join(pid.to_string());
     let executable = std::fs::read_link(proc_dir.join("exe"))?;
     let stat = std::fs::read_to_string(proc_dir.join("stat"))?;
-    let close = stat.rfind(')').ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed /proc stat")
-    })?;
+    let close = stat
+        .rfind(')')
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "malformed /proc stat"))?;
     let started = stat[close + 1..]
         .split_whitespace()
         .nth(19)
-        .ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "missing process starttime")
-        })?
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "missing process starttime"))?
         .parse::<u64>()
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     Ok(ProcessIdentity {

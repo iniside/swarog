@@ -30,18 +30,31 @@ fn google_flow(pool: PgPool) -> OAuthFlow {
 async fn take_state_refuses_and_keeps_another_providers_state() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let epic = oauth_fixture(pool.clone(), "http://localhost/accounts/epic/callback", "http://localhost/token");
+    let epic = oauth_fixture(
+        pool.clone(),
+        "http://localhost/accounts/epic/callback",
+        "http://localhost/token",
+    );
     let google = google_flow(pool.clone());
     let binding = store::new_token();
 
-    let browser = || Intent::Browser { return_to: "/accounts/oidc/".into(), replaces: None };
+    let browser = || Intent::Browser {
+        return_to: "/accounts/oidc/".into(),
+        replaces: None,
+    };
     let google_state = google.new_state(browser(), binding.clone()).await.unwrap();
     assert_eq!(epic.take_state(&google_state, Some(&binding)).await.unwrap(), None);
-    assert_eq!(google.take_state(&google_state, Some(&binding)).await.unwrap(), Some(browser()));
+    assert_eq!(
+        google.take_state(&google_state, Some(&binding)).await.unwrap(),
+        Some(browser())
+    );
 
     let epic_state = epic.new_state(login_intent(), binding.clone()).await.unwrap();
     assert_eq!(google.take_state(&epic_state, Some(&binding)).await.unwrap(), None);
-    assert_eq!(epic.take_state(&epic_state, Some(&binding)).await.unwrap(), Some(login_intent()));
+    assert_eq!(
+        epic.take_state(&epic_state, Some(&binding)).await.unwrap(),
+        Some(login_intent())
+    );
 }
 
 /// D4: only Epic has `login` and `link` states, and the table refuses them for any other
@@ -54,7 +67,12 @@ async fn oauth_states_refuse_login_and_link_for_a_provider_other_than_epic() {
     let google = google_flow(pool.clone());
     let binding = store::new_token();
 
-    for intent in [login_intent(), Intent::Link { session_token: "tok".into() }] {
+    for intent in [
+        login_intent(),
+        Intent::Link {
+            session_token: "tok".into(),
+        },
+    ] {
         let label = format!("{intent:?}");
         let err = google.new_state(intent, binding.clone()).await.expect_err(&label);
         let db = err.downcast_ref::<sqlx::Error>().and_then(|e| e.as_database_error());
@@ -69,9 +87,15 @@ async fn oauth_states_refuse_login_and_link_for_a_provider_other_than_epic() {
 async fn boot_refusal_fires_on_oauth_states_without_provider() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let schema = format!("accounts_refusal_{}_{nanos}", std::process::id());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TABLE {schema}.oauth_states (state text PRIMARY KEY, intent text NOT NULL)"
     )))
@@ -79,9 +103,14 @@ async fn boot_refusal_fires_on_oauth_states_without_provider() {
     .await
     .unwrap();
     let refused = crate::refuse_stale_oauth_states(&pool, &schema).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    let err = refused.expect_err("an oauth_states without provider must refuse boot").to_string();
+    let err = refused
+        .expect_err("an oauth_states without provider must refuse boot")
+        .to_string();
     assert!(err.contains("has no provider column"), "{err}");
     assert!(err.contains(&format!("DROP TABLE {schema}.oauth_states;")), "{err}");
     crate::refuse_stale_oauth_states(&pool, "accounts").await.unwrap();
@@ -93,9 +122,15 @@ async fn boot_refusal_fires_on_oauth_states_without_provider() {
 async fn boot_refusal_fires_on_oauth_states_without_client_id() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let schema = format!("accounts_refusal_client_{}_{nanos}", std::process::id());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE TABLE {schema}.oauth_states \
          (state text PRIMARY KEY, intent text NOT NULL, provider text NOT NULL)"
@@ -104,9 +139,14 @@ async fn boot_refusal_fires_on_oauth_states_without_client_id() {
     .await
     .unwrap();
     let refused = crate::refuse_stale_oauth_states(&pool, &schema).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    let err = refused.expect_err("an oauth_states without client_id must refuse boot").to_string();
+    let err = refused
+        .expect_err("an oauth_states without client_id must refuse boot")
+        .to_string();
     assert!(err.contains("has no client_id column"), "{err}");
     assert!(err.contains(&format!("DROP TABLE {schema}.oauth_states;")), "{err}");
 }

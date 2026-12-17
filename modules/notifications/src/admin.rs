@@ -6,9 +6,9 @@
 use async_trait::async_trait;
 use controlplane::order;
 use controlplane::{
-    ActionDecl, ActionPoint, Cell, CellKind, ContributionDecl, Emphasis, EntityRef, Field, FieldKind, FormSpec, InvokeCall,
-    InvokeOutcome, Manifest, PanelBody, PanelQuery, Point, Primitive, Provider, Role, SearchHit, SearchQuery, Then, Timeline,
-    TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
+    ActionDecl, ActionPoint, Cell, CellKind, ContributionDecl, Emphasis, EntityRef, Field, FieldKind, FormSpec,
+    InvokeCall, InvokeOutcome, Manifest, PanelBody, PanelQuery, Point, Primitive, Provider, Role, SearchHit,
+    SearchQuery, Then, Timeline, TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
 use notificationsapi::{Notification, MAX_BODY_BYTES, MAX_TITLE_BYTES};
 use opsapi::Error;
@@ -18,16 +18,16 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::internal;
-use crate::store::ListFilter;
 use crate::projection::{KIND_FRIEND_ACCEPTED, KIND_FRIEND_REQUESTED, KIND_WALLET_CREDIT};
 use crate::review::{
-    KIND_REVIEW_APPROVED, KIND_REVIEW_CHANGES_REQUESTED, KIND_REVIEW_CLOSED, KIND_REVIEW_COMMENTED, KIND_REVIEW_MENTIONED,
-    KIND_REVIEW_MERGED, KIND_REVIEW_REOPENED, KIND_REVIEW_REQUESTED,
+    KIND_REVIEW_APPROVED, KIND_REVIEW_CHANGES_REQUESTED, KIND_REVIEW_CLOSED, KIND_REVIEW_COMMENTED,
+    KIND_REVIEW_MENTIONED, KIND_REVIEW_MERGED, KIND_REVIEW_REOPENED, KIND_REVIEW_REQUESTED,
 };
 use crate::service::{
     body_within_cap, decode_cursor, encode_cursor, is_uuid_text, title_within_cap, NewNotification, Sent, Service,
     OPERATOR_DEDUP_HEX, OPERATOR_DEDUP_PREFIX,
 };
+use crate::store::ListFilter;
 
 const MODULE: &str = "notifications";
 /// The entity kind the tab attaches to; accounts declares it.
@@ -161,12 +161,18 @@ pub(crate) fn send_fields(input: &BTreeMap<String, String>) -> Result<(&str, &st
     if title.trim().is_empty() {
         errors.insert(FIELD_TITLE.to_string(), "Title is required".to_string());
     } else if !title_within_cap(title) {
-        errors.insert(FIELD_TITLE.to_string(), format!("Title is longer than {MAX_TITLE_BYTES} bytes"));
+        errors.insert(
+            FIELD_TITLE.to_string(),
+            format!("Title is longer than {MAX_TITLE_BYTES} bytes"),
+        );
     }
     if body.trim().is_empty() {
         errors.insert(FIELD_BODY.to_string(), "Message is required".to_string());
     } else if !body_within_cap(body) {
-        errors.insert(FIELD_BODY.to_string(), format!("Message is longer than {MAX_BODY_BYTES} bytes"));
+        errors.insert(
+            FIELD_BODY.to_string(),
+            format!("Message is longer than {MAX_BODY_BYTES} bytes"),
+        );
     }
     if errors.is_empty() {
         Ok((title, body))
@@ -193,9 +199,24 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool, help: Option<S
 pub(crate) fn send_form() -> FormSpec {
     FormSpec {
         fields: vec![
-            field(FIELD_TITLE, "Title", FieldKind::String, true, Some(format!("At most {MAX_TITLE_BYTES} bytes"))),
-            field(FIELD_BODY, "Message", FieldKind::Text, true, Some(format!("At most {MAX_BODY_BYTES} bytes"))),
-            Field { mono: true, ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false, None) },
+            field(
+                FIELD_TITLE,
+                "Title",
+                FieldKind::String,
+                true,
+                Some(format!("At most {MAX_TITLE_BYTES} bytes")),
+            ),
+            field(
+                FIELD_BODY,
+                "Message",
+                FieldKind::Text,
+                true,
+                Some(format!("At most {MAX_BODY_BYTES} bytes")),
+            ),
+            Field {
+                mono: true,
+                ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false, None)
+            },
         ],
         hidden: BTreeMap::new(),
         submit_label: "Send".to_string(),
@@ -372,7 +393,12 @@ pub(crate) fn manifest() -> Manifest {
             ),
             ActionDecl {
                 when_empty: true,
-                ..send_action(INBOX_SEND, ActionPoint::PanelTool(INBOX.to_string()), "Send notification", 0)
+                ..send_action(
+                    INBOX_SEND,
+                    ActionPoint::PanelTool(INBOX.to_string()),
+                    "Send notification",
+                    0,
+                )
             },
         ],
         search: Vec::new(),

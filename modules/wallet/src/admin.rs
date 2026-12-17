@@ -15,21 +15,21 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use controlplane::{
-    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ContributionDecl, DataTable, Emphasis, EntityRef,
-    Field, FieldKind, FieldValue, FilterDef, FilterKind, FormMode, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link,
-    Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider,
-    Role, Row, SearchHit, SearchQuery, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, MAX_PANEL_REFS,
-};
 use controlplane::order;
+use controlplane::{
+    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ContributionDecl, DataTable, Emphasis, EntityRef, Field,
+    FieldKind, FieldValue, FilterDef, FilterKind, FormMode, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link,
+    Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive,
+    Provider, Role, Row, SearchHit, SearchQuery, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, MAX_PANEL_REFS,
+};
 use opsapi::{Error, Status};
 use walletapi::{
     Balance, Currency, Movement, Wallet as _, MAX_CURRENCY_CODE_BYTES, MAX_MOVEMENT_AMOUNT, MAX_REASON_BYTES,
 };
 
 use crate::service::{
-    CURRENCY_EXISTS, MALFORMED_USER_ID, MAX_CURRENCY_DECIMALS, MAX_CURRENCY_DISPLAY_NAME_BYTES, MAX_CURRENCY_KIND_BYTES,
-    OUT_OF_RANGE, USER_DELETED, UNKNOWN_CURRENCY,
+    CURRENCY_EXISTS, MALFORMED_USER_ID, MAX_CURRENCY_DECIMALS, MAX_CURRENCY_DISPLAY_NAME_BYTES,
+    MAX_CURRENCY_KIND_BYTES, OUT_OF_RANGE, UNKNOWN_CURRENCY, USER_DELETED,
 };
 use crate::store::{CurrencyStats, LedgerEntry, LedgerFilter, LedgerPage, LEDGER_PAGE_SIZE};
 use crate::Service;
@@ -133,7 +133,12 @@ impl WalletAdmin {
     }
 
     async fn fact(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
-        let balances = self.svc.store.list_balances(user_id(req)?).await.map_err(crate::internal)?;
+        let balances = self
+            .svc
+            .store
+            .list_balances(user_id(req)?)
+            .await
+            .map_err(crate::internal)?;
         Ok(PanelBody::new(Primitive::Cell(text(
             CellKind::Text,
             fact_text(&self.headline, &balances),
@@ -154,13 +159,22 @@ impl WalletAdmin {
         if !req.refs.iter().all(|r| crate::service::is_uuid_text(r)) {
             return Err(Error::invalid(MALFORMED_USER_ID));
         }
-        let balances =
-            self.svc.store.balances_by_user(&req.refs, &self.headline).await.map_err(crate::internal)?;
+        let balances = self
+            .svc
+            .store
+            .balances_by_user(&req.refs, &self.headline)
+            .await
+            .map_err(crate::internal)?;
         Ok(balance_cells(&req.refs, &balances))
     }
 
     async fn spent(&self) -> Result<PanelBody, Error> {
-        let digits = self.svc.store.spent_last_day(&self.headline).await.map_err(crate::internal)?;
+        let digits = self
+            .svc
+            .store
+            .spent_last_day(&self.headline)
+            .await
+            .map_err(crate::internal)?;
         Ok(spent_body(&self.headline, &digits))
     }
 
@@ -181,7 +195,10 @@ impl WalletAdmin {
     async fn transactions(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let id = user_id(req)?;
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let filter = LedgerFilter { user: Some(id), ..LedgerFilter::default() };
+        let filter = LedgerFilter {
+            user: Some(id),
+            ..LedgerFilter::default()
+        };
         let page = self.svc.store.ledger(&filter, after).await.map_err(crate::internal)?;
         Ok(transactions_body(&page))
     }
@@ -200,9 +217,12 @@ impl WalletAdmin {
             key_prefix,
         };
         let store = &self.svc.store;
-        let (page, total, currencies) =
-            tokio::try_join!(store.ledger(&filter, after), store.ledger_count(&filter), store.list_currencies())
-                .map_err(crate::internal)?;
+        let (page, total, currencies) = tokio::try_join!(
+            store.ledger(&filter, after),
+            store.ledger_count(&filter),
+            store.list_currencies()
+        )
+        .map_err(crate::internal)?;
         let codes: Vec<String> = currencies.into_iter().map(|c| c.code).collect();
         Ok(ledger_body(&page, total, &codes))
     }
@@ -265,7 +285,12 @@ impl WalletAdmin {
         };
         match moved {
             Ok(balance) => Ok(InvokeOutcome::Ok {
-                message: format!("{} {} {currency}; balance {}", dir.done_verb(), grouped(amount), grouped(balance)),
+                message: format!(
+                    "{} {} {currency}; balance {}",
+                    dir.done_verb(),
+                    grouped(amount),
+                    grouped(balance)
+                ),
                 reveal: None,
                 redirect: None,
             }),
@@ -280,15 +305,19 @@ impl WalletAdmin {
             Ok(new) => new,
             Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
         };
-        match self.svc.create_currency(&new.code, &new.display_name, &new.kind, new.decimals).await {
+        match self
+            .svc
+            .create_currency(&new.code, &new.display_name, &new.kind, new.decimals)
+            .await
+        {
             Ok(()) => Ok(InvokeOutcome::Ok {
                 message: format!("Created currency {}", new.code),
                 reveal: None,
                 redirect: None,
             }),
-            Err(e) if e.status == Status::Conflict && e.msg == CURRENCY_EXISTS => {
-                Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(FIELD_CODE.to_string(), CODE_TAKEN.to_string())])))
-            }
+            Err(e) if e.status == Status::Conflict && e.msg == CURRENCY_EXISTS => Ok(InvokeOutcome::FieldErrors(
+                BTreeMap::from([(FIELD_CODE.to_string(), CODE_TAKEN.to_string())]),
+            )),
             Err(e) => Err(e),
         }
     }
@@ -308,7 +337,10 @@ fn user_refusal(from_row: bool, msg: String) -> Result<InvokeOutcome, Error> {
     if from_row {
         Err(Error::not_found(msg))
     } else {
-        Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(FIELD_USER.to_string(), msg)])))
+        Ok(InvokeOutcome::FieldErrors(BTreeMap::from([(
+            FIELD_USER.to_string(),
+            msg,
+        )])))
     }
 }
 
@@ -328,7 +360,12 @@ pub(crate) fn parse_amount(raw: &str) -> Result<(i64, String), String> {
     if currency.len() > MAX_CURRENCY_CODE_BYTES {
         return Err("Currency is not in the catalog".to_string());
     }
-    let whole = || format!("Amount must be a whole number from 1 to {}", grouped(MAX_MOVEMENT_AMOUNT));
+    let whole = || {
+        format!(
+            "Amount must be a whole number from 1 to {}",
+            grouped(MAX_MOVEMENT_AMOUNT)
+        )
+    };
     if amount.is_empty() || !amount.bytes().all(|b| b.is_ascii_digit()) {
         return Err(whole());
     }
@@ -354,9 +391,10 @@ pub(crate) fn parse_reason(raw: &str) -> Result<String, String> {
 /// (an idempotency conflict is redrawn by the portal as a locked form).
 pub(crate) fn movement_field_error(e: &Error) -> Option<(&'static str, String)> {
     match (e.status, e.msg.as_str()) {
-        (Status::Conflict, OUT_OF_RANGE) => {
-            Some((FIELD_AMOUNT, "Amount would take the balance below zero or past its ceiling".to_string()))
-        }
+        (Status::Conflict, OUT_OF_RANGE) => Some((
+            FIELD_AMOUNT,
+            "Amount would take the balance below zero or past its ceiling".to_string(),
+        )),
         (Status::Invalid, UNKNOWN_CURRENCY) => Some((FIELD_AMOUNT, "Currency is not in the catalog".to_string())),
         (Status::Invalid, MALFORMED_USER_ID) => Some((FIELD_USER, "User is not a valid user id".to_string())),
         // The tombstone landed between the directory check and the write: the user's own
@@ -385,10 +423,19 @@ pub(crate) fn parse_new_currency(input: &BTreeMap<String, String>) -> Result<New
     let kind = bounded_text(raw(FIELD_KIND), "Kind", MAX_CURRENCY_KIND_BYTES);
     let decimals = parse_decimals(raw(FIELD_DECIMALS));
     match (code, display_name, kind, decimals) {
-        (Ok(code), Ok(display_name), Ok(kind), Ok(decimals)) => Ok(NewCurrency { code, display_name, kind, decimals }),
+        (Ok(code), Ok(display_name), Ok(kind), Ok(decimals)) => Ok(NewCurrency {
+            code,
+            display_name,
+            kind,
+            decimals,
+        }),
         (code, display_name, kind, decimals) => {
             let mut errors = BTreeMap::new();
-            for (key, result) in [(FIELD_CODE, code.err()), (FIELD_NAME, display_name.err()), (FIELD_KIND, kind.err())] {
+            for (key, result) in [
+                (FIELD_CODE, code.err()),
+                (FIELD_NAME, display_name.err()),
+                (FIELD_KIND, kind.err()),
+            ] {
                 if let Some(e) = result {
                     errors.insert(key.to_string(), e);
                 }
@@ -421,9 +468,10 @@ fn parse_decimals(raw: &str) -> Result<i32, String> {
     }
     let range = || format!("Decimals must be a whole number from 0 to {MAX_CURRENCY_DECIMALS}");
     match controlplane::decode_field(&FieldKind::Int, raw) {
-        Ok(FieldValue::Int(n)) => {
-            i32::try_from(n).ok().filter(|d| (0..=MAX_CURRENCY_DECIMALS).contains(d)).ok_or_else(range)
-        }
+        Ok(FieldValue::Int(n)) => i32::try_from(n)
+            .ok()
+            .filter(|d| (0..=MAX_CURRENCY_DECIMALS).contains(d))
+            .ok_or_else(range),
         _ => Err(range()),
     }
 }
@@ -446,8 +494,14 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool) -> Field {
 fn movement_fields(codes: &[String]) -> Vec<Field> {
     vec![
         field(FIELD_AMOUNT, "Amount", FieldKind::Money(codes.to_vec()), true),
-        Field { help: Some(REASON_HELP.to_string()), ..field(FIELD_REASON, "Reason", FieldKind::String, true) },
-        Field { mono: true, ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false) },
+        Field {
+            help: Some(REASON_HELP.to_string()),
+            ..field(FIELD_REASON, "Reason", FieldKind::String, true)
+        },
+        Field {
+            mono: true,
+            ..field(FIELD_REQUEST_ID, "Request id", FieldKind::RequestId, false)
+        },
     ]
 }
 
@@ -496,7 +550,10 @@ pub(crate) fn panel_form(codes: &[String]) -> FormSpec {
         note: Some(FORM_NOTE.to_string()),
         revision: None,
         title: None,
-        modes: vec![mode(Direction::Grant, LEDGER_GRANT), mode(Direction::Revoke, LEDGER_REVOKE)],
+        modes: vec![
+            mode(Direction::Grant, LEDGER_GRANT),
+            mode(Direction::Revoke, LEDGER_REVOKE),
+        ],
         reason: controlplane::ReasonReq::None,
         reason_label: None,
         reason_hint: None,
@@ -507,9 +564,15 @@ pub(crate) fn panel_form(codes: &[String]) -> FormSpec {
 pub(crate) fn create_form() -> FormSpec {
     FormSpec {
         fields: vec![
-            Field { mono: true, ..field(FIELD_CODE, "Code", FieldKind::String, true) },
+            Field {
+                mono: true,
+                ..field(FIELD_CODE, "Code", FieldKind::String, true)
+            },
             field(FIELD_NAME, "Name", FieldKind::String, true),
-            Field { help: Some(KIND_HELP.to_string()), ..field(FIELD_KIND, "Kind", FieldKind::String, true) },
+            Field {
+                help: Some(KIND_HELP.to_string()),
+                ..field(FIELD_KIND, "Kind", FieldKind::String, true)
+            },
             field(FIELD_DECIMALS, "Decimals", FieldKind::Int, true),
         ],
         hidden: BTreeMap::new(),
@@ -642,7 +705,12 @@ fn spent_title(headline: &str) -> String {
 pub(crate) fn balance_cells(refs: &[String], balances: &BTreeMap<String, i64>) -> PanelBody {
     let cells = refs
         .iter()
-        .map(|r| (r.clone(), text(CellKind::Number, grouped(balances.get(r).copied().unwrap_or(0)))))
+        .map(|r| {
+            (
+                r.clone(),
+                text(CellKind::Number, grouped(balances.get(r).copied().unwrap_or(0))),
+            )
+        })
         .collect();
     PanelBody::new(Primitive::ColumnCells(cells))
 }
@@ -664,7 +732,12 @@ pub(crate) fn spent_body(headline: &str, digits: &str) -> PanelBody {
 
 /// The "Wallet purges pending" attention item over wallet's purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Wallet purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Wallet purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -702,7 +775,10 @@ fn movement_cells(e: &LedgerEntry) -> Vec<Cell> {
     vec![
         text(CellKind::Mono, e.at.clone()),
         text(CellKind::Ref, e.currency.clone()),
-        Cell { tone, ..text(CellKind::Mono, signed(e.delta)) },
+        Cell {
+            tone,
+            ..text(CellKind::Mono, signed(e.delta))
+        },
         text(CellKind::Mono, grouped(e.balance_after)),
         text(CellKind::Dim, e.reason.clone()),
         text(CellKind::MonoMuted, e.id.clone()),
@@ -710,7 +786,13 @@ fn movement_cells(e: &LedgerEntry) -> Vec<Cell> {
 }
 
 fn row(cells: Vec<Cell>) -> Row {
-    Row { entity: None, cells, highlight: false, item: None, actions: Vec::new() }
+    Row {
+        entity: None,
+        cells,
+        highlight: false,
+        item: None,
+        actions: Vec::new(),
+    }
 }
 
 /// The movement columns of [`movement_cells`], in its order.
@@ -720,7 +802,10 @@ fn movement_columns() -> Vec<Column> {
         column("currency", "Currency", CellKind::Ref, Align::Left),
         column("amount", "Amount", CellKind::Mono, Align::Right),
         column("balance", "Balance", CellKind::Mono, Align::Right),
-        Column { wrap: true, ..column("reason", "Reason", CellKind::Dim, Align::Left) },
+        Column {
+            wrap: true,
+            ..column("reason", "Reason", CellKind::Dim, Align::Left)
+        },
         column("tx", "Tx", CellKind::MonoMuted, Align::Left),
     ]
 }
@@ -758,9 +843,18 @@ pub(crate) fn ledger_body(page: &LedgerPage, total: i64, codes: &[String]) -> Pa
         .rows
         .iter()
         .map(|e| {
-            let user = EntityRef { kind: KIND.to_string(), id: e.user_id.clone() };
+            let user = EntityRef {
+                kind: KIND.to_string(),
+                id: e.user_id.clone(),
+            };
             let mut cells = movement_cells(e);
-            cells.insert(1, Cell { link: Some(Link::Entity(user)), ..text(CellKind::User, e.user_id.clone()) });
+            cells.insert(
+                1,
+                Cell {
+                    link: Some(Link::Entity(user)),
+                    ..text(CellKind::User, e.user_id.clone())
+                },
+            );
             row(cells)
         })
         .collect();
@@ -805,7 +899,10 @@ pub(crate) fn currencies_body(stats: &[CurrencyStats]) -> PanelBody {
             cells: vec![
                 text(CellKind::Ref, s.code.clone()),
                 text(CellKind::Text, s.display_name.clone()),
-                Cell { tone: (s.kind == HARD_KIND).then_some(Tone::Accent), ..text(CellKind::Label, s.kind.clone()) },
+                Cell {
+                    tone: (s.kind == HARD_KIND).then_some(Tone::Accent),
+                    ..text(CellKind::Label, s.kind.clone())
+                },
                 text(CellKind::Number, group_digits(&s.supply)),
                 text(CellKind::Number, grouped(s.holders)),
                 text(CellKind::Dim, NO_CAP),
@@ -936,7 +1033,13 @@ pub(crate) fn manifest(headline: &str) -> Manifest {
             contribution(CURRENCIES_PANEL, Point::Page(PAGE.to_string()), 10, "Currencies", ""),
             contribution(GRANT_PANEL, Point::Page(PAGE.to_string()), 20, "Grant or revoke", ""),
             contribution(LEDGER_PANEL, Point::Page(PAGE.to_string()), 30, "Ledger", ""),
-            contribution(COLUMN_BALANCE, list_column, order::user_column::WALLET, &headline_label(headline), ""),
+            contribution(
+                COLUMN_BALANCE,
+                list_column,
+                order::user_column::WALLET,
+                &headline_label(headline),
+                "",
+            ),
             // A 24 h total tolerates a minute of staleness, as accounts' and mail's tiles.
             ContributionDecl {
                 cache_ttl_s: Some(60),
@@ -961,7 +1064,13 @@ pub(crate) fn manifest(headline: &str) -> Manifest {
         actions: vec![
             ActionDecl {
                 prepare: true,
-                ..action(CURRENCY_GRANT, row(), "Grant currency…", "gift", Then::Form(row_form(Direction::Grant, &[])))
+                ..action(
+                    CURRENCY_GRANT,
+                    row(),
+                    "Grant currency…",
+                    "gift",
+                    Then::Form(row_form(Direction::Grant, &[])),
+                )
             },
             ActionDecl {
                 prepare: true,
@@ -1013,9 +1122,7 @@ impl Provider for WalletAdmin {
             }
             GRANT_PANEL => Ok(PanelBody::new(Primitive::Form(panel_form(&self.codes().await?)))),
             LEDGER_PANEL => self.ledger(&req).await,
-            other => Err(Error::not_found(format!(
-                "{MODULE} has no contribution {other:?}"
-            ))),
+            other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
 

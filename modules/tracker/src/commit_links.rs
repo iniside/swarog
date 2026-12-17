@@ -41,7 +41,9 @@ const MAX_TRAILERS_JSON_BYTES: usize = 4096;
 const MAX_COMMITTED_AT_MICROS: i64 = 253_402_300_799_999_999;
 
 /// The closing keywords, lowercase (plan decision 5).
-const KEYWORDS: [&str; 9] = ["fix", "fixes", "fixed", "close", "closes", "closed", "resolve", "resolves", "resolved"];
+const KEYWORDS: [&str; 9] = [
+    "fix", "fixes", "fixed", "close", "closes", "closed", "resolve", "resolves", "resolved",
+];
 
 /// `AfterRegistration`: a push retained from before the subscription links nothing.
 pub(crate) const PUSHED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec {
@@ -64,12 +66,28 @@ pub(crate) fn on_branch_pushed<'a>(
         let conn = delivery.tx.downcast::<PgConnection>()?;
         // Asked before the first write, so no row lock waits on authz.
         let closer = match e.on_default_branch {
-            true => closer(conn, authz.as_ref(), &e.repository, &e.revisions, e.pushed_by.as_deref()).await?,
+            true => {
+                closer(
+                    conn,
+                    authz.as_ref(),
+                    &e.repository,
+                    &e.revisions,
+                    e.pushed_by.as_deref(),
+                )
+                .await?
+            }
             false => None,
         };
-        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
-        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
-        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
+        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref())
+            .await
+            .map_err(BusError::transport)?;
+        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref())
+            .await
+            .map_err(BusError::transport)?;
+        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref())
+            .await
+            .map(drop)
+            .map_err(BusError::transport)
     })
 }
 
@@ -84,12 +102,28 @@ pub(crate) fn on_branch_created<'a>(
         let conn = delivery.tx.downcast::<PgConnection>()?;
         // Asked before the first write, so no row lock waits on authz.
         let closer = match e.on_default_branch && !e.seeded {
-            true => closer(conn, authz.as_ref(), &e.repository, &e.revisions, e.pushed_by.as_deref()).await?,
+            true => {
+                closer(
+                    conn,
+                    authz.as_ref(),
+                    &e.repository,
+                    &e.revisions,
+                    e.pushed_by.as_deref(),
+                )
+                .await?
+            }
             false => None,
         };
-        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
-        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref()).await.map_err(BusError::transport)?;
-        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref()).await.map(drop).map_err(BusError::transport)
+        link_tx(conn, &e.repository, &e.revisions, e.pushed_by.as_deref())
+            .await
+            .map_err(BusError::transport)?;
+        commits_tx(conn, &e.repository, &e.branch, &e.revisions, e.pushed_by.as_deref())
+            .await
+            .map_err(BusError::transport)?;
+        intents_tx(conn, &e.repository, &e.branch, &e.revisions, closer.as_ref())
+            .await
+            .map(drop)
+            .map_err(BusError::transport)
     })
 }
 
@@ -113,7 +147,10 @@ async fn closer(
     revisions: &[PushedRevision],
     pushed_by: Option<&str>,
 ) -> Result<Option<Closer>, BusError> {
-    if !revisions.iter().any(|r| usable(&r.signature) && !closing(&r.message).0.is_empty()) {
+    if !revisions
+        .iter()
+        .any(|r| usable(&r.signature) && !closing(&r.message).0.is_empty())
+    {
         return Ok(None);
     }
     writer(conn, authz, repository, pushed_by).await
@@ -138,10 +175,19 @@ pub(crate) async fn writer(
     let Some(project) = project else {
         return Ok(None);
     };
-    let principal = Principal { kind: PrincipalKind::User, id: actor.to_string() };
+    let principal = Principal {
+        kind: PrincipalKind::User,
+        id: actor.to_string(),
+    };
     // Any authz error, an undeclared kind included, is redelivered: never read as no right.
-    let held = authz.actions(principal, AUTHZ_KIND.into(), Some(project.clone())).await.map_err(BusError::transport)?;
-    Ok(holds(&held, WRITE).then(|| Closer { actor: actor.to_string(), project }))
+    let held = authz
+        .actions(principal, AUTHZ_KIND.into(), Some(project.clone()))
+        .await
+        .map_err(BusError::transport)?;
+    Ok(holds(&held, WRITE).then(|| Closer {
+        actor: actor.to_string(),
+        project,
+    }))
 }
 
 /// A user id as accounts writes it: a uuid in text.
@@ -170,7 +216,9 @@ pub(crate) fn closing(text: &str) -> (Vec<String>, Vec<i64>) {
     let mut seen = HashSet::new();
     let mut i = 0;
     while i < bytes.len() && keys.len() < MAX_MENTIONS {
-        if !bytes[i].is_ascii_alphabetic() || (i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'-' | b'_'))) {
+        if !bytes[i].is_ascii_alphabetic()
+            || (i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'-' | b'_')))
+        {
             i += 1;
             continue;
         }
@@ -237,7 +285,11 @@ pub(crate) async fn intents_tx(
         return Ok(0);
     }
     if !is_lore_id(branch) {
-        tracing::warn!(repository, branch_len = branch.len(), "tracker: a push names no branch id; its closing intents are not recorded");
+        tracing::warn!(
+            repository,
+            branch_len = branch.len(),
+            "tracker: a push names no branch id; its closing intents are not recorded"
+        );
         return Ok(0);
     }
     let recorded = record_tx(conn, repository, branch, &refs, &keys, &ns).await?;
@@ -331,16 +383,15 @@ pub(crate) async fn apply_tx(
         }
         previous = Some(intent);
         let (item, source_ref) = intent;
-        let status: String = sqlx::query_scalar(
-            "SELECT out_status FROM tracker.close_item($1::uuid, $2::uuid, $3::uuid, $4, $5)",
-        )
-        .bind(item)
-        .bind(&closer.project)
-        .bind(&closer.actor)
-        .bind(source_ref)
-        .bind(reason)
-        .fetch_one(&mut *conn)
-        .await?;
+        let status: String =
+            sqlx::query_scalar("SELECT out_status FROM tracker.close_item($1::uuid, $2::uuid, $3::uuid, $4, $5)")
+                .bind(item)
+                .bind(&closer.project)
+                .bind(&closer.actor)
+                .bind(source_ref)
+                .bind(reason)
+                .fetch_one(&mut *conn)
+                .await?;
         tracing::debug!(item = %item, status = %status, reason, "tracker: a closing intent applied");
         sqlx::query("UPDATE tracker.close_intents SET applied_at = now() WHERE item_id = $1::uuid AND source_ref = $2 AND applied_at IS NULL")
             .bind(item)
@@ -360,7 +411,11 @@ pub(crate) fn is_lore_id(id: &str) -> bool {
 /// (97 bytes), as `links_lore_revision_check` admits it.
 pub(crate) fn is_revision_ref(value: &str) -> bool {
     value.split_once(':').is_some_and(|(repository, signature)| {
-        is_lore_id(repository) && signature.len() == 64 && signature.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        is_lore_id(repository)
+            && signature.len() == 64
+            && signature
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 
@@ -376,13 +431,21 @@ pub(crate) async fn link_tx(
     for revision in revisions {
         if !usable(&revision.signature) {
             if !revision.signature.is_empty() {
-                tracing::warn!(repository, signature_len = revision.signature.len(), "tracker: a pushed signature over the link cap is not linked");
+                tracing::warn!(
+                    repository,
+                    signature_len = revision.signature.len(),
+                    "tracker: a pushed signature over the link cap is not linked"
+                );
             }
             continue;
         }
         let value = format!("{repository}:{}", revision.signature);
         if !is_revision_ref(&value) {
-            tracing::warn!(repository, signature_len = revision.signature.len(), "tracker: a pushed revision with no 32-hex repository or 64-hex signature is not linked");
+            tracing::warn!(
+                repository,
+                signature_len = revision.signature.len(),
+                "tracker: a pushed revision with no 32-hex repository or 64-hex signature is not linked"
+            );
             continue;
         }
         let (named_keys, named_ns) = mentioned(&revision.message, MAX_MENTIONS);
@@ -390,7 +453,17 @@ pub(crate) async fn link_tx(
         keys.extend(named_keys);
         ns.extend(named_ns);
     }
-    ref_links_tx(conn, repository, OBJECT_LORE_REVISION, "commit", &refs, &keys, &ns, pushed_by).await
+    ref_links_tx(
+        conn,
+        repository,
+        OBJECT_LORE_REVISION,
+        "commit",
+        &refs,
+        &keys,
+        &ns,
+        pushed_by,
+    )
+    .await
 }
 
 /// Writes a `tracker.commits` row (`commit_schema.rs`) per revision of `revisions` whose value is
@@ -420,8 +493,10 @@ pub(crate) async fn commits_tx(
     }
     let mut pusher = pushed_by.filter(|by| is_user_id(by));
     if let Some(by) = pusher {
-        let purged: Option<String> =
-            sqlx::query_scalar("SELECT tracker.lock_users(ARRAY[$1::uuid])::text").bind(by).fetch_one(&mut *conn).await?;
+        let purged: Option<String> = sqlx::query_scalar("SELECT tracker.lock_users(ARRAY[$1::uuid])::text")
+            .bind(by)
+            .fetch_one(&mut *conn)
+            .await?;
         if purged.is_some() {
             pusher = None;
         }
@@ -436,7 +511,10 @@ pub(crate) async fn commits_tx(
     };
     let parsed: Vec<trailers::Provenance> = revisions.iter().map(|r| trailers::parse(&r.message)).collect();
     let in_project = |task: &str| parse_key(task).filter(|(k, _)| *k == key).map(|(_, n)| n);
-    let ns: Vec<i64> = parsed.iter().filter_map(|p| p.task.as_deref().and_then(in_project)).collect();
+    let ns: Vec<i64> = parsed
+        .iter()
+        .filter_map(|p| p.task.as_deref().and_then(in_project))
+        .collect();
     let tasks: Vec<(String, i64)> = match ns.is_empty() {
         true => Vec::new(),
         false => {
@@ -451,7 +529,11 @@ pub(crate) async fn commits_tx(
     };
     // Lore's committer and creator are client text; PostgreSQL text cannot hold a NUL.
     let declared = |value: &Option<String>| {
-        value.as_deref().map(|v| v.replace('\0', "")).filter(|v| !v.is_empty()).map(|v| cut(&v, MAX_VALUE_BYTES))
+        value
+            .as_deref()
+            .map(|v| v.replace('\0', ""))
+            .filter(|v| !v.is_empty())
+            .map(|v| cut(&v, MAX_VALUE_BYTES))
     };
     let mut c = CommitColumns::default();
     for (revision, p) in revisions.iter().zip(&parsed) {
@@ -460,21 +542,33 @@ pub(crate) async fn commits_tx(
         let trailers = match trailers.len() <= MAX_TRAILERS_JSON_BYTES {
             true => trailers,
             false => {
-                tracing::warn!(repository, trailers_len = trailers.len(), "tracker: a commit's trailer block over the cap is stored empty");
+                tracing::warn!(
+                    repository,
+                    trailers_len = trailers.len(),
+                    "tracker: a commit's trailer block over the cap is stored empty"
+                );
                 "[]".into()
             }
         };
         c.signature.push(revision.signature.clone());
         c.committed_by.push(declared(&revision.committed_by));
         c.created_by.push(declared(&revision.created_by));
-        c.committed_at.push(revision.committed_at.filter(|at| (0..=MAX_COMMITTED_AT_MICROS).contains(at)));
+        c.committed_at.push(
+            revision
+                .committed_at
+                .filter(|at| (0..=MAX_COMMITTED_AT_MICROS).contains(at)),
+        );
         c.subject.push(Some(p.subject.clone()).filter(|s| !s.is_empty()));
         c.model.push(p.model.clone());
         c.agent_type.push(p.agent_type.clone().filter(|v| !v.is_empty()));
         c.session.push(p.session.clone().filter(|v| !v.is_empty()));
         c.kind.push(p.kind.clone().filter(|v| !v.is_empty()));
         c.task_key.push(p.task.clone());
-        c.task_item.push(task_n.and_then(|n| tasks.iter().find(|(_, m)| *m == n)).map(|(id, _)| id.clone()));
+        c.task_item.push(
+            task_n
+                .and_then(|n| tasks.iter().find(|(_, m)| *m == n))
+                .map(|(id, _)| id.clone()),
+        );
         c.plan.push(p.plan.clone().filter(|v| !v.is_empty()));
         c.step.push(p.step.clone().filter(|v| !v.is_empty()));
         c.trailers.push(trailers);

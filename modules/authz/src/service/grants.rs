@@ -34,13 +34,21 @@ impl Service {
         self.require_principal(principal_kind, &principal_id).await?;
 
         let mut tx = self.begin().await?;
-        self.store.lock_tx(&mut tx, resource_lock_key(&kind, &resource)).await.map_err(internal)?;
+        self.store
+            .lock_tx(&mut tx, resource_lock_key(&kind, &resource))
+            .await
+            .map_err(internal)?;
         let principal_lock = principal_lock_key(principal_kind, &principal_id);
         self.store.lock_tx(&mut tx, principal_lock).await.map_err(internal)?;
         let k = self.kind_in(&mut tx, &kind, Lock::None).await?;
         let role = role.unwrap_or(k.creator_role);
         self.hold_role(&mut tx, &kind, &role).await?;
-        if self.store.is_dropped_tx(&mut tx, &kind, &resource).await.map_err(internal)? {
+        if self
+            .store
+            .is_dropped_tx(&mut tx, &kind, &resource)
+            .await
+            .map_err(internal)?
+        {
             return Err(Error::conflict(RESOURCE_DROPPED));
         }
         self.refuse_purged(&mut tx, principal_kind, &principal_id).await?;
@@ -67,7 +75,11 @@ impl Service {
                 .map_err(internal)?,
         };
         if !wrote {
-            let code = if matches!(held, Held::Nothing) { ALREADY_GRANTED } else { GRANT_CHANGED };
+            let code = if matches!(held, Held::Nothing) {
+                ALREADY_GRANTED
+            } else {
+                GRANT_CHANGED
+            };
             return Err(Error::conflict(code));
         }
         self.refuse_last_holder(&mut tx, &kind, &resource, keep, before).await?;
@@ -128,7 +140,10 @@ impl Service {
         check_resource(resource)?;
         let (principal_kind, principal_id) = write_principal(principal)?;
         let mut tx = self.begin().await?;
-        self.store.lock_tx(&mut tx, resource_lock_key(kind, resource)).await.map_err(internal)?;
+        self.store
+            .lock_tx(&mut tx, resource_lock_key(kind, resource))
+            .await
+            .map_err(internal)?;
         self.kind_in(&mut tx, kind, Lock::None).await?;
         let before = self.keepers(&mut tx, kind, resource, keep).await?;
         let stored = stored_kind(principal_kind);
@@ -145,9 +160,19 @@ impl Service {
     }
 
     /// The users holding `keep` on the resource, or 0 without `keep`.
-    async fn keepers(&self, conn: &mut PgConnection, kind: &str, resource: &str, keep: Option<&str>) -> Result<i64, Error> {
+    async fn keepers(
+        &self,
+        conn: &mut PgConnection,
+        kind: &str,
+        resource: &str,
+        keep: Option<&str>,
+    ) -> Result<i64, Error> {
         match keep {
-            Some(action) => self.store.keepers_tx(conn, kind, resource, action).await.map_err(internal),
+            Some(action) => self
+                .store
+                .keepers_tx(conn, kind, resource, action)
+                .await
+                .map_err(internal),
             None => Ok(0),
         }
     }

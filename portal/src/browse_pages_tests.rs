@@ -32,9 +32,9 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
-use crate::merge_request_pages::tests::branch_hex;
 use crate::lore::fake_lore::{FakeLore, Seen};
 use crate::lore::{LISTING_CAP, SCAN_BOUND};
+use crate::merge_request_pages::tests::branch_hex;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -45,18 +45,29 @@ pub(super) fn node(path: &str, link_repository_index: u32) -> RevisionTreeRespon
     let node = TreeNode {
         path: path.to_string(),
         node_type: NodeType::File as i32,
-        address: Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() }),
+        address: Some(Address {
+            hash: Bytes::from_static(&[7; 32]),
+            context: Bytes::new(),
+        }),
         link_repository_index,
         ..Default::default()
     };
-    RevisionTreeResponse { payload: Some(Payload::Node(node)) }
+    RevisionTreeResponse {
+        payload: Some(Payload::Node(node)),
+    }
 }
 
 /// A tree node of `node_type` at `path`, with no address.
 pub(super) fn typed(path: &str, node_type: NodeType, link_repository_index: u32) -> RevisionTreeResponse {
-    let node =
-        TreeNode { path: path.to_string(), node_type: node_type as i32, link_repository_index, ..Default::default() };
-    RevisionTreeResponse { payload: Some(Payload::Node(node)) }
+    let node = TreeNode {
+        path: path.to_string(),
+        node_type: node_type as i32,
+        link_repository_index,
+        ..Default::default()
+    };
+    RevisionTreeResponse {
+        payload: Some(Payload::Node(node)),
+    }
 }
 
 /// `fake` whose root level is `root`; every other level stays its `tree`.
@@ -69,7 +80,9 @@ pub(super) fn rooted(fake: FakeLore, root: Vec<RevisionTreeResponse>) -> FakeLor
 pub(crate) fn lore(tree: Vec<RevisionTreeResponse>) -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
-    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    let id: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&REPO[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
     state.repositories = vec![Repository {
         id: Bytes::from(id),
         name: "game".to_string(),
@@ -128,7 +141,11 @@ pub(crate) async fn signed_in_over(
     let portal = Arc::new(portal);
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
-    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let login = Login {
+        access_token: issuer.mint_login(),
+        refresh_token: None,
+        expires,
+    };
     let id = random_token();
     let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     portal.sessions.insert(id.clone(), session.clone(), expires, now);
@@ -155,7 +172,9 @@ fn methods(fake: &FakeLore) -> Vec<&'static str> {
 
 #[test]
 fn a_path_with_a_dot_segment_an_empty_segment_or_a_control_character_is_not_clean() {
-    for bad in ["", "/", "..", ".", "a/../b", "a/./b", "../a", "a//b", "/a", "a/\u{1}b", "a\tb", "a/\u{7f}"] {
+    for bad in [
+        "", "/", "..", ".", "a/../b", "a/./b", "../a", "a//b", "/a", "a/\u{1}b", "a\tb", "a/\u{7f}",
+    ] {
         assert_eq!(clean(bad), None, "{bad:?}");
     }
     assert_eq!(clean("Content/Maps/"), Some("Content/Maps".to_string()));
@@ -167,7 +186,13 @@ async fn an_encoded_dot_segment_is_not_found_before_any_lore_call() {
     let issuer = FakeIssuer::start().await;
     let fake = lore(Vec::new());
     let (app, session) = portal(&issuer, &fake).await;
-    for path in ["blob/a/%2e%2e/b.txt", "blob/a/%2E%2E", "tree/%2e%2e", "blob/a/%2e/b.txt", "blob/a%2F%2Fb"] {
+    for path in [
+        "blob/a/%2e%2e/b.txt",
+        "blob/a/%2E%2E",
+        "tree/%2e%2e",
+        "blob/a/%2e/b.txt",
+        "blob/a%2F%2Fb",
+    ] {
         let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
         assert!(body.contains("Not found"), "{path}: {body}");
@@ -184,7 +209,12 @@ async fn a_repository_lore_list_names_opens_on_the_default_branch_loreservers_re
     assert_eq!(status, StatusCode::OK, "{body}");
     let asked = methods(&fake);
     let exchanged = session.exchanged.lock().unwrap()[REPO].token.clone();
-    let record = Seen { method: "RepositoryGet", partition: None, bearer: Some(format!("Bearer {exchanged}")), resources: Vec::new() };
+    let record = Seen {
+        method: "RepositoryGet",
+        partition: None,
+        bearer: Some(format!("Bearer {exchanged}")),
+        resources: Vec::new(),
+    };
     assert_eq!(fake.seen().first(), Some(&record), "{asked:?}");
     assert!(asked.contains(&"BranchGet"), "{asked:?}");
 }
@@ -206,12 +236,20 @@ async fn a_repository_not_in_the_users_list_is_not_found_and_never_opened() {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("a.txt", 0)]);
     let (app, session) = portal(&issuer, &fake).await;
-    for path in [format!("/r/{OTHER}"), format!("/r/{OTHER}/blob/a.txt"), format!("/r/{OTHER}/tree/docs")] {
+    for path in [
+        format!("/r/{OTHER}"),
+        format!("/r/{OTHER}/blob/a.txt"),
+        format!("/r/{OTHER}/tree/docs"),
+    ] {
         let (status, body) = page(&app, &path, &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
         assert!(body.contains("Not found"), "{path}: {body}");
     }
-    assert_eq!(issuer.exchanges(), 0, "no token is exchanged for a repository the user may not read");
+    assert_eq!(
+        issuer.exchanges(),
+        0,
+        "no token is exchanged for a repository the user may not read"
+    );
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
@@ -225,18 +263,45 @@ async fn a_file_or_folder_under_a_link_mount_is_not_found_and_no_level_under_it_
         typed("Engine/sub", NodeType::Directory, 1),
         typed("Engine/Nested", NodeType::Link, 2),
     ];
-    let root = vec![typed("Engine", NodeType::Link, 1), typed("docs", NodeType::Directory, 0)];
+    let root = vec![
+        typed("Engine", NodeType::Link, 1),
+        typed("docs", NodeType::Directory, 0),
+    ];
     let fake = rooted(lore(under), root);
-    fake.state.lock().unwrap().levels.insert("docs".to_string(), vec![node("docs/a.txt", 0)]);
+    fake.state
+        .lock()
+        .unwrap()
+        .levels
+        .insert("docs".to_string(), vec![node("docs/a.txt", 0)]);
     let (app, session) = portal(&issuer, &fake).await;
-    for path in ["blob/Engine/a.txt", "tree/Engine", "tree/Engine/sub", "blob/Engine/sub/b.txt", "tree/Engine/Nested"] {
+    for path in [
+        "blob/Engine/a.txt",
+        "tree/Engine",
+        "tree/Engine/sub",
+        "blob/Engine/sub/b.txt",
+        "tree/Engine/Nested",
+    ] {
         let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
         assert!(body.contains("Not found"), "{path}: {body}");
     }
-    let asked: Vec<_> = fake.state.lock().unwrap().trees.iter().map(|t| t.path_prefix.clone()).collect();
-    assert!(asked.iter().all(Option::is_none), "only the root level is read: {asked:?}");
-    assert!(!methods(&fake).contains(&"Get"), "no content of a linked repository is read: {:?}", fake.seen());
+    let asked: Vec<_> = fake
+        .state
+        .lock()
+        .unwrap()
+        .trees
+        .iter()
+        .map(|t| t.path_prefix.clone())
+        .collect();
+    assert!(
+        asked.iter().all(Option::is_none),
+        "only the root level is read: {asked:?}"
+    );
+    assert!(
+        !methods(&fake).contains(&"Get"),
+        "no content of a linked repository is read: {:?}",
+        fake.seen()
+    );
 
     // An own folder beside the mount is reached through the root level.
     let (status, body) = page(&app, &format!("/r/{REPO}/tree/docs"), &session).await;
@@ -251,8 +316,16 @@ fn big_folder(at_1200: RevisionTreeResponse) -> FakeLore {
     level[1200] = at_1200;
     const { assert!(LISTING_CAP < 1200) };
     let fake = rooted(lore(level), vec![typed("big", NodeType::Directory, 0)]);
-    let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
-    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"# big".to_vec()));
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 5,
+        size_content: 5,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(vec![7; 32], (blob, b"# big".to_vec()));
     fake
 }
 
@@ -267,12 +340,18 @@ async fn a_file_past_the_cut_of_its_folder_opens_and_a_missing_one_is_not_found(
     assert!(methods(&fake).contains(&"Get"), "{:?}", fake.seen());
     // The search past the cut reads the same one level, without attribution.
     let search = fake.state.lock().unwrap().trees.last().cloned().unwrap();
-    assert_eq!((search.path_prefix.as_deref(), search.max_depth), (Some("big"), Some(1)));
+    assert_eq!(
+        (search.path_prefix.as_deref(), search.max_depth),
+        (Some("big"), Some(1))
+    );
     assert!(!search.include_last_revision);
 
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
+    assert!(
+        body.contains(">Not found<") && !body.contains("too large to search"),
+        "{body}"
+    );
 }
 
 /// Whether `fake`'s lookup, its third `RevisionTree` call (after the root level that reaches
@@ -293,7 +372,9 @@ async fn page_past_the_level(issuer: &FakeIssuer, fake: &FakeLore) -> (StatusCod
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), drained).await.expect("the lookup streamed the level");
+    tokio::time::timeout(Duration::from_secs(30), drained)
+        .await
+        .expect("the lookup streamed the level");
     tokio::time::pause();
     request.await.unwrap()
 }
@@ -319,7 +400,10 @@ async fn a_cut_folder_shows_no_readme_past_its_cut_and_never_searches_for_one() 
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/tree/big"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("This folder is too large to check for a README"), "{body}");
+    assert!(
+        body.contains("This folder is too large to check for a README"),
+        "{body}"
+    );
     let named = body.contains("ReadMe.md") || body.contains(">big</h1>");
     assert!(!named, "the README is neither named nor shown: {body}");
     // The root level is read to reach `big`, and `big` once, for its listing; nothing reads it past
@@ -335,7 +419,10 @@ async fn a_file_past_the_scan_bound_says_so_and_a_linked_node_past_the_cut_is_no
     let (app, session) = portal_scanning(&issuer, &fake, 1100).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("This folder is too large to search") && !body.contains(">Not found<"), "{body}");
+    assert!(
+        body.contains("This folder is too large to search") && !body.contains(">Not found<"),
+        "{body}"
+    );
     assert!(!methods(&fake).contains(&"Get"), "{:?}", fake.seen());
 
     // What loreserver streams of a link mounted in the level: the linked repository's nodes.
@@ -344,7 +431,11 @@ async fn a_file_past_the_scan_bound_says_so_and_a_linked_node_past_the_cut_is_no
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/big/past.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(body.contains(">Not found<"), "{body}");
-    assert!(!methods(&fake).contains(&"Get"), "no content of a linked repository is read: {:?}", fake.seen());
+    assert!(
+        !methods(&fake).contains(&"Get"),
+        "no content of a linked repository is read: {:?}",
+        fake.seen()
+    );
 }
 
 #[tokio::test]
@@ -355,7 +446,10 @@ async fn a_missing_file_of_a_whole_folder_is_not_found() {
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/small/gone.txt"), &session).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains(">Not found<") && !body.contains("too large to search"), "{body}");
+    assert!(
+        body.contains(">Not found<") && !body.contains("too large to search"),
+        "{body}"
+    );
 }
 
 /// Where `path` redirects to; panics unless it answers 303 See Other.
@@ -369,29 +463,51 @@ pub(super) async fn redirect(app: &Router, path: &str, session: &str) -> String 
 async fn a_readme_that_fails_to_read_leaves_the_folder_without_it_and_shows_the_stale_banner() {
     let issuer = FakeIssuer::start().await;
     let fake = rooted(lore(Vec::new()), vec![node("README.md", 0)]);
-    let blob = Fragment { flags: 0, size_payload: 9, size_content: 9 };
-    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, b"Read me 1".to_vec()));
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 9,
+        size_content: 9,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(vec![7; 32], (blob, b"Read me 1".to_vec()));
     let (app, session) = portal(&issuer, &fake).await;
     let path = format!("/r/{REPO}");
     let (status, body) = page(&app, &path, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("Read me 1") && !body.contains(STALE), "the README was read: {body}");
+    assert!(
+        body.contains("Read me 1") && !body.contains(STALE),
+        "the README was read: {body}"
+    );
     fake.state.lock().unwrap().refuse_method = Some(("Get", tonic::Code::Unavailable));
     let (status, body) = page(&app, &path, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("Read me 1"), "{body}");
-    assert!(body.contains(STALE) && body.contains(&retry_button(&path)), "a README left out is partial: {body}");
+    assert!(
+        body.contains(STALE) && body.contains(&retry_button(&path)),
+        "a README left out is partial: {body}"
+    );
 }
 
 #[tokio::test]
 async fn a_readme_link_to_a_folder_without_a_trailing_slash_redirects_to_the_folder_page() {
     let issuer = FakeIssuer::start().await;
-    let root = vec![node("README.md", 0), typed("d", NodeType::Directory, 0), typed("Engine", NodeType::Link, 1)];
+    let root = vec![
+        node("README.md", 0),
+        typed("d", NodeType::Directory, 0),
+        typed("Engine", NodeType::Link, 1),
+    ];
     let fake = rooted(lore(Vec::new()), root);
     {
         let mut state = fake.state.lock().unwrap();
         let readme = b"[d](d)";
-        let blob = Fragment { flags: 0, size_payload: 6, size_content: 6 };
+        let blob = Fragment {
+            flags: 0,
+            size_payload: 6,
+            size_content: 6,
+        };
         state.blobs.insert(vec![7; 32], (blob, readme.to_vec()));
         state.levels.insert("d".to_string(), vec![node("d/inner.txt", 0)]);
     }
@@ -399,7 +515,10 @@ async fn a_readme_link_to_a_folder_without_a_trailing_slash_redirects_to_the_fol
     let (status, body) = page(&app, &format!("/r/{REPO}"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let link = format!("/r/{REPO}/blob/d");
-    assert!(body.contains(&format!("href=\"{link}\"")), "the README names the folder as a file: {body}");
+    assert!(
+        body.contains(&format!("href=\"{link}\"")),
+        "the README names the folder as a file: {body}"
+    );
 
     let folder = redirect(&app, &link, &session).await;
     assert_eq!(folder, format!("/r/{REPO}/tree/d"));
@@ -441,10 +560,23 @@ async fn a_folder_or_file_whose_parent_level_is_too_large_to_search_says_so() {
     for path in ["tree/zz", "blob/zz/a.txt", "tree/zz/sub"] {
         let (status, body) = page(&app, &format!("/r/{REPO}/{path}"), &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
-        assert!(body.contains("This folder is too large to search") && !body.contains(">Not found<"), "{path}: {body}");
+        assert!(
+            body.contains("This folder is too large to search") && !body.contains(">Not found<"),
+            "{path}: {body}"
+        );
     }
-    let asked: Vec<_> = fake.state.lock().unwrap().trees.iter().map(|t| t.path_prefix.clone()).collect();
-    assert!(asked.iter().all(Option::is_none), "only the root level is read: {asked:?}");
+    let asked: Vec<_> = fake
+        .state
+        .lock()
+        .unwrap()
+        .trees
+        .iter()
+        .map(|t| t.path_prefix.clone())
+        .collect();
+    assert!(
+        asked.iter().all(Option::is_none),
+        "only the root level is read: {asked:?}"
+    );
 }
 
 #[tokio::test]
@@ -461,8 +593,15 @@ async fn an_empty_repository_answers_the_empty_page_and_reads_no_tree() {
             assert!(body.contains("This repository is empty"), "{latest:?} {path}: {body}");
             // The Files tab with the quick start of the configured clone host, not the state page.
             let body = body.replace("&#x2f;", "/");
-            assert!(body.contains(r#"<a class="tab on" href="/r/0123456789abcdef0123456789abcdef">Files</a>"#), "{body}");
-            for command in ["lore login lore://lore.example", "lore clone lore://lore.example/game", "cd ./game"] {
+            assert!(
+                body.contains(r#"<a class="tab on" href="/r/0123456789abcdef0123456789abcdef">Files</a>"#),
+                "{body}"
+            );
+            for command in [
+                "lore login lore://lore.example",
+                "lore clone lore://lore.example/game",
+                "cd ./game",
+            ] {
                 assert!(body.contains(command), "{latest:?} {path} {command}: {body}");
             }
         }
@@ -472,7 +611,10 @@ async fn an_empty_repository_answers_the_empty_page_and_reads_no_tree() {
         let (status, body) = page(&app, &format!("/r/{REPO}/branches"), &session).await;
         assert_eq!(status, StatusCode::OK, "{latest:?}: {body}");
         let called = methods(&fake);
-        assert!(!called.contains(&"RevisionTree") && !called.contains(&"RevisionInfo"), "{latest:?}: {called:?}");
+        assert!(
+            !called.contains(&"RevisionTree") && !called.contains(&"RevisionInfo"),
+            "{latest:?}: {called:?}"
+        );
     }
 }
 
@@ -486,11 +628,20 @@ fn at_tip(tree: Vec<RevisionTreeResponse>) -> FakeLore {
 #[tokio::test]
 async fn every_tree_request_of_a_page_names_the_revision_the_branch_named_when_the_page_opened() {
     let issuer = FakeIssuer::start().await;
-    let fake = rooted(at_tip(vec![node("docs/sub/a.txt", 0)]), vec![typed("docs", NodeType::Directory, 0)]);
-    let blob = Fragment { flags: 0, size_payload: 5, size_content: 5 };
+    let fake = rooted(
+        at_tip(vec![node("docs/sub/a.txt", 0)]),
+        vec![typed("docs", NodeType::Directory, 0)],
+    );
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 5,
+        size_content: 5,
+    };
     {
         let mut state = fake.state.lock().unwrap();
-        state.levels.insert("docs".to_string(), vec![typed("docs/sub", NodeType::Directory, 0)]);
+        state
+            .levels
+            .insert("docs".to_string(), vec![typed("docs/sub", NodeType::Directory, 0)]);
         state.blobs.insert(vec![7; 32], (blob, b"# doc".to_vec()));
     }
     let (app, session) = portal(&issuer, &fake).await;
@@ -517,14 +668,21 @@ async fn a_push_between_two_tree_requests_of_a_page_leaves_the_page_on_the_revis
         state.levels.insert("docs".to_string(), vec![node("docs/guide.md", 0)]);
         let mut pushed = std::collections::HashMap::new();
         pushed.insert(String::new(), vec![typed("docs", NodeType::Link, 1)]);
-        pushed.insert("docs".to_string(), vec![node("docs/a.txt", 1), typed("docs/Nested", NodeType::Link, 2)]);
+        pushed.insert(
+            "docs".to_string(),
+            vec![node("docs/a.txt", 1), typed("docs/Nested", NodeType::Link, 2)],
+        );
         state.pushed = Some(pushed);
     }
     let (app, session) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}/tree/docs"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("guide.md") && !body.contains("Nested"), "{body}");
-    assert_eq!(fake.state.lock().unwrap().trees.len(), 2, "the level is read past the push");
+    assert_eq!(
+        fake.state.lock().unwrap().trees.len(),
+        2,
+        "the level is read past the push"
+    );
 }
 
 /// `lore` with a `main` of two revisions, m0 and m1, and `feature` forked from main at m1 with no
@@ -533,8 +691,16 @@ pub(super) fn forked() -> FakeLore {
     let fake = lore(Vec::new());
     let mut state = fake.state.lock().unwrap();
     let (main_id, feature_id) = (Bytes::from_static(b"main-id"), Bytes::from_static(b"feature-id"));
-    let main = Branch { id: main_id.clone(), name: "main".to_string(), latest: sig("m1"), ..Default::default() };
-    let fork = BranchPoint { branch_id: main_id.clone(), revision_signature: sig("m1") };
+    let main = Branch {
+        id: main_id.clone(),
+        name: "main".to_string(),
+        latest: sig("m1"),
+        ..Default::default()
+    };
+    let fork = BranchPoint {
+        branch_id: main_id.clone(),
+        revision_signature: sig("m1"),
+    };
     let feature = Branch {
         id: feature_id.clone(),
         name: "feature".to_string(),
@@ -556,7 +722,10 @@ pub(super) fn forked() -> FakeLore {
     for (name, branch, number) in [("m0", &main_id, 0), ("m1", &main_id, 1), ("f9", &feature_id, 9)] {
         let revision = Revision {
             signature: sig(name),
-            identifier: Some(RevisionIdentifier { branch_id: branch.clone(), number }),
+            identifier: Some(RevisionIdentifier {
+                branch_id: branch.clone(),
+                number,
+            }),
             commit_message: format!("commit {name}"),
             created_by: "marta.k".to_string(),
             number,
@@ -587,7 +756,10 @@ async fn a_fresh_branch_shows_the_head_its_latest_names() {
     let row = &row[..row.find("</tr>").unwrap()];
     assert!(row.contains("rev:1") && row.contains("commit m1"), "{row}");
     // lorehub.users names no one here: the author is unknown, with no initials made of those words.
-    assert!(row.contains(r#">?</span>unknown user</span>"#) && !row.contains("marta.k"), "{row}");
+    assert!(
+        row.contains(r#">?</span>unknown user</span>"#) && !row.contains("marta.k"),
+        "{row}"
+    );
 }
 
 #[tokio::test]
@@ -651,8 +823,16 @@ async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
     fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
-    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
-    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 3,
+        size_content: 3,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     let gateway = FakeGateway::over(&fake);
     {
         let mut state = gateway.state.lock().unwrap();
@@ -666,8 +846,15 @@ async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by you"), "{body}");
     let bearer = format!("Bearer {}", session.login.lock().await.access_token);
-    let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/locks/list")).collect();
-    let cursors: Vec<_> = asked.iter().map(|c| c.body["cursor"].as_str().unwrap().to_string()).collect();
+    let asked: Vec<_> = gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path.ends_with("/locks/list"))
+        .collect();
+    let cursors: Vec<_> = asked
+        .iter()
+        .map(|c| c.body["cursor"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(cursors, ["", "1"], "the lock is on the second page");
     for call in &asked {
         assert_eq!(call.path, format!("/lorehub/repositories/{REPO}/locks/list"));
@@ -678,7 +865,10 @@ async fn without_query_the_file_page_reads_its_lock_through_lore_locks_and_knows
     // The session's handle as the owner id is another user's lock.
     gateway.state.lock().unwrap().locks = vec![lock_row("hero.psd", HANDLE)];
     let (_, body) = page(&app, &path, &cookie).await;
-    assert!(body.contains("Locked by marta.k") && !body.contains("Locked by you"), "{body}");
+    assert!(
+        body.contains("Locked by marta.k") && !body.contains("Locked by you"),
+        "{body}"
+    );
 
     gateway.state.lock().unwrap().locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
     let (status, body) = page(&app, &path, &cookie).await;
@@ -692,8 +882,16 @@ async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
     let issuer = FakeIssuer::start().await;
     let fake = lore(vec![node("hero.psd", 0)]);
     fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
-    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
-    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 3,
+        size_content: 3,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     let gateway = FakeGateway::over(&fake);
     gateway.state.lock().unwrap().page = 1;
     let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
@@ -702,14 +900,20 @@ async fn lock_page_fixture() -> (Router, String, FakeGateway, FakeIssuer) {
 
 /// The `lorehub.locks` calls `gateway` took.
 fn lock_reads(gateway: &FakeGateway) -> usize {
-    gateway.calls().iter().filter(|c| c.path.ends_with("/locks/list")).count()
+    gateway
+        .calls()
+        .iter()
+        .filter(|c| c.path.ends_with("/locks/list"))
+        .count()
 }
 
 #[tokio::test]
 async fn a_file_lock_past_the_page_cap_is_unknown_and_the_read_stops_at_the_cap() {
     let (app, cookie, gateway, _issuer) = lock_page_fixture().await;
     // More pages than the cap, none of them on hero.psd.
-    let rows = (0..=super::LOCK_PAGES).map(|i| lock_row(&format!("f{i}.psd"), "user-9")).collect();
+    let rows = (0..=super::LOCK_PAGES)
+        .map(|i| lock_row(&format!("f{i}.psd"), "user-9"))
+        .collect();
     gateway.state.lock().unwrap().locks = rows;
 
     let (status, body) = page(&app, &format!("/r/{REPO}/blob/hero.psd"), &cookie).await;
@@ -744,18 +948,39 @@ fn authored() -> FakeLore {
         revision.created_by = MARTA.to_string();
     }
     let m1 = state.revisions[&sig("m1").to_vec()].clone();
-    let attribution = TreeRevision { index: 1, link_repository_index: 0, revision: Some(Box::new(m1)) };
+    let attribution = TreeRevision {
+        index: 1,
+        link_repository_index: 0,
+        revision: Some(Box::new(m1)),
+    };
     let guide = TreeNode {
         path: "guide.md".to_string(),
         node_type: NodeType::File as i32,
-        address: Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() }),
+        address: Some(Address {
+            hash: Bytes::from_static(&[7; 32]),
+            context: Bytes::new(),
+        }),
         last_revision_index: 1,
         ..Default::default()
     };
-    state.blobs.insert(vec![7; 32], (Fragment { flags: 0, size_payload: 6, size_content: 6 }, b"guide\n".to_vec()));
+    state.blobs.insert(
+        vec![7; 32],
+        (
+            Fragment {
+                flags: 0,
+                size_payload: 6,
+                size_content: 6,
+            },
+            b"guide\n".to_vec(),
+        ),
+    );
     state.tree = vec![
-        RevisionTreeResponse { payload: Some(Payload::Revision(attribution)) },
-        RevisionTreeResponse { payload: Some(Payload::Node(guide)) },
+        RevisionTreeResponse {
+            payload: Some(Payload::Revision(attribution)),
+        },
+        RevisionTreeResponse {
+            payload: Some(Payload::Node(guide)),
+        },
     ];
     drop(state);
     fake
@@ -774,7 +999,11 @@ fn authored_pages() -> [String; 5] {
 
 /// The `lorehub.users` calls `gateway` took.
 fn users_calls(gateway: &FakeGateway) -> Vec<Call> {
-    gateway.calls().into_iter().filter(|c| c.path == format!("/lorehub/repositories/{REPO}/users")).collect()
+    gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path == format!("/lorehub/repositories/{REPO}/users"))
+        .collect()
 }
 
 /// Opens each of [`authored_pages`] over [`authored`], through a gateway `lore_users` sets up: each answers 200 and
@@ -793,8 +1022,15 @@ async fn open_authored(lore_users: impl Fn(&mut crate::fake_gateway::State)) -> 
         let calls = users_calls(gateway);
         assert_eq!(calls.len(), before + 1, "{path}: one lorehub.users call per page");
         let call = calls.last().unwrap();
-        assert_eq!(call.body, serde_json::json!({ "ids": [MARTA] }), "{path}: the distinct ids of the page");
-        assert!(call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")), "{path}: the session's token");
+        assert_eq!(
+            call.body,
+            serde_json::json!({ "ids": [MARTA] }),
+            "{path}: the distinct ids of the page"
+        );
+        assert!(
+            call.bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")),
+            "{path}: the session's token"
+        );
         pages.push((path, body));
     }
     pages
@@ -821,8 +1057,15 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_unknown_user_nev
     for (setup, partial) in setups {
         for (path, body) in open_authored(setup).await {
             assert!(body.contains(crate::views::UNKNOWN_USER), "{path}: {body}");
-            assert!(!body.contains(&MARTA[..8]) && !body.contains(MARTA_HANDLE), "{path}: {body}");
-            assert_eq!(body.contains(STALE), partial, "only a failed lorehub.users call is partial: {path}: {body}");
+            assert!(
+                !body.contains(&MARTA[..8]) && !body.contains(MARTA_HANDLE),
+                "{path}: {body}"
+            );
+            assert_eq!(
+                body.contains(STALE),
+                partial,
+                "only a failed lorehub.users call is partial: {path}: {body}"
+            );
         }
     }
 }
@@ -830,10 +1073,20 @@ async fn an_author_lore_users_leaves_out_or_a_failed_call_shows_unknown_user_nev
 /// A root level of `a.bin` (2 KB) and the folder `Content` (3 MB).
 fn sized() -> Vec<RevisionTreeResponse> {
     let sized = |path: &str, node_type: NodeType, size: u64| {
-        let node = TreeNode { path: path.to_string(), node_type: node_type as i32, size, ..Default::default() };
-        RevisionTreeResponse { payload: Some(Payload::Node(node)) }
+        let node = TreeNode {
+            path: path.to_string(),
+            node_type: node_type as i32,
+            size,
+            ..Default::default()
+        };
+        RevisionTreeResponse {
+            payload: Some(Payload::Node(node)),
+        }
     };
-    vec![sized("a.bin", NodeType::File, 2048), sized("Content", NodeType::Directory, 3 * 1024 * 1024)]
+    vec![
+        sized("a.bin", NodeType::File, 2048),
+        sized("Content", NodeType::Directory, 3 * 1024 * 1024),
+    ]
 }
 
 #[tokio::test]
@@ -849,8 +1102,14 @@ async fn a_writer_sees_the_write_badge_the_lock_count_and_the_branch_size_and_no
     let (app, cookie, _) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
     let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"<span class="mono">game</span><span class="badge accent">write</span>"#), "{body}");
-    assert!(body.contains(r#"<dt>Your access</dt><dd><span class="badge accent">write</span></dd>"#), "{body}");
+    assert!(
+        body.contains(r#"<span class="mono">game</span><span class="badge accent">write</span>"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<dt>Your access</dt><dd><span class="badge accent">write</span></dd>"#),
+        "{body}"
+    );
     assert!(body.contains(r#"Locks <span class="count">14</span></a>"#), "{body}");
     assert!(body.contains("<dt>Size on main</dt><dd>3.0 MB</dd>"), "{body}");
     assert!(!body.contains("ro-chip"), "{body}");
@@ -863,7 +1122,10 @@ async fn a_reader_sees_the_read_badge_and_the_read_only_chip_and_no_bridge_leave
     let (app, cookie) = portal(&issuer, &fake).await;
     let (status, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"<span class="mono">game</span><span class="badge plain">read</span>"#), "{body}");
+    assert!(
+        body.contains(r#"<span class="mono">game</span><span class="badge plain">read</span>"#),
+        "{body}"
+    );
     assert!(body.contains(r#"<span class="ro-chip">Read only</span>"#), "{body}");
     assert!(body.contains(">Locks</a>"), "{body}");
 }
@@ -885,7 +1147,9 @@ async fn counted(asked: usize, mine: usize, held: usize) -> (FakeIssuer, Router,
         for _ in 0..asked {
             let added = reviews.add(REPO, &side, &main, "Asked", "user-bob", "open");
             let reviewer = serde_json::json!({ "user_id": USER_ID, "handle": HANDLE, "state": "requested" });
-            reviews.reviewers.insert(added["id"].as_str().unwrap().to_string(), vec![reviewer]);
+            reviews
+                .reviewers
+                .insert(added["id"].as_str().unwrap().to_string(), vec![reviewer]);
         }
         for _ in 0..mine {
             reviews.add(REPO, &side, &main, "Mine", USER_ID, "open");
@@ -910,31 +1174,66 @@ async fn the_repositories_list_is_at_repositories_and_home_is_at_the_root() {
     let (_issuer, app, cookie, _gateway) = counted(0, 0, 0).await;
     let (status, body) = page(&app, "/repositories", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("<h1>Repositories</h1>") && body.contains(">game</a>"), "{body}");
-    assert!(body.contains(r#"<a class="nav-item active" href="/repositories">"#), "{body}");
-    assert!(body.contains(r#"<a class="nav-item" href="/">"#) && body.contains("</svg>Home</a>"), "{body}");
+    assert!(
+        body.contains("<h1>Repositories</h1>") && body.contains(">game</a>"),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<a class="nav-item active" href="/repositories">"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<a class="nav-item" href="/">"#) && body.contains("</svg>Home</a>"),
+        "{body}"
+    );
     assert!(body.contains(r#"action="/repositories" role="search""#), "{body}");
     let (status, body) = page(&app, "/", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<h1>Home</h1>"), "{body}");
     // A repository's crumbs lead back to the list.
     let (_, body) = page(&app, &format!("/r/{REPO}"), &cookie).await;
-    assert!(body.contains(r#"<a href="/repositories">Repositories</a><span class="sep">/</span>"#), "{body}");
+    assert!(
+        body.contains(r#"<a href="/repositories">Repositories</a><span class="sep">/</span>"#),
+        "{body}"
+    );
 }
 
 #[tokio::test]
 async fn every_signed_in_page_shows_the_review_mine_and_lock_counts() {
     let (_issuer, app, cookie, gateway) = counted(2, 3, 4).await;
-    for path in ["/repositories".to_string(), format!("/r/{REPO}"), "/notifications".to_string(), "/locks".to_string()] {
+    for path in [
+        "/repositories".to_string(),
+        format!("/r/{REPO}"),
+        "/notifications".to_string(),
+        "/locks".to_string(),
+    ] {
         let (status, body) = page(&app, &path, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
-        assert_eq!(badges(&body), [Some("2".into()), Some("3".into()), Some("4".into())], "{path}");
-        assert!(body.contains(r#"Review requested<span class="count alert">2</span>"#), "{path}: {body}");
-        assert!(body.contains(r#"My locks<span class="count warn">4</span>"#), "{path}: {body}");
+        assert_eq!(
+            badges(&body),
+            [Some("2".into()), Some("3".into()), Some("4".into())],
+            "{path}"
+        );
+        assert!(
+            body.contains(r#"Review requested<span class="count alert">2</span>"#),
+            "{path}: {body}"
+        );
+        assert!(
+            body.contains(r#"My locks<span class="count warn">4</span>"#),
+            "{path}: {body}"
+        );
     }
-    let counts: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/review/merge-requests/list") && c.body["limit"] == 1).collect();
+    let counts: Vec<_> = gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path.ends_with("/review/merge-requests/list") && c.body["limit"] == 1)
+        .collect();
     assert!(counts.iter().all(|c| c.body["state"] == "open"), "{counts:?}");
-    assert!(counts.iter().any(|c| c.body["reviewer_id"] == USER_ID) && counts.iter().any(|c| c.body["author_id"] == USER_ID), "{counts:?}");
+    assert!(
+        counts.iter().any(|c| c.body["reviewer_id"] == USER_ID)
+            && counts.iter().any(|c| c.body["author_id"] == USER_ID),
+        "{counts:?}"
+    );
 }
 
 #[tokio::test]
@@ -942,7 +1241,10 @@ async fn a_count_past_100_shows_100_plus_and_100_shows_100() {
     let (_issuer, app, cookie, _gateway) = counted(101, 100, 101).await;
     let (status, body) = page(&app, "/repositories", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(badges(&body), [Some("100+".into()), Some("100".into()), Some("100+".into())]);
+    assert_eq!(
+        badges(&body),
+        [Some("100+".into()), Some("100".into()), Some("100+".into())]
+    );
 }
 
 #[tokio::test]
@@ -959,7 +1261,11 @@ async fn a_count_that_misses_the_budget_is_not_shown_and_the_page_waits_for_it_b
     let started = Instant::now();
     let (status, body) = page(&app, "/repositories", &cookie).await;
     // The list's own open counts and the shell's counts each wait out one budget, together.
-    assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_millis(1800),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(badges(&body), [None, None, Some("4".into())]);
     {
@@ -983,22 +1289,33 @@ pub(crate) fn retry_button(path: &str) -> String {
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-            format!(r#"<input type="hidden" name="{name}" value="{}">"#, value.replace('/', "&#x2f;"))
+            format!(
+                r#"<input type="hidden" name="{name}" value="{}">"#,
+                value.replace('/', "&#x2f;")
+            )
         })
         .collect();
     let action = action.replace('/', "&#x2f;");
-    format!(r#"<form method="get" action="{action}">{inputs}<button class="btn sm" type="submit">Retry</button></form>"#)
+    format!(
+        r#"<form method="get" action="{action}">{inputs}<button class="btn sm" type="submit">Retry</button></form>"#
+    )
 }
 
 #[tokio::test]
 async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_and_none_when_all_are_read() {
     let (_issuer, app, cookie, gateway) = counted(2, 3, 4).await;
     let (_, body) = page(&app, "/repositories", &cookie).await;
-    assert!(!body.contains(STALE) && !body.contains(r#"class="banner warn""#), "every count was read: {body}");
+    assert!(
+        !body.contains(STALE) && !body.contains(r#"class="banner warn""#),
+        "every count was read: {body}"
+    );
     gateway.state.lock().unwrap().my_locks_delay = Some(Duration::from_secs(5));
     let (status, body) = page(&app, "/repositories", &cookie).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"<div class="banner warn">"#) && body.contains(STALE), "{body}");
+    assert!(
+        body.contains(r#"<div class="banner warn">"#) && body.contains(STALE),
+        "{body}"
+    );
     assert!(body.contains(&retry_button("/repositories")), "{body}");
     {
         let mut state = gateway.state.lock().unwrap();
@@ -1006,10 +1323,16 @@ async fn a_shell_count_that_misses_the_budget_or_fails_shows_the_stale_banner_an
         state.locks_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     }
     let (_, body) = page(&app, "/locks", &cookie).await;
-    assert!(body.contains(STALE) && body.contains(&retry_button("/locks")), "a failed count is partial too: {body}");
+    assert!(
+        body.contains(STALE) && body.contains(&retry_button("/locks")),
+        "a failed count is partial too: {body}"
+    );
     gateway.state.lock().unwrap().locks_status = None;
     let (_, body) = page(&app, "/repositories", &cookie).await;
-    assert!(!body.contains(STALE), "the flag is the request's, not the portal's: {body}");
+    assert!(
+        !body.contains(STALE),
+        "the flag is the request's, not the portal's: {body}"
+    );
 }
 
 #[tokio::test]
@@ -1026,7 +1349,9 @@ async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stal
         // review.openCounts, the repositories list's column: the only review read with no limit.
         ("/repositories", |body| body["limit"].is_null()),
         // The repository's Merge requests tab: one row of its open ones; the shell's counts name no repository.
-        (repository.as_str(), |body| body["limit"] == 1 && body["repository"] != ""),
+        (repository.as_str(), |body| {
+            body["limit"] == 1 && body["repository"] != ""
+        }),
     ];
     for (path, when) in fails {
         {
@@ -1036,8 +1361,15 @@ async fn a_missed_open_count_merge_request_tab_count_or_bell_read_shows_the_stal
         }
         let (status, body) = page(&app, path, &cookie).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
-        assert_eq!(badges(&body), [Some("1".into()), Some("1".into()), None], "the shell's counts were read: {path}");
-        assert!(body.contains(STALE) && body.contains(&retry_button(path)), "a count left out is partial: {path}: {body}");
+        assert_eq!(
+            badges(&body),
+            [Some("1".into()), Some("1".into()), None],
+            "the shell's counts were read: {path}"
+        );
+        assert!(
+            body.contains(STALE) && body.contains(&retry_button(path)),
+            "a count left out is partial: {path}: {body}"
+        );
     }
     {
         let mut state = gateway.state.lock().unwrap();
@@ -1061,9 +1393,15 @@ async fn an_error_page_over_a_missed_shell_count_shows_its_own_retry_and_no_stal
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(body.contains("Lore is not answering"), "{body}");
     assert_eq!(badges(&body)[2], None, "the My locks count missed its budget: {body}");
-    assert!(!body.contains(STALE) && !body.contains(r#"class="banner warn""#), "the state page carries its own Retry: {body}");
+    assert!(
+        !body.contains(STALE) && !body.contains(r#"class="banner warn""#),
+        "the state page carries its own Retry: {body}"
+    );
     assert_eq!(body.matches(">Retry</button>").count(), 1, "{body}");
-    assert!(body.contains(&retry_button(&format!("/r/{REPO}"))), "the state page's Retry is a GET form: {body}");
+    assert!(
+        body.contains(&retry_button(&format!("/r/{REPO}"))),
+        "the state page's Retry is a GET form: {body}"
+    );
 }
 
 #[tokio::test]
@@ -1090,14 +1428,29 @@ async fn a_failed_count_call_hides_only_its_count() {
 /// `lore` with `main` and `feat/x` (at `feature-tip`), a root of `docs` and the binary `hero.psd`, `docs` holding
 /// `b.txt`; RevisionInfo knows only `old`, rev 5.
 pub(super) fn pinnable() -> FakeLore {
-    let fake = rooted(lore(vec![node("docs/b.txt", 0)]), vec![typed("docs", NodeType::Directory, 0), node("hero.psd", 0)]);
+    let fake = rooted(
+        lore(vec![node("docs/b.txt", 0)]),
+        vec![typed("docs", NodeType::Directory, 0), node("hero.psd", 0)],
+    );
     let mut state = fake.state.lock().unwrap();
-    let feature =
-        Branch { id: Bytes::from_static(b"feature-id"), name: "feat/x".to_string(), latest: sig("feature-tip"), ..Default::default() };
+    let feature = Branch {
+        id: Bytes::from_static(b"feature-id"),
+        name: "feat/x".to_string(),
+        latest: sig("feature-tip"),
+        ..Default::default()
+    };
     state.branches.push(feature);
-    let old = Revision { signature: sig("old"), number: 5, ..Default::default() };
+    let old = Revision {
+        signature: sig("old"),
+        number: 5,
+        ..Default::default()
+    };
     state.revisions.insert(sig("old").to_vec(), old);
-    let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+    let blob = Fragment {
+        flags: 0,
+        size_payload: 3,
+        size_content: 3,
+    };
     state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     drop(state);
     fake
@@ -1109,7 +1462,11 @@ fn pushed_beside_an_unpushed_default() -> FakeLore {
     {
         let mut state = fake.state.lock().unwrap();
         state.branches[0].latest = Bytes::from_static(&[0; 32]);
-        let tip = Revision { signature: sig("feature-tip"), number: 3, ..Default::default() };
+        let tip = Revision {
+            signature: sig("feature-tip"),
+            number: 3,
+            ..Default::default()
+        };
         state.revisions.insert(sig("feature-tip").to_vec(), tip);
     }
     fake
@@ -1118,19 +1475,31 @@ fn pushed_beside_an_unpushed_default() -> FakeLore {
 /// The `href`s of `body` that lead to the History tab.
 fn history_hrefs(body: &str) -> Vec<String> {
     let hrefs = body.split("href=\"").skip(1).filter_map(|rest| rest.split_once('"'));
-    hrefs.map(|(href, _)| href.to_string()).filter(|href| href.contains("/history")).collect()
+    hrefs
+        .map(|(href, _)| href.to_string())
+        .filter(|href| href.contains("/history"))
+        .collect()
 }
 
 /// The paths of the gateway calls `gateway` took that are neither the shell's counts nor the bell's inbox read, which
 /// every signed-in page, a Not found one too, makes.
 fn page_gateway_calls(gateway: &FakeGateway) -> Vec<String> {
-    let page = gateway.calls().into_iter().filter(|call| !call.is_shell_call(USER_ID) && call.path != "/notifications/list");
+    let page = gateway
+        .calls()
+        .into_iter()
+        .filter(|call| !call.is_shell_call(USER_ID) && call.path != "/notifications/list");
     page.map(|call| call.path).collect()
 }
 
 /// The revisions every tree request of `fake` named.
 fn tree_revisions(fake: &FakeLore) -> Vec<Option<TreeAt>> {
-    fake.state.lock().unwrap().trees.iter().map(|tree| tree.query.clone()).collect()
+    fake.state
+        .lock()
+        .unwrap()
+        .trees
+        .iter()
+        .map(|tree| tree.query.clone())
+        .collect()
 }
 
 /// The `lorehub.locks` reads of repository REPO `gateway` took.
@@ -1148,42 +1517,86 @@ async fn a_files_page_pinned_by_rev_reads_that_revision_keeps_it_on_every_link_a
     let r = format!("/r/{REPO}");
     let on = format!("?rev={}", hex(b"old"));
     let pages = [
-        (String::new(), vec![format!("{r}/tree/docs{on}"), format!("{r}/blob/hero.psd{on}")]),
-        ("/tree/docs".to_string(), vec![format!("{r}/blob/docs/b.txt{on}"), format!("{r}{on}")]),
+        (
+            String::new(),
+            vec![format!("{r}/tree/docs{on}"), format!("{r}/blob/hero.psd{on}")],
+        ),
+        (
+            "/tree/docs".to_string(),
+            vec![format!("{r}/blob/docs/b.txt{on}"), format!("{r}{on}")],
+        ),
         ("/blob/hero.psd".to_string(), vec![format!("{r}{on}")]),
     ];
     for (route, links) in pages {
         let (status, body) = page(&app, &format!("{r}{route}{on}"), &cookie).await;
         assert_eq!(status, StatusCode::OK, "{route}: {body}");
         let body = super::branch_tests::unescaped(&body);
-        assert!(body.contains(r#"<span class="k">Revision</span>rev:5"#), "{route}: {body}");
+        assert!(
+            body.contains(r#"<span class="k">Revision</span>rev:5"#),
+            "{route}: {body}"
+        );
         for href in links {
             assert!(body.contains(&format!("href=\"{href}\"")), "{route} {href}: {body}");
         }
         // The switcher links back to each branch's head of the same page, the pin dropped.
-        assert!(body.contains(&format!("href=\"{r}{route}\" aria-current=\"page\">main<")), "{route}: {body}");
-        assert!(body.contains(&format!("href=\"{r}{route}?branch=feat%2Fx\">feat/x<")), "{route}: {body}");
+        assert!(
+            body.contains(&format!("href=\"{r}{route}\" aria-current=\"page\">main<")),
+            "{route}: {body}"
+        );
+        assert!(
+            body.contains(&format!("href=\"{r}{route}?branch=feat%2Fx\">feat/x<")),
+            "{route}: {body}"
+        );
         // History reads a branch, not a revision: its links drop the pin.
         let history = history_hrefs(&body);
-        assert!(history.contains(&format!("{r}/history")), "the History tab: {history:?}");
-        assert!(history.iter().all(|href| !href.contains("rev=")), "{route}: {history:?}");
+        assert!(
+            history.contains(&format!("{r}/history")),
+            "the History tab: {history:?}"
+        );
+        assert!(
+            history.iter().all(|href| !href.contains("rev=")),
+            "{route}: {history:?}"
+        );
     }
     for (route, path) in [("/tree/docs", "docs"), ("/blob/hero.psd", "hero.psd")] {
         let (_, body) = page(&app, &format!("{r}{route}{on}"), &cookie).await;
         let history = history_hrefs(&super::branch_tests::unescaped(&body));
-        assert!(history.contains(&format!("{r}/history?path={path}")), "{route}: {history:?}");
+        assert!(
+            history.contains(&format!("{r}/history?path={path}")),
+            "{route}: {history:?}"
+        );
     }
     let asked = tree_revisions(&fake);
-    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
+    assert!(
+        !asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))),
+        "{asked:?}"
+    );
 
     let (_, pinned) = page(&app, &format!("{r}/blob/hero.psd{on}"), &cookie).await;
-    assert!(!pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not diffable as text"), "{pinned}");
-    assert!(!pinned.contains("/locks/lock") && !pinned.contains("/locks/release"), "{pinned}");
+    assert!(
+        !pinned.contains("lockbox") && pinned.contains("Photoshop image · binary, not diffable as text"),
+        "{pinned}"
+    );
+    assert!(
+        !pinned.contains("/locks/lock") && !pinned.contains("/locks/release"),
+        "{pinned}"
+    );
     let queries = || fake.seen().iter().filter(|seen| seen.method == "Query").count();
-    assert_eq!((repository_lock_reads(&gateway), queries()), (0, 0), "a pinned page reads no lock");
+    assert_eq!(
+        (repository_lock_reads(&gateway), queries()),
+        (0, 0),
+        "a pinned page reads no lock"
+    );
     let (_, head) = page(&app, &format!("{r}/blob/hero.psd"), &cookie).await;
-    assert!(head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#), "{head}");
-    assert_eq!((repository_lock_reads(&gateway), queries()), (0, 1), "the branch head's page reads its lock from Query");
+    assert!(
+        head.contains("lockbox") && head.contains(r#"<span class="k">Branch</span>main"#),
+        "{head}"
+    );
+    assert_eq!(
+        (repository_lock_reads(&gateway), queries()),
+        (0, 1),
+        "the branch head's page reads its lock from Query"
+    );
 }
 
 #[tokio::test]
@@ -1194,16 +1607,25 @@ async fn a_rev_reads_its_revision_even_where_the_default_branch_is_unpushed() {
     let r = format!("/r/{REPO}");
     let (status, body) = page(&app, &r, &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("Quick start") && tree_revisions(&fake).is_empty(), "the unpushed head is the quick start: {body}");
+    assert!(
+        body.contains("Quick start") && tree_revisions(&fake).is_empty(),
+        "the unpushed head is the quick start: {body}"
+    );
     let on = format!("?rev={}", hex(b"feature-tip"));
     let (status, body) = page(&app, &format!("{r}{on}"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = super::branch_tests::unescaped(&body);
-    assert!(!body.contains("Quick start"), "a pinned page is the revision's Files page: {body}");
+    assert!(
+        !body.contains("Quick start"),
+        "a pinned page is the revision's Files page: {body}"
+    );
     assert!(body.contains(r#"<span class="k">Revision</span>rev:3"#), "{body}");
     assert!(body.contains(&format!("href=\"{r}/tree/docs{on}\"")), "{body}");
     let asked = tree_revisions(&fake);
-    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("feature-tip")))), "{asked:?}");
+    assert!(
+        !asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("feature-tip")))),
+        "{asked:?}"
+    );
 }
 
 #[tokio::test]
@@ -1218,16 +1640,39 @@ async fn with_both_rev_and_branch_the_page_reads_the_revision_and_its_links_name
         let (status, body) = page(&app, &format!("{r}/tree/docs{query}"), &session).await;
         assert_eq!(status, StatusCode::OK, "{query}: {body}");
         let body = super::branch_tests::unescaped(&body);
-        assert!(body.contains(r#"<span class="k">Revision</span>rev:5"#), "{query}: {body}");
-        assert!(body.contains(&format!("href=\"{r}/blob/docs/b.txt{both}\"")), "{query}: {body}");
-        assert!(body.contains(&format!("href=\"{r}/tree/docs?branch=feat%2Fx\" aria-current=\"page\">feat/x<")), "{query}: {body}");
+        assert!(
+            body.contains(r#"<span class="k">Revision</span>rev:5"#),
+            "{query}: {body}"
+        );
+        assert!(
+            body.contains(&format!("href=\"{r}/blob/docs/b.txt{both}\"")),
+            "{query}: {body}"
+        );
+        assert!(
+            body.contains(&format!(
+                "href=\"{r}/tree/docs?branch=feat%2Fx\" aria-current=\"page\">feat/x<"
+            )),
+            "{query}: {body}"
+        );
         let history = history_hrefs(&body);
-        let kept = [format!("{r}/history?branch=feat%2Fx"), format!("{r}/history?path=docs&branch=feat%2Fx")];
-        assert!(kept.iter().all(|href| history.contains(href)), "History keeps the branch, not the pin: {history:?}");
-        assert!(history.iter().all(|href| !href.contains("rev=")), "{query}: {history:?}");
+        let kept = [
+            format!("{r}/history?branch=feat%2Fx"),
+            format!("{r}/history?path=docs&branch=feat%2Fx"),
+        ];
+        assert!(
+            kept.iter().all(|href| history.contains(href)),
+            "History keeps the branch, not the pin: {history:?}"
+        );
+        assert!(
+            history.iter().all(|href| !href.contains("rev=")),
+            "{query}: {history:?}"
+        );
     }
     let asked = tree_revisions(&fake);
-    assert!(!asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))), "{asked:?}");
+    assert!(
+        !asked.is_empty() && asked.iter().all(|q| *q == Some(TreeAt::Signature(sig("old")))),
+        "{asked:?}"
+    );
 }
 
 #[tokio::test]
@@ -1242,7 +1687,10 @@ async fn an_unknown_or_malformed_rev_is_not_found_before_any_tree_or_content_rea
         let (status, body) = page(&app, &format!("{r}{route}{unknown}"), &session).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{route}: {body}");
     }
-    assert!(methods(&fake).contains(&"RevisionInfo"), "an unknown revision is asked for");
+    assert!(
+        methods(&fake).contains(&"RevisionInfo"),
+        "an unknown revision is asked for"
+    );
     let asked = fake.seen().len();
     let gateway_asked = page_gateway_calls(&gateway);
     let zeroed = format!("?rev={}", "00".repeat(32));
@@ -1253,8 +1701,15 @@ async fn an_unknown_or_malformed_rev_is_not_found_before_any_tree_or_content_rea
     let after: Vec<_> = methods(&fake).into_iter().skip(asked).collect();
     assert!(after.is_empty(), "a malformed rev asks Lore nothing: {after:?}");
     let gateway_after = page_gateway_calls(&gateway);
-    assert_eq!(gateway_after[gateway_asked.len()..], [] as [String; 0], "a malformed rev asks the gateway nothing past the shell");
-    assert!(tree_revisions(&fake).is_empty(), "no tree is read for a rev that is not the repository's");
+    assert_eq!(
+        gateway_after[gateway_asked.len()..],
+        [] as [String; 0],
+        "a malformed rev asks the gateway nothing past the shell"
+    );
+    assert!(
+        tree_revisions(&fake).is_empty(),
+        "no tree is read for a rev that is not the repository's"
+    );
 }
 
 #[tokio::test]
@@ -1267,20 +1722,28 @@ async fn history_rows_and_the_revision_page_link_the_files_tab_pinned_to_their_r
     let (status, body) = page(&app, &format!("{r}/history"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = super::branch_tests::unescaped(&body);
-    assert!(body.contains(&format!("href=\"{r}?rev={m1}\">Browse files</a>")), "{body}");
+    assert!(
+        body.contains(&format!("href=\"{r}?rev={m1}\">Browse files</a>")),
+        "{body}"
+    );
     // A row of a named branch's history keeps that branch for the pinned page's links back.
     let (app, session) = portal(&issuer, &super::branch_tests::feature_history()).await;
     let (status, body) = page(&app, &format!("{r}/history?branch=feat%2Fa%26b"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = super::branch_tests::unescaped(&body);
     let f31 = hex(&sig("f31"));
-    assert!(body.contains(&format!("href=\"{r}?rev={f31}&branch=feat%2Fa%26b\">Browse files</a>")), "{body}");
+    assert!(
+        body.contains(&format!("href=\"{r}?rev={f31}&branch=feat%2Fa%26b\">Browse files</a>")),
+        "{body}"
+    );
     let (status, body) = page(&app, &format!("{r}/rev/{m1}"), &session).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let body = super::branch_tests::unescaped(&body);
-    assert!(body.contains(&format!("href=\"{r}?rev={m1}\">Browse files at this revision</a>")), "{body}");
+    assert!(
+        body.contains(&format!("href=\"{r}?rev={m1}\">Browse files at this revision</a>")),
+        "{body}"
+    );
 }
-
 
 /// The `x-request-id` of `response`.
 fn request_id(response: &Response) -> String {
@@ -1290,9 +1753,10 @@ fn request_id(response: &Response) -> String {
 #[tokio::test]
 async fn an_unavailable_or_failed_page_names_its_status_code_and_the_request_id_of_its_response() {
     let path = format!("/r/{REPO}?branch=main");
-    for (code, status) in
-        [(tonic::Code::Unavailable, StatusCode::SERVICE_UNAVAILABLE), (tonic::Code::Internal, StatusCode::INTERNAL_SERVER_ERROR)]
-    {
+    for (code, status) in [
+        (tonic::Code::Unavailable, StatusCode::SERVICE_UNAVAILABLE),
+        (tonic::Code::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
         let issuer = FakeIssuer::start().await;
         let fake = lore(vec![node("README.txt", 0)]);
         fake.state.lock().unwrap().refuse = Some(code);
@@ -1306,11 +1770,20 @@ async fn an_unavailable_or_failed_page_names_its_status_code_and_the_request_id_
         let id = request_id(&response);
         assert!(id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
         let body = String::from_utf8(to_bytes(response.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
-        let named = format!(r#"The request failed with <span class="mono">{}</span>."#, status.as_u16());
+        let named = format!(
+            r#"The request failed with <span class="mono">{}</span>."#,
+            status.as_u16()
+        );
         assert!(body.contains(&named), "{body}");
-        assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
+        assert!(
+            body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)),
+            "{body}"
+        );
         assert!(!body.contains("req-from-the-client"), "{body}");
-        assert!(!body.contains("refused by the fake"), "the error's message stays out: {body}");
+        assert!(
+            !body.contains("refused by the fake"),
+            "the error's message stays out: {body}"
+        );
         assert!(body.contains(&retry_button(&path)), "{body}");
 
         let again = get(&app, &path, &cookie).await;
@@ -1330,8 +1803,14 @@ async fn an_answer_missing_its_branch_is_the_failed_page_with_its_status_and_req
     let id = request_id(&response);
     let body = String::from_utf8(to_bytes(response.into_body(), 1 << 22).await.unwrap().to_vec()).unwrap();
     assert!(body.contains("Could not load this page"), "{body}");
-    assert!(body.contains(r#"The request failed with <span class="mono">500</span>."#), "{body}");
-    assert!(body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)), "{body}");
+    assert!(
+        body.contains(r#"The request failed with <span class="mono">500</span>."#),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!(r#"Request id <span class="mono">req:{id}</span>."#)),
+        "{body}"
+    );
 }
 
 #[tokio::test]

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use accountsapi::grant_types::TOKEN_EXCHANGE;
 use accountsapi::{
     AgentAccounts as _, Auth as _, Profile as _, TokenState as _, ACCESS_EXP_LEEWAY, ACCOUNT_SUSPENDED,
-    MAX_PATS_PER_USER, MAX_PAT_NAME_BYTES, MAX_PAT_RESOURCE_BYTES, MAX_PAT_TTL_DAYS, MIN_PAT_TTL_DAYS,
-    PAT_ACCESS_READ, PAT_ACCESS_WRITE, PAT_PREFIX, SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS,
+    MAX_PATS_PER_USER, MAX_PAT_NAME_BYTES, MAX_PAT_RESOURCE_BYTES, MAX_PAT_TTL_DAYS, MIN_PAT_TTL_DAYS, PAT_ACCESS_READ,
+    PAT_ACCESS_WRITE, PAT_PREFIX, SWAROG_AUDIENCE, TOKEN_TYPE_ACCESS,
 };
 use authzapi::{
     Actions, AuthzQuery, GrantsPage, HoldersPage, Principal, PrincipalKind, ResourceAccess, ResourceGrant, Resources,
@@ -68,7 +68,14 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("PAT exchange calls only resource_access")
     }
 
-    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+    async fn resources_for(
+        &self,
+        _: Principal,
+        _: String,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
         unreachable!("PAT exchange calls only resource_access")
     }
 
@@ -156,14 +163,23 @@ async fn serve_oidc(svc: Arc<Service>) -> String {
         accountsapi::LOGIN_LIMIT_PER_SEC,
         accountsapi::LOGIN_LIMIT_BURST,
     );
-    let hosted =
-        web::Web::new(svc, true, web::LoginLimiter::new(bucket, Vec::new()), web::Flows::default())
-            .unwrap();
+    let hosted = web::Web::new(
+        svc,
+        true,
+        web::LoginLimiter::new(bucket, Vec::new()),
+        web::Flows::default(),
+    )
+    .unwrap();
     let app = web::router(Arc::new(hosted));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     format!("http://{addr}")
 }
@@ -209,14 +225,17 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
     let (_ctx, svc) = wired(&pool).await;
     let uid_a = register_user(&svc, "PatA").await;
     let uid_b = register_user(&svc, "PatB").await;
-    let agent = svc
-        .create_agent(Identity::user(&uid_a), "PatBot".into())
-        .await
-        .unwrap();
+    let agent = svc.create_agent(Identity::user(&uid_a), "PatBot".into()).await.unwrap();
 
     // Agent accounts are refused.
     let agent_err = svc
-        .create_pat(Identity::user(&agent.id), "cli".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&agent.id),
+            "cli".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+        )
         .await
         .unwrap_err();
     assert_eq!(agent_err.status, Status::Forbidden);
@@ -230,10 +249,16 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "bad\nname".into(), PAT_ACCESS_READ.into(), None, 30)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "bad\nname".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
@@ -257,17 +282,29 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "cli".into(), PAT_ACCESS_READ.into(), Some("  ".into()), 30)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "cli".into(),
+            PAT_ACCESS_READ.into(),
+            Some("  ".into()),
+            30
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "cli".into(), PAT_ACCESS_READ.into(), Some("urc-1\t".into()), 30)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "cli".into(),
+            PAT_ACCESS_READ.into(),
+            Some("urc-1\t".into()),
+            30
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
@@ -284,17 +321,29 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "cli".into(), PAT_ACCESS_READ.into(), None, MIN_PAT_TTL_DAYS - 1)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "cli".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            MIN_PAT_TTL_DAYS - 1
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
-        svc.create_pat(Identity::user(&uid_a), "cli".into(), PAT_ACCESS_READ.into(), None, MAX_PAT_TTL_DAYS + 1)
-            .await
-            .unwrap_err()
-            .status,
+        svc.create_pat(
+            Identity::user(&uid_a),
+            "cli".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            MAX_PAT_TTL_DAYS + 1
+        )
+        .await
+        .unwrap_err()
+        .status,
         Status::Invalid
     );
     assert_eq!(
@@ -326,13 +375,12 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
     assert_eq!(created.summary.resource.as_deref(), Some("urc-repo1"));
     assert_eq!(created.summary.last_used_at, None);
 
-    let stored_hash: Vec<u8> = sqlx::query_scalar(
-        "SELECT secret_hash FROM accounts.personal_access_tokens WHERE id = $1::uuid",
-    )
-    .bind(&created.summary.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let stored_hash: Vec<u8> =
+        sqlx::query_scalar("SELECT secret_hash FROM accounts.personal_access_tokens WHERE id = $1::uuid")
+            .bind(&created.summary.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(stored_hash, Sha256::digest(created.token.as_bytes()).as_slice());
 
     // Cross-user revoke returns revoked: false and leaves the PAT intact.
@@ -359,7 +407,13 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         ids.push(p.summary.id);
     }
     let over_cap = svc
-        .create_pat(Identity::user(&uid_a), "overflow".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_a),
+            "overflow".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+        )
         .await
         .unwrap_err();
     assert_eq!(over_cap.status, Status::Conflict);
@@ -383,15 +437,20 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
             .unwrap()
             .revoked
     );
-    assert_eq!(svc.list_pats(Identity::user(&uid_a)).await.unwrap().len(), MAX_PATS_PER_USER - 1);
+    assert_eq!(
+        svc.list_pats(Identity::user(&uid_a)).await.unwrap().len(),
+        MAX_PATS_PER_USER - 1
+    );
 
     // An expired non-revoked PAT does not count against the active cap, and still appears in list_pats.
     let expired_id = &ids[1];
-    sqlx::query("UPDATE accounts.personal_access_tokens SET expires_at = now() - interval '1 hour' WHERE id = $1::uuid")
-        .bind(expired_id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE accounts.personal_access_tokens SET expires_at = now() - interval '1 hour' WHERE id = $1::uuid",
+    )
+    .bind(expired_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let replacement_a = svc
         .create_pat(Identity::user(&uid_a), "rep-a".into(), PAT_ACCESS_READ.into(), None, 30)
         .await
@@ -400,8 +459,16 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         .create_pat(Identity::user(&uid_a), "rep-b".into(), PAT_ACCESS_READ.into(), None, 30)
         .await
         .unwrap();
-    assert_eq!(svc.list_pats(Identity::user(&uid_a)).await.unwrap().len(), MAX_PATS_PER_USER + 1);
-    assert!(svc.list_pats(Identity::user(&uid_a)).await.unwrap().iter().any(|p| p.id == *expired_id));
+    assert_eq!(
+        svc.list_pats(Identity::user(&uid_a)).await.unwrap().len(),
+        MAX_PATS_PER_USER + 1
+    );
+    assert!(svc
+        .list_pats(Identity::user(&uid_a))
+        .await
+        .unwrap()
+        .iter()
+        .any(|p| p.id == *expired_id));
     assert_eq!(replacement_a.summary.name, "rep-a");
     assert_eq!(replacement_b.summary.name, "rep-b");
 
@@ -411,12 +478,18 @@ async fn pat_lifecycle_validation_refuse_agent_cap_and_cross_user_revoke() {
         .create_pat(Identity::user(&uid_a), "susp".into(), PAT_ACCESS_READ.into(), None, 30)
         .await
         .unwrap_err();
-    assert_eq!((susp_create.status, susp_create.msg.as_str()), (Status::Unauthorized, ACCOUNT_SUSPENDED));
+    assert_eq!(
+        (susp_create.status, susp_create.msg.as_str()),
+        (Status::Unauthorized, ACCOUNT_SUSPENDED)
+    );
     let susp_revoke = svc
         .revoke_pat(Identity::user(&uid_a), replacement_a.summary.id)
         .await
         .unwrap_err();
-    assert_eq!((susp_revoke.status, susp_revoke.msg.as_str()), (Status::Unauthorized, ACCOUNT_SUSPENDED));
+    assert_eq!(
+        (susp_revoke.status, susp_revoke.msg.as_str()),
+        (Status::Unauthorized, ACCOUNT_SUSPENDED)
+    );
 
     cleanup_user_and_agents(&pool, &uid_a).await;
     cleanup_user(&pool, &uid_b).await;
@@ -464,19 +537,37 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
         read_pat.summary.id.clone(),
     );
     fake.set_during(Some(Arc::new(move || {
-        let (pool, seen, client_id, user_id, pat_id) =
-            (probe_pool.clone(), seen.clone(), client_copy.clone(), user_copy.clone(), pat_copy.clone());
+        let (pool, seen, client_id, user_id, pat_id) = (
+            probe_pool.clone(),
+            seen.clone(),
+            client_copy.clone(),
+            user_copy.clone(),
+            pat_copy.clone(),
+        );
         Box::pin(async move {
             let mut tx = pool.begin().await.unwrap();
             for (what, sql, id) in [
-                ("client", "SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE NOWAIT", client_id),
-                ("user", "SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE NOWAIT", user_id),
-                ("pat", "SELECT 1 FROM accounts.personal_access_tokens WHERE id = $1::uuid FOR UPDATE NOWAIT", pat_id),
+                (
+                    "client",
+                    "SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE NOWAIT",
+                    client_id,
+                ),
+                (
+                    "user",
+                    "SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE NOWAIT",
+                    user_id,
+                ),
+                (
+                    "pat",
+                    "SELECT 1 FROM accounts.personal_access_tokens WHERE id = $1::uuid FOR UPDATE NOWAIT",
+                    pat_id,
+                ),
             ] {
                 let res = sqlx::query(sql).bind(id).execute(&mut *tx).await;
-                seen.lock()
-                    .unwrap()
-                    .push(format!("{what}: {}", res.map_or_else(|e| e.to_string(), |_| "free".to_string())));
+                seen.lock().unwrap().push(format!(
+                    "{what}: {}",
+                    res.map_or_else(|e| e.to_string(), |_| "free".to_string())
+                ));
             }
             tx.rollback().await.unwrap();
         })
@@ -500,7 +591,10 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
         claims_read["resources"],
         serde_json::json!([{ "resource_id": "urc-repo1", "permission": ["read", "presign"] }])
     );
-    assert!(svc.tokens.verify_access(jwt_read).await.unwrap().is_none(), "not a Swarog bearer token");
+    assert!(
+        svc.tokens.verify_access(jwt_read).await.unwrap().is_none(),
+        "not a Swarog bearer token"
+    );
     let state = svc.token_state().await.unwrap();
     let Verified::User(verified) =
         Tokens::verify_for(&state, jwt_read, std::slice::from_ref(&audience), Tokens::unix_now()).unwrap()
@@ -510,11 +604,22 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
     assert_eq!(verified.sid, read_pat.summary.id);
     assert_eq!(
         fake.asked(),
-        [(Principal { kind: PrincipalKind::User, id: uid.clone() }, RESOURCE_URL.to_string())]
+        [(
+            Principal {
+                kind: PrincipalKind::User,
+                id: uid.clone()
+            },
+            RESOURCE_URL.to_string()
+        )]
     );
     let listed = svc.list_pats(Identity::user(&uid)).await.unwrap();
     assert!(
-        listed.iter().find(|p| p.id == read_pat.summary.id).unwrap().last_used_at.is_some(),
+        listed
+            .iter()
+            .find(|p| p.id == read_pat.summary.id)
+            .unwrap()
+            .last_used_at
+            .is_some(),
         "last_used_at stamped after exchange"
     );
 
@@ -529,7 +634,11 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
     );
 
     // 3. Write PAT for a read-only user only gets ["read", "presign"] (never escalates).
-    fake.set_answer(FakeAnswer::Access(granted(&audience, "urc-repo1", &["read", "presign"])));
+    fake.set_answer(FakeAnswer::Access(granted(
+        &audience,
+        "urc-repo1",
+        &["read", "presign"],
+    )));
     let resp = post_exchange(&http, &base, &client_id, &write_pat.token, RESOURCE_URL).await;
     assert_eq!(resp.status(), 200);
     let body: serde_json::Value = resp.json().await.unwrap();
@@ -542,19 +651,33 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
     // 4. Scoped PAT succeeds for urc-repo1 and gets access_denied for urc-repo2.
     let resp = post_exchange(&http, &base, &client_id, &scoped_pat.token, RESOURCE_URL).await;
     assert_eq!(resp.status(), 200);
-    fake.set_answer(FakeAnswer::Access(granted(&audience, "urc-repo2", &["read", "presign", "write"])));
+    fake.set_answer(FakeAnswer::Access(granted(
+        &audience,
+        "urc-repo2",
+        &["read", "presign", "write"],
+    )));
     let resp = post_exchange(&http, &base, &client_id, &scoped_pat.token, RESOURCE_URL).await;
     assert_eq!(resp.status(), 400);
-    assert_eq!(resp.json::<serde_json::Value>().await.unwrap()["error"], "access_denied");
+    assert_eq!(
+        resp.json::<serde_json::Value>().await.unwrap()["error"],
+        "access_denied"
+    );
 
     // 5. Missing "read" after narrowing returns access_denied.
     fake.set_answer(FakeAnswer::Access(granted(&audience, "urc-repo1", &["list"])));
     let resp = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(resp.status(), 400);
-    assert_eq!(resp.json::<serde_json::Value>().await.unwrap()["error"], "access_denied");
+    assert_eq!(
+        resp.json::<serde_json::Value>().await.unwrap()["error"],
+        "access_denied"
+    );
 
     // 6. Clamps exp when pat.expires_at < now + ACCESS_TTL_SECS.
-    fake.set_answer(FakeAnswer::Access(granted(&audience, "urc-repo1", &["read", "presign"])));
+    fake.set_answer(FakeAnswer::Access(granted(
+        &audience,
+        "urc-repo1",
+        &["read", "presign"],
+    )));
     sqlx::query(
         "UPDATE accounts.personal_access_tokens \
             SET expires_at = now() + interval '120 seconds' \
@@ -595,7 +718,10 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
         .await
         .unwrap();
     assert_eq!(no_resource.status(), 400);
-    assert_eq!(no_resource.json::<serde_json::Value>().await.unwrap()["error"], "invalid_target");
+    assert_eq!(
+        no_resource.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_target"
+    );
 
     let with_scope = http
         .post(format!("{base}{TOKEN}"))
@@ -611,21 +737,33 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
         .await
         .unwrap();
     assert_eq!(with_scope.status(), 400);
-    assert_eq!(with_scope.json::<serde_json::Value>().await.unwrap()["error"], "invalid_scope");
+    assert_eq!(
+        with_scope.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_scope"
+    );
 
     let bad_prefix = post_exchange(&http, &base, &client_id, "not_a_pat_token", RESOURCE_URL).await;
     assert_eq!(bad_prefix.status(), 400);
-    assert_eq!(bad_prefix.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+    assert_eq!(
+        bad_prefix.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
 
     fake.set_answer(FakeAnswer::Access(ResourceAccess::NotAResource));
     let not_res = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(not_res.status(), 400);
-    assert_eq!(not_res.json::<serde_json::Value>().await.unwrap()["error"], "invalid_target");
+    assert_eq!(
+        not_res.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_target"
+    );
 
     fake.set_answer(FakeAnswer::Access(ResourceAccess::Denied));
     let denied = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(denied.status(), 400);
-    assert_eq!(denied.json::<serde_json::Value>().await.unwrap()["error"], "access_denied");
+    assert_eq!(
+        denied.json::<serde_json::Value>().await.unwrap()["error"],
+        "access_denied"
+    );
 
     fake.set_answer(FakeAnswer::Access(ResourceAccess::Listing {
         audience: audience.clone(),
@@ -633,17 +771,26 @@ async fn pat_exchange_narrows_permissions_checks_resource_scope_and_clamps_exp()
     }));
     let listing = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(listing.status(), 500);
-    assert_eq!(listing.json::<serde_json::Value>().await.unwrap()["error"], "server_error");
+    assert_eq!(
+        listing.json::<serde_json::Value>().await.unwrap()["error"],
+        "server_error"
+    );
 
     fake.set_answer(FakeAnswer::Fail(|| Error::unavailable("authz down")));
     let authz_err = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(authz_err.status(), 503);
-    assert_eq!(authz_err.json::<serde_json::Value>().await.unwrap()["error"], "temporarily_unavailable");
+    assert_eq!(
+        authz_err.json::<serde_json::Value>().await.unwrap()["error"],
+        "temporarily_unavailable"
+    );
 
     fake.set_answer(FakeAnswer::Access(granted(SWAROG_AUDIENCE, "urc-repo1", &["read"])));
     let unsafe_aud = post_exchange(&http, &base, &client_id, &read_pat.token, RESOURCE_URL).await;
     assert_eq!(unsafe_aud.status(), 503);
-    assert_eq!(unsafe_aud.json::<serde_json::Value>().await.unwrap()["error"], "temporarily_unavailable");
+    assert_eq!(
+        unsafe_aud.json::<serde_json::Value>().await.unwrap()["error"],
+        "temporarily_unavailable"
+    );
 
     cleanup_user(&pool, &uid).await;
     delete_client(&pool, &client_id).await;
@@ -673,26 +820,45 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
         .unwrap()
         .to_string();
     let state_before = svc.token_state().await.unwrap();
-    assert!(Tokens::verify_for(&state_before, &jwt_live, std::slice::from_ref(&audience), Tokens::unix_now()).is_some());
-
-    assert!(svc.revoke_pat(Identity::user(&uid), pat_live.summary.id.clone()).await.unwrap().revoked);
-    let rev_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid",
+    assert!(Tokens::verify_for(
+        &state_before,
+        &jwt_live,
+        std::slice::from_ref(&audience),
+        Tokens::unix_now()
     )
-    .bind(&pat_live.summary.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    .is_some());
+
+    assert!(
+        svc.revoke_pat(Identity::user(&uid), pat_live.summary.id.clone())
+            .await
+            .unwrap()
+            .revoked
+    );
+    let rev_rows: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid")
+            .bind(&pat_live.summary.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(rev_rows, 1);
     let state_after = svc.token_state().await.unwrap();
     assert!(state_after.revoked_families.iter().any(|id| id == &pat_live.summary.id));
     assert!(
-        Tokens::verify_for(&state_after, &jwt_live, std::slice::from_ref(&audience), Tokens::unix_now()).is_none(),
+        Tokens::verify_for(
+            &state_after,
+            &jwt_live,
+            std::slice::from_ref(&audience),
+            Tokens::unix_now()
+        )
+        .is_none(),
         "revoked PAT JWT must be rejected in TokenState"
     );
     let revoked_exch = post_exchange(&http, &base, &client_id, &pat_live.token, RESOURCE_URL).await;
     assert_eq!(revoked_exch.status(), 400);
-    assert_eq!(revoked_exch.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+    assert_eq!(
+        revoked_exch.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
 
     // 2. PAT whose access_expires_at is inside ACCESS_EXP_LEEWAY still writes token_revocations(family_id) on revoke.
     let pat_leeway = svc
@@ -710,14 +876,18 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
     .execute(&pool)
     .await
     .unwrap();
-    assert!(svc.revoke_pat(Identity::user(&uid), pat_leeway.summary.id.clone()).await.unwrap().revoked);
-    let leeway_rev_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid",
-    )
-    .bind(&pat_leeway.summary.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    assert!(
+        svc.revoke_pat(Identity::user(&uid), pat_leeway.summary.id.clone())
+            .await
+            .unwrap()
+            .revoked
+    );
+    let leeway_rev_rows: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid")
+            .bind(&pat_leeway.summary.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(leeway_rev_rows, 1, "leeway window must still record family revocation");
 
     // 3. Expired PAT returns invalid_grant on exchange.
@@ -725,14 +895,19 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
         .create_pat(Identity::user(&uid), "exp".into(), PAT_ACCESS_READ.into(), None, 30)
         .await
         .unwrap();
-    sqlx::query("UPDATE accounts.personal_access_tokens SET expires_at = now() - interval '1 second' WHERE id = $1::uuid")
-        .bind(&pat_exp.summary.id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE accounts.personal_access_tokens SET expires_at = now() - interval '1 second' WHERE id = $1::uuid",
+    )
+    .bind(&pat_exp.summary.id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let exp_exch = post_exchange(&http, &base, &client_id, &pat_exp.token, RESOURCE_URL).await;
     assert_eq!(exp_exch.status(), 400);
-    assert_eq!(exp_exch.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+    assert_eq!(
+        exp_exch.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
 
     // 4. Suspended user PAT returns invalid_grant (ACCOUNT_SUSPENDED), then succeeds after enable.
     let pat_susp = svc
@@ -756,32 +931,44 @@ async fn pat_revocation_leeway_expiry_suspension_and_user_delete_cascade() {
         .to_string();
     let state_enabled = svc.token_state().await.unwrap();
     assert!(
-        Tokens::verify_for(&state_enabled, &jwt_before_delete, std::slice::from_ref(&audience), Tokens::unix_now())
-            .is_some(),
+        Tokens::verify_for(
+            &state_enabled,
+            &jwt_before_delete,
+            std::slice::from_ref(&audience),
+            Tokens::unix_now()
+        )
+        .is_some(),
         "re-enabled user PAT JWT must verify before deletion"
     );
 
     let ticket = svc.begin_delete(Identity::user(&uid)).await.unwrap();
     svc.delete_account(Identity::user(&uid), ticket.ticket).await.unwrap();
 
-    let remaining_pats: i64 = sqlx::query_scalar(
-        "SELECT count(*)::int8 FROM accounts.personal_access_tokens WHERE user_id = $1::uuid",
-    )
-    .bind(&uid)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let remaining_pats: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.personal_access_tokens WHERE user_id = $1::uuid")
+            .bind(&uid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(remaining_pats, 0, "delete_user_tx must cascade personal_access_tokens");
 
     let state_deleted = svc.token_state().await.unwrap();
     assert!(
-        Tokens::verify_for(&state_deleted, &jwt_before_delete, std::slice::from_ref(&audience), Tokens::unix_now())
-            .is_none(),
+        Tokens::verify_for(
+            &state_deleted,
+            &jwt_before_delete,
+            std::slice::from_ref(&audience),
+            Tokens::unix_now()
+        )
+        .is_none(),
         "deleted user PAT JWT must be rejected in TokenState"
     );
     let deleted_exch = post_exchange(&http, &base, &client_id, &pat_susp.token, RESOURCE_URL).await;
     assert_eq!(deleted_exch.status(), 400);
-    assert_eq!(deleted_exch.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+    assert_eq!(
+        deleted_exch.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
 
     cleanup_user(&pool, &uid).await;
     delete_client(&pool, &client_id).await;
@@ -801,7 +988,13 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
     let client_a = insert_exchange_client(&pool).await;
     let uid_a = register_user(&svc, "PatCrossA").await;
     let pat_a = svc
-        .create_pat(Identity::user(&uid_a), "cross-a".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_a),
+            "cross-a".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+        )
         .await
         .unwrap();
     assert!(svc.delete_client(&client_a).await.unwrap());
@@ -837,12 +1030,24 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
         .to_string();
     assert_eq!(unverified_claims(&jwt_a)["iat"].as_i64().unwrap(), cut_a + 1);
     let state_a_before = svc.token_state().await.unwrap();
-    assert!(Tokens::verify_for(&state_a_before, &jwt_a, std::slice::from_ref(&audience), Tokens::unix_now()).is_some());
+    assert!(Tokens::verify_for(
+        &state_a_before,
+        &jwt_a,
+        std::slice::from_ref(&audience),
+        Tokens::unix_now()
+    )
+    .is_some());
 
     svc.suspend_user(&uid_a, "operator:test").await.unwrap();
     let state_a_after = svc.token_state().await.unwrap();
     assert!(
-        Tokens::verify_for(&state_a_after, &jwt_a, std::slice::from_ref(&audience), Tokens::unix_now()).is_none(),
+        Tokens::verify_for(
+            &state_a_after,
+            &jwt_a,
+            std::slice::from_ref(&audience),
+            Tokens::unix_now()
+        )
+        .is_none(),
         "user revocation must reject a PAT JWT whose iat was raised by an earlier client revocation"
     );
 
@@ -850,7 +1055,13 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
     let client_b = insert_exchange_client(&pool).await;
     let uid_b = register_user(&svc, "PatCrossB").await;
     let pat_b = svc
-        .create_pat(Identity::user(&uid_b), "cross-b".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_b),
+            "cross-b".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+        )
         .await
         .unwrap();
     svc.suspend_user(&uid_b, "operator:test").await.unwrap();
@@ -874,12 +1085,24 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
         .to_string();
     assert_eq!(unverified_claims(&jwt_b)["iat"].as_i64().unwrap(), cut_b + 1);
     let state_b_before = svc.token_state().await.unwrap();
-    assert!(Tokens::verify_for(&state_b_before, &jwt_b, std::slice::from_ref(&audience), Tokens::unix_now()).is_some());
+    assert!(Tokens::verify_for(
+        &state_b_before,
+        &jwt_b,
+        std::slice::from_ref(&audience),
+        Tokens::unix_now()
+    )
+    .is_some());
 
     assert!(svc.delete_client(&client_b).await.unwrap());
     let state_b_after = svc.token_state().await.unwrap();
     assert!(
-        Tokens::verify_for(&state_b_after, &jwt_b, std::slice::from_ref(&audience), Tokens::unix_now()).is_none(),
+        Tokens::verify_for(
+            &state_b_after,
+            &jwt_b,
+            std::slice::from_ref(&audience),
+            Tokens::unix_now()
+        )
+        .is_none(),
         "client revocation must reject a PAT JWT whose iat was raised by an earlier user revocation"
     );
 
@@ -894,13 +1117,22 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(ahead_secs < 5.0, "user without PATs must not drift to client revocation cut-off: {ahead_secs}");
+    assert!(
+        ahead_secs < 5.0,
+        "user without PATs must not drift to client revocation cut-off: {ahead_secs}"
+    );
 
     // Edge case: revocation cut-off pushes iat past pat_expires_at_unix -> invalid_grant.
     let client_c = insert_exchange_client(&pool).await;
     let uid_c = register_user(&svc, "PatPastExp").await;
     let pat_c = svc
-        .create_pat(Identity::user(&uid_c), "past-exp".into(), PAT_ACCESS_READ.into(), None, 30)
+        .create_pat(
+            Identity::user(&uid_c),
+            "past-exp".into(),
+            PAT_ACCESS_READ.into(),
+            None,
+            30,
+        )
         .await
         .unwrap();
     sqlx::query(
@@ -926,7 +1158,10 @@ async fn pat_cross_kind_revocations_and_cutoff_past_pat_expiry() {
 
     let past_exp = post_exchange(&http, &base, &client_c, &pat_c.token, RESOURCE_URL).await;
     assert_eq!(past_exp.status(), 400);
-    assert_eq!(past_exp.json::<serde_json::Value>().await.unwrap()["error"], "invalid_grant");
+    assert_eq!(
+        past_exp.json::<serde_json::Value>().await.unwrap()["error"],
+        "invalid_grant"
+    );
 
     sqlx::query(
         "DELETE FROM accounts.token_revocations \

@@ -30,7 +30,14 @@ fn flags_parse_and_win_over_env() {
     assert_eq!(parsed.duration_secs, 30);
     assert_eq!(parsed.ramp_per_sec, 50);
     assert_eq!(parsed.think_ms, 10);
-    assert_eq!(parsed.fronts, FrontRatio { http: 100, quic: 0, ws: 0 });
+    assert_eq!(
+        parsed.fronts,
+        FrontRatio {
+            http: 100,
+            quic: 0,
+            ws: 0
+        }
+    );
     assert_eq!(parsed.out_dir, PathBuf::from("/out"));
     assert!(parsed.smoke);
     assert!(parsed.host.starts_with("abc123-"), "{}", parsed.host);
@@ -44,13 +51,24 @@ fn generators_on_one_hostname_get_distinct_report_names() {
     assert_ne!(first, second, "host networking gives every generator the same HOSTNAME");
     assert!(first.starts_with("docker-desktop-") && second.starts_with("docker-desktop-"));
     assert_eq!(generator_id("h", 1, 255), "h-1-000000ff");
-    assert_ne!(generator_id("h", 1, 1), generator_id("h", 1, 2), "pid 1 in every container: the nonce tells them apart");
+    assert_ne!(
+        generator_id("h", 1, 1),
+        generator_id("h", 1, 2),
+        "pid 1 in every container: the nonce tells them apart"
+    );
 }
 
 #[test]
 fn defaults_are_the_plan_defaults() {
     let parsed = parse(&[], &env(&[])).expect("parse");
-    assert_eq!(parsed.fronts, FrontRatio { http: 40, quic: 30, ws: 30 });
+    assert_eq!(
+        parsed.fronts,
+        FrontRatio {
+            http: 40,
+            quic: 30,
+            ws: 30
+        }
+    );
     assert_eq!(parsed.think_ms, 2000);
     assert!(parsed.host.starts_with("local-"), "{}", parsed.host);
     assert_eq!(parsed.api_key, "dev-key-client");
@@ -68,12 +86,23 @@ fn bad_flags_are_refused() {
 
 #[test]
 fn assignment_keeps_the_ratio_on_every_prefix() {
-    let ratio = FrontRatio { http: 40, quic: 30, ws: 30 };
+    let ratio = FrontRatio {
+        http: 40,
+        quic: 30,
+        ws: 30,
+    };
     let fronts = ratio.assign(10);
     let count = |front| fronts.iter().filter(|f| **f == front).count();
     assert_eq!((count(Front::Http), count(Front::Quic), count(Front::Ws)), (4, 3, 3));
     assert_eq!(&fronts[..3], &[Front::Http, Front::Quic, Front::Ws]);
-    assert!(FrontRatio { http: 1, quic: 0, ws: 0 }.assign(5).iter().all(|front| *front == Front::Http));
+    assert!(FrontRatio {
+        http: 1,
+        quic: 0,
+        ws: 0
+    }
+    .assign(5)
+    .iter()
+    .all(|front| *front == Front::Http));
     assert_eq!(ratio.used(), Front::ALL.to_vec());
 }
 
@@ -98,17 +127,33 @@ fn think_time_is_jittered_around_its_mean() {
 fn a_ramp_that_cannot_start_every_user_in_the_duration_is_refused() {
     let err = parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).expect_err("refused");
     assert!(err.contains("--duration-secs 10"), "{err}");
-    assert!(parse(&args("--users 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(), "the last user starts at 9.9 s");
-    assert!(parse(&args("--users 101 --ramp-per-sec 10 --duration-secs 10 --smoke"), &env(&[])).is_ok());
+    assert!(
+        parse(&args("--users 100 --ramp-per-sec 10 --duration-secs 10"), &env(&[])).is_ok(),
+        "the last user starts at 9.9 s"
+    );
+    assert!(parse(
+        &args("--users 101 --ramp-per-sec 10 --duration-secs 10 --smoke"),
+        &env(&[])
+    )
+    .is_ok());
 }
 
 #[test]
 fn a_successful_storage_read_resyncs_the_expected_version() {
     let read = Outcome::Ok(json!({"collection": "loadgen", "key": "save", "version": 7}));
     assert_eq!(storage_version_after("storage.get", &read, 3), 7);
-    assert_eq!(storage_version_after("storage.put", &Outcome::Ok(json!({"version": 4})), 3), 4);
-    assert_eq!(storage_version_after("storage.get", &Outcome::Failed(Failure::Timeout), 3), 3);
-    assert_eq!(storage_version_after("storage.list", &Outcome::Ok(json!({"version": 9})), 3), 3);
+    assert_eq!(
+        storage_version_after("storage.put", &Outcome::Ok(json!({"version": 4})), 3),
+        4
+    );
+    assert_eq!(
+        storage_version_after("storage.get", &Outcome::Failed(Failure::Timeout), 3),
+        3
+    );
+    assert_eq!(
+        storage_version_after("storage.list", &Outcome::Ok(json!({"version": 9})), 3),
+        3
+    );
 }
 
 #[test]
@@ -123,7 +168,12 @@ fn smoke_fails_on_an_op_that_never_ran() {
     assert!(!smoke_passed(&stats));
     stats.record(Front::Http, "notifications.markRead", &ok, Duration::from_micros(1));
     assert!(smoke_passed(&stats));
-    stats.record(Front::Http, "friends.accept", &Outcome::Failed(Failure::Http(409)), Duration::from_micros(1));
+    stats.record(
+        Front::Http,
+        "friends.accept",
+        &Outcome::Failed(Failure::Http(409)),
+        Duration::from_micros(1),
+    );
     assert!(!smoke_passed(&stats));
 }
 
@@ -143,7 +193,10 @@ async fn the_report_counts_planned_started_and_set_up_users() {
     let path = out_dir.join(format!("gen-{}.json", parsed_host));
     let report: GenReport = serde_json::from_slice(&std::fs::read(&path).expect("read report")).expect("decode report");
     let _ = std::fs::remove_dir_all(&out_dir);
-    assert_eq!((report.users_planned, report.users_started, report.users_setup), (3, 3, 0));
+    assert_eq!(
+        (report.users_planned, report.users_started, report.users_setup),
+        (3, 3, 0)
+    );
 }
 
 /// Answers one HTTP request per response, in order, each on its own connection, and hands back
@@ -164,7 +217,11 @@ fn serve(responses: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
                 let complete = text.find("\r\n\r\n").is_some_and(|end| {
                     let length = text
                         .lines()
-                        .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
                         .unwrap_or(0);
                     request.len() >= end + 4 + length
                 });
@@ -172,7 +229,10 @@ fn serve(responses: Vec<(u16, String)>) -> (String, mpsc::Receiver<String>) {
                     break;
                 }
             }
-            let response = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let response = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             stream.write_all(response.as_bytes()).expect("write");
             let _ = tx.send(String::from_utf8_lossy(&request).to_string());
         }
@@ -219,7 +279,10 @@ fn op_count(report: &GenReport, op: &str) -> u64 {
 
 #[tokio::test]
 async fn a_storage_read_in_the_loop_resyncs_the_version_the_next_write_expects() {
-    let (base, requests) = serve(vec![success("storage.get", r#"{"version":7}"#), success("storage.put", r#"{"version":8}"#)]);
+    let (base, requests) = serve(vec![
+        success("storage.get", r#"{"version":7}"#),
+        success("storage.put", r#"{"version":8}"#),
+    ]);
     let fronts = fronts_for(&base, Front::Http);
     let mut user = user(&fronts, Front::Http, false).await;
     user.storage_version = 3;
@@ -268,15 +331,29 @@ async fn only_loop_calls_count_in_the_throughput_windows() {
     let mut user = user(&fronts, Front::Http, false).await;
     let deadline = user.deadline;
     assert!(user.setup(&fronts, Partner::Alone, deadline).await);
-    assert!(fronts.stats().report("gen", 1).windows.is_empty(), "setup calls are not loop calls");
+    assert!(
+        fronts.stats().report("gen", 1).windows.is_empty(),
+        "setup calls are not loop calls"
+    );
     user.looping = true;
     user.keep_session(true).await;
-    assert!(fronts.stats().report("gen", 1).windows.is_empty(), "a refresh is not a loop call");
+    assert!(
+        fronts.stats().report("gen", 1).windows.is_empty(),
+        "a refresh is not a loop call"
+    );
     user.act(&Action::StoragePut).await;
     let report = fronts.stats().report("gen", 1);
-    let calls: Vec<(Front, u64, u64)> = report.windows.iter().map(|window| (window.front, window.calls, window.failures)).collect();
+    let calls: Vec<(Front, u64, u64)> = report
+        .windows
+        .iter()
+        .map(|window| (window.front, window.calls, window.failures))
+        .collect();
     assert_eq!(calls, [(Front::Http, 1, 0)]);
-    assert_eq!(op_count(&report, "storage.put"), 2, "the op cell still holds the setup call");
+    assert_eq!(
+        op_count(&report, "storage.put"),
+        2,
+        "the op cell still holds the setup call"
+    );
 }
 
 #[tokio::test]
@@ -290,12 +367,29 @@ async fn a_smoke_user_polls_an_empty_inbox_until_a_row_arrives_then_marks_it_rea
     let mut user = user(&fronts, Front::Http, true).await;
     user.act(&Action::MarkNewestRead).await;
     let lines: Vec<String> = (0..3)
-        .map(|_| requests.recv_timeout(Duration::from_secs(5)).expect("request").lines().next().unwrap_or("").to_string())
+        .map(|_| {
+            requests
+                .recv_timeout(Duration::from_secs(5))
+                .expect("request")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
         .collect();
     assert!(lines[2].contains("n1"), "{lines:?}");
     let report = fronts.stats().report("gen", 1);
-    assert_eq!((op_count(&report, "notifications.list"), op_count(&report, "notifications.markRead")), (2, 1));
-    assert!(!fronts.stats().uncalled().contains(&(Front::Http, "notifications.markRead")));
+    assert_eq!(
+        (
+            op_count(&report, "notifications.list"),
+            op_count(&report, "notifications.markRead")
+        ),
+        (2, 1)
+    );
+    assert!(!fronts
+        .stats()
+        .uncalled()
+        .contains(&(Front::Http, "notifications.markRead")));
 }
 
 #[tokio::test]
@@ -305,19 +399,31 @@ async fn a_final_ws_close_stops_the_user_and_is_recorded_once() {
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
-        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string().into())).await.expect("ack");
+        socket
+            .send(Message::Text(
+                json!({"type": "ack", "connection_id": 1}).to_string().into(),
+            ))
+            .await
+            .expect("ack");
         while let Some(Ok(frame)) = socket.next().await {
             if frame.is_text() {
                 break;
             }
         }
         let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-        socket.send(Message::Text(close.to_string().into())).await.expect("close");
+        socket
+            .send(Message::Text(close.to_string().into()))
+            .await
+            .expect("close");
         let _ = socket.close(None).await;
     });
     let fronts = fronts_for(&base, Front::Ws);
     let mut user = user(&fronts, Front::Ws, false).await;
-    let session = Session { token: "a".to_string(), refresh_token: "r".to_string(), access_expires_in_secs: 900 };
+    let session = Session {
+        token: "a".to_string(),
+        refresh_token: "r".to_string(),
+        access_expires_in_secs: 900,
+    };
     user.conn.authenticate(&session).await.expect("bind");
     let refused = Outcome::Failed(Failure::WsClosed("unauthorized".to_string()));
     assert_eq!(user.call("party.get", Value::Null).await, refused);
@@ -326,9 +432,20 @@ async fn a_final_ws_close_stops_the_user_and_is_recorded_once() {
     server.await.expect("server");
     let stats = fronts.stats();
     let report = stats.report("gen", 1);
-    assert_eq!(op_count(&report, "party.get"), 1, "the call that saw the close records it, and no later call is timed");
-    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
-    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    assert_eq!(
+        op_count(&report, "party.get"),
+        1,
+        "the call that saw the close records it, and no later call is timed"
+    );
+    let ws = report
+        .fronts
+        .iter()
+        .find(|counters| counters.front == Front::Ws)
+        .expect("ws counters");
+    assert_eq!(
+        ws.users_stopped_by_close,
+        BTreeMap::from([("unauthorized".to_string(), 1)])
+    );
     assert_eq!(stats.users_stopped(), 1);
     assert!(!smoke_passed(stats));
 }
@@ -346,7 +463,11 @@ async fn answer_http(listener: &tokio::net::TcpListener, status: u16, body: &str
         let complete = text.find("\r\n\r\n").is_some_and(|end| {
             let length = text
                 .lines()
-                .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|v| v.trim().parse::<usize>().unwrap())
+                })
                 .unwrap_or(0);
             request.len() >= end + 4 + length
         });
@@ -354,14 +475,25 @@ async fn answer_http(listener: &tokio::net::TcpListener, status: u16, body: &str
             break;
         }
     }
-    let response = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let response = format!(
+        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
     stream.write_all(response.as_bytes()).await.expect("write");
 }
 
 const GUEST: &str = r#"{"token":"t","refresh_token":"r","access_expires_in_secs":900}"#;
 
 fn ws_user_run(deadline: Instant) -> UserRun {
-    UserRun { index: 0, front: Front::Ws, partner: Partner::Alone, deadline, smoke: false, think: Duration::ZERO, party_hold: Duration::ZERO }
+    UserRun {
+        index: 0,
+        front: Front::Ws,
+        partner: Partner::Alone,
+        deadline,
+        smoke: false,
+        think: Duration::ZERO,
+        party_hold: Duration::ZERO,
+    }
 }
 
 #[tokio::test]
@@ -372,33 +504,57 @@ async fn a_user_whose_socket_closes_for_good_leaves_its_loop_before_the_deadline
         answer_http(&listener, route("accounts.createGuest").success, GUEST).await;
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
-        socket.send(Message::Text(json!({"type": "ack", "connection_id": 1}).to_string().into())).await.expect("ack");
+        socket
+            .send(Message::Text(
+                json!({"type": "ack", "connection_id": 1}).to_string().into(),
+            ))
+            .await
+            .expect("ack");
         let mut answered = 0;
         while let Some(Ok(frame)) = socket.next().await {
             let Message::Text(text) = frame else { continue };
             let id = serde_json::from_str::<Value>(&text).expect("json")["id"].clone();
             if answered < 2 {
                 let result = json!({"type": "result", "id": id, "response": {"status": "Ok", "value": {"version": 1}}});
-                socket.send(Message::Text(result.to_string().into())).await.expect("result");
+                socket
+                    .send(Message::Text(result.to_string().into()))
+                    .await
+                    .expect("result");
                 answered += 1;
                 continue;
             }
             let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-            socket.send(Message::Text(close.to_string().into())).await.expect("close");
+            socket
+                .send(Message::Text(close.to_string().into()))
+                .await
+                .expect("close");
             let _ = socket.close(None).await;
             break;
         }
     });
     let fronts = Arc::new(fronts_for(&base, Front::Ws));
     let started = Instant::now();
-    ws_user_run(started + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
-    assert!(started.elapsed() < Duration::from_secs(5), "the loop ended at the final close, not at the deadline");
+    ws_user_run(started + Duration::from_secs(10))
+        .run(Arc::clone(&fronts))
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the loop ended at the final close, not at the deadline"
+    );
     server.await.expect("server");
     let stats = fronts.stats();
-    assert_eq!(stats.users_setup.load(Ordering::Relaxed), 1, "the setup ran over the socket before the close");
+    assert_eq!(
+        stats.users_setup.load(Ordering::Relaxed),
+        1,
+        "the setup ran over the socket before the close"
+    );
     assert_eq!(stats.users_stopped(), 1);
     let report = stats.report("gen", 1);
-    assert_eq!(op_count(&report, mix::WS_SETUP_GUEST), 1, "the WS user's guest is a setup cell, not an HTTP op");
+    assert_eq!(
+        op_count(&report, mix::WS_SETUP_GUEST),
+        1,
+        "the WS user's guest is a setup cell, not an HTTP op"
+    );
     assert!(report.ops.iter().all(|op| op.front == Front::Ws));
 }
 
@@ -411,15 +567,27 @@ async fn a_final_close_at_the_handshake_counts_a_stopped_user() {
         let (stream, _) = listener.accept().await.expect("accept");
         let mut socket = tokio_tungstenite::accept_async(stream).await.expect("upgrade");
         let close = json!({"type": "close", "code": "unauthorized", "retryable": false, "reason": "unauthorized"});
-        socket.send(Message::Text(close.to_string().into())).await.expect("close");
+        socket
+            .send(Message::Text(close.to_string().into()))
+            .await
+            .expect("close");
         let _ = socket.close(None).await;
     });
     let fronts = Arc::new(fronts_for(&base, Front::Ws));
-    ws_user_run(Instant::now() + Duration::from_secs(10)).run(Arc::clone(&fronts)).await;
+    ws_user_run(Instant::now() + Duration::from_secs(10))
+        .run(Arc::clone(&fronts))
+        .await;
     server.await.expect("server");
     let report = fronts.stats().report("gen", 1);
-    let ws = report.fronts.iter().find(|counters| counters.front == Front::Ws).expect("ws counters");
-    assert_eq!(ws.users_stopped_by_close, BTreeMap::from([("unauthorized".to_string(), 1)]));
+    let ws = report
+        .fronts
+        .iter()
+        .find(|counters| counters.front == Front::Ws)
+        .expect("ws counters");
+    assert_eq!(
+        ws.users_stopped_by_close,
+        BTreeMap::from([("unauthorized".to_string(), 1)])
+    );
     assert_eq!(ws.connect_failures_outside_calls, 1);
 }
 
@@ -442,7 +610,11 @@ fn only_an_outcome_that_proves_the_token_unspent_retries_a_refresh() {
 }
 
 fn refresh_of(report: &GenReport) -> (u64, u64) {
-    report.refresh.iter().find(|row| row.calls.front == Front::Http).map_or((0, 0), |row| (row.calls.count, row.retries))
+    report
+        .refresh
+        .iter()
+        .find(|row| row.calls.front == Front::Http)
+        .map_or((0, 0), |row| (row.calls.count, row.retries))
 }
 
 #[tokio::test]
@@ -451,7 +623,11 @@ async fn a_rate_limited_refresh_is_retried_once_with_the_same_token() {
     let (base, requests) = serve(vec![(429, String::new()), success(mix::REFRESH_OP, next)]);
     let fronts = fronts_for(&base, Front::Http);
     let mut user = user(&fronts, Front::Http, false).await;
-    let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
+    let first = Session {
+        token: "t1".to_string(),
+        refresh_token: "r1".to_string(),
+        access_expires_in_secs: 900,
+    };
     user.session = Some(SessionKeeper::new(first, Instant::now()));
     user.keep_session(true).await;
     for _ in 0..2 {
@@ -469,18 +645,35 @@ async fn a_refused_refresh_is_not_retried() {
     let (base, _requests) = serve(vec![(401, String::new())]);
     let fronts = fronts_for(&base, Front::Http);
     let mut user = user(&fronts, Front::Http, false).await;
-    let first = Session { token: "t1".to_string(), refresh_token: "r1".to_string(), access_expires_in_secs: 900 };
+    let first = Session {
+        token: "t1".to_string(),
+        refresh_token: "r1".to_string(),
+        access_expires_in_secs: 900,
+    };
     user.session = Some(SessionKeeper::new(first, Instant::now()));
     user.keep_session(true).await;
     let keeper = user.session.as_ref().expect("session");
-    assert_eq!((keeper.session().token.as_str(), keeper.session().refresh_token.as_str()), ("t1", ""));
+    assert_eq!(
+        (keeper.session().token.as_str(), keeper.session().refresh_token.as_str()),
+        ("t1", "")
+    );
     assert_eq!(refresh_of(&fronts.stats().report("gen", 1)), (1, 0));
 }
 
 #[test]
 fn party_hold_comes_from_the_flag_or_the_env() {
-    assert_eq!(parse(&args("--party-hold-secs 300"), &env(&[])).expect("parse").party_hold_secs, 300);
-    assert_eq!(parse(&[], &env(&[("LOADGEN_PARTY_HOLD_SECS", "120")])).expect("parse").party_hold_secs, 120);
+    assert_eq!(
+        parse(&args("--party-hold-secs 300"), &env(&[]))
+            .expect("parse")
+            .party_hold_secs,
+        300
+    );
+    assert_eq!(
+        parse(&[], &env(&[("LOADGEN_PARTY_HOLD_SECS", "120")]))
+            .expect("parse")
+            .party_hold_secs,
+        120
+    );
     assert_eq!(parse(&[], &env(&[])).expect("parse").party_hold_secs, 0);
 }
 
@@ -497,7 +690,9 @@ fn party_hold_refuses_the_smoke_and_a_think_time_that_outlives_the_lease() {
 const HOLD: Duration = Duration::from_secs(60);
 
 fn party_ok(members: usize) -> Outcome {
-    let members: Vec<Value> = (0..members).map(|index| json!({"user_id": format!("p{index}")})).collect();
+    let members: Vec<Value> = (0..members)
+        .map(|index| json!({"user_id": format!("p{index}")}))
+        .collect();
     Outcome::Ok(json!({"party_id": "party-1", "revision": 1, "leader_id": "p0", "members": members}))
 }
 
@@ -508,7 +703,13 @@ fn secs(at: Instant, secs: u64) -> Instant {
 #[test]
 fn a_requester_creates_invites_reinvites_and_leaves_at_the_deadline() {
     let pair = Arc::new(Mutex::new(PairState::default()));
-    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let mut requester = PartyHold::new(
+        HoldRole::Requester {
+            target: "Load#1".to_string(),
+        },
+        Arc::clone(&pair),
+        HOLD,
+    );
     let t0 = Instant::now();
     assert_eq!(requester.next(t0), Some(PartyOp::Create));
     requester.apply(PartyOp::Create, &party_ok(1), t0);
@@ -518,7 +719,11 @@ fn a_requester_creates_invites_reinvites_and_leaves_at_the_deadline() {
     requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i1"})), t0);
     assert_eq!(pair.lock().unwrap().invited_at, Some(t0));
     assert_eq!(requester.next(secs(t0, 9)), None);
-    assert_eq!(requester.next(secs(t0, 10)), Some(PartyOp::Invite), "no join 10 s after the invite");
+    assert_eq!(
+        requester.next(secs(t0, 10)),
+        Some(PartyOp::Invite),
+        "no join 10 s after the invite"
+    );
     requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i2"})), secs(t0, 10));
     pair.lock().unwrap().joined = true;
     assert_eq!(requester.next(secs(t0, 29)), None);
@@ -534,8 +739,17 @@ fn a_requester_creates_invites_reinvites_and_leaves_at_the_deadline() {
 
 #[test]
 fn an_accepter_waits_for_the_invite_then_joins_and_leaves_at_the_pair_deadline() {
-    let pair = Arc::new(Mutex::new(PairState { link: PairLink::Confirmed, ..PairState::default() }));
-    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let pair = Arc::new(Mutex::new(PairState {
+        link: PairLink::Confirmed,
+        ..PairState::default()
+    }));
+    let mut requester = PartyHold::new(
+        HoldRole::Requester {
+            target: "Load#1".to_string(),
+        },
+        Arc::clone(&pair),
+        HOLD,
+    );
     let mut accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
     let t0 = Instant::now();
     assert_eq!(accepter.next(t0), None, "no poll before the invite");
@@ -543,24 +757,39 @@ fn an_accepter_waits_for_the_invite_then_joins_and_leaves_at_the_pair_deadline()
     assert_eq!(accepter.next(t0), None, "no poll before the invite");
     requester.apply(PartyOp::Invite, &Outcome::Ok(json!({"invite_id": "i1"})), t0);
     assert_eq!(accepter.next(secs(t0, 1)), Some(PartyOp::Invites));
-    accepter.apply(PartyOp::Invites, &Outcome::Ok(json!({"invites": [{"invite_id": "i1"}, {"invite_id": "i0"}]})), secs(t0, 1));
+    accepter.apply(
+        PartyOp::Invites,
+        &Outcome::Ok(json!({"invites": [{"invite_id": "i1"}, {"invite_id": "i0"}]})),
+        secs(t0, 1),
+    );
     assert_eq!(accepter.next(secs(t0, 2)), Some(PartyOp::Accept));
     assert_eq!(accepter.body(PartyOp::Accept), json!({"invite_id": "i1"}));
     accepter.apply(PartyOp::Accept, &party_ok(2), secs(t0, 2));
     assert!(pair.lock().unwrap().joined);
-    assert_eq!(requester.next(secs(t0, 15)), None, "a joined partner is not invited again");
+    assert_eq!(
+        requester.next(secs(t0, 15)),
+        None,
+        "a joined partner is not invited again"
+    );
     assert_eq!(accepter.next(secs(t0, 21)), None);
     assert_eq!(accepter.next(secs(t0, 22)), Some(PartyOp::Heartbeat));
     accepter.apply(PartyOp::Heartbeat, &Outcome::Ok(json!({})), secs(t0, 22));
     requester.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
-    assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Leave), "the accepter keeps the deadline after the requester left");
+    assert_eq!(
+        accepter.next(secs(t0, 60)),
+        Some(PartyOp::Leave),
+        "the accepter keeps the deadline after the requester left"
+    );
     accepter.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 61));
     assert_eq!(accepter.next(secs(t0, 61)), None, "no poll until the next invite");
 }
 
 #[test]
 fn an_accepter_acts_on_an_invite_only_once_its_requester_confirmed_the_link() {
-    let pair = Arc::new(Mutex::new(PairState { invited_at: Some(Instant::now()), ..PairState::default() }));
+    let pair = Arc::new(Mutex::new(PairState {
+        invited_at: Some(Instant::now()),
+        ..PairState::default()
+    }));
     let accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
     let t0 = Instant::now();
     assert_eq!(accepter.next(t0), None, "a Pending link makes no party call");
@@ -570,7 +799,10 @@ fn an_accepter_acts_on_an_invite_only_once_its_requester_confirmed_the_link() {
 
 #[test]
 fn an_accepter_whose_requester_failed_holds_a_one_member_party_without_touching_the_pair() {
-    let pair = Arc::new(Mutex::new(PairState { link: PairLink::Failed, ..PairState::default() }));
+    let pair = Arc::new(Mutex::new(PairState {
+        link: PairLink::Failed,
+        ..PairState::default()
+    }));
     let mut accepter = PartyHold::new(HoldRole::Accepter, Arc::clone(&pair), HOLD);
     let t0 = Instant::now();
     assert_eq!(accepter.next(t0), Some(PartyOp::Create));
@@ -579,11 +811,18 @@ fn an_accepter_whose_requester_failed_holds_a_one_member_party_without_touching_
     assert_eq!(accepter.next(secs(t0, 20)), Some(PartyOp::Heartbeat));
     accepter.apply(PartyOp::Heartbeat, &Outcome::Ok(json!({})), secs(t0, 20));
     assert_eq!(accepter.next(secs(t0, 39)), None);
-    assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Leave), "it leaves at its own create + hold");
+    assert_eq!(
+        accepter.next(secs(t0, 60)),
+        Some(PartyOp::Leave),
+        "it leaves at its own create + hold"
+    );
     accepter.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
     assert_eq!(accepter.next(secs(t0, 60)), Some(PartyOp::Create));
     let state = pair.lock().unwrap();
-    assert_eq!((state.link, state.invited_at, state.joined, state.deadline), (PairLink::Failed, None, false, None));
+    assert_eq!(
+        (state.link, state.invited_at, state.joined, state.deadline),
+        (PairLink::Failed, None, false, None)
+    );
 }
 
 #[test]
@@ -599,11 +838,21 @@ fn a_requester_link_dropped_unconfirmed_fails_and_a_confirmed_one_stays_confirme
     assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
     drop(link);
     assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
-    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let mut requester = PartyHold::new(
+        HoldRole::Requester {
+            target: "Load#1".to_string(),
+        },
+        Arc::clone(&pair),
+        HOLD,
+    );
     let t0 = Instant::now();
     requester.apply(PartyOp::Create, &party_ok(1), t0);
     requester.apply(PartyOp::Leave, &Outcome::Ok(json!({})), secs(t0, 60));
-    assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed, "the requester's resets keep the link");
+    assert_eq!(
+        pair.lock().unwrap().link,
+        PairLink::Confirmed,
+        "the requester's resets keep the link"
+    );
 }
 
 #[test]
@@ -612,10 +861,16 @@ fn a_requester_link_is_settled_at_the_role_decision() {
         let pair = Arc::new(Mutex::new(PairState::default()));
         let kept = settle_link(Some(RequesterLink::new(Arc::clone(&pair))), role.as_ref());
         assert!(kept.is_none(), "{role:?}");
-        assert_eq!(pair.lock().unwrap().link, PairLink::Failed, "{role:?}: the accepter sees Failed at the decision");
+        assert_eq!(
+            pair.lock().unwrap().link,
+            PairLink::Failed,
+            "{role:?}: the accepter sees Failed at the decision"
+        );
     }
     let pair = Arc::new(Mutex::new(PairState::default()));
-    let requester = HoldRole::Requester { target: "Load#1".to_string() };
+    let requester = HoldRole::Requester {
+        target: "Load#1".to_string(),
+    };
     let kept = settle_link(Some(RequesterLink::new(Arc::clone(&pair))), Some(&requester));
     assert!(kept.is_some());
     assert_eq!(pair.lock().unwrap().link, PairLink::Confirmed);
@@ -638,14 +893,23 @@ fn a_heartbeat_is_due_twenty_seconds_after_the_last_party_op() {
 
 #[test]
 fn a_conflict_or_not_found_in_either_encoding_resyncs_through_party_get() {
-    let stale = [Failure::Http(409), Failure::Http(404), Failure::Domain("Conflict".to_string()), Failure::Domain("NotFound".to_string())];
+    let stale = [
+        Failure::Http(409),
+        Failure::Http(404),
+        Failure::Domain("Conflict".to_string()),
+        Failure::Domain("NotFound".to_string()),
+    ];
     let t0 = Instant::now();
     for failure in stale {
         let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), HOLD);
         alone.apply(PartyOp::Create, &Outcome::Failed(failure.clone()), t0);
         assert_eq!(alone.next(t0), Some(PartyOp::Get), "{failure:?}");
         alone.apply(PartyOp::Get, &party_ok(1), t0);
-        assert_eq!(alone.next(t0), Some(PartyOp::Leave), "{failure:?}: a party found on resync with no known deadline is left");
+        assert_eq!(
+            alone.next(t0),
+            Some(PartyOp::Leave),
+            "{failure:?}: a party found on resync with no known deadline is left"
+        );
     }
     let mut alone = PartyHold::new(HoldRole::Alone, Arc::default(), HOLD);
     alone.apply(PartyOp::Create, &Outcome::Failed(Failure::Timeout), t0);
@@ -658,10 +922,20 @@ fn a_conflict_or_not_found_in_either_encoding_resyncs_through_party_get() {
 #[test]
 fn a_requester_that_resyncs_into_its_party_reads_whether_its_partner_joined() {
     let pair = Arc::new(Mutex::new(PairState::default()));
-    let mut requester = PartyHold::new(HoldRole::Requester { target: "Load#1".to_string() }, Arc::clone(&pair), HOLD);
+    let mut requester = PartyHold::new(
+        HoldRole::Requester {
+            target: "Load#1".to_string(),
+        },
+        Arc::clone(&pair),
+        HOLD,
+    );
     let t0 = Instant::now();
     requester.apply(PartyOp::Create, &party_ok(1), t0);
-    requester.apply(PartyOp::Invite, &Outcome::Failed(Failure::Domain("Conflict".to_string())), t0);
+    requester.apply(
+        PartyOp::Invite,
+        &Outcome::Failed(Failure::Domain("Conflict".to_string())),
+        t0,
+    );
     assert_eq!(requester.next(t0), Some(PartyOp::Get));
     requester.apply(PartyOp::Get, &party_ok(2), secs(t0, 1));
     assert!(pair.lock().unwrap().joined);
@@ -672,7 +946,12 @@ fn a_requester_that_resyncs_into_its_party_reads_whether_its_partner_joined() {
 fn a_pairing_without_a_handle_runs_alone() {
     assert_eq!(hold_role(None, false), HoldRole::Alone);
     assert_eq!(hold_role(None, true), HoldRole::Alone);
-    assert_eq!(hold_role(Some("Load#1".to_string()), false), HoldRole::Requester { target: "Load#1".to_string() });
+    assert_eq!(
+        hold_role(Some("Load#1".to_string()), false),
+        HoldRole::Requester {
+            target: "Load#1".to_string()
+        }
+    );
     assert_eq!(hold_role(Some("Load#2".to_string()), true), HoldRole::Accepter);
 }
 
@@ -697,19 +976,34 @@ async fn an_accepter_whose_requester_fails_setup_after_the_handle_exchange_creat
     let Partner::Accepter { handle, pair, .. } = partners.pop().expect("accepter") else {
         panic!("the second partner accepts");
     };
-    handle.send("Load#1".to_string()).expect("the requester still holds the handle receiver");
+    handle
+        .send("Load#1".to_string())
+        .expect("the requester still holds the handle receiver");
     let (requester_base, _requester_requests) = serve(vec![(500, "{}".to_string())]);
     let requester_fronts = Arc::new(fronts_for(&requester_base, Front::Http));
     let deadline = Instant::now() + Duration::from_secs(20);
     let partner = partners.pop().expect("requester");
-    UserRun { index: 0, front: Front::Http, partner, deadline, smoke: false, think: Duration::ZERO, party_hold: HOLD }.run(requester_fronts).await;
+    UserRun {
+        index: 0,
+        front: Front::Http,
+        partner,
+        deadline,
+        smoke: false,
+        think: Duration::ZERO,
+        party_hold: HOLD,
+    }
+    .run(requester_fronts)
+    .await;
     assert_eq!(pair.lock().unwrap().link, PairLink::Failed);
     let view = r#"{"party_id":"party-1","revision":1,"leader_id":"p1","members":[{"user_id":"p1"}]}"#;
     let (base, requests) = serve(vec![success("party.create", view)]);
     let fronts = fronts_for(&base, Front::Http);
     let mut user = user(&fronts, Front::Http, false).await;
     user.party = Some(PartyHold::new(hold_role(Some("Load#1".to_string()), true), pair, HOLD));
-    assert_eq!(user.party.as_ref().and_then(|party| party.next(Instant::now())), Some(PartyOp::Create));
+    assert_eq!(
+        user.party.as_ref().and_then(|party| party.next(Instant::now())),
+        Some(PartyOp::Create)
+    );
     user.party_tick().await;
     assert!(requests.recv().expect("create").starts_with("POST /party/create "));
 }
@@ -725,7 +1019,17 @@ async fn a_held_party_tick_and_the_mix_party_slot_go_out_and_are_recorded() {
     assert!(requests.recv().expect("create").starts_with("POST /party/create "));
     user.party_tick().await;
     user.act(&Action::PartyCycle).await;
-    assert!(requests.recv().expect("get").starts_with("POST /party/get "), "the mix's party slot is a plain party.get");
+    assert!(
+        requests.recv().expect("get").starts_with("POST /party/get "),
+        "the mix's party slot is a plain party.get"
+    );
     let report = fronts.stats().report("gen", 1);
-    assert_eq!((op_count(&report, "party.create"), op_count(&report, "party.get"), op_count(&report, "party.leave")), (1, 1, 0));
+    assert_eq!(
+        (
+            op_count(&report, "party.create"),
+            op_count(&report, "party.get"),
+            op_count(&report, "party.leave")
+        ),
+        (1, 1, 0)
+    );
 }

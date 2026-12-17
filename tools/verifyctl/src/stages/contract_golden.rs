@@ -20,15 +20,7 @@ pub fn bless(root: &Path) -> Result<Exit> {
     let proposed = temp.join("contracts.txt");
     let status = std::process::Command::new("cargo")
         .current_dir(root)
-        .args([
-            "run",
-            "-q",
-            "-p",
-            "topiccheck",
-            "--",
-            "contract-golden",
-            "--output",
-        ])
+        .args(["run", "-q", "-p", "topiccheck", "--", "contract-golden", "--output"])
         .arg(&proposed)
         .status()
         .context("render contract golden")?;

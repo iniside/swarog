@@ -26,18 +26,11 @@ fn app() -> Router {
 /// Sends one request through the router and returns the response body as a String.
 async fn get_body(router: Router, uri: &str) -> (StatusCode, String) {
     let resp = router
-        .oneshot(
-            HttpRequest::builder()
-                .uri(uri)
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(HttpRequest::builder().uri(uri).body(Body::empty()).unwrap())
         .await
         .unwrap();
     let status = resp.status();
-    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
@@ -49,8 +42,7 @@ fn app_with_route_pattern() -> Router {
         .route("/metrics", get(scrape))
         .fallback(|| async {
             let mut resp = Response::new(axum::body::Body::from("ok"));
-            resp.extensions_mut()
-                .insert(httpmw::RoutePattern::new("/gadgets"));
+            resp.extensions_mut().insert(httpmw::RoutePattern::new("/gadgets"));
             resp
         })
         .layer(middleware::from_fn(record))
@@ -112,10 +104,7 @@ async fn metrics_endpoint_renders_exposition() {
     let (status, body) = get_body(app(), "/metrics").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("http_requests_total"), "got:\n{body}");
-    assert!(
-        body.contains("http_request_duration_seconds"),
-        "got:\n{body}"
-    );
+    assert!(body.contains("http_request_duration_seconds"), "got:\n{body}");
     assert!(
         body.contains(r#"http_rate_limit_table_saturated_total{limiter="metrics_test"} 0"#),
         "got:\n{body}"

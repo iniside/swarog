@@ -14,22 +14,31 @@ use crate::engine::manifests::Snapshot;
 /// the action points, each by point name. A module's own page or panel and a kind's label
 /// have no shared order and are not listed.
 pub fn drawn_orders(manifests: &[Manifest]) -> Vec<(String, String, String, i32)> {
-    let local = Source { peer: "local".to_string(), face: Arc::new(LocalFace::new(Vec::new())) };
+    let local = Source {
+        peer: "local".to_string(),
+        face: Arc::new(LocalFace::new(Vec::new())),
+    };
     let snapshot = Snapshot::seeded(vec![local], Some(manifests.to_vec()));
     let mut out: Vec<(String, String, String, i32)> = snapshot
         .nav
         .iter()
         .map(|n| (format!("nav {}", n.section), n.module.clone(), n.id.clone(), n.order))
         .collect();
-    let points: BTreeSet<String> =
-        snapshot.contributions(|p| point_key(p).is_some()).iter().filter_map(|(_, c)| point_key(&c.point)).collect();
+    let points: BTreeSet<String> = snapshot
+        .contributions(|p| point_key(p).is_some())
+        .iter()
+        .filter_map(|(_, c)| point_key(&c.point))
+        .collect();
     for key in points {
         for (m, c) in snapshot.contributions(|p| point_key(p).as_ref() == Some(&key)) {
             out.push((key.clone(), m.to_string(), c.id.clone(), c.order));
         }
     }
-    let points: BTreeSet<String> =
-        snapshot.actions(|p| action_key(p).is_some()).iter().filter_map(|(_, _, a)| action_key(&a.point)).collect();
+    let points: BTreeSet<String> = snapshot
+        .actions(|p| action_key(p).is_some())
+        .iter()
+        .filter_map(|(_, _, a)| action_key(&a.point))
+        .collect();
     for key in points {
         for (m, _, a) in snapshot.actions(|p| action_key(p).as_ref() == Some(&key)) {
             out.push((key.clone(), m.to_string(), a.id.clone(), a.order));

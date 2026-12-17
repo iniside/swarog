@@ -17,7 +17,16 @@ async fn a_db_backed_process_hands_modules_a_live_pipe() {
     let _env_guard = RUN_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Some(_pool) = testdb::test_pool().await else { return };
     let mut cfg = Config::from_values(
-        Some(testdb::dsn()), None, None, None, None, None, None, None, None, None,
+        Some(testdb::dsn()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     );
     cfg.listen_addr = format!("127.0.0.1:{}", free_port());
     let answer = std::sync::Arc::new(AtomicI32::new(0));
@@ -44,10 +53,21 @@ async fn run_fails_startup_on_an_invalid_pipe_config() {
     let _env_guard = RUN_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let Some(_pool) = testdb::test_pool().await else { return };
     let mut cfg = Config::from_values(
-        Some(testdb::dsn()), None, None, None, None, None, None, None, None, None,
+        Some(testdb::dsn()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
     );
     cfg.listen_addr = format!("127.0.0.1:{}", free_port());
     cfg.pipe.clients = 0;
-    let err = run(cfg, vec![], None, None).await.expect_err("zero pipe clients must fail startup");
+    let err = run(cfg, vec![], None, None)
+        .await
+        .expect_err("zero pipe clients must fail startup");
     assert!(format!("{err:#}").contains("pgpipe"), "{err:#}");
 }

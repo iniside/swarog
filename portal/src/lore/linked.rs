@@ -64,7 +64,10 @@ impl Partitions {
             Ok(id) => {
                 self.linked.insert(announcement.index, RepositoryId(id));
             }
-            Err(_) => tracing::warn!(index = announcement.index, "loreserver announced a partition that is no id"),
+            Err(_) => tracing::warn!(
+                index = announcement.index,
+                "loreserver announced a partition that is no id"
+            ),
         }
     }
 
@@ -97,7 +100,10 @@ impl Partitions {
     /// from, none empty: what a hidden conflict still changes here.
     pub(crate) fn own_paths(&self, conflict: &DiffConflict) -> Vec<String> {
         let own = halves(conflict).filter(|change| !self.foreign(change));
-        own.flat_map(|change| [&change.path, &change.path_from]).filter(|path| !path.is_empty()).cloned().collect()
+        own.flat_map(|change| [&change.path, &change.path_from])
+            .filter(|path| !path.is_empty())
+            .cloned()
+            .collect()
     }
 
     /// Whether a conflict half lies outside this repository ([`Partitions::hides`]).
@@ -117,7 +123,11 @@ impl Partitions {
     /// The link mounted at `path` whose `link_repository_index` is `index`. An index the stream
     /// never announced names no repository, index 0 included: a mount is never its own repository.
     pub(crate) fn link(&self, path: String, index: u32, tracking: bool) -> Link {
-        Link { path, repository: self.linked.get(&index).copied(), tracking }
+        Link {
+            path,
+            repository: self.linked.get(&index).copied(),
+            tracking,
+        }
     }
 }
 

@@ -28,7 +28,10 @@ impl TokenVerifier for Served {
 }
 
 fn served(answer: Result<Option<VerifiedSubject>, Error>) -> Arc<Served> {
-    Arc::new(Served { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Served {
+        seen: Mutex::new(Vec::new()),
+        answer,
+    })
 }
 
 /// The client `remote_factories()` provides under `accounts.token_verifier`, dialed to `served`
@@ -52,16 +55,28 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn TokenVerifier>, edge::Runnin
 
 #[tokio::test]
 async fn verify_access_token_round_trips_every_answer_over_the_edge() {
-    let user = VerifiedSubject { kind: SubjectKind::User, id: "p-1".into() };
-    let client = VerifiedSubject { kind: SubjectKind::Client, id: "c_svc".into() };
+    let user = VerifiedSubject {
+        kind: SubjectKind::User,
+        id: "p-1".into(),
+    };
+    let client = VerifiedSubject {
+        kind: SubjectKind::Client,
+        id: "c_svc".into(),
+    };
     for answer in [Some(user), Some(client), None] {
         let peer = served(Ok(answer.clone()));
         let (verifier, running) = over_edge(peer.clone()).await;
 
-        let got = verifier.verify_access_token("tok".into(), vec!["lore".into(), "other".into()]).await;
+        let got = verifier
+            .verify_access_token("tok".into(), vec!["lore".into(), "other".into()])
+            .await;
         assert_eq!(got.unwrap(), answer);
         let sent = ("tok".to_string(), vec!["lore".to_string(), "other".to_string()]);
-        assert_eq!(*peer.seen.lock().unwrap(), vec![sent], "the peer receives the request as sent");
+        assert_eq!(
+            *peer.seen.lock().unwrap(),
+            vec![sent],
+            "the peer receives the request as sent"
+        );
         running.close();
     }
 }
@@ -69,10 +84,16 @@ async fn verify_access_token_round_trips_every_answer_over_the_edge() {
 #[tokio::test]
 async fn verify_access_token_error_comes_back_with_its_status() {
     for status in [Status::Invalid, Status::Unavailable] {
-        let error = Error { status, msg: "refused".into() };
+        let error = Error {
+            status,
+            msg: "refused".into(),
+        };
         let (verifier, running) = over_edge(served(Err(error))).await;
 
-        let err = verifier.verify_access_token("tok".into(), vec!["lore".into()]).await.unwrap_err();
+        let err = verifier
+            .verify_access_token("tok".into(), vec!["lore".into()])
+            .await
+            .unwrap_err();
         assert_eq!(err.status, status);
         assert_eq!(err.msg, "refused");
         running.close();

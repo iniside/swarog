@@ -93,36 +93,35 @@ macro_rules! variants {
 mod view;
 
 pub use view::{
-    ago, purge_backlog_body, Align, AttentionItem, Axis, Banner, Cell, CellKind, Column,
-    ConfirmSpec, ConfirmTone, DataTable, Delta, EntityHeader, FilterDef, FilterKind, KpiTile, Link,
-    Noun, PageInfo, Palette, PanelBody, Primitive, PropertyList, QueueItem, QueueState, Row,
-    SecretReveal, Series, ServiceItem, ServiceState, ServiceStatus, Severity, SortDir, TimeRange,
-    TimeSeriesChart, Timeline, TimelineEntry, Tone, WorkQueue,
+    ago, purge_backlog_body, Align, AttentionItem, Axis, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
+    DataTable, Delta, EntityHeader, FilterDef, FilterKind, KpiTile, Link, Noun, PageInfo, Palette, PanelBody,
+    Primitive, PropertyList, QueueItem, QueueState, Row, SecretReveal, Series, ServiceItem, ServiceState,
+    ServiceStatus, Severity, SortDir, TimeRange, TimeSeriesChart, Timeline, TimelineEntry, Tone, WorkQueue,
 };
 
 mod manifest;
 
 pub use manifest::{
-    ActionDecl, ActionPoint, ContributionDecl, Emphasis, EntityKindDecl, Layout, Manifest,
-    NavEntry, NavSection, PageDecl, Point, SearchDecl, Then, WriteRefusal,
+    ActionDecl, ActionPoint, ContributionDecl, Emphasis, EntityKindDecl, Layout, Manifest, NavEntry, NavSection,
+    PageDecl, Point, SearchDecl, Then, WriteRefusal,
 };
 
 mod form;
 
 pub use form::{
-    decode_field, decode_money, duration_secs, encode_field, form_mode_error, form_mode_errors,
-    form_spec_errors, multi_decl_error, Field, FieldError, FieldKind, FieldValue, FormMode,
-    FormSpec, MoneyShapeError, ReasonReq, MAX_ITEM_BYTES, MAX_PANEL_REFS, MAX_SELECTED,
+    decode_field, decode_money, duration_secs, encode_field, form_mode_error, form_mode_errors, form_spec_errors,
+    multi_decl_error, Field, FieldError, FieldKind, FieldValue, FormMode, FormSpec, MoneyShapeError, ReasonReq,
+    MAX_ITEM_BYTES, MAX_PANEL_REFS, MAX_SELECTED,
 };
 
 mod contract;
 
 pub use contract::{
-    fake_hash, input_within_cap, merge_sections, EntityRef, InvokeCall, InvokeOutcome, LocalFace,
-    LostSection, MergedSection, PanelQuery, PrepareCall, Provider, Role, SearchHit, SearchQuery,
-    SectionMerge, Source, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE,
-    EVENT_LOG_PAGE_MODULE, INVOKE_DEADLINE, MAX_INPUT_VALUE_BYTES, MAX_OPERATOR_BYTES,
-    PAGE_PARAM_QUEUE_STATE, PAGE_PARAM_SEARCH, PROVIDER_SLOT, SECTIONS, SOURCE_SLOT,
+    fake_hash, input_within_cap, merge_sections, EntityRef, InvokeCall, InvokeOutcome, LocalFace, LostSection,
+    MergedSection, PanelQuery, PrepareCall, Provider, Role, SearchHit, SearchQuery, SectionMerge, Source,
+    DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS, EVENT_LOG_PAGE, EVENT_LOG_PAGE_MODULE, INVOKE_DEADLINE,
+    MAX_INPUT_VALUE_BYTES, MAX_OPERATOR_BYTES, PAGE_PARAM_QUEUE_STATE, PAGE_PARAM_SEARCH, PROVIDER_SLOT, SECTIONS,
+    SOURCE_SLOT,
 };
 
 use form::items_refusal;

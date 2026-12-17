@@ -4,13 +4,13 @@
 //! on an accepted friendship.
 
 use async_trait::async_trait;
+use controlplane::order;
 use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
     Emphasis, EntityKindDecl, EntityRef, InvokeCall, InvokeOutcome, Link, Manifest, Noun, PageInfo, PanelBody,
     PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchHit, SearchQuery, Then, Tone,
     DEFAULT_PANEL_DEADLINE_MS,
 };
-use controlplane::order;
 use friendsapi::{DIRECTION_INCOMING, DIRECTION_OUTGOING, STATE_ACCEPTED, STATE_PENDING};
 use opsapi::Error;
 use std::sync::Arc;
@@ -47,10 +47,18 @@ impl FriendsAdmin {
     async fn friends(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let id = user_id(req)?;
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let (total, pending, _) =
-            self.svc.store.admin_counts(id, STATE_PENDING, STATE_ACCEPTED).await.map_err(internal)?;
-        let mut rows =
-            self.svc.store.admin_page(id, after.as_ref(), ADMIN_PAGE_SIZE as i64 + 1).await.map_err(internal)?;
+        let (total, pending, _) = self
+            .svc
+            .store
+            .admin_counts(id, STATE_PENDING, STATE_ACCEPTED)
+            .await
+            .map_err(internal)?;
+        let mut rows = self
+            .svc
+            .store
+            .admin_page(id, after.as_ref(), ADMIN_PAGE_SIZE as i64 + 1)
+            .await
+            .map_err(internal)?;
         let next_cursor = if rows.len() > ADMIN_PAGE_SIZE {
             rows.truncate(ADMIN_PAGE_SIZE);
             rows.last().map(|r| cursor(&r.key))
@@ -63,8 +71,12 @@ impl FriendsAdmin {
     /// The tab count: every relation of the user, both states.
     async fn count(&self, req: &PanelQuery) -> Result<i64, Error> {
         let id = user_id(req)?;
-        let (total, _, _) =
-            self.svc.store.admin_counts(id, STATE_PENDING, STATE_ACCEPTED).await.map_err(internal)?;
+        let (total, _, _) = self
+            .svc
+            .store
+            .admin_counts(id, STATE_PENDING, STATE_ACCEPTED)
+            .await
+            .map_err(internal)?;
         Ok(total)
     }
 
@@ -94,7 +106,11 @@ impl FriendsAdmin {
         };
         match self.svc.operator_remove(edge_id, &edge).await? {
             OperatorRemoval::Removed => Ok(InvokeOutcome::Ok {
-                message: format!("{} and {} are no longer friends", label(&edge.requester), label(&edge.addressee)),
+                message: format!(
+                    "{} and {} are no longer friends",
+                    label(&edge.requester),
+                    label(&edge.addressee)
+                ),
                 reveal: None,
                 redirect: None,
             }),
@@ -135,11 +151,15 @@ fn label(p: &Party) -> &str {
 }
 
 fn gone() -> InvokeOutcome {
-    InvokeOutcome::NoOp { message: "The friendship was already removed".to_string() }
+    InvokeOutcome::NoOp {
+        message: "The friendship was already removed".to_string(),
+    }
 }
 
 fn pending_refused() -> Error {
-    Error::invalid(format!("{MODULE}: a pending request is not a friendship; only an accepted one can be removed"))
+    Error::invalid(format!(
+        "{MODULE}: a pending request is not a friendship; only an accepted one can be removed"
+    ))
 }
 
 /// The remove modal: a Danger confirm with an optional reason, no impact lines.
@@ -181,7 +201,11 @@ pub(crate) fn parse_cursor(raw: &str) -> Result<AdminCursor, Error> {
     if ![STATE_ACCEPTED, STATE_PENDING].contains(&state) || !is_cursor_time(created_at) || !is_uuid_text(edge_id) {
         return Err(invalid());
     }
-    Ok(AdminCursor { state: state.to_string(), created_at: created_at.to_string(), edge_id: edge_id.to_string() })
+    Ok(AdminCursor {
+        state: state.to_string(),
+        created_at: created_at.to_string(),
+        edge_id: edge_id.to_string(),
+    })
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
@@ -219,25 +243,37 @@ pub(crate) fn state_cell(state: &str, requester_is_user: bool) -> Cell {
     let (value, tone) = if state == STATE_ACCEPTED {
         (STATE_ACCEPTED.to_string(), Tone::Ok)
     } else {
-        let direction = if requester_is_user { DIRECTION_OUTGOING } else { DIRECTION_INCOMING };
+        let direction = if requester_is_user {
+            DIRECTION_OUTGOING
+        } else {
+            DIRECTION_INCOMING
+        };
         (format!("{state} ({direction})"), Tone::Info)
     };
-    Cell { tone: Some(tone), ..text(CellKind::Badge, value) }
+    Cell {
+        tone: Some(tone),
+        ..text(CellKind::Badge, value)
+    }
 }
 
 /// The User cell: the other user's id, linked to its entity page, which the portal draws as
 /// its label.
 pub(crate) fn user_cell(other_id: &str) -> Cell {
     Cell {
-        link: Some(Link::Entity(EntityRef { kind: KIND.to_string(), id: other_id.to_string() })),
+        link: Some(Link::Entity(EntityRef {
+            kind: KIND.to_string(),
+            id: other_id.to_string(),
+        })),
         ..text(CellKind::User, other_id)
     }
 }
 
 fn friendship_row(e: &AdminEdge) -> Row {
     Row {
-        entity: (e.key.state == STATE_ACCEPTED)
-            .then(|| EntityRef { kind: FRIENDSHIP_KIND.to_string(), id: e.key.edge_id.clone() }),
+        entity: (e.key.state == STATE_ACCEPTED).then(|| EntityRef {
+            kind: FRIENDSHIP_KIND.to_string(),
+            id: e.key.edge_id.clone(),
+        }),
         cells: vec![
             user_cell(&e.other_id),
             state_cell(&e.key.state, e.requester_is_user),
@@ -280,7 +316,12 @@ pub(crate) fn friends_body(rows: &[AdminEdge], total: i64, pending: i64, next_cu
 
 /// The "Friends purges pending" attention item over friends' purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Friends purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Friends purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {

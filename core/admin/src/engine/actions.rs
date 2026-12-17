@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use controlplane::{
-    decode_field, encode_field, ActionDecl, ActionPoint, Banner, ConfirmSpec, ControlPlane, EntityRef, Field, FieldKind,
-    FormMode, FormSpec, InvokeOutcome, Link, Manifest, PanelBody, PrepareCall, Primitive, ReasonReq, SecretReveal, Then,
-    MAX_ITEM_BYTES, MAX_SELECTED,
+    decode_field, encode_field, ActionDecl, ActionPoint, Banner, ConfirmSpec, ControlPlane, EntityRef, Field,
+    FieldKind, FormMode, FormSpec, InvokeOutcome, Link, Manifest, PanelBody, PrepareCall, Primitive, ReasonReq,
+    SecretReveal, Then, MAX_ITEM_BYTES, MAX_SELECTED,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -158,7 +158,10 @@ pub(crate) fn parse_entity(raw: &str) -> Option<EntityRef> {
     if kind.is_empty() || id.is_empty() {
         return None;
     }
-    Some(EntityRef { kind: kind.to_string(), id: id.to_string() })
+    Some(EntityRef {
+        kind: kind.to_string(),
+        id: id.to_string(),
+    })
 }
 
 /// A bound element id the portal forwards: non-empty, at most [`MAX_ITEM_BYTES`] bytes, no
@@ -221,7 +224,12 @@ pub(crate) async fn prepare(face: &dyn ControlPlane, req: PrepareCall) -> Prepar
 /// provider error keeps its status, and a variant other than `declared`'s or a form that
 /// fails `form_spec_errors` is a 503. There is no fallback to the declared spec.
 pub(crate) fn prepared_spec(declared: &Then, prepared: Prepared) -> Result<StoredSpec, (StatusCode, String)> {
-    let unusable = |why: String| (StatusCode::SERVICE_UNAVAILABLE, format!("This action cannot be opened: {why}"));
+    let unusable = |why: String| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("This action cannot be opened: {why}"),
+        )
+    };
     match (declared, prepared) {
         (_, Prepared::TimedOut) => Err((
             StatusCode::GATEWAY_TIMEOUT,
@@ -232,7 +240,10 @@ pub(crate) fn prepared_spec(declared: &Then, prepared: Prepared) -> Result<Store
         (Then::Form(_), Prepared::Then(Then::Form(form))) => {
             let errors = controlplane::form_spec_errors(&form);
             if errors.is_empty() {
-                Ok(StoredSpec::Form { form: Box::new(form), chrome: Chrome::default() })
+                Ok(StoredSpec::Form {
+                    form: Box::new(form),
+                    chrome: Chrome::default(),
+                })
             } else {
                 Err(unusable(errors.join("; ")))
             }
@@ -368,7 +379,9 @@ pub(crate) fn classify_click(row: Option<&FormRow>, who: &Claimant, now: i64) ->
     if !matches_claimant(row, who) {
         return Claim::Reject;
     }
-    let recently_consumed = row.consumed_at.is_some_and(|at| at >= now - micros(CLICK_REPEAT_WINDOW));
+    let recently_consumed = row
+        .consumed_at
+        .is_some_and(|at| at >= now - micros(CLICK_REPEAT_WINDOW));
     if (row.consumed_at.is_none() && held(row, now)) || recently_consumed {
         return Claim::Repeated;
     }
@@ -390,7 +403,10 @@ pub(crate) fn click_row_id(who: &Claimant, entity: Option<&EntityRef>, item: Opt
 /// A click's `request_id`: stable across a released claim's retry, new after a deliberate
 /// repeat (`generation`) or a re-inserted row (`incarnation`).
 pub(crate) fn click_request_id(row: &FormRow) -> String {
-    format!("click:{}", sha256_hex(&[&row.id, &row.incarnation, &row.generation.to_string()]))
+    format!(
+        "click:{}",
+        sha256_hex(&[&row.id, &row.incarnation, &row.generation.to_string()])
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -421,7 +437,11 @@ pub(crate) fn check_form_keys(spec: &StoredSpec, body: &[(String, String)]) -> R
                     || (matches!(f.kind, FieldKind::Money(_)) && money_currency_key(&f.key) == key)
             })
     };
-    let repeats = |key: &str| fields.iter().any(|f| f.key == key && matches!(f.kind, FieldKind::Multi(_)));
+    let repeats = |key: &str| {
+        fields
+            .iter()
+            .any(|f| f.key == key && matches!(f.kind, FieldKind::Multi(_)))
+    };
     check_keys(body, allowed, repeats)
 }
 
@@ -500,7 +520,9 @@ pub(crate) fn build_submission(
 ) -> Result<Submission, BTreeMap<String, String>> {
     let mut errors = BTreeMap::new();
     let mut input = BTreeMap::new();
-    let reason = first(body, FIELD_REASON).map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+    let reason = first(body, FIELD_REASON)
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty());
     let mut expected_revision = None;
     match spec {
         StoredSpec::Form { form, .. } => {
@@ -508,7 +530,11 @@ pub(crate) fn build_submission(
                 if field.kind == FieldKind::RequestId {
                     continue;
                 }
-                let raw = if field.readonly { field.default.clone() } else { posted_raw(field, body) };
+                let raw = if field.readonly {
+                    field.default.clone()
+                } else {
+                    posted_raw(field, body)
+                };
                 let Some(raw) = raw else {
                     if field.required && !field.readonly {
                         errors.insert(field.key.clone(), "required".to_string());
@@ -543,7 +569,11 @@ pub(crate) fn build_submission(
         StoredSpec::Click => {}
     }
     if errors.is_empty() {
-        Ok(Submission { input, expected_revision, reason })
+        Ok(Submission {
+            input,
+            expected_revision,
+            reason,
+        })
     } else {
         Err(errors)
     }
@@ -609,7 +639,11 @@ pub(crate) async fn record(
     let evt = controlplane::events::AdminAction {
         actor: operator.login.clone(),
         action: format!("{}.{}", req.module, req.action),
-        target: req.entity.as_ref().map(|e| format!("{}:{}", e.kind, e.id)).unwrap_or_default(),
+        target: req
+            .entity
+            .as_ref()
+            .map(|e| format!("{}:{}", e.kind, e.id))
+            .unwrap_or_default(),
         detail: audit_detail(invoked, req.items.len(), req.reason.as_deref()),
     };
     st.emit_action(&evt).await
@@ -638,7 +672,11 @@ pub(crate) fn audit_detail(invoked: &Invoked, items: usize, reason: Option<&str>
         Invoked::Failed(error) if error.msg.is_empty() => format!("failed: {}", status_name(error.status)),
         Invoked::Failed(error) => format!("failed: {} {}", status_name(error.status), error.msg),
     };
-    let mut detail = if items > 0 { format!("{items} items: {outcome}") } else { outcome };
+    let mut detail = if items > 0 {
+        format!("{items} items: {outcome}")
+    } else {
+        outcome
+    };
     if let Some(reason) = reason {
         detail.push_str(" — reason: ");
         detail.push_str(reason);

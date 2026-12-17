@@ -40,7 +40,11 @@ pub(crate) fn lock_key(character_id: &str) -> i64 {
         .collect();
     let normalized: &[u8] = if hex.len() == 32 { &hex } else { character_id.as_bytes() };
     let mut h = OFFSET_BASIS;
-    for b in b"inventory.character/".iter().copied().chain(normalized.iter().copied()) {
+    for b in b"inventory.character/"
+        .iter()
+        .copied()
+        .chain(normalized.iter().copied())
+    {
         h ^= b as u64;
         h = h.wrapping_mul(PRIME);
     }
@@ -101,7 +105,9 @@ impl Inner {
     /// insert (check + insert one atomic unit). Validating on the read also covers
     /// values written straight via psql, which bypass any service-side check.
     pub(crate) async fn grant_starter(&self, conn: &mut PgConnection, character_id: &str) -> Result<(), bus::Error> {
-        lock_character(conn, character_id).await.map_err(bus::Error::transport)?;
+        lock_character(conn, character_id)
+            .await
+            .map_err(bus::Error::transport)?;
         let tombstoned: Option<i32> =
             sqlx::query_scalar("SELECT 1 FROM inventory.wiped_characters WHERE character_id = $1::uuid")
                 .bind(character_id)
@@ -165,7 +171,9 @@ impl Inner {
         character_id: &str,
         user_id: &str,
     ) -> Result<(), bus::Error> {
-        lock_character(conn, character_id).await.map_err(bus::Error::transport)?;
+        lock_character(conn, character_id)
+            .await
+            .map_err(bus::Error::transport)?;
         sqlx::query(
             "INSERT INTO inventory.character_owners (character_id, user_id) \
              SELECT $1::uuid, $2::uuid \
@@ -189,14 +197,14 @@ impl Inner {
     /// row (see the growth-cost note on `grant_starter` above) — this is the only
     /// writer of `inventory.wiped_characters`.
     pub(crate) async fn wipe_character(&self, conn: &mut PgConnection, character_id: &str) -> Result<(), bus::Error> {
-        lock_character(conn, character_id).await.map_err(bus::Error::transport)?;
-        sqlx::query(
-            "INSERT INTO inventory.wiped_characters (character_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING",
-        )
-        .bind(character_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(bus::Error::transport)?;
+        lock_character(conn, character_id)
+            .await
+            .map_err(bus::Error::transport)?;
+        sqlx::query("INSERT INTO inventory.wiped_characters (character_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
+            .bind(character_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(bus::Error::transport)?;
         sqlx::query("DELETE FROM inventory.character_owners WHERE character_id = $1::uuid")
             .bind(character_id)
             .execute(&mut *conn)
@@ -326,11 +334,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;
@@ -368,11 +372,7 @@ pub(crate) const GRANTS_PRUNE_BATCH: i64 = 256;
 pub(crate) struct GrantsPruneHandler;
 
 impl TxHandler for GrantsPruneHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;

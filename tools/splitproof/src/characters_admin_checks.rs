@@ -65,10 +65,18 @@ pub(super) fn text(html: &str) -> String {
 
 /// One table's header labels and its body rows' cells (raw inner html), in order.
 pub(super) fn table(html: &str) -> (Vec<String>, Vec<(String, Vec<String>)>) {
-    let headers = elements(first_inner(html, "thead"), "th").iter().map(|(_, h)| text(h)).collect();
+    let headers = elements(first_inner(html, "thead"), "th")
+        .iter()
+        .map(|(_, h)| text(h))
+        .collect();
     let rows = elements(first_inner(html, "tbody"), "tr")
         .iter()
-        .map(|(open, row)| (attr(open, "data-href"), elements(row, "td").iter().map(|(_, c)| c.to_string()).collect()))
+        .map(|(open, row)| {
+            (
+                attr(open, "data-href"),
+                elements(row, "td").iter().map(|(_, c)| c.to_string()).collect(),
+            )
+        })
         .collect();
     (headers, rows)
 }
@@ -91,21 +99,48 @@ pub(super) async fn get(admin: &reqwest::Client, url: &str) -> Result<(u16, Stri
 /// Break run (a full splitproof run, then reverted): admin-svc without its `characters` peer
 /// (`cmd/admin-svc/src/lib.rs`) turned CH1-CH4 red in the split, the monolith green
 /// (2026-11-22, admin-control-plane-redesign step 16e).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[CH0{tag}] characters admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[CH0{tag}] characters admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let (pid, token) = register_capture(ctx, front, &format!("ch-{nonce}@test.local"), "ChA").await?;
     // Created in reverse name order, so the creation-order assertion in CH2 fails on a name sort.
     let (one, two) = (format!("ChZed-{nonce}"), format!("ChAda-{nonce}"));
-    let one_id = create_character(ctx, front, &token, &one).await.context("create ChZed")?;
-    let two_id = create_character(ctx, front, &token, &two).await.context("create ChAda")?;
-    let owned = count_of(pool, "SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid", &pid).await;
+    let one_id = create_character(ctx, front, &token, &one)
+        .await
+        .context("create ChZed")?;
+    let two_id = create_character(ctx, front, &token, &two)
+        .await
+        .context("create ChAda")?;
+    let owned = count_of(
+        pool,
+        "SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid",
+        &pid,
+    )
+    .await;
     if owned != 2 {
         bail!("fixture: user {pid} owns {owned} characters, expected 2");
     }
@@ -113,18 +148,36 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // [CH1] the entity page draws the Characters tab, selected, and points its slots at characters.
     let entity = format!("entity=user%3A{pid}");
     let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{pid}?tab=characters")).await?;
-    let tabs: Vec<_> = elements(&page, "button").into_iter().filter(|(open, _)| attr(open, "class") == "tab on").collect();
-    let tab_href = tabs.first().map(|(open, _)| attr(open, "data-href")).unwrap_or_default();
+    let tabs: Vec<_> = elements(&page, "button")
+        .into_iter()
+        .filter(|(open, _)| attr(open, "class") == "tab on")
+        .collect();
+    let tab_href = tabs
+        .first()
+        .map(|(open, _)| attr(open, "data-href"))
+        .unwrap_or_default();
     let tab_label = tabs.first().map(|(_, inner)| text(inner)).unwrap_or_default();
     let hx = attr_values(&page, "hx-get");
     let want = |c: &str| format!("/admin/_panel/characters/{c}?{entity}");
     let slot = |c: &str| hx.iter().find(|u| **u == want(c)).cloned();
     let (list_url, fact_url, count_url) = (slot("characters"), slot("fact.count"), slot("tab.count"));
-    p.check(&format!("[CH1{tag}] entity page selects the Characters tab and slots the three characters panels"),
-        page_code == 200 && tabs.len() == 1 && tab_href == format!("/admin/e/user/{pid}?tab=characters")
-            && tab_label == "Characters" && list_url.is_some() && fact_url.is_some() && count_url.is_some(),
-        format!("status={page_code} tabs_on={} href={tab_href:?} label={tab_label:?} characters={} fact={} count={}",
-            tabs.len(), list_url.is_some(), fact_url.is_some(), count_url.is_some()));
+    p.check(
+        &format!("[CH1{tag}] entity page selects the Characters tab and slots the three characters panels"),
+        page_code == 200
+            && tabs.len() == 1
+            && tab_href == format!("/admin/e/user/{pid}?tab=characters")
+            && tab_label == "Characters"
+            && list_url.is_some()
+            && fact_url.is_some()
+            && count_url.is_some(),
+        format!(
+            "status={page_code} tabs_on={} href={tab_href:?} label={tab_label:?} characters={} fact={} count={}",
+            tabs.len(),
+            list_url.is_some(),
+            fact_url.is_some(),
+            count_url.is_some()
+        ),
+    );
 
     // [CH2] the tab panel: the four columns, both characters in creation order, each Created cell
     // the stored instant as the UTC RFC3339 text (read back with the same SQL the provider uses).
@@ -143,28 +196,47 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (headers, rows) = table(&list);
     let row_ok = |row: Option<&(String, Vec<String>)>, name: &str, id: &str, at: &str| {
         row.is_some_and(|(_, cells)| {
-            cells.len() == 4 && text(&cells[0]) == name && text(&cells[1]) == "mage" && text(&cells[2]) == at
+            cells.len() == 4
+                && text(&cells[0]) == name
+                && text(&cells[1]) == "mage"
+                && text(&cells[2]) == at
                 && cells[3] == format!("<span class=\"mono muted\">{id}</span>")
         })
     };
-    p.check(&format!("[CH2{tag}] Characters tab panel lists both characters through the characters provider"),
-        list_code == 200 && attr(&list, "data-state") == "ok"
+    p.check(
+        &format!("[CH2{tag}] Characters tab panel lists both characters through the characters provider"),
+        list_code == 200
+            && attr(&list, "data-state") == "ok"
             && headers == ["Name", "Class", "Created", "Character id"]
-            && rows.len() == 2 && row_ok(rows.first(), &one, &one_id, &one_at) && row_ok(rows.get(1), &two, &two_id, &two_at),
-        format!("status={list_code} state={:?} headers={headers:?} rows={:?} body={}",
-            attr(&list, "data-state"), rows.iter().map(|(_, c)| c.iter().map(|x| text(x)).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            cut(&list)));
+            && rows.len() == 2
+            && row_ok(rows.first(), &one, &one_id, &one_at)
+            && row_ok(rows.get(1), &two, &two_id, &two_at),
+        format!(
+            "status={list_code} state={:?} headers={headers:?} rows={:?} body={}",
+            attr(&list, "data-state"),
+            rows.iter()
+                .map(|(_, c)| c.iter().map(|x| text(x)).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            cut(&list)
+        ),
+    );
 
     // [CH3] the summary fact and the tab count.
     let fact_url = fact_url.unwrap_or_else(|| want("fact.count"));
     let count_url = count_url.unwrap_or_else(|| want("tab.count"));
     let (fact_code, fact) = get(admin, &format!("{front}{fact_url}")).await?;
     let (count_code, count) = get(admin, &format!("{front}{count_url}")).await?;
-    p.check(&format!("[CH3{tag}] summary fact reads 2 characters with the swords icon; tab count is 2"),
-        fact_code == 200 && attr(&fact, "data-state") == "ok" && text(&fact) == "2 characters"
+    p.check(
+        &format!("[CH3{tag}] summary fact reads 2 characters with the swords icon; tab count is 2"),
+        fact_code == 200
+            && attr(&fact, "data-state") == "ok"
+            && text(&fact) == "2 characters"
             && fact.contains(r#"<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/>"#)
-            && count_code == 200 && attr(&count, "data-state") == "ok" && count.contains(r#"<span class="count">2</span>"#),
-        format!("fact={fact_code} {:?} count={count_code} {:?}", cut(&fact), cut(&count)));
+            && count_code == 200
+            && attr(&count, "data-state") == "ok"
+            && count.contains(r#"<span class="count">2</span>"#),
+        format!("fact={fact_code} {:?} count={count_code} {:?}", cut(&fact), cut(&count)),
+    );
 
     // [CH4] the users list (accounts) draws the Characters column from the characters provider.
     let (users_code, users) = get(admin, &format!("{front}/admin/_panel/accounts/users?q={pid}")).await?;
@@ -175,11 +247,19 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         (Some((_, cells)), Some(i)) => cells.get(i).map(|c| text(c)),
         _ => None,
     };
-    p.check(&format!("[CH4{tag}] users list row for the user shows 2 in the Characters column"),
-        users_code == 200 && attr(&users, "data-state") == "ok" && rows.len() == 1
+    p.check(
+        &format!("[CH4{tag}] users list row for the user shows 2 in the Characters column"),
+        users_code == 200
+            && attr(&users, "data-state") == "ok"
+            && rows.len() == 1
             && row.is_some_and(|(href, cells)| *href == format!("/admin/e/user/{pid}") && cells.len() == headers.len())
             && cell.as_deref() == Some("2"),
-        format!("status={users_code} state={:?} headers={headers:?} rows={} col={col:?} cell={cell:?} body={}",
-            attr(&users, "data-state"), rows.len(), cut(&users)));
+        format!(
+            "status={users_code} state={:?} headers={headers:?} rows={} col={col:?} cell={cell:?} body={}",
+            attr(&users, "data-state"),
+            rows.len(),
+            cut(&users)
+        ),
+    );
     Ok(())
 }

@@ -20,14 +20,32 @@ type Drawn = (String, String, String);
 /// - admin-svc without its `friends` peer (`cmd/admin-svc/src/lib.rs`): FA1-FA3 red as new in the
 ///   split (the tab slot is not drawn and the panel and count URLs answer 404), FA1m-FA3m green,
 ///   0 changed and 0 stale (2026-11-22, step 17t).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[FA0{tag}] friends admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[FA0{tag}] friends admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let a = friends_user(ctx, front, &format!("fa-a-{nonce}@test.local"), &format!("FaA{nonce}")).await?;
     let b = friends_user(ctx, front, &format!("fa-b-{nonce}@test.local"), &format!("FaB{nonce}")).await?;
@@ -119,7 +137,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && attr(&count, "data-state") == "ok"
             && count.contains(r#"<span class="count">2</span>"#)
             && a_meta.as_deref() == Some("2 · 1 pending"),
-        format!("count_status={count_code} count_body={:?} meta={a_meta:?} panel_text={:?}", cut(&count), cut(&text(&a_body))),
+        format!(
+            "count_status={count_code} count_body={:?} meta={a_meta:?} panel_text={:?}",
+            cut(&count),
+            cut(&text(&a_body))
+        ),
     );
     Ok(())
 }
@@ -151,7 +173,9 @@ fn meta(html: &str) -> Option<String> {
 
 /// The drawn rows without their raw html, for a failure detail: (user text, href, badge).
 fn shown(rows: &[Drawn]) -> Vec<(String, Vec<String>, String)> {
-    rows.iter().map(|(cell, user, badge)| (user.clone(), attr_values(cell, "href"), badge.clone())).collect()
+    rows.iter()
+        .map(|(cell, user, badge)| (user.clone(), attr_values(cell, "href"), badge.clone()))
+        .collect()
 }
 
 /// GET one Friends tab panel: (status, body, rows). The User and State cells are found by their

@@ -1,11 +1,11 @@
 use super::cli::{parse, Command, Topology};
 use super::control::{self, ControlServer};
-use super::supervisor::{client_command, service_specs};
 #[cfg(windows)]
 use super::supervisor::wait_for_terminal;
+use super::supervisor::{client_command, service_specs};
 use processctl::{
-    observe_process_identity, EnvironmentSnapshot, FleetState, FleetStatus, ManagedProcess,
-    ProcessIdentity, StartMarker, StateStore,
+    observe_process_identity, EnvironmentSnapshot, FleetState, FleetStatus, ManagedProcess, ProcessIdentity,
+    StartMarker, StateStore,
 };
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -39,13 +39,9 @@ fn up_defaults_to_monolith_and_switches_topology() {
 
 #[test]
 fn secret_capable_cli_environment_overrides_are_rejected() {
-    let error = parse([
-        "up".into(),
-        "--env".into(),
-        "DATABASE_URL=postgres://secret".into(),
-    ])
-    .unwrap_err()
-    .to_string();
+    let error = parse(["up".into(), "--env".into(), "DATABASE_URL=postgres://secret".into()])
+        .unwrap_err()
+        .to_string();
     assert!(!error.contains("secret"));
 }
 
@@ -124,9 +120,7 @@ fn client_commands_surface_terminal_cleanup_uncertainty_without_contact() {
 
     let mut cleanup_failed = FleetState::new("cleanup-failed-test", "split").unwrap();
     cleanup_failed.set_status(FleetStatus::Failed);
-    cleanup_failed
-        .record_failure("cleanup", Some("orphan-svc"))
-        .unwrap();
+    cleanup_failed.record_failure("cleanup", Some("orphan-svc")).unwrap();
     cleanup_failed.push_process(failed_process("orphan-svc"));
     cleanup_failed.set_supervisor(unusable_supervisor.clone());
     cleanup_failed.set_control_endpoint(Some(PathBuf::from("unusable-control-endpoint")));
@@ -158,11 +152,7 @@ fn client_commands_require_control_data_for_nonterminal_state() {
     let directory = test_directory("active-missing-control");
     let store = StateStore::new(directory.join("state.json"));
 
-    for status in [
-        FleetStatus::Starting,
-        FleetStatus::Running,
-        FleetStatus::Stopping,
-    ] {
+    for status in [FleetStatus::Starting, FleetStatus::Running, FleetStatus::Stopping] {
         let mut state = FleetState::new("active-test", "monolith").unwrap();
         state.set_status(status);
         store.write_atomic(&state).unwrap();
@@ -191,36 +181,19 @@ fn topology_specs_are_isolated_and_unknown_overrides_fail_closed() {
         ("ACCOUNTS_OPEN_REGISTRATION".into(), "0".into()),
         ("PORT".into(), ":9999".into()),
     ]);
-    let monolith = service_specs(
-        Topology::Monolith,
-        "postgres://typed",
-        &cert,
-        &key,
-        &environment,
-    );
+    let monolith = service_specs(Topology::Monolith, "postgres://typed", &cert, &key, &environment);
     assert_eq!(monolith.len(), 1);
     assert_eq!(monolith[0].name, "monolith");
     assert!(!monolith[0].env.contains_key("HTTP_PROXY"));
     assert!(!monolith[0].env.contains_key("CARGO_HOME"));
-    assert_eq!(
-        monolith[0].env.get("PORT").map(String::as_str),
-        Some("127.0.0.1:8080")
-    );
+    assert_eq!(monolith[0].env.get("PORT").map(String::as_str), Some("127.0.0.1:8080"));
     assert_eq!(
         monolith[0].env.get("ACCOUNTS_OPEN_REGISTRATION").map(String::as_str),
         Some("0")
     );
 
-    let split = service_specs(
-        Topology::Split,
-        "postgres://typed",
-        &cert,
-        &key,
-        &environment,
-    );
-    assert!(split
-        .iter()
-        .all(|service| !service.env.contains_key("HTTP_PROXY")));
+    let split = service_specs(Topology::Split, "postgres://typed", &cert, &key, &environment);
+    assert!(split.iter().all(|service| !service.env.contains_key("HTTP_PROXY")));
 
     assert_eq!(
         split
@@ -305,10 +278,7 @@ fn retry_control_unix(
 #[cfg(windows)]
 #[test]
 fn owner_only_control_pipe_round_trips_and_rejects_wrong_supervisor() {
-    let endpoint = PathBuf::from(format!(
-        r"\\.\pipe\gamebackend-devctl-test-{}",
-        std::process::id()
-    ));
+    let endpoint = PathBuf::from(format!(r"\\.\pipe\gamebackend-devctl-test-{}", std::process::id()));
     let identity = observe_process_identity(std::process::id()).unwrap();
     let mut fleet = FleetState::new("control-test", "monolith").unwrap();
     fleet.set_supervisor(identity.clone());
@@ -348,8 +318,7 @@ fn partial_control_frame_cannot_hang_server_drop() {
 #[test]
 fn control_bind_is_ready_and_duplicate_bind_fails() {
     let (endpoint, identity, state, stop) = control_fixture("bind");
-    let server =
-        ControlServer::bind(endpoint.clone(), Arc::clone(&state), Arc::clone(&stop)).unwrap();
+    let server = ControlServer::bind(endpoint.clone(), Arc::clone(&state), Arc::clone(&stop)).unwrap();
     assert!(control::request(&endpoint, "status", &identity).is_ok());
     let duplicate = ControlServer::bind(endpoint.clone(), state, stop);
     assert!(duplicate.is_err());
@@ -409,12 +378,10 @@ fn down_waits_for_stopped_checkpoint_and_reports_failed_cleanup() {
     store.write_atomic(&state).unwrap();
     // The Failed state is already on disk; the budget only guards against a
     // starved file read misreporting as a timeout instead of "shutdown failed".
-    assert!(
-        wait_for_terminal(&store, &supervisor, Duration::from_secs(5))
-            .unwrap_err()
-            .to_string()
-            .contains("shutdown failed")
-    );
+    assert!(wait_for_terminal(&store, &supervisor, Duration::from_secs(5))
+        .unwrap_err()
+        .to_string()
+        .contains("shutdown failed"));
 }
 
 fn test_directory(name: &str) -> PathBuf {

@@ -53,13 +53,24 @@ pub(super) fn assertions<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
     Box::pin(async move {
         if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-            p.check(&format!("[NA0{tag}] notifications admin pass completes"), false, format!("{e:#}"));
+            p.check(
+                &format!("[NA0{tag}] notifications admin pass completes"),
+                false,
+                format!("{e:#}"),
+            );
         }
         Ok(())
     })
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let b = grant_target(ctx, front).await?;
     let title = format!("Splitproof notice {nonce}");
@@ -97,7 +108,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let slots = page_hx.contains(&panel_url) && page_hx.contains(&count_url);
     let Some(notify_url) = notify_url else {
         // NA2 and NA3 post or compare the Notify form: without it all three are red, never absent.
-        let why = format!("page={page_code}: no notifications/notify action on B's page; hx-get={page_hx:?} body={}", cut(&page));
+        let why = format!(
+            "page={page_code}: no notifications/notify action on B's page; hx-get={page_hx:?} body={}",
+            cut(&page)
+        );
         for (i, name) in NAMES.iter().enumerate() {
             p.check(&format!("[NA{}{tag}] {name}", i + 1), false, why.clone());
         }
@@ -163,11 +177,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
     .await;
     let (na2_ok, na2_detail) = na2.unwrap_or_else(|e| (false, format!("{e:#}")));
-    p.check(
-        &format!("[NA2{tag}] {}", NAMES[1]),
-        na2_ok,
-        na2_detail,
-    );
+    p.check(&format!("[NA2{tag}] {}", NAMES[1]), na2_ok, na2_detail);
 
     // [NA3] the user menu's "Send notification" (notifications/send, the users row action) and
     // the Inbox panel tool (notifications/inbox.send) open the same form as Notify, each bound
@@ -187,7 +197,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let want = opened[0].1.clone();
     let same = opened.iter().all(|(id, s)| {
         s.as_ref().is_some_and(|s| {
-            Some(&s.form) == want.as_ref().map(|w| &w.form) && s.post_url == format!("/admin/_action/notifications/{id}") && s.shows_id
+            Some(&s.form) == want.as_ref().map(|w| &w.form)
+                && s.post_url == format!("/admin/_action/notifications/{id}")
+                && s.shows_id
         })
     });
     let form_ok = want.as_ref().is_some_and(|w| {
@@ -201,7 +213,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     p.check(
         &format!("[NA3{tag}] {}", NAMES[2]),
         menu_code == 200 && text(&menu).contains("Send notification") && same && form_ok,
-        format!("menu={menu_code} send_url={send_url:?} tool_url={tool_url:?} opened={opened:?} menu_body={}", cut(&menu)),
+        format!(
+            "menu={menu_code} send_url={send_url:?} tool_url={tool_url:?} opened={opened:?} menu_body={}",
+            cut(&menu)
+        ),
     );
     Ok(())
 }
@@ -224,13 +239,19 @@ struct Shape {
 }
 
 fn shape(o: &Opened) -> Shape {
-    let h2 = o.html.find("<h2>").and_then(|at| o.html[at..].find("</h2>").map(|len| text(&o.html[at..at + len])));
+    let h2 = o
+        .html
+        .find("<h2>")
+        .and_then(|at| o.html[at..].find("</h2>").map(|len| text(&o.html[at..at + len])));
     let labels = o
         .html
         .match_indices(r#"<label class="fl">"#)
         .filter_map(|(at, _)| o.html[at..].find("</label>").map(|len| text(&o.html[at..at + len])))
         .collect();
-    let names = attr_values(&o.html, "name").into_iter().filter(|n| n != "_csrf" && n != "_form").collect();
+    let names = attr_values(&o.html, "name")
+        .into_iter()
+        .filter(|n| n != "_csrf" && n != "_form")
+        .collect();
     let submit = o
         .html
         .find(r#"<button type="submit""#)
@@ -252,10 +273,21 @@ fn action_url(hx: &[String], id: &str, b: &str) -> Option<String> {
 async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened> {
     let (code, html) = get(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&html);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&html));
+        bail!(
+            "open {url}: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&html)
+        );
     }
     Ok(Opened { html, csrf, form_id })
 }
@@ -263,14 +295,30 @@ async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened>
 /// POST the form instance `o` to `notifications/{action}` as the browser posts it, then
 /// follow the PRG's `Location` and read the flash toast. Answers (status, toast text); the
 /// toast is empty on a redirect that carries none, and is the answer's text without one.
-async fn post(admin: &reqwest::Client, front: &str, action: &str, o: &Opened, title: &str, body: &str) -> Result<(u16, String)> {
+async fn post(
+    admin: &reqwest::Client,
+    front: &str,
+    action: &str,
+    o: &Opened,
+    title: &str,
+    body: &str,
+) -> Result<(u16, String)> {
     let r = admin
         .post(format!("{front}/admin/_action/notifications/{action}"))
-        .form(&[("_csrf", o.csrf.as_str()), ("_form", o.form_id.as_str()), ("title", title), ("body", body)])
+        .form(&[
+            ("_csrf", o.csrf.as_str()),
+            ("_form", o.form_id.as_str()),
+            ("title", title),
+            ("body", body),
+        ])
         .send()
         .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));
@@ -293,7 +341,9 @@ async fn release(pool: &PgPool, form_id: &str) -> Result<u64> {
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
 fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else { return String::new() };
+    let Some(at) = html.find("<div data-toast") else {
+        return String::new();
+    };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])
@@ -315,9 +365,13 @@ fn timeline(html: &str) -> Vec<(String, String)> {
         let list = &html[at..];
         let list = &list[..list.find("</ul>").unwrap_or(list.len())];
         for item in list.split("<li>").skip(1) {
-            let title = item.find("<b>").and_then(|s| item[s..].find("</b>").map(|len| text(&item[s..s + len])));
+            let title = item
+                .find("<b>")
+                .and_then(|s| item[s..].find("</b>").map(|len| text(&item[s..s + len])));
             let open = r#"<div class="meta">"#;
-            let detail = item.find(open).and_then(|s| item[s..].find("</div>").map(|len| text(&item[s..s + len])));
+            let detail = item
+                .find(open)
+                .and_then(|s| item[s..].find("</div>").map(|len| text(&item[s..s + len])));
             out.push((title.unwrap_or_default(), detail.unwrap_or_default()));
         }
     }

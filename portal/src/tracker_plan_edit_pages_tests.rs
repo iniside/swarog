@@ -14,7 +14,9 @@ fn plan(f: &Fixture) {
 }
 
 fn version(f: &Fixture) -> i64 {
-    f.gateway.state.lock().unwrap().tracker.documents[0].1["version"].as_i64().unwrap()
+    f.gateway.state.lock().unwrap().tracker.documents[0].1["version"]
+        .as_i64()
+        .unwrap()
 }
 
 /// Posts `form` (the csrf token added) to the plan edit route of `slug`.
@@ -32,7 +34,13 @@ fn edits(f: &Fixture) -> Vec<(i64, Map<String, Value>)> {
         .into_iter()
         .filter(|c| c.path.ends_with("/documents/plan-edit"))
         .map(|c| {
-            let set = c.body["edit"].as_object().unwrap().iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect();
+            let set = c.body["edit"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             (c.body["expected_version"].as_i64().unwrap(), set)
         })
         .collect()
@@ -48,13 +56,27 @@ async fn the_steps_table_shows_order_tags_the_edited_badge_and_removed_steps_las
             rows[0]["edited_after_approval"] = json!(true);
         }
     }
-    assert_eq!(post(&f, "expected_version=1&op=remove&step=1").await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        post(&f, "expected_version=1&op=remove&step=1").await.status(),
+        StatusCode::SEE_OTHER
+    );
     let page = body(f.get("/t/ASH/docs/plan-edit").await).await;
-    assert!(page.contains("<th>#</th><th>Step</th><th>Task</th><th>Tags</th>"), "{page}");
-    assert_eq!(page.matches("edited after approval").count(), 1, "only the flagged step carries the badge: {page}");
+    assert!(
+        page.contains("<th>#</th><th>Step</th><th>Task</th><th>Tags</th>"),
+        "{page}"
+    );
+    assert_eq!(
+        page.matches("edited after approval").count(),
+        1,
+        "only the flagged step carries the badge: {page}"
+    );
     assert!(page.contains(r#"<span class="badge plain mono">core</span>"#), "{page}");
-    let second = page.find(r#"<td class="mono">1</td>"#).expect("the plan's first remaining step has its place");
-    let removed = page.find(r#"1 <span class="badge plain">removed</span>"#).expect("the removed step is marked");
+    let second = page
+        .find(r#"<td class="mono">1</td>"#)
+        .expect("the plan's first remaining step has its place");
+    let removed = page
+        .find(r#"1 <span class="badge plain">removed</span>"#)
+        .expect("the removed step is marked");
     assert!(second < removed, "removed steps come last: {page}");
 }
 
@@ -67,13 +89,24 @@ async fn a_closed_task_stays_when_its_step_is_removed() {
         for rows in state.tracker.doc_steps.values_mut() {
             rows[0]["state"] = json!("done");
         }
-        for item in state.tracker.items.iter_mut().filter(|i| i["title"].as_str().is_some_and(|t| t.starts_with("1:"))) {
+        for item in state
+            .tracker
+            .items
+            .iter_mut()
+            .filter(|i| i["title"].as_str().is_some_and(|t| t.starts_with("1:")))
+        {
             item["state"] = json!("done");
         }
     }
-    assert_eq!(post(&f, "expected_version=1&op=remove&step=1").await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        post(&f, "expected_version=1&op=remove&step=1").await.status(),
+        StatusCode::SEE_OTHER
+    );
     let page = body(f.get("/t/ASH/docs/plan-edit").await).await;
-    assert!(page.contains(r#"<span class="badge ok">done</span>"#), "a done task is not made obsolete: {page}");
+    assert!(
+        page.contains(r#"<span class="badge ok">done</span>"#),
+        "a done task is not made obsolete: {page}"
+    );
     assert!(page.matches(">obsolete<").count() == 0, "{page}");
 }
 
@@ -82,12 +115,24 @@ async fn the_edit_panel_shows_only_for_a_structured_plan_and_a_writer() {
     let f = fixture(false).await;
     plan(&f);
     let page = body(f.get("/t/ASH/docs/plan-edit").await).await;
-    for form in ["Set section", "Remove section", "Add step", "Set step tags", "Move or remove step"] {
+    for form in [
+        "Set section",
+        "Remove section",
+        "Add step",
+        "Set step tags",
+        "Move or remove step",
+    ] {
         assert!(page.contains(&format!(r#"aria-label="{form}""#)), "{form}: {page}");
     }
     assert!(page.contains(r#"name="expected_version" value="1""#), "{page}");
-    assert!(page.contains("<option>Why</option>") && !page.contains("<option>Steps</option>"), "{page}");
-    assert!(page.contains(r#"<option value="">(first)</option><option>1</option><option>2</option>"#), "{page}");
+    assert!(
+        page.contains("<option>Why</option>") && !page.contains("<option>Steps</option>"),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"<option value="">(first)</option><option>1</option><option>2</option>"#),
+        "{page}"
+    );
 
     let anonymous = body(f.get_anon("/t/ASH/docs/plan-edit").await).await;
     assert!(!anonymous.contains(r#"id="edit-plan""#), "signed out: {anonymous}");
@@ -100,10 +145,15 @@ async fn the_edit_panel_shows_only_for_a_structured_plan_and_a_writer() {
     {
         let mut state = f.gateway.state.lock().unwrap();
         state.tracker.add_project("ASH", "Ashfall", true);
-        state.tracker.add_document("ASH", "old-plan", "plan", "draft", "Old", "Body");
+        state
+            .tracker
+            .add_document("ASH", "old-plan", "plan", "draft", "Old", "Body");
     }
     let legacy = body(f.get("/t/ASH/docs/old-plan").await).await;
-    assert!(!legacy.contains(r#"id="edit-plan""#), "a plan not stored with its structure: {legacy}");
+    assert!(
+        !legacy.contains(r#"id="edit-plan""#),
+        "a plan not stored with its structure: {legacy}"
+    );
 }
 
 #[tokio::test]
@@ -146,11 +196,25 @@ async fn each_form_reaches_edit_plan_with_the_fields_its_op_reads() {
 async fn move_up_from_first_lands_first_and_move_down_from_last_sends_nothing() {
     let f = fixture(false).await;
     plan(&f);
-    assert_eq!(post(&f, "expected_version=1&op=up&step=1").await.status(), StatusCode::SEE_OTHER);
-    assert_eq!(post(&f, "expected_version=1&op=down&step=2").await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        post(&f, "expected_version=1&op=up&step=1").await.status(),
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        post(&f, "expected_version=1&op=down&step=2").await.status(),
+        StatusCode::SEE_OTHER
+    );
     let sent = edits(&f);
-    assert_eq!(sent.len(), 1, "a move down from the last step changes nothing and is not sent");
-    assert_eq!(Value::Object(sent[0].1.clone()), json!({ "op": "move_step", "id": "1" }), "none for first");
+    assert_eq!(
+        sent.len(),
+        1,
+        "a move down from the last step changes nothing and is not sent"
+    );
+    assert_eq!(
+        Value::Object(sent[0].1.clone()),
+        json!({ "op": "move_step", "id": "1" }),
+        "none for first"
+    );
     let unknown = post(&f, "expected_version=1&op=up&step=zz").await;
     assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
     assert_eq!(edits(&f).len(), 1);
@@ -164,16 +228,25 @@ async fn a_stale_version_shows_the_conflict_banner_and_changes_nothing() {
     let stale = post(&f, "expected_version=5&op=remove&step=1").await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     let page = body(stale).await;
-    assert!(page.contains(r#"class="banner err""#) && page.contains("version 1"), "{page}");
+    assert!(
+        page.contains(r#"class="banner err""#) && page.contains("version 1"),
+        "{page}"
+    );
     assert_eq!(version(&f), 1);
     assert_eq!(f.gateway.state.lock().unwrap().tracker.documents[0].1["body"], before);
 
     {
         let mut state = f.gateway.state.lock().unwrap();
-        state.tracker.add_document("ASH", "old-plan", "plan", "draft", "Old", "Body");
+        state
+            .tracker
+            .add_document("ASH", "old-plan", "plan", "draft", "Old", "Body");
     }
     let legacy = post_to(&f, "old-plan", "expected_version=1&op=remove&step=1").await;
-    assert_eq!(legacy.status(), StatusCode::CONFLICT, "a plan not stored with its structure");
+    assert_eq!(
+        legacy.status(),
+        StatusCode::CONFLICT,
+        "a plan not stored with its structure"
+    );
 }
 
 #[tokio::test]
@@ -184,10 +257,18 @@ async fn a_form_without_a_version_or_the_csrf_token_is_refused() {
     assert_eq!(no_version.status(), StatusCode::BAD_REQUEST);
     assert!(body(no_version).await.contains(r#"class="banner err""#));
     let no_op = post(&f, "expected_version=1").await;
-    assert_eq!(no_op.status(), StatusCode::BAD_REQUEST, "the module refuses an edit without an op");
-    let unsigned = f.post("/t/ASH/docs/plan-edit/plan", "expected_version=1&op=remove&step=1").await;
+    assert_eq!(
+        no_op.status(),
+        StatusCode::BAD_REQUEST,
+        "the module refuses an edit without an op"
+    );
+    let unsigned = f
+        .post("/t/ASH/docs/plan-edit/plan", "expected_version=1&op=remove&step=1")
+        .await;
     assert_eq!(unsigned.status(), StatusCode::FORBIDDEN);
-    let anonymous = f.post_anon("/t/ASH/docs/plan-edit/plan", "expected_version=1&op=remove&step=1").await;
+    let anonymous = f
+        .post_anon("/t/ASH/docs/plan-edit/plan", "expected_version=1&op=remove&step=1")
+        .await;
     assert!(anonymous.status().is_redirection(), "signed out is sent away");
     assert_eq!(edits(&f).len(), 1, "only the edit without an op reached the tracker");
     assert_eq!(version(&f), 1);

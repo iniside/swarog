@@ -71,7 +71,10 @@ pub(crate) struct LogRow {
 
 impl LogRow {
     pub(crate) fn cursor(&self) -> LogCursor {
-        LogCursor { at_us: self.at_us, id: self.id }
+        LogCursor {
+            at_us: self.at_us,
+            id: self.id,
+        }
     }
 
     /// True for an operator row (`admin.action`), whose actor is a login.
@@ -269,7 +272,16 @@ const FILTER: &str = "($1::text IS NULL OR topic = $1) \
 type LogTuple = (i64, i64, String, String, String, String, String, String);
 
 fn log_row((id, at_us, time, actor, topic, action, target, detail): LogTuple) -> LogRow {
-    LogRow { id, at_us, time, actor, topic, action, target, detail }
+    LogRow {
+        id,
+        at_us,
+        time,
+        actor,
+        topic,
+        action,
+        target,
+        detail,
+    }
 }
 
 /// The `ILIKE` pattern matching `needle` as a literal substring: `\`, `%` and `_` are
@@ -386,11 +398,19 @@ impl Store {
               LIMIT $1",
             rows = derived_rows()
         );
-        let rows: Vec<(String, String, String, String, String)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(limit.max(1)).fetch_all(&self.pool).await?;
+        let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(limit.max(1))
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows
             .into_iter()
-            .map(|(at, actor, action, target, detail)| ActivityRow { at, actor, action, target, detail })
+            .map(|(at, actor, action, target, detail)| ActivityRow {
+                at,
+                actor,
+                action,
+                target,
+                detail,
+            })
             .collect())
     }
 }

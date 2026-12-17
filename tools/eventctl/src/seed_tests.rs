@@ -142,7 +142,10 @@ async fn seeds_both_rows_with_the_designed_state_and_the_paused_row_mid_stream()
         let n = busiest_floor(&pool).await + 2;
         events(&pool, &t, 1, n).await;
         let seeded = seed_mockup(&pool).await.unwrap();
-        assert_eq!((seeded.topic.as_str(), seeded.version, seeded.events), (t.as_str(), 1, n));
+        assert_eq!(
+            (seeded.topic.as_str(), seeded.version, seeded.events),
+            (t.as_str(), 1, n)
+        );
 
         // The event just before the middle one (0-based index `n / 2 - 1`).
         let before_mid: (i64, String, i64) = sqlx::query_as(
@@ -235,7 +238,10 @@ async fn the_chosen_contract_version_is_carried_onto_the_rows() {
         events(&pool, &t, 1, 1).await;
         events(&pool, &t, 2, n).await;
         let seeded = seed_mockup(&pool).await.unwrap();
-        assert_eq!((seeded.topic.as_str(), seeded.version, seeded.events), (t.as_str(), 2, n));
+        assert_eq!(
+            (seeded.topic.as_str(), seeded.version, seeded.events),
+            (t.as_str(), 2, n)
+        );
         for id in [PAUSED_ID, LAGGING_ID] {
             let r = row(&pool, id).await;
             assert_eq!(r.version, 2, "{id}");
@@ -270,7 +276,10 @@ async fn a_rerun_resets_rows_that_were_resumed_skipped_or_retired() {
         assert_ne!(skipped.cursor, designed_lagging.cursor);
         assert_eq!(skipped.failures, 0);
         assert!(
-            skipped.last_error.as_deref().is_some_and(|e| e.ends_with("operator skip")),
+            skipped
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.ends_with("operator skip")),
             "{skipped:?}"
         );
 
@@ -287,13 +296,12 @@ async fn a_rerun_resets_rows_that_were_resumed_skipped_or_retired() {
         seed_mockup(&pool).await.unwrap();
         assert_eq!(row(&pool, PAUSED_ID).await, designed_paused);
         assert_eq!(row(&pool, LAGGING_ID).await, designed_lagging);
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)",
-        )
-        .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
+                .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(rows, 2, "a re-run upserts, never duplicates");
     })
     .await;
@@ -301,13 +309,11 @@ async fn a_rerun_resets_rows_that_were_resumed_skipped_or_retired() {
 
 /// How many of the two seed rows exist on `conn`.
 async fn seed_rows(conn: &mut sqlx::PgConnection) -> i64 {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)",
-    )
-    .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
-    .fetch_one(conn)
-    .await
-    .unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
+        .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
+        .fetch_one(conn)
+        .await
+        .unwrap()
 }
 
 /// Branch: the `let Some(..) = busiest else { bail!(..) }` empty-log refusal and the
@@ -324,7 +330,10 @@ async fn seed_rows(conn: &mut sqlx::PgConnection) -> i64 {
 async fn an_empty_or_one_event_log_is_refused_and_writes_no_rows() {
     with_plane(|pool| async move {
         let mut tx = pool.begin().await.unwrap();
-        sqlx::query("DELETE FROM asyncevents.events").execute(&mut *tx).await.unwrap();
+        sqlx::query("DELETE FROM asyncevents.events")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM asyncevents.events")
             .fetch_one(&mut *tx)
             .await
@@ -336,15 +345,25 @@ async fn an_empty_or_one_event_log_is_refused_and_writes_no_rows() {
             err.to_string(),
             "eventctl: seed-mockup: the event log is empty; run demoseed first"
         );
-        assert_eq!(seed_rows(&mut tx).await, 0, "a refused seed writes no seed.mockup-* row");
+        assert_eq!(
+            seed_rows(&mut tx).await,
+            0,
+            "a refused seed writes no seed.mockup-* row"
+        );
         tx.rollback().await.unwrap();
 
         // One event: the busiest stream has no event to put before the poison event.
         let one = topic("one");
         let mut tx = pool.begin().await.unwrap();
-        sqlx::query("DELETE FROM asyncevents.events").execute(&mut *tx).await.unwrap();
+        sqlx::query("DELETE FROM asyncevents.events")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         append(&mut tx, &one, 1).await;
-        let err = seed_mockup_on(&mut tx).await.err().expect("a one-event stream is refused");
+        let err = seed_mockup_on(&mut tx)
+            .await
+            .err()
+            .expect("a one-event stream is refused");
         assert_eq!(
             err.to_string(),
             format!(
@@ -352,26 +371,35 @@ async fn an_empty_or_one_event_log_is_refused_and_writes_no_rows() {
                  the paused row needs one event before its poison event, so run demoseed first"
             )
         );
-        assert_eq!(seed_rows(&mut tx).await, 0, "a refused seed writes no seed.mockup-* row");
+        assert_eq!(
+            seed_rows(&mut tx).await,
+            0,
+            "a refused seed writes no seed.mockup-* row"
+        );
         tx.rollback().await.unwrap();
 
         // Clean twin: the same shape with two events succeeds.
         let t = topic("twin");
         let mut tx = pool.begin().await.unwrap();
-        sqlx::query("DELETE FROM asyncevents.events").execute(&mut *tx).await.unwrap();
+        sqlx::query("DELETE FROM asyncevents.events")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         append(&mut tx, &t, 2).await;
         let seeded = seed_mockup_on(&mut tx).await.expect("a two-event log is seeded");
-        assert_eq!((seeded.topic.as_str(), seeded.version, seeded.events), (t.as_str(), 1, 2));
+        assert_eq!(
+            (seeded.topic.as_str(), seeded.version, seeded.events),
+            (t.as_str(), 1, 2)
+        );
         assert_eq!(seed_rows(&mut tx).await, 2);
         tx.rollback().await.unwrap();
 
-        let after: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)",
-        )
-        .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let after: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM asyncevents.subscriptions WHERE subscription_id = ANY($1)")
+                .bind([PAUSED_ID, LAGGING_ID].map(String::from).to_vec())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(after, 0, "all transactions rolled back");
     })
     .await;

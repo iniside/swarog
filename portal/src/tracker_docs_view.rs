@@ -3,7 +3,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{CommitSummary, Document, DocumentStep, DocumentSummary, Vocabulary, VocabularyValue, STATES};
+use crate::gateway::tracker_types::{
+    CommitSummary, Document, DocumentStep, DocumentSummary, Vocabulary, VocabularyValue, STATES,
+};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
@@ -358,7 +360,9 @@ pub(crate) fn valid_slug(slug: &str) -> bool {
     !slug.is_empty()
         && slug != "."
         && slug != ".."
-        && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
 /// The link to document `slug` under the project's docs list `docs_base` ([`ProjectChrome::docs_href`]: `/t/{key}/docs`,
@@ -444,7 +448,12 @@ pub(crate) fn docs_pager(
     (prev, next)
 }
 
-pub(crate) fn build_type_chips(base: &str, active_type: &str, query: &str, vocabulary: &Vocabulary) -> Vec<DocTypeChip> {
+pub(crate) fn build_type_chips(
+    base: &str,
+    active_type: &str,
+    query: &str,
+    vocabulary: &Vocabulary,
+) -> Vec<DocTypeChip> {
     let mut names = live_vocab_names(&vocabulary.doc_types);
     if !active_type.is_empty() && !names.iter().any(|n| n == active_type) {
         names.push(active_type.to_string());
@@ -501,15 +510,34 @@ pub(crate) fn step_rows(chrome: &ProjectChrome, structured: bool, steps: Vec<Doc
 }
 
 /// The Edit plan panel of document `doc` at `href`, none unless the plan is structured and the caller can write.
-pub(crate) fn plan_edit_panel(structured: bool, can_write: bool, href: &str, doc: &Document, rows: &[DocStepRow]) -> Option<PlanEditPanel> {
+pub(crate) fn plan_edit_panel(
+    structured: bool,
+    can_write: bool,
+    href: &str,
+    doc: &Document,
+    rows: &[DocStepRow],
+) -> Option<PlanEditPanel> {
     if !structured || !can_write {
         return None;
     }
     let sections = planmarkdown::parse(&doc.body, None)
-        .map(|parsed| parsed.plan.sections.into_iter().map(|s| s.title).filter(|t| t.as_str() != planmarkdown::STEPS_SECTION).collect())
+        .map(|parsed| {
+            parsed
+                .plan
+                .sections
+                .into_iter()
+                .map(|s| s.title)
+                .filter(|t| t.as_str() != planmarkdown::STEPS_SECTION)
+                .collect()
+        })
         .unwrap_or_default();
     let step_ids = rows.iter().filter(|r| !r.removed).map(|r| r.id.clone()).collect();
-    Some(PlanEditPanel { action: format!("{href}/plan"), version: doc.version, sections, step_ids })
+    Some(PlanEditPanel {
+        action: format!("{href}/plan"),
+        version: doc.version,
+        sections,
+        step_ids,
+    })
 }
 
 pub(crate) fn step_state_counts(steps: &[DocumentStep]) -> Vec<StepStateCount> {
@@ -520,13 +548,21 @@ pub(crate) fn step_state_counts(steps: &[DocumentStep]) -> Vec<StepStateCount> {
     let mut out = Vec::new();
     for state in STATES {
         if let Some(count) = counts.remove(state) {
-            out.push(StepStateCount { state: state.to_string(), count, tone: state_tone(state) });
+            out.push(StepStateCount {
+                state: state.to_string(),
+                count,
+                tone: state_tone(state),
+            });
         }
     }
     let mut extra: Vec<(&str, usize)> = counts.into_iter().collect();
     extra.sort_by_key(|(state, _)| *state);
     for (state, count) in extra {
-        out.push(StepStateCount { state: state.to_string(), count, tone: state_tone(state) });
+        out.push(StepStateCount {
+            state: state.to_string(),
+            count,
+            tone: state_tone(state),
+        });
     }
     out
 }
@@ -544,7 +580,10 @@ fn revision_href(repo: &str, sig: &str) -> Option<String> {
 
 pub(crate) fn commit_row(chrome: &ProjectChrome, commit: CommitSummary, now: u64) -> DocCommitRow {
     let href = revision_href(&commit.repository, &commit.signature);
-    let short_sig = commit.signature.get(..commit.signature.len().min(7)).unwrap_or(&commit.signature);
+    let short_sig = commit
+        .signature
+        .get(..commit.signature.len().min(7))
+        .unwrap_or(&commit.signature);
     let rev_label = if short_sig.is_empty() {
         "—".to_string()
     } else {

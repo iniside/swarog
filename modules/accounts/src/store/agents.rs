@@ -1,6 +1,6 @@
 //! Agent accounts (`accounts.agents`) and suspensions (`accounts.suspensions`).
 
-use super::{is_canonical_uuid, rfc3339, render_handle, Store, StoreError, User};
+use super::{is_canonical_uuid, render_handle, rfc3339, Store, StoreError, User};
 use sqlx::PgConnection;
 use std::collections::HashMap;
 
@@ -26,7 +26,9 @@ impl Suspender {
         if suspended_by == SUSPENDED_BY_PARENT {
             return Suspender::Parent;
         }
-        let login = suspended_by.strip_prefix(SUSPENDED_BY_OPERATOR).filter(|login| !login.is_empty());
+        let login = suspended_by
+            .strip_prefix(SUSPENDED_BY_OPERATOR)
+            .filter(|login| !login.is_empty());
         Suspender::Operator(login.map(str::to_string))
     }
 }
@@ -95,12 +97,24 @@ pub(crate) fn suspended_sql(id_expr: &str) -> String {
 
 /// One `account_states` row: id, parent id, parent display name and discriminator, the
 /// account's own and its parent's `suspended_by`, and the suspended predicate.
-type AccountStateRow = (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, bool);
+type AccountStateRow = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 
 impl Store {
     /// The [`AccountState`] of each of `ids` in one read; a malformed or unknown id is left out.
     pub async fn account_states(&self, ids: &[String]) -> Result<HashMap<String, AccountState>, sqlx::Error> {
-        let ids: Vec<&str> = ids.iter().map(String::as_str).filter(|i| is_canonical_uuid(i)).collect();
+        let ids: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|i| is_canonical_uuid(i))
+            .collect();
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -121,13 +135,26 @@ impl Store {
             .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, parent_id, name, discriminator, own_suspension, parent_suspension, is_suspended)| {
-                let parent = parent_id.map(|pid| {
-                    let handle = render_handle(name.as_deref().unwrap_or_default(), discriminator.as_deref().unwrap_or_default());
-                    (pid, handle)
-                });
-                (id, AccountState { parent, own_suspension, parent_suspension, is_suspended })
-            })
+            .map(
+                |(id, parent_id, name, discriminator, own_suspension, parent_suspension, is_suspended)| {
+                    let parent = parent_id.map(|pid| {
+                        let handle = render_handle(
+                            name.as_deref().unwrap_or_default(),
+                            discriminator.as_deref().unwrap_or_default(),
+                        );
+                        (pid, handle)
+                    });
+                    (
+                        id,
+                        AccountState {
+                            parent,
+                            own_suspension,
+                            parent_suspension,
+                            is_suspended,
+                        },
+                    )
+                },
+            )
             .collect())
     }
 
@@ -146,11 +173,10 @@ impl Store {
         if self.parent_of_tx(&mut *conn, parent_id).await?.is_some() {
             return Ok(AgentInsert::ParentIsAgent);
         }
-        let (owned,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM accounts.agents WHERE parent_id = $1::uuid")
-                .bind(parent_id)
-                .fetch_one(&mut *conn)
-                .await?;
+        let (owned,): (i64,) = sqlx::query_as("SELECT count(*) FROM accounts.agents WHERE parent_id = $1::uuid")
+            .bind(parent_id)
+            .fetch_one(&mut *conn)
+            .await?;
         if owned >= accountsapi::MAX_AGENTS_PER_PARENT as i64 {
             return Ok(AgentInsert::CapReached);
         }
@@ -169,11 +195,7 @@ impl Store {
     }
 
     /// The agents of `parent_id`, ordered by id (the order their rows are locked in).
-    pub async fn agents_of_tx(
-        &self,
-        conn: &mut PgConnection,
-        parent_id: &str,
-    ) -> Result<Vec<AgentRow>, sqlx::Error> {
+    pub async fn agents_of_tx(&self, conn: &mut PgConnection, parent_id: &str) -> Result<Vec<AgentRow>, sqlx::Error> {
         if !is_canonical_uuid(parent_id) {
             return Ok(Vec::new());
         }
@@ -183,8 +205,10 @@ impl Store {
               WHERE a.parent_id = $1::uuid ORDER BY u.id",
             rfc3339("a.created_at"),
         );
-        let rows: Vec<(String, String, String, String)> =
-            sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(parent_id).fetch_all(&mut *conn).await?;
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(parent_id)
+            .fetch_all(&mut *conn)
+            .await?;
         Ok(rows
             .into_iter()
             .map(|(id, display_name, discriminator, created_at)| AgentRow {
@@ -197,7 +221,11 @@ impl Store {
     }
 
     /// Takes the user rows of `parent_id`'s agents FOR UPDATE, ordered by id, answering their ids.
-    pub async fn lock_agents_of_tx(&self, conn: &mut PgConnection, parent_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    pub async fn lock_agents_of_tx(
+        &self,
+        conn: &mut PgConnection,
+        parent_id: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
         if !is_canonical_uuid(parent_id) {
             return Ok(Vec::new());
         }
@@ -211,11 +239,7 @@ impl Store {
     }
 
     /// The parent of `user_id`, or `None` when it is not an agent.
-    pub async fn parent_of_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<Option<String>, sqlx::Error> {
+    pub async fn parent_of_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<Option<String>, sqlx::Error> {
         if !is_canonical_uuid(user_id) {
             return Ok(None);
         }
@@ -227,7 +251,11 @@ impl Store {
 
     /// Agent id to parent id for the agents among `ids`; other ids are left out.
     pub async fn parents_of(&self, ids: &[String]) -> Result<HashMap<String, String>, sqlx::Error> {
-        let ids: Vec<&str> = ids.iter().map(String::as_str).filter(|id| is_canonical_uuid(id)).collect();
+        let ids: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| is_canonical_uuid(id))
+            .collect();
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -244,12 +272,7 @@ impl Store {
     /// Suspends `user_id` on behalf of `by` (`operator:<login>` or
     /// [`SUSPENDED_BY_PARENT`]). An existing row is kept, except that an operator takes over
     /// a parent's suspension. Answers whether a row was written.
-    pub async fn suspend_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-        by: &str,
-    ) -> Result<bool, sqlx::Error> {
+    pub async fn suspend_tx(&self, conn: &mut PgConnection, user_id: &str, by: &str) -> Result<bool, sqlx::Error> {
         if !is_canonical_uuid(user_id) {
             return Ok(false);
         }
@@ -313,8 +336,8 @@ impl Store {
             return Ok(false);
         }
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT {}", suspended_sql("$1::uuid"))))
-        .bind(user_id)
-        .fetch_one(&mut *conn)
-        .await
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await
     }
 }

@@ -128,7 +128,13 @@ pub async fn seed_mockup_on(conn: &mut PgConnection) -> Result<Seeded> {
     let rows = [
         (PAUSED_ID, "paused", PAUSED_FAILURES, PAUSED_ERROR, (pg, px, pt)),
         // The genesis position, which sorts before every real event.
-        (LAGGING_ID, "active", LAGGING_FAILURES, LAGGING_ERROR, (0, "0".to_string(), 0)),
+        (
+            LAGGING_ID,
+            "active",
+            LAGGING_FAILURES,
+            LAGGING_ERROR,
+            (0, "0".to_string(), 0),
+        ),
     ];
     for (id, state, failures, error, (cg, cx, ct)) in rows {
         sqlx::query(UPSERT)

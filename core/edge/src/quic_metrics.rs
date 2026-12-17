@@ -65,9 +65,8 @@ fn quic_metrics() -> &'static QuicMetrics {
 
 impl QuicMetrics {
     fn new() -> QuicMetrics {
-        let gauge = |name: &str, help: &str| {
-            IntGaugeVec::new(Opts::new(name, help), &["role"]).expect("valid quic gauge")
-        };
+        let gauge =
+            |name: &str, help: &str| IntGaugeVec::new(Opts::new(name, help), &["role"]).expect("valid quic gauge");
         let m = QuicMetrics {
             recv_buffer: gauge(
                 "edge_quic_udp_recv_buffer_bytes",
@@ -113,8 +112,12 @@ pub fn collectors() -> Vec<Box<dyn Collector>> {
 pub(crate) fn record_udp_buffers(role: Role, recv: usize, send: usize) {
     let m = quic_metrics();
     let l = [role.label()];
-    m.recv_buffer.with_label_values(&l).set(i64::try_from(recv).unwrap_or(i64::MAX));
-    m.send_buffer.with_label_values(&l).set(i64::try_from(send).unwrap_or(i64::MAX));
+    m.recv_buffer
+        .with_label_values(&l)
+        .set(i64::try_from(recv).unwrap_or(i64::MAX));
+    m.send_buffer
+        .with_label_values(&l)
+        .set(i64::try_from(send).unwrap_or(i64::MAX));
 }
 
 /// The role's process-global connection ledger.
@@ -217,7 +220,13 @@ struct LedgerState {
 
 impl Ledger {
     pub(crate) fn new() -> Ledger {
-        Ledger { state: Mutex::new(LedgerState { next_id: 0, live: HashMap::new(), ended: [0; SLOTS] }) }
+        Ledger {
+            state: Mutex::new(LedgerState {
+                next_id: 0,
+                live: HashMap::new(),
+                ended: [0; SLOTS],
+            }),
+        }
     }
 
     // Nothing panics under the lock, but a drop guard must not panic on a poisoned one.
@@ -277,7 +286,10 @@ impl ConnEnd {
     }
 
     pub(crate) fn on(ledger: &'static Ledger, conn: &quinn::Connection) -> ConnEnd {
-        ConnEnd { ledger, id: ledger.open(conn) }
+        ConnEnd {
+            ledger,
+            id: ledger.open(conn),
+        }
     }
 
     #[cfg(test)]
@@ -338,7 +350,13 @@ impl ConnFamilies {
     }
 
     fn all(&self) -> [&IntCounterVec; 5] {
-        [&self.lost, &self.congestion, &self.datagrams, &self.send_ios, &self.frames]
+        [
+            &self.lost,
+            &self.congestion,
+            &self.datagrams,
+            &self.send_ios,
+            &self.frames,
+        ]
     }
 }
 
@@ -351,7 +369,10 @@ pub(crate) struct ConnCollector {
 
 impl ConnCollector {
     pub(crate) fn new(ledgers: Vec<(Role, &'static Ledger)>) -> ConnCollector {
-        ConnCollector { ledgers, descs: ConnFamilies::new() }
+        ConnCollector {
+            ledgers,
+            descs: ConnFamilies::new(),
+        }
     }
 }
 
@@ -371,7 +392,9 @@ impl Collector for ConnCollector {
             for (d, dir) in DIRS.into_iter().enumerate() {
                 f.datagrams.with_label_values(&[role, dir]).inc_by(v[DATAGRAMS + d]);
                 for (i, &(frame, _)) in FRAMES.iter().enumerate() {
-                    f.frames.with_label_values(&[role, dir, frame]).inc_by(v[frame_slot(d, i)]);
+                    f.frames
+                        .with_label_values(&[role, dir, frame])
+                        .inc_by(v[frame_slot(d, i)]);
                 }
             }
         }
@@ -427,7 +450,12 @@ impl NetnsUdpCounter {
     pub(crate) fn new(path: PathBuf, field: &'static str, name: &str, help: &str) -> NetnsUdpCounter {
         let opts = Opts::new(name, help);
         let desc = IntCounter::with_opts(opts.clone()).expect("valid netns udp counter");
-        NetnsUdpCounter { path, field, opts, desc }
+        NetnsUdpCounter {
+            path,
+            field,
+            opts,
+            desc,
+        }
     }
 }
 
@@ -437,8 +465,9 @@ impl Collector for NetnsUdpCounter {
     }
 
     fn collect(&self) -> Vec<MetricFamily> {
-        let Some(value) =
-            std::fs::read_to_string(&self.path).ok().and_then(|s| udp_field(&s, self.field))
+        let Some(value) = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|s| udp_field(&s, self.field))
         else {
             return Vec::new();
         };

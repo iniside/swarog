@@ -10,7 +10,9 @@ use lorehubapi::{
     ActivityEvent, ActivityPage, ACTIVITY_BRANCH_CREATED, ACTIVITY_BRANCH_DELETED, ACTIVITY_PUSHED, ACTOR_AGENT,
     ACTOR_PERSON, ACTOR_UNKNOWN, MAX_ACTIVITY_LIMIT, MAX_CURSOR_BYTES,
 };
-use lorehubevents::{BranchCreated, BranchDeleted, BranchPushed, PushedRevision, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED};
+use lorehubevents::{
+    BranchCreated, BranchDeleted, BranchPushed, PushedRevision, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED,
+};
 use opsapi::Error;
 use sqlx::Row;
 
@@ -31,7 +33,10 @@ fn before(cursor: &str) -> Result<Option<EventBefore>, Error> {
         return Err(malformed());
     }
     let (at_us, id) = cursor.split_once('.').ok_or_else(malformed)?;
-    Ok(Some(EventBefore { at_us: at_us.parse().map_err(|_| malformed())?, id: id.parse().map_err(|_| malformed())? }))
+    Ok(Some(EventBefore {
+        at_us: at_us.parse().map_err(|_| malformed())?,
+        id: id.parse().map_err(|_| malformed())?,
+    }))
 }
 
 fn cursor_of(before: &EventBefore) -> String {
@@ -110,7 +115,12 @@ fn actor_kind(kind: ActorKind) -> &'static str {
 }
 
 impl LorehubUser {
-    pub(crate) async fn activity_for(&self, caller: Principal, cursor: String, limit: u32) -> Result<ActivityPage, Error> {
+    pub(crate) async fn activity_for(
+        &self,
+        caller: Principal,
+        cursor: String,
+        limit: u32,
+    ) -> Result<ActivityPage, Error> {
         let before = before(&cursor)?;
         let limit = page_limit(limit)?;
         let readable = self.readable_repositories(&caller).await?;
@@ -130,12 +140,16 @@ impl LorehubUser {
             .zip(labels)
             .filter_map(|(row, label)| {
                 let shown = shown(&row.topic, &row.summary)
-                    .inspect_err(|e| tracing::warn!(error = %e, id = row.key.id, "lorehub: an activity summary does not parse"))
+                    .inspect_err(
+                        |e| tracing::warn!(error = %e, id = row.key.id, "lorehub: an activity summary does not parse"),
+                    )
                     .ok()
                     .flatten()?;
                 // The actor is the pusher loreserver verified; a revision's committed_by and created_by are declared by the client.
-                let message =
-                    shown.revisions.first().map(|r| r.message.lines().next().unwrap_or_default().to_string());
+                let message = shown
+                    .revisions
+                    .first()
+                    .map(|r| r.message.lines().next().unwrap_or_default().to_string());
                 Some(ActivityEvent {
                     repository: to_hex(&row.repository),
                     repository_name: row.repository_name,
@@ -193,7 +207,10 @@ impl LorehubUser {
         rows.iter()
             .map(|row| {
                 Ok(EventRow {
-                    key: EventBefore { at_us: row.try_get("at_us")?, id: row.try_get("id")? },
+                    key: EventBefore {
+                        at_us: row.try_get("at_us")?,
+                        id: row.try_get("id")?,
+                    },
                     at: row.try_get("at")?,
                     repository: row.try_get("repository")?,
                     repository_name: row.try_get("name")?,

@@ -5,16 +5,18 @@
 
 use authzapi::Principal;
 use opsapi::Error;
-use trackerapi::{Item, CLEARABLE, DECIDE, MAX_MENTIONS, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE};
+use trackerapi::{
+    Item, CLEARABLE, DECIDE, MAX_MENTIONS, MAX_SUBJECT_BYTES, STATES, STATE_BLOCKED, STATE_NEEDS_DECISION, WRITE,
+};
 
 use crate::claims::{CLAIMED, NOT_CLAIMABLE, NOT_YOURS, NO_CLAIM, STALE_TOKEN};
 use crate::decisions::{check_decision, DECISION_NEEDED, DECISION_UNUSED};
 use crate::item_store::{self, ItemRow, Written};
-use crate::link_store::{Mentions, Scope};
 use crate::items::{
-    check_fields, check_handles, check_model, flag_set, id_of, item_of, purged, refused, GivenFields, Named, MAY_NOT_WRITE,
-    UNKNOWN_ITEM,
+    check_fields, check_handles, check_model, flag_set, id_of, item_of, purged, refused, GivenFields, Named,
+    MAY_NOT_WRITE, UNKNOWN_ITEM,
 };
+use crate::link_store::{Mentions, Scope};
 use crate::service::{holds, internal, Projects};
 
 pub(crate) const NOTHING_TO_CHANGE: &str = "tracker: the write changes nothing";
@@ -157,12 +159,17 @@ impl Projects {
         if item.version != write.expected_version {
             return Err(stale(item.version));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let owner = self.named_member("owner", &project.id, write.owner).await?;
         let delegate = self.delegate_member(&project.id, write.delegate).await?;
         let mentions = match write.body.is_empty() {
             true => Mentions::default(),
-            false => self.mentions(&caller, &held, &project.id, &write.body, MAX_MENTIONS).await?,
+            false => {
+                self.mentions(&caller, &held, &project.id, &write.body, MAX_MENTIONS)
+                    .await?
+            }
         };
         let mut handles = self.item_handles(&item).await?;
         for Named { id, handle } in [&owner, &delegate].into_iter().flatten().cloned() {
@@ -188,15 +195,22 @@ impl Projects {
         };
         // A step task is checked under its document's lock, which decides whether the plan is structured and the step
         // positioned (`plan_step_guard.rs`).
-        let step = match stored.body.is_empty() && stored.title.is_empty() && !stored.clear.iter().any(|f| f == "body") {
+        let step = match stored.body.is_empty() && stored.title.is_empty() && !stored.clear.iter().any(|f| f == "body")
+        {
             true => None,
             false => self.plan_step_of(&stored.item).await?,
         };
         let written = match step {
             Some(_) => self.set_step_fields(&stored, &item.key, &project.id).await?,
-            None => item_store::set_fields(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?,
+            None => item_store::set_fields(&self.pipe, &stored, &item.key, &project.id)
+                .await
+                .map_err(internal)?,
         };
-        let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
+        let named = [
+            ("on_behalf_of", &*stored.on_behalf_of),
+            ("owner", &*stored.owner),
+            ("delegate", &*stored.delegate),
+        ];
         let row = landed(written, &caller, &named)?;
         tracing::info!(item = %row.key, by = %caller.id, version = row.version, "tracker: item fields set");
         Ok(item_of(row, &handles))
@@ -211,7 +225,9 @@ impl Projects {
         if item.version != write.expected_version {
             return Err(stale(item.version));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let decided_by = match write.what.is_empty() {
             true => String::new(),
             false => self.decider(&caller, &project.id, write.decided_by).await?,
@@ -240,8 +256,17 @@ impl Projects {
             what: write.what,
             quote: write.quote,
         };
-        let written = item_store::set_state(&self.pipe, &stored, &item.key, &project.id).await.map_err(internal)?;
-        let row = landed(written, &caller, &[("on_behalf_of", &*stored.on_behalf_of), ("decided_by", &*stored.decided_by)])?;
+        let written = item_store::set_state(&self.pipe, &stored, &item.key, &project.id)
+            .await
+            .map_err(internal)?;
+        let row = landed(
+            written,
+            &caller,
+            &[
+                ("on_behalf_of", &*stored.on_behalf_of),
+                ("decided_by", &*stored.decided_by),
+            ],
+        )?;
         tracing::info!(item = %row.key, by = %caller.id, state = %row.state, "tracker: item state set");
         Ok(item_of(row, &handles))
     }

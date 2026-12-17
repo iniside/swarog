@@ -63,8 +63,10 @@ fn encode(value: &str) -> String {
 fn cookie(portal: &Portal, name: &str, value: &str, max_age: Option<u64>) -> HeaderValue {
     let max_age = max_age.map(|secs| format!("; Max-Age={secs}")).unwrap_or_default();
     let secure = if portal.config.cookie_secure { "; Secure" } else { "" };
-    HeaderValue::from_str(&format!("{name}={value}; HttpOnly; SameSite=Lax; Path=/{max_age}{secure}"))
-        .expect("cookie names and base64url values are header-safe")
+    HeaderValue::from_str(&format!(
+        "{name}={value}; HttpOnly; SameSite=Lax; Path=/{max_age}{secure}"
+    ))
+    .expect("cookie names and base64url values are header-safe")
 }
 
 /// The sign-in page answered with `status`; a 5xx one names the status code and the request id.
@@ -85,10 +87,16 @@ fn page(portal: &Portal, status: StatusCode, error: Option<&str>, return_to: &st
 /// The sign-in page with `message` in its error banner; the sign-in cookie is cleared.
 fn failed(portal: &Portal, error: &AuthError, return_to: &str) -> Response {
     let (status, message) = match error {
-        AuthError::Timeout => (StatusCode::SERVICE_UNAVAILABLE, "Swarog did not answer in time.".to_string()),
+        AuthError::Timeout => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Swarog did not answer in time.".to_string(),
+        ),
         AuthError::Unreachable(_) => (StatusCode::SERVICE_UNAVAILABLE, "Swarog is unreachable.".to_string()),
         AuthError::Refused(code) => (StatusCode::BAD_REQUEST, format!("Swarog returned {code}.")),
-        AuthError::Invalid(_) => (StatusCode::BAD_GATEWAY, "Swarog's answer could not be verified.".to_string()),
+        AuthError::Invalid(_) => (
+            StatusCode::BAD_GATEWAY,
+            "Swarog's answer could not be verified.".to_string(),
+        ),
     };
     tracing::warn!("sign-in failed: {error}");
     let clear = AppendHeaders([(SET_COOKIE, cookie(portal, LOGIN_COOKIE, "", Some(0)))]);
@@ -111,7 +119,11 @@ async fn start(
         let message = "Too many sign-in attempts from your address. Wait a moment.";
         let return_to = safe_return_to(form.next.as_deref());
         let retry = AppendHeaders([(RETRY_AFTER, HeaderValue::from_static("1"))]);
-        return (retry, page(&portal, StatusCode::TOO_MANY_REQUESTS, Some(message), &return_to)).into_response();
+        return (
+            retry,
+            page(&portal, StatusCode::TOO_MANY_REQUESTS, Some(message), &return_to),
+        )
+            .into_response();
     }
     let login = PreLogin {
         state: random_token(),
@@ -153,7 +165,11 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
         return failed(&portal, &AuthError::Refused(code), &login.return_to);
     }
     let Some(code) = query.code else {
-        return failed(&portal, &AuthError::Invalid("callback without a code".into()), &login.return_to);
+        return failed(
+            &portal,
+            &AuthError::Invalid("callback without a code".into()),
+            &login.return_to,
+        );
     };
     let (tokens, who) = match portal.issuer.redeem(&portal.config, &code, &login).await {
         Ok(redeemed) => redeemed,
@@ -164,7 +180,11 @@ async fn callback(State(portal): State<Arc<Portal>>, jar: CookieJar, Query(query
         return failed(&portal, &error, &login.return_to);
     };
     let id = random_token();
-    let signed_in = Login { access_token: tokens.access_token, refresh_token: tokens.refresh_token, expires };
+    let signed_in = Login {
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        expires,
+    };
     let session_deadline = signed_in.session_deadline(now);
     let handle = who.handle.clone();
     let profile = hydrate_profile(&portal, &signed_in.access_token).await;
@@ -277,7 +297,9 @@ pub(crate) async fn optional_session(
         (StatusCode::TOO_MANY_REQUESTS, retry, message).into_response()
     };
     if ended {
-        response.headers_mut().append(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)));
+        response
+            .headers_mut()
+            .append(SET_COOKIE, cookie(&portal, SESSION_COOKIE, "", Some(0)));
     }
     response
 }

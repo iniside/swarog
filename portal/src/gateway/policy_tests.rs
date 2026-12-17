@@ -21,8 +21,10 @@ use super::{accounts, tracker};
 const DOMAINS: [&str; 5] = ["lorehub/", "review/", "notifications/", "accounts/", "tracker/"];
 
 /// The path helpers of `gateway/review.rs` and the path prefix each puts before its op segment.
-const HELPERS: [(&str, &str); 2] =
-    [("public_merge_request_path(", "review/public/merge-requests/{}/"), ("merge_request_path(", "review/merge-requests/{}/")];
+const HELPERS: [(&str, &str); 2] = [
+    ("public_merge_request_path(", "review/public/merge-requests/{}/"),
+    ("merge_request_path(", "review/merge-requests/{}/"),
+];
 
 /// Each lorehub, review and inbox path the client calls (no leading `/`, every `{..}` placeholder written `{}`) and its
 /// op, as the contracts bind it (`api/lorehub/api/src/lib.rs`, `api/review/api/src/lib.rs`,
@@ -68,7 +70,10 @@ const PATHS: &[(&str, &str)] = &[
     ("review/public/merge-requests/list", "review.publicList"),
     ("review/public/merge-requests/{}/get", "review.publicGet"),
     ("review/public/merge-requests/{}/timeline", "review.publicTimeline"),
-    ("review/repositories/{}/revisions/{}/comments/list", "review.revisionComments"),
+    (
+        "review/repositories/{}/revisions/{}/comments/list",
+        "review.revisionComments",
+    ),
     ("review/repositories/{}/revisions/{}/comments", "review.commentRevision"),
     ("notifications/list", "notifications.list"),
     ("notifications/{}/read", "notifications.markRead"),
@@ -106,7 +111,11 @@ fn client_sources() -> Vec<(String, String)> {
                 dirs.push(path);
                 continue;
             }
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
             if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
                 files.push(path);
             }
@@ -147,7 +156,10 @@ fn helper_paths(name: &str, text: &str) -> Vec<String> {
                 continue;
             }
             let args = &text[at + helper.len()..];
-            let second = args.split_once(',').map(|(_, second)| second.trim_start()).unwrap_or_default();
+            let second = args
+                .split_once(',')
+                .map(|(_, second)| second.trim_start())
+                .unwrap_or_default();
             let op = second
                 .strip_prefix('"')
                 .and_then(|op| op.split_once('"'))
@@ -163,9 +175,15 @@ fn helper_paths(name: &str, text: &str) -> Vec<String> {
 fn portal_policy() -> Vec<String> {
     let lib = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lib/portal.sh"))
         .expect("scripts/lib/portal.sh is readable");
-    let assignments: Vec<&str> =
-        lib.lines().filter_map(|line| line.strip_prefix("SWAROG_PORTAL_API_POLICY=\"")).collect();
-    assert_eq!(assignments.len(), 1, "SWAROG_PORTAL_API_POLICY is assigned once, on one line");
+    let assignments: Vec<&str> = lib
+        .lines()
+        .filter_map(|line| line.strip_prefix("SWAROG_PORTAL_API_POLICY=\""))
+        .collect();
+    assert_eq!(
+        assignments.len(),
+        1,
+        "SWAROG_PORTAL_API_POLICY is assigned once, on one line"
+    );
     let list = assignments[0].split_once('"').expect("the policy's quote closes").0;
     list.split(',').map(str::to_string).collect()
 }
@@ -190,13 +208,30 @@ fn the_portal_policy_names_every_op_the_gateway_client_calls() {
             }
         }
     }
-    assert!(unnamed.is_empty(), "the gateway client calls paths PATHS does not name; add each with its op: {unnamed:#?}");
-    let stale: Vec<&str> = PATHS.iter().zip(&used).filter(|(_, used)| !**used).map(|((path, _), _)| *path).collect();
-    assert!(stale.is_empty(), "PATHS names paths the gateway client no longer calls: {stale:?}");
+    assert!(
+        unnamed.is_empty(),
+        "the gateway client calls paths PATHS does not name; add each with its op: {unnamed:#?}"
+    );
+    let stale: Vec<&str> = PATHS
+        .iter()
+        .zip(&used)
+        .filter(|(_, used)| !**used)
+        .map(|((path, _), _)| *path)
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "PATHS names paths the gateway client no longer calls: {stale:?}"
+    );
 
     let policy = portal_policy();
     called.sort_unstable();
     called.dedup();
-    let missing: Vec<&str> = called.into_iter().filter(|op| !policy.iter().any(|allowed| allowed == op)).collect();
-    assert!(missing.is_empty(), "SWAROG_PORTAL_API_POLICY (scripts/lib/portal.sh) lacks ops the portal calls: {missing:?}");
+    let missing: Vec<&str> = called
+        .into_iter()
+        .filter(|op| !policy.iter().any(|allowed| allowed == op))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "SWAROG_PORTAL_API_POLICY (scripts/lib/portal.sh) lacks ops the portal calls: {missing:?}"
+    );
 }

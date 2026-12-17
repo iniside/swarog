@@ -7,9 +7,9 @@ mod agents;
 mod authorize;
 mod browser_session;
 mod client_credentials;
-mod create_client;
 mod client_directory;
 mod client_grants;
+mod create_client;
 mod delete;
 mod device;
 mod device_codes;
@@ -46,8 +46,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 /// Fallback DSN for the lazy-pool unit tests (the live tests read `DATABASE_URL`).
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 // ============================================================================
 // Unit: argon2id (Go parity)
@@ -77,7 +76,10 @@ fn argon2_encoded_format_matches_go() {
 fn external_identity_lock_key_is_stable_and_namespaced() {
     assert_eq!(store::identity_lock_key("epic", "abc"), 3_307_116_543_472_636_275);
     assert_eq!(store::identity_lock_key("dev", "a@x.io"), -2_923_477_806_597_887_200);
-    assert_ne!(store::identity_lock_key("epic", "abc"), store::identity_lock_key("epic", "ab\0c"));
+    assert_ne!(
+        store::identity_lock_key("epic", "abc"),
+        store::identity_lock_key("epic", "ab\0c")
+    );
 }
 
 /// A REAL hash produced by the Go sketch's `hashPassword("hunter2")`
@@ -182,11 +184,26 @@ async fn oidc_verifier_accepts_valid_and_rejects_bad_claims() {
 
     // Each corrupted claim must be rejected.
     let bad = [
-        ("wrong aud", serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "other", "sub": "s", "exp": exp})),
-        ("expired", serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "sub": "s", "exp": exp - 7200})),
-        ("bad issuer", serde_json::json!({"iss": "https://evil.example/x", "aud": "client-123", "sub": "s", "exp": exp})),
-        ("missing sub", serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "exp": exp})),
-        ("missing exp", serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "sub": "s"})),
+        (
+            "wrong aud",
+            serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "other", "sub": "s", "exp": exp}),
+        ),
+        (
+            "expired",
+            serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "sub": "s", "exp": exp - 7200}),
+        ),
+        (
+            "bad issuer",
+            serde_json::json!({"iss": "https://evil.example/x", "aud": "client-123", "sub": "s", "exp": exp}),
+        ),
+        (
+            "missing sub",
+            serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "exp": exp}),
+        ),
+        (
+            "missing exp",
+            serde_json::json!({"iss": "https://api.epicgames.dev/x", "aud": "client-123", "sub": "s"}),
+        ),
     ];
     for (name, claims) in bad {
         assert!(
@@ -213,13 +230,11 @@ async fn oidc_verifier_rejects_alg_none() {
 
     let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
     let header = b64(br#"{"alg":"none","typ":"JWT"}"#);
-    let claims = b64(
-        format!(
-            r#"{{"iss":"https://api.epicgames.dev/x","aud":"client-123","sub":"s","exp":{}}}"#,
-            future_exp()
-        )
-        .as_bytes(),
-    );
+    let claims = b64(format!(
+        r#"{{"iss":"https://api.epicgames.dev/x","aud":"client-123","sub":"s","exp":{}}}"#,
+        future_exp()
+    )
+    .as_bytes());
     let none_token = format!("{header}.{claims}.");
     assert!(v.verify(&none_token).await.is_err(), "alg=none accepted, want rejected");
 }
@@ -277,7 +292,10 @@ struct RecordingVerifier {
 
 impl PasswordVerifier for RecordingVerifier {
     fn verify(&self, encoded: &str, password: &str) -> bool {
-        self.calls.lock().unwrap().push((encoded.to_string(), password.to_string()));
+        self.calls
+            .lock()
+            .unwrap()
+            .push((encoded.to_string(), password.to_string()));
         false
     }
 }
@@ -387,8 +405,7 @@ async fn login_federated_apple_is_unknown_not_unconfigured() {
 
 #[tokio::test]
 async fn over_cap_tokens_short_circuit_before_sql_by_bytes() {
-    const DEAD_DSN: &str =
-        "postgres://gamebackend:gamebackend@127.0.0.1:1/no-session-cap-test";
+    const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/no-session-cap-test";
     let svc = lazy_service_at(DEAD_DSN, Arc::new(ArgonVerifier));
     let store = Store {
         pool: PgPool::connect_lazy(DEAD_DSN).unwrap(),
@@ -397,33 +414,24 @@ async fn over_cap_tokens_short_circuit_before_sql_by_bytes() {
 
     for token in over(accountsapi::MAX_ACCESS_TOKEN_BYTES) {
         assert!(token.len() > accountsapi::MAX_ACCESS_TOKEN_BYTES);
-        let result = tokio::time::timeout(
-            Duration::from_millis(100),
-            svc.tokens.verify_access(&token),
-        )
-        .await
-        .expect("an over-cap access token touched the dead lazy pool")
-        .unwrap();
+        let result = tokio::time::timeout(Duration::from_millis(100), svc.tokens.verify_access(&token))
+            .await
+            .expect("an over-cap access token touched the dead lazy pool")
+            .unwrap();
         assert!(result.is_none());
     }
 
     for token in over(accountsapi::MAX_OPAQUE_TOKEN_BYTES) {
         assert!(token.len() > accountsapi::MAX_OPAQUE_TOKEN_BYTES);
-        let refreshed = tokio::time::timeout(
-            Duration::from_millis(100),
-            svc.refresh(token.clone()),
-        )
-        .await
-        .expect("an over-cap refresh token touched the dead lazy pool");
+        let refreshed = tokio::time::timeout(Duration::from_millis(100), svc.refresh(token.clone()))
+            .await
+            .expect("an over-cap refresh token touched the dead lazy pool");
         assert_eq!(refreshed.unwrap_err().status, opsapi::Status::Unauthorized);
 
-        let result = tokio::time::timeout(
-            Duration::from_millis(100),
-            store.browser_session(&token),
-        )
-        .await
-        .expect("an over-cap browser cookie touched the dead lazy pool")
-        .unwrap();
+        let result = tokio::time::timeout(Duration::from_millis(100), store.browser_session(&token))
+            .await
+            .expect("an over-cap browser cookie touched the dead lazy pool")
+            .unwrap();
         assert!(result.is_none());
     }
 }
@@ -437,11 +445,7 @@ fn new_accounts_caps_count_utf8_bytes_at_boundary() {
 
         let over = format!("{boundary}a");
         assert_eq!(over.len(), cap + 1, "{name} over-cap fixture");
-        assert!(
-            !within_cap(&over),
-            "{name} must reject {} UTF-8 bytes",
-            cap + 1
-        );
+        assert!(!within_cap(&over), "{name} must reject {} UTF-8 bytes", cap + 1);
     }
 
     assert_cap(
@@ -470,7 +474,12 @@ async fn me_requires_identity() {
 async fn register_rejects_over_cap_inputs() {
     let svc = lazy_service();
     let e = svc
-        .register(format!("{}@x.io", "a".repeat(321)), "pw".into(), String::new(), test_client())
+        .register(
+            format!("{}@x.io", "a".repeat(321)),
+            "pw".into(),
+            String::new(),
+            test_client(),
+        )
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
@@ -522,15 +531,33 @@ async fn an_over_cap_client_id_is_refused_before_argon_the_provider_or_the_db() 
     let svc = dead_service_at(DEAD_DSN, verifier.clone());
     svc.argon_permits.close();
     let mut registry = Providers::default();
-    registry.insert(GUEST, crate::guest::guest_credentials(Store { pool: svc.store.pool.clone() }));
+    registry.insert(
+        GUEST,
+        crate::guest::guest_credentials(Store {
+            pool: svc.store.pool.clone(),
+        }),
+    );
     svc.providers.set(Arc::new(registry)).ok().unwrap();
     let over = "c".repeat(accountsapi::MAX_CLIENT_ID_BYTES + 1);
     let credential = crate::guest::mint_ticket().credential;
 
     let refused = [
-        ("register", svc.register("a@x.io".into(), "pw".into(), String::new(), over.clone()).await.map(|_| ())),
-        ("login", svc.login("a@x.io".into(), "pw".into(), over.clone()).await.map(|_| ())),
-        ("login_federated", svc.login_federated(GUEST.to_string(), credential, over.clone()).await.map(|_| ())),
+        (
+            "register",
+            svc.register("a@x.io".into(), "pw".into(), String::new(), over.clone())
+                .await
+                .map(|_| ()),
+        ),
+        (
+            "login",
+            svc.login("a@x.io".into(), "pw".into(), over.clone()).await.map(|_| ()),
+        ),
+        (
+            "login_federated",
+            svc.login_federated(GUEST.to_string(), credential, over.clone())
+                .await
+                .map(|_| ()),
+        ),
         ("create_guest", svc.create_guest(over).await.map(|_| ())),
     ];
     for (op, result) in refused {
@@ -692,8 +719,7 @@ pub(crate) static GHOST_USER: tokio::sync::RwLock<()> = tokio::sync::RwLock::con
 /// The KEK every test that migrates schema `accounts` seals with, so a test run and a dev
 /// fleet on the same database open each other's keys.
 pub(crate) fn dev_kek() -> crate::signing_keys::SigningKek {
-    crate::signing_keys::SigningKek::parse(crate::KEK_ENV, testdb::DEV_ACCOUNTS_SIGNING_KEK)
-        .unwrap()
+    crate::signing_keys::SigningKek::parse(crate::KEK_ENV, testdb::DEV_ACCOUNTS_SIGNING_KEK).unwrap()
 }
 
 /// The access tokens of schema `accounts` under [`dev_kek`] and the default issuer.
@@ -768,7 +794,9 @@ pub(crate) fn epic_start_url(base: &str) -> String {
 
 /// An Epic login intent for [`TEST_CLIENT_ID`].
 pub(crate) fn login_intent() -> Intent {
-    Intent::Login { client_id: test_client() }
+    Intent::Login {
+        client_id: test_client(),
+    }
 }
 
 /// Inserts a client of its own holding exactly `grants`; [`delete_client`] removes it.
@@ -777,7 +805,12 @@ pub(crate) async fn insert_client(pool: &PgPool, grants: &[&str]) -> String {
 }
 
 /// A public client of `audience` and `root_domains` listing `grants`.
-pub(crate) async fn insert_client_for(pool: &PgPool, grants: &[&str], audience: &str, root_domains: &[String]) -> String {
+pub(crate) async fn insert_client_for(
+    pool: &PgPool,
+    grants: &[&str],
+    audience: &str,
+    root_domains: &[String],
+) -> String {
     let client_id = format!("t-{}", suffix());
     sqlx::query(
         "INSERT INTO accounts.oidc_clients (client_id, display_name, grant_types, audience, root_domains) \
@@ -796,7 +829,12 @@ pub(crate) async fn insert_client_for(pool: &PgPool, grants: &[&str], audience: 
 /// The claims of a JWT as JSON, read without verifying it.
 pub(crate) fn unverified_claims(token: &str) -> serde_json::Value {
     let payload = token.split('.').nth(1).unwrap();
-    serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
+    serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 /// The `"Name#1234"` handle of `user_id`.
@@ -828,10 +866,7 @@ pub(crate) async fn wired(pool: &PgPool) -> (Context, Arc<Service>) {
     wired_with_verifier(pool, Arc::new(ArgonVerifier)).await
 }
 
-async fn wired_with_verifier(
-    pool: &PgPool,
-    verifier: Arc<dyn PasswordVerifier>,
-) -> (Context, Arc<Service>) {
+async fn wired_with_verifier(pool: &PgPool, verifier: Arc<dyn PasswordVerifier>) -> (Context, Arc<Service>) {
     ensure_schema(pool).await;
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
@@ -982,7 +1017,10 @@ async fn register_login_session_roundtrip_with_durable_event() {
     // Login with the right/wrong password; unknown email is the same 401.
     let s2 = svc.login(email.clone(), "secret".into(), test_client()).await.unwrap();
     assert_eq!(s2.user_id, sess.user_id);
-    let e = svc.login(email.clone(), "nope".into(), test_client()).await.unwrap_err();
+    let e = svc
+        .login(email.clone(), "nope".into(), test_client())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
     let e = svc
         .login(format!("ghost-{}@test.local", suffix()), "x".into(), test_client())
@@ -1024,31 +1062,27 @@ async fn a_refused_mint_rolls_back_registration_and_event() {
             "no-such-client",
         )
         .await;
-    let identity_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.identities WHERE provider = 'password' AND subject = $1",
-    )
-    .bind(&attempted_email)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let user_rows: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.users WHERE display_name = $1")
-            .bind(&attempted_display)
+    let identity_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM accounts.identities WHERE provider = 'password' AND subject = $1")
+            .bind(&attempted_email)
             .fetch_one(&pool)
             .await
             .unwrap();
-    let event_rows = asyncevents::testing::events_count(
-        &pool,
-        "user.registered",
-        "display_name",
-        &attempted_display,
-    )
-    .await
-    .unwrap();
+    let user_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.users WHERE display_name = $1")
+        .bind(&attempted_display)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let event_rows = asyncevents::testing::events_count(&pool, "user.registered", "display_name", &attempted_display)
+        .await
+        .unwrap();
 
     let _ = asyncevents::testing::cleanup_events(&pool, "display_name", &attempted_display).await;
 
-    assert!(result.is_err(), "a mint refused for an unknown client must fail registration");
+    assert!(
+        result.is_err(),
+        "a mint refused for an unknown client must fail registration"
+    );
     assert_eq!(identity_rows, 0, "identity insert must roll back");
     assert_eq!(user_rows, 0, "user insert must roll back");
     assert_eq!(event_rows, 0, "user.registered append must roll back");
@@ -1065,7 +1099,11 @@ async fn unknown_email_takes_decoy_verify_path() {
     let (_ctx, svc) = wired_with_verifier(&pool, verifier.clone()).await;
 
     let e = svc
-        .login(format!("ghost-{}@test.local", suffix()), "real-secret".into(), test_client())
+        .login(
+            format!("ghost-{}@test.local", suffix()),
+            "real-secret".into(),
+            test_client(),
+        )
         .await
         .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
@@ -1088,10 +1126,20 @@ async fn a_family_revocation_refuses_its_access_token() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("ttl-{}@test.local", suffix()), "pw".into(), String::new(), test_client())
+        .register(
+            format!("ttl-{}@test.local", suffix()),
+            "pw".into(),
+            String::new(),
+            test_client(),
+        )
         .await
         .unwrap();
-    let claims = svc.tokens.verify_access(&sess.token).await.unwrap().expect("a fresh access token verifies");
+    let claims = svc
+        .tokens
+        .verify_access(&sess.token)
+        .await
+        .unwrap()
+        .expect("a fresh access token verifies");
 
     sqlx::query(
         "INSERT INTO accounts.token_revocations (family_id, revoked_at, expires_at) \
@@ -1147,35 +1195,32 @@ async fn concurrent_first_logins_create_one_user_event_and_two_sessions() {
     let sub = format!("race-first-{}", suffix());
     let key = store::identity_lock_key("epic", &sub);
     let mut gate = pool.begin().await.unwrap();
-    svc.store
-        .lock_identity_tx(&mut gate, "epic", &sub)
-        .await
-        .unwrap();
+    svc.store.lock_identity_tx(&mut gate, "epic", &sub).await.unwrap();
 
     let first = {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated").await
+            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated")
+                .await
         })
     };
     let second = {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated").await
+            svc.external_login("epic", &sub, "Race first", None, TEST_CLIENT_ID, "federated")
+                .await
         })
     };
     let both_waiting = wait_for_identity_lock_waiters(&pool, key, 2).await;
     gate.rollback().await.unwrap();
     let (first, second) = (first.await.unwrap().unwrap(), second.await.unwrap().unwrap());
-    let families: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid",
-    )
-    .bind(&first.0.user_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let families: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
+        .bind(&first.0.user_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let events = registered_events(&pool, &first.0.user_id).await;
 
     cleanup_user(&pool, &first.0.user_id).await;
@@ -1204,10 +1249,7 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
     let sub = format!("link-race-{}", suffix());
     let key = store::identity_lock_key("epic", &sub);
     let mut gate = pool.begin().await.unwrap();
-    svc.store
-        .lock_identity_tx(&mut gate, "epic", &sub)
-        .await
-        .unwrap();
+    svc.store.lock_identity_tx(&mut gate, "epic", &sub).await.unwrap();
 
     let link = {
         let svc = svc.clone();
@@ -1219,20 +1261,20 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
         let svc = svc.clone();
         let sub = sub.clone();
         tokio::spawn(async move {
-            svc.external_login("epic", &sub, "External racer", None, TEST_CLIENT_ID, "federated").await
+            svc.external_login("epic", &sub, "External racer", None, TEST_CLIENT_ID, "federated")
+                .await
         })
     };
     let both_waiting = wait_for_identity_lock_waiters(&pool, key, 2).await;
     gate.rollback().await.unwrap();
     let link = link.await.unwrap();
     let (login_session, created) = login.await.unwrap().unwrap();
-    let identity_owner: String = sqlx::query_scalar(
-        "SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
-    )
-    .bind(&sub)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let identity_owner: String =
+        sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1")
+            .bind(&sub)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let login_events = registered_events(&pool, &login_session.user_id).await;
 
     cleanup_user(&pool, &owner.user_id).await;
@@ -1254,7 +1296,10 @@ async fn link_racing_first_login_has_only_two_coherent_outcomes() {
         }
         Err(err) => panic!("unexpected link error: {err:#}"),
     }
-    assert_eq!(login_events, 1, "the winning owner must have exactly one registration event");
+    assert_eq!(
+        login_events, 1,
+        "the winning owner must have exactly one registration event"
+    );
 }
 
 /// Identity linking: same-owner relink is idempotent; another owner is Taken.
@@ -1264,7 +1309,12 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("link-{}@test.local", suffix()), "pw".into(), "Linker".into(), test_client())
+        .register(
+            format!("link-{}@test.local", suffix()),
+            "pw".into(),
+            "Linker".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let sub = format!("epicacct-{}", suffix());
@@ -1273,12 +1323,14 @@ async fn link_identity_attaches_and_rejects_duplicates() {
     let ids = svc.store.me_row(&sess.user_id).await.unwrap().unwrap().identities;
     assert!(ids.iter().any(|i| i.provider == "epic" && i.subject == sub));
 
-    svc
-        .link_identity(&sess.user_id, "epic", &sub)
-        .await
-        .unwrap();
+    svc.link_identity(&sess.user_id, "epic", &sub).await.unwrap();
     let other = svc
-        .register(format!("other-{}@test.local", suffix()), "pw".into(), "Other".into(), test_client())
+        .register(
+            format!("other-{}@test.local", suffix()),
+            "pw".into(),
+            "Other".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let err = svc.link_identity(&other.user_id, "epic", &sub).await.unwrap_err();
@@ -1294,12 +1346,20 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     let (_ctx, svc) = wired(&pool).await;
 
     let sess = svc
-        .register(format!("me-{}@test.local", suffix()), "pw".into(), "Meer".into(), test_client())
+        .register(
+            format!("me-{}@test.local", suffix()),
+            "pw".into(),
+            "Meer".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let before = svc.store.me_row(&sess.user_id).await.unwrap().unwrap();
     assert_eq!(before.identities.len(), 1);
-    let pw = (before.identities[0].provider.clone(), before.identities[0].subject.clone());
+    let pw = (
+        before.identities[0].provider.clone(),
+        before.identities[0].subject.clone(),
+    );
     assert!(pw.0.as_str() > "epic");
 
     let tag = suffix();
@@ -1307,12 +1367,25 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     svc.link_identity(&sess.user_id, "epic", &b).await.unwrap();
     svc.link_identity(&sess.user_id, "epic", &a).await.unwrap();
     let me = svc.store.me_row(&sess.user_id).await.unwrap().unwrap();
-    let got: Vec<(&str, &str)> =
-        me.identities.iter().map(|i| (i.provider.as_str(), i.subject.as_str())).collect();
-    assert_eq!(got, vec![("epic", a.as_str()), ("epic", b.as_str()), (pw.0.as_str(), pw.1.as_str())]);
+    let got: Vec<(&str, &str)> = me
+        .identities
+        .iter()
+        .map(|i| (i.provider.as_str(), i.subject.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("epic", a.as_str()),
+            ("epic", b.as_str()),
+            (pw.0.as_str(), pw.1.as_str())
+        ]
+    );
     let upper = svc.store.me_row(&sess.user_id.to_uppercase()).await.unwrap().unwrap();
     assert_eq!(upper.user_id, sess.user_id);
-    assert_eq!(me.handle, svc.store.user_summary(&sess.user_id).await.unwrap().unwrap().handle);
+    assert_eq!(
+        me.handle,
+        svc.store.user_summary(&sess.user_id).await.unwrap().unwrap().handle
+    );
 
     sqlx::query("DELETE FROM accounts.identities WHERE user_id = $1::uuid")
         .bind(&sess.user_id)
@@ -1326,7 +1399,10 @@ async fn me_row_orders_identities_and_misses_are_not_found() {
     let unknown = "00000000-0000-4000-8000-000000000000";
     assert!(svc.store.me_row(unknown).await.unwrap().is_none());
     assert!(svc.store.me_row("not-a-uuid").await.unwrap().is_none());
-    assert_eq!(svc.me_view("not-a-uuid").await.unwrap_err().status, opsapi::Status::NotFound);
+    assert_eq!(
+        svc.me_view("not-a-uuid").await.unwrap_err().status,
+        opsapi::Status::NotFound
+    );
 
     cleanup_user(&pool, &sess.user_id).await;
 }
@@ -1392,11 +1468,23 @@ async fn concurrent_links_of_different_providers_emit_exactly_one_promotion() {
 
     cleanup_user(&pool, &guest.user_id).await;
 
-    assert_eq!(promoted, 1, "two racing different-provider links must emit exactly one promotion");
+    assert_eq!(
+        promoted, 1,
+        "two racing different-provider links must emit exactly one promotion"
+    );
     assert!(both_waiting, "both links must block on the exact user key");
-    assert!(epic_result.is_ok(), "different-provider links must not conflict: {epic_result:?}");
-    assert!(google_result.is_ok(), "different-provider links must not conflict: {google_result:?}");
-    assert!(matches!(to_provider.as_str(), "epic" | "google"), "unexpected to_provider: {to_provider}");
+    assert!(
+        epic_result.is_ok(),
+        "different-provider links must not conflict: {epic_result:?}"
+    );
+    assert!(
+        google_result.is_ok(),
+        "different-provider links must not conflict: {google_result:?}"
+    );
+    assert!(
+        matches!(to_provider.as_str(), "epic" | "google"),
+        "unexpected to_provider: {to_provider}"
+    );
     assert!(matches_row, "promoted to_provider must match an existing identity row");
 }
 
@@ -1418,13 +1506,12 @@ async fn link_identity_rolls_back_row_and_event_when_append_fails() {
         .await
         .unwrap_err();
 
-    let identity_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
-    )
-    .bind(&sub)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let identity_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM accounts.identities WHERE provider = 'epic' AND subject = $1")
+            .bind(&sub)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let promoted = promoted_events(&pool, &guest.user_id).await;
 
     cleanup_user(&pool, &guest.user_id).await;
@@ -1435,7 +1522,10 @@ async fn link_identity_rolls_back_row_and_event_when_append_fails() {
         "error must name the append as the failure site, got: {}",
         err.msg
     );
-    assert_eq!(identity_rows, 0, "identity insert must roll back with the failed append");
+    assert_eq!(
+        identity_rows, 0,
+        "identity insert must roll back with the failed append"
+    );
     assert_eq!(promoted, 0, "no promotion event may survive the rollback");
 }
 
@@ -1446,32 +1536,36 @@ async fn link_identity_conflict_on_foreign_identity_writes_and_emits_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let owner = svc
-        .register(format!("owner-{}@test.local", suffix()), "pw".into(), "Owner".into(), test_client())
+        .register(
+            format!("owner-{}@test.local", suffix()),
+            "pw".into(),
+            "Owner".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let sub = format!("epic-taken-{}", suffix());
     svc.link_identity(&owner.user_id, "epic", &sub).await.unwrap();
     let challenger = svc.create_guest(test_client()).await.unwrap();
 
-    let err = svc
-        .link_identity(&challenger.user_id, "epic", &sub)
-        .await
-        .unwrap_err();
+    let err = svc.link_identity(&challenger.user_id, "epic", &sub).await.unwrap_err();
 
-    let identity_owner: String = sqlx::query_scalar(
-        "SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1",
-    )
-    .bind(&sub)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let identity_owner: String =
+        sqlx::query_scalar("SELECT user_id::text FROM accounts.identities WHERE provider = 'epic' AND subject = $1")
+            .bind(&sub)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     let promoted = promoted_events(&pool, &challenger.user_id).await;
 
     cleanup_user(&pool, &owner.user_id).await;
     cleanup_user(&pool, &challenger.user_id).await;
 
     assert_eq!(err.status, opsapi::Status::Conflict);
-    assert_eq!(identity_owner, owner.user_id, "the identity must still belong to its original owner");
+    assert_eq!(
+        identity_owner, owner.user_id,
+        "the identity must still belong to its original owner"
+    );
     assert_eq!(promoted, 0, "a rejected challenger link must never promote");
 }
 
@@ -1496,7 +1590,10 @@ async fn relinking_same_identity_is_idempotent_with_no_second_promotion() {
     cleanup_user(&pool, &guest.user_id).await;
 
     assert_eq!(second, store::LinkOutcome::AlreadyLinked);
-    assert_eq!(promoted, 1, "re-linking the same identity must not emit a second promotion");
+    assert_eq!(
+        promoted, 1,
+        "re-linking the same identity must not emit a second promotion"
+    );
 }
 
 /// A guest gaining its first real identity emits exactly one `user.promoted`, with
@@ -1555,7 +1652,12 @@ async fn non_guest_user_linking_second_provider_emits_nothing() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let owner = svc
-        .register(format!("second-{}@test.local", suffix()), "pw".into(), "Second".into(), test_client())
+        .register(
+            format!("second-{}@test.local", suffix()),
+            "pw".into(),
+            "Second".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let sub = format!("google-second-{}", suffix());
@@ -1566,7 +1668,10 @@ async fn non_guest_user_linking_second_provider_emits_nothing() {
     cleanup_user(&pool, &owner.user_id).await;
 
     assert_eq!(outcome, store::LinkOutcome::Linked);
-    assert_eq!(promoted, 0, "a user with an existing real identity must never re-promote");
+    assert_eq!(
+        promoted, 0,
+        "a user with an existing real identity must never re-promote"
+    );
 }
 
 /// Drives the whole Epic OAuth LINK flow against a mock Epic (local JWKS + local
@@ -1627,19 +1732,37 @@ async fn epic_oauth_link_flow_end_to_end() {
 
     // A logged-in dev user to link onto.
     let sess = svc
-        .register(format!("oauth-{}@test.local", suffix()), "pw".into(), "Linker".into(), test_client())
+        .register(
+            format!("oauth-{}@test.local", suffix()),
+            "pw".into(),
+            "Linker".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let binding = store::new_token();
     // LINK flow bound to that session.
-    let state = oauth.new_state(Intent::Link { session_token: sess.token.clone() }, binding.clone()).await.unwrap();
+    let state = oauth
+        .new_state(
+            Intent::Link {
+                session_token: sess.token.clone(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
 
     // Drive the callback route through the mounted router — the real HTTP surface.
     let app = epic_oauth::router(oauth, svc.clone(), roomy_login_limiter());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -1669,10 +1792,7 @@ async fn epic_oauth_link_flow_end_to_end() {
 /// Spins up a mock Epic (local JWKS + token endpoint minting an id_token whose
 /// `sub` is `subject`) and the accounts callback router, returning a redirect-less
 /// client, the callback base URL, and the `EpicOAuth` handle to mint states on.
-async fn epic_link_harness(
-    svc: Arc<Service>,
-    subject: &str,
-) -> (reqwest::Client, String, Arc<epic_oauth::EpicOAuth>) {
+async fn epic_link_harness(svc: Arc<Service>, subject: &str) -> (reqwest::Client, String, Arc<epic_oauth::EpicOAuth>) {
     const KID: &str = "k1";
     const CLIENT_ID: &str = "client-xyz";
     const ISSUER: &str = "https://eas.example";
@@ -1722,7 +1842,12 @@ async fn epic_link_harness(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     let base = format!("http://{addr}/accounts/epic/callback");
 
@@ -1746,21 +1871,39 @@ async fn epic_link_cross_user_collision_is_error() {
 
     // User A already owns the Epic identity.
     let a = svc
-        .register(format!("a-{}@test.local", suffix()), "pw".into(), "A".into(), test_client())
+        .register(
+            format!("a-{}@test.local", suffix()),
+            "pw".into(),
+            "A".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     svc.link_identity(&a.user_id, "epic", &epic_acct).await.unwrap();
 
     // User B, logged in, tries to link the SAME Epic account.
     let b = svc
-        .register(format!("b-{}@test.local", suffix()), "pw".into(), "B".into(), test_client())
+        .register(
+            format!("b-{}@test.local", suffix()),
+            "pw".into(),
+            "B".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
     let (client, base, oauth) = epic_link_harness(svc.clone(), &epic_acct).await;
     let binding = store::new_token();
     // LINK bound to B's session.
-    let state = oauth.new_state(Intent::Link { session_token: b.token.clone() }, binding.clone()).await.unwrap();
+    let state = oauth
+        .new_state(
+            Intent::Link {
+                session_token: b.token.clone(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
 
     let resp = client
         .get(format!("{base}?code=abc&state={state}"))
@@ -1795,7 +1938,12 @@ async fn epic_link_same_user_is_idempotent() {
     let epic_acct = format!("epicacct-{}", suffix());
 
     let a = svc
-        .register(format!("a-{}@test.local", suffix()), "pw".into(), "A".into(), test_client())
+        .register(
+            format!("a-{}@test.local", suffix()),
+            "pw".into(),
+            "A".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     svc.link_identity(&a.user_id, "epic", &epic_acct).await.unwrap();
@@ -1803,7 +1951,15 @@ async fn epic_link_same_user_is_idempotent() {
     let (client, base, oauth) = epic_link_harness(svc.clone(), &epic_acct).await;
     let binding = store::new_token();
     // LINK bound to A's own session.
-    let state = oauth.new_state(Intent::Link { session_token: a.token.clone() }, binding.clone()).await.unwrap();
+    let state = oauth
+        .new_state(
+            Intent::Link {
+                session_token: a.token.clone(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
 
     let resp = client
         .get(format!("{base}?code=abc&state={state}"))
@@ -1855,14 +2011,24 @@ async fn oauth_state_binding_is_non_consuming_and_single_use() {
     );
 
     let binding = store::new_token();
-    let s = oauth.new_state(Intent::Link { session_token: "tok".into() }, binding.clone()).await.unwrap();
+    let s = oauth
+        .new_state(
+            Intent::Link {
+                session_token: "tok".into(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
     // A missing binding never consumes; a wrong binding never consumes.
     assert_eq!(oauth.take_state(&s, None).await.unwrap(), None);
     assert_eq!(oauth.take_state(&s, Some("wrong")).await.unwrap(), None);
     // The legitimate browser still redeems (the two misses above did not burn it).
     assert_eq!(
         oauth.take_state(&s, Some(&binding)).await.unwrap(),
-        Some(Intent::Link { session_token: "tok".into() })
+        Some(Intent::Link {
+            session_token: "tok".into()
+        })
     );
     assert_eq!(
         oauth.take_state(&s, Some(&binding)).await.unwrap(),
@@ -1895,14 +2061,24 @@ async fn epic_callback_unknown_state_is_still_400() {
         "http://localhost/token",
     );
     let binding = store::new_token();
-    let state = oauth.new_state(Intent::Link { session_token: "tok".into() }, binding.clone()).await.unwrap();
+    let state = oauth
+        .new_state(
+            Intent::Link {
+                session_token: "tok".into(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
     // Redeem it directly, once, BEFORE the callback ever sees it — the row is gone
     // by the time the HTTP request below runs the SAME `DELETE ... RETURNING`, so
     // that second run genuinely misses (single-use), rather than short-circuiting on
     // the missing-binding-cookie early return.
     assert_eq!(
         oauth.take_state(&state, Some(&binding)).await.unwrap(),
-        Some(Intent::Link { session_token: "tok".into() }),
+        Some(Intent::Link {
+            session_token: "tok".into()
+        }),
         "setup: the state must redeem once before the callback re-uses it"
     );
 
@@ -1951,8 +2127,7 @@ async fn epic_callback_state_store_error_is_503_not_400() {
     // `dead_service_at` precedent above: sqlx retries ConnectionRefused as
     // "server starting up" and would otherwise take the 30s default acquire
     // deadline to surface as `Err`.
-    const DEAD_DSN: &str =
-        "postgres://gamebackend:gamebackend@127.0.0.1:1/epic-callback-store-error";
+    const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/epic-callback-store-error";
     let dead_pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(Duration::from_millis(200))
         .connect_lazy(DEAD_DSN)
@@ -2009,13 +2184,23 @@ async fn oauth_state_redeems_exactly_once_across_replicas() {
 
     let binding = store::new_token();
     // Replica A mints the state.
-    let state = oauth_a.new_state(Intent::Link { session_token: "sess-xyz".into() }, binding.clone()).await.unwrap();
+    let state = oauth_a
+        .new_state(
+            Intent::Link {
+                session_token: "sess-xyz".into(),
+            },
+            binding.clone(),
+        )
+        .await
+        .unwrap();
 
     // Replica B (a DIFFERENT process/pool) redeems it — impossible under the old
     // in-memory map, which lived only in replica A.
     assert_eq!(
         oauth_b.take_state(&state, Some(&binding)).await.unwrap(),
-        Some(Intent::Link { session_token: "sess-xyz".into() }),
+        Some(Intent::Link {
+            session_token: "sess-xyz".into()
+        }),
         "the OTHER replica must redeem the shared-store state"
     );
     // A second redemption on EITHER replica now yields nothing (single-redemption).
@@ -2118,7 +2303,12 @@ async fn serve_oauth_router(oauth: Arc<epic_oauth::EpicOAuth>, svc: Arc<Service>
     let addr = listener.local_addr().unwrap();
     let app = epic_oauth::router(oauth, svc, roomy_login_limiter());
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     format!("http://{addr}")
 }
@@ -2174,24 +2364,9 @@ async fn oauth_start_reuses_hardened_binding_cookie_for_parallel_states() {
     let base = serve_oauth_router(oauth.clone(), svc.clone()).await;
     let client = reqwest::Client::new();
 
-    let first = client
-        .post(epic_start_url(&base))
-        .send()
-        .await
-        .unwrap();
-    let first_cookie = first
-        .headers()
-        .get("set-cookie")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
-    for attr in [
-        "HttpOnly",
-        "SameSite=Lax",
-        "Path=/accounts",
-        "Max-Age=600",
-    ] {
+    let first = client.post(epic_start_url(&base)).send().await.unwrap();
+    let first_cookie = first.headers().get("set-cookie").unwrap().to_str().unwrap().to_string();
+    for attr in ["HttpOnly", "SameSite=Lax", "Path=/accounts", "Max-Age=600"] {
         assert!(first_cookie.split("; ").any(|part| part == attr), "{first_cookie}");
     }
     assert!(!first_cookie.contains("Domain="), "{first_cookie}");
@@ -2235,13 +2410,12 @@ async fn oauth_start_reuses_hardened_binding_cookie_for_parallel_states() {
         true,
     );
     let secure_base = serve_oauth_router(secure_oauth, svc).await;
-    let secure = client
-        .post(epic_start_url(&secure_base))
-        .send()
-        .await
-        .unwrap();
+    let secure = client.post(epic_start_url(&secure_base)).send().await.unwrap();
     let secure_cookie = secure.headers().get("set-cookie").unwrap().to_str().unwrap();
-    assert!(secure_cookie.split("; ").any(|part| part == "Secure"), "{secure_cookie}");
+    assert!(
+        secure_cookie.split("; ").any(|part| part == "Secure"),
+        "{secure_cookie}"
+    );
 }
 
 /// Extracts the `epic_oauth_binding` value the `start` handler set on the response.
@@ -2274,8 +2448,7 @@ fn binding_from_set_cookie(resp: &reqwest::Response) -> String {
 async fn epic_start_store_error_is_503_and_mints_no_state() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    const DEAD_DSN: &str =
-        "postgres://gamebackend:gamebackend@127.0.0.1:1/epic-start-store-error";
+    const DEAD_DSN: &str = "postgres://gamebackend:gamebackend@127.0.0.1:1/epic-start-store-error";
     // dead_service_at (not lazy_service_at): this test actually drives the SESSION
     // pool to an Err, and sqlx retries connection refusals until the acquire deadline —
     // without the short acquire_timeout the 503 would take the default 30s.
@@ -2311,7 +2484,12 @@ async fn epic_start_valid_session_mints_link_state() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let sess = svc
-        .register(format!("oauth-start-{}@test.local", suffix()), "pw".into(), "Linker".into(), test_client())
+        .register(
+            format!("oauth-start-{}@test.local", suffix()),
+            "pw".into(),
+            "Linker".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -2334,7 +2512,9 @@ async fn epic_start_valid_session_mints_link_state() {
     let state = oauth_state_from_start(&resp.json().await.unwrap());
     assert_eq!(
         oauth.take_state(&state, Some(&binding)).await.unwrap(),
-        Some(Intent::Link { session_token: sess.token.clone() }),
+        Some(Intent::Link {
+            session_token: sess.token.clone()
+        }),
         "a valid bearer must mint a LINK state carrying the caller's session token"
     );
 
@@ -2358,11 +2538,7 @@ async fn epic_start_no_bearer_mints_login_state() {
     let base = serve_oauth_router(oauth.clone(), svc).await;
     let client = reqwest::Client::new();
 
-    let resp = client
-        .post(epic_start_url(&base))
-        .send()
-        .await
-        .unwrap();
+    let resp = client.post(epic_start_url(&base)).send().await.unwrap();
     assert_eq!(resp.status().as_u16(), 200);
     let binding = binding_from_set_cookie(&resp);
     let state = oauth_state_from_start(&resp.json().await.unwrap());

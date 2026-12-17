@@ -3,17 +3,16 @@
 //! on a scratch schema, so the shared `accounts.signing_keys` only ever holds keys sealed with
 //! the dev KEK.
 
-use super::*;
 use super::hosted_login::client;
+use super::*;
 use crate::jwt::Tokens;
 use crate::signing_keys::{
-    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, reseal_in, seal,
-    thumbprint, Clock, NewKey, SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
+    self, kek_from, migrate_signing_keys, oidc_issuer, open, required_kek, reseal_in, seal, thumbprint, Clock, NewKey,
+    SigningKek, SigningKeys, JWKS_CACHE_TTL, PUBLISH_WINDOW,
 };
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use ring::signature::{
-    EcdsaKeyPair, KeyPair as _, UnparsedPublicKey, ECDSA_P256_SHA256_FIXED,
-    ECDSA_P256_SHA256_FIXED_SIGNING,
+    EcdsaKeyPair, KeyPair as _, UnparsedPublicKey, ECDSA_P256_SHA256_FIXED, ECDSA_P256_SHA256_FIXED_SIGNING,
 };
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -32,7 +31,10 @@ async fn scratch_schema(pool: &PgPool, label: &str) -> String {
         .unwrap()
         .as_nanos();
     let schema = format!("accounts_keys_{label}_{}_{nanos}", std::process::id());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(pool)
+        .await
+        .unwrap();
     schema
 }
 
@@ -44,7 +46,10 @@ async fn booted_schema(pool: &PgPool, label: &str) -> String {
 }
 
 async fn drop_schema(pool: &PgPool, schema: &str) {
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// `(kid, status, public_jwk, sealed_key, nonce)`.
@@ -63,13 +68,7 @@ async fn key_rows(pool: &PgPool, schema: &str) -> Vec<KeyRow> {
 }
 
 /// Inserts `key` into `{schema}.signing_keys` with `status`, storing `public_jwk` as its JWK.
-async fn insert_key(
-    pool: &PgPool,
-    schema: &str,
-    key: &NewKey,
-    status: &str,
-    public_jwk: &serde_json::Value,
-) {
+async fn insert_key(pool: &PgPool, schema: &str, key: &NewKey, status: &str, public_jwk: &serde_json::Value) {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO {schema}.signing_keys (kid, alg, sealed_key, nonce, public_jwk, status) \
          VALUES ($1, 'ES256', $2, $3, $4::jsonb, $5)"
@@ -87,7 +86,10 @@ async fn insert_key(
 /// Asserts `refused` is the does-not-open failure naming `kid`, with its remedy.
 fn assert_open_remedy(refused: anyhow::Result<()>, schema: &str, kid: &str) {
     let err = format!("{:#}", refused.expect_err("a key that does not open must fail boot"));
-    assert!(err.contains(&format!("signing key {kid} in {schema}.signing_keys")), "{err}");
+    assert!(
+        err.contains(&format!("signing key {kid} in {schema}.signing_keys")),
+        "{err}"
+    );
     assert!(
         err.contains(&format!(
             "Remedy: restore the previous ACCOUNTS_SIGNING_KEK, or DROP TABLE \
@@ -169,16 +171,31 @@ fn a_sealed_key_opens_only_with_its_kek_kid_nonce_and_ciphertext() {
     let kek = dev_kek();
     let (nonce, sealed) = seal(&kek, "kid-a", b"pkcs8 der").unwrap();
     assert_eq!(open(&kek, "kid-a", &nonce, &sealed).as_deref(), Some(&b"pkcs8 der"[..]));
-    assert!(open(&kek, "kid-b", &nonce, &sealed).is_none(), "another kid (AAD) opened it");
-    assert!(open(&other_kek(), "kid-a", &nonce, &sealed).is_none(), "another KEK opened it");
+    assert!(
+        open(&kek, "kid-b", &nonce, &sealed).is_none(),
+        "another kid (AAD) opened it"
+    );
+    assert!(
+        open(&other_kek(), "kid-a", &nonce, &sealed).is_none(),
+        "another KEK opened it"
+    );
     let mut moved_nonce = nonce.clone();
     moved_nonce[0] ^= 1;
-    assert!(open(&kek, "kid-a", &moved_nonce, &sealed).is_none(), "another nonce opened it");
-    assert!(open(&kek, "kid-a", &nonce[..11], &sealed).is_none(), "a short nonce opened it");
+    assert!(
+        open(&kek, "kid-a", &moved_nonce, &sealed).is_none(),
+        "another nonce opened it"
+    );
+    assert!(
+        open(&kek, "kid-a", &nonce[..11], &sealed).is_none(),
+        "a short nonce opened it"
+    );
     for at in [0, sealed.len() - 1] {
         let mut flipped = sealed.clone();
         flipped[at] ^= 1;
-        assert!(open(&kek, "kid-a", &nonce, &flipped).is_none(), "byte {at} flipped and opened");
+        assert!(
+            open(&kek, "kid-a", &nonce, &flipped).is_none(),
+            "byte {at} flipped and opened"
+        );
     }
     let (again, _) = seal(&kek, "kid-a", b"pkcs8 der").unwrap();
     assert_ne!(nonce, again, "every seal draws a fresh nonce");
@@ -225,23 +242,22 @@ async fn first_boot_inserts_one_active_key_and_a_second_boot_adds_none() {
     let mut members: Vec<&str> = jwk.as_object().unwrap().keys().map(String::as_str).collect();
     members.sort_unstable();
     assert_eq!(members, ["alg", "crv", "kid", "kty", "use", "x", "y"]);
-    assert_eq!((&jwk["kty"], &jwk["crv"], &jwk["alg"], &jwk["use"]), (
-        &serde_json::json!("EC"),
-        &serde_json::json!("P-256"),
-        &serde_json::json!("ES256"),
-        &serde_json::json!("sig"),
-    ));
+    assert_eq!(
+        (&jwk["kty"], &jwk["crv"], &jwk["alg"], &jwk["use"]),
+        (
+            &serde_json::json!("EC"),
+            &serde_json::json!("P-256"),
+            &serde_json::json!("ES256"),
+            &serde_json::json!("sig"),
+        )
+    );
     let (x, y) = (jwk["x"].as_str().unwrap(), jwk["y"].as_str().unwrap());
     assert_eq!(kid, &thumbprint(x, y));
     assert_eq!(jwk["kid"], serde_json::json!(kid));
 
     let der = open(&dev_kek(), kid, nonce, sealed).expect("the row opens under the dev KEK");
-    let pair = EcdsaKeyPair::from_pkcs8(
-        &ECDSA_P256_SHA256_FIXED_SIGNING,
-        &der,
-        &ring::rand::SystemRandom::new(),
-    )
-    .unwrap();
+    let pair =
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &ring::rand::SystemRandom::new()).unwrap();
     let point = pair.public_key().as_ref();
     assert_eq!(URL_SAFE_NO_PAD.encode(&point[1..33]), x);
     assert_eq!(URL_SAFE_NO_PAD.encode(&point[33..]), y);
@@ -278,12 +294,17 @@ async fn wait_for_parked_inserts(pool: &PgPool, schema: &str, want: i64) {
 async fn a_boot_that_loses_the_insert_race_opens_the_winners_key() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "race").await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {schema}.signing_keys"))).execute(&pool).await.unwrap();
-    let mut gate = pool.begin().await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE MODE")))
-        .execute(&mut *gate)
+    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {schema}.signing_keys")))
+        .execute(&pool)
         .await
         .unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "LOCK TABLE {schema}.signing_keys IN SHARE MODE"
+    )))
+    .execute(&mut *gate)
+    .await
+    .unwrap();
     let boot = |kek: SigningKek| {
         let (pool, schema) = (pool.clone(), schema.clone());
         tokio::spawn(async move { migrate_signing_keys(&pool, &schema, &kek).await })
@@ -303,10 +324,19 @@ async fn a_boot_that_loses_the_insert_race_opens_the_winners_key() {
     let ([(winner, _)], [(_, lost)]) = (&winners[..], &losers[..]) else {
         panic!("want one boot to win and one to fail: {winners:?} {losers:?}")
     };
-    assert!(open(winner, kid, nonce, sealed).is_some(), "the row is not the winner's key");
+    assert!(
+        open(winner, kid, nonce, sealed).is_some(),
+        "the row is not the winner's key"
+    );
     let err = format!("{:#}", lost.as_ref().unwrap_err());
-    assert!(err.contains(&format!("signing key {kid} in {schema}.signing_keys")), "{err}");
-    assert!(err.contains("Remedy: restore the previous ACCOUNTS_SIGNING_KEK"), "{err}");
+    assert!(
+        err.contains(&format!("signing key {kid} in {schema}.signing_keys")),
+        "{err}"
+    );
+    assert!(
+        err.contains("Remedy: restore the previous ACCOUNTS_SIGNING_KEK"),
+        "{err}"
+    );
 }
 
 /// A KEK that did not seal the active key fails boot with the remedy and writes no row.
@@ -330,10 +360,12 @@ async fn a_wrong_kek_fails_boot_with_the_remedy_and_writes_no_row() {
 async fn a_wrong_kek_over_only_a_retiring_key_fails_before_inserting() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "retiringonly").await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET status = 'retiring'")))
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {schema}.signing_keys SET status = 'retiring'"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
     let before = key_rows(&pool, &schema).await;
     let refused = migrate_signing_keys(&pool, &schema, &other_kek()).await;
     let after = key_rows(&pool, &schema).await;
@@ -350,12 +382,14 @@ async fn a_key_that_decrypts_but_is_not_pkcs8_fails_boot() {
     let schema = booted_schema(&pool, "corrupt").await;
     let kid = key_rows(&pool, &schema).await.remove(0).0;
     let (nonce, sealed) = seal(&dev_kek(), &kid, b"not pkcs8").unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET sealed_key = $1, nonce = $2")))
-        .bind(&sealed)
-        .bind(&nonce)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {schema}.signing_keys SET sealed_key = $1, nonce = $2"
+    )))
+    .bind(&sealed)
+    .bind(&nonce)
+    .execute(&pool)
+    .await
+    .unwrap();
     let before = key_rows(&pool, &schema).await;
     let refused = migrate_signing_keys(&pool, &schema, &dev_kek()).await;
     let after = key_rows(&pool, &schema).await;
@@ -397,16 +431,19 @@ async fn a_signing_keys_table_of_another_shape_is_refused_with_the_drop_remedy()
     ];
     for (label, columns) in shapes {
         let schema = scratch_schema(&pool, label).await;
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {schema}.signing_keys ({columns})")))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TABLE {schema}.signing_keys ({columns})"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
         let refused = migrate_signing_keys(&pool, &schema, &dev_kek()).await;
-        let (rows,): (i64,) =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {schema}.signing_keys")))
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let (rows,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {schema}.signing_keys"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         drop_schema(&pool, &schema).await;
 
         let err = format!("{:#}", refused.expect_err("a stale signing_keys must refuse boot"));
@@ -435,15 +472,16 @@ async fn the_jwks_lists_the_live_public_keys_and_each_verifies_its_own_signature
     let retired = NewKey::generate(&dev_kek()).unwrap();
     insert_key(&pool, &schema, &retired, "retired", &retired.public_jwk).await;
     let rows = key_rows(&pool, &schema).await;
-    let set = SigningKeys::with_clock(pool.clone(), &schema, Arc::new(Instant::now)).jwks().await;
+    let set = SigningKeys::with_clock(pool.clone(), &schema, Arc::new(Instant::now))
+        .jwks()
+        .await;
     drop_schema(&pool, &schema).await;
 
     let set = serde_json::to_value(&*set.unwrap()).unwrap();
     let keys = set["keys"].as_array().unwrap();
     let mut listed: Vec<&str> = keys.iter().map(|k| k["kid"].as_str().unwrap()).collect();
     listed.sort_unstable();
-    let mut live: Vec<&str> =
-        rows.iter().filter(|r| r.1 != "retired").map(|r| r.0.as_str()).collect();
+    let mut live: Vec<&str> = rows.iter().filter(|r| r.1 != "retired").map(|r| r.0.as_str()).collect();
     live.sort_unstable();
     assert_eq!(live.len(), 2, "the active and the retiring key");
     assert!(live.contains(&retiring.kid.as_str()));
@@ -454,12 +492,15 @@ async fn the_jwks_lists_the_live_public_keys_and_each_verifies_its_own_signature
         let mut members: Vec<&str> = jwk.as_object().unwrap().keys().map(String::as_str).collect();
         members.sort_unstable();
         assert_eq!(members, ["alg", "crv", "kid", "kty", "use", "x", "y"], "{jwk}");
-        assert_eq!((&jwk["kty"], &jwk["crv"], &jwk["alg"], &jwk["use"]), (
-            &serde_json::json!("EC"),
-            &serde_json::json!("P-256"),
-            &serde_json::json!("ES256"),
-            &serde_json::json!("sig"),
-        ));
+        assert_eq!(
+            (&jwk["kty"], &jwk["crv"], &jwk["alg"], &jwk["use"]),
+            (
+                &serde_json::json!("EC"),
+                &serde_json::json!("P-256"),
+                &serde_json::json!("ES256"),
+                &serde_json::json!("sig"),
+            )
+        );
         let kid = jwk["kid"].as_str().unwrap();
         let (_, _, _, sealed, nonce) = rows.iter().find(|r| r.0 == kid).unwrap();
         let der = open(&dev_kek(), kid, nonce, sealed).expect("the row opens under the dev KEK");
@@ -504,7 +545,10 @@ async fn a_jwks_read_inside_the_window_skips_the_db_and_one_past_it_that_fails_i
     };
 
     let first = jwks().await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {schema}.signing_keys"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {schema}.signing_keys")))
+        .execute(&pool)
+        .await
+        .unwrap();
     *elapsed.lock().unwrap() = JWKS_CACHE_TTL - Duration::from_millis(1);
     let inside = jwks().await;
     *elapsed.lock().unwrap() = JWKS_CACHE_TTL;
@@ -569,9 +613,21 @@ async fn the_old_key_signs_inside_the_publish_window_and_the_new_key_after_it() 
 
     let rotated = tokens.rotate_signing_key().await.unwrap();
     let after_rotation = statuses(&pool, &schema).await;
-    age_key(&pool, &schema, &rotated.active_kid, PUBLISH_WINDOW - Duration::from_secs(5)).await;
+    age_key(
+        &pool,
+        &schema,
+        &rotated.active_kid,
+        PUBLISH_WINDOW - Duration::from_secs(5),
+    )
+    .await;
     let inside = signing_kid(&pool, &tokens).await;
-    age_key(&pool, &schema, &rotated.active_kid, PUBLISH_WINDOW + Duration::from_secs(5)).await;
+    age_key(
+        &pool,
+        &schema,
+        &rotated.active_kid,
+        PUBLISH_WINDOW + Duration::from_secs(5),
+    )
+    .await;
     let cached = signing_kid(&pool, &tokens).await;
     *elapsed.lock().unwrap() = crate::jwt::ACTIVE_KEY_CACHE_TTL;
     let past = signing_kid(&pool, &tokens).await;
@@ -583,10 +639,16 @@ async fn the_old_key_signs_inside_the_publish_window_and_the_new_key_after_it() 
         (rotated.active_kid.clone(), "active".to_string()),
     ];
     want.sort_unstable();
-    assert_eq!(after_rotation, want, "one rotation: the old key retiring, one new active key");
+    assert_eq!(
+        after_rotation, want,
+        "one rotation: the old key retiring, one new active key"
+    );
     assert_eq!(inside, old, "the new key signed before it was PUBLISH_WINDOW old");
     assert_eq!(cached, old, "a read inside ACTIVE_KEY_CACHE_TTL switched keys");
-    assert_eq!(past, rotated.active_kid, "the old key still signs past the publish window");
+    assert_eq!(
+        past, rotated.active_kid,
+        "the old key still signs past the publish window"
+    );
 }
 
 /// Two rotations leave exactly one active key, both earlier keys retiring; a table without an
@@ -595,21 +657,26 @@ async fn the_old_key_signs_inside_the_publish_window_and_the_new_key_after_it() 
 async fn rotations_keep_exactly_one_active_key_and_need_one() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "twice").await;
-    let first = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
-    let second = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
-    let twice = statuses(&pool, &schema).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE {schema}.signing_keys SET status = 'retiring'")))
-        .execute(&pool)
+    let first = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
         .await
         .unwrap();
+    let second = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
+    let twice = statuses(&pool, &schema).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {schema}.signing_keys SET status = 'retiring'"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
     let refused = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await;
     let kept = statuses(&pool, &schema).await;
     drop_schema(&pool, &schema).await;
 
     assert_eq!(second.retiring_kid, first.active_kid);
     assert_eq!(twice.len(), 3, "{twice:?}");
-    let active: Vec<&str> =
-        twice.iter().filter(|r| r.1 == "active").map(|r| r.0.as_str()).collect();
+    let active: Vec<&str> = twice.iter().filter(|r| r.1 == "active").map(|r| r.0.as_str()).collect();
     assert_eq!(active, [second.active_kid.as_str()], "{twice:?}");
     let err = format!("{:#}", refused.expect_err("a rotation without an active key"));
     assert!(err.contains("holds 0 active keys"), "{err}");
@@ -620,13 +687,12 @@ async fn rotations_keep_exactly_one_active_key_and_need_one() {
 async fn wait_for_parked_locks(pool: &PgPool, schema: &str, want: i64) {
     let parked = async {
         loop {
-            let (n,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted",
-            )
-            .bind(format!("{schema}.signing_keys"))
-            .fetch_one(pool)
-            .await
-            .unwrap();
+            let (n,): (i64,) =
+                sqlx::query_as("SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted")
+                    .bind(format!("{schema}.signing_keys"))
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
             if n == want {
                 return;
             }
@@ -669,23 +735,22 @@ async fn concurrent_rotations_stamp_their_keys_after_the_lock_in_status_order() 
     let old = key_rows(&pool, &schema).await.remove(0).0;
     age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
     let mut gate = pool.begin().await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(format!("LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE")))
-        .execute(&mut *gate)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "LOCK TABLE {schema}.signing_keys IN SHARE ROW EXCLUSIVE MODE"
+    )))
+    .execute(&mut *gate)
+    .await
+    .unwrap();
     let rotate = || {
         let (pool, schema) = (pool.clone(), schema.clone());
-        tokio::spawn(async move {
-            signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await
-        })
+        tokio::spawn(async move { signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await })
     };
     let (a, b) = (rotate(), rotate());
     wait_for_parked_locks(&pool, &schema, 2).await;
-    let (released,): (f64,) =
-        sqlx::query_as("SELECT extract(epoch FROM clock_timestamp())::float8")
-            .fetch_one(&mut *gate)
-            .await
-            .unwrap();
+    let (released,): (f64,) = sqlx::query_as("SELECT extract(epoch FROM clock_timestamp())::float8")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
     gate.commit().await.unwrap();
     let (a, b) = (a.await.unwrap(), b.await.unwrap());
     let rows = rows_by_age(&pool, &schema).await;
@@ -709,7 +774,10 @@ async fn concurrent_rotations_stamp_their_keys_after_the_lock_in_status_order() 
         "created_at order is not status order: {rows:?}"
     );
     for (kid, _, created) in &rows[1..] {
-        assert!(*created > released, "{kid} was stamped before the lock was released: {rows:?}");
+        assert!(
+            *created > released,
+            "{kid} was stamped before the lock was released: {rows:?}"
+        );
     }
 }
 
@@ -721,8 +789,12 @@ async fn with_no_key_past_the_window_the_oldest_live_key_signs() {
     let schema = booted_schema(&pool, "firstboot").await;
     let first = key_rows(&pool, &schema).await.remove(0).0;
     let alone = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
-    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
-    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     let three = signing_kid(&pool, &fresh_tokens(&pool, &schema)).await;
     drop_schema(&pool, &schema).await;
 
@@ -750,7 +822,10 @@ async fn of_several_keys_past_the_window_the_newest_signs() {
     drop_schema(&pool, &schema).await;
 
     assert_eq!(all_past, k2, "the active key past the window did not sign");
-    assert_eq!(active_inside, k1, "the newest retiring key past the window did not sign");
+    assert_eq!(
+        active_inside, k1,
+        "the newest retiring key past the window did not sign"
+    );
 }
 
 /// The signer measures a key's age at its own statement: inside a transaction that began
@@ -761,7 +836,9 @@ async fn the_signer_measures_the_window_at_its_statement_not_its_transaction() {
     let schema = booted_schema(&pool, "stmt").await;
     let old = key_rows(&pool, &schema).await.remove(0).0;
     age_key(&pool, &schema, &old, Duration::from_secs(86_400)).await;
-    let new = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let new = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     let new = new.active_kid;
     let mut tx = pool.begin().await.unwrap();
     sqlx::query("SELECT now()").execute(&mut *tx).await.unwrap();
@@ -776,7 +853,10 @@ async fn the_signer_measures_the_window_at_its_statement_not_its_transaction() {
     .await
     .unwrap();
     let claims = serde_json::json!({ "sub": "k" });
-    let token = fresh_tokens(&pool, &schema).sign_typed(&mut tx, "JWT", &claims).await.unwrap();
+    let token = fresh_tokens(&pool, &schema)
+        .sign_typed(&mut tx, "JWT", &claims)
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
     drop_schema(&pool, &schema).await;
 
@@ -791,7 +871,9 @@ async fn the_prune_retires_only_retiring_keys_older_than_the_active_key() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "retire").await;
     let older = key_rows(&pool, &schema).await.remove(0).0;
-    let active = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    let active = signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     let active = active.active_kid;
     let newer = NewKey::generate(&dev_kek()).unwrap();
     insert_key(&pool, &schema, &newer, "retiring", &newer.public_jwk).await;
@@ -809,7 +891,11 @@ async fn the_prune_retires_only_retiring_keys_older_than_the_active_key() {
     let status = |kid: &str| after.iter().find(|r| r.0 == kid).unwrap().1.clone();
     assert_eq!(status(&older), "retired");
     assert_eq!(status(&active), "active");
-    assert_eq!(status(&newer.kid), "retiring", "a key newer than the active key was retired");
+    assert_eq!(
+        status(&newer.kid),
+        "retiring",
+        "a key newer than the active key was retired"
+    );
 }
 
 /// A re-seal moves every row, whatever its status, to the new KEK: each opens under it to the
@@ -819,14 +905,18 @@ async fn the_prune_retires_only_retiring_keys_older_than_the_active_key() {
 async fn a_reseal_moves_every_key_to_the_new_kek() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "reseal").await;
-    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE {schema}.signing_keys SET status = 'retired' WHERE status = 'retiring'"
     )))
     .execute(&pool)
     .await
     .unwrap();
-    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek()).await.unwrap();
+    signing_keys::rotate_signing_key(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     let before = key_rows(&pool, &schema).await;
     let resealed = reseal_in(&pool, &schema, &dev_kek(), &other_kek()).await.unwrap();
     let after = key_rows(&pool, &schema).await;
@@ -872,7 +962,10 @@ async fn a_reseal_refuses_a_key_the_old_kek_does_not_open_and_writes_no_row() {
     drop_schema(&pool, &schema).await;
 
     assert_eq!(before.last().map(|r| r.0.as_str()), Some("~stray"));
-    let err = format!("{:#}", refused.expect_err("a key the old KEK does not open must refuse"));
+    let err = format!(
+        "{:#}",
+        refused.expect_err("a key the old KEK does not open must refuse")
+    );
     assert!(
         err.contains(&format!(
             "signing key ~stray in {schema}.signing_keys opens under neither \
@@ -911,7 +1004,9 @@ async fn a_reseal_finishes_a_mixed_table_and_reports_the_keys_already_moved() {
     let Some(pool) = test_pool().await else { return };
     let schema = booted_schema(&pool, "resealmixed").await;
     let old_kid = key_rows(&pool, &schema).await[0].0.clone();
-    let rotated = signing_keys::rotate_signing_key(&pool, &schema, &other_kek()).await.unwrap();
+    let rotated = signing_keys::rotate_signing_key(&pool, &schema, &other_kek())
+        .await
+        .unwrap();
     let before = key_rows(&pool, &schema).await;
     let resealed = reseal_in(&pool, &schema, &dev_kek(), &other_kek()).await.unwrap();
     let after = key_rows(&pool, &schema).await;
@@ -924,7 +1019,11 @@ async fn a_reseal_finishes_a_mixed_table_and_reports_the_keys_already_moved() {
     assert_eq!(before.len(), 2);
     for (b, a) in before.iter().zip(&after) {
         assert_eq!((&b.0, &b.1, &b.2), (&a.0, &a.1, &a.2));
-        assert!(open(&other_kek(), &a.0, &a.4, &a.3).is_some(), "{} not under the new KEK", a.0);
+        assert!(
+            open(&other_kek(), &a.0, &a.4, &a.3).is_some(),
+            "{} not under the new KEK",
+            a.0
+        );
         if a.0 == rotated.active_kid {
             assert_eq!(b, a, "a key already under the new KEK was rewritten");
         } else {
@@ -944,11 +1043,17 @@ async fn the_reseal_entry_refuses_a_missing_or_malformed_kek_by_name() {
         .unwrap();
     let dev = os(testdb::DEV_ACCOUNTS_SIGNING_KEK);
     let missing_new = crate::reseal_signing_keys(&pool, dev.clone(), None).await.unwrap_err();
-    assert!(missing_new.to_string().starts_with("ACCOUNTS_SIGNING_KEK_NEW is required"));
-    let bad_new = crate::reseal_signing_keys(&pool, dev, os("c2VjcmV0")).await.unwrap_err();
+    assert!(missing_new
+        .to_string()
+        .starts_with("ACCOUNTS_SIGNING_KEK_NEW is required"));
+    let bad_new = crate::reseal_signing_keys(&pool, dev, os("c2VjcmV0"))
+        .await
+        .unwrap_err();
     let bad_new = format!("{bad_new:#}");
     assert!(bad_new.starts_with("invalid ACCOUNTS_SIGNING_KEK_NEW:"), "{bad_new}");
     assert!(!bad_new.contains("c2VjcmV0"), "{bad_new}");
-    let bad_old = crate::reseal_signing_keys(&pool, os("c2VjcmV0"), None).await.unwrap_err();
+    let bad_old = crate::reseal_signing_keys(&pool, os("c2VjcmV0"), None)
+        .await
+        .unwrap_err();
     assert!(format!("{bad_old:#}").starts_with("invalid ACCOUNTS_SIGNING_KEK:"));
 }

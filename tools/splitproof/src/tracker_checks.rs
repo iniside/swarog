@@ -144,12 +144,14 @@ async fn cleanup(pool: &PgPool, lore: &FakeLore, state: &CleanupState) -> Result
         all_users.push(victim_id.clone());
     }
     if !all_users.is_empty() {
-        sqlx::query("DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = 'user' AND principal_id = ANY($2)")
-            .bind(trackerapi::AUTHZ_KIND)
-            .bind(&all_users)
-            .execute(pool)
-            .await
-            .context("delete seeded tracker global roles")?;
+        sqlx::query(
+            "DELETE FROM authz.global_roles WHERE kind = $1 AND principal_kind = 'user' AND principal_id = ANY($2)",
+        )
+        .bind(trackerapi::AUTHZ_KIND)
+        .bind(&all_users)
+        .execute(pool)
+        .await
+        .context("delete seeded tracker global roles")?;
         sqlx::query("DELETE FROM tracker.purged_users WHERE user_id::text = ANY($1)")
             .bind(&all_users)
             .execute(pool)
@@ -233,10 +235,20 @@ async fn seed_api_key(pool: &PgPool, kind: &str, nonce: &str, policy: &str) -> R
     .await
     .with_context(|| format!("seed apikeys key {key_name}"))?;
 
-    Ok(SeededKey { role_name, key_name, secret })
+    Ok(SeededKey {
+        role_name,
+        key_name,
+        secret,
+    })
 }
 
-async fn register_user(ctx: &Ctx, front: &str, email: &str, display_name: &str, state: &mut CleanupState) -> Result<SeededUser> {
+async fn register_user(
+    ctx: &Ctx,
+    front: &str,
+    email: &str,
+    display_name: &str,
+    state: &mut CleanupState,
+) -> Result<SeededUser> {
     let (user_id, token) = register_capture(ctx, front, email, display_name).await?;
     state.user_ids.push(user_id.clone());
     let (code, me) = accounts_me(ctx, front, &token).await?;
@@ -369,15 +381,26 @@ fn state_body(
 /// The body, step list and section list of a one-step plan sync, rendered by `planmarkdown` as the CLI's sync
 /// is built; the step's offsets are the parser's, so the server's render check holds. `expected_version` is
 /// the version the sync names (the render's `Version:` line).
-fn plan_sync_parts(title: &str, expected_version: i64, key: Option<&str>, notes: &str) -> Result<(String, Value, Value)> {
+fn plan_sync_parts(
+    title: &str,
+    expected_version: i64,
+    key: Option<&str>,
+    notes: &str,
+) -> Result<(String, Value, Value)> {
     let plan = planmarkdown::Plan {
         title: title.to_string(),
         priority: String::new(),
         area: String::new(),
         version: expected_version,
         sections: vec![
-            planmarkdown::Section { title: planmarkdown::STEPS_SECTION.to_string(), body: String::new() },
-            planmarkdown::Section { title: "Notes".to_string(), body: notes.to_string() },
+            planmarkdown::Section {
+                title: planmarkdown::STEPS_SECTION.to_string(),
+                body: String::new(),
+            },
+            planmarkdown::Section {
+                title: "Notes".to_string(),
+                body: notes.to_string(),
+            },
         ],
         steps: vec![planmarkdown::Step {
             id: "1".to_string(),
@@ -388,12 +411,18 @@ fn plan_sync_parts(title: &str, expected_version: i64, key: Option<&str>, notes:
         }],
     };
     let body = planmarkdown::render(&plan);
-    let parsed = planmarkdown::parse(&body, None).map_err(|err| anyhow::anyhow!("TR6 plan render does not parse: {err:?}"))?;
+    let parsed =
+        planmarkdown::parse(&body, None).map_err(|err| anyhow::anyhow!("TR6 plan render does not parse: {err:?}"))?;
     let steps: Vec<Value> = parsed
         .steps()
         .map(|(step, span)| json!({ "id": step.id, "key": step.key.clone().unwrap_or_default(), "title": step.title, "start": span.start, "end": span.end, "tags": step.tags }))
         .collect();
-    let sections: Vec<Value> = parsed.plan.sections.iter().map(|s| json!({ "title": s.title, "body": s.body })).collect();
+    let sections: Vec<Value> = parsed
+        .plan
+        .sections
+        .iter()
+        .map(|s| json!({ "title": s.title, "body": s.body }))
+        .collect();
     Ok((body, Value::Array(steps), Value::Array(sections)))
 }
 
@@ -417,8 +446,22 @@ async fn checks(
     state.keys.push(prt_key);
 
     let short = &nonce[..nonce.len().min(8)];
-    let admin = register_user(ctx, front, &format!("tr-admin-{nonce}@test.local"), &format!("TrA{short}"), state).await?;
-    let writer = register_user(ctx, front, &format!("tr-write-{nonce}@test.local"), &format!("TrW{short}"), state).await?;
+    let admin = register_user(
+        ctx,
+        front,
+        &format!("tr-admin-{nonce}@test.local"),
+        &format!("TrA{short}"),
+        state,
+    )
+    .await?;
+    let writer = register_user(
+        ctx,
+        front,
+        &format!("tr-write-{nonce}@test.local"),
+        &format!("TrW{short}"),
+        state,
+    )
+    .await?;
 
     sqlx::query(
         "INSERT INTO authz.global_roles (kind, principal_kind, principal_id, role) VALUES ($1, 'user', $2, $3) ON CONFLICT DO NOTHING",
@@ -430,11 +473,15 @@ async fn checks(
     .await
     .context("grant admin project-creator role")?;
 
-    let (vocab_code, vocab) = tracker_call(ctx, front, &tracker_key, &admin.token, "/tracker/vocabulary", json!({})).await?;
+    let (vocab_code, vocab) =
+        tracker_call(ctx, front, &tracker_key, &admin.token, "/tracker/vocabulary", json!({})).await?;
     let item_type = vocab
         .get("types")
         .and_then(Value::as_array)
-        .and_then(|arr| arr.iter().find(|v| v.get("archived").and_then(Value::as_bool) == Some(false)))
+        .and_then(|arr| {
+            arr.iter()
+                .find(|v| v.get("archived").and_then(Value::as_bool) == Some(false))
+        })
         .map(|v| str_of(v, "name"))
         .unwrap_or_default();
     if vocab_code != 200 || item_type.is_empty() {
@@ -454,12 +501,23 @@ async fn checks(
     state.project_ids.push(pub_id.clone());
 
     let (add_mem_code, _) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/members"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/members"),
         json!({ "handle": writer.handle, "role": trackerapi::CONTRIBUTOR_ROLE }),
-    ).await?;
+    )
+    .await?;
     let (mem_list_code, mem_list) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/members/list"), json!({}),
-    ).await?;
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/members/list"),
+        json!({}),
+    )
+    .await?;
     let admin_role = mem_list
         .get("members")
         .and_then(Value::as_array)
@@ -467,30 +525,54 @@ async fn checks(
         .map(|m| str_of(m, "role"))
         .unwrap_or_default();
     let (rem_last_code, _) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/members/remove"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/members/remove"),
         json!({ "user": admin.user_id, "shown_role": admin_role }),
-    ).await?;
+    )
+    .await?;
 
     let (add_area_code, area_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/areas"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/areas"),
         json!({ "name": "gameplay" }),
-    ).await?;
+    )
+    .await?;
     let area_id = str_of(&area_body, "id");
     let (arch_area_code, _) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/areas/archive"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/areas/archive"),
         json!({ "area": area_id }),
-    ).await?;
+    )
+    .await?;
     let (arch_item_code, _) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/items"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/items"),
         new_item_body(format!("Archived area item {nonce}"), &item_type, &area_id, ""),
-    ).await?;
+    )
+    .await?;
 
     let proj_db: Option<(String, bool)> =
         sqlx::query_as("SELECT key, public FROM tracker.projects WHERE id::text = $1")
-            .bind(&pub_id).fetch_optional(pool).await?;
+            .bind(&pub_id)
+            .fetch_optional(pool)
+            .await?;
     let area_db: Option<(String, bool)> =
         sqlx::query_as("SELECT name, archived FROM tracker.areas WHERE id::text = $1")
-            .bind(&area_id).fetch_optional(pool).await?;
+            .bind(&area_id)
+            .fetch_optional(pool)
+            .await?;
 
     p.check(
         &format!("[TR1{tag}] project lifecycle, members, last-admin 409, archived area 400 & DB rows"),
@@ -509,9 +591,14 @@ async fn checks(
 
     // ---- [TR2] Item create, structured DuplicatesFound + override & OCC 409 ----------
     let (it1_code, it1_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/items"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/items"),
         new_item_body(format!("Fix crash in login flow {nonce}"), &item_type, "", ""),
-    ).await?;
+    )
+    .await?;
     let item1 = it1_body.get("created").cloned().unwrap_or(Value::Null);
     let (key1, id1) = (str_of(&item1, "key"), str_of(&item1, "id"));
     if it1_code != 200 || key1.is_empty() || id1.is_empty() {
@@ -519,15 +606,34 @@ async fn checks(
     }
 
     let (dup_code, dup_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/items"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/items"),
         new_item_body(format!("Fix crash in login flow {nonce} again"), &item_type, "", ""),
-    ).await?;
-    let dup_candidates = dup_body.get("candidates").and_then(Value::as_array).cloned().unwrap_or_default();
+    )
+    .await?;
+    let dup_candidates = dup_body
+        .get("candidates")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
 
     let (ov_code, ov_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/items"),
-        new_item_body(format!("Fix crash in login flow {nonce} again"), &item_type, "", "separate regression"),
-    ).await?;
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/items"),
+        new_item_body(
+            format!("Fix crash in login flow {nonce} again"),
+            &item_type,
+            "",
+            "separate regression",
+        ),
+    )
+    .await?;
     let item2 = ov_body.get("created").cloned().unwrap_or(Value::Null);
     let (key2, id2) = (str_of(&item2, "key"), str_of(&item2, "id"));
     if ov_code != 200 || key2.is_empty() || id2.is_empty() {
@@ -542,20 +648,36 @@ async fn checks(
         })
     };
     let (sf_ok_code, sf_ok_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/fields"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key2}/fields"),
         set_fields_body(1, format!("Updated {nonce}")),
-    ).await?;
+    )
+    .await?;
     let (sf_occ_code, _) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/fields"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key2}/fields"),
         set_fields_body(1, format!("Stale {nonce}")),
-    ).await?;
+    )
+    .await?;
 
     let item2_ver: Option<i64> = sqlx::query_scalar("SELECT version FROM tracker.items WHERE id::text = $1")
-        .bind(&id2).fetch_optional(pool).await?;
-    let hist2_rows: Vec<(i64, Value)> = sqlx::query_as(
-        "SELECT version, changes FROM tracker.item_history WHERE item_id::text = $1 ORDER BY version",
-    ).bind(&id2).fetch_all(pool).await?;
-    let has_distinct = hist2_rows.first().is_some_and(|(v, c)| *v == 1 && c.get("distinct_because").is_some());
+        .bind(&id2)
+        .fetch_optional(pool)
+        .await?;
+    let hist2_rows: Vec<(i64, Value)> =
+        sqlx::query_as("SELECT version, changes FROM tracker.item_history WHERE item_id::text = $1 ORDER BY version")
+            .bind(&id2)
+            .fetch_all(pool)
+            .await?;
+    let has_distinct = hist2_rows
+        .first()
+        .is_some_and(|(v, c)| *v == 1 && c.get("distinct_because").is_some());
 
     p.check(
         &format!("[TR2{tag}] item create, DuplicatesFound + distinct_because override, OCC 409 & item_history DB rows"),
@@ -574,28 +696,63 @@ async fn checks(
 
     // ---- [TR3] State preconditions, on_behalf_of authz isolation & decision records ---
     let (nd_code, nd_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key1}/state"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key1}/state"),
         state_body(1, trackerapi::STATE_NEEDS_DECISION, "Which transport?", "", "", "", ""),
-    ).await?;
+    )
+    .await?;
     // Write-only member passing on_behalf_of = admin must still get 403 when closing needs-decision.
     let (obo_forbid_code, _) = tracker_call(
-        ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key1}/state"),
-        state_body(2, trackerapi::STATE_DONE, "", &admin.handle, "Use gRPC", "quoted", &admin.handle),
-    ).await?;
+        ctx,
+        front,
+        &tracker_key,
+        &writer.token,
+        &format!("/tracker/items/{key1}/state"),
+        state_body(
+            2,
+            trackerapi::STATE_DONE,
+            "",
+            &admin.handle,
+            "Use gRPC",
+            "quoted",
+            &admin.handle,
+        ),
+    )
+    .await?;
     let (rec_dec_code, rec_dec_body) = tracker_call(
         ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key1}/decision"),
         json!({ "decided_by": admin.handle, "what": "Approve gRPC", "quote": "yes", "on_behalf_of": "", "model": "splitproof" }),
     ).await?;
     let (close_dec_code, close_dec_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key1}/state"),
-        state_body(2, trackerapi::STATE_DONE, "", &admin.handle, "Closing decision", "confirmed", ""),
-    ).await?;
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key1}/state"),
+        state_body(
+            2,
+            trackerapi::STATE_DONE,
+            "",
+            &admin.handle,
+            "Closing decision",
+            "confirmed",
+            "",
+        ),
+    )
+    .await?;
 
     let dec_count: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.decisions WHERE item_id::text = $1")
-        .bind(&id1).fetch_one(pool).await?;
-    let hist1_v3: Option<Value> = sqlx::query_scalar(
-        "SELECT changes FROM tracker.item_history WHERE item_id::text = $1 AND version = 3",
-    ).bind(&id1).fetch_optional(pool).await?;
+        .bind(&id1)
+        .fetch_one(pool)
+        .await?;
+    let hist1_v3: Option<Value> =
+        sqlx::query_scalar("SELECT changes FROM tracker.item_history WHERE item_id::text = $1 AND version = 3")
+            .bind(&id1)
+            .fetch_optional(pool)
+            .await?;
 
     p.check(
         &format!("[TR3{tag}] needs-decision preconditions, on_behalf_of 403 authz isolation, decision records & DB rows"),
@@ -615,25 +772,45 @@ async fn checks(
 
     // ---- [TR4] Claim lease & claimed_for release -------------------------------------
     let (inp_code, _) = tracker_call(
-        ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key2}/state"),
+        ctx,
+        front,
+        &tracker_key,
+        &writer.token,
+        &format!("/tracker/items/{key2}/state"),
         state_body(2, trackerapi::STATE_IN_PROGRESS, "", "", "", "", ""),
-    ).await?;
+    )
+    .await?;
     let (claim_code, claim_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/claim"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key2}/claim"),
         json!({ "claimed_for": writer.handle, "model": "splitproof", "ttl_secs": 300 }),
-    ).await?;
+    )
+    .await?;
     let claim_token = str_of(&claim_body, "token");
     let claim_item = claim_body.get("item").cloned().unwrap_or(Value::Null);
     let (unclaim_code, unclaim_body) = tracker_call(
-        ctx, front, &tracker_key, &writer.token, &format!("/tracker/items/{key2}/unclaim"),
+        ctx,
+        front,
+        &tracker_key,
+        &writer.token,
+        &format!("/tracker/items/{key2}/unclaim"),
         json!({ "token": "" }),
-    ).await?;
+    )
+    .await?;
     let claimed_row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT claimed_by::text, claimed_for::text, claim_token::text FROM tracker.items WHERE id::text = $1",
-    ).bind(&id2).fetch_optional(pool).await?;
+    )
+    .bind(&id2)
+    .fetch_optional(pool)
+    .await?;
 
     p.check(
-        &format!("[TR4{tag}] claim lease (claimed_for = human) & human unclaim without claim_token -> claimed_by IS NULL"),
+        &format!(
+            "[TR4{tag}] claim lease (claimed_for = human) & human unclaim without claim_token -> claimed_by IS NULL"
+        ),
         inp_code == 200
             && claim_code == 200
             && !claim_token.is_empty()
@@ -658,9 +835,14 @@ async fn checks(
     state.project_ids.push(priv_id.clone());
 
     let (pi_code, pi_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{priv_id}/items"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{priv_id}/items"),
         new_item_body(format!("Secret private item {nonce}"), &item_type, "", ""),
-    ).await?;
+    )
+    .await?;
     let priv_item = pi_body.get("created").cloned().unwrap_or(Value::Null);
     let priv_item_key = str_of(&priv_item, "key");
     if pi_code != 200 || priv_item_key.is_empty() {
@@ -672,41 +854,98 @@ async fn checks(
         json!({ "kind": trackerapi::LINK_BLOCKS, "to_kind": trackerapi::OBJECT_ITEM, "to": priv_item_key, "on_behalf_of": "", "model": "splitproof" }),
     ).await?;
 
-    let (anon_priv_proj, _) = tracker_public_call(ctx, front, &portal_key, &format!("/tracker/public/projects/{priv_id}/get"), json!({})).await?;
-    let (anon_priv_item, _) = tracker_public_call(ctx, front, &portal_key, &format!("/tracker/public/items/{priv_item_key}/get"), json!({})).await?;
-    let (anon_pub_proj, anon_pub_proj_body) = tracker_public_call(ctx, front, &portal_key, &format!("/tracker/public/projects/{pub_id}/get"), json!({})).await?;
+    let (anon_priv_proj, _) = tracker_public_call(
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/projects/{priv_id}/get"),
+        json!({}),
+    )
+    .await?;
+    let (anon_priv_item, _) = tracker_public_call(
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/items/{priv_item_key}/get"),
+        json!({}),
+    )
+    .await?;
+    let (anon_pub_proj, anon_pub_proj_body) = tracker_public_call(
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/projects/{pub_id}/get"),
+        json!({}),
+    )
+    .await?;
     let (anon_pub_items, anon_pub_items_body) = tracker_public_call(
-        ctx, front, &portal_key, &format!("/tracker/public/projects/{pub_id}/items/list"),
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/projects/{pub_id}/items/list"),
         json!({ "query": "", "fields": [], "cursor": "", "limit": 50 }),
-    ).await?;
-    let (anon_pub_item, anon_pub_item_body) = tracker_public_call(ctx, front, &portal_key, &format!("/tracker/public/items/{key2}/get"), json!({})).await?;
+    )
+    .await?;
+    let (anon_pub_item, anon_pub_item_body) = tracker_public_call(
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/items/{key2}/get"),
+        json!({}),
+    )
+    .await?;
     let (anon_pub_hist, anon_pub_hist_body) = tracker_public_call(
-        ctx, front, &portal_key, &format!("/tracker/public/items/{key2}/history"),
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/items/{key2}/history"),
         json!({ "cursor": "", "limit": 50 }),
-    ).await?;
+    )
+    .await?;
     let (anon_pub_links, anon_pub_links_body) = tracker_public_call(
-        ctx, front, &portal_key, &format!("/tracker/public/items/{key2}/links/list"),
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/items/{key2}/links/list"),
         json!({ "cursor": "", "limit": 50 }),
-    ).await?;
+    )
+    .await?;
     let (anon_by_repo_miss, _) = tracker_public_call(
-        ctx, front, &portal_key, "/tracker/public/projects/by-repository",
+        ctx,
+        front,
+        &portal_key,
+        "/tracker/public/projects/by-repository",
         json!({ "repository": "00000000000000000000000000000000" }),
-    ).await?;
+    )
+    .await?;
 
     let (_, admin_hist_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/items/{key2}/history"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/items/{key2}/history"),
         json!({ "cursor": "", "limit": 50 }),
-    ).await?;
+    )
+    .await?;
     let admin_sees_priv_hist = admin_hist_body.to_string().contains(&priv_item_key);
     let anon_pub_item_redacted = !anon_pub_item_body.to_string().contains(&priv_item_key);
     let anon_pub_hist_redacted = !anon_pub_hist_body.to_string().contains(&priv_item_key);
-    let anon_pub_links_empty = anon_pub_links_body.get("links").and_then(Value::as_array).is_some_and(Vec::is_empty);
+    let anon_pub_links_empty = anon_pub_links_body
+        .get("links")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
 
     // lore-portal key is refused (403) on CLI-only tracker.claim even with a valid bearer token.
     let (portal_claim_code, _) = tracker_call(
-        ctx, front, &portal_key, &writer.token, &format!("/tracker/items/{key2}/claim"),
+        ctx,
+        front,
+        &portal_key,
+        &writer.token,
+        &format!("/tracker/items/{key2}/claim"),
         json!({ "claimed_for": "", "model": "splitproof", "ttl_secs": 300 }),
-    ).await?;
+    )
+    .await?;
 
     p.check(
         &format!("[TR5{tag}] private 404, anonymous public* reads (lore-portal), private link redacted in publicItem/publicItemHistory/publicItemLinks & lore-portal refused on tracker.claim (403)"),
@@ -735,56 +974,96 @@ async fn checks(
     let plan_title = format!("Tracker Plan {nonce}");
     let (body_v1, steps_v1, sections_v1) = plan_sync_parts(&plan_title, 0, None, &addresses)?;
     let (sync1_code, sync1_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/documents"),
         json!({
             "slug": plan_slug, "doc_type": "plan", "status": "draft",
             "title": plan_title, "body": body_v1, "steps": steps_v1, "sections": sections_v1,
             "expected_version": 0, "on_behalf_of": "", "model": "splitproof",
         }),
-    ).await?;
-    let step_key = sync1_body.get("steps").and_then(Value::as_array).and_then(|a| a.first()).map(|s| str_of(s, "key")).unwrap_or_default();
+    )
+    .await?;
+    let step_key = sync1_body
+        .get("steps")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .map(|s| str_of(s, "key"))
+        .unwrap_or_default();
     if sync1_code != 200 || step_key.is_empty() {
         bail!("syncDocument v1 failed: {sync1_code} {sync1_body}");
     }
 
     let (body_v2, steps_v2, sections_v2) = plan_sync_parts(&plan_title, 1, Some(&step_key), &addresses)?;
     let (sync2_code, sync2_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/documents"),
         json!({
             "slug": plan_slug, "doc_type": "plan", "status": "in progress",
             "title": plan_title, "body": body_v2, "steps": steps_v2, "sections": sections_v2,
             "expected_version": 1, "on_behalf_of": "", "model": "splitproof",
         }),
-    ).await?;
+    )
+    .await?;
     if sync2_code != 200 {
         bail!("syncDocument v2 failed: {sync2_code} {sync2_body}");
     }
 
     let (list_docs_code, list_docs_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents/list"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/documents/list"),
         json!({ "doc_type": "plan", "query": "", "cursor": "", "limit": 20 }),
-    ).await?;
-    let listed_doc = list_docs_body.get("documents").and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|d| str_of(d, "slug") == plan_slug)).cloned().unwrap_or(Value::Null);
+    )
+    .await?;
+    let listed_doc = list_docs_body
+        .get("documents")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|d| str_of(d, "slug") == plan_slug))
+        .cloned()
+        .unwrap_or(Value::Null);
     let (doc_dec_code, doc_dec_body) = tracker_call(
         ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents/decision"),
         json!({ "slug": plan_slug, "decided_by": admin.handle, "what": "Proceed with F3 plan", "quote": "approved", "on_behalf_of": "", "model": "splitproof" }),
     ).await?;
     let (get_doc_code, get_doc_body) = tracker_call(
-        ctx, front, &tracker_key, &admin.token, &format!("/tracker/projects/{pub_id}/documents/get"),
+        ctx,
+        front,
+        &tracker_key,
+        &admin.token,
+        &format!("/tracker/projects/{pub_id}/documents/get"),
         json!({ "slug": plan_slug }),
-    ).await?;
+    )
+    .await?;
     let (pub_docs_code, pub_docs_body) = tracker_public_call(
-        ctx, front, &portal_key, &format!("/tracker/public/projects/{pub_id}/documents/list"),
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/projects/{pub_id}/documents/list"),
         json!({ "doc_type": "", "query": "", "cursor": "", "limit": 20 }),
-    ).await?;
+    )
+    .await?;
     let (pub_doc_code, pub_doc_body) = tracker_public_call(
-        ctx, front, &portal_key, &format!("/tracker/public/projects/{pub_id}/documents/get"),
+        ctx,
+        front,
+        &portal_key,
+        &format!("/tracker/public/projects/{pub_id}/documents/get"),
         json!({ "slug": plan_slug }),
-    ).await?;
+    )
+    .await?;
 
     let keys_of = |v: &Value| -> Vec<String> {
-        v.get("addresses").and_then(Value::as_array).map(|a| a.iter().map(|i| str_of(i, "key")).collect()).unwrap_or_default()
+        v.get("addresses")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().map(|i| str_of(i, "key")).collect())
+            .unwrap_or_default()
     };
     let get_addrs = keys_of(&get_doc_body);
     let pub_addrs = keys_of(&pub_doc_body);
@@ -813,9 +1092,25 @@ async fn checks(
     );
 
     crate::tracker_bridge_checks::run(
-        ctx, pool, p, lore, front, tag, nonce, &tracker_key, &portal_key,
-        &admin, &pub_id, &pub_key, &item_type, &plan_slug, &step_key, &step_item_id, &mut state.bridge,
-    ).await
+        ctx,
+        pool,
+        p,
+        lore,
+        front,
+        tag,
+        nonce,
+        &tracker_key,
+        &portal_key,
+        &admin,
+        &pub_id,
+        &pub_key,
+        &item_type,
+        &plan_slug,
+        &step_key,
+        &step_item_id,
+        &mut state.bridge,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -826,7 +1121,14 @@ mod policy_tests {
     fn the_portal_policy_is_read_from_the_install_script_and_holds_an_op_of_each_prefix() {
         let policy = portal_policy().expect("portal.sh assigns the policy once");
         let ops: Vec<&str> = policy.split(',').collect();
-        for op in ["lorehub.list", "review.publicGet", "notifications.markAllRead", "accounts.me", "tracker.publicItem", "tracker.editPlan"] {
+        for op in [
+            "lorehub.list",
+            "review.publicGet",
+            "notifications.markAllRead",
+            "accounts.me",
+            "tracker.publicItem",
+            "tracker.editPlan",
+        ] {
             assert!(ops.contains(&op), "{op} is in the portal policy");
         }
     }

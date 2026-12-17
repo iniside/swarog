@@ -36,7 +36,10 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
     let mut errors: Vec<(usize, String)> = Vec::new();
     let body = text.replace("\r\n", "\n");
     if body.len() > MAX_DOC_BODY_BYTES {
-        errors.push((1, format!("the file is {} bytes, over {MAX_DOC_BODY_BYTES}", body.len())));
+        errors.push((
+            1,
+            format!("the file is {} bytes, over {MAX_DOC_BODY_BYTES}", body.len()),
+        ));
     }
     let scan = scan(&body);
     let headings = &scan.headings;
@@ -50,7 +53,10 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
     let mut titles = headings.iter().filter(|h| h.level == 1);
     match titles.next() {
         Some(first) if first.text.len() > MAX_TITLE_BYTES => {
-            errors.push((first.line, format!("the title is {} bytes, over {MAX_TITLE_BYTES}", first.text.len())));
+            errors.push((
+                first.line,
+                format!("the title is {} bytes, over {MAX_TITLE_BYTES}", first.text.len()),
+            ));
             title = first.text.to_string();
         }
         Some(first) if !first.text.is_empty() => title = first.text.to_string(),
@@ -79,7 +85,10 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
     }
     let priority = single_value("Priority", &scan.priorities, &mut errors);
     let area = single_value("Area", &scan.areas, &mut errors);
-    let steps_headings: Vec<&Heading> = headings.iter().filter(|h| h.level == 2 && h.text == STEPS_SECTION).collect();
+    let steps_headings: Vec<&Heading> = headings
+        .iter()
+        .filter(|h| h.level == 2 && h.text == STEPS_SECTION)
+        .collect();
     match steps_headings.len() {
         0 => errors.push((1, "missing `## Steps` section".into())),
         1 => {}
@@ -95,8 +104,14 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
             in_steps = heading.text == STEPS_SECTION;
             // A section runs to the next `##`; the intro of `Steps` to its first step.
             let stop = if in_steps { 3 } else { 2 };
-            let end = headings[n + 1..].iter().find(|h| h.level <= stop).map_or(body.len(), |h| h.before);
-            sections.push(Section { title: heading.text.to_string(), body: trim_blank(&body[heading.after..end]).to_string() });
+            let end = headings[n + 1..]
+                .iter()
+                .find(|h| h.level <= stop)
+                .map_or(body.len(), |h| h.before);
+            sections.push(Section {
+                title: heading.text.to_string(),
+                body: trim_blank(&body[heading.after..end]).to_string(),
+            });
             if stepish {
                 errors.push((heading.line, "a step heading is `###`, inside `## Steps`".into()));
             }
@@ -110,39 +125,87 @@ pub fn parse(text: &str, allowed: Option<&[String]>) -> Result<Parsed, Vec<Parse
             }
             continue;
         }
-        let end = headings[n + 1..].iter().find(|h| h.level <= 3).map_or(body.len(), |h| h.before);
+        let end = headings[n + 1..]
+            .iter()
+            .find(|h| h.level <= 3)
+            .map_or(body.len(), |h| h.before);
         match parse_heading(heading.text, allowed) {
             Ok((id, key, title, tags)) => {
                 let raw = &body[heading.after..end];
                 if raw.len() > MAX_STEP_TEXT_BYTES {
-                    errors.push((heading.line, format!("step {id}'s text is {} bytes, over {MAX_STEP_TEXT_BYTES}", raw.len())));
+                    errors.push((
+                        heading.line,
+                        format!("step {id}'s text is {} bytes, over {MAX_STEP_TEXT_BYTES}", raw.len()),
+                    ));
                 }
                 if format!("{id}: {title}").len() > MAX_STEP_TITLE_BYTES {
-                    errors.push((heading.line, format!("`{id}: <title>` is over {MAX_STEP_TITLE_BYTES} bytes")));
+                    errors.push((
+                        heading.line,
+                        format!("`{id}: <title>` is over {MAX_STEP_TITLE_BYTES} bytes"),
+                    ));
                 }
-                steps.push(Step { id, key, title, tags, body: trim_blank(raw).to_string() });
-                spans.push(StepSpan { line: heading.line, start: heading.after, end });
+                steps.push(Step {
+                    id,
+                    key,
+                    title,
+                    tags,
+                    body: trim_blank(raw).to_string(),
+                });
+                spans.push(StepSpan {
+                    line: heading.line,
+                    start: heading.after,
+                    end,
+                });
             }
             Err(message) => errors.push((heading.line, message)),
         }
     }
     check_unique(&steps, &spans, &mut errors);
     if steps.len() > MAX_DOC_STEPS {
-        errors.push((steps_headings.first().map_or(1, |h| h.line), format!("{} steps, over {MAX_DOC_STEPS}", steps.len())));
+        errors.push((
+            steps_headings.first().map_or(1, |h| h.line),
+            format!("{} steps, over {MAX_DOC_STEPS}", steps.len()),
+        ));
     }
     if errors.is_empty() {
         let status_lines = scan.statuses.iter().map(|(line, _)| *line).collect();
-        let plan = Plan { title, priority, area, version, sections, steps };
-        return Ok(Parsed { plan, spans: Spans { title_line, status_lines, version_line, steps: spans }, text: body });
+        let plan = Plan {
+            title,
+            priority,
+            area,
+            version,
+            sections,
+            steps,
+        };
+        return Ok(Parsed {
+            plan,
+            spans: Spans {
+                title_line,
+                status_lines,
+                version_line,
+                steps: spans,
+            },
+            text: body,
+        });
     }
     errors.sort_by_key(|(line, _)| *line);
-    Err(errors.into_iter().map(|(line, message)| ParseError { line: line.max(1), message }).collect())
+    Err(errors
+        .into_iter()
+        .map(|(line, message)| ParseError {
+            line: line.max(1),
+            message,
+        })
+        .collect())
 }
 
 /// `text` without the blank lines before its first and after its last non-blank line, as [`parse`] reads a section
 /// or step body.
 pub fn trim_blank(text: &str) -> &str {
-    let start: usize = text.split_inclusive('\n').take_while(|line| line.trim().is_empty()).map(str::len).sum();
+    let start: usize = text
+        .split_inclusive('\n')
+        .take_while(|line| line.trim().is_empty())
+        .map(str::len)
+        .sum();
     text[start..].trim_end()
 }
 
@@ -178,9 +241,16 @@ fn scan(body: &str) -> Scan<'_> {
         let before = offset;
         offset += raw.len();
         let line = raw.trim_end_matches('\n');
-        let header = ["Status:", "Version:", "Priority:", "Area:"].iter().any(|prefix| line.starts_with(prefix));
+        let header = ["Status:", "Version:", "Priority:", "Area:"]
+            .iter()
+            .any(|prefix| line.starts_with(prefix));
         let title = line == "#" || line.starts_with("# ");
-        if scan.stray.is_none() && !scan.headings.iter().any(|h| h.level == 2) && !line.trim().is_empty() && !header && !title {
+        if scan.stray.is_none()
+            && !scan.headings.iter().any(|h| h.level == 2)
+            && !line.trim().is_empty()
+            && !header
+            && !title
+        {
             // A `##` heading is the first one: it is not free text.
             let is_h2 = fenced.is_none() && (line == "##" || line.starts_with("## "));
             if !is_h2 {
@@ -207,7 +277,13 @@ fn scan(body: &str) -> Scan<'_> {
         let hashes = line.bytes().take_while(|b| *b == b'#').count();
         let before_sections = !scan.headings.iter().any(|h| h.level == 2);
         if (1..=6).contains(&hashes) && (line.len() == hashes || line.as_bytes()[hashes] == b' ') {
-            scan.headings.push(Heading { level: hashes, text: line[hashes..].trim(), line: n + 1, after: offset, before });
+            scan.headings.push(Heading {
+                level: hashes,
+                text: line[hashes..].trim(),
+                line: n + 1,
+                after: offset,
+                before,
+            });
         } else if before_sections {
             for (prefix, lines) in [
                 ("Status:", &mut scan.statuses),
@@ -244,13 +320,17 @@ fn parse_heading(text: &str, allowed: Option<&[String]>) -> Result<Parsed3, Stri
     let after = &rest[id_len..];
     let number_ok = digits > 0 && (digits == 1 || !id.starts_with('0')) && rest[..digits].parse::<u32>().is_ok();
     if !number_ok || !(after.starts_with(':') || after.starts_with(" (")) {
-        return Err(format!("{SHAPE}; the id is digits without a leading zero and at most one lowercase letter (`3`, `3a`)"));
+        return Err(format!(
+            "{SHAPE}; the id is digits without a leading zero and at most one lowercase letter (`3`, `3a`)"
+        ));
     }
     let (key, after) = match after.strip_prefix(" (") {
         Some(inner) => {
             let (key, tail) = inner.split_once("):").ok_or(SHAPE)?;
             if !valid_key(key) {
-                return Err(format!("key `{key}` must be <PROJECT>-<n>, an uppercase project key and a number without a leading zero"));
+                return Err(format!(
+                    "key `{key}` must be <PROJECT>-<n>, an uppercase project key and a number without a leading zero"
+                ));
             }
             (Some(key.to_string()), tail)
         }
@@ -267,7 +347,11 @@ fn parse_heading(text: &str, allowed: Option<&[String]>) -> Result<Parsed3, Stri
     }
     let mut tags = Vec::new();
     for tag in after[open + 1..after.len() - 1].split(',').map(str::trim) {
-        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-') {
+        if tag.is_empty()
+            || !tag
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        {
             return Err(format!("tag `{tag}` must be a non-empty [A-Za-z0-9._-]+ token"));
         }
         if let Some(list) = allowed {
@@ -281,7 +365,9 @@ fn parse_heading(text: &str, allowed: Option<&[String]>) -> Result<Parsed3, Stri
 }
 
 fn valid_key(key: &str) -> bool {
-    let Some((project, number)) = key.rsplit_once('-') else { return false };
+    let Some((project, number)) = key.rsplit_once('-') else {
+        return false;
+    };
     // The server's `check_key` and `parse_key`: 2 to 10 uppercase letters, a number above 0 that fits an i64.
     (2..=10).contains(&project.len())
         && project.bytes().all(|b| b.is_ascii_uppercase())
@@ -295,7 +381,10 @@ fn valid_key(key: &str) -> bool {
 fn check_unique(steps: &[Step], spans: &[StepSpan], errors: &mut Vec<(usize, String)>) {
     for (n, step) in steps.iter().enumerate() {
         if let Some(earlier) = steps[..n].iter().position(|s| s.id == step.id) {
-            errors.push((spans[n].line, format!("step id {} repeats line {}", step.id, spans[earlier].line)));
+            errors.push((
+                spans[n].line,
+                format!("step id {} repeats line {}", step.id, spans[earlier].line),
+            ));
         }
         if let Some(key) = &step.key {
             if let Some(earlier) = steps[..n].iter().position(|s| s.key.as_ref() == Some(key)) {

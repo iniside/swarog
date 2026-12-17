@@ -72,9 +72,8 @@ const CLIENT_CONN_RECEIVE_WINDOW: u32 = 16 * MAX_CLIENT_FRAME as u32;
 /// waiting for budget. All streams' windows fit in the connection window, so
 /// waiters cannot starve the streams that already hold budget.
 const CLIENT_STREAM_RECEIVE_WINDOW: u32 = 64 * 1024;
-const _: () = assert!(
-    MAX_CLIENT_BIDI_STREAMS as u64 * CLIENT_STREAM_RECEIVE_WINDOW as u64 <= CLIENT_CONN_RECEIVE_WINDOW as u64
-);
+const _: () =
+    assert!(MAX_CLIENT_BIDI_STREAMS as u64 * CLIENT_STREAM_RECEIVE_WINDOW as u64 <= CLIENT_CONN_RECEIVE_WINDOW as u64);
 
 /// Steady-state bound on the two PEER-controlled waits in [`serve_stream`]: the
 /// request read (peer opened a bidi stream but never sent a full frame) and the
@@ -166,11 +165,8 @@ pub struct ClientPlaneRequest {
 /// payload bytes out. ONE handler serves every method — routing, token verification,
 /// the API-key policy check and the per-op auth requirement all live in the front
 /// (gateway) behind this seam, so the transport stays domain-blind.
-pub type ClientPlaneHandler = Arc<
-    dyn Fn(String, Option<String>, Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult>
-        + Send
-        + Sync,
->;
+pub type ClientPlaneHandler =
+    Arc<dyn Fn(String, Option<String>, Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;
 
 /// The client-facing QUIC listener. Construct, [`ClientPlaneServer::set_handler`] (the
 /// gateway does this in its `Init`), then [`ClientPlaneServer::listen`]. A server left
@@ -280,8 +276,7 @@ impl ClientPlaneServer {
         quinn_cfg.transport_config(Arc::new(client_plane_transport_config()));
 
         let (endpoint, quic_rt) =
-            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "client", Role::Client)
-                .map_err(Error::Io)?;
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "client", Role::Client).map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let handler = Arc::new(self.handler);
@@ -351,20 +346,32 @@ impl ClientPlaneServer {
             }
         });
 
-        Ok(RunningServer { endpoint, local_addr, shutdown, quic_rt })
+        Ok(RunningServer {
+            endpoint,
+            local_addr,
+            shutdown,
+            quic_rt,
+        })
     }
 }
 
 #[derive(Clone)]
-struct Bucket { tokens: f64, last_refill: Instant, last_seen: Instant }
+struct Bucket {
+    tokens: f64,
+    last_refill: Instant,
+    last_seen: Instant,
+}
 
 impl Bucket {
     fn new(burst: u32, now: Instant) -> Self {
-        Self { tokens: f64::from(burst), last_refill: now, last_seen: now }
+        Self {
+            tokens: f64::from(burst),
+            last_refill: now,
+            last_seen: now,
+        }
     }
     fn refill(&mut self, rate: f64, burst: u32, now: Instant) {
-        self.tokens = (self.tokens + now.duration_since(self.last_refill).as_secs_f64() * rate)
-            .min(f64::from(burst));
+        self.tokens = (self.tokens + now.duration_since(self.last_refill).as_secs_f64() * rate).min(f64::from(burst));
         self.last_refill = now;
         self.last_seen = now;
     }
@@ -386,7 +393,10 @@ impl RequestLimiter {
     fn new(limits: ClientPlaneRequestLimits) -> Arc<Self> {
         Arc::new(Self {
             limits,
-            state: Mutex::new(RequestState { ips: HashMap::new(), conns: HashMap::new() }),
+            state: Mutex::new(RequestState {
+                ips: HashMap::new(),
+                conns: HashMap::new(),
+            }),
             next_id: AtomicU64::new(1),
             request_count: AtomicU64::new(0),
         })
@@ -395,12 +405,17 @@ impl RequestLimiter {
     fn connect(self: &Arc<Self>, ip: IpAddr) -> Arc<RequestConnGuard> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         if self.limits.per_conn_rps > 0.0 && self.limits.per_conn_burst > 0 {
-            self.state.lock().unwrap().conns.insert(
-                id,
-                Bucket::new(self.limits.per_conn_burst, Instant::now()),
-            );
+            self.state
+                .lock()
+                .unwrap()
+                .conns
+                .insert(id, Bucket::new(self.limits.per_conn_burst, Instant::now()));
         }
-        Arc::new(RequestConnGuard { limiter: self.clone(), ip, id })
+        Arc::new(RequestConnGuard {
+            limiter: self.clone(),
+            ip,
+            id,
+        })
     }
 
     fn allow(&self, ip: IpAddr, connection_id: u64) -> bool {
@@ -416,7 +431,12 @@ impl RequestLimiter {
             if st.ips.len() >= REQUEST_IP_CAP {
                 st.ips.retain(|_, b| now.duration_since(b.last_seen) <= REQUEST_IP_IDLE);
                 if st.ips.len() >= REQUEST_IP_CAP {
-                    if let Some(oldest) = st.ips.iter().min_by_key(|(addr, b)| (b.last_seen, **addr)).map(|(a, _)| *a) {
+                    if let Some(oldest) = st
+                        .ips
+                        .iter()
+                        .min_by_key(|(addr, b)| (b.last_seen, **addr))
+                        .map(|(a, _)| *a)
+                    {
                         st.ips.remove(&oldest);
                     }
                 }
@@ -424,17 +444,26 @@ impl RequestLimiter {
             st.ips.insert(ip, Bucket::new(self.limits.per_ip_burst, now));
         }
         if ip_enabled {
-            st.ips.get_mut(&ip).unwrap().refill(self.limits.per_ip_rps, self.limits.per_ip_burst, now);
+            st.ips
+                .get_mut(&ip)
+                .unwrap()
+                .refill(self.limits.per_ip_rps, self.limits.per_ip_burst, now);
         }
         if conn_enabled {
-            let Some(bucket) = st.conns.get_mut(&connection_id) else { return false };
+            let Some(bucket) = st.conns.get_mut(&connection_id) else {
+                return false;
+            };
             bucket.refill(self.limits.per_conn_rps, self.limits.per_conn_burst, now);
         }
         let ip_ok = !ip_enabled || st.ips.get(&ip).is_some_and(|b| b.tokens >= 1.0);
         let conn_ok = !conn_enabled || st.conns.get(&connection_id).is_some_and(|b| b.tokens >= 1.0);
         if ip_ok && conn_ok {
-            if ip_enabled { st.ips.get_mut(&ip).unwrap().tokens -= 1.0; }
-            if conn_enabled { st.conns.get_mut(&connection_id).unwrap().tokens -= 1.0; }
+            if ip_enabled {
+                st.ips.get_mut(&ip).unwrap().tokens -= 1.0;
+            }
+            if conn_enabled {
+                st.conns.get_mut(&connection_id).unwrap().tokens -= 1.0;
+            }
             true
         } else {
             false
@@ -442,9 +471,15 @@ impl RequestLimiter {
     }
 }
 
-struct RequestConnGuard { limiter: Arc<RequestLimiter>, ip: IpAddr, id: u64 }
+struct RequestConnGuard {
+    limiter: Arc<RequestLimiter>,
+    ip: IpAddr,
+    id: u64,
+}
 impl Drop for RequestConnGuard {
-    fn drop(&mut self) { self.limiter.state.lock().unwrap().conns.remove(&self.id); }
+    fn drop(&mut self) {
+        self.limiter.state.lock().unwrap().conns.remove(&self.id);
+    }
 }
 
 /// The mutable admission state, guarded by one lock so `global` and `per_ip` never
@@ -470,7 +505,10 @@ impl ConnLimiter {
         Arc::new(ConnLimiter {
             max_conns,
             max_conns_per_ip,
-            state: Mutex::new(LimiterState { global: 0, per_ip: HashMap::new() }),
+            state: Mutex::new(LimiterState {
+                global: 0,
+                per_ip: HashMap::new(),
+            }),
         })
     }
 
@@ -490,7 +528,10 @@ impl ConnLimiter {
         }
         *per += 1;
         st.global += 1;
-        Some(ConnGuard { limiter: self.clone(), ip })
+        Some(ConnGuard {
+            limiter: self.clone(),
+            ip,
+        })
     }
 }
 
@@ -611,7 +652,12 @@ async fn serve_stream(
             // stream receive window is smaller than it) — stop the receive side so the
             // peer's write unblocks with an error instead of deadlocking, then reply.
             let _ = recv.stop(quinn::VarInt::from_u32(0));
-            respond(&mut send, err_response(&format!("edge: client frame too large: {size} > {max}")), grace).await;
+            respond(
+                &mut send,
+                err_response(&format!("edge: client frame too large: {size} > {max}")),
+                grace,
+            )
+            .await;
             return;
         }
         // Malformed / truncated request: nothing to reply to reliably.
@@ -692,7 +738,10 @@ impl ClientPlaneClient {
             .await
             .map_err(|_| Error::Connect(format!("client dial timed out after {DIAL_DEADLINE:?}")))?
             .map_err(|e| Error::Connection(e.to_string()))?;
-        Ok(ClientPlaneClient { _endpoint: endpoint, conn })
+        Ok(ClientPlaneClient {
+            _endpoint: endpoint,
+            conn,
+        })
     }
 
     /// Test seam: the raw quinn connection, so a test can read its stats.
@@ -721,8 +770,11 @@ impl ClientPlaneClient {
         };
         let env_bytes = serde_json::to_vec(&req).map_err(Error::Codec)?;
 
-        let (mut send, mut recv) =
-            self.conn.open_bi().await.map_err(|e| Error::Connection(e.to_string()))?;
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(|e| Error::Connection(e.to_string()))?;
         write_frame(&mut send, &env_bytes).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
 

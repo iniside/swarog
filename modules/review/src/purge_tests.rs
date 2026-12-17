@@ -3,11 +3,11 @@
 
 use bus::{AnyTx, Delivery};
 
-use super::*;
 use super::merge_checks::{merged_by, open_request, pass, push_by, PASSES};
-use crate::merge_checks::Outcome;
-use crate::purge::{on_fired, on_user_deleted, on_repository_changed, MRS_PER_FIRE};
+use super::*;
 use crate::checks::REPOSITORY_PURGING;
+use crate::merge_checks::Outcome;
+use crate::purge::{on_fired, on_repository_changed, on_user_deleted, MRS_PER_FIRE};
 use crate::store::{NewComment, NewMergeRequest};
 
 pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &str, change: &str) {
@@ -18,23 +18,41 @@ pub(super) async fn repository_changed(f: &Fixture, pool: &PgPool, repository: &
         change: change.to_string(),
         by: user(),
     };
-    let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
+    let delivery = Delivery {
+        event_id: "review-test",
+        tx: AnyTx::new(&mut *tx),
+    };
     on_repository_changed(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
 }
 
 pub(super) async fn user_deleted(f: &Fixture, pool: &PgPool, user_id: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let event = accountsevents::UserDeleted { user_id: user_id.to_string(), handle: "Gone#0000".to_string() };
-    let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
+    let event = accountsevents::UserDeleted {
+        user_id: user_id.to_string(),
+        handle: "Gone#0000".to_string(),
+    };
+    let delivery = Delivery {
+        event_id: "review-test",
+        tx: AnyTx::new(&mut *tx),
+    };
     on_user_deleted(f.svc.clone(), delivery, event).await.unwrap();
     tx.commit().await.unwrap();
 }
 
 pub(super) async fn fired(f: &Fixture, pool: &PgPool, name: &str) {
     let mut tx = pool.begin().await.unwrap();
-    let delivery = Delivery { event_id: "review-test", tx: AnyTx::new(&mut *tx) };
-    on_fired(f.svc.clone(), delivery, schedulerevents::Fired { name: name.to_string() }).await.unwrap();
+    let delivery = Delivery {
+        event_id: "review-test",
+        tx: AnyTx::new(&mut *tx),
+    };
+    on_fired(
+        f.svc.clone(),
+        delivery,
+        schedulerevents::Fired { name: name.to_string() },
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -48,11 +66,13 @@ pub(super) async fn sweep(f: &Fixture, pool: &PgPool, per_fire: i64) -> i64 {
 
 /// `(clear_after_sweep, swept)` of `repository`'s tombstone.
 pub(super) async fn tombstone(pool: &PgPool, repository: &str) -> Option<(bool, bool)> {
-    sqlx::query_as("SELECT clear_after_sweep, swept_at IS NOT NULL FROM review.purged_repositories WHERE repository = $1")
-        .bind(repository)
-        .fetch_optional(pool)
-        .await
-        .unwrap()
+    sqlx::query_as(
+        "SELECT clear_after_sweep, swept_at IS NOT NULL FROM review.purged_repositories WHERE repository = $1",
+    )
+    .bind(repository)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
 }
 
 pub(super) async fn user_swept(pool: &PgPool, user_id: &str) -> bool {
@@ -89,11 +109,21 @@ pub(super) async fn handle_repositories(pool: &PgPool, user_id: &str) -> i64 {
 }
 
 async fn checks_in(pool: &PgPool, repository: &str) -> i64 {
-    count(pool, "SELECT count(*) FROM review.merge_checks WHERE repository = $1", repository).await
+    count(
+        pool,
+        "SELECT count(*) FROM review.merge_checks WHERE repository = $1",
+        repository,
+    )
+    .await
 }
 
 async fn authored(pool: &PgPool, user_id: &str) -> i64 {
-    count(pool, "SELECT count(*) FROM review.merge_requests WHERE author_id = $1", user_id).await
+    count(
+        pool,
+        "SELECT count(*) FROM review.merge_requests WHERE author_id = $1",
+        user_id,
+    )
+    .await
 }
 
 /// `with_cleanup` that also deletes the tests' user tombstones.
@@ -130,18 +160,31 @@ async fn a_rename_leaves_tombstones_untouched() {
     let (_ctx, f) = wired(&pool).await;
     let (unregistered, live) = (lore_id(), lore_id());
     let p = pool.clone();
-    with_purge_cleanup(&pool, vec![unregistered.clone(), live.clone()], Vec::new(), async move {
-        let _purges = PURGES.lock().await;
-        repository_changed(&f, &p, &live, lorehubevents::CHANGE_RENAMED).await;
-        assert_eq!(tombstone(&p, &live).await, None, "a rename plants nothing");
+    with_purge_cleanup(
+        &pool,
+        vec![unregistered.clone(), live.clone()],
+        Vec::new(),
+        async move {
+            let _purges = PURGES.lock().await;
+            repository_changed(&f, &p, &live, lorehubevents::CHANGE_RENAMED).await;
+            assert_eq!(tombstone(&p, &live).await, None, "a rename plants nothing");
 
-        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_UNREGISTERED).await;
-        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
-        assert_eq!(tombstone(&p, &unregistered).await, Some((false, false)), "a rename clears nothing");
-        sweep(&f, &p, MRS_PER_FIRE).await;
-        repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
-        assert_eq!(tombstone(&p, &unregistered).await, Some((false, true)), "nor after the sweep");
-    })
+            repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_UNREGISTERED).await;
+            repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
+            assert_eq!(
+                tombstone(&p, &unregistered).await,
+                Some((false, false)),
+                "a rename clears nothing"
+            );
+            sweep(&f, &p, MRS_PER_FIRE).await;
+            repository_changed(&f, &p, &unregistered, lorehubevents::CHANGE_RENAMED).await;
+            assert_eq!(
+                tombstone(&p, &unregistered).await,
+                Some((false, true)),
+                "nor after the sweep"
+            );
+        },
+    )
     .await;
 }
 
@@ -159,7 +202,9 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
         let open = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         comment_on(&f, &other, &open.id, "looks fine", "").await.unwrap();
         mark(&f, &other, &open.id, "src/a.rs", &rev('a'), 1).await.unwrap();
-        let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let closed = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         f.svc.close(Identity::user(&author), closed.id.clone()).await.unwrap();
         let survivor = create_plain(&f, &author, &kept, &lore_id(), &target).await.unwrap();
         sqlx::query(
@@ -174,21 +219,57 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
 
         repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
         assert_eq!(tombstone(&p, &repository).await, Some((false, false)));
-        assert_eq!(rows_in(&p, &repository).await, 2, "the delivery only plants the tombstone");
+        assert_eq!(
+            rows_in(&p, &repository).await,
+            2,
+            "the delivery only plants the tombstone"
+        );
         let refused = create_plain(&f, &author, &repository, &lore_id(), &target).await;
-        assert_err(refused, Status::Unavailable, REPOSITORY_PURGING, "create past the read check");
+        assert_err(
+            refused,
+            Status::Unavailable,
+            REPOSITORY_PURGING,
+            "create past the read check",
+        );
 
         fired(&f, &p, "audit-prune").await;
         assert_eq!(rows_in(&p, &repository).await, 2, "another schedule sweeps nothing");
         fired(&f, &p, schedulerevents::schedule_names::USER_PURGE).await;
         assert_eq!(rows_in(&p, &repository).await, 0);
-        assert_eq!(checks_in(&p, &repository).await, 0, "the repository's merge checks go with it");
-        let comments = count(&p, "SELECT count(*) FROM review.comments WHERE merge_request_id = $1::uuid", &open.id).await;
-        let viewed = count(&p, "SELECT count(*) FROM review.viewed_files WHERE merge_request_id = $1::uuid", &open.id).await;
-        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid", &open.id).await;
+        assert_eq!(
+            checks_in(&p, &repository).await,
+            0,
+            "the repository's merge checks go with it"
+        );
+        let comments = count(
+            &p,
+            "SELECT count(*) FROM review.comments WHERE merge_request_id = $1::uuid",
+            &open.id,
+        )
+        .await;
+        let viewed = count(
+            &p,
+            "SELECT count(*) FROM review.viewed_files WHERE merge_request_id = $1::uuid",
+            &open.id,
+        )
+        .await;
+        let reviewers = count(
+            &p,
+            "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid",
+            &open.id,
+        )
+        .await;
         assert_eq!((comments, viewed, reviewers), (0, 0, 0));
-        assert_eq!(tombstone(&p, &repository).await, Some((false, true)), "a swept tombstone stays");
-        assert_eq!(rows_in(&p, &kept).await, 1, "another repository keeps its merge requests");
+        assert_eq!(
+            tombstone(&p, &repository).await,
+            Some((false, true)),
+            "a swept tombstone stays"
+        );
+        assert_eq!(
+            rows_in(&p, &kept).await,
+            1,
+            "another repository keeps its merge requests"
+        );
         assert!(f.svc.store.merge_request(&survivor.id).await.unwrap().is_some());
 
         let refused = create_plain(&f, &author, &repository, &lore_id(), &target).await;
@@ -212,8 +293,19 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
         let author = reader(&f, &repository, "Ann#0001");
         let theirs = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         let other = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
-        let said = comment_on(&f, &gone, &other.id, "from a deleted user", "").await.unwrap();
-        f.svc.review(Identity::user(&gone), other.id.clone(), "approve".into(), String::new(), String::new()).await.unwrap();
+        let said = comment_on(&f, &gone, &other.id, "from a deleted user", "")
+            .await
+            .unwrap();
+        f.svc
+            .review(
+                Identity::user(&gone),
+                other.id.clone(),
+                "approve".into(),
+                String::new(),
+                String::new(),
+            )
+            .await
+            .unwrap();
         mark(&f, &gone, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
         mark(&f, &author, &other.id, "src/a.rs", &rev('a'), 1).await.unwrap();
 
@@ -222,15 +314,42 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
         assert_eq!(authored(&p, &gone).await, 1, "the delivery only plants the tombstone");
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
 
-        assert!(f.svc.store.merge_request(&theirs.id).await.unwrap().is_none(), "their merge request is gone");
-        let view = f.svc.get(Identity::user(&author), other.id.clone(), String::new(), 0).await.unwrap();
-        let comment = view.comments.iter().find(|c| c.id == said.id).expect("their comment stays");
-        assert_eq!((comment.author_id.as_str(), comment.author_handle.as_str()), (gone.as_str(), ""));
-        let reviewer = view.reviewers.iter().find(|r| r.user_id == gone).expect("their review stays");
-        assert_eq!((reviewer.handle.as_str(), reviewer.state.as_str()), ("", REVIEWER_APPROVED));
+        assert!(
+            f.svc.store.merge_request(&theirs.id).await.unwrap().is_none(),
+            "their merge request is gone"
+        );
+        let view = f
+            .svc
+            .get(Identity::user(&author), other.id.clone(), String::new(), 0)
+            .await
+            .unwrap();
+        let comment = view
+            .comments
+            .iter()
+            .find(|c| c.id == said.id)
+            .expect("their comment stays");
+        assert_eq!(
+            (comment.author_id.as_str(), comment.author_handle.as_str()),
+            (gone.as_str(), "")
+        );
+        let reviewer = view
+            .reviewers
+            .iter()
+            .find(|r| r.user_id == gone)
+            .expect("their review stays");
+        assert_eq!(
+            (reviewer.handle.as_str(), reviewer.state.as_str()),
+            ("", REVIEWER_APPROVED)
+        );
         assert_eq!(view.approvals, 1);
-        assert!(viewed_page(&f, &gone, &other.id, "", 0).await.unwrap().items.is_empty(), "their marks are gone");
-        assert_eq!(files(&viewed_page(&f, &author, &other.id, "", 0).await.unwrap()), vec!["src/a.rs"]);
+        assert!(
+            viewed_page(&f, &gone, &other.id, "", 0).await.unwrap().items.is_empty(),
+            "their marks are gone"
+        );
+        assert_eq!(
+            files(&viewed_page(&f, &author, &other.id, "", 0).await.unwrap()),
+            vec!["src/a.rs"]
+        );
         assert!(user_swept(&p, &gone).await);
         assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0, "a swept user is not swept again");
     })
@@ -251,17 +370,32 @@ async fn a_purged_highest_number_is_never_reused() {
         f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
         let author = reader(&f, &repository, "Ann#0001");
-        let kept = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let kept = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         let newest = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
         assert!(kept.number < newest.number);
 
         user_deleted(&f, &p, &gone).await;
         assert!(sweep(&f, &p, MRS_PER_FIRE).await >= 1);
-        assert!(f.svc.store.merge_request(&newest.id).await.unwrap().is_none(), "the newest is purged");
-        assert!(f.svc.store.merge_request(&kept.id).await.unwrap().is_some(), "the repository stays live");
+        assert!(
+            f.svc.store.merge_request(&newest.id).await.unwrap().is_none(),
+            "the newest is purged"
+        );
+        assert!(
+            f.svc.store.merge_request(&kept.id).await.unwrap().is_some(),
+            "the repository stays live"
+        );
 
-        let next = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        assert!(next.number > newest.number, "the purged !{} came back as !{}", newest.number, next.number);
+        let next = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
+        assert!(
+            next.number > newest.number,
+            "the purged !{} came back as !{}",
+            newest.number,
+            next.number
+        );
     })
     .await;
 }
@@ -282,9 +416,15 @@ async fn a_user_purge_clears_them_as_closer_and_merger() {
         f.authz.grant_write(&kept, &repository);
         f.directory.insert(&kept, "Kim#0005");
         let author = reader(&f, &repository, "Ann#0001");
-        let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        let merged = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        let bystander = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let closed = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
+        let merged = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
+        let bystander = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         f.svc.close(Identity::user(&gone), closed.id.clone()).await.unwrap();
         f.svc.close(Identity::user(&kept), bystander.id.clone()).await.unwrap();
         sqlx::query(
@@ -313,13 +453,21 @@ async fn a_user_purge_clears_them_as_closer_and_merger() {
         .unwrap();
         for (id, closed_by_id, closed_by_handle, merged_by_id, merged_by_handle) in who {
             if id == bystander.id {
-                assert_eq!((closed_by_id, closed_by_handle), (Some(kept.clone()), "Kim#0005".to_string()), "another closer stays");
+                assert_eq!(
+                    (closed_by_id, closed_by_handle),
+                    (Some(kept.clone()), "Kim#0005".to_string()),
+                    "another closer stays"
+                );
             } else {
                 assert_eq!((closed_by_id, closed_by_handle.as_str()), (None, ""), "{id}");
             }
             assert_eq!((merged_by_id, merged_by_handle.as_str()), (None, ""), "{id}");
         }
-        let view = f.svc.get(Identity::user(&author), closed.id.clone(), String::new(), 0).await.unwrap();
+        let view = f
+            .svc
+            .get(Identity::user(&author), closed.id.clone(), String::new(), 0)
+            .await
+            .unwrap();
         assert_eq!(view.merge_request.closed_by_handle, "");
         assert!(!view.merge_request.closed_at.is_empty(), "the close time stays");
         assert_eq!(handle_repositories(&p, &gone).await, 0);
@@ -347,11 +495,24 @@ async fn a_check_run_after_its_pushers_sweep_credits_nobody() {
         user_deleted(&f, &p, &gone).await;
         sweep(&f, &p, MRS_PER_FIRE).await;
         assert!(user_swept(&p, &gone).await);
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
-        assert_eq!(merged_by(&p, &mr.id).await, (None, String::new()), "a swept pusher is never written");
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
+        assert_eq!(
+            merged_by(&p, &mr.id).await,
+            (None, String::new()),
+            "a swept pusher is never written"
+        );
         let events = events_of(&p, "review.merged", &mr.id).await;
         assert_eq!(events.len(), 1);
-        assert_eq!((events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()), (serde_json::Value::Null, "".into()));
+        assert_eq!(
+            (events[0]["merged_by_id"].clone(), events[0]["merged_by_handle"].clone()),
+            (serde_json::Value::Null, "".into())
+        );
     })
     .await;
 }
@@ -363,30 +524,41 @@ async fn a_fire_deletes_at_most_its_bound() {
     let (repository, theirs, target) = (lore_id(), lore_id(), lore_id());
     let p = pool.clone();
     let gone = user();
-    with_purge_cleanup(&pool, vec![repository.clone(), theirs.clone()], vec![gone.clone()], async move {
-        let _purges = PURGES.lock().await;
-        let author = reader(&f, &repository, "Ann#0001");
-        f.authz.grant_write(&gone, &theirs);
-        f.directory.insert(&gone, "Gus#0003");
-        for _ in 0..3 {
-            create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-            create_plain(&f, &gone, &theirs, &lore_id(), &target).await.unwrap();
-        }
-        repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
-        user_deleted(&f, &p, &gone).await;
+    with_purge_cleanup(
+        &pool,
+        vec![repository.clone(), theirs.clone()],
+        vec![gone.clone()],
+        async move {
+            let _purges = PURGES.lock().await;
+            let author = reader(&f, &repository, "Ann#0001");
+            f.authz.grant_write(&gone, &theirs);
+            f.directory.insert(&gone, "Gus#0003");
+            for _ in 0..3 {
+                create_plain(&f, &author, &repository, &lore_id(), &target)
+                    .await
+                    .unwrap();
+                create_plain(&f, &gone, &theirs, &lore_id(), &target).await.unwrap();
+            }
+            repository_changed(&f, &p, &repository, lorehubevents::CHANGE_UNREGISTERED).await;
+            user_deleted(&f, &p, &gone).await;
 
-        assert_eq!(sweep(&f, &p, 2).await, 2);
-        assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (1, 3));
-        assert_eq!(tombstone(&p, &repository).await, Some((false, false)), "a partly swept repository stays pending");
-        assert_eq!(sweep(&f, &p, 2).await, 2);
-        assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (0, 2));
-        assert_eq!(tombstone(&p, &repository).await, Some((false, true)));
-        assert!(!user_swept(&p, &gone).await, "a partly swept user stays pending");
-        assert_eq!(sweep(&f, &p, 2).await, 2);
-        assert_eq!(authored(&p, &gone).await, 0);
-        assert!(user_swept(&p, &gone).await);
-        assert_eq!(sweep(&f, &p, 2).await, 0);
-    })
+            assert_eq!(sweep(&f, &p, 2).await, 2);
+            assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (1, 3));
+            assert_eq!(
+                tombstone(&p, &repository).await,
+                Some((false, false)),
+                "a partly swept repository stays pending"
+            );
+            assert_eq!(sweep(&f, &p, 2).await, 2);
+            assert_eq!((rows_in(&p, &repository).await, authored(&p, &gone).await), (0, 2));
+            assert_eq!(tombstone(&p, &repository).await, Some((false, true)));
+            assert!(!user_swept(&p, &gone).await, "a partly swept user stays pending");
+            assert_eq!(sweep(&f, &p, 2).await, 2);
+            assert_eq!(authored(&p, &gone).await, 0);
+            assert!(user_swept(&p, &gone).await);
+            assert_eq!(sweep(&f, &p, 2).await, 0);
+        },
+    )
     .await;
 }
 
@@ -412,17 +584,31 @@ async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
             f.authz.grant_write(&author, repository);
             let commenter = if i < 4 { &first } else { &second };
             f.authz.grant_read(commenter, repository);
-            let mr = create_plain(&f, &author, repository, &lore_id(), &target).await.unwrap();
+            let mr = create_plain(&f, &author, repository, &lore_id(), &target)
+                .await
+                .unwrap();
             comment_on(&f, commenter, &mr.id, "before deletion", "").await.unwrap();
         }
         user_deleted(&f, &p, &first).await;
         user_deleted(&f, &p, &second).await;
 
         assert_eq!(sweep(&f, &p, 2).await, 2);
-        assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (2, 1));
+        assert_eq!(
+            (
+                handle_repositories(&p, &first).await,
+                handle_repositories(&p, &second).await
+            ),
+            (2, 1)
+        );
         assert!(!user_swept(&p, &first).await, "a user with handles left stays pending");
         assert_eq!(sweep(&f, &p, 2).await, 2);
-        assert_eq!((handle_repositories(&p, &first).await, handle_repositories(&p, &second).await), (0, 1));
+        assert_eq!(
+            (
+                handle_repositories(&p, &first).await,
+                handle_repositories(&p, &second).await
+            ),
+            (0, 1)
+        );
         assert!(user_swept(&p, &first).await);
         assert!(!user_swept(&p, &second).await, "the cleared handles spent the fire");
         assert_eq!(sweep(&f, &p, 2).await, 1);
@@ -444,22 +630,40 @@ async fn a_create_waiting_on_the_planter_sees_the_tombstone() {
     with_purge_cleanup(&pool, vec![repository.clone()], Vec::new(), async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
-        create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
 
         let mut planting = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *planting).await.unwrap();
-        f.svc.store.plant_purged_repository_tx(&mut planting, &repository).await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *planting)
+            .await
+            .unwrap();
+        f.svc
+            .store
+            .plant_purged_repository_tx(&mut planting, &repository)
+            .await
+            .unwrap();
         let racer = f.clone();
         let (r, a, t) = (repository.clone(), author.clone(), target.clone());
         let create = tokio::spawn(async move { create_plain(&racer, &a, &r, &lore_id(), &t).await });
         wait_blocked_by(&p, blocker, &create, "create").await;
         planting.commit().await.unwrap();
 
-        assert_err(create.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "create behind the planter");
+        assert_err(
+            create.await.unwrap(),
+            Status::Unavailable,
+            REPOSITORY_PURGING,
+            "create behind the planter",
+        );
         sweep(&f, &p, MRS_PER_FIRE).await;
         assert_eq!(rows_in(&p, &repository).await, 0);
         assert_eq!(checks_in(&p, &repository).await, 0);
-        assert_eq!(opened_events(&p, &repository).await.len(), 1, "only the swept merge request opened");
+        assert_eq!(
+            opened_events(&p, &repository).await.len(),
+            1,
+            "only the swept merge request opened"
+        );
     })
     .await;
 }
@@ -477,9 +681,21 @@ async fn a_create_holding_the_repository_lock_blocks_the_planter_and_the_next_sw
         let author = reader(&f, &repository, "Ann#0001");
 
         let mut creating = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *creating).await.unwrap();
-        f.svc.store.lock_repository_tx(&mut creating, &repository).await.unwrap();
-        assert!(!f.svc.store.repository_purged_tx(&mut creating, &repository).await.unwrap());
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *creating)
+            .await
+            .unwrap();
+        f.svc
+            .store
+            .lock_repository_tx(&mut creating, &repository)
+            .await
+            .unwrap();
+        assert!(!f
+            .svc
+            .store
+            .repository_purged_tx(&mut creating, &repository)
+            .await
+            .unwrap());
         let source = lore_id();
         let new = NewMergeRequest {
             repository: &repository,
@@ -504,7 +720,11 @@ async fn a_create_holding_the_repository_lock_blocks_the_planter_and_the_next_sw
         creating.commit().await.unwrap();
         planting.await.unwrap();
 
-        assert_eq!(rows_in(&p, &repository).await, 1, "the insert committed before the tombstone");
+        assert_eq!(
+            rows_in(&p, &repository).await,
+            1,
+            "the insert committed before the tombstone"
+        );
         sweep(&f, &p, MRS_PER_FIRE).await;
         assert_eq!(rows_in(&p, &repository).await, 0, "the next sweep leaves nothing live");
         assert_eq!(tombstone(&p, &repository).await, Some((false, true)));
@@ -525,22 +745,48 @@ async fn a_create_that_checked_access_before_an_unregister_and_re_register_inser
         let author = reader(&f, &repository, "Ann#0001");
 
         let mut cycling = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *cycling).await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *cycling)
+            .await
+            .unwrap();
         f.svc.store.lock_repository_tx(&mut cycling, &repository).await.unwrap();
         let racer = f.clone();
         let (r, a, t) = (repository.clone(), author.clone(), target.clone());
         let create = tokio::spawn(async move { create_plain(&racer, &a, &r, &lore_id(), &t).await });
         wait_blocked_by(&p, blocker, &create, "create").await;
-        f.svc.store.plant_purged_repository_tx(&mut cycling, &repository).await.unwrap();
-        f.svc.store.clear_after_sweep_tx(&mut cycling, &repository).await.unwrap();
+        f.svc
+            .store
+            .plant_purged_repository_tx(&mut cycling, &repository)
+            .await
+            .unwrap();
+        f.svc
+            .store
+            .clear_after_sweep_tx(&mut cycling, &repository)
+            .await
+            .unwrap();
         f.svc.sweep_purged(&mut cycling, MRS_PER_FIRE).await.unwrap();
         cycling.commit().await.unwrap();
 
-        assert_eq!(tombstone(&p, &repository).await, None, "the sweep cleared the re-registered tombstone");
-        assert_err(create.await.unwrap(), Status::Unavailable, REPOSITORY_PURGING, "create across a re-registration");
+        assert_eq!(
+            tombstone(&p, &repository).await,
+            None,
+            "the sweep cleared the re-registered tombstone"
+        );
+        assert_err(
+            create.await.unwrap(),
+            Status::Unavailable,
+            REPOSITORY_PURGING,
+            "create across a re-registration",
+        );
         assert_eq!(rows_in(&p, &repository).await, 0);
-        create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
-        assert_eq!(rows_in(&p, &repository).await, 1, "a create that checks access afresh inserts");
+        create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
+        assert_eq!(
+            rows_in(&p, &repository).await,
+            1,
+            "a create that checks access afresh inserts"
+        );
     })
     .await;
 }
@@ -570,22 +816,38 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
         f.authz.grant_write(&gone[1], &repository);
         f.directory.insert(&gone[1], "Gil#0004");
         let reviewed = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
-        let said = comment_on(&f, &gone[0], &reviewed.id, "from the first", "").await.unwrap();
-        create_plain(&f, &gone[1], &repository, &lore_id(), &target).await.unwrap();
+        let said = comment_on(&f, &gone[0], &reviewed.id, "from the first", "")
+            .await
+            .unwrap();
+        create_plain(&f, &gone[1], &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         user_deleted(&f, &p, &gone[0]).await;
         user_deleted(&f, &p, &gone[1]).await;
 
         let mut holding = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *holding).await.unwrap();
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *holding)
+            .await
+            .unwrap();
         f.svc.store.lock_repository_tx(&mut holding, &repository).await.unwrap();
         let sweeper = f.clone();
         let sp = p.clone();
         let sweeping = tokio::spawn(async move { sweep(&sweeper, &sp, MRS_PER_FIRE).await });
         wait_blocked_by(&p, blocker, &sweeping, "the sweep").await;
         match holder {
-            Holder::SetReviewers => f.svc.store.replace_reviewers_tx(&mut holding, &reviewed.id, &[]).await.unwrap(),
+            Holder::SetReviewers => f
+                .svc
+                .store
+                .replace_reviewers_tx(&mut holding, &reviewed.id, &[])
+                .await
+                .unwrap(),
             Holder::Resolve => {
-                f.svc.store.resolve_tx(&mut holding, &said.id, &author, "Ann#0001").await.unwrap();
+                f.svc
+                    .store
+                    .resolve_tx(&mut holding, &said.id, &author, "Ann#0001")
+                    .await
+                    .unwrap();
             }
         }
         holding.commit().await.unwrap();
@@ -627,11 +889,22 @@ async fn a_write_by_a_purged_user_is_refused() {
         let author = reader(&f, &repository, "Ann#0001");
         f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
-        let open = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let open = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
 
         let mut writing = p.begin().await.unwrap();
-        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *writing).await.unwrap();
-        assert!(f.svc.store.lock_users_tx(&mut writing, &[&gone]).await.unwrap().is_empty());
+        let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *writing)
+            .await
+            .unwrap();
+        assert!(f
+            .svc
+            .store
+            .lock_users_tx(&mut writing, &[&gone])
+            .await
+            .unwrap()
+            .is_empty());
         let new = NewComment {
             merge_request_id: &open.id,
             author_id: &gone,
@@ -661,21 +934,46 @@ async fn a_write_by_a_purged_user_is_refused() {
 
         let commented = comment_on(&f, &gone, &open.id, "after", "").await;
         assert_err(commented, Status::NotFound, NO_MERGE_REQUEST, "comment");
-        let reviewed = f.svc.review(Identity::user(&gone), open.id.clone(), "approve".into(), String::new(), String::new()).await;
+        let reviewed = f
+            .svc
+            .review(
+                Identity::user(&gone),
+                open.id.clone(),
+                "approve".into(),
+                String::new(),
+                String::new(),
+            )
+            .await;
         assert_err(reviewed, Status::NotFound, NO_MERGE_REQUEST, "review");
-        assert_err(mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await, Status::NotFound, NO_MERGE_REQUEST, "viewed");
+        assert_err(
+            mark(&f, &gone, &open.id, "src/a.rs", &rev('a'), 1).await,
+            Status::NotFound,
+            NO_MERGE_REQUEST,
+            "viewed",
+        );
         let created = create_plain(&f, &gone, &repository, &lore_id(), &target).await;
         assert_err(created, Status::NotFound, NO_REPOSITORY, "create");
         let closed = f.svc.close(Identity::user(&gone), open.id.clone()).await;
         assert_err(closed, Status::NotFound, NO_MERGE_REQUEST, "close");
-        assert_eq!(closed_by(&p, &open.id).await, (None, String::new(), false), "a refused close writes nothing");
+        assert_eq!(
+            closed_by(&p, &open.id).await,
+            (None, String::new(), false),
+            "a refused close writes nothing"
+        );
         assert!(events_of(&p, "review.closed", &open.id).await.is_empty());
-        let named = f.svc.set_reviewers(Identity::user(&author), open.id.clone(), vec!["Gus#0003".into()]).await;
+        let named = f
+            .svc
+            .set_reviewers(Identity::user(&author), open.id.clone(), vec!["Gus#0003".into()])
+            .await;
         assert_err(named, Status::Invalid, UNKNOWN_REVIEWER, "a purged reviewer");
         let comments = count(&p, "SELECT count(*) FROM review.comments WHERE author_id = $1", &gone).await;
         let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE user_id = $1", &gone).await;
         let viewed = count(&p, "SELECT count(*) FROM review.viewed_files WHERE user_id = $1", &gone).await;
-        assert_eq!((comments, reviewers, viewed), (1, 0, 0), "nothing after the sweep is stored");
+        assert_eq!(
+            (comments, reviewers, viewed),
+            (1, 0, 0),
+            "nothing after the sweep is stored"
+        );
         assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 0);
     })
     .await;
@@ -713,17 +1011,39 @@ async fn writes_by_a_purged_user_are_refused() {
         };
 
         user_deleted(&f, &p, &gone).await;
-        let before = (f.svc.store.merge_request(&draft.id).await.unwrap(), f.svc.store.merge_request(&closed.id).await.unwrap());
+        let before = (
+            f.svc.store.merge_request(&draft.id).await.unwrap(),
+            f.svc.store.merge_request(&closed.id).await.unwrap(),
+        );
         let ready = f.svc.ready(Identity::user(&gone), draft.id.clone()).await;
         assert_err(ready, Status::NotFound, NO_MERGE_REQUEST, "ready");
-        assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused ready writes nothing");
-        let named = f.svc.set_reviewers(Identity::user(&gone), draft.id.clone(), vec!["Rex#0002".into()]).await;
+        assert_eq!(
+            f.svc.store.merge_request(&draft.id).await.unwrap(),
+            before.0,
+            "a refused ready writes nothing"
+        );
+        let named = f
+            .svc
+            .set_reviewers(Identity::user(&gone), draft.id.clone(), vec!["Rex#0002".into()])
+            .await;
         assert_err(named, Status::NotFound, NO_MERGE_REQUEST, "set_reviewers");
-        let reviewers = count(&p, "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid", &draft.id).await;
+        let reviewers = count(
+            &p,
+            "SELECT count(*) FROM review.reviewers WHERE merge_request_id = $1::uuid",
+            &draft.id,
+        )
+        .await;
         assert_eq!(reviewers, 0, "a refused set_reviewers writes nothing");
-        let edited = f.svc.edit(Identity::user(&gone), draft.id.clone(), "Renamed".into(), String::new()).await;
+        let edited = f
+            .svc
+            .edit(Identity::user(&gone), draft.id.clone(), "Renamed".into(), String::new())
+            .await;
         assert_err(edited, Status::NotFound, NO_MERGE_REQUEST, "edit");
-        assert_eq!(f.svc.store.merge_request(&draft.id).await.unwrap(), before.0, "a refused edit writes nothing");
+        assert_eq!(
+            f.svc.store.merge_request(&draft.id).await.unwrap(),
+            before.0,
+            "a refused edit writes nothing"
+        );
         for swept in [false, true] {
             if swept {
                 sweep(&f, &p, MRS_PER_FIRE).await;
@@ -731,12 +1051,22 @@ async fn writes_by_a_purged_user_are_refused() {
             }
             let reopened = f.svc.reopen(Identity::user(&gone), closed.id.clone()).await;
             assert_err(reopened, Status::NotFound, NO_MERGE_REQUEST, "reopen");
-            let resolving = f.svc.resolve(Identity::user(&gone), open.id.clone(), thread.id.clone()).await;
+            let resolving = f
+                .svc
+                .resolve(Identity::user(&gone), open.id.clone(), thread.id.clone())
+                .await;
             assert_err(resolving, Status::NotFound, NO_MERGE_REQUEST, "resolve");
             assert!(!resolved(thread.id.clone()).await, "a refused resolve writes nothing");
         }
-        assert!(before.0.is_some_and(|mr| mr.draft != 0), "the draft existed when ready was refused");
-        assert_eq!(f.svc.store.merge_request(&closed.id).await.unwrap(), before.1, "a refused reopen writes nothing");
+        assert!(
+            before.0.is_some_and(|mr| mr.draft != 0),
+            "the draft existed when ready was refused"
+        );
+        assert_eq!(
+            f.svc.store.merge_request(&closed.id).await.unwrap(),
+            before.1,
+            "a refused reopen writes nothing"
+        );
         assert!(events_of(&p, "review.updated", &draft.id).await.is_empty());
         assert!(events_of(&p, "review.reopened", &closed.id).await.is_empty());
     })
@@ -760,18 +1090,34 @@ async fn a_re_registered_repository_works_after_its_sweep() {
         repository_changed(&f, &p, &early, lorehubevents::CHANGE_REGISTERED).await;
         assert_eq!(tombstone(&p, &early).await, Some((true, false)));
         let refused = create_plain(&f, &author, &early, &lore_id(), &target).await;
-        assert_err(refused, Status::Unavailable, REPOSITORY_PURGING, "re-registered, not yet swept");
+        assert_err(
+            refused,
+            Status::Unavailable,
+            REPOSITORY_PURGING,
+            "re-registered, not yet swept",
+        );
 
         repository_changed(&f, &p, &late, lorehubevents::CHANGE_UNREGISTERED).await;
         sweep(&f, &p, MRS_PER_FIRE).await;
-        assert_eq!(tombstone(&p, &early).await, None, "the sweep clears a re-registered repository's tombstone");
-        assert!(f.svc.store.merge_request(&old.id).await.unwrap().is_none(), "nothing from before the unregister survives");
+        assert_eq!(
+            tombstone(&p, &early).await,
+            None,
+            "the sweep clears a re-registered repository's tombstone"
+        );
+        assert!(
+            f.svc.store.merge_request(&old.id).await.unwrap().is_none(),
+            "nothing from before the unregister survives"
+        );
         create_plain(&f, &author, &early, &lore_id(), &target).await.unwrap();
         assert_eq!(rows_in(&p, &early).await, 1);
 
         assert_eq!(tombstone(&p, &late).await, Some((false, true)));
         repository_changed(&f, &p, &late, lorehubevents::CHANGE_REGISTERED).await;
-        assert_eq!(sweep(&f, &p, MRS_PER_FIRE).await, 1, "a swept tombstone marked to clear is pending again");
+        assert_eq!(
+            sweep(&f, &p, MRS_PER_FIRE).await,
+            1,
+            "a swept tombstone marked to clear is pending again"
+        );
         assert_eq!(tombstone(&p, &late).await, None);
         create_plain(&f, &author, &late, &lore_id(), &target).await.unwrap();
         assert_eq!(rows_in(&p, &late).await, 1);
@@ -793,11 +1139,19 @@ async fn a_user_purge_clears_them_as_comment_resolver() {
         f.authz.grant_write(&kept, &repository);
         f.directory.insert(&kept, "Kim#0005");
         let author = reader(&f, &repository, "Ann#0001");
-        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         let resolved_by_gone = comment_on(&f, &author, &mr.id, "one", "").await.unwrap();
         let resolved_by_kept = comment_on(&f, &author, &mr.id, "two", "").await.unwrap();
-        f.svc.resolve(Identity::user(&gone), mr.id.clone(), resolved_by_gone.id.clone()).await.unwrap();
-        f.svc.resolve(Identity::user(&kept), mr.id.clone(), resolved_by_kept.id.clone()).await.unwrap();
+        f.svc
+            .resolve(Identity::user(&gone), mr.id.clone(), resolved_by_gone.id.clone())
+            .await
+            .unwrap();
+        f.svc
+            .resolve(Identity::user(&kept), mr.id.clone(), resolved_by_kept.id.clone())
+            .await
+            .unwrap();
         assert_eq!(handle_repositories(&p, &gone).await, 1);
 
         user_deleted(&f, &p, &gone).await;
@@ -823,7 +1177,11 @@ async fn a_user_purge_clears_them_as_comment_resolver() {
         .unwrap();
         assert_eq!(preserved, (true, Some(kept), "Kim#0005".to_string()));
 
-        let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let view = f
+            .svc
+            .get(Identity::user(&author), mr.id.clone(), String::new(), 0)
+            .await
+            .unwrap();
         assert_eq!(view.comments[0].resolved, 1);
         assert_eq!(view.comments[0].resolved_by_handle, "");
         assert_eq!(view.comments[1].resolved_by_handle, "Kim#0005");

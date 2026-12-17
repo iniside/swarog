@@ -40,7 +40,10 @@ const ZSTD: &[&str] = &[
 
 fn bytes(hex: &[&str]) -> Vec<u8> {
     let hex = hex.concat();
-    (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect()
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect()
 }
 
 fn blob(entries: &[(&[u8], u32, &[u8])]) -> Vec<u8> {
@@ -60,15 +63,36 @@ async fn the_reference_fragments_decode_to_their_metadata_through_get() {
     let stored = bytes(STORED);
     let zstd = bytes(ZSTD);
     assert_eq!(stored.len() as u64, STORED_SIZE);
-    assert!(zstd.len() < stored.len(), "the default mode stored a compressed payload");
+    assert!(
+        zstd.len() < stored.len(),
+        "the default mode stored a compressed payload"
+    );
     let fake = FakeLore::default();
     {
         let mut state = fake.state.lock().unwrap();
-        let fragment = |flags, payload: &[u8]| Fragment { flags, size_payload: payload.len() as u32, size_content: STORED_SIZE };
-        state.blobs.insert(vec![1; 32], (fragment(STORED_FLAGS, &stored), stored.clone()));
-        state.blobs.insert(vec![2; 32], (fragment(ZSTD_FLAGS, &zstd), zstd.clone()));
+        let fragment = |flags, payload: &[u8]| Fragment {
+            flags,
+            size_payload: payload.len() as u32,
+            size_content: STORED_SIZE,
+        };
+        state
+            .blobs
+            .insert(vec![1; 32], (fragment(STORED_FLAGS, &stored), stored.clone()));
+        state
+            .blobs
+            .insert(vec![2; 32], (fragment(ZSTD_FLAGS, &zstd), zstd.clone()));
         let bad = b"not metadata".to_vec();
-        state.blobs.insert(vec![3; 32], (Fragment { flags: 0, size_payload: 12, size_content: 12 }, bad));
+        state.blobs.insert(
+            vec![3; 32],
+            (
+                Fragment {
+                    flags: 0,
+                    size_payload: 12,
+                    size_content: 12,
+                },
+                bad,
+            ),
+        );
     }
     let lore = client_over(&fake).await;
 
@@ -81,9 +105,16 @@ async fn the_reference_fragments_decode_to_their_metadata_through_get() {
         committed_by: Some(AUTHOR.to_owned()),
     });
     let empty = Some(Meta::default());
-    assert_eq!(metadata, [expected.clone(), empty, expected, None, None], "Zstd, zero hash, plain, missing, not metadata");
+    assert_eq!(
+        metadata,
+        [expected.clone(), empty, expected, None, None],
+        "Zstd, zero hash, plain, missing, not metadata"
+    );
     let state = fake.state.lock().unwrap();
-    assert!(state.got.iter().all(|address| address.hash.iter().any(|b| *b != 0)), "the zero hash is never asked for");
+    assert!(
+        state.got.iter().all(|address| address.hash.iter().any(|b| *b != 0)),
+        "the zero hash is never asked for"
+    );
     assert_eq!(state.got.len(), 4);
 }
 
@@ -92,10 +123,17 @@ async fn a_stored_blob_with_no_entries_is_empty_metadata() {
     let header = blob(&[]);
     assert_eq!(decode(&header), Ok(None));
     let fake = FakeLore::default();
-    let fragment = Fragment { flags: 0, size_payload: header.len() as u32, size_content: header.len() as u64 };
+    let fragment = Fragment {
+        flags: 0,
+        size_payload: header.len() as u32,
+        size_content: header.len() as u64,
+    };
     fake.state.lock().unwrap().blobs.insert(vec![5; 32], (fragment, header));
     let lore = client_over(&fake).await;
-    assert_eq!(lore.revision_metadata(&REPO, &[vec![5; 32]]).await, [Some(Meta::default())]);
+    assert_eq!(
+        lore.revision_metadata(&REPO, &[vec![5; 32]]).await,
+        [Some(Meta::default())]
+    );
     assert_eq!(fake.state.lock().unwrap().got.len(), 1, "the blob was asked for");
 }
 
@@ -104,7 +142,10 @@ async fn a_failed_fetch_gives_no_metadata_for_every_hash() {
     let fake = FakeLore::default();
     fake.state.lock().unwrap().break_after = Some(0);
     let lore = client_over(&fake).await;
-    assert_eq!(lore.revision_metadata(&REPO, &[vec![1; 32], vec![0; 32]]).await, [None, None]);
+    assert_eq!(
+        lore.revision_metadata(&REPO, &[vec![1; 32], vec![0; 32]]).await,
+        [None, None]
+    );
     assert_eq!(lore.revision_metadata(&REPO, &[]).await, Vec::<Option<Meta>>::new());
 }
 
@@ -125,7 +166,11 @@ fn all_four_keys_decode_and_a_missing_one_is_none() {
     };
     assert_eq!(decode(&all), Ok(Some(want)));
     let no_author = blob(&[(b"message", 6, b"Fix"), (b"timestamp", 5, &7u64.to_le_bytes())]);
-    let want = Meta { message: Some("Fix".into()), timestamp: Some(7), ..Meta::default() };
+    let want = Meta {
+        message: Some("Fix".into()),
+        timestamp: Some(7),
+        ..Meta::default()
+    };
     assert_eq!(decode(&no_author), Ok(Some(want)));
 }
 
@@ -137,18 +182,34 @@ fn a_wrong_typed_field_is_left_out_and_keeps_the_message() {
         (b"committed-by", 6, &[0xC5]),
         (b"timestamp", 6, b"yesterday"),
     ]);
-    assert_eq!(decode(&wrong), Ok(Some(Meta { message: Some("Fix".into()), ..Meta::default() })));
+    assert_eq!(
+        decode(&wrong),
+        Ok(Some(Meta {
+            message: Some("Fix".into()),
+            ..Meta::default()
+        }))
+    );
     let short = blob(&[(b"timestamp", 5, &[1, 2, 3, 4])]);
-    assert_eq!(decode(&short), Ok(Some(Meta::default())), "a numeric timestamp that is no u64");
+    assert_eq!(
+        decode(&short),
+        Ok(Some(Meta::default())),
+        "a numeric timestamp that is no u64"
+    );
 }
 
 #[test]
 fn a_blob_with_no_message_or_no_entries_has_none() {
     assert_eq!(decode(&[]), Ok(None), "empty metadata");
     assert_eq!(decode(&blob(&[])), Ok(None), "a header alone");
-    let who = Meta { committed_by: Some("who".into()), ..Meta::default() };
+    let who = Meta {
+        committed_by: Some("who".into()),
+        ..Meta::default()
+    };
     assert_eq!(decode(&blob(&[(b"committed-by", 6, b"who")])), Ok(Some(who)));
-    assert_eq!(decode(&blob(&[(b"messages", 6, b"near miss")])), Ok(Some(Meta::default())));
+    assert_eq!(
+        decode(&blob(&[(b"messages", 6, b"near miss")])),
+        Ok(Some(Meta::default()))
+    );
 }
 
 #[test]
@@ -159,11 +220,19 @@ fn the_first_entry_wins_and_the_chain_is_checked_whole() {
         (b"message", 6, b"second"),
         (b"committed-by", 6, b"second"),
     ]);
-    let want = Meta { message: Some("pierwszy ✓".into()), committed_by: Some("first".into()), ..Meta::default() };
+    let want = Meta {
+        message: Some("pierwszy ✓".into()),
+        committed_by: Some("first".into()),
+        ..Meta::default()
+    };
     assert_eq!(decode(&two), Ok(Some(want)));
     let mut cut = blob(&[(b"message", 6, b"fine"), (b"committed-by", 6, b"who")]);
     cut.pop();
-    assert_eq!(decode(&cut), Err(Error::Truncated { offset: 8 + 12 + 7 + 4 }), "an entry past the end after the message");
+    assert_eq!(
+        decode(&cut),
+        Err(Error::Truncated { offset: 8 + 12 + 7 + 4 }),
+        "an entry past the end after the message"
+    );
 }
 
 #[test]
@@ -176,12 +245,27 @@ fn a_blob_that_is_not_v1_metadata_is_an_error() {
     let mut version = good.clone();
     version[4] = 2;
     assert_eq!(decode(&version), Err(Error::Version(2)));
-    assert_eq!(decode(&good[..8 + 11]), Err(Error::Truncated { offset: 8 }), "an entry header past the end");
-    assert_eq!(decode(&good[..good.len() - 1]), Err(Error::Truncated { offset: 8 }), "a value past the end");
+    assert_eq!(
+        decode(&good[..8 + 11]),
+        Err(Error::Truncated { offset: 8 }),
+        "an entry header past the end"
+    );
+    assert_eq!(
+        decode(&good[..good.len() - 1]),
+        Err(Error::Truncated { offset: 8 }),
+        "a value past the end"
+    );
     let mut huge = good.clone();
     huge[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
     huge[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert_eq!(decode(&huge), Err(Error::Truncated { offset: 8 }), "lengths far past the end");
-    assert_eq!(decode(&blob(&[(b"message", 5, &7u64.to_le_bytes())])), Err(Error::MessageType(5)));
+    assert_eq!(
+        decode(&huge),
+        Err(Error::Truncated { offset: 8 }),
+        "lengths far past the end"
+    );
+    assert_eq!(
+        decode(&blob(&[(b"message", 5, &7u64.to_le_bytes())])),
+        Err(Error::MessageType(5))
+    );
     assert_eq!(decode(&blob(&[(b"message", 6, &[0xC5])])), Err(Error::MessageUtf8));
 }

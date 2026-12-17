@@ -30,13 +30,8 @@ pub(super) fn read_completion(reader: &mut impl Read) -> std::io::Result<(ExitSt
         Frame::Completion {
             raw_target_wait_status,
             forced_remainder,
-        } => Ok((
-            ExitStatus::from_raw(raw_target_wait_status),
-            forced_remainder,
-        )),
-        Frame::GuardianFailed(message) => Err(std::io::Error::other(format!(
-            "process guardian failed: {message}"
-        ))),
+        } => Ok((ExitStatus::from_raw(raw_target_wait_status), forced_remainder)),
+        Frame::GuardianFailed(message) => Err(std::io::Error::other(format!("process guardian failed: {message}"))),
         Frame::Identity(_) => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "guardian sent a second identity frame",

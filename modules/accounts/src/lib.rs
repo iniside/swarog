@@ -49,8 +49,8 @@ mod admin;
 mod admin_client_label;
 mod clients;
 mod codes;
-mod device_codes;
 pub mod conformance;
+mod device_codes;
 mod discovery;
 mod epic_oauth;
 mod guest;
@@ -74,11 +74,11 @@ pub use signing_keys::{reseal_signing_keys, Resealed, ISSUER_ENV, KEK_ENV, NEW_K
 
 use std::sync::{Arc, OnceLock};
 
+use accountsapi::grant_types::REFRESH_TOKEN;
 use async_trait::async_trait;
 use bus::{AnyTx, Bus, Delivery, Error as BusError, TxHandler};
 use futures::future::BoxFuture;
 use lifecycle::{Context, Ddl, Module};
-use accountsapi::grant_types::REFRESH_TOKEN;
 use opsapi::{Error, Identity};
 use sqlx::PgConnection;
 
@@ -88,7 +88,7 @@ use crate::password::{hash_password, ArgonVerifier, PasswordVerifier, DUMMY_HASH
 use crate::providers::{
     CredentialVerifier, ProviderConfig, Providers, Resolution, VerifiedSubject, VerifyError, GUEST,
 };
-use crate::store::{LinkOutcome, User, Store, StoreError};
+use crate::store::{LinkOutcome, Store, StoreError, User};
 use crate::web::session::NewBrowserSession;
 
 /// Input caps enforced before any expensive verifier, Argon2, RPC, or database work.
@@ -135,7 +135,10 @@ pub(crate) enum PasswordReset {
     /// The user signs in with no password; nothing changed.
     NoPassword,
     /// The new password, shown once, and the emails it signs in with.
-    Reset { emails: Vec<String>, password: String },
+    Reset {
+        emails: Vec<String>,
+        password: String,
+    },
 }
 
 /// The SHARED cap checks — the register/login handlers and factual conformance probes
@@ -507,8 +510,14 @@ async fn refuse_unfamilied_tokens(pool: &sqlx::PgPool, schema: &str) -> anyhow::
 }
 
 /// The `oidc_clients` columns the client code reads, each checked by `refuse_stale_clients`.
-const CLIENT_COLUMNS: [&str; 6] =
-    ["default_audience", "redirect_uris", "root_domains", "scopes", "secret_digest", "device_code_ttl_secs"];
+const CLIENT_COLUMNS: [&str; 6] = [
+    "default_audience",
+    "redirect_uris",
+    "root_domains",
+    "scopes",
+    "secret_digest",
+    "device_code_ttl_secs",
+];
 
 /// Refuses a `{schema}.oidc_clients` without a column the client code reads:
 /// `CREATE TABLE IF NOT EXISTS` keeps an older table.
@@ -738,7 +747,11 @@ impl Service {
         client_id: &str,
         meta: store::SessionMeta<'_>,
     ) -> Result<accountsapi::Session, Error> {
-        let MintedVia { provider, subject, secret_hash } = via;
+        let MintedVia {
+            provider,
+            subject,
+            secret_hash,
+        } = via;
         let Some(grants) = self
             .store
             .client_allows_tx(conn, client_id, clients::grant_for_provider(provider))
@@ -747,9 +760,7 @@ impl Service {
         else {
             return Err(invalid_client());
         };
-        let (session, _) = self
-            .mint_session_tx(conn, &p.id, client_id, grants, None, meta)
-            .await?;
+        let (session, _) = self.mint_session_tx(conn, &p.id, client_id, grants, None, meta).await?;
         let stamped = self
             .store
             .stamp_identity_used_tx(conn, provider, subject, &p.id, secret_hash)
@@ -811,12 +822,21 @@ impl Service {
         user_id: &str,
         family_id: &str,
     ) -> Result<(String, store::MintedAccess), Error> {
-        let minted = match self.store.mint_access_tx(conn, user_id, family_id).await.map_err(internal)? {
+        let minted = match self
+            .store
+            .mint_access_tx(conn, user_id, family_id)
+            .await
+            .map_err(internal)?
+        {
             store::MintAccess::Minted(minted) => minted,
             store::MintAccess::Suspended => return Err(account_suspended()),
         };
         let claims = self.tokens.claims(user_id, family_id, &minted);
-        let token = self.tokens.sign(conn, &claims).await.map_err(|e| internal(format!("{e:#}")))?;
+        let token = self
+            .tokens
+            .sign(conn, &claims)
+            .await
+            .map_err(|e| internal(format!("{e:#}")))?;
         Ok((token, minted))
     }
 
@@ -899,21 +919,15 @@ impl Service {
     /// decoy) on a `spawn_blocking` thread behind the argon permit, so unknown-email and
     /// wrong-password are timing-indistinguishable and the 64 MiB hashes never run on an
     /// async worker.
-    pub(crate) async fn verify_password(
-        &self,
-        email: &str,
-        password: String,
-    ) -> Result<VerifiedPassword, Error> {
+    pub(crate) async fn verify_password(&self, email: &str, password: String) -> Result<VerifiedPassword, Error> {
         // Admission bound: shed (never queue) beyond 32 concurrent logins. The slot
         // stays in this async frame — releasing it on cancel is correct, the request
         // is gone.
         let Ok(_slot) = self.login_slots.clone().try_acquire_owned() else {
             return Err(Error::unavailable("too many concurrent login attempts"));
         };
-        let valid_input = !email.is_empty()
-            && email_within_cap(email)
-            && !password.is_empty()
-            && password_within_cap(&password);
+        let valid_input =
+            !email.is_empty() && email_within_cap(email) && !password.is_empty() && password_within_cap(&password);
         let identity = if valid_input {
             self.store.password_identity(email).await.map_err(|e| {
                 tracing::error!(err = %e, "login failed");
@@ -1037,11 +1051,21 @@ impl Service {
         let hash = self.hash_on_permit(password.clone()).await?;
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         // Takes the user row first, the lock order of every login and refresh.
-        if self.store.kill_user_families_tx(&mut tx, user_id).await.map_err(internal)?.is_none() {
+        if self
+            .store
+            .kill_user_families_tx(&mut tx, user_id)
+            .await
+            .map_err(internal)?
+            .is_none()
+        {
             tx.rollback().await.map_err(internal)?;
             return Ok(PasswordReset::NoUser);
         }
-        let emails = self.store.set_password_hash_tx(&mut tx, user_id, &hash).await.map_err(internal)?;
+        let emails = self
+            .store
+            .set_password_hash_tx(&mut tx, user_id, &hash)
+            .await
+            .map_err(internal)?;
         if emails.is_empty() {
             tx.rollback().await.map_err(internal)?;
             return Ok(PasswordReset::NoPassword);
@@ -1073,7 +1097,11 @@ impl Service {
             .issue_session_tx(
                 &mut tx,
                 &p,
-                MintedVia { provider: providers::PASSWORD, subject: email, secret_hash: None },
+                MintedVia {
+                    provider: providers::PASSWORD,
+                    subject: email,
+                    secret_hash: None,
+                },
                 client_id,
                 store::SessionMeta::kind("password"),
             )
@@ -1102,19 +1130,25 @@ impl Service {
         grant_kind: &str,
     ) -> Result<(accountsapi::Session, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let (p, created) =
-            match self.external_user_tx(&mut tx, provider, subject, display_name, secret_hash).await {
-                Ok(found) => found,
-                Err(err) => {
-                    tx.rollback().await.ok();
-                    return Err(err);
-                }
-            };
+        let (p, created) = match self
+            .external_user_tx(&mut tx, provider, subject, display_name, secret_hash)
+            .await
+        {
+            Ok(found) => found,
+            Err(err) => {
+                tx.rollback().await.ok();
+                return Err(err);
+            }
+        };
         let session = match self
             .issue_session_tx(
                 &mut tx,
                 &p,
-                MintedVia { provider, subject, secret_hash: None },
+                MintedVia {
+                    provider,
+                    subject,
+                    secret_hash: None,
+                },
                 client_id,
                 store::SessionMeta::kind(grant_kind),
             )
@@ -1139,7 +1173,10 @@ impl Service {
         display_name: &str,
     ) -> Result<(User, bool), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let found = match self.external_user_tx(&mut tx, provider, subject, display_name, None).await {
+        let found = match self
+            .external_user_tx(&mut tx, provider, subject, display_name, None)
+            .await
+        {
             Ok(found) => found,
             Err(err) => {
                 tx.rollback().await.ok();
@@ -1195,19 +1232,13 @@ impl Service {
     /// registry key, then the RESOLVED provider's own credential cap before any
     /// verifier, JWKS or store work, then the rejected-vs-unavailable split that keeps
     /// an IdP outage from reading as bad credentials.
-    async fn verify_credential(
-        &self,
-        provider: &str,
-        credential: &str,
-    ) -> Result<VerifiedSubject, Error> {
+    async fn verify_credential(&self, provider: &str, credential: &str) -> Result<VerifiedSubject, Error> {
         if !provider_name_within_cap(provider) {
             return Err(Error::invalid("provider too long"));
         }
         let verifier = match self.resolve_provider(provider) {
             Resolution::Configured(v) => v.clone(),
-            Resolution::KnownButUnconfigured => {
-                return Err(Error::unavailable("provider not configured"))
-            }
+            Resolution::KnownButUnconfigured => return Err(Error::unavailable("provider not configured")),
             Resolution::Unknown => return Err(Error::invalid("unknown provider")),
         };
         if credential.is_empty() {
@@ -1253,10 +1284,7 @@ impl Service {
         subject: &str,
     ) -> Result<LinkOutcome, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store
-            .lock_user_tx(&mut tx, user_id)
-            .await
-            .map_err(internal)?;
+        self.store.lock_user_tx(&mut tx, user_id).await.map_err(internal)?;
         match self.store.parent_of_tx(&mut tx, user_id).await {
             Ok(None) => {}
             Ok(Some(_)) => {
@@ -1279,11 +1307,7 @@ impl Service {
                 return Err(internal(e));
             }
         };
-        let outcome = match self
-            .store
-            .link_identity_tx(&mut tx, user_id, provider, subject)
-            .await
-        {
+        let outcome = match self.store.link_identity_tx(&mut tx, user_id, provider, subject).await {
             Ok(outcome) => outcome,
             Err(StoreError::Taken) => {
                 tx.rollback().await.ok();
@@ -1338,7 +1362,9 @@ impl Service {
             return Err(Error::invalid("unknown suspender"));
         }
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(user_id) || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)? {
+        if !store::is_canonical_uuid(user_id)
+            || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)?
+        {
             return Err(Error::not_found("user not found"));
         }
         self.suspend_locked_tx(&mut tx, user_id, by).await?;
@@ -1371,10 +1397,15 @@ impl Service {
     /// suspension still refuses its agents. Idempotent; an unknown user is `NotFound`.
     pub async fn enable_user(&self, user_id: &str) -> Result<(), Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(user_id) || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)? {
+        if !store::is_canonical_uuid(user_id)
+            || !self.store.lock_user_row_tx(&mut tx, user_id).await.map_err(internal)?
+        {
             return Err(Error::not_found("user not found"));
         }
-        self.store.unsuspend_tx(&mut tx, user_id, None).await.map_err(internal)?;
+        self.store
+            .unsuspend_tx(&mut tx, user_id, None)
+            .await
+            .map_err(internal)?;
         tx.commit().await.map_err(internal)
     }
 
@@ -1460,11 +1491,7 @@ impl Service {
         }
         let successor = store::new_token();
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        let rotated = match self
-            .store
-            .rotate_refresh_tx(&mut tx, &refresh_token, &successor)
-            .await
-        {
+        let rotated = match self.store.rotate_refresh_tx(&mut tx, &refresh_token, &successor).await {
             Ok(rotated) => rotated,
             Err(e) => {
                 tx.rollback().await.ok();
@@ -1485,10 +1512,10 @@ impl Service {
             }
         };
         let outcome = match store::classify_presentation(rotated, row) {
-            store::RefreshVerdict::Rotate {
-                user_id,
-                family_id,
-            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id)).await {
+            store::RefreshVerdict::Rotate { user_id, family_id } => match self
+                .refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id))
+                .await
+            {
                 Ok(()) => {
                     self.complete_rotation_tx(&mut tx, &user_id, &family_id, &refresh_token, successor)
                         .await
@@ -1502,7 +1529,10 @@ impl Service {
                 user_id,
                 family_id,
                 successor,
-            } => match self.refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id)).await {
+            } => match self
+                .refresh_allowed_tx(&mut tx, &family_id, presenter, Some(&user_id))
+                .await
+            {
                 Ok(()) => {
                     self.issue_access_in_family_tx(&mut tx, &user_id, &family_id, successor)
                         .await
@@ -1572,21 +1602,13 @@ impl Service {
     /// documents on `link_identity`), which is also what makes the replay deterministic:
     /// a second delivery waits for the original to commit, then finds no ticket and reads
     /// the receipt instead of racing the delete.
-    async fn delete_user_atomic(
-        &self,
-        user_id: &str,
-        ticket: &str,
-    ) -> Result<accountsapi::DeleteReceipt, Error> {
+    async fn delete_user_atomic(&self, user_id: &str, ticket: &str) -> Result<accountsapi::DeleteReceipt, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         if let Err(e) = self.store.lock_user_tx(&mut tx, user_id).await {
             tx.rollback().await.ok();
             return Err(internal(e));
         }
-        let consumed = match self
-            .store
-            .consume_delete_ticket_tx(&mut tx, user_id, ticket)
-            .await
-        {
+        let consumed = match self.store.consume_delete_ticket_tx(&mut tx, user_id, ticket).await {
             Ok(consumed) => consumed,
             Err(e) => {
                 tx.rollback().await.ok();
@@ -1594,11 +1616,7 @@ impl Service {
             }
         };
         let Some(user_id) = consumed else {
-            let replay = match self
-                .store
-                .deletion_receipt_tx(&mut tx, user_id, ticket)
-                .await
-            {
+            let replay = match self.store.deletion_receipt_tx(&mut tx, user_id, ticket).await {
                 Ok(replay) => replay,
                 Err(e) => {
                     tx.rollback().await.ok();
@@ -1652,21 +1670,13 @@ impl Service {
             .await
             .map_err(internal)?
             .ok_or_else(|| Error::not_found(TICKET_NOT_FOUND))?;
-        self.store
-            .reserve_handle_tx(tx, user_id)
-            .await
-            .map_err(internal)?;
+        self.store.reserve_handle_tx(tx, user_id).await.map_err(internal)?;
         let receipt = self
             .store
             .insert_deletion_receipt_tx(tx, user_id, &handle, ticket)
             .await
             .map_err(internal)?;
-        if !self
-            .store
-            .delete_user_tx(tx, user_id)
-            .await
-            .map_err(internal)?
-        {
+        if !self.store.delete_user_tx(tx, user_id).await.map_err(internal)? {
             return Err(Error::not_found(TICKET_NOT_FOUND));
         }
         self.bus
@@ -1709,14 +1719,21 @@ impl Service {
     /// commits iff the delete does. An unknown client is `Ok(false)` and appends nothing.
     pub(crate) async fn delete_client(&self, client_id: &str) -> Result<bool, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !self.store.delete_client_tx(&mut tx, client_id).await.map_err(internal)? {
+        if !self
+            .store
+            .delete_client_tx(&mut tx, client_id)
+            .await
+            .map_err(internal)?
+        {
             return Ok(false);
         }
         self.bus
             .emit_tx(
                 AnyTx::new(&mut *tx),
                 &accountsevents::CLIENT_DELETED,
-                &accountsevents::ClientDeleted { client_id: client_id.to_string() },
+                &accountsevents::ClientDeleted {
+                    client_id: client_id.to_string(),
+                },
             )
             .await
             .map_err(internal)?;
@@ -1730,10 +1747,7 @@ impl accountsapi::Directory for Service {
     /// The summaries for `ids`, omitting every id that names no user. Over
     /// [`accountsapi::MAX_LOOKUP_IDS`] ids is `Invalid` — the batch bound is refused,
     /// never silently truncated to a result the caller would read as complete.
-    async fn users_by_id(
-        &self,
-        ids: Vec<String>,
-    ) -> Result<Vec<accountsapi::UserSummary>, Error> {
+    async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
         if ids.len() > accountsapi::MAX_LOOKUP_IDS {
             return Err(Error::invalid("too many ids"));
         }
@@ -1741,10 +1755,7 @@ impl accountsapi::Directory for Service {
     }
 
     /// The user a `"Name#1234"` handle names, or `Ok(None)` for a miss.
-    async fn find_by_handle(
-        &self,
-        handle: String,
-    ) -> Result<Option<accountsapi::UserSummary>, Error> {
+    async fn find_by_handle(&self, handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
         if !handle_within_cap(&handle) {
             return Err(Error::invalid("handle too long"));
         }
@@ -1756,10 +1767,7 @@ impl accountsapi::Directory for Service {
 impl accountsapi::ClientDirectory for Service {
     /// The client `client_id` names, or `Ok(None)`. Over [`accountsapi::MAX_CLIENT_ID_BYTES`]
     /// is `Invalid`, checked before the store round-trip.
-    async fn find_client(
-        &self,
-        client_id: String,
-    ) -> Result<Option<accountsapi::ClientSummary>, Error> {
+    async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
         if !client_id_within_cap(&client_id) {
             return Err(Error::invalid("client id too long"));
         }
@@ -1810,7 +1818,9 @@ impl accountsapi::TokenVerifier for Service {
         audiences: Vec<String>,
     ) -> Result<Option<accountsapi::VerifiedSubject>, Error> {
         if audiences.is_empty() || audiences.len() > accountsapi::MAX_VERIFY_AUDIENCES {
-            return Err(Error::invalid("audiences must name 1 to MAX_VERIFY_AUDIENCES resource servers"));
+            return Err(Error::invalid(
+                "audiences must name 1 to MAX_VERIFY_AUDIENCES resource servers",
+            ));
         }
         if audiences.iter().any(|a| a == accountsapi::SWAROG_AUDIENCE) {
             return Err(Error::invalid("the Swarog audience is verified by the gateway"));
@@ -1822,15 +1832,30 @@ impl accountsapi::TokenVerifier for Service {
             tracing::warn!(err = %e, "token verification could not read accounts state");
             Error::unavailable("token verification unavailable")
         };
-        let snapshot = self.tokens.snapshot().await.map_err(|e| unavailable(&format!("{e:#}")))?;
+        let snapshot = self
+            .tokens
+            .snapshot()
+            .await
+            .map_err(|e| unavailable(&format!("{e:#}")))?;
         let subject = match jwt::Tokens::verify_for(&snapshot, &token, &audiences, jwt::Tokens::unix_now()) {
             None => return Ok(None),
             Some(jwt::Verified::User(claims)) => {
-                let row = self.store.user_summary(&claims.sub).await.map_err(|e| unavailable(&e))?;
-                row.map(|_| accountsapi::VerifiedSubject { kind: accountsapi::SubjectKind::User, id: claims.sub })
+                let row = self
+                    .store
+                    .user_summary(&claims.sub)
+                    .await
+                    .map_err(|e| unavailable(&e))?;
+                row.map(|_| accountsapi::VerifiedSubject {
+                    kind: accountsapi::SubjectKind::User,
+                    id: claims.sub,
+                })
             }
             Some(jwt::Verified::Client(claims)) => {
-                let row = self.store.client_summary(&claims.client_id).await.map_err(|e| unavailable(&e))?;
+                let row = self
+                    .store
+                    .client_summary(&claims.client_id)
+                    .await
+                    .map_err(|e| unavailable(&e))?;
                 row.map(|_| accountsapi::VerifiedSubject {
                     kind: accountsapi::SubjectKind::Client,
                     id: claims.client_id,
@@ -1884,8 +1909,7 @@ impl accountsapi::Auth for Service {
         }
 
         let hash = self.hash_on_permit(password).await?;
-        self.register_hashed(&email, &display, &hash, &client_id)
-            .await
+        self.register_hashed(&email, &display, &hash, &client_id).await
     }
 
     /// Password login (AuthNone): [`Service::verify_password`] on the normalised email,
@@ -1895,12 +1919,7 @@ impl accountsapi::Auth for Service {
     /// method — the gateway injects `Identity` only POST-auth, so no client IP ever
     /// reaches this service. Per-IP throttling, if wanted, lives at the gateway
     /// (which already rate-limits by source IP).
-    async fn login(
-        &self,
-        email: String,
-        password: String,
-        client_id: String,
-    ) -> Result<accountsapi::Session, Error> {
+    async fn login(&self, email: String, password: String, client_id: String) -> Result<accountsapi::Session, Error> {
         if !client_id_within_cap(&client_id) {
             return Err(invalid_client());
         }
@@ -2033,10 +2052,7 @@ impl accountsapi::Auth for Service {
         let Some((ticket, expires_at)) = minted else {
             return Err(Error::not_found("user not found"));
         };
-        Ok(accountsapi::DeleteTicket {
-            ticket,
-            expires_at,
-        })
+        Ok(accountsapi::DeleteTicket { ticket, expires_at })
     }
 
     /// Erases the calling user against the ticket `begin_delete` minted. The cap is the
@@ -2044,11 +2060,7 @@ impl accountsapi::Auth for Service {
     /// or another user's — is the same `NotFound`, since a `Forbidden` would confirm it
     /// exists. Everything the deletion does happens in one transaction
     /// ([`Service::delete_user_atomic`]).
-    async fn delete_account(
-        &self,
-        identity: Identity,
-        ticket: String,
-    ) -> Result<accountsapi::DeleteReceipt, Error> {
+    async fn delete_account(&self, identity: Identity, ticket: String) -> Result<accountsapi::DeleteReceipt, Error> {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
@@ -2080,7 +2092,13 @@ impl accountsapi::AgentAccounts for Service {
         if !store::is_canonical_uuid(parent) || !self.store.lock_user_row_tx(&mut tx, parent).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
-        if self.store.parent_of_tx(&mut tx, parent).await.map_err(internal)?.is_some() {
+        if self
+            .store
+            .parent_of_tx(&mut tx, parent)
+            .await
+            .map_err(internal)?
+            .is_some()
+        {
             return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
         }
         if self.store.suspended_tx(&mut tx, parent).await.map_err(internal)? {
@@ -2111,7 +2129,13 @@ impl accountsapi::AgentAccounts for Service {
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-        if self.store.parent_of_tx(&mut conn, parent).await.map_err(internal)?.is_some() {
+        if self
+            .store
+            .parent_of_tx(&mut conn, parent)
+            .await
+            .map_err(internal)?
+            .is_some()
+        {
             return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
         }
         let rows = self.store.agents_of_tx(&mut conn, parent).await.map_err(internal)?;
@@ -2126,7 +2150,8 @@ impl accountsapi::AgentAccounts for Service {
     async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<accountsapi::AgentSummary, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let parent = self.lock_own_agent_tx(&mut tx, &identity, &agent_id).await?;
-        self.suspend_locked_tx(&mut tx, &agent_id, store::SUSPENDED_BY_PARENT).await?;
+        self.suspend_locked_tx(&mut tx, &agent_id, store::SUSPENDED_BY_PARENT)
+            .await?;
         let summary = self.agent_summary_tx(&mut tx, parent, &agent_id).await?;
         tx.commit().await.map_err(internal)?;
         Ok(summary)
@@ -2201,7 +2226,13 @@ impl Service {
     /// by its parent. Being an agent never changes, so no lock is needed.
     async fn refuse_agent(&self, user_id: &str) -> Result<(), Error> {
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-        if self.store.parent_of_tx(&mut conn, user_id).await.map_err(internal)?.is_some() {
+        if self
+            .store
+            .parent_of_tx(&mut conn, user_id)
+            .await
+            .map_err(internal)?
+            .is_some()
+        {
             return Err(Error::forbidden(AGENT_HAS_NO_CREDENTIALS));
         }
         Ok(())
@@ -2228,7 +2259,14 @@ impl Service {
         if self.store.parent_of_tx(conn, parent).await.map_err(internal)?.is_some() {
             return Err(Error::forbidden(AGENT_OWNS_NO_AGENTS));
         }
-        if self.store.parent_of_tx(conn, agent_id).await.map_err(internal)?.as_deref() != Some(parent) {
+        if self
+            .store
+            .parent_of_tx(conn, agent_id)
+            .await
+            .map_err(internal)?
+            .as_deref()
+            != Some(parent)
+        {
             return Err(Error::not_found(AGENT_NOT_FOUND));
         }
         self.store.lock_user_row_tx(conn, agent_id).await.map_err(internal)?;
@@ -2324,11 +2362,7 @@ struct PruneHandler {
 }
 
 impl TxHandler for PruneHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;
@@ -2421,11 +2455,7 @@ impl Accounts {
     /// under the KEK. Idempotent. The KEK is the one register parsed, else `kek_env` (the value
     /// of `ACCOUNTS_SIGNING_KEK`, which must then be set), and it is resolved BEFORE the pool is
     /// touched so a missing key fails loudly even where no pool is wired.
-    pub(crate) async fn migrate_with(
-        &self,
-        ctx: &Context,
-        kek_env: Option<std::ffi::OsString>,
-    ) -> anyhow::Result<()> {
+    pub(crate) async fn migrate_with(&self, ctx: &Context, kek_env: Option<std::ffi::OsString>) -> anyhow::Result<()> {
         let kek = match self.signing_kek.get() {
             Some(kek) => kek.clone(),
             None => {
@@ -2433,9 +2463,7 @@ impl Accounts {
                 self.signing_kek.get_or_init(|| kek).clone()
             }
         };
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("accounts requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("accounts requires a DB pool"))?;
         refuse_stale_codes(pool, "accounts").await?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL.as_str())
@@ -2641,16 +2669,27 @@ impl Accounts {
                 google_flow = Some(Arc::new(flow));
             }
         }
-        let flows = web::Flows { epic: epic_flow, google: google_flow };
-        ctx.mount(web::hosted_browser_router(svc.clone(), cookie_secure, login_limiter, flows)?);
+        let flows = web::Flows {
+            epic: epic_flow,
+            google: google_flow,
+        };
+        ctx.mount(web::hosted_browser_router(
+            svc.clone(),
+            cookie_secure,
+            login_limiter,
+            flows,
+        )?);
         ctx.mount(discovery::router(issuer, svc.tokens.keys()));
         svc.providers
             .set(Arc::new(config.providers(&svc.store.pool)))
             .map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
-        if let Some(authz) =
-            ctx.registry().try_require::<dyn authzapi::AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY)
+        if let Some(authz) = ctx
+            .registry()
+            .try_require::<dyn authzapi::AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY)
         {
-            svc.authz.set(authz).map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
+            svc.authz
+                .set(authz)
+                .map_err(|_| anyhow::anyhow!("accounts.init ran twice"))?;
         }
 
         // User operations: the generated Auth OpSets, ALL contributed
@@ -2666,11 +2705,9 @@ impl Accounts {
         // inside the handed delivery tx (audit's prune precedent — a contract-crate dep,
         // NOT a scheduler capability, so no requires() entry).
         let prune: Arc<dyn TxHandler> = Arc::new(PruneHandler { svc: svc.clone() });
-        ctx.bus()
-            .on_tx_raw(PRUNE_SUB, schedulerevents::FIRED.topic(), prune);
+        ctx.bus().on_tx_raw(PRUNE_SUB, schedulerevents::FIRED.topic(), prune);
 
-        let provider: Arc<dyn controlplane::Provider> =
-            Arc::new(admin::AccountsAdmin::new(svc.clone()));
+        let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::AccountsAdmin::new(svc.clone()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
 
         // Edge exposure, contributed UNCONDITIONALLY — topology-blind: `app::run`
@@ -2764,34 +2801,22 @@ impl Module for Accounts {
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("accounts.register ran twice"))?;
 
-        ctx.registry().provide::<dyn accountsapi::TokenState>(
-            accountsapi::token_state_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
+        ctx.registry()
+            .provide::<dyn accountsapi::TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::Auth>(accountsapi::auth_rpc::REGISTRY_KEY, svc.clone());
-        ctx.registry().provide::<dyn accountsapi::AgentAccounts>(
-            accountsapi::agent_accounts_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
-        ctx.registry().provide::<dyn accountsapi::Directory>(
-            accountsapi::directory_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
-        ctx.registry().provide::<dyn accountsapi::ClientDirectory>(
-            accountsapi::client_directory_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
+        ctx.registry()
+            .provide::<dyn accountsapi::AgentAccounts>(accountsapi::agent_accounts_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn accountsapi::Directory>(accountsapi::directory_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn accountsapi::ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::Agents>(accountsapi::agents_rpc::REGISTRY_KEY, svc.clone());
-        ctx.registry().provide::<dyn accountsapi::TokenVerifier>(
-            accountsapi::token_verifier_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
-        ctx.registry().provide::<dyn accountsapi::ServiceTokens>(
-            accountsapi::service_tokens_rpc::REGISTRY_KEY,
-            svc.clone(),
-        );
+        ctx.registry()
+            .provide::<dyn accountsapi::TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, svc.clone());
+        ctx.registry()
+            .provide::<dyn accountsapi::ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
             .provide::<dyn accountsapi::Profile>(accountsapi::profile_rpc::REGISTRY_KEY, svc);
         Ok(())
@@ -2822,7 +2847,10 @@ impl Module for Accounts {
             .issuer
             .get()
             .ok_or_else(|| anyhow::anyhow!("accounts.register must run before init"))?;
-        if *self.dev_seed.get_or_init(|| clients::dev_seed_from(std::env::var_os(clients::DEV_SEED_ENV))) {
+        if *self
+            .dev_seed
+            .get_or_init(|| clients::dev_seed_from(std::env::var_os(clients::DEV_SEED_ENV)))
+        {
             tracing::warn!(
                 "ACCOUNTS_DEV_SEED is ON — inserting the well-known client `{}` if absent; \
                  never enable it in production, where clients come from the admin portal",
@@ -2878,7 +2906,11 @@ impl Module for Accounts {
 /// The one per-client-IP sign-in bucket the hosted form and the Epic start share, built from
 /// the rate and burst `accountsapi` publishes for a harness timing it.
 pub(crate) fn login_ip_limiter() -> Arc<httpmw::IpLimiter> {
-    httpmw::IpLimiter::new("accounts_login", accountsapi::LOGIN_LIMIT_PER_SEC, accountsapi::LOGIN_LIMIT_BURST)
+    httpmw::IpLimiter::new(
+        "accounts_login",
+        accountsapi::LOGIN_LIMIT_PER_SEC,
+        accountsapi::LOGIN_LIMIT_BURST,
+    )
 }
 
 /// Test-only: exposes this module's argon2 cost parameters so `cmd/server`'s

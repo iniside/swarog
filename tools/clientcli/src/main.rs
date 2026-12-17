@@ -67,26 +67,33 @@ fn parse_args() -> Result<Args, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => return Err(String::new()), // empty message ⇒ plain usage, not an error
-            "--addr" | "-addr" => {
-                addr = args.next().ok_or("clientcli: --addr requires a value")?
-            }
-            "--server-name" => {
-                server_name = Some(args.next().ok_or("clientcli: --server-name requires a value")?)
-            }
+            "--addr" | "-addr" => addr = args.next().ok_or("clientcli: --addr requires a value")?,
+            "--server-name" => server_name = Some(args.next().ok_or("clientcli: --server-name requires a value")?),
             "--ca" | "-ca" => ca = Some(args.next().ok_or("clientcli: --ca requires a value")?),
             "--system-roots" => system_roots = true,
-            "--token" | "-token" => {
-                token = Some(args.next().ok_or("clientcli: --token requires a value")?)
+            "--token" | "-token" => token = Some(args.next().ok_or("clientcli: --token requires a value")?),
+            "--api-key" | "-api-key" => api_key = Some(args.next().ok_or("clientcli: --api-key requires a value")?),
+            "--repeat" => {
+                repeat = args
+                    .next()
+                    .ok_or("clientcli: --repeat requires a value")?
+                    .parse()
+                    .map_err(|_| "clientcli: --repeat must be a positive integer")?
             }
-            "--api-key" | "-api-key" => {
-                api_key = Some(args.next().ok_or("clientcli: --api-key requires a value")?)
+            "--interval-ms" => {
+                interval_ms = args
+                    .next()
+                    .ok_or("clientcli: --interval-ms requires a value")?
+                    .parse()
+                    .map_err(|_| "clientcli: --interval-ms must be an integer")?
             }
-            "--repeat" => repeat = args.next().ok_or("clientcli: --repeat requires a value")?
-                .parse().map_err(|_| "clientcli: --repeat must be a positive integer")?,
-            "--interval-ms" => interval_ms = args.next().ok_or("clientcli: --interval-ms requires a value")?
-                .parse().map_err(|_| "clientcli: --interval-ms must be an integer")?,
-            "--pause-before-last-ms" => pause_before_last_ms = args.next().ok_or("clientcli: --pause-before-last-ms requires a value")?
-                .parse().map_err(|_| "clientcli: --pause-before-last-ms must be an integer")?,
+            "--pause-before-last-ms" => {
+                pause_before_last_ms = args
+                    .next()
+                    .ok_or("clientcli: --pause-before-last-ms requires a value")?
+                    .parse()
+                    .map_err(|_| "clientcli: --pause-before-last-ms must be an integer")?
+            }
             other => positional.push(other.to_string()),
         }
     }
@@ -100,8 +107,21 @@ fn parse_args() -> Result<Args, String> {
     // No-arg methods decode into an empty request struct, which rejects `null`.
     let payload = positional.get(1).cloned().unwrap_or_else(|| "{}".to_string());
 
-    if repeat == 0 { return Err("clientcli: --repeat must be positive".to_string()); }
-    Ok(Args { addr, server_name, ca, token, api_key, method, payload, repeat, interval_ms, pause_before_last_ms })
+    if repeat == 0 {
+        return Err("clientcli: --repeat must be positive".to_string());
+    }
+    Ok(Args {
+        addr,
+        server_name,
+        ca,
+        token,
+        api_key,
+        method,
+        payload,
+        repeat,
+        interval_ms,
+        pause_before_last_ms,
+    })
 }
 
 #[tokio::main]
@@ -156,10 +176,19 @@ async fn main() -> ExitCode {
         if index + 1 == args.repeat && args.pause_before_last_ms != 0 {
             tokio::time::sleep(std::time::Duration::from_millis(args.pause_before_last_ms)).await;
         }
-        match client.call(&args.method, args.token.as_deref(), args.api_key.as_deref(), args.payload.as_bytes()).await {
+        match client
+            .call(
+                &args.method,
+                args.token.as_deref(),
+                args.api_key.as_deref(),
+                args.payload.as_bytes(),
+            )
+            .await
+        {
             Ok(resp) => {
                 println!("{}", String::from_utf8_lossy(&resp));
-                all_ok &= serde_json::from_slice::<serde_json::Value>(&resp).ok()
+                all_ok &= serde_json::from_slice::<serde_json::Value>(&resp)
+                    .ok()
                     .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(|s| s == "Ok"))
                     .unwrap_or(false);
             }
@@ -212,11 +241,17 @@ fn dial_target(addr: &str, server_name: Option<String>) -> Result<(Vec<SocketAdd
 fn dial_report<T>(addr: &str, dialed: Result<(T, Vec<String>), Vec<String>>) -> (Option<T>, Vec<String>) {
     match dialed {
         Ok((client, failures)) => {
-            let lines = failures.iter().map(|failure| format!("clientcli: warning: dial {addr}: {failure}")).collect();
+            let lines = failures
+                .iter()
+                .map(|failure| format!("clientcli: warning: dial {addr}: {failure}"))
+                .collect();
             (Some(client), lines)
         }
         Err(failures) => {
-            let lines = failures.iter().map(|failure| format!("clientcli: dial {addr}: {failure}")).collect();
+            let lines = failures
+                .iter()
+                .map(|failure| format!("clientcli: dial {addr}: {failure}"))
+                .collect();
             (None, lines)
         }
     }

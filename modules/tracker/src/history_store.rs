@@ -79,10 +79,20 @@ pub(crate) async fn readable_item_keys(
                WHERE i.id = ANY($1::text[]::uuid[]) \
                  AND tracker.project_readable(p.granted, p.public, p.id, $2, $3::text[]::uuid[])";
     let rows = pipe
-        .query(sql, &[(&valid, Type::TEXT_ARRAY), (&scope.all, Type::BOOL), (&scope.readable, Type::TEXT_ARRAY)])
+        .query(
+            sql,
+            &[
+                (&valid, Type::TEXT_ARRAY),
+                (&scope.all, Type::BOOL),
+                (&scope.readable, Type::TEXT_ARRAY),
+            ],
+        )
         .await
         .map_err(internal)?;
-    Ok(rows.iter().map(|r| (r.get::<_, String>(0), r.get::<_, String>(1))).collect())
+    Ok(rows
+        .iter()
+        .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+        .collect())
 }
 
 /// Maps readable document ids in `ids` to their `slug`; private or missing documents are omitted.
@@ -101,10 +111,20 @@ pub(crate) async fn readable_doc_slugs(
                WHERE d.id = ANY($1::text[]::uuid[]) \
                  AND tracker.project_readable(p.granted, p.public, p.id, $2, $3::text[]::uuid[])";
     let rows = pipe
-        .query(sql, &[(&valid, Type::TEXT_ARRAY), (&scope.all, Type::BOOL), (&scope.readable, Type::TEXT_ARRAY)])
+        .query(
+            sql,
+            &[
+                (&valid, Type::TEXT_ARRAY),
+                (&scope.all, Type::BOOL),
+                (&scope.readable, Type::TEXT_ARRAY),
+            ],
+        )
         .await
         .map_err(internal)?;
-    Ok(rows.iter().map(|r| (r.get::<_, String>(0), r.get::<_, String>(1))).collect())
+    Ok(rows
+        .iter()
+        .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
+        .collect())
 }
 
 impl Projects {
@@ -255,7 +275,10 @@ fn history_entry_of(
     doc_slugs: &HashMap<String, String>,
 ) -> ItemHistoryEntry {
     let actor = match (&row.actor, &row.operator, row.reason.as_str()) {
-        (Some(id), _, _) => handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+        (Some(id), _, _) => handles
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
         (None, Some(_), _) => "operator".to_string(),
         (None, None, "purge") => "system".to_string(),
         (None, None, _) => UNKNOWN_USER_NAME.to_string(),
@@ -266,7 +289,10 @@ fn history_entry_of(
         if HISTORY_USER_FIELDS.contains(&field.as_str()) {
             for val in &mut pair {
                 if let Some(id) = val.as_str().filter(|s| !s.is_empty()) {
-                    let handle = handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+                    let handle = handles
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
                     *val = serde_json::Value::String(handle);
                 }
             }

@@ -51,7 +51,10 @@ impl Tokens {
 }
 
 pub fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// One of a profile's token files.
@@ -82,9 +85,10 @@ impl Slot {
     fn client_id<'p>(self, profile: &'p Profile, name: &str) -> Result<&'p str, Fail> {
         match self {
             Slot::Main => Ok(profile.client_id.as_str()),
-            Slot::Lore if profile.lore_client_id.is_empty() => {
-                Err(Fail::failed(format!("profile `{name}` has no Lore client id: run `{}`", self.relogin(name))))
-            }
+            Slot::Lore if profile.lore_client_id.is_empty() => Err(Fail::failed(format!(
+                "profile `{name}` has no Lore client id: run `{}`",
+                self.relogin(name)
+            ))),
             Slot::Lore => Ok(profile.lore_client_id.as_str()),
         }
     }
@@ -107,7 +111,13 @@ fn not_logged_in(name: &str, slot: Slot) -> Fail {
 }
 
 /// A usable access token from the profile's slot, refreshed first when it is expiring.
-pub fn bearer(store: &Store, name: &str, slot: Slot, profile: &Profile, http: &reqwest::blocking::Client) -> Result<String, Fail> {
+pub fn bearer(
+    store: &Store,
+    name: &str,
+    slot: Slot,
+    profile: &Profile,
+    http: &reqwest::blocking::Client,
+) -> Result<String, Fail> {
     let seen = load(store, name, slot)?.ok_or_else(|| not_logged_in(name, slot))?;
     if seen.fresh(now_secs()) {
         return Ok(seen.access_token);
@@ -117,10 +127,12 @@ pub fn bearer(store: &Store, name: &str, slot: Slot, profile: &Profile, http: &r
     if current.fresh(now_secs()) {
         return Ok(current.access_token);
     }
-    let refresh = current
-        .refresh_token
-        .as_deref()
-        .ok_or_else(|| Fail::failed(format!("the session of profile `{name}` expired: run `{}`", slot.relogin(name))))?;
+    let refresh = current.refresh_token.as_deref().ok_or_else(|| {
+        Fail::failed(format!(
+            "the session of profile `{name}` expired: run `{}`",
+            slot.relogin(name)
+        ))
+    })?;
     let rotated = refresh_grant(http, profile, name, slot, refresh)?;
     save(store, name, slot, &rotated)?;
     Ok(rotated.access_token)
@@ -162,21 +174,41 @@ struct TokenAnswer {
 /// The refresh grant. A transport failure (no answer, or an answer cut off) is retried once at
 /// once: the server may have rotated the token and lost only the answer, and the retry with the
 /// same token lands inside its reuse grace window, while a waiter taking the lock over later would not.
-fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str, slot: Slot, refresh: &str) -> Result<Tokens, Fail> {
+fn refresh_grant(
+    http: &reqwest::blocking::Client,
+    profile: &Profile,
+    name: &str,
+    slot: Slot,
+    refresh: &str,
+) -> Result<Tokens, Fail> {
     let client_id = slot.client_id(profile, name)?;
     let url = format!("{}{}", profile.gateway, crate::login::TOKEN);
-    let form = [("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client_id)];
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh),
+        ("client_id", client_id),
+    ];
     let attempt = || -> Result<(u16, String), String> {
-        let response = http.post(&url).form(&form).send().map_err(|err| format!("no answer from {url}: {err}"))?;
+        let response = http
+            .post(&url)
+            .form(&form)
+            .send()
+            .map_err(|err| format!("no answer from {url}: {err}"))?;
         let status = response.status().as_u16();
-        let text = response.text().map_err(|err| format!("unreadable answer from {url} (HTTP {status}): {err}"))?;
+        let text = response
+            .text()
+            .map_err(|err| format!("unreadable answer from {url} (HTTP {status}): {err}"))?;
         Ok((status, text))
     };
     let (status, text) = attempt().or_else(|_| attempt()).map_err(Fail::failed)?;
     if !(200..300).contains(&status) {
         return Err(Fail::Failed {
             status: Some(status),
-            message: format!("token refresh refused for profile `{name}` (HTTP {status}): {}; run `{}`", text.trim_end(), slot.relogin(name)),
+            message: format!(
+                "token refresh refused for profile `{name}` (HTTP {status}): {}; run `{}`",
+                text.trim_end(),
+                slot.relogin(name)
+            ),
         });
     }
     token_answer(status, &text)
@@ -184,10 +216,16 @@ fn refresh_grant(http: &reqwest::blocking::Client, profile: &Profile, name: &str
 
 /// A successful `/token` answer as the tokens to store.
 pub fn token_answer(status: u16, text: &str) -> Result<Tokens, Fail> {
-    let answer: TokenAnswer = serde_json::from_str(text)
-        .map_err(|err| Fail::Failed { status: Some(status), message: format!("unreadable token answer: {err}") })?;
+    let answer: TokenAnswer = serde_json::from_str(text).map_err(|err| Fail::Failed {
+        status: Some(status),
+        message: format!("unreadable token answer: {err}"),
+    })?;
     let refresh_token = answer.refresh_token.filter(|token| !token.is_empty());
-    Ok(Tokens { access_token: answer.access_token, refresh_token, expires_at: now_secs() + answer.expires_in })
+    Ok(Tokens {
+        access_token: answer.access_token,
+        refresh_token,
+        expires_at: now_secs() + answer.expires_in,
+    })
 }
 
 /// A lock file created exclusively, holding `{pid, at, nonce}`: the profile's refresh lock, and
@@ -204,9 +242,13 @@ impl Lock {
             create_dirs(dir).map_err(io)?;
         }
         let started = Instant::now();
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         loop {
-            let content = json!({ "pid": std::process::id(), "at": now_secs(), "nonce": nonce.to_string() }).to_string();
+            let content =
+                json!({ "pid": std::process::id(), "at": now_secs(), "nonce": nonce.to_string() }).to_string();
             match OpenOptions::new().write(true).create_new(true).open(path) {
                 Ok(mut file) => {
                     if let Err(err) = file.write_all(content.as_bytes()) {
@@ -214,7 +256,10 @@ impl Lock {
                         let _ = fs::remove_file(path);
                         return Err(io(err));
                     }
-                    return Ok(Lock { path: path.to_path_buf(), content });
+                    return Ok(Lock {
+                        path: path.to_path_buf(),
+                        content,
+                    });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     // Two processes taking over the same stale lock can both end up refreshing;
@@ -246,10 +291,13 @@ impl Lock {
 /// modification time when the content is unreadable (a holder caught mid-write).
 fn stale_content(path: &Path) -> Option<String> {
     let content = fs::read_to_string(path).ok()?;
-    let at = serde_json::from_str::<Value>(&content).ok().and_then(|value| value["at"].as_u64()).or_else(|| {
-        let modified = fs::metadata(path).ok()?.modified().ok()?;
-        modified.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
-    })?;
+    let at = serde_json::from_str::<Value>(&content)
+        .ok()
+        .and_then(|value| value["at"].as_u64())
+        .or_else(|| {
+            let modified = fs::metadata(path).ok()?.modified().ok()?;
+            modified.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
+        })?;
     (now_secs().saturating_sub(at) > STALE_LOCK_SECS).then_some(content)
 }
 

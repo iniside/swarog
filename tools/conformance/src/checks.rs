@@ -98,9 +98,7 @@ pub fn drift_findings(
         .iter()
         .filter(|m| !disk.contains(**m) && !CORE_HOSTED_MODULES.contains(&m.as_str()))
     {
-        findings.push(format!(
-            "monolith module \"{m}\" has no modules/{m} directory on disk"
-        ));
+        findings.push(format!("monolith module \"{m}\" has no modules/{m} directory on disk"));
     }
     findings
 }
@@ -126,11 +124,7 @@ pub const CREDENTIAL_METHODS: &[&str] = &["accounts.link", "accounts.loginFedera
 /// per (op, provider) and never by name or number: several unrelated accounts caps happen
 /// to be 128 bytes, and epic and google share a bound, so a number-only or shared case
 /// would leave a provider's own cap unprobed.
-pub const CREDENTIAL_CAPS: &[(&str, usize)] = &[
-    ("epic", 65_536),
-    ("google", 65_536),
-    ("guest", 128),
-];
+pub const CREDENTIAL_CAPS: &[(&str, usize)] = &[("epic", 65_536), ("google", 65_536), ("guest", 128)];
 
 /// Phase 1b (credentials) — the per-provider cap tripwire. `registry` is the cap map the
 /// production `ProviderConfig::from_vars -> providers` path yields, `known` is accounts'
@@ -138,11 +132,7 @@ pub const CREDENTIAL_CAPS: &[(&str, usize)] = &[
 /// hand table is diffed against the registry, then every (op in [`CREDENTIAL_METHODS`],
 /// registry provider) pair needs exactly one accounts case whose `CapCase::credential`
 /// names it at that provider's own cap. Each drift is its own line with the concrete fix.
-pub fn credential_cap_findings(
-    registry: &BTreeMap<String, usize>,
-    known: &[&str],
-    entries: &[Entry],
-) -> Vec<String> {
+pub fn credential_cap_findings(registry: &BTreeMap<String, usize>, known: &[&str], entries: &[Entry]) -> Vec<String> {
     let listed: BTreeMap<&str, usize> = CREDENTIAL_CAPS.iter().copied().collect();
     let mut findings = Vec::new();
 
@@ -183,9 +173,9 @@ pub fn credential_cap_findings(
     }
 
     for method in CREDENTIAL_METHODS {
-        let carved = PROVEN_ELSEWHERE.iter().any(|(m, f, why)| {
-            m == method && *f == "credential" && why.starts_with("credential_cap_findings")
-        });
+        let carved = PROVEN_ELSEWHERE
+            .iter()
+            .any(|(m, f, why)| m == method && *f == "credential" && why.starts_with("credential_cap_findings"));
         if !carved {
             findings.push(format!(
                 "checks::CREDENTIAL_METHODS names {method}, but checks::PROVEN_ELSEWHERE carves \
@@ -267,9 +257,7 @@ pub fn input_policy_prose_findings(policies: &[(InputKey, InputPolicy)]) -> Vec<
         .filter_map(|(key, policy)| {
             let blank = match policy {
                 InputPolicy::Validated { basis, .. } => basis.trim().is_empty().then_some("basis"),
-                InputPolicy::Opaque { rationale } => {
-                    rationale.trim().is_empty().then_some("rationale")
-                }
+                InputPolicy::Opaque { rationale } => rationale.trim().is_empty().then_some("rationale"),
                 InputPolicy::KnownGap { .. } => None,
             }?;
             Some(format!(
@@ -296,13 +284,15 @@ fn control_plane_writer_entry(module: &str) -> &str {
 fn writer_cases(entries: &[Entry]) -> Vec<(&'static str, &CapCase)> {
     entries
         .iter()
-        .flat_map(|entry| match entry.stance(Convention::InputByteCaps) {
-            Some(Stance::Applies(Fixture::InputByteCaps(cases))) => cases.as_slice(),
-            _ => &[],
-        }
-        .iter()
-        .filter(|case| case.writer.is_some())
-        .map(move |case| (entry.module, case)))
+        .flat_map(|entry| {
+            match entry.stance(Convention::InputByteCaps) {
+                Some(Stance::Applies(Fixture::InputByteCaps(cases))) => cases.as_slice(),
+                _ => &[],
+            }
+            .iter()
+            .filter(|case| case.writer.is_some())
+            .map(move |case| (entry.module, case))
+        })
         .collect()
 }
 
@@ -339,9 +329,9 @@ pub fn control_plane_cap_findings(
     if writers.is_empty() {
         return findings;
     }
-    let row = policies.iter().find(|(key, _)| {
-        key.wire_method == CONTROL_PLANE_INVOKE_METHOD && key.wire_field_name == "req.input.<value>"
-    });
+    let row = policies
+        .iter()
+        .find(|(key, _)| key.wire_method == CONTROL_PLANE_INVOKE_METHOD && key.wire_field_name == "req.input.<value>");
     let row_cap = match row {
         Some((_, InputPolicy::Validated { cap, .. })) => Some(*cap),
         _ => {
@@ -415,10 +405,7 @@ pub const PROVEN_ELSEWHERE: &[(&str, &str, &str)] = &[
 /// `basis` quoting a case nobody runs. The link is the typed field, never the case name.
 /// Each pair must name exactly one row (a `(method, field)` pair two rows share is a
 /// finding), and a pair naming a missing, unvalidated or carved-out row is a finding too.
-pub fn input_policy_case_findings(
-    entries: &[Entry],
-    policies: &[(InputKey, InputPolicy)],
-) -> Vec<String> {
+pub fn input_policy_case_findings(entries: &[Entry], policies: &[(InputKey, InputPolicy)]) -> Vec<String> {
     let mut findings = Vec::new();
     let mut rows: BTreeMap<(&str, &str), Vec<(&InputKey, &InputPolicy)>> = BTreeMap::new();
     for (key, policy) in policies {
@@ -435,9 +422,7 @@ pub fn input_policy_case_findings(
             ));
         }
     }
-    let carved = |method: &str, field: &str| {
-        PROVEN_ELSEWHERE.iter().find(|(m, f, _)| *m == method && *f == field)
-    };
+    let carved = |method: &str, field: &str| PROVEN_ELSEWHERE.iter().find(|(m, f, _)| *m == method && *f == field);
     for (method, field, _) in PROVEN_ELSEWHERE {
         let row = rows.get(&(*method, *field)).map(Vec::as_slice);
         if !matches!(row, Some([(_, InputPolicy::Validated { .. })])) {
@@ -467,15 +452,13 @@ pub fn input_policy_case_findings(
                     continue;
                 }
                 match rows.get(&(*method, *field)).map(Vec::as_slice) {
-                    None | Some([]) => findings.push(format!(
-                        "{named}, but input_policies() has no row for it — a stale key"
-                    )),
-                    Some([(_, InputPolicy::Validated { cap, .. })]) if *cap != case.cap => {
-                        findings.push(format!(
-                            "{named} at cap {}, but the row is Validated at {cap}",
-                            case.cap
-                        ))
+                    None | Some([]) => {
+                        findings.push(format!("{named}, but input_policies() has no row for it — a stale key"))
                     }
+                    Some([(_, InputPolicy::Validated { cap, .. })]) if *cap != case.cap => findings.push(format!(
+                        "{named} at cap {}, but the row is Validated at {cap}",
+                        case.cap
+                    )),
                     Some([(_, InputPolicy::Validated { .. })]) => {
                         proven.insert((*method, *field));
                     }
@@ -629,12 +612,7 @@ pub fn completeness_findings(entries: &[Entry]) -> Vec<String> {
 /// rejected too. The second byte out catches a bound off by two and a length refused
 /// only by a parity rule (an odd hex length). `probe` returns true when the input of
 /// that many bytes is rejected. Empty = pass; one line per wrong probe.
-pub fn eval_cap_case(
-    name: &str,
-    cap: usize,
-    exact: bool,
-    probe: &dyn Fn(usize) -> bool,
-) -> Vec<String> {
+pub fn eval_cap_case(name: &str, cap: usize, exact: bool, probe: &dyn Fn(usize) -> bool) -> Vec<String> {
     let mut findings = Vec::new();
     if probe(cap) {
         findings.push(format!(

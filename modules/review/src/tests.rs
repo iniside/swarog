@@ -15,7 +15,8 @@ use lifecycle::{Context, Module};
 use lorehubapi::{BranchHead, MergedHeads, Revisions, NO_HEAD, UNKNOWN_BRANCH};
 use opsapi::{Error, Identity, Status};
 use reviewapi::{
-    MergeRequest, MergeRequestPage, User as _, RepositoryCount, ReviewComment, Reviewer, StateCounts, ViewedFile, ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
+    MergeRequest, MergeRequestPage, RepositoryCount, ReviewComment, Reviewer, StateCounts, User as _, ViewedFile,
+    ViewedFilePage, DEFAULT_PAGE_LIMIT, MAX_BODY_BYTES, MAX_COUNTED_REPOSITORIES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_PAGE_LIMIT, MAX_REVIEWERS,
     MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, MAX_VIEWED_FILES, REVIEWER_APPROVED, REVIEWER_CHANGES_REQUESTED,
     REVIEWER_REQUESTED, REVISION_LEN, STATE_OPEN,
@@ -25,8 +26,9 @@ use testdb::test_pool;
 
 use crate::checks::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
-    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_REVIEWER, NOT_WRITER, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
-    REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
+    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN,
+    NOT_REVIEWER, NOT_WRITER, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS, REPLY_IS_NOT_A_THREAD,
+    REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
 
@@ -34,44 +36,44 @@ use crate::{Review, Service};
 mod activity;
 #[path = "auto_open_tests.rs"]
 mod auto_open;
-#[path = "merge_checks_tests.rs"]
-mod merge_checks;
-#[path = "merge_revisions_tests.rs"]
-mod merge_revisions;
+#[path = "comment_tests.rs"]
+mod comment;
+#[path = "create_tests.rs"]
+mod create;
+#[path = "edit_tests.rs"]
+mod edit;
 #[path = "list_tests.rs"]
 mod list;
 #[path = "list_review_state_tests.rs"]
 mod list_review_state;
-#[path = "open_counts_tests.rs"]
-mod open_counts;
-#[path = "edit_tests.rs"]
-mod edit;
 #[path = "mentions_tests.rs"]
 mod mentions;
-#[path = "purge_tests.rs"]
-mod purge;
-#[path = "create_tests.rs"]
-mod create;
-#[path = "comment_tests.rs"]
-mod comment;
-#[path = "viewed_tests.rs"]
-mod viewed;
-#[path = "state_tests.rs"]
-mod state;
-#[path = "schema_tests.rs"]
-mod schema;
-#[path = "rules_tests.rs"]
-mod rules;
-#[path = "write_access_tests.rs"]
-mod write_access;
+#[path = "merge_checks_tests.rs"]
+mod merge_checks;
+#[path = "merge_revisions_tests.rs"]
+mod merge_revisions;
+#[path = "open_counts_tests.rs"]
+mod open_counts;
 #[path = "override_tests.rs"]
 mod override_review;
-#[path = "revision_comments_tests.rs"]
-mod revision_comments;
-#[path = "timeline_tests.rs"]
-mod timeline;
 #[path = "public_reads_tests.rs"]
 mod public_reads;
+#[path = "purge_tests.rs"]
+mod purge;
+#[path = "revision_comments_tests.rs"]
+mod revision_comments;
+#[path = "rules_tests.rs"]
+mod rules;
+#[path = "schema_tests.rs"]
+mod schema;
+#[path = "state_tests.rs"]
+mod state;
+#[path = "timeline_tests.rs"]
+mod timeline;
+#[path = "viewed_tests.rs"]
+mod viewed;
+#[path = "write_access_tests.rs"]
+mod write_access;
 
 /// Held by every test that plants a repository or user tombstone, since a sweep drains every
 /// pending one. A test that also holds `PASSES` takes it first.
@@ -102,7 +104,12 @@ fn malformed_or_oversized_cursor_is_invalid() {
         assert_eq!(e.msg, MALFORMED_CURSOR, "{micros}");
     }
     for micros in [0, MAX_CURSOR_MICROS] {
-        assert!(decode_cursor(&encode_cursor(&(micros, ID.to_string()))).unwrap().is_some(), "{micros}");
+        assert!(
+            decode_cursor(&encode_cursor(&(micros, ID.to_string())))
+                .unwrap()
+                .is_some(),
+            "{micros}"
+        );
     }
 }
 
@@ -168,11 +175,17 @@ impl FakeAuthz {
 
     /// `user` holds `action` on `repository`, or globally with `None`.
     fn grant_action(&self, user: &str, repository: Option<&str>, action: &str) {
-        self.actions.lock().unwrap().push((user.to_string(), repository.map(str::to_string), action.to_string()));
+        self.actions
+            .lock()
+            .unwrap()
+            .push((user.to_string(), repository.map(str::to_string), action.to_string()));
     }
 
     fn grant_read(&self, user: &str, repository: &str) {
-        self.readers.lock().unwrap().push((user.to_string(), repository.to_string()));
+        self.readers
+            .lock()
+            .unwrap()
+            .push((user.to_string(), repository.to_string()));
     }
 
     /// `user` holds `read` and `write` on `repository`, as lorehub's `developer` does.
@@ -194,9 +207,10 @@ impl FakeAuthz {
 
     /// `user` no longer holds `action` on `repository`.
     fn revoke_action(&self, user: &str, repository: &str, action: &str) {
-        self.actions.lock().unwrap().retain(|(holder, on, held)| {
-            !(holder == user && on.as_deref() == Some(repository) && held == action)
-        });
+        self.actions
+            .lock()
+            .unwrap()
+            .retain(|(holder, on, held)| !(holder == user && on.as_deref() == Some(repository) && held == action));
     }
 
     fn grant_global_read(&self, user: &str) {
@@ -245,21 +259,41 @@ impl AuthzQuery for FakeAuthz {
             other.clone()
         };
         let resource = resource.expect("review always asks on the repository");
-        let held = self.readers.lock().unwrap().iter().any(|(p, r)| *p == principal.id && *r == resource);
+        let held = self
+            .readers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(p, r)| *p == principal.id && *r == resource);
         let mut on_resource = if held { vec!["read".to_string()] } else { other };
-        for (_, on, action) in self.actions.lock().unwrap().iter().filter(|(user, _, _)| *user == principal.id) {
+        for (_, on, action) in self
+            .actions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(user, _, _)| *user == principal.id)
+        {
             match on {
                 None => global.push(action.clone()),
                 Some(r) if *r == resource => on_resource.push(action.clone()),
                 Some(_) => {}
             }
         }
-        Ok(Actions { global, resource: on_resource })
+        Ok(Actions {
+            global,
+            resource: on_resource,
+        })
     }
 
     /// One resource per page, so a caller that stops before `next` runs out misses some.
-    async fn resources_for(&self, principal: Principal, kind: String, action: String, cursor: Option<String>, limit: u32)
-        -> Result<Resources, Error> {
+    async fn resources_for(
+        &self,
+        principal: Principal,
+        kind: String,
+        action: String,
+        cursor: Option<String>,
+        limit: u32,
+    ) -> Result<Resources, Error> {
         self.answers(&principal)?;
         assert_eq!((kind.as_str(), action.as_str()), ("lorehub", "read"));
         assert!(limit > 0);
@@ -267,17 +301,29 @@ impl AuthzQuery for FakeAuthz {
             let mut pages = self.resource_pages.lock().unwrap();
             *pages += 1;
             assert!(*pages <= 2, "review asked again with a cursor authz already answered");
-            return Ok(Resources::Only { resources: vec![lore_id()], next: Some("0".into()) });
+            return Ok(Resources::Only {
+                resources: vec![lore_id()],
+                next: Some("0".into()),
+            });
         }
         if self.global_readers.lock().unwrap().contains(&principal.id) {
             return Ok(Resources::All);
         }
-        let mut held: Vec<String> =
-            self.readers.lock().unwrap().iter().filter(|(p, _)| *p == principal.id).map(|(_, r)| r.clone()).collect();
+        let mut held: Vec<String> = self
+            .readers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _)| *p == principal.id)
+            .map(|(_, r)| r.clone())
+            .collect();
         held.sort();
         let at: usize = cursor.map(|c| c.parse().expect("the fake's own cursor")).unwrap_or(0);
         let next = (at + 1 < held.len()).then(|| (at + 1).to_string());
-        Ok(Resources::Only { resources: held.into_iter().skip(at).take(1).collect(), next })
+        Ok(Resources::Only {
+            resources: held.into_iter().skip(at).take(1).collect(),
+            next,
+        })
     }
 
     async fn holders(&self, _: String, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
@@ -371,8 +417,20 @@ impl Revisions for FakeLore {
         if self.no_head.lock().unwrap().contains(&branch) {
             return Err(Error::not_found(NO_HEAD));
         }
-        let head = self.heads.lock().unwrap().get(&branch).cloned().unwrap_or_else(|| head_of(&branch));
-        let name = self.names.lock().unwrap().get(&branch).cloned().unwrap_or_else(|| format!("branch-{branch}"));
+        let head = self
+            .heads
+            .lock()
+            .unwrap()
+            .get(&branch)
+            .cloned()
+            .unwrap_or_else(|| head_of(&branch));
+        let name = self
+            .names
+            .lock()
+            .unwrap()
+            .get(&branch)
+            .cloned()
+            .unwrap_or_else(|| format!("branch-{branch}"));
         Ok(BranchHead { name, head })
     }
 
@@ -385,7 +443,10 @@ impl Revisions for FakeLore {
             return Err(Error::unavailable("fake lorehub: default_branch down"));
         }
         let branch = self.defaults.lock().unwrap().get(&repository).cloned();
-        Ok(branch.map(|branch| lorehubapi::DefaultBranch { name: format!("branch-{branch}"), branch }))
+        Ok(branch.map(|branch| lorehubapi::DefaultBranch {
+            name: format!("branch-{branch}"),
+            branch,
+        }))
     }
 
     async fn public_read(&self, repository: String) -> Result<bool, Error> {
@@ -395,8 +456,13 @@ impl Revisions for FakeLore {
         Ok(self.public.lock().unwrap().contains(&repository))
     }
 
-    async fn merged_heads(&self, repository: String, head: String, stop_at: String, candidates: Vec<String>)
-        -> Result<MergedHeads, Error> {
+    async fn merged_heads(
+        &self,
+        repository: String,
+        head: String,
+        stop_at: String,
+        candidates: Vec<String>,
+    ) -> Result<MergedHeads, Error> {
         if !self.repositories.lock().unwrap().contains(&repository) {
             return Err(Error::unavailable("fake lorehub: another test's repository"));
         }
@@ -461,7 +527,10 @@ impl Directory for FakeDirectory {
             return Err(Error::internal("fake directory down"));
         }
         let users = self.users.lock().unwrap();
-        Ok(ids.iter().filter_map(|id| users.get(id).map(|h| Self::summary(id, h))).collect())
+        Ok(ids
+            .iter()
+            .filter_map(|id| users.get(id).map(|h| Self::summary(id, h)))
+            .collect())
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<UserSummary>, Error> {
@@ -473,7 +542,10 @@ impl Directory for FakeDirectory {
         // can name one user.
         let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
         let users = self.users.lock().unwrap();
-        Ok(users.iter().find(|(_, h)| fold(h) == fold(&handle)).map(|(id, h)| Self::summary(id, h)))
+        Ok(users
+            .iter()
+            .find(|(_, h)| fold(h) == fold(&handle))
+            .map(|(id, h)| Self::summary(id, h)))
     }
 }
 
@@ -486,7 +558,10 @@ struct FakeAgents {
 
 impl FakeAgents {
     fn insert(&self, agent: &str, parent: &str) {
-        self.parents.lock().unwrap().insert(agent.to_string(), parent.to_string());
+        self.parents
+            .lock()
+            .unwrap()
+            .insert(agent.to_string(), parent.to_string());
     }
 }
 
@@ -499,7 +574,12 @@ impl Agents for FakeAgents {
         let parents = self.parents.lock().unwrap();
         Ok(ids
             .iter()
-            .filter_map(|id| parents.get(id).map(|p| AgentParent { agent_id: id.clone(), parent_id: p.clone() }))
+            .filter_map(|id| {
+                parents.get(id).map(|p| AgentParent {
+                    agent_id: id.clone(),
+                    parent_id: p.clone(),
+                })
+            })
             .collect())
     }
 }
@@ -507,7 +587,11 @@ impl Agents for FakeAgents {
 // ---- harness ----
 
 async fn ensure_schema(pool: &PgPool) {
-    asyncevents::Plane::new(pool.clone(), testdb::dsn()).unwrap().migrate().await.unwrap();
+    asyncevents::Plane::new(pool.clone(), testdb::dsn())
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
     let ctx = Context::with_db(pool.clone());
     let module = Review::new();
     module.register(&ctx).unwrap();
@@ -537,7 +621,13 @@ fn fixture_over(pool: &PgPool, ctx: &Context) -> Fixture {
     svc.directory.set(directory.clone()).ok().expect("directory set once");
     let agents = Arc::new(FakeAgents::default());
     svc.agents.set(agents.clone()).ok().expect("agents set once");
-    Fixture { svc, authz, lore, directory, agents }
+    Fixture {
+        svc,
+        authz,
+        lore,
+        directory,
+        agents,
+    }
 }
 
 /// A real durable plane over the live pool; the context must outlive the test body.
@@ -560,7 +650,10 @@ async fn wired_with_failing_bus(pool: &PgPool) -> (Context, Fixture) {
 static SUFFIX: AtomicU64 = AtomicU64::new(0);
 
 fn unique() -> u64 {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
     nanos.wrapping_add(SUFFIX.fetch_add(1, Ordering::SeqCst))
 }
 
@@ -638,11 +731,13 @@ async fn rows_in(pool: &PgPool, repository: &str) -> i64 {
 }
 
 async fn opened_events(pool: &PgPool, repository: &str) -> Vec<serde_json::Value> {
-    sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = 'review.opened' AND payload->>'repository' = $1")
-        .bind(repository)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT payload FROM asyncevents.events WHERE topic = 'review.opened' AND payload->>'repository' = $1",
+    )
+    .bind(repository)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 /// `create` with no reviewers or labels, a valid title and not a draft.
@@ -681,13 +776,15 @@ fn rev(c: char) -> String {
 }
 
 async fn events_of(pool: &PgPool, topic: &str, merge_request_id: &str) -> Vec<serde_json::Value> {
-    sqlx::query_scalar("SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'merge_request_id' = $2 \
-         ORDER BY created_at, tie_breaker")
-        .bind(topic)
-        .bind(merge_request_id)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT payload FROM asyncevents.events WHERE topic = $1 AND payload->>'merge_request_id' = $2 \
+         ORDER BY created_at, tie_breaker",
+    )
+    .bind(topic)
+    .bind(merge_request_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 async fn set_state(pool: &PgPool, merge_request_id: &str, state: &str) {
@@ -708,7 +805,13 @@ async fn comment_count(pool: &PgPool, merge_request_id: &str) -> i64 {
 }
 
 /// A comment on the whole merge request.
-async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &str, thread_root: &str) -> Result<ReviewComment, Error> {
+async fn comment_on(
+    f: &Fixture,
+    caller: &str,
+    merge_request_id: &str,
+    body: &str,
+    thread_root: &str,
+) -> Result<ReviewComment, Error> {
     f.svc
         .comment(
             Identity::user(caller),
@@ -723,15 +826,39 @@ async fn comment_on(f: &Fixture, caller: &str, merge_request_id: &str, body: &st
         .await
 }
 
-async fn mark(f: &Fixture, caller: &str, merge_request_id: &str, file: &str, revision: &str, viewed: i64) -> Result<(), Error> {
+async fn mark(
+    f: &Fixture,
+    caller: &str,
+    merge_request_id: &str,
+    file: &str,
+    revision: &str,
+    viewed: i64,
+) -> Result<(), Error> {
     f.svc
-        .viewed(Identity::user(caller), merge_request_id.to_string(), file.to_string(), revision.to_string(), viewed)
+        .viewed(
+            Identity::user(caller),
+            merge_request_id.to_string(),
+            file.to_string(),
+            revision.to_string(),
+            viewed,
+        )
         .await
 }
 
-async fn viewed_page(f: &Fixture, caller: &str, merge_request_id: &str, cursor: &str, limit: i64) -> Result<ViewedFilePage, Error> {
+async fn viewed_page(
+    f: &Fixture,
+    caller: &str,
+    merge_request_id: &str,
+    cursor: &str,
+    limit: i64,
+) -> Result<ViewedFilePage, Error> {
     f.svc
-        .viewed_files(Identity::user(caller), merge_request_id.to_string(), cursor.to_string(), limit)
+        .viewed_files(
+            Identity::user(caller),
+            merge_request_id.to_string(),
+            cursor.to_string(),
+            limit,
+        )
         .await
 }
 
@@ -757,7 +884,14 @@ async fn wait_blocked_by<T>(pool: &PgPool, blocker: i32, task: &tokio::task::Joi
 }
 
 /// `create` by `author` naming `reviewers`, a draft when `draft` is `1`.
-async fn create_with(f: &Fixture, author: &str, repository: &str, target: &str, draft: i64, reviewers: &[&str]) -> MergeRequest {
+async fn create_with(
+    f: &Fixture,
+    author: &str,
+    repository: &str,
+    target: &str,
+    draft: i64,
+    reviewers: &[&str],
+) -> MergeRequest {
     f.svc
         .create(
             Identity::user(author),
@@ -775,7 +909,12 @@ async fn create_with(f: &Fixture, author: &str, repository: &str, target: &str, 
 }
 
 fn strings(value: &serde_json::Value) -> Vec<String> {
-    value.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_string())
+        .collect()
 }
 
 /// The stored closer id, closer handle and whether `closed_at` is set.
@@ -791,7 +930,11 @@ async fn closed_by(pool: &PgPool, merge_request_id: &str) -> (Option<String>, St
 
 async fn set_list(f: &Fixture, caller: &str, merge_request_id: &str, handles: &[&str]) -> Result<Vec<Reviewer>, Error> {
     f.svc
-        .set_reviewers(Identity::user(caller), merge_request_id.to_string(), handles.iter().map(|h| h.to_string()).collect())
+        .set_reviewers(
+            Identity::user(caller),
+            merge_request_id.to_string(),
+            handles.iter().map(|h| h.to_string()).collect(),
+        )
         .await
 }
 

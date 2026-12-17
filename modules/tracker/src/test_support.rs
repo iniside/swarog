@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use accountsapi::{AgentParent, Agents, Directory, UserSummary, MAX_LOOKUP_IDS};
 use async_trait::async_trait;
 use authzapi::{
-    Actions, AuthzQuery, AuthzWrite, GrantsPage, Holder, HoldersPage, Principal, PrincipalKind, ResourceAccess, Resources,
-    RoleInfo, CREATOR_ROLE,
+    Actions, AuthzQuery, AuthzWrite, GrantsPage, Holder, HoldersPage, Principal, PrincipalKind, ResourceAccess,
+    Resources, RoleInfo, CREATOR_ROLE,
 };
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
@@ -55,7 +55,10 @@ impl Default for FakeAuthz {
             name: name.to_string(),
             actions: actions.iter().map(|a| a.to_string()).collect(),
         };
-        let mut roles = vec![role(CREATOR_ROLE, &ACTIONS), role(PROJECT_CREATOR_ROLE, &[CREATE_PROJECT])];
+        let mut roles = vec![
+            role(CREATOR_ROLE, &ACTIONS),
+            role(PROJECT_CREATOR_ROLE, &[CREATE_PROJECT]),
+        ];
         roles.extend(DEFAULT_ROLES.iter().map(|(name, actions)| role(name, actions)));
         FakeAuthz {
             global: Mutex::default(),
@@ -74,16 +77,25 @@ impl Default for FakeAuthz {
 
 impl FakeAuthz {
     pub(crate) fn holds_globally(&self, user: &str, actions: &[&str]) {
-        self.global.lock().unwrap().insert(user.into(), actions.iter().map(|a| a.to_string()).collect());
+        self.global
+            .lock()
+            .unwrap()
+            .insert(user.into(), actions.iter().map(|a| a.to_string()).collect());
     }
 
     pub(crate) fn holds_lore_on(&self, user: &str, repository: &str, actions: &[&str]) {
         let actions = actions.iter().map(|a| a.to_string()).collect();
-        self.lore_on.lock().unwrap().insert((user.into(), repository.into()), actions);
+        self.lore_on
+            .lock()
+            .unwrap()
+            .insert((user.into(), repository.into()), actions);
     }
 
     pub(crate) fn grants(&self, user: &str, project: &str, role: &str) {
-        self.on.lock().unwrap().insert((user.into(), project.into()), role.into());
+        self.on
+            .lock()
+            .unwrap()
+            .insert((user.into(), project.into()), role.into());
     }
 
     pub(crate) fn revokes(&self, user: &str, project: &str) {
@@ -91,7 +103,11 @@ impl FakeAuthz {
     }
 
     pub(crate) fn role_on(&self, user: &str, project: &str) -> Option<String> {
-        self.on.lock().unwrap().get(&(user.to_string(), project.to_string())).cloned()
+        self.on
+            .lock()
+            .unwrap()
+            .get(&(user.to_string(), project.to_string()))
+            .cloned()
     }
 
     /// The actions of `user`'s role on `project`; `None` without one.
@@ -101,7 +117,11 @@ impl FakeAuthz {
 
     fn actions_of(&self, role: &str) -> Vec<String> {
         let roles = self.roles.lock().unwrap();
-        roles.iter().find(|r| r.name == role).map(|r| r.actions.clone()).unwrap_or_default()
+        roles
+            .iter()
+            .find(|r| r.name == role)
+            .map(|r| r.actions.clone())
+            .unwrap_or_default()
     }
 
     fn down(&self) -> Result<(), Error> {
@@ -114,17 +134,28 @@ impl FakeAuthz {
     /// The users holding `action` on `project` were `user`'s role there `role`.
     fn keepers(&self, project: &str, user: &str, role: Option<&str>, action: &str) -> usize {
         let on = self.on.lock().unwrap().clone();
-        let mut held: HashMap<String, String> =
-            on.into_iter().filter(|((_, p), _)| p == project).map(|((u, _), r)| (u, r)).collect();
+        let mut held: HashMap<String, String> = on
+            .into_iter()
+            .filter(|((_, p), _)| p == project)
+            .map(|((u, _), r)| (u, r))
+            .collect();
         match role {
             Some(role) => held.insert(user.to_string(), role.to_string()),
             None => held.remove(user),
         };
-        held.values().filter(|role| self.actions_of(role).iter().any(|a| a == action)).count()
+        held.values()
+            .filter(|role| self.actions_of(role).iter().any(|a| a == action))
+            .count()
     }
 
     /// Writes `role` (or none) for `principal` on `resource` unless `keep` refuses it.
-    fn write_checked(&self, resource: &str, principal: &Principal, role: Option<&str>, keep: Option<String>) -> Result<(), Error> {
+    fn write_checked(
+        &self,
+        resource: &str,
+        principal: &Principal,
+        role: Option<&str>,
+        keep: Option<String>,
+    ) -> Result<(), Error> {
         assert_eq!(principal.kind, PrincipalKind::User);
         if self.dropped.lock().unwrap().iter().any(|d| d == resource) {
             return Err(Error::conflict(authzapi::RESOURCE_DROPPED));
@@ -228,14 +259,31 @@ impl AuthzQuery for FakeAuthz {
             if self.lore_undeclared.load(Ordering::SeqCst) {
                 return Err(Error::not_found(authzapi::UNKNOWN_KIND));
             }
-            let global = self.lore_global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
+            let global = self
+                .lore_global
+                .lock()
+                .unwrap()
+                .get(&principal.id)
+                .cloned()
+                .unwrap_or_default();
             let on = resource.and_then(|on| self.lore_on.lock().unwrap().get(&(principal.id.clone(), on)).cloned());
-            return Ok(Actions { global, resource: on.unwrap_or_default() });
+            return Ok(Actions {
+                global,
+                resource: on.unwrap_or_default(),
+            });
         }
         assert_eq!(kind, trackerapi::AUTHZ_KIND);
         self.down()?;
-        let global = self.global.lock().unwrap().get(&principal.id).cloned().unwrap_or_default();
-        let resource = resource.and_then(|on| self.held_on(&principal.id, &on)).unwrap_or_default();
+        let global = self
+            .global
+            .lock()
+            .unwrap()
+            .get(&principal.id)
+            .cloned()
+            .unwrap_or_default();
+        let resource = resource
+            .and_then(|on| self.held_on(&principal.id, &on))
+            .unwrap_or_default();
         Ok(Actions { global, resource })
     }
 
@@ -249,7 +297,13 @@ impl AuthzQuery for FakeAuthz {
     ) -> Result<Resources, Error> {
         assert_eq!(kind, trackerapi::AUTHZ_KIND);
         self.down()?;
-        if self.global.lock().unwrap().get(&principal.id).is_some_and(|held| held.contains(&action)) {
+        if self
+            .global
+            .lock()
+            .unwrap()
+            .get(&principal.id)
+            .is_some_and(|held| held.contains(&action))
+        {
             return Ok(Resources::All);
         }
         let on = self.on.lock().unwrap().clone();
@@ -259,7 +313,10 @@ impl AuthzQuery for FakeAuthz {
             .map(|((_, on), _)| on)
             .collect();
         resources.sort();
-        Ok(one_a_page(resources, cursor, |resources, next| Resources::Only { resources, next }))
+        Ok(one_a_page(resources, cursor, |resources, next| Resources::Only {
+            resources,
+            next,
+        }))
     }
 
     async fn roles(&self, kind: String) -> Result<Vec<RoleInfo>, Error> {
@@ -269,22 +326,42 @@ impl AuthzQuery for FakeAuthz {
     }
 
     /// The project's holders and, as authz lists them too, every global holder.
-    async fn holders(&self, kind: String, resource: String, cursor: Option<String>, _: u32) -> Result<HoldersPage, Error> {
+    async fn holders(
+        &self,
+        kind: String,
+        resource: String,
+        cursor: Option<String>,
+        _: u32,
+    ) -> Result<HoldersPage, Error> {
         assert_eq!(kind, trackerapi::AUTHZ_KIND);
         self.down()?;
-        let user = |id: &str| Principal { kind: PrincipalKind::User, id: id.to_string() };
+        let user = |id: &str| Principal {
+            kind: PrincipalKind::User,
+            id: id.to_string(),
+        };
         let mut holders: Vec<Holder> = self
             .on
             .lock()
             .unwrap()
             .iter()
             .filter(|((_, on), _)| *on == resource)
-            .map(|((id, _), role)| Holder { principal: user(id), role: role.clone(), global: false })
+            .map(|((id, _), role)| Holder {
+                principal: user(id),
+                role: role.clone(),
+                global: false,
+            })
             .collect();
         let global = self.global.lock().unwrap().keys().cloned().collect::<Vec<_>>();
-        holders.extend(global.iter().map(|id| Holder { principal: user(id), role: PROJECT_CREATOR_ROLE.into(), global: true }));
+        holders.extend(global.iter().map(|id| Holder {
+            principal: user(id),
+            role: PROJECT_CREATOR_ROLE.into(),
+            global: true,
+        }));
         holders.sort_by(|a, b| (&a.principal.id, a.global).cmp(&(&b.principal.id, b.global)));
-        Ok(one_a_page(holders, cursor, |holders, next| HoldersPage { holders, next }))
+        Ok(one_a_page(holders, cursor, |holders, next| HoldersPage {
+            holders,
+            next,
+        }))
     }
 
     async fn holders_of_kind(&self, _: String, _: Option<String>, _: u32) -> Result<HoldersPage, Error> {
@@ -333,7 +410,9 @@ impl Directory for FakeDirectory {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         assert!(ids.len() <= MAX_LOOKUP_IDS);
         let users = self.users.lock().unwrap();
-        let found = ids.iter().filter_map(|id| users.get(id).map(|handle| summary(id, handle)));
+        let found = ids
+            .iter()
+            .filter_map(|id| users.get(id).map(|handle| summary(id, handle)));
         Ok(found.collect())
     }
 
@@ -368,13 +447,22 @@ impl Agents for FakeAgents {
             return Err(Error::unavailable("accounts down"));
         }
         let parents = self.parents.lock().unwrap();
-        let found = user_ids.iter().filter_map(|id| parents.get(id).map(|p| AgentParent { agent_id: id.clone(), parent_id: p.clone() }));
+        let found = user_ids.iter().filter_map(|id| {
+            parents.get(id).map(|p| AgentParent {
+                agent_id: id.clone(),
+                parent_id: p.clone(),
+            })
+        });
         Ok(found.collect())
     }
 }
 
 fn summary(id: &str, handle: &str) -> UserSummary {
-    UserSummary { user_id: id.into(), handle: handle.into(), ..UserSummary::default() }
+    UserSummary {
+        user_id: id.into(),
+        handle: handle.into(),
+        ..UserSummary::default()
+    }
 }
 
 pub(crate) struct Fixture {
@@ -394,18 +482,42 @@ pub(crate) async fn fixture() -> Fixture {
     migrate(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.links").execute(&pool).await.unwrap();
     sqlx::query("DELETE FROM tracker.items").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM tracker.projects").execute(&pool).await.unwrap();
-    sqlx::query("DELETE FROM tracker.purged_users").execute(&pool).await.unwrap();
+    sqlx::query("DELETE FROM tracker.projects")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM tracker.purged_users")
+        .execute(&pool)
+        .await
+        .unwrap();
     let pipe = testdb::test_pipe().await.expect("live Postgres required");
     let authz = Arc::new(FakeAuthz::default());
     authz.holds_globally(ALICE, &[CREATE_PROJECT]);
     let users = Arc::new(FakeDirectory::default());
-    for (id, handle) in [(ALICE, "Alice#0001"), (BOB, "Bob#0002"), (CAROL, "Carol#0003"), (AGENT, "Agent#0004"), (AGENT2, "Agent#0005")] {
+    for (id, handle) in [
+        (ALICE, "Alice#0001"),
+        (BOB, "Bob#0002"),
+        (CAROL, "Carol#0003"),
+        (AGENT, "Agent#0004"),
+        (AGENT2, "Agent#0005"),
+    ] {
         users.knows(id, handle);
     }
     let agents = Arc::new(FakeAgents::default());
-    let projects = Projects { pipe: pipe.clone(), query: authz.clone(), write: authz.clone(), users, agents: agents.clone() };
-    Fixture { projects, authz, agents, pipe, _lock: lock }
+    let projects = Projects {
+        pipe: pipe.clone(),
+        query: authz.clone(),
+        write: authz.clone(),
+        users,
+        agents: agents.clone(),
+    };
+    Fixture {
+        projects,
+        authz,
+        agents,
+        pipe,
+        _lock: lock,
+    }
 }
 
 pub(crate) fn who(user: &str) -> Identity {
@@ -414,7 +526,16 @@ pub(crate) fn who(user: &str) -> Identity {
 
 impl Fixture {
     pub(crate) async fn create(&self, user: &str, key: &str, public: bool) -> Result<trackerapi::Project, Error> {
-        self.projects.create(who(user), key.into(), format!("{key} name"), String::new(), public, String::new()).await
+        self.projects
+            .create(
+                who(user),
+                key.into(),
+                format!("{key} name"),
+                String::new(),
+                public,
+                String::new(),
+            )
+            .await
     }
 
     pub(crate) async fn row(&self, key: &str) -> Option<ProjectRow> {
@@ -423,23 +544,57 @@ impl Fixture {
 
     /// `new` through `Items::create_item` as `user`.
     pub(crate) async fn create_checked(&self, user: &str, new: CreateItem) -> Result<trackerapi::CreateResult, Error> {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token } =
-            new;
+        let CreateItem {
+            project,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            on_behalf_of,
+            model,
+            distinct_because,
+            claim_token,
+        } = new;
         let items: &dyn Items = &self.projects;
         items
-            .create_item(who(user), project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token)
+            .create_item(
+                who(user),
+                project,
+                title,
+                body,
+                item_type,
+                priority,
+                flags,
+                area,
+                owner,
+                delegate,
+                on_behalf_of,
+                model,
+                distinct_because,
+                claim_token,
+            )
             .await
     }
 
     /// [`Self::create_checked`], the item it created; panics on candidates.
     pub(crate) async fn create_item(&self, user: &str, new: CreateItem) -> Result<trackerapi::Item, Error> {
         let result = self.create_checked(user, new).await?;
-        Ok(result.created.unwrap_or_else(|| panic!("candidates instead of an item: {:?}", result.candidates)))
+        Ok(result
+            .created
+            .unwrap_or_else(|| panic!("candidates instead of an item: {:?}", result.candidates)))
     }
 
     /// A pending row of `ALICE`: her create whose grant answered Unavailable.
     pub(crate) async fn pending(&self, key: &str, public: bool) -> ProjectRow {
-        self.authz.grant_answers.lock().unwrap().push(Error::unavailable("authz down"));
+        self.authz
+            .grant_answers
+            .lock()
+            .unwrap()
+            .push(Error::unavailable("authz down"));
         let err = self.create(ALICE, key, public).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable);
         let row = self.row(key).await.expect("the unanswered grant leaves the row");
@@ -499,15 +654,33 @@ pub(crate) fn plan_body(
     }
     let mut out = Vec::with_capacity(steps.len());
     for (id, key, step_title, text) in steps {
-        let keyed = if key.is_empty() { String::new() } else { format!(" ({key})") };
+        let keyed = if key.is_empty() {
+            String::new()
+        } else {
+            format!(" ({key})")
+        };
         body.push_str(&format!("### Step {id}{keyed}: {step_title} [t]\n\n"));
         let start = body.len() as i64;
         body.push_str(text);
         let end = body.len() as i64;
         body.push_str("\n\n");
-        out.push(DocStep { id: (*id).into(), key: (*key).into(), title: (*step_title).into(), start, end, tags: vec!["t".into()] });
+        out.push(DocStep {
+            id: (*id).into(),
+            key: (*key).into(),
+            title: (*step_title).into(),
+            start,
+            end,
+            tags: vec!["t".into()],
+        });
     }
     body.truncate(body.trim_end().len());
     body.push('\n');
-    (body, out, vec![DocSection { title: "Steps".into(), body: intro.into() }])
+    (
+        body,
+        out,
+        vec![DocSection {
+            title: "Steps".into(),
+            body: intro.into(),
+        }],
+    )
 }

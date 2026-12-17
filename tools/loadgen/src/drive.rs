@@ -13,7 +13,9 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::fronts::{Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper, WsClose, DEFAULT_API_KEY};
+use crate::fronts::{
+    Conn, Failure, Front, Fronts, FrontsConfig, Outcome, Session, SessionKeeper, WsClose, DEFAULT_API_KEY,
+};
 use crate::mix::{self, Action};
 use crate::stats::{unix_ms_now, GenReport, Stats};
 
@@ -45,10 +47,19 @@ impl FrontRatio {
     pub fn parse(text: &str) -> Result<FrontRatio, String> {
         let parts: Vec<&str> = text.split(',').map(str::trim).collect();
         let [http, quic, ws] = parts.as_slice() else {
-            return Err(format!("loadgen: --fronts takes three weights http,quic,ws, got {text:?}"));
+            return Err(format!(
+                "loadgen: --fronts takes three weights http,quic,ws, got {text:?}"
+            ));
         };
-        let weight = |part: &str| part.parse::<u32>().map_err(|_| format!("loadgen: --fronts weight {part:?} is not a whole number"));
-        let ratio = FrontRatio { http: weight(http)?, quic: weight(quic)?, ws: weight(ws)? };
+        let weight = |part: &str| {
+            part.parse::<u32>()
+                .map_err(|_| format!("loadgen: --fronts weight {part:?} is not a whole number"))
+        };
+        let ratio = FrontRatio {
+            http: weight(http)?,
+            quic: weight(quic)?,
+            ws: weight(ws)?,
+        };
         if ratio.total() == 0 {
             return Err("loadgen: --fronts weights are all zero".to_string());
         }
@@ -83,7 +94,8 @@ impl FrontRatio {
                 .enumerate()
                 .filter(|(_, front)| self.weight(*front) > 0)
                 .max_by_key(|(index, front)| {
-                    let deficit = i128::from(self.weight(*front)) * i128::from(placed) - i128::from(counts[*index]) * i128::from(total);
+                    let deficit = i128::from(self.weight(*front)) * i128::from(placed)
+                        - i128::from(counts[*index]) * i128::from(total);
                     (deficit, std::cmp::Reverse(*index))
                 })
                 .expect("loadgen: a ratio has a front with weight");
@@ -128,7 +140,11 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         ramp_per_sec: 50,
         duration_secs: 60,
         think_ms: 2000,
-        fronts: FrontRatio { http: 40, quic: 30, ws: 30 },
+        fronts: FrontRatio {
+            http: 40,
+            quic: 30,
+            ws: 30,
+        },
         out_dir: PathBuf::from("."),
         smoke: false,
         host: String::new(),
@@ -141,7 +157,10 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
             drive.smoke = true;
             continue;
         }
-        let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?.clone();
+        let value = rest
+            .next()
+            .ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?
+            .clone();
         match flag.as_str() {
             "--http-base" => drive.http_base = value,
             "--quic-addr" => drive.quic_addr = value,
@@ -171,14 +190,21 @@ pub fn parse(args: &[String], env: &dyn Fn(&str) -> Option<String>) -> Result<Dr
         drive.party_hold_secs = number("--party-hold-secs", &value)?;
     }
     if drive.party_hold_secs > 0 && drive.smoke {
-        return Err("loadgen: --party-hold-secs is a load mode and --smoke checks the plain mix; unset it for the smoke".to_string());
+        return Err(
+            "loadgen: --party-hold-secs is a load mode and --smoke checks the plain mix; unset it for the smoke"
+                .to_string(),
+        );
     }
     if drive.party_hold_secs > 0 && drive.think_ms > PARTY_HOLD_MAX_THINK_MS {
         return Err(format!(
             "loadgen: --party-hold-secs needs --think-ms at most {PARTY_HOLD_MAX_THINK_MS}, or a held party's lease can expire between ticks"
         ));
     }
-    for (flag, value) in [("--users", drive.users as u64), ("--ramp-per-sec", drive.ramp_per_sec), ("--duration-secs", drive.duration_secs)] {
+    for (flag, value) in [
+        ("--users", drive.users as u64),
+        ("--ramp-per-sec", drive.ramp_per_sec),
+        ("--duration-secs", drive.duration_secs),
+    ] {
         if value == 0 {
             return Err(format!("loadgen: {flag} must be positive"));
         }
@@ -190,7 +216,10 @@ raise --ramp-per-sec or --duration-secs, or lower --users",
             drive.users, drive.ramp_per_sec, drive.duration_secs
         ));
     }
-    let host = env("HOSTNAME").or_else(|| env("COMPUTERNAME")).filter(|host| !host.is_empty()).unwrap_or_else(|| "local".to_string());
+    let host = env("HOSTNAME")
+        .or_else(|| env("COMPUTERNAME"))
+        .filter(|host| !host.is_empty())
+        .unwrap_or_else(|| "local".to_string());
     drive.host = generator_id(&host, std::process::id(), random_nonce());
     Ok(drive)
 }
@@ -209,7 +238,10 @@ fn random_nonce() -> u32 {
 }
 
 fn number<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
-    value.trim().parse().map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
+    value
+        .trim()
+        .parse()
+        .map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
 }
 
 /// Runs the generator and writes its report. `Ok(false)` is a smoke run that saw a non-success or
@@ -225,10 +257,18 @@ pub async fn run(args: DriveArgs) -> Result<bool, String> {
         api_key: args.api_key.clone(),
     };
     let fronts = Arc::new(Fronts::new(&config, &used, Arc::clone(&stats))?);
-    let assignment: Vec<Front> =
-        if args.smoke { used.iter().flat_map(|front| [*front, *front]).collect() } else { args.fronts.assign(args.users) };
+    let assignment: Vec<Front> = if args.smoke {
+        used.iter().flat_map(|front| [*front, *front]).collect()
+    } else {
+        args.fronts.assign(args.users)
+    };
     let start = Instant::now();
-    let deadline = start + if args.smoke { SMOKE_BUDGET } else { Duration::from_secs(args.duration_secs) };
+    let deadline = start
+        + if args.smoke {
+            SMOKE_BUDGET
+        } else {
+            Duration::from_secs(args.duration_secs)
+        };
     let mut partners: Vec<Option<Partner>> = partners(assignment.len()).into_iter().map(Some).collect();
     let mut users = JoinSet::new();
     for (index, front) in assignment.iter().enumerate() {
@@ -282,8 +322,16 @@ fn write_report(out_dir: &std::path::Path, report: &GenReport) -> Result<(), Str
 /// share the pair's [`PairState`] for `--party-hold-secs`.
 pub enum Partner {
     Alone,
-    Requester { handle: oneshot::Receiver<String>, edge: oneshot::Sender<String>, pair: Arc<Mutex<PairState>> },
-    Accepter { handle: oneshot::Sender<String>, edge: oneshot::Receiver<String>, pair: Arc<Mutex<PairState>> },
+    Requester {
+        handle: oneshot::Receiver<String>,
+        edge: oneshot::Sender<String>,
+        pair: Arc<Mutex<PairState>>,
+    },
+    Accepter {
+        handle: oneshot::Sender<String>,
+        edge: oneshot::Receiver<String>,
+        pair: Arc<Mutex<PairState>>,
+    },
 }
 
 pub fn partners(users: usize) -> Vec<Partner> {
@@ -292,8 +340,16 @@ pub fn partners(users: usize) -> Vec<Partner> {
         let (handle_tx, handle_rx) = oneshot::channel();
         let (edge_tx, edge_rx) = oneshot::channel();
         let pair = Arc::new(Mutex::new(PairState::default()));
-        partners.push(Partner::Requester { handle: handle_rx, edge: edge_tx, pair: Arc::clone(&pair) });
-        partners.push(Partner::Accepter { handle: handle_tx, edge: edge_rx, pair });
+        partners.push(Partner::Requester {
+            handle: handle_rx,
+            edge: edge_tx,
+            pair: Arc::clone(&pair),
+        });
+        partners.push(Partner::Accepter {
+            handle: handle_tx,
+            edge: edge_rx,
+            pair,
+        });
     }
     if users % 2 == 1 {
         partners.push(Partner::Alone);
@@ -335,7 +391,11 @@ impl UserRun {
     async fn run(self, fronts: Arc<Fronts>) {
         let Ok(conn) = fronts.open(self.front).await else {
             if self.smoke {
-                eprintln!("loadgen smoke: user {} could not open its {} front", self.index, self.front.name());
+                eprintln!(
+                    "loadgen smoke: user {} could not open its {} front",
+                    self.index,
+                    self.front.name()
+                );
             }
             return;
         };
@@ -416,7 +476,12 @@ impl User {
             let close = self.conn.final_close()?;
             self.stats.user_stopped(self.conn.front(), &close.code);
             if self.smoke {
-                eprintln!("loadgen smoke: user {} {} stopped: {}", self.index, self.conn.front().name(), close.failure().label());
+                eprintln!(
+                    "loadgen smoke: user {} {} stopped: {}",
+                    self.index,
+                    self.conn.front().name(),
+                    close.failure().label()
+                );
             }
             self.ended = Some(close);
         }
@@ -441,7 +506,12 @@ impl User {
         }
         if self.smoke {
             if let Outcome::Failed(failure) = outcome {
-                eprintln!("loadgen smoke: user {} {} {op}: {}", self.index, front.name(), failure.label());
+                eprintln!(
+                    "loadgen smoke: user {} {} {op}: {}",
+                    self.index,
+                    front.name(),
+                    failure.label()
+                );
             }
         }
     }
@@ -482,7 +552,12 @@ impl User {
         keeper.rotate(next, Instant::now());
         if let Err(failure) = self.conn.authenticate(keeper.session()).await {
             if self.smoke {
-                eprintln!("loadgen smoke: user {} {} reconnect: {}", self.index, self.conn.front().name(), failure.label());
+                eprintln!(
+                    "loadgen smoke: user {} {} reconnect: {}",
+                    self.index,
+                    self.conn.front().name(),
+                    failure.label()
+                );
             }
         }
     }
@@ -496,13 +571,20 @@ impl User {
         };
         if let Err(failure) = self.conn.authenticate(&session).await {
             if self.smoke {
-                eprintln!("loadgen smoke: user {} could not connect its {} front: {}", self.index, self.conn.front().name(), failure.label());
+                eprintln!(
+                    "loadgen smoke: user {} could not connect its {} front: {}",
+                    self.index,
+                    self.conn.front().name(),
+                    failure.label()
+                );
             }
             let _ = self.ended();
             return false;
         }
         self.session = Some(SessionKeeper::new(session, Instant::now()));
-        let character = self.call("characters.create", mix::create_character_body(self.index)).await;
+        let character = self
+            .call("characters.create", mix::create_character_body(self.index))
+            .await;
         let stored = self.storage_put().await;
         if matches!(character, Outcome::Ok(_)) && stored {
             self.stats.users_setup.fetch_add(1, Ordering::Relaxed);
@@ -542,7 +624,11 @@ impl User {
 
     /// One party call of a `--party-hold-secs` run, when [`PartyHold::next`] names one.
     async fn party_tick(&mut self) {
-        let Some((op, body)) = self.party.as_ref().and_then(|party| party.next(Instant::now()).map(|op| (op, party.body(op)))) else {
+        let Some((op, body)) = self
+            .party
+            .as_ref()
+            .and_then(|party| party.next(Instant::now()).map(|op| (op, party.body(op))))
+        else {
             return;
         };
         let outcome = self.call(op.name(), body).await;
@@ -586,7 +672,10 @@ impl User {
     async fn mark_newest_read(&mut self) {
         loop {
             let page = self.call("notifications.list", mix::newest_notification_body()).await;
-            let newest = page.body().and_then(|body| body.get("items")?.get(0)?.get("id")?.as_str()).map(str::to_string);
+            let newest = page
+                .body()
+                .and_then(|body| body.get("items")?.get(0)?.get("id")?.as_str())
+                .map(str::to_string);
             if let Some(id) = newest {
                 self.call("notifications.markRead", mix::mark_read_body(&id)).await;
                 return;
@@ -600,7 +689,9 @@ impl User {
 
     async fn storage_put(&mut self) -> bool {
         self.writes += 1;
-        let written = self.call("storage.put", mix::storage_put_body(self.storage_version, self.writes)).await;
+        let written = self
+            .call("storage.put", mix::storage_put_body(self.storage_version, self.writes))
+            .await;
         self.storage_version = storage_version_after("storage.put", &written, self.storage_version);
         matches!(written, Outcome::Ok(_))
     }
@@ -684,7 +775,10 @@ impl RequesterLink {
     /// The requester runs as [`HoldRole::Requester`]: its accepter waits for the invite.
     pub fn confirm(&mut self) {
         self.confirmed = true;
-        self.pair.lock().expect("loadgen: a pair state lock is never poisoned").link = PairLink::Confirmed;
+        self.pair
+            .lock()
+            .expect("loadgen: a pair state lock is never poisoned")
+            .link = PairLink::Confirmed;
     }
 }
 
@@ -736,7 +830,17 @@ pub struct PartyHold {
 
 impl PartyHold {
     pub fn new(role: HoldRole, pair: Arc<Mutex<PairState>>, hold: Duration) -> PartyHold {
-        PartyHold { role, pair, hold, in_party: false, deadline: None, last_op: None, last_invite: None, invite_id: None, resync: false }
+        PartyHold {
+            role,
+            pair,
+            hold,
+            in_party: false,
+            deadline: None,
+            last_op: None,
+            last_invite: None,
+            invite_id: None,
+            resync: false,
+        }
     }
 
     /// The party call due at `now`, if any. Leaving at the deadline comes first, then a resync after
@@ -810,7 +914,12 @@ impl PartyHold {
                 self.last_op = Some(now);
                 self.last_invite = None;
                 if requester {
-                    *pair = PairState { link: pair.link, invited_at: None, joined: false, deadline: self.deadline };
+                    *pair = PairState {
+                        link: pair.link,
+                        invited_at: None,
+                        joined: false,
+                        deadline: self.deadline,
+                    };
                 }
             }
             PartyOp::Invite => {
@@ -818,7 +927,10 @@ impl PartyHold {
                 pair.invited_at = Some(now);
             }
             PartyOp::Invites => {
-                self.invite_id = body.get("invites").and_then(|list| list.get(0)?.get("invite_id")?.as_str()).map(str::to_string);
+                self.invite_id = body
+                    .get("invites")
+                    .and_then(|list| list.get(0)?.get("invite_id")?.as_str())
+                    .map(str::to_string);
             }
             PartyOp::Accept => {
                 self.in_party = true;
@@ -834,7 +946,11 @@ impl PartyHold {
             PartyOp::Get => {
                 self.resync = false;
                 let members = body.get("members").and_then(Value::as_array).map_or(0, Vec::len);
-                if body.get("party_id").and_then(Value::as_str).is_some_and(|id| !id.is_empty()) {
+                if body
+                    .get("party_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty())
+                {
                     self.in_party = true;
                     self.last_op = Some(now);
                     self.deadline = self.deadline.or(pair.deadline).or(Some(now));
@@ -857,7 +973,10 @@ impl PartyHold {
         if let HoldRole::Requester { .. } = self.role {
             self.last_invite = None;
             let mut pair = self.pair.lock().expect("loadgen: a pair state lock is never poisoned");
-            *pair = PairState { link: pair.link, ..PairState::default() };
+            *pair = PairState {
+                link: pair.link,
+                ..PairState::default()
+            };
         }
     }
 }
@@ -884,7 +1003,11 @@ pub fn storage_version_after(op: &str, outcome: &Outcome, current: i64) -> i64 {
     if op != "storage.get" && op != "storage.put" {
         return current;
     }
-    outcome.body().and_then(|body| body.get("version")).and_then(Value::as_i64).unwrap_or(current)
+    outcome
+        .body()
+        .and_then(|body| body.get("version"))
+        .and_then(Value::as_i64)
+        .unwrap_or(current)
 }
 
 fn string_at(outcome: &Outcome, path: &[&str]) -> Option<String> {

@@ -25,9 +25,9 @@ use crate::branch_names::{id_of, picker_names};
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, Opened, COUNT_BUDGET};
 use crate::gateway::review::{ListFilter, MergeRequest, NewMergeRequest, Review};
 use crate::gateway::{OpError, LOCK_PAGE, REVIEW_PAGE};
+use crate::lock_rows::{changed, held_within, HeldRow};
 use crate::lore::browse::BrowseError;
 use crate::lore::{BranchQuery, RepositoryId};
-use crate::lock_rows::{changed, held_within, HeldRow};
 use crate::manage_pages::Banner;
 use crate::markdown;
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
@@ -130,7 +130,12 @@ struct Locked {
 /// The branch named `name` of `opened`: from its listing, else, when the listing is cut, one read by name; none for a
 /// name no branch has.
 async fn branch_of(opened: &Opened<'_>, name: &str) -> Result<Option<Branch>, BrowseError> {
-    let listed = opened.branches.entries.iter().chain([&opened.default_branch]).find(|branch| branch.name == name);
+    let listed = opened
+        .branches
+        .entries
+        .iter()
+        .chain([&opened.default_branch])
+        .find(|branch| branch.name == name);
     if let Some(branch) = listed {
         return Ok(Some(branch.clone()));
     }
@@ -152,11 +157,18 @@ async fn branch_named(opened: &Opened<'_>, name: &str) -> Result<Option<String>,
 
 /// The first open merge request of `state` (`open` or `draft`) in `filter`'s repository from branch id `source` into
 /// `target`, among its first [`EXISTING_PAGES`] pages.
-async fn found_in(review: &Review<'_>, filter: ListFilter<'_>, source: &str, target: &str) -> Result<Option<MergeRequest>, OpError> {
+async fn found_in(
+    review: &Review<'_>,
+    filter: ListFilter<'_>,
+    source: &str,
+    target: &str,
+) -> Result<Option<MergeRequest>, OpError> {
     let mut cursor = String::new();
     for _ in 0..EXISTING_PAGES {
         let page = review.list(&filter, &cursor, REVIEW_PAGE).await?;
-        let pair = |mr: &MergeRequest| mr.source_branch.eq_ignore_ascii_case(source) && mr.target_branch.eq_ignore_ascii_case(target);
+        let pair = |mr: &MergeRequest| {
+            mr.source_branch.eq_ignore_ascii_case(source) && mr.target_branch.eq_ignore_ascii_case(target)
+        };
         if let Some(mr) = page.items.into_iter().find(pair) {
             return Ok(Some(mr));
         }
@@ -170,12 +182,25 @@ async fn found_in(review: &Review<'_>, filter: ListFilter<'_>, source: &str, tar
 
 /// The open merge request, a draft included, of `repository` (32 hex) from branch id `source` into `target`, read
 /// within [`COUNT_BUDGET`]; none when there is none among the pages read, or the read fails or runs late.
-async fn existing(portal: &Portal, session: &Session, repository: &str, source: &str, target: &str) -> Option<Existing> {
+async fn existing(
+    portal: &Portal,
+    session: &Session,
+    repository: &str,
+    source: &str,
+    target: &str,
+) -> Option<Existing> {
     let token = token(session).await;
     let review = portal.gateway.review(&token);
-    let of = |state: &'static str| ListFilter { repository, state, ..ListFilter::default() };
+    let of = |state: &'static str| ListFilter {
+        repository,
+        state,
+        ..ListFilter::default()
+    };
     let read = async {
-        match tokio::join!(found_in(&review, of("open"), source, target), found_in(&review, of("draft"), source, target)) {
+        match tokio::join!(
+            found_in(&review, of("open"), source, target),
+            found_in(&review, of("draft"), source, target)
+        ) {
             (Ok(Some(mr)), _) | (_, Ok(Some(mr))) => Ok(Some(mr)),
             (Err(error), _) | (_, Err(error)) => Err(error),
             _ => Ok(None),
@@ -220,7 +245,11 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
         let repository = RepositoryId::parse(id)?;
         held_within(portal, session, &repository, &source.name).await
     };
-    let (merged, held, existing) = tokio::join!(merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()), held, found);
+    let (merged, held, existing) = tokio::join!(
+        merge_diff(&opened.repo, target.latest.clone(), source.latest.clone()),
+        held,
+        found
+    );
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
@@ -228,19 +257,34 @@ async fn merging(portal: &Portal, session: &Session, id: &str, opened: &Opened<'
             (Mergeability::Unknown(Unknown::Failed), None)
         }
     };
-    let locked = held.map(|held| held.on(changed.as_ref())).filter(|held| !held.others.is_empty() || held.more).map(|held| {
-        let n = held.others.len();
-        let title = match (n, held.more) {
-            (1, false) => "1 file is locked by someone else".to_string(),
-            (n, false) => format!("{n} files are locked by others"),
-            (0, true) => format!("Files past the first {LOCK_PAGE} locks may be locked by others"),
-            (n, true) => format!("{n}+ files are locked by others"),
-        };
-        let now = now_ms();
-        let rows = held.others.into_iter().map(|lock| HeldRow::of(lock, |text| when(text, now))).collect();
-        Locked { title, rows, whole_branch: held.whole_branch }
-    });
-    Merging { merge: Some(Mergeable::from(mergeability)), locked, existing }
+    let locked = held
+        .map(|held| held.on(changed.as_ref()))
+        .filter(|held| !held.others.is_empty() || held.more)
+        .map(|held| {
+            let n = held.others.len();
+            let title = match (n, held.more) {
+                (1, false) => "1 file is locked by someone else".to_string(),
+                (n, false) => format!("{n} files are locked by others"),
+                (0, true) => format!("Files past the first {LOCK_PAGE} locks may be locked by others"),
+                (n, true) => format!("{n}+ files are locked by others"),
+            };
+            let now = now_ms();
+            let rows = held
+                .others
+                .into_iter()
+                .map(|lock| HeldRow::of(lock, |text| when(text, now)))
+                .collect();
+            Locked {
+                title,
+                rows,
+                whole_branch: held.whole_branch,
+            }
+        });
+    Merging {
+        merge: Some(Mergeable::from(mergeability)),
+        locked,
+        existing,
+    }
 }
 
 /// The form for repository `id` over `model`'s values, with `status`; a repository the user cannot read is its page.
@@ -253,14 +297,38 @@ async fn render(portal: &Portal, session: &Session, id: &str, model: NewPage, st
 
 /// The form for `opened` (repository `id`) over `model`'s values, with `status`, the mergeable badge and the locked
 /// panel of its branches.
-async fn filled(portal: &Portal, session: &Session, id: &str, opened: &Opened<'_>, model: NewPage, status: StatusCode) -> Response {
-    let base = if model.base.is_empty() { opened.default_branch.name.clone() } else { model.base.clone() };
+async fn filled(
+    portal: &Portal,
+    session: &Session,
+    id: &str,
+    opened: &Opened<'_>,
+    model: NewPage,
+    status: StatusCode,
+) -> Response {
+    let base = if model.base.is_empty() {
+        opened.default_branch.name.clone()
+    } else {
+        model.base.clone()
+    };
     let view = opened.view(portal);
     let names = picker_names(&opened.default_branch, &opened.branches.entries);
-    let compare_href = format!("{}/compare?base={}&head={}", view.href, query_value(&base), query_value(&model.head));
+    let compare_href = format!(
+        "{}/compare?base={}&head={}",
+        view.href,
+        query_value(&base),
+        query_value(&model.head)
+    );
     let label_chips = comma_list(&model.labels);
-    let preview = if model.previewing { markdown::render(&model.description, &view.href, "", "") } else { String::new() };
-    let Merging { merge, locked, existing } = merging(portal, session, id, opened, &base, &model.head).await;
+    let preview = if model.previewing {
+        markdown::render(&model.description, &view.href, "", "")
+    } else {
+        String::new()
+    };
+    let Merging {
+        merge,
+        locked,
+        existing,
+    } = merging(portal, session, id, opened, &base, &model.head).await;
     let model = NewPage {
         title: format!("New merge request · {}", view.name),
         user: signed_in(portal, Some(session)).await,
@@ -291,7 +359,18 @@ async fn view(
     params: Result<Query<NewParams>, QueryRejection>,
 ) -> Response {
     let NewParams { base, head } = params.map(|Query(params)| params).unwrap_or_default();
-    render(&portal, &session, &id, NewPage { base, head, ..NewPage::default() }, StatusCode::OK).await
+    render(
+        &portal,
+        &session,
+        &id,
+        NewPage {
+            base,
+            head,
+            ..NewPage::default()
+        },
+        StatusCode::OK,
+    )
+    .await
 }
 
 async fn create(
@@ -304,7 +383,10 @@ async fn create(
         return refusal;
     }
     if let Some(show) = form.show.clone() {
-        let model = NewPage { previewing: show == "preview", ..kept(form, None, String::new()) };
+        let model = NewPage {
+            previewing: show == "preview",
+            ..kept(form, None, String::new())
+        };
         return render(&portal, &session, &id, model, StatusCode::OK).await;
     }
     let Some(repository) = RepositoryId::parse(&id).map(|id| id.hex()) else {
@@ -337,7 +419,9 @@ async fn create(
     };
     let token = token(&session).await;
     let error = match portal.gateway.review(&token).create(&new).await {
-        Ok(created) => return Redirect::to(&format!("/r/{repository}/mr/{}", encode_path(&created.id))).into_response(),
+        Ok(created) => {
+            return Redirect::to(&format!("/r/{repository}/mr/{}", encode_path(&created.id))).into_response()
+        }
         Err(error) => error,
     };
     let open_href = match &error {
@@ -348,7 +432,15 @@ async fn create(
         Ok(refused) => refused,
         Err(page) => return *page,
     };
-    filled(&portal, &session, &id, &opened, kept(form, Some(banner), open_href), status).await
+    filled(
+        &portal,
+        &session,
+        &id,
+        &opened,
+        kept(form, Some(banner), open_href),
+        status,
+    )
+    .await
 }
 
 /// The form over the values `form` sent, with `banner` and `open_href`.

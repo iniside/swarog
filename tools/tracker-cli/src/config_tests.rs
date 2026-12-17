@@ -3,7 +3,12 @@ use crate::test_support::{profile, run, TempDir};
 
 #[test]
 fn root_prefers_tracker_config_dir() {
-    let env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", "/cfg"), ("APPDATA", "/a"), ("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")]);
+    let env = Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", "/cfg"),
+        ("APPDATA", "/a"),
+        ("XDG_CONFIG_HOME", "/x"),
+        ("HOME", "/h"),
+    ]);
     assert_eq!(root(&env).unwrap(), PathBuf::from("/cfg"));
 }
 
@@ -13,14 +18,25 @@ fn root_falls_back_by_platform_then_home() {
     let base = if cfg!(windows) { "/a" } else { "/x" };
     assert_eq!(root(&all).unwrap(), Path::new(base).join("swarog-tracker"));
     let home = Env::from_pairs(&[("TRACKER_CONFIG_DIR", ""), ("HOME", "/h")]);
-    assert_eq!(root(&home).unwrap(), Path::new("/h").join(".config").join("swarog-tracker"));
+    assert_eq!(
+        root(&home).unwrap(),
+        Path::new("/h").join(".config").join("swarog-tracker")
+    );
     assert!(matches!(root(&Env::default()), Err(Fail::Failed { .. })));
 }
 
 fn add(dir: &TempDir, name: &str, extra: &[&str]) -> (i32, String, String) {
     let key = dir.path.join(format!("{name}.key"));
     fs::write(&key, "secret-key\n").unwrap();
-    let mut argv = vec!["profile", "add", name, "--gateway", "http://127.0.0.1:1/", "--api-key-file", key.to_str().unwrap()];
+    let mut argv = vec![
+        "profile",
+        "add",
+        name,
+        "--gateway",
+        "http://127.0.0.1:1/",
+        "--api-key-file",
+        key.to_str().unwrap(),
+    ];
     argv.extend_from_slice(extra);
     run(&dir.env(), &argv)
 }
@@ -39,7 +55,10 @@ fn profile_add_stores_the_profile_and_the_first_becomes_default() {
     let (code, _, err) = add(&dir, "bot", &["--client-id", "other-cli", "--project", "TRK"]);
     assert_eq!(code, 0, "{err}");
     let bot = store.profile("bot").unwrap().unwrap();
-    assert_eq!((bot.client_id.as_str(), bot.project.as_deref()), ("other-cli", Some("TRK")));
+    assert_eq!(
+        (bot.client_id.as_str(), bot.project.as_deref()),
+        ("other-cli", Some("TRK"))
+    );
     assert_eq!(store.settings().unwrap().default_profile.as_deref(), Some("me"));
 }
 
@@ -61,7 +80,14 @@ fn profile_add_usage_errors_exit_2() {
     assert_eq!(add(&dir, "../x", &[]).0, 2);
     assert_eq!(add(&dir, "me", &["--model", "x"]).0, 2);
     assert_eq!(add(&dir, "me", &["extra"]).0, 2);
-    assert_eq!(run(&env, &["profile", "add", "me", "--gateway", "ftp://x", "--api-key-file", "k"]).0, 2);
+    assert_eq!(
+        run(
+            &env,
+            &["profile", "add", "me", "--gateway", "ftp://x", "--api-key-file", "k"]
+        )
+        .0,
+        2
+    );
     assert_eq!(run(&env, &["profile", "nope"]).0, 2);
     assert!(dir.store().profile_names().unwrap().is_empty());
 }
@@ -80,7 +106,12 @@ fn profile_list_and_use() {
     assert!(!out.contains("secret-key"), "{out}");
     let listed: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(listed["default"], "bot");
-    let names: Vec<_> = listed["profiles"].as_array().unwrap().iter().map(|row| row["name"].as_str().unwrap()).collect();
+    let names: Vec<_> = listed["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["bot", "me"]);
     assert_eq!(listed["profiles"][0]["logged_in"], false);
 
@@ -100,7 +131,11 @@ fn profile_use_refuses_an_unknown_profile() {
 }
 
 fn selected(env: &Env, flag: Option<&str>, store: &Store) -> Result<String, Fail> {
-    let ctx = Ctx { env, json: false, profile: flag.map(str::to_string) };
+    let ctx = Ctx {
+        env,
+        json: false,
+        profile: flag.map(str::to_string),
+    };
     select(&ctx, store).map(|(name, _)| name)
 }
 
@@ -122,18 +157,28 @@ fn select_takes_the_flag_then_the_env_then_the_default() {
 fn a_missing_profile_refuses_and_never_falls_back() {
     let dir = TempDir::new();
     let store = dir.store();
-    assert!(matches!(selected(&dir.env(), None, &store), Err(Fail::Failed { message, .. }) if message.contains("no profile chosen")));
+    assert!(
+        matches!(selected(&dir.env(), None, &store), Err(Fail::Failed { message, .. }) if message.contains("no profile chosen"))
+    );
 
     assert_eq!(add(&dir, "me", &[]).0, 0);
     let path = dir.path.to_str().unwrap();
     let ghost_env = Env::from_pairs(&[("TRACKER_CONFIG_DIR", path), ("TRACKER_PROFILE", "ghost")]);
-    assert!(matches!(selected(&ghost_env, None, &store), Err(Fail::Failed { message, .. }) if message.contains("ghost")));
-    assert!(matches!(selected(&dir.env(), Some("ghost"), &store), Err(Fail::Failed { message, .. }) if message.contains("ghost")));
+    assert!(
+        matches!(selected(&ghost_env, None, &store), Err(Fail::Failed { message, .. }) if message.contains("ghost"))
+    );
+    assert!(
+        matches!(selected(&dir.env(), Some("ghost"), &store), Err(Fail::Failed { message, .. }) if message.contains("ghost"))
+    );
 }
 
 fn set_key(dir: &TempDir, profile: Option<&str>, input: &str, rest: &[&str]) -> Result<(), Fail> {
     let env = dir.env();
-    let ctx = Ctx { env: &env, json: false, profile: profile.map(str::to_string) };
+    let ctx = Ctx {
+        env: &env,
+        json: false,
+        profile: profile.map(str::to_string),
+    };
     let args = args::parse(&[]).unwrap();
     set_key_from(&ctx, &args, rest, &mut input.as_bytes(), &mut Vec::new())
 }
@@ -159,7 +204,10 @@ fn set_key_refuses_an_empty_stdin_and_an_argument() {
     let dir = TempDir::new();
     assert_eq!(add(&dir, "me", &[]).0, 0);
     assert!(matches!(set_key(&dir, Some("me"), "\n", &[]), Err(Fail::Failed { .. })));
-    assert!(matches!(set_key(&dir, Some("me"), "k\n", &["the-key"]), Err(Fail::Usage(_))));
+    assert!(matches!(
+        set_key(&dir, Some("me"), "k\n", &["the-key"]),
+        Err(Fail::Usage(_))
+    ));
     assert_eq!(run(&dir.env(), &["profile", "set-key", "the-key"]).0, 2);
     assert_eq!(dir.store().profile("me").unwrap().unwrap().api_key, "secret-key");
 }
@@ -168,7 +216,9 @@ fn set_key_refuses_an_empty_stdin_and_an_argument() {
 fn require_own_key_names_the_remedy() {
     let mut inherited = profile("http://x");
     inherited.api_key_inherited = true;
-    assert!(matches!(require_own_key(&inherited), Err(Fail::Failed { message, .. }) if message == "set this profile's own key: tracker profile set-key"));
+    assert!(
+        matches!(require_own_key(&inherited), Err(Fail::Failed { message, .. }) if message == "set this profile's own key: tracker profile set-key")
+    );
 }
 
 impl Profile {
@@ -193,6 +243,9 @@ fn written_files_and_created_dirs_are_private() {
 
 #[test]
 fn a_profile_name_ending_in_lore_is_refused() {
-    assert!(valid_name("bot.lore").is_err(), "its tokens would be profile `bot`'s Lore slot");
+    assert!(
+        valid_name("bot.lore").is_err(),
+        "its tokens would be profile `bot`'s Lore slot"
+    );
     assert!(valid_name("bot.lorex").is_ok());
 }

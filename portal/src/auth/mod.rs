@@ -35,7 +35,10 @@ pub(crate) struct Timeouts {
 }
 
 impl Timeouts {
-    pub(crate) const DEFAULT: Timeouts = Timeouts { connect: Duration::from_secs(5), request: Duration::from_secs(10) };
+    pub(crate) const DEFAULT: Timeouts = Timeouts {
+        connect: Duration::from_secs(5),
+        request: Duration::from_secs(10),
+    };
 }
 
 /// The longest lifetime the portal takes from an issuer's `expires_in`; a larger one is cut to it.
@@ -123,11 +126,7 @@ const NOT_NOW: [&str; 2] = ["temporarily_unavailable", "slow_down"];
 /// What a non-success answer from the issuer's `endpoint` means. A 5xx, a 429, or an OAuth
 /// error in [`NOT_NOW`] (whatever the status) is an outage, never a refusal (D4 erratum, owner
 /// decision Q7); any other OAuth error is a refusal; an answer with no OAuth error is `no_body`.
-async fn failure(
-    endpoint: &str,
-    response: reqwest::Response,
-    no_body: impl FnOnce(String) -> AuthError,
-) -> AuthError {
+async fn failure(endpoint: &str, response: reqwest::Response, no_body: impl FnOnce(String) -> AuthError) -> AuthError {
     let status = response.status();
     let outage = || AuthError::Unreachable(format!("{endpoint} answered {status}"));
     if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -160,15 +159,26 @@ impl Issuer {
             .timeout(timeouts.request)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Issuer { http, discovery: OnceCell::new() })
+        Ok(Issuer {
+            http,
+            discovery: OnceCell::new(),
+        })
     }
 
     /// The discovery document, fetched once; its `issuer` must be the configured one.
     async fn discovery(&self, config: &Config) -> Result<&Discovery, AuthError> {
         self.discovery
             .get_or_try_init(|| async {
-                let url = format!("{}/.well-known/openid-configuration", config.issuer.as_str().trim_end_matches('/'));
-                let found: Discovery = forward(self.http.get(url)).send().await?.error_for_status()?.json().await?;
+                let url = format!(
+                    "{}/.well-known/openid-configuration",
+                    config.issuer.as_str().trim_end_matches('/')
+                );
+                let found: Discovery = forward(self.http.get(url))
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .json()
+                    .await?;
                 if found.issuer != config.issuer.as_str() {
                     return Err(AuthError::Invalid(format!("discovery names issuer {:?}", found.issuer)));
                 }
@@ -208,14 +218,21 @@ impl Issuer {
         ];
         let tokens = self.token_call(config, &grant).await?;
         let discovery = self.discovery(config).await?;
-        let id_token = tokens.id_token.as_deref().ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
+        let id_token = tokens
+            .id_token
+            .as_deref()
+            .ok_or_else(|| AuthError::Invalid("no id_token".into()))?;
         let signed_in = self.check_id_token(config, discovery, id_token, &login.nonce).await?;
         Ok((tokens, signed_in))
     }
 
     /// A new login for `refresh_token`; the answer's refresh token replaces it when present.
     pub(crate) async fn refresh(&self, config: &Config, refresh_token: &str) -> Result<Tokens, AuthError> {
-        self.token_call(config, &[("grant_type", "refresh_token"), ("refresh_token", refresh_token)]).await
+        self.token_call(
+            config,
+            &[("grant_type", "refresh_token"), ("refresh_token", refresh_token)],
+        )
+        .await
     }
 
     /// The login `access_token` exchanged for a token of the one `resource` (a URL the issuer's
@@ -243,7 +260,8 @@ impl Issuer {
         resource: &str,
     ) -> Result<Tokens, AuthError> {
         let grant = [("grant_type", "client_credentials"), ("resource", resource)];
-        self.token_call_as(config, (&client.id, client.secret.expose()), &grant).await
+        self.token_call_as(config, (&client.id, client.secret.expose()), &grant)
+            .await
     }
 
     /// Revokes `refresh_token` and with it its token family (RFC 7009).
@@ -266,7 +284,8 @@ impl Issuer {
 
     /// One call to the token endpoint with `grant` and the portal's own client credentials.
     async fn token_call(&self, config: &Config, grant: &[(&str, &str)]) -> Result<Tokens, AuthError> {
-        self.token_call_as(config, (&config.client_id, config.client_secret.expose()), grant).await
+        self.token_call_as(config, (&config.client_id, config.client_secret.expose()), grant)
+            .await
     }
 
     /// One call to the token endpoint with `grant` and `client`'s id and secret: the tokens, the
@@ -302,14 +321,25 @@ impl Issuer {
         if header.alg != Algorithm::ES256 || header.typ.as_deref() != Some("JWT") {
             return Err(invalid("not an ES256 JWT"));
         }
-        let keys: JwkSet = forward(self.http.get(&discovery.jwks_uri)).send().await?.error_for_status()?.json().await?;
-        let jwk = header.kid.as_deref().and_then(|kid| keys.find(kid)).ok_or_else(|| invalid("unknown kid"))?;
+        let keys: JwkSet = forward(self.http.get(&discovery.jwks_uri))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let jwk = header
+            .kid
+            .as_deref()
+            .and_then(|kid| keys.find(kid))
+            .ok_or_else(|| invalid("unknown kid"))?;
         let key = DecodingKey::from_jwk(jwk).map_err(|e| invalid(&e.to_string()))?;
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[&discovery.issuer]);
         validation.set_audience(&[&config.client_id]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        let claims = decode::<IdClaims>(id_token, &key, &validation).map_err(|e| invalid(&e.to_string()))?.claims;
+        let claims = decode::<IdClaims>(id_token, &key, &validation)
+            .map_err(|e| invalid(&e.to_string()))?
+            .claims;
         if claims.nonce.as_deref() != Some(nonce) {
             return Err(invalid("nonce mismatch"));
         }
@@ -320,6 +350,10 @@ impl Issuer {
             return Err(invalid("empty preferred_username"));
         }
         let sid = claims.sid.filter(|s| !s.is_empty());
-        Ok(SignedIn { user_id: claims.sub, handle: claims.preferred_username, sid })
+        Ok(SignedIn {
+            user_id: claims.sub,
+            handle: claims.preferred_username,
+            sid,
+        })
     }
 }

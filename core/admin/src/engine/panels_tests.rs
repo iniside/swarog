@@ -115,7 +115,12 @@ fn props() -> Primitive {
         row: false,
         label: None,
     };
-    Primitive::PropertyList(PropertyList { items: vec![("Level".to_string(), cell)], columns: 1, item: None, code: None })
+    Primitive::PropertyList(PropertyList {
+        items: vec![("Level".to_string(), cell)],
+        columns: 1,
+        item: None,
+        code: None,
+    })
 }
 
 fn tile(unit: Option<&str>) -> Primitive {
@@ -147,11 +152,29 @@ fn form() -> FormSpec {
 }
 
 /// An engine serving module "m" (`decl` and `actions`) from one source, as a split peer.
-async fn single(decl: ContributionDecl, actions: Vec<ActionDecl>, writes: bool, reply: Reply) -> (Engine, Arc<Scripted>) {
-    let manifest = Manifest { module: "m".to_string(), contributions: vec![decl], actions, writes, ..Manifest::default() };
-    let scripted = Arc::new(Scripted { manifest, reply: Mutex::new(reply), calls: AtomicU32::new(0) });
+async fn single(
+    decl: ContributionDecl,
+    actions: Vec<ActionDecl>,
+    writes: bool,
+    reply: Reply,
+) -> (Engine, Arc<Scripted>) {
+    let manifest = Manifest {
+        module: "m".to_string(),
+        contributions: vec![decl],
+        actions,
+        writes,
+        ..Manifest::default()
+    };
+    let scripted = Arc::new(Scripted {
+        manifest,
+        reply: Mutex::new(reply),
+        calls: AtomicU32::new(0),
+    });
     let provider: Arc<dyn controlplane::Provider> = scripted.clone();
-    let source = Source { peer: "m-svc".to_string(), face: Arc::new(controlplane::LocalFace::new(vec![provider])) };
+    let source = Source {
+        peer: "m-svc".to_string(),
+        face: Arc::new(controlplane::LocalFace::new(vec![provider])),
+    };
     let engine = Engine::new();
     engine.install(Snapshot::seeded(vec![source], None));
     refresh_once(&engine).await;
@@ -174,7 +197,10 @@ fn query(decl: &ContributionDecl, range: Option<TimeRange>) -> PanelQuery {
 }
 
 async fn resolve_as(engine: &Engine, role: Role, decl: &ContributionDecl) -> PanelView {
-    let operator = Operator { login: "ops".to_string(), role };
+    let operator = Operator {
+        login: "ops".to_string(),
+        role,
+    };
     super::resolve(engine, &engine.snapshot(), &operator, "m", decl, query(decl, None)).await
 }
 
@@ -186,7 +212,10 @@ async fn resolve_admin(engine: &Engine, decl: &ContributionDecl) -> PanelView {
 /// with a fresh cached copy it is stale on that copy, the deadline kept as its error.
 #[tokio::test(start_paused = true)]
 async fn a_panel_past_its_deadline_is_an_error_or_stale_on_a_fresh_copy() {
-    let cold = ContributionDecl { deadline_ms: 50, ..panel("load", Role::Viewer) };
+    let cold = ContributionDecl {
+        deadline_ms: 50,
+        ..panel("load", Role::Viewer)
+    };
     let (engine, scripted) = single(cold.clone(), Vec::new(), true, Reply::Hang).await;
     let view = resolve_admin(&engine, &cold).await;
     assert_eq!(view.state, PanelState::Error);
@@ -194,16 +223,26 @@ async fn a_panel_past_its_deadline_is_an_error_or_stale_on_a_fresh_copy() {
     assert_eq!(view.error.as_deref(), Some("deadline of 50ms elapsed"));
     assert_eq!(scripted.calls(), 1);
 
-    let warm = ContributionDecl { cache_ttl_s: Some(3600), ..cold };
+    let warm = ContributionDecl {
+        cache_ttl_s: Some(3600),
+        ..cold
+    };
     let (engine, scripted) = single(warm.clone(), Vec::new(), true, body(props())).await;
-    assert_eq!(resolve_admin(&engine, &warm).await.state, PanelState::Ok, "the first answer is cached");
+    assert_eq!(
+        resolve_admin(&engine, &warm).await.state,
+        PanelState::Ok,
+        "the first answer is cached"
+    );
     scripted.reply(Reply::Hang);
     let view = resolve_admin(&engine, &warm).await;
     assert_eq!(view.state, PanelState::Stale);
     assert_eq!(view.body.map(|b| b.primitive), Some(props()), "the cached copy");
     assert_eq!(view.error.as_deref(), Some("deadline of 50ms elapsed"));
     assert!(view.age_s.is_some());
-    assert!(view.last_value.is_none(), "a stale panel shows its copy, never a last value");
+    assert!(
+        view.last_value.is_none(),
+        "a stale panel shows its copy, never a last value"
+    );
 }
 
 /// An operator below the contribution's `min_role` gets `denied` and the provider is never
@@ -225,14 +264,24 @@ async fn a_role_below_min_role_is_denied_with_no_provider_call() {
 #[tokio::test]
 async fn a_not_found_answer_is_empty_and_another_error_is_an_error() {
     let decl = panel("load", Role::Viewer);
-    let (engine, scripted) = single(decl.clone(), Vec::new(), true, Reply::Fail(opsapi::Error::not_found("gone"))).await;
+    let (engine, scripted) = single(
+        decl.clone(),
+        Vec::new(),
+        true,
+        Reply::Fail(opsapi::Error::not_found("gone")),
+    )
+    .await;
     let view = resolve_admin(&engine, &decl).await;
     assert_eq!(view.state, PanelState::Empty);
     assert!(view.body.is_none() && view.error.is_none(), "{:?}", view.error);
     scripted.reply(Reply::Fail(opsapi::Error::unavailable("down")));
     let view = resolve_admin(&engine, &decl).await;
     assert_eq!(view.state, PanelState::Error);
-    assert!(view.error.as_deref().is_some_and(|e| e.contains("down")), "{:?}", view.error);
+    assert!(
+        view.error.as_deref().is_some_and(|e| e.contains("down")),
+        "{:?}",
+        view.error
+    );
 }
 
 /// On a module with `writes: false`: a panel without a write affordance, or whose only tool
@@ -241,10 +290,20 @@ async fn a_not_found_answer_is_empty_and_another_error_is_an_error() {
 #[tokio::test]
 async fn a_writes_false_panel_is_readonly_only_with_a_write_affordance() {
     let decl = panel("load", Role::Viewer);
-    let link = Then::Link(Link::Page { module: "m".to_string(), page: "p".to_string(), params: BTreeMap::new() });
+    let link = Then::Link(Link::Page {
+        module: "m".to_string(),
+        page: "p".to_string(),
+        params: BTreeMap::new(),
+    });
     let cases: Vec<(&str, Vec<ActionDecl>, Primitive, bool, PanelState)> = vec![
         ("no action", Vec::new(), props(), false, PanelState::Ok),
-        ("a link tool", vec![action("open", ActionPoint::PanelTool("load".to_string()), link)], props(), false, PanelState::Ok),
+        (
+            "a link tool",
+            vec![action("open", ActionPoint::PanelTool("load".to_string()), link)],
+            props(),
+            false,
+            PanelState::Ok,
+        ),
         (
             "a panel form action",
             vec![action("save", ActionPoint::PanelForm("load".to_string()), Then::Invoke)],
@@ -252,8 +311,20 @@ async fn a_writes_false_panel_is_readonly_only_with_a_write_affordance() {
             false,
             PanelState::Readonly,
         ),
-        ("a form body", Vec::new(), Primitive::Form(form()), false, PanelState::Readonly),
-        ("a form body on a writing module", Vec::new(), Primitive::Form(form()), true, PanelState::Ok),
+        (
+            "a form body",
+            Vec::new(),
+            Primitive::Form(form()),
+            false,
+            PanelState::Readonly,
+        ),
+        (
+            "a form body on a writing module",
+            Vec::new(),
+            Primitive::Form(form()),
+            true,
+            PanelState::Ok,
+        ),
     ];
     for (what, actions, primitive, writes, want) in cases {
         let (engine, _) = single(decl.clone(), actions, writes, body(primitive)).await;
@@ -266,7 +337,10 @@ async fn a_writes_false_panel_is_readonly_only_with_a_write_affordance() {
 /// is an error showing the copy's value and unit; a non-tile expired copy shows no value.
 #[tokio::test]
 async fn a_failed_kpi_tile_is_stale_on_a_fresh_copy_and_an_error_with_an_expired_value() {
-    let fresh = ContributionDecl { cache_ttl_s: Some(3600), ..panel("users", Role::Viewer) };
+    let fresh = ContributionDecl {
+        cache_ttl_s: Some(3600),
+        ..panel("users", Role::Viewer)
+    };
     let (engine, scripted) = single(fresh.clone(), Vec::new(), true, body(tile(Some("k")))).await;
     assert_eq!(resolve_admin(&engine, &fresh).await.state, PanelState::Ok);
     scripted.reply(Reply::Fail(opsapi::Error::internal("boom")));
@@ -276,7 +350,10 @@ async fn a_failed_kpi_tile_is_stale_on_a_fresh_copy_and_an_error_with_an_expired
     assert!(view.last_value.is_none());
 
     // A zero ttl expires the copy as it is written, so the next failure reads it expired.
-    let expired = ContributionDecl { cache_ttl_s: Some(0), ..fresh };
+    let expired = ContributionDecl {
+        cache_ttl_s: Some(0),
+        ..fresh
+    };
     for (unit, want) in [(Some("k"), "12 k"), (None, "12")] {
         let (engine, scripted) = single(expired.clone(), Vec::new(), true, body(tile(unit))).await;
         assert_eq!(resolve_admin(&engine, &expired).await.state, PanelState::Ok);
@@ -304,9 +381,17 @@ fn a_cached_copy_is_fresh_then_expired_then_gone_after_an_hour() {
     cache.put("k".to_string(), PanelBody::new(tile(None)), ttl);
     let fetched = cache.entries["k"].1;
     assert!(matches!(cache.get("k", fetched), Some(Cached::Fresh(_, _))));
-    assert!(matches!(cache.get("k", fetched + ttl), Some(Cached::Expired(_, _))), "the ttl is exclusive");
-    assert!(matches!(cache.get("k", fetched + LAST_VALUE_MAX_AGE), Some(Cached::Expired(_, _))));
-    assert!(cache.get("k", fetched + LAST_VALUE_MAX_AGE + Duration::from_secs(1)).is_none());
+    assert!(
+        matches!(cache.get("k", fetched + ttl), Some(Cached::Expired(_, _))),
+        "the ttl is exclusive"
+    );
+    assert!(matches!(
+        cache.get("k", fetched + LAST_VALUE_MAX_AGE),
+        Some(Cached::Expired(_, _))
+    ));
+    assert!(cache
+        .get("k", fetched + LAST_VALUE_MAX_AGE + Duration::from_secs(1))
+        .is_none());
     assert!(cache.get("other", fetched).is_none());
 }
 
@@ -344,24 +429,41 @@ fn an_absent_range_shares_the_24h_cache_key_and_each_range_keys_apart() {
 /// a failed answer to a search falls back to that search's copy, never another's.
 #[tokio::test]
 async fn each_search_keys_its_own_cached_copy() {
-    let decl = ContributionDecl { cache_ttl_s: Some(3600), ..panel("load", Role::Viewer) };
+    let decl = ContributionDecl {
+        cache_ttl_s: Some(3600),
+        ..panel("load", Role::Viewer)
+    };
     let (engine, scripted) = single(decl.clone(), Vec::new(), true, body(props())).await;
-    let operator = Operator { login: "ops".to_string(), role: Role::Admin };
-    let searched = |text: &str| PanelQuery { search: Some(text.to_string()), ..query(&decl, None) };
+    let operator = Operator {
+        login: "ops".to_string(),
+        role: Role::Admin,
+    };
+    let searched = |text: &str| PanelQuery {
+        search: Some(text.to_string()),
+        ..query(&decl, None)
+    };
     let view = super::resolve(&engine, &engine.snapshot(), &operator, "m", &decl, searched("a")).await;
     assert_eq!(view.body.map(|b| b.primitive), Some(props()));
     assert_eq!(scripted.calls(), 1);
 
     scripted.reply(body(tile(None)));
     let view = super::resolve(&engine, &engine.snapshot(), &operator, "m", &decl, searched("b")).await;
-    assert_eq!(view.body.map(|b| b.primitive), Some(tile(None)), "another search is another key");
+    assert_eq!(
+        view.body.map(|b| b.primitive),
+        Some(tile(None)),
+        "another search is another key"
+    );
     assert_eq!(scripted.calls(), 2);
 
     scripted.reply(Reply::Fail(opsapi::Error::internal("boom")));
     for (text, want) in [("a", props()), ("b", tile(None))] {
         let view = super::resolve(&engine, &engine.snapshot(), &operator, "m", &decl, searched(text)).await;
         assert_eq!(view.state, PanelState::Stale, "search {text}");
-        assert_eq!(view.body.map(|b| b.primitive), Some(want), "search {text} falls back to its own copy");
+        assert_eq!(
+            view.body.map(|b| b.primitive),
+            Some(want),
+            "search {text} falls back to its own copy"
+        );
     }
     assert_eq!(scripted.calls(), 4);
 }
@@ -369,7 +471,10 @@ async fn each_search_keys_its_own_cached_copy() {
 /// The module's banner shows in `ok` and `readonly` only.
 #[test]
 fn the_module_banner_shows_only_in_ok_and_readonly() {
-    let banner = Banner { tone: Tone::Info, text: "maintenance".to_string() };
+    let banner = Banner {
+        tone: Tone::Info,
+        text: "maintenance".to_string(),
+    };
     let states = [
         (PanelState::Ok, true),
         (PanelState::Readonly, true),

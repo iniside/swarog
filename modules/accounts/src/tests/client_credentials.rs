@@ -22,11 +22,18 @@ fn resource_audience() -> String {
 }
 
 fn wildcard() -> ResourceGrant {
-    ResourceGrant { resource_id: "urc-*".to_string(), permission: vec!["read".to_string(), "write".to_string()] }
+    ResourceGrant {
+        resource_id: "urc-*".to_string(),
+        permission: vec!["read".to_string(), "write".to_string()],
+    }
 }
 
 fn granted(audience: &str, grant: ResourceGrant) -> Answer {
-    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant })
+    Answer::Access(ResourceAccess::Granted {
+        audience: audience.to_string(),
+        root_domains: Vec::new(),
+        grant,
+    })
 }
 
 /// A form, the error it is answered and the case's name.
@@ -48,7 +55,13 @@ async fn setup(pool: &PgPool, answer: Answer) -> Setup {
     assert!(svc.authz.set(query).is_ok(), "a fresh service holds no authz query");
     let base = serve_default(svc.clone()).await;
     let client_id = token_client(pool, &[CLIENT_CREDENTIALS], true).await;
-    Setup { _ctx: ctx, svc, base, fake, client_id }
+    Setup {
+        _ctx: ctx,
+        svc,
+        base,
+        fake,
+        client_id,
+    }
 }
 
 impl Setup {
@@ -60,7 +73,10 @@ impl Setup {
     }
 
     fn principal(&self) -> Principal {
-        Principal { kind: PrincipalKind::Client, id: self.client_id.clone() }
+        Principal {
+            kind: PrincipalKind::Client,
+            id: self.client_id.clone(),
+        }
     }
 
     fn nothing_asked(&self) -> bool {
@@ -77,8 +93,11 @@ async fn a_granted_audience_mints_a_service_token_of_the_client() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
     let root_domains = vec!["lore.example".to_string(), "example.net".to_string()];
-    let answer =
-        ResourceAccess::Granted { audience: audience.clone(), root_domains: root_domains.clone(), grant: wildcard() };
+    let answer = ResourceAccess::Granted {
+        audience: audience.clone(),
+        root_domains: root_domains.clone(),
+        grant: wildcard(),
+    };
     let s = setup(&pool, Answer::Access(answer)).await;
 
     let resp = s.post(&[("audience", audience.as_str())]).await;
@@ -95,7 +114,17 @@ async fn a_granted_audience_mints_a_service_token_of_the_client() {
     let claims = unverified_claims(token);
     let mut names: Vec<&str> = claims.as_object().unwrap().keys().map(String::as_str).collect();
     names.sort_unstable();
-    let want = ["aud", "client_id", "exp", "iat", "is_service_account", "iss", "resources", "root_domains", "sub"];
+    let want = [
+        "aud",
+        "client_id",
+        "exp",
+        "iat",
+        "is_service_account",
+        "iss",
+        "resources",
+        "root_domains",
+        "sub",
+    ];
     assert_eq!(names, want);
     assert_eq!(claims["iss"], s.svc.tokens.issuer());
     assert_eq!(claims["sub"], s.client_id.as_str());
@@ -110,7 +139,10 @@ async fn a_granted_audience_mints_a_service_token_of_the_client() {
     assert_eq!(body["expires_in"].as_i64().unwrap(), lives);
     assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())]);
     assert!(s.fake.asked().is_empty(), "no resource_access: {:?}", s.fake.asked());
-    assert!(s.svc.tokens.verify_access(token).await.unwrap().is_none(), "never a Swarog bearer");
+    assert!(
+        s.svc.tokens.verify_access(token).await.unwrap().is_none(),
+        "never a Swarog bearer"
+    );
 
     delete_client(&pool, &s.client_id).await;
 }
@@ -121,17 +153,27 @@ async fn a_granted_audience_mints_a_service_token_of_the_client() {
 async fn a_granted_resource_mints_its_entry() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
-    let entry = ResourceGrant { resource_id: "urc-0123abcd".to_string(), permission: vec!["read".to_string()] };
+    let entry = ResourceGrant {
+        resource_id: "urc-0123abcd".to_string(),
+        permission: vec!["read".to_string()],
+    };
     let s = setup(&pool, granted(&audience, entry)).await;
 
     let resp = s.post(&[("resource", RESOURCE)]).await;
     assert_eq!(resp.status(), 200);
     let claims = unverified_claims(json(resp).await["access_token"].as_str().unwrap());
     assert_eq!(claims["aud"], audience.as_str());
-    assert_eq!(claims["resources"], serde_json::json!([{ "resource_id": "urc-0123abcd", "permission": ["read"] }]));
+    assert_eq!(
+        claims["resources"],
+        serde_json::json!([{ "resource_id": "urc-0123abcd", "permission": ["read"] }])
+    );
     assert_eq!(claims["sub"], s.client_id.as_str());
     assert_eq!(s.fake.asked(), [(s.principal(), RESOURCE.to_string())]);
-    assert!(s.fake.asked_audience().is_empty(), "no audience_access: {:?}", s.fake.asked_audience());
+    assert!(
+        s.fake.asked_audience().is_empty(),
+        "no audience_access: {:?}",
+        s.fake.asked_audience()
+    );
 
     delete_client(&pool, &s.client_id).await;
 }
@@ -145,10 +187,30 @@ async fn each_authz_answer_maps_to_its_token_error() {
     let s = setup(&pool, Answer::Access(ResourceAccess::Denied)).await;
     let form = [("audience", audience.as_str())];
     let cases: [(Answer, u16, &str, &str); 4] = [
-        (Answer::Access(ResourceAccess::Denied), 400, "access_denied", "no global role"),
-        (Answer::Access(ResourceAccess::NotAResource), 400, "invalid_target", "no such server"),
-        (Answer::Fail(|| Error::unavailable("authz down")), 503, "temporarily_unavailable", "unavailable"),
-        (Answer::Fail(|| Error::invalid("refused")), 503, "temporarily_unavailable", "invalid"),
+        (
+            Answer::Access(ResourceAccess::Denied),
+            400,
+            "access_denied",
+            "no global role",
+        ),
+        (
+            Answer::Access(ResourceAccess::NotAResource),
+            400,
+            "invalid_target",
+            "no such server",
+        ),
+        (
+            Answer::Fail(|| Error::unavailable("authz down")),
+            503,
+            "temporarily_unavailable",
+            "unavailable",
+        ),
+        (
+            Answer::Fail(|| Error::invalid("refused")),
+            503,
+            "temporarily_unavailable",
+            "invalid",
+        ),
     ];
     for (n, (answer, status, error, case)) in cases.into_iter().enumerate() {
         s.fake.answer(answer);
@@ -158,7 +220,12 @@ async fn each_authz_answer_maps_to_its_token_error() {
 
     let (_ctx, no_authz) = wired(&pool).await;
     let base = serve_default(no_authz).await;
-    let resp = post(&base, &[("grant_type", CLIENT_CREDENTIALS), form[0]], Some((&s.client_id, SECRET))).await;
+    let resp = post(
+        &base,
+        &[("grant_type", CLIENT_CREDENTIALS), form[0]],
+        Some((&s.client_id, SECRET)),
+    )
+    .await;
     assert_error(resp, 503, "temporarily_unavailable", "no authz query").await;
 
     delete_client(&pool, &s.client_id).await;
@@ -173,7 +240,10 @@ async fn a_list_only_audience_mints_a_token_with_no_resource() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
     let root_domains = vec!["lore.example".to_string()];
-    let answer = ResourceAccess::Listing { audience: audience.clone(), root_domains: root_domains.clone() };
+    let answer = ResourceAccess::Listing {
+        audience: audience.clone(),
+        root_domains: root_domains.clone(),
+    };
     let s = setup(&pool, Answer::Access(answer)).await;
 
     let resp = s.post(&[("audience", audience.as_str())]).await;
@@ -184,22 +254,45 @@ async fn a_list_only_audience_mints_a_token_with_no_resource() {
     assert_eq!(claims["sub"], s.client_id.as_str());
     assert_eq!(claims["is_service_account"], true);
     assert_eq!(claims["root_domains"], serde_json::json!(root_domains));
-    assert_eq!(claims["resources"], serde_json::json!([]), "a list-only token carries no grant");
+    assert_eq!(
+        claims["resources"],
+        serde_json::json!([]),
+        "a list-only token carries no grant"
+    );
     assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())]);
-    let verified = s.svc.verify_access_token(token.clone(), vec![audience.clone()]).await.unwrap();
+    let verified = s
+        .svc
+        .verify_access_token(token.clone(), vec![audience.clone()])
+        .await
+        .unwrap();
 
     delete_client(&pool, &s.client_id).await;
-    assert_eq!(verified, Some(VerifiedSubject { kind: SubjectKind::Client, id: s.client_id.clone() }));
+    assert_eq!(
+        verified,
+        Some(VerifiedSubject {
+            kind: SubjectKind::Client,
+            id: s.client_id.clone()
+        })
+    );
 }
 
 /// A list-only answer for a `resource`, which authz never gives, is `server_error`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_list_only_resource_answer_is_a_server_error() {
     let Some(pool) = test_pool().await else { return };
-    let answer = ResourceAccess::Listing { audience: resource_audience(), root_domains: Vec::new() };
+    let answer = ResourceAccess::Listing {
+        audience: resource_audience(),
+        root_domains: Vec::new(),
+    };
     let s = setup(&pool, Answer::Access(answer)).await;
 
-    assert_error(s.post(&[("resource", RESOURCE)]).await, 500, "server_error", "list-only resource").await;
+    assert_error(
+        s.post(&[("resource", RESOURCE)]).await,
+        500,
+        "server_error",
+        "list-only resource",
+    )
+    .await;
     assert_eq!(s.fake.asked(), [(s.principal(), RESOURCE.to_string())]);
 
     delete_client(&pool, &s.client_id).await;
@@ -224,7 +317,12 @@ async fn a_request_naming_no_target_gets_the_default_audience() {
     let audience = resource_audience();
     let s = setup(&pool, granted(&audience, wildcard())).await;
     assert_error(s.post(&[]).await, 400, "invalid_target", "no target and no default").await;
-    assert!(s.nothing_asked(), "authz asked: {:?} {:?}", s.fake.asked(), s.fake.asked_audience());
+    assert!(
+        s.nothing_asked(),
+        "authz asked: {:?} {:?}",
+        s.fake.asked(),
+        s.fake.asked_audience()
+    );
 
     set_default_audience(&pool, &s.client_id, &audience).await;
     let resp = s.post(&[]).await;
@@ -250,8 +348,18 @@ async fn a_named_target_overrides_the_default_audience() {
 
     assert_eq!(s.post(&[("audience", audience.as_str())]).await.status(), 200);
     assert_eq!(s.post(&[("resource", RESOURCE)]).await.status(), 200);
-    assert_error(s.post(&[("audience", padded.as_str())]).await, 400, "invalid_target", "a padded audience").await;
-    assert_eq!(s.fake.asked_audience(), [(s.principal(), audience.clone())], "the named audience only");
+    assert_error(
+        s.post(&[("audience", padded.as_str())]).await,
+        400,
+        "invalid_target",
+        "a padded audience",
+    )
+    .await;
+    assert_eq!(
+        s.fake.asked_audience(),
+        [(s.principal(), audience.clone())],
+        "the named audience only"
+    );
     assert_eq!(s.fake.asked(), [(s.principal(), RESOURCE.to_string())]);
 
     delete_client(&pool, &s.client_id).await;
@@ -266,24 +374,61 @@ async fn a_malformed_request_is_refused_before_authz() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
     let s = setup(&pool, granted(&audience, wildcard())).await;
-    let (padded, tabbed, belled) = (format!(" {audience}"), format!("\t{audience}\n"), format!("{audience}\u{7}"));
+    let (padded, tabbed, belled) = (
+        format!(" {audience}"),
+        format!("\t{audience}\n"),
+        format!("{audience}\u{7}"),
+    );
     let trailing = format!("{audience} ");
     let long = format!("https://lore.example/{}", "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES));
     let cases: [Case; 8] = [
         (vec![], "invalid_target", "no target"),
-        (vec![("resource", RESOURCE), ("audience", audience.as_str())], "invalid_request", "both targets"),
-        (vec![("audience", audience.as_str()), ("scope", "read")], "invalid_scope", "a scope"),
+        (
+            vec![("resource", RESOURCE), ("audience", audience.as_str())],
+            "invalid_request",
+            "both targets",
+        ),
+        (
+            vec![("audience", audience.as_str()), ("scope", "read")],
+            "invalid_scope",
+            "a scope",
+        ),
         (vec![("audience", padded.as_str())], "invalid_target", "a leading space"),
-        (vec![("audience", trailing.as_str())], "invalid_target", "a trailing space"),
-        (vec![("audience", tabbed.as_str())], "invalid_target", "a tab and a newline around it"),
-        (vec![("audience", belled.as_str())], "invalid_target", "a control character"),
-        (vec![("audience", long.as_str())], "invalid_target", "over the audience cap"),
+        (
+            vec![("audience", trailing.as_str())],
+            "invalid_target",
+            "a trailing space",
+        ),
+        (
+            vec![("audience", tabbed.as_str())],
+            "invalid_target",
+            "a tab and a newline around it",
+        ),
+        (
+            vec![("audience", belled.as_str())],
+            "invalid_target",
+            "a control character",
+        ),
+        (
+            vec![("audience", long.as_str())],
+            "invalid_target",
+            "over the audience cap",
+        ),
     ];
     for (form, error, case) in cases {
         assert_error(s.post(&form).await, 400, error, case).await;
     }
-    assert!(s.nothing_asked(), "authz asked: {:?} {:?}", s.fake.asked(), s.fake.asked_audience());
-    assert_eq!(s.post(&[("audience", audience.as_str())]).await.status(), 200, "the exact spelling mints");
+    assert!(
+        s.nothing_asked(),
+        "authz asked: {:?} {:?}",
+        s.fake.asked(),
+        s.fake.asked_audience()
+    );
+    assert_eq!(
+        s.post(&[("audience", audience.as_str())]).await.status(),
+        200,
+        "the exact spelling mints"
+    );
 
     delete_client(&pool, &s.client_id).await;
 }
@@ -297,15 +442,30 @@ async fn only_a_confidential_client_listing_the_grant_gets_a_token() {
     let audience = resource_audience();
     let s = setup(&pool, granted(&audience, wildcard())).await;
     let public = token_client(&pool, &[CLIENT_CREDENTIALS], false).await;
-    let public_form = [("grant_type", CLIENT_CREDENTIALS), ("client_id", public.as_str()), ("audience", audience.as_str())];
-    assert_error(post(&s.base, &public_form, None).await, 400, "unauthorized_client", "a public client").await;
+    let public_form = [
+        ("grant_type", CLIENT_CREDENTIALS),
+        ("client_id", public.as_str()),
+        ("audience", audience.as_str()),
+    ];
+    assert_error(
+        post(&s.base, &public_form, None).await,
+        400,
+        "unauthorized_client",
+        "a public client",
+    )
+    .await;
     let unlisted = token_client(&pool, &[AUTHORIZATION_CODE], true).await;
     let unlisted_form = [("grant_type", CLIENT_CREDENTIALS), ("audience", audience.as_str())];
     let resp = post(&s.base, &unlisted_form, Some((&unlisted, SECRET))).await;
     assert_error(resp, 400, "unauthorized_client", "a confidential client not listing it").await;
     let resp = post(&s.base, &unlisted_form, Some((&s.client_id, "cs_wrong"))).await;
     assert_error(resp, 401, "invalid_client", "a wrong secret").await;
-    assert!(s.nothing_asked(), "authz asked: {:?} {:?}", s.fake.asked(), s.fake.asked_audience());
+    assert!(
+        s.nothing_asked(),
+        "authz asked: {:?} {:?}",
+        s.fake.asked(),
+        s.fake.asked_audience()
+    );
 
     for client_id in [public, unlisted, s.client_id.clone()] {
         delete_client(&pool, &client_id).await;
@@ -321,18 +481,40 @@ async fn an_audience_a_token_must_not_carry_is_never_minted() {
     let s = setup(&pool, granted(SWAROG_AUDIENCE, wildcard())).await;
     let audience = resource_audience();
     let form = [("audience", audience.as_str())];
-    assert_error(s.post(&form).await, 503, "temporarily_unavailable", "the Swarog audience").await;
+    assert_error(
+        s.post(&form).await,
+        503,
+        "temporarily_unavailable",
+        "the Swarog audience",
+    )
+    .await;
 
     let relying_party = insert_client_for(&pool, &[AUTHORIZATION_CODE], &audience, &[]).await;
     s.fake.answer(granted(&audience, wildcard()));
-    assert_error(s.post(&form).await, 503, "temporarily_unavailable", "a client's audience").await;
+    assert_error(
+        s.post(&form).await,
+        503,
+        "temporarily_unavailable",
+        "a client's audience",
+    )
+    .await;
     delete_client(&pool, &relying_party).await;
 
     s.fake.answer(granted(&format!("lore-{}", suffix()), wildcard()));
-    assert_error(s.post(&form).await, 503, "temporarily_unavailable", "not a web audience").await;
+    assert_error(
+        s.post(&form).await,
+        503,
+        "temporarily_unavailable",
+        "not a web audience",
+    )
+    .await;
 
     s.fake.answer(granted(&audience, wildcard()));
-    assert_eq!(s.post(&form).await.status(), 200, "the same audience once no client carries it");
+    assert_eq!(
+        s.post(&form).await.status(),
+        200,
+        "the same audience once no client carries it"
+    );
 
     delete_client(&pool, &s.client_id).await;
 }
@@ -355,7 +537,9 @@ async fn a_client_deleted_while_authz_answers_gets_no_token() {
                 .bind(&client_id)
                 .execute(&mut *tx)
                 .await;
-            seen.lock().unwrap().push(taken.map_or_else(|e| e.to_string(), |_| "free".to_string()));
+            seen.lock()
+                .unwrap()
+                .push(taken.map_or_else(|e| e.to_string(), |_| "free".to_string()));
             tx.rollback().await.unwrap();
             if seen.lock().unwrap().last().is_some_and(|p| p == "free") {
                 assert!(svc.delete_client(&client_id).await.unwrap(), "the client is deleted");
@@ -364,8 +548,18 @@ async fn a_client_deleted_while_authz_answers_gets_no_token() {
     }));
 
     let resp = s.post(&[("audience", audience.as_str())]).await;
-    assert_eq!(*probes.lock().unwrap(), ["free"], "the client row is free while authz answers");
-    assert_error(resp, 400, "unauthorized_client", "the client deleted while authz answered").await;
+    assert_eq!(
+        *probes.lock().unwrap(),
+        ["free"],
+        "the client row is free while authz answers"
+    );
+    assert_error(
+        resp,
+        400,
+        "unauthorized_client",
+        "the client deleted while authz answered",
+    )
+    .await;
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.oidc_clients WHERE client_id = $1")
         .bind(&s.client_id)
         .fetch_one(&pool)

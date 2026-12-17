@@ -13,8 +13,7 @@ use super::support::*;
 #[tokio::test(flavor = "multi_thread")]
 async fn run_http_request_timeout_408s_slow_handler_but_not_fast() {
     let port = free_port();
-    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
-        .without_db();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
     cfg.http_request_timeout = Some(std::time::Duration::from_millis(150));
 
@@ -50,8 +49,7 @@ async fn run_http_request_timeout_408s_slow_handler_but_not_fast() {
 #[tokio::test(flavor = "multi_thread")]
 async fn run_http_request_timeout_zero_disables_the_layer() {
     let port = free_port();
-    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
-        .without_db();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
     cfg.http_request_timeout = None; // the `0` disables-case
 
@@ -78,8 +76,7 @@ async fn run_http_request_timeout_zero_disables_the_layer() {
 #[tokio::test(flavor = "multi_thread")]
 async fn run_http_request_timeout_answers_grpc_with_unavailable() {
     let port = free_port();
-    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
-        .without_db();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
     cfg.http_request_timeout = Some(std::time::Duration::from_millis(150));
 
@@ -280,7 +277,6 @@ async fn serve_http_completes_in_flight_request_within_grace() {
     served.expect("serve_http returned an error");
 }
 
-
 // ============================================================================
 // Step 9a — the WebSocket upgrade OUTLIVES the HTTP layer stack. The push hub's one
 // load-bearing premise: the request timeout (and every layer around it) bounds
@@ -372,4 +368,3 @@ async fn run_websocket_upgrade_outlives_the_request_timeout_layer() {
         } => {}
     }
 }
-

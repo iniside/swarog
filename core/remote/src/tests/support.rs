@@ -22,12 +22,7 @@ pub(super) struct FakeConn {
 
 #[async_trait]
 impl Conn for FakeConn {
-    async fn call(
-        &self,
-        _method: &str,
-        _identity: Option<&str>,
-        _payload: &[u8],
-    ) -> Result<Vec<u8>, CallFailure> {
+    async fn call(&self, _method: &str, _identity: Option<&str>, _payload: &[u8]) -> Result<Vec<u8>, CallFailure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.ok {
             Ok(b"ok".to_vec())
@@ -69,7 +64,12 @@ impl Dialer for FakeDialer {
 
 pub(super) fn reconnecting(
     heal_after: usize,
-) -> (Reconnecting<FakeDialer>, Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+) -> (
+    Reconnecting<FakeDialer>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+) {
     reconnecting_failing_with(
         heal_after,
         FakeFailure {
@@ -84,7 +84,12 @@ pub(super) fn reconnecting(
 pub(super) fn reconnecting_failing_with(
     heal_after: usize,
     failure: FakeFailure,
-) -> (Reconnecting<FakeDialer>, Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+) -> (
+    Reconnecting<FakeDialer>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+) {
     let dials = Arc::new(AtomicUsize::new(0));
     let closes = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
@@ -134,12 +139,7 @@ pub(super) struct CoordinatedConn {
 
 #[async_trait]
 impl Conn for CoordinatedConn {
-    async fn call(
-        &self,
-        method: &str,
-        _identity: Option<&str>,
-        _payload: &[u8],
-    ) -> Result<Vec<u8>, CallFailure> {
+    async fn call(&self, method: &str, _identity: Option<&str>, _payload: &[u8]) -> Result<Vec<u8>, CallFailure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match method {
             "park" => {
@@ -304,9 +304,7 @@ pub(super) fn fake_factory(recorder: Recorder, dead: std::collections::HashSet<S
         } else {
             *health.verdict.lock().unwrap() = Ok(());
         }
-        health
-            .last_probe_at
-            .store(coarse_now_secs().max(1), Ordering::SeqCst);
+        health.last_probe_at.store(coarse_now_secs().max(1), Ordering::SeqCst);
         let close: InstanceCloser = Arc::new(|| Box::pin(async {}));
         Instance {
             addr,
@@ -386,9 +384,7 @@ pub(super) fn failover_factory(
         });
         let health = Arc::new(InstanceHealth::seed());
         *health.verdict.lock().unwrap() = Ok(());
-        health
-            .last_probe_at
-            .store(coarse_now_secs().max(1), Ordering::SeqCst);
+        health.last_probe_at.store(coarse_now_secs().max(1), Ordering::SeqCst);
         let close: InstanceCloser = Arc::new(|| Box::pin(async {}));
         Instance {
             addr,
@@ -472,11 +468,7 @@ impl InstanceScript {
     pub(super) fn next_outcome(&self) -> Result<Vec<u8>, CallFailure> {
         let n = self.execs.fetch_add(1, Ordering::SeqCst) + 1;
         self.log.record(&self.addr, n);
-        let next = self
-            .remaining
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_front();
+        let next = self.remaining.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         match next {
             Some(WireOutcome::Ok) => Ok(self.addr.clone().into_bytes()),
             // The connection-death class: `ConnectionFatal` provenance (what `Reconnecting`
@@ -487,12 +479,9 @@ impl InstanceScript {
             }),
             // The peer-answer class: through the production mapping, so `provenance`
             // and `status` are whatever `core/remote` really derives from the edge error.
-            Some(WireOutcome::InvalidRequest) => {
-                Err(super::map_edge_call_failure(edge::Error::InvalidRequest(format!(
-                    "{}: edge: invalid request body: invalid type: integer `123`",
-                    self.addr
-                ))))
-            }
+            Some(WireOutcome::InvalidRequest) => Err(super::map_edge_call_failure(edge::Error::InvalidRequest(
+                format!("{}: edge: invalid request body: invalid type: integer `123`", self.addr),
+            ))),
             None => panic!(
                 "composed retry budget grew: instance {} executed wire call #{n}, its script \
                  allowed only {} (ledger: {:?})",
@@ -522,12 +511,7 @@ pub(super) struct ScriptedConn {
 
 #[async_trait]
 impl Conn for ScriptedConn {
-    async fn call(
-        &self,
-        _method: &str,
-        _identity: Option<&str>,
-        _payload: &[u8],
-    ) -> Result<Vec<u8>, CallFailure> {
+    async fn call(&self, _method: &str, _identity: Option<&str>, _payload: &[u8]) -> Result<Vec<u8>, CallFailure> {
         self.script.next_outcome()
     }
     fn close(&self) {
@@ -568,10 +552,7 @@ impl ScriptBook {
         ScriptBook {
             log: WireLog::default(),
             plans: Arc::new(StdMutex::new(
-                plans
-                    .iter()
-                    .map(|(a, p)| (a.to_string(), p.to_vec()))
-                    .collect(),
+                plans.iter().map(|(a, p)| (a.to_string(), p.to_vec())).collect(),
             )),
             built: Arc::new(StdMutex::new(std::collections::HashMap::new())),
         }
@@ -609,18 +590,14 @@ impl ScriptBook {
                 .insert(addr.to_string(), script.clone());
             // The REAL production caller: a `Reconnecting` owning its own connection cache
             // and its own single redial+replay policy.
-            let recon = Arc::new(Reconnecting::new(ScriptedDialer {
-                script: script.clone(),
-            }));
+            let recon = Arc::new(Reconnecting::new(ScriptedDialer { script: script.clone() }));
             let caller: Arc<dyn Caller> = recon.clone();
             let health = Arc::new(InstanceHealth::seed());
             // Healthy + freshly stamped: the failure is discovered at CALL time (a
             // mid-request death), so selection reaches the instance and the retry decision
             // is `call`'s gate, not `is_selectable`.
             *health.verdict.lock().unwrap_or_else(|e| e.into_inner()) = Ok(());
-            health
-                .last_probe_at
-                .store(coarse_now_secs().max(1), Ordering::SeqCst);
+            health.last_probe_at.store(coarse_now_secs().max(1), Ordering::SeqCst);
             let close: InstanceCloser = Arc::new(move || {
                 let recon = recon.clone();
                 Box::pin(async move { recon.close().await })
@@ -653,8 +630,7 @@ impl Caller for DescribeCaller {
         payload: &[u8],
         retry_mode: RetryMode,
     ) -> Result<Vec<u8>, Error> {
-        *self.seen.lock().unwrap() =
-            Some((method.to_string(), identity.is_some(), payload.len(), retry_mode));
+        *self.seen.lock().unwrap() = Some((method.to_string(), identity.is_some(), payload.len(), retry_mode));
         Ok(self.body.clone())
     }
 }

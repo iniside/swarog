@@ -44,9 +44,9 @@ use std::time::Instant;
 use bus::Transport;
 use futures::FutureExt;
 use sqlx::{Connection, PgConnection, PgPool};
+use std::time::Duration;
 use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
-use std::time::Duration;
 
 /// Pull workers per plane. Each drains due subscriptions independently;
 /// `FOR UPDATE SKIP LOCKED` arbitrates, so the count is throughput tuning, not
@@ -78,12 +78,7 @@ async fn terminate_claim(
     // The worker may have completed after stop claimed it. Never act on a stale
     // generation, and bind PostgreSQL's stable session identity as well as PID:
     // an OS PID can be reused by a newly connected, unrelated backend.
-    if !active.contains(
-        worker_id,
-        delivery.generation,
-        delivery.pid,
-        &delivery.backend_start,
-    ) {
+    if !active.contains(worker_id, delivery.generation, delivery.pid, &delivery.backend_start) {
         return Ok(false);
     }
     let mut control = PgConnection::connect(dsn).await?;
@@ -436,11 +431,13 @@ impl Plane {
             // Reserve part of the one global budget for backend termination and
             // task cancellation. This avoids spending the whole deadline merely
             // waiting for a handler that is blocked in DB/network I/O.
-            let cooperative = self.stop_grace.saturating_sub(
-                self.stop_grace.min(Duration::from_secs(1)).max(self.stop_grace / 2),
-            );
+            let cooperative = self
+                .stop_grace
+                .saturating_sub(self.stop_grace.min(Duration::from_secs(1)).max(self.stop_grace / 2));
             let graceful = async {
-                for task in &mut tasks { let _ = task.await; }
+                for task in &mut tasks {
+                    let _ = task.await;
+                }
             };
             if tokio::time::timeout(cooperative, graceful).await.is_ok() {
                 return;
@@ -452,13 +449,13 @@ impl Plane {
             let claims = self.active_deliveries.claim_active();
             for (worker_id, delivery) in claims {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() { break; }
+                if remaining.is_zero() {
+                    break;
+                }
                 let dsn = self.listen_dsn.clone();
                 let active = self.active_deliveries.clone();
                 let claim = delivery.clone();
-                let terminate = async move {
-                    terminate_claim(&dsn, &active, worker_id, &claim).await
-                };
+                let terminate = async move { terminate_claim(&dsn, &active, worker_id, &claim).await };
                 match tokio::time::timeout(remaining, terminate).await {
                     Ok(Ok(true)) => tracing::warn!(worker_id, generation = delivery.generation, pid = delivery.pid, "asyncevents: terminated stuck delivery backend"),
                     Ok(Ok(false)) => tracing::warn!(worker_id, generation = delivery.generation, pid = delivery.pid, "asyncevents: delivery backend was already gone"),
@@ -467,10 +464,14 @@ impl Plane {
                 }
             }
 
-            for task in &tasks { task.abort(); }
+            for task in &tasks {
+                task.abort();
+            }
             for mut task in tasks {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() { break; }
+                if remaining.is_zero() {
+                    break;
+                }
                 let _ = tokio::time::timeout(remaining, &mut task).await;
             }
         }
@@ -496,9 +497,7 @@ impl Plane {
 pub mod testing {
     use std::sync::Arc;
 
-    use bus::{
-        AnyTx, Error, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler,
-    };
+    use bus::{AnyTx, Error, EventContract, HistoryPolicy, SubscriptionSpec, Transport, TxHandler};
     use sqlx::PgPool;
 
     use crate::LogTransport;
@@ -518,12 +517,7 @@ pub mod testing {
 
     #[async_trait::async_trait]
     impl Transport for FailingTransport {
-        async fn enqueue_tx(
-            &self,
-            _tx: AnyTx<'_>,
-            _contract: &EventContract,
-            _payload: &[u8],
-        ) -> Result<(), Error> {
+        async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), Error> {
             Err(Error::transport(std::io::Error::other(
                 "injected durable-append failure (asyncevents::testing::failing_transport)",
             )))
@@ -551,31 +545,21 @@ pub mod testing {
     /// `payload_key == payload_value` (the V2 replacement for the old
     /// `outbox_count`). The key is a bind param (`payload->>$2`) so one prepared
     /// shape serves every caller.
-    pub async fn events_count(
-        pool: &PgPool,
-        topic: &str,
-        payload_key: &str,
-        payload_value: &str,
-    ) -> sqlx::Result<i64> {
-        let (n,): (i64,) = sqlx::query_as(
-            "SELECT count(*) FROM asyncevents.events WHERE topic = $1 AND payload->>$2 = $3",
-        )
-        .bind(topic)
-        .bind(payload_key)
-        .bind(payload_value)
-        .fetch_one(pool)
-        .await?;
+    pub async fn events_count(pool: &PgPool, topic: &str, payload_key: &str, payload_value: &str) -> sqlx::Result<i64> {
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM asyncevents.events WHERE topic = $1 AND payload->>$2 = $3")
+                .bind(topic)
+                .bind(payload_key)
+                .bind(payload_value)
+                .fetch_one(pool)
+                .await?;
         Ok(n)
     }
 
     /// Deletes log events whose JSON payload has `payload_key == payload_value`,
     /// returning the number of rows removed. Test teardown only (cursors row-compare,
     /// so a deleted position is simply skipped over).
-    pub async fn cleanup_events(
-        pool: &PgPool,
-        payload_key: &str,
-        payload_value: &str,
-    ) -> sqlx::Result<u64> {
+    pub async fn cleanup_events(pool: &PgPool, payload_key: &str, payload_value: &str) -> sqlx::Result<u64> {
         let result = sqlx::query("DELETE FROM asyncevents.events WHERE payload->>$1 = $2")
             .bind(payload_key)
             .bind(payload_value)
@@ -602,8 +586,7 @@ pub mod testing {
         transport_with_dsn(
             pool,
             std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-                "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable"
-                    .to_string()
+                "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".to_string()
             }),
         )
     }

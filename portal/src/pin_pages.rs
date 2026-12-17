@@ -22,7 +22,9 @@ use crate::Portal;
 
 /// The signed-in pin routes, mounted behind `require_session`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
-    Router::new().route("/r/{id}/pin", post(pin)).route("/r/{id}/unpin", post(unpin))
+    Router::new()
+        .route("/r/{id}/pin", post(pin))
+        .route("/r/{id}/unpin", post(unpin))
 }
 
 #[derive(Default, Deserialize)]
@@ -81,9 +83,17 @@ async fn act(pin: bool, portal: &Portal, session: &Session, id: &str, form: PinF
         return failed(portal, Some(session), &BrowseError::NotFound).await;
     };
     let base = format!("/r/{}", repository.hex());
-    let back = if is_back(&form.back, &base) { form.back.as_str() } else { base.as_str() };
+    let back = if is_back(&form.back, &base) {
+        form.back.as_str()
+    } else {
+        base.as_str()
+    };
     let token = session.login.lock().await.access_token.clone();
-    let sent = if pin { portal.gateway.pin(&token, &repository).await } else { portal.gateway.unpin(&token, &repository).await };
+    let sent = if pin {
+        portal.gateway.pin(&token, &repository).await
+    } else {
+        portal.gateway.unpin(&token, &repository).await
+    };
     match sent {
         Ok(()) => Redirect::to(back).into_response(),
         Err(error) => {

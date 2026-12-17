@@ -37,17 +37,13 @@ struct UnavailableKeys;
 
 #[async_trait]
 impl apikeysapi::Keys for UnavailableKeys {
-    async fn lookup_key(
-        &self,
-        _key: String,
-    ) -> Result<Option<apikeysapi::KeyRecord>, opsapi::Error> {
+    async fn lookup_key(&self, _key: String) -> Result<Option<apikeysapi::KeyRecord>, opsapi::Error> {
         Err(opsapi::Error::unavailable("conformance: apikeys dependency down"))
     }
 }
 
 #[doc(hidden)]
-pub async fn conformance_key_outage(
-) -> Result<Option<apikeysapi::KeyRecord>, LookupUnavailable> {
+pub async fn conformance_key_outage() -> Result<Option<apikeysapi::KeyRecord>, LookupUnavailable> {
     RealKeyVerifier::new(Arc::new(UnavailableKeys))
         .lookup("conformance-probe-key")
         .await
@@ -114,9 +110,7 @@ pub fn conformance_session_token_rejected(len: usize) -> bool {
         crate::verify_bearer(&verifier, Some(&"a".repeat(len)), opsapi::AuthReq::User).await
     });
     match outcome {
-        Err(denial) => {
-            crate::admission_denial_response(&denial).status() == StatusCode::UNAUTHORIZED
-        }
+        Err(denial) => crate::admission_denial_response(&denial).status() == StatusCode::UNAUTHORIZED,
         Ok(_) => false,
     }
 }

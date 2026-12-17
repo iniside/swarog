@@ -7,12 +7,12 @@ use serde::Serialize;
 use tonic::codegen::Bytes;
 
 use crate::browse_pages::COUNT_BUDGET;
+use crate::gateway::review::MergeRequest;
 use crate::gateway::tracker::LinkedItem;
 use crate::gateway::OpError;
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::RevisionRef;
 use crate::merge_request_pages::counted;
-use crate::gateway::review::MergeRequest;
 use crate::pages_history::{hex, unhex};
 use crate::tracker_pages::item_link;
 use crate::{read_budget, Portal};
@@ -40,7 +40,10 @@ pub(crate) async fn head_revision(
     let revision = counted(deadline, "head revision", &mr.id, read).await?;
     let id = hex(&revision.signature);
     let short: String = id.chars().take(7).collect();
-    Some(HeadRevision { label: format!("rev:{} · {short}", revision.number), href: format!("{repo_href}/rev/{id}") })
+    Some(HeadRevision {
+        label: format!("rev:{} · {short}", revision.number),
+        href: format!("{repo_href}/rev/{id}"),
+    })
 }
 
 /// One item of the Implements block.
@@ -91,7 +94,13 @@ fn row(project_key: &str, repo_href: &str, item: LinkedItem) -> ImplementsRow {
 /// `bearer` (none: the public reads) within [`COUNT_BUDGET`] of their own: the project linked to the repository, then
 /// its items linked to the merge request. None for no linked project (or one the caller cannot read), no items, or a
 /// failed or late read.
-pub(crate) async fn read_implements(portal: &Portal, bearer: Option<&str>, hex: &str, repo_href: &str, mr: &str) -> Option<Implements> {
+pub(crate) async fn read_implements(
+    portal: &Portal,
+    bearer: Option<&str>,
+    hex: &str,
+    repo_href: &str,
+    mr: &str,
+) -> Option<Implements> {
     let tracker = portal.gateway.tracker(bearer);
     let what = format!("the tracker items implementing merge request {mr}");
     let read = async {
@@ -110,6 +119,13 @@ pub(crate) async fn read_implements(portal: &Portal, bearer: Option<&str>, hex: 
     if linked.items.is_empty() {
         return None;
     }
-    let rows = linked.items.into_iter().map(|item| row(&key, repo_href, item)).collect();
-    Some(Implements { rows, more: linked.more })
+    let rows = linked
+        .items
+        .into_iter()
+        .map(|item| row(&key, repo_href, item))
+        .collect();
+    Some(Implements {
+        rows,
+        more: linked.more,
+    })
 }

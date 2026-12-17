@@ -144,7 +144,9 @@ fn env_of_encoded_size(tag: &str, total: usize) -> Envelope {
     assert!(total >= base, "cannot build an envelope smaller than {base} bytes");
     let env = envelope(tag, &"x".repeat(total - base));
     assert_eq!(
-        push::encode_batch(u64::MAX, u64::MAX, std::slice::from_ref(&env)).unwrap().len(),
+        push::encode_batch(u64::MAX, u64::MAX, std::slice::from_ref(&env))
+            .unwrap()
+            .len(),
         total,
         "the fixture must land exactly on the requested size"
     );
@@ -167,7 +169,11 @@ fn split_batch_keeps_a_message_that_exactly_fills_the_budget() {
 
     assert_eq!(chunks.len(), 1, "an exactly-fitting message is one chunk");
     assert_eq!(chunks[0], vec![env]);
-    assert_eq!(drops.total.load(Ordering::SeqCst), 0, "nothing is dropped at the boundary");
+    assert_eq!(
+        drops.total.load(Ordering::SeqCst),
+        0,
+        "nothing is dropped at the boundary"
+    );
 }
 
 /// One byte over the budget cannot fit in ANY chunk, so it is dropped and counted here
@@ -331,7 +337,10 @@ async fn drain_pays_the_resolve_wait_once_not_per_batch() {
     );
 
     stop_tx.send(true).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), drain).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), drain)
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 /// Stop observed DURING a delivery: `send_batch` returns `false` after counting the
@@ -510,7 +519,9 @@ fn pair_sized_to(budget_plus: usize) -> (Envelope, Envelope) {
     let b_total = budget_plus + push::BATCH_HEADER_MAX - 1 - a_total;
     let (a, b) = (env_of_encoded_size("a", a_total), env_of_encoded_size("b", b_total));
     assert_eq!(
-        push::encode_batch(u64::MAX, u64::MAX, &[a.clone(), b.clone()]).unwrap().len(),
+        push::encode_batch(u64::MAX, u64::MAX, &[a.clone(), b.clone()])
+            .unwrap()
+            .len(),
         budget_plus
     );
     (a, b)
@@ -562,7 +573,10 @@ async fn drain_keeps_the_producer_and_increases_seq_across_passes() {
         batches.push(push::decode_batch(&next_payload(&mut sent_rx).await).unwrap());
     }
     stop_tx.send(true).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), drain).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), drain)
+        .await
+        .unwrap()
+        .unwrap();
 
     assert!(batches.iter().all(|b| b.producer == batches[0].producer));
     let seqs: Vec<u64> = batches.iter().map(|b| b.seq).collect();

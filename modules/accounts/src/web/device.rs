@@ -24,8 +24,8 @@ use super::authorize::encode;
 use super::session::BrowserSession;
 use super::token::{no_store, parse_form, unavailable, TokenError};
 use super::{held_session_digest, see_other, session_lookup_failed, Web, LOGIN};
-use crate::clients::{canonical_scopes, MAX_DEVICE_CODE_TTL_SECS};
 use crate::client_id_within_cap;
+use crate::clients::{canonical_scopes, MAX_DEVICE_CODE_TTL_SECS};
 use crate::device_codes::{format_user_code, normalize_user_code, NewDeviceCode, POLL_INTERVAL_SECS};
 use crate::secret::ct_eq;
 use crate::store::REFRESH_TTL_DAYS;
@@ -87,7 +87,9 @@ async fn issue(
     form: &HashMap<String, String>,
 ) -> Result<DeviceAuthorization, TokenError> {
     let refused = TokenError::InvalidClient { basic: false };
-    let Some(client_id) = form.get("client_id").filter(|id| client_id_within_cap(id)) else { return Err(refused) };
+    let Some(client_id) = form.get("client_id").filter(|id| client_id_within_cap(id)) else {
+        return Err(refused);
+    };
     let store = &web.svc.store;
     let client = match store.client(client_id).await {
         Ok(Some(client)) => client,
@@ -188,7 +190,11 @@ fn typed_code(query: &str) -> String {
             }
         }
     }
-    if user_code.is_empty() { boxes.concat() } else { user_code }
+    if user_code.is_empty() {
+        boxes.concat()
+    } else {
+        user_code
+    }
 }
 
 /// The hosted login, returning to the enter-code page with the typed code kept when it is one.
@@ -207,7 +213,8 @@ fn enter(web: &Web, status: StatusCode, error: &str) -> Response {
 
 fn busy(web: &Web) -> Response {
     let mut resp = enter(web, StatusCode::TOO_MANY_REQUESTS, BUSY_ERROR);
-    resp.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
     resp
 }
 
@@ -245,7 +252,9 @@ fn session_lasts(refresh: bool) -> String {
 /// The pending, unexpired code `typed` names with its client and the signed-in user; `Ok(None)`
 /// for any other code.
 async fn found(web: &Web, session: &BrowserSession, typed: &str) -> Result<Option<Found>, Refused> {
-    let Some(code) = normalize_user_code(typed) else { return Ok(None) };
+    let Some(code) = normalize_user_code(typed) else {
+        return Ok(None);
+    };
     let store = &web.svc.store;
     let pending = match store.pending_device_code(&code).await {
         Ok(Some(pending)) => pending,
@@ -364,7 +373,9 @@ async fn decide(
     };
     let store = &web.svc.store;
     let moved = if allow {
-        let Some(digest) = held_session_digest(jar) else { return to_login(&form.user_code) };
+        let Some(digest) = held_session_digest(jar) else {
+            return to_login(&form.user_code);
+        };
         store.approve_device_code(&found.code, &digest).await
     } else {
         store.deny_device_code(&found.code).await

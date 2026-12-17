@@ -69,7 +69,10 @@ pub(crate) fn type_of(name: &str) -> Option<&'static str> {
         return None;
     }
     let extension = extension.to_ascii_lowercase();
-    TYPES.iter().find(|(known, _)| *known == extension).map(|(_, kind)| *kind)
+    TYPES
+        .iter()
+        .find(|(known, _)| *known == extension)
+        .map(|(_, kind)| *kind)
 }
 
 /// How a file's bytes are served.
@@ -105,9 +108,19 @@ pub(crate) fn served(how: Serve, name: &str, bytes: Vec<u8>, text: bool) -> Resp
 pub(crate) fn attachment(name: &str) -> String {
     let safe: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || " ._-+()[]@~".contains(c) { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || " ._-+()[]@~".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let safe = if safe.trim().is_empty() { "download".to_string() } else { safe };
+    let safe = if safe.trim().is_empty() {
+        "download".to_string()
+    } else {
+        safe
+    };
     let mut exact = String::new();
     for byte in name.bytes() {
         if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {

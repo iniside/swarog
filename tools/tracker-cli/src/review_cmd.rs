@@ -21,9 +21,11 @@ struct Reviews {
 }
 
 fn session_stem(ctx: &Ctx) -> Result<String, Fail> {
-    session::key(ctx.env)
-        .map(|key| key.stem())
-        .ok_or_else(|| Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID"))
+    session::key(ctx.env).map(|key| key.stem()).ok_or_else(|| {
+        Fail::usage(
+            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
+        )
+    })
 }
 
 /// The merge request's own id from the server's answer, so every alias of it names one saved entry.
@@ -42,7 +44,10 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let session = mr::own_session(ctx)?;
     let view = mr::get(&session, id, "", 1)?;
     let key = server_id(&view, id)?;
-    let head = view["merge_request"]["source_head"].as_str().unwrap_or_default().to_string();
+    let head = view["merge_request"]["source_head"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     if head.is_empty() {
         return Err(Fail::failed(format!("merge request {id} has no source head")));
     }
@@ -50,7 +55,12 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let mut saved: Reviews = read_json(&path)?.unwrap_or_default();
     saved.heads.insert(key, head.clone());
     write_json(&path, &saved)?;
-    emit(ctx, out, &format!("review of {id} started at {head}"), &json!({ "id": id, "head": head }))
+    emit(
+        ctx,
+        out,
+        &format!("review of {id} started at {head}"),
+        &json!({ "id": id, "head": head }),
+    )
 }
 
 /// `tracker review pass|reject <mr> [--body-file f]`; `wire` is the review module's verdict.
@@ -59,7 +69,9 @@ pub fn verdict(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, wire:
     let id = args::one_word(rest, "a merge request id")?;
     let body = mr::file_arg(args, "body-file")?.unwrap_or_default();
     if wire == "request_changes" && body.trim().is_empty() {
-        return Err(Fail::usage("review reject needs the body saying what to change: pass --body-file <path|->"));
+        return Err(Fail::usage(
+            "review reject needs the body saying what to change: pass --body-file <path|->",
+        ));
     }
     let stem = session_stem(ctx)?;
     let session = mr::own_session(ctx)?;
@@ -67,7 +79,9 @@ pub fn verdict(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, wire:
     let mut saved: Reviews = read_json(&path)?.unwrap_or_default();
     let key = server_id(&mr::get(&session, id, "", 1)?, id)?;
     let Some(head) = saved.heads.get(&key).cloned() else {
-        return Err(Fail::usage(format!("{id}: this session saved no head for it: run `tracker review start {id}` first")));
+        return Err(Fail::usage(format!(
+            "{id}: this session saved no head for it: run `tracker review start {id}` first"
+        )));
     };
     let given = mr::give_verdict(ctx, id, wire, &body, &head, out).map_err(|fail| {
         if mr::head_moved(&fail) {

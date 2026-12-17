@@ -22,12 +22,7 @@ pub(crate) fn lore_message(message: &str, sha: &str, date: &str) -> String {
 }
 
 /// Copies every first-parent commit after the target's last copied one, up to `opts.upto`.
-pub(crate) fn run(
-    target: &mut dyn Target,
-    instance: &Path,
-    opts: &Options,
-    out: &mut dyn Write,
-) -> Result<()> {
+pub(crate) fn run(target: &mut dyn Target, instance: &Path, opts: &Options, out: &mut dyn Write) -> Result<()> {
     if !crate::git::is_work_tree(instance)? {
         bail!(
             "{} is not a git work tree; run lore-import in the git checkout that is the Lore instance",
@@ -51,11 +46,20 @@ pub(crate) fn run(
         return Ok(());
     }
     if opts.dry_run {
-        writeln!(out, "would copy {} commits: {} .. {}", shas.len(), shas[0], shas[shas.len() - 1])?;
+        writeln!(
+            out,
+            "would copy {} commits: {} .. {}",
+            shas.len(),
+            shas[0],
+            shas[shas.len() - 1]
+        )?;
         return Ok(());
     }
     if crate::git::has_tracked_changes(instance)? {
-        bail!("git tree has uncommitted changes ({}); commit them first, nothing written", instance.display());
+        bail!(
+            "git tree has uncommitted changes ({}); commit them first, nothing written",
+            instance.display()
+        );
     }
     // The copy rewrites the instance tree commit by commit; the instance is the git checkout, so
     // it must end on HEAD's content and only HEAD may be the end point.

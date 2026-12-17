@@ -17,10 +17,9 @@ use push::{ConnId, Message, Target};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
-use super::frame::{CloseCode, Presence, ServerFrame, parse_invoke};
+use super::frame::{parse_invoke, CloseCode, Presence, ServerFrame};
 use super::limits::{
-    MAX_GROUP_NAME_BYTES, MAX_GROUPS_PER_CONN, MAX_PAYLOAD_BYTES, PRESENCE_TOPIC, PUSH_STOP_GRACE,
-    PushLimits,
+    PushLimits, MAX_GROUPS_PER_CONN, MAX_GROUP_NAME_BYTES, MAX_PAYLOAD_BYTES, PRESENCE_TOPIC, PUSH_STOP_GRACE,
 };
 use super::queue::{ConnQueue, OVERSIZE};
 
@@ -146,11 +145,8 @@ pub(crate) enum AcceptError {
 
 impl PushHub {
     pub(crate) fn new(limits: PushLimits) -> PushHub {
-        let invoke_limiter = httpmw::IpLimiter::new(
-            "push_invoke",
-            f64::from(limits.invoke_ip_rps),
-            limits.invoke_ip_burst,
-        );
+        let invoke_limiter =
+            httpmw::IpLimiter::new("push_invoke", f64::from(limits.invoke_ip_rps), limits.invoke_ip_burst);
         PushHub {
             invoke_limiter,
             limits,
@@ -241,8 +237,7 @@ impl PushHub {
         let first = ids.len() == 1;
         let over_cap = ids.len() > self.limits.max_per_user;
         let evicted_id = if over_cap { ids.pop_front() } else { None };
-        let evicted =
-            evicted_id.and_then(|id| state.conns.get(&id).map(|conn| conn.queue.clone()));
+        let evicted = evicted_id.and_then(|id| state.conns.get(&id).map(|conn| conn.queue.clone()));
         Some(Bound { first, evicted })
     }
 
@@ -343,7 +338,10 @@ impl PushHub {
         };
         // `frame.clone()` is a refcount bump: the bytes are allocated ONCE per call, not
         // once per addressed connection.
-        queues.into_iter().filter(|queue| queue.push(hub, frame.clone())).count()
+        queues
+            .into_iter()
+            .filter(|queue| queue.push(hub, frame.clone()))
+            .count()
     }
 
     /// Broadcasts one presence transition to every bound connection.
@@ -491,9 +489,7 @@ impl PushHub {
             return origin.clone();
         }
         let now = tokio::time::Instant::now();
-        let fresh = |seen: tokio::time::Instant| {
-            now.saturating_duration_since(seen) <= ORIGIN_IDLE_EVICT
-        };
+        let fresh = |seen: tokio::time::Instant| now.saturating_duration_since(seen) <= ORIGIN_IDLE_EVICT;
         origins.retain(|_, origin| {
             // A clone exists only while a delivery holds it, and clones are made under this
             // map lock, so an entry with no clone is not mid-delivery and cannot become so
@@ -507,10 +503,7 @@ impl PushHub {
                 Err(std::sync::TryLockError::WouldBlock) => true,
             }
         });
-        let origin = Arc::new(Mutex::new(Origin {
-            hw: 0,
-            last_seen: now,
-        }));
+        let origin = Arc::new(Mutex::new(Origin { hw: 0, last_seen: now }));
         origins.insert(producer, origin.clone());
         origin
     }

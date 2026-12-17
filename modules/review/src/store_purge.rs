@@ -15,7 +15,11 @@ impl Store {
 
     /// Tombstones an unregistered repository under its lock, to be swept and then kept, and raises
     /// its registration generation.
-    pub(crate) async fn plant_purged_repository_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
+    pub(crate) async fn plant_purged_repository_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<(), sqlx::Error> {
         self.lock_repository_tx(conn, repository).await?;
         sqlx::query(
             "INSERT INTO review.purged_repositories (repository) VALUES ($1) \
@@ -36,7 +40,11 @@ impl Store {
 
     /// A re-registered repository's tombstone, under its lock: the sweep deletes it once the
     /// repository's rows are gone.
-    pub(crate) async fn clear_after_sweep_tx(&self, conn: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
+    pub(crate) async fn clear_after_sweep_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+    ) -> Result<(), sqlx::Error> {
         self.lock_repository_tx(conn, repository).await?;
         sqlx::query("UPDATE review.purged_repositories SET clear_after_sweep = true WHERE repository = $1")
             .bind(repository)
@@ -45,7 +53,11 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn pending_purged_repositories_tx(&self, conn: &mut PgConnection, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn pending_purged_repositories_tx(
+        &self,
+        conn: &mut PgConnection,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT repository FROM review.purged_repositories WHERE swept_at IS NULL OR clear_after_sweep \
              ORDER BY repository LIMIT $1",
@@ -59,7 +71,12 @@ impl Store {
     /// `limit` of its merge requests; once none is left it deletes a tombstone marked to clear,
     /// else stamps it swept. Answers the merge requests deleted. The caller holds the repository's
     /// lock.
-    pub(crate) async fn sweep_repository_tx(&self, conn: &mut PgConnection, repository: &str, limit: i64) -> Result<i64, sqlx::Error> {
+    pub(crate) async fn sweep_repository_tx(
+        &self,
+        conn: &mut PgConnection,
+        repository: &str,
+        limit: i64,
+    ) -> Result<i64, sqlx::Error> {
         sqlx::query("DELETE FROM review.merge_checks WHERE repository = $1")
             .bind(repository)
             .execute(&mut *conn)
@@ -85,17 +102,16 @@ impl Store {
         .execute(&mut *conn)
         .await?
         .rows_affected() as i64;
-        let left: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM review.merge_requests WHERE repository = $1)")
-            .bind(repository)
-            .fetch_one(&mut *conn)
-            .await?;
+        let left: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM review.merge_requests WHERE repository = $1)")
+                .bind(repository)
+                .fetch_one(&mut *conn)
+                .await?;
         if !left {
-            sqlx::query(
-                "DELETE FROM review.purged_repositories WHERE repository = $1 AND clear_after_sweep",
-            )
-            .bind(repository)
-            .execute(&mut *conn)
-            .await?;
+            sqlx::query("DELETE FROM review.purged_repositories WHERE repository = $1 AND clear_after_sweep")
+                .bind(repository)
+                .execute(&mut *conn)
+                .await?;
             sqlx::query("UPDATE review.purged_repositories SET swept_at = now() WHERE repository = $1")
                 .bind(repository)
                 .execute(&mut *conn)
@@ -104,7 +120,11 @@ impl Store {
         Ok(deleted)
     }
 
-    pub(crate) async fn pending_purged_users_tx(&self, conn: &mut PgConnection, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    pub(crate) async fn pending_purged_users_tx(
+        &self,
+        conn: &mut PgConnection,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
         sqlx::query_scalar("SELECT user_id FROM review.purged_users WHERE swept_at IS NULL ORDER BY user_id LIMIT $1")
             .bind(limit)
             .fetch_all(conn)
@@ -112,12 +132,19 @@ impl Store {
     }
 
     /// Up to `limit` merge requests `user_id` authored, as `(id, repository)`.
-    pub(crate) async fn authored_tx(&self, conn: &mut PgConnection, user_id: &str, limit: i64) -> Result<Vec<(String, String)>, sqlx::Error> {
-        sqlx::query_as("SELECT id::text, repository FROM review.merge_requests WHERE author_id = $1 ORDER BY id LIMIT $2")
-            .bind(user_id)
-            .bind(limit)
-            .fetch_all(conn)
-            .await
+    pub(crate) async fn authored_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+        limit: i64,
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT id::text, repository FROM review.merge_requests WHERE author_id = $1 ORDER BY id LIMIT $2",
+        )
+        .bind(user_id)
+        .bind(limit)
+        .fetch_all(conn)
+        .await
     }
 
     /// Up to `limit` repositories, in order, holding a comment or reviewer row of `user_id` that
@@ -218,7 +245,11 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) async fn delete_merge_requests_tx(&self, conn: &mut PgConnection, ids: &[String]) -> Result<i64, sqlx::Error> {
+    pub(crate) async fn delete_merge_requests_tx(
+        &self,
+        conn: &mut PgConnection,
+        ids: &[String],
+    ) -> Result<i64, sqlx::Error> {
         let deleted = sqlx::query("DELETE FROM review.merge_requests WHERE id = ANY($1::uuid[])")
             .bind(ids)
             .execute(conn)
@@ -228,7 +259,11 @@ impl Store {
 
     /// Deletes a purged user's viewed files and the auto-opens they pushed, clears them as the last
     /// writer of merge rules, and stamps the tombstone swept.
-    pub(crate) async fn finish_purged_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
+    pub(crate) async fn finish_purged_user_tx(
+        &self,
+        conn: &mut PgConnection,
+        user_id: &str,
+    ) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM review.viewed_files WHERE user_id = $1")
             .bind(user_id)
             .execute(&mut *conn)

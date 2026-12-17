@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use super::*;
+use crate::engine::actions;
 use controlplane::{ConfirmSpec, ConfirmTone, FormSpec, ReasonReq};
 use serde::Serialize;
-use crate::engine::actions;
-use super::*;
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // Modals
@@ -55,14 +55,20 @@ pub(crate) fn modal(
     posted: Option<&[(String, String)]>,
     errors: &BTreeMap<String, String>,
 ) -> ModalView {
-    let reason_value = posted.and_then(|b| actions::first(b, actions::FIELD_REASON)).unwrap_or_default();
+    let reason_value = posted
+        .and_then(|b| actions::first(b, actions::FIELD_REASON))
+        .unwrap_or_default();
     let mut view = ModalView {
         label: decl.label.clone(),
         post_url,
         csrf,
         form_id,
         tone: "info",
-        icon: if decl.icon.is_empty() { "info".to_string() } else { decl.icon.clone() },
+        icon: if decl.icon.is_empty() {
+            "info".to_string()
+        } else {
+            decl.icon.clone()
+        },
         go: if decl.danger { "danger" } else { "primary" },
         title: decl.label.clone(),
         body: String::new(),
@@ -93,9 +99,18 @@ pub(crate) fn modal(
                 ConfirmTone::Warn => "warn",
                 ConfirmTone::Info => "info",
             };
-            view.go = if spec.tone == ConfirmTone::Danger { "danger" } else { "primary" };
+            view.go = if spec.tone == ConfirmTone::Danger {
+                "danger"
+            } else {
+                "primary"
+            };
             if decl.icon.is_empty() {
-                view.icon = if spec.tone == ConfirmTone::Danger { "alert" } else { "info" }.to_string();
+                view.icon = if spec.tone == ConfirmTone::Danger {
+                    "alert"
+                } else {
+                    "info"
+                }
+                .to_string();
             }
             view.title = spec.title.clone();
             view.body = spec.body.clone();
@@ -111,7 +126,11 @@ pub(crate) fn modal(
             view.confirm_label = spec.confirm_label.clone();
         }
     }
-    let mut shown: Vec<&str> = view.form.iter().flat_map(|f| f.fields.iter().map(|x| x.key.as_str())).collect();
+    let mut shown: Vec<&str> = view
+        .form
+        .iter()
+        .flat_map(|f| f.fields.iter().map(|x| x.key.as_str()))
+        .collect();
     if view.form.as_ref().is_some_and(|f| f.reason != "none") {
         shown.push(actions::FIELD_REASON);
     }
@@ -145,10 +164,22 @@ pub(crate) fn modal_rerender(
     csrf: String,
     instance: FormInstance<'_>,
 ) -> ActionResultView {
-    let mut view = modal(decl, spec, instance.post_url, csrf, instance.form_id, instance.posted, instance.errors);
+    let mut view = modal(
+        decl,
+        spec,
+        instance.post_url,
+        csrf,
+        instance.form_id,
+        instance.posted,
+        instance.errors,
+    );
     if instance.banner.is_some() {
         view.banner = instance.banner;
     }
     view.locked = instance.locked;
-    ActionResultView { modal: Some(view), toast: None, tone: "err" }
+    ActionResultView {
+        modal: Some(view),
+        toast: None,
+        tone: "err",
+    }
 }

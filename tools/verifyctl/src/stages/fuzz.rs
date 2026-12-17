@@ -11,14 +11,11 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
         if !ctx.options.install {
             return Ok(Outcome::Skip(SkipReason::ExplicitNoInstallMissingTool));
         }
-        if ctx.cargo("cargo-fuzz-install", &["install", "cargo-fuzz", "--locked"])? != Outcome::Pass
-        {
+        if ctx.cargo("cargo-fuzz-install", &["install", "cargo-fuzz", "--locked"])? != Outcome::Pass {
             return Ok(Outcome::Fail);
         }
     }
-    let cargo = ctx
-        .resolve("cargo")
-        .ok_or_else(|| anyhow::anyhow!("cargo missing"))?;
+    let cargo = ctx.resolve("cargo").ok_or_else(|| anyhow::anyhow!("cargo missing"))?;
     for target in ["frame_decode", "wire_decode"] {
         let args = [
             "+nightly",
@@ -32,8 +29,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
         .into_iter()
         .map(std::ffi::OsString::from)
         .collect();
-        if ctx.command_at(target, cargo.clone(), args, ctx.root.join("core/edge"))? != Outcome::Pass
-        {
+        if ctx.command_at(target, cargo.clone(), args, ctx.root.join("core/edge"))? != Outcome::Pass {
             return Ok(Outcome::Fail);
         }
     }

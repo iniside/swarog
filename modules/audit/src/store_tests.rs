@@ -22,7 +22,12 @@ fn payload(event: impl Serialize) -> Value {
 }
 
 fn admin(actor: &str, action: &str, target: &str, detail: &str) -> Value {
-    payload(AdminAction { actor: actor.into(), action: action.into(), target: target.into(), detail: detail.into() })
+    payload(AdminAction {
+        actor: actor.into(),
+        action: action.into(),
+        target: target.into(),
+        detail: detail.into(),
+    })
 }
 
 fn wallet(user_id: &str, currency: &str, delta: i64, balance_after: i64, reason: &str, ledger_id: &str) -> Value {
@@ -96,7 +101,11 @@ async fn utc_today(pool: &PgPool) -> String {
 }
 
 fn filter<'a>(topic: Option<&'a str>, actor: Option<&'a str>, search: &'a str) -> LogFilter<'a> {
-    LogFilter { topic, actor, search: Some(search) }
+    LogFilter {
+        topic,
+        actor,
+        search: Some(search),
+    }
 }
 
 #[test]
@@ -123,7 +132,12 @@ async fn derives_every_logged_topic() {
         (
             "admin.action",
             admin(&format!("op-{m}"), "wallet.credit", &format!("user:{p}"), "ok"),
-            [format!("op-{m}"), "wallet.credit".into(), format!("user:{p}"), "ok".into()],
+            [
+                format!("op-{m}"),
+                "wallet.credit".into(),
+                format!("user:{p}"),
+                "ok".into(),
+            ],
         ),
         (
             "character.created",
@@ -133,12 +147,25 @@ async fn derives_every_logged_topic() {
                 name: "Aria".into(),
                 class: "mage".into(),
             }),
-            [SYSTEM_ACTOR.into(), "created".into(), format!("character:c-{m}"), "Aria · mage".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "created".into(),
+                format!("character:c-{m}"),
+                "Aria · mage".into(),
+            ],
         ),
         (
             "character.deleted",
-            payload(charactersevents::Deleted { character_id: format!("c-{m}"), user_id: p.clone() }),
-            [SYSTEM_ACTOR.into(), "deleted".into(), format!("character:c-{m}"), format!("user:{p}")],
+            payload(charactersevents::Deleted {
+                character_id: format!("c-{m}"),
+                user_id: p.clone(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "deleted".into(),
+                format!("character:c-{m}"),
+                format!("user:{p}"),
+            ],
         ),
         (
             "user.registered",
@@ -147,7 +174,12 @@ async fn derives_every_logged_topic() {
                 display_name: "Neo".into(),
                 provider: "guest".into(),
             }),
-            [SYSTEM_ACTOR.into(), "registered".into(), format!("user:{p}"), "Neo · guest".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "registered".into(),
+                format!("user:{p}"),
+                "Neo · guest".into(),
+            ],
         ),
         (
             "user.promoted",
@@ -156,12 +188,25 @@ async fn derives_every_logged_topic() {
                 from_provider: "guest".into(),
                 to_provider: "epic".into(),
             }),
-            [SYSTEM_ACTOR.into(), "promoted".into(), format!("user:{p}"), "guest → epic".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "promoted".into(),
+                format!("user:{p}"),
+                "guest → epic".into(),
+            ],
         ),
         (
             "user.deleted",
-            payload(accountsevents::UserDeleted { user_id: p.clone(), handle: "Neo#1234".into() }),
-            [SYSTEM_ACTOR.into(), "deleted".into(), format!("user:{p}"), "Neo#1234".into()],
+            payload(accountsevents::UserDeleted {
+                user_id: p.clone(),
+                handle: "Neo#1234".into(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "deleted".into(),
+                format!("user:{p}"),
+                "Neo#1234".into(),
+            ],
         ),
         (
             "config.changed",
@@ -172,17 +217,36 @@ async fn derives_every_logged_topic() {
                 operation: "update".into(),
                 revision: 42,
             }),
-            [SYSTEM_ACTOR.into(), "changed".into(), format!("ns-{m}/motd"), "update · rev 42".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "changed".into(),
+                format!("ns-{m}/motd"),
+                "update · rev 42".into(),
+            ],
         ),
         (
             "match.finished",
-            payload(matchevents::Finished { match_id: format!("mt-{m}"), winner: "red".into(), loser: "blue".into() }),
-            [SYSTEM_ACTOR.into(), "finished".into(), format!("match:mt-{m}"), "winner red · loser blue".into()],
+            payload(matchevents::Finished {
+                match_id: format!("mt-{m}"),
+                winner: "red".into(),
+                loser: "blue".into(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "finished".into(),
+                format!("match:mt-{m}"),
+                "winner red · loser blue".into(),
+            ],
         ),
         (
             "wallet.changed",
             wallet(&p, "gold", 50, 150, "quest", "l1"),
-            [SYSTEM_ACTOR.into(), "changed".into(), format!("user:{p}"), "+50 gold · quest".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "changed".into(),
+                format!("user:{p}"),
+                "+50 gold · quest".into(),
+            ],
         ),
         (
             "friend.requested",
@@ -193,7 +257,12 @@ async fn derives_every_logged_topic() {
                 addressee_id: "q".into(),
                 addressee_handle: "B#2".into(),
             }),
-            [SYSTEM_ACTOR.into(), "requested".into(), format!("friendship:e-{m}"), "A#1 → B#2".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "requested".into(),
+                format!("friendship:e-{m}"),
+                "A#1 → B#2".into(),
+            ],
         ),
         (
             "friend.accepted",
@@ -204,7 +273,12 @@ async fn derives_every_logged_topic() {
                 addressee_id: "q".into(),
                 addressee_handle: "B#2".into(),
             }),
-            [SYSTEM_ACTOR.into(), "accepted".into(), format!("friendship:e-{m}"), "A#1 → B#2".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "accepted".into(),
+                format!("friendship:e-{m}"),
+                "A#1 → B#2".into(),
+            ],
         ),
         (
             "friend.removed",
@@ -216,7 +290,12 @@ async fn derives_every_logged_topic() {
                 other_handle: "B#2".into(),
                 reason: friendsevents::REASON_UNFRIENDED.into(),
             }),
-            [SYSTEM_ACTOR.into(), "removed".into(), format!("friendship:e-{m}"), "unfriended · A#1 → B#2".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "removed".into(),
+                format!("friendship:e-{m}"),
+                "unfriended · A#1 → B#2".into(),
+            ],
         ),
         (
             "group.created",
@@ -226,12 +305,26 @@ async fn derives_every_logged_topic() {
                 creator_id: p.clone(),
                 join_policy: "open".into(),
             }),
-            [SYSTEM_ACTOR.into(), "created".into(), format!("group:g-{m}"), "Guild · open".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "created".into(),
+                format!("group:g-{m}"),
+                "Guild · open".into(),
+            ],
         ),
         (
             "group.member_joined",
-            payload(groupsevents::MemberJoined { group_id: format!("g-{m}"), user_id: p.clone(), role: "member".into() }),
-            [SYSTEM_ACTOR.into(), "member_joined".into(), format!("group:g-{m}"), format!("user:{p} · member")],
+            payload(groupsevents::MemberJoined {
+                group_id: format!("g-{m}"),
+                user_id: p.clone(),
+                role: "member".into(),
+            }),
+            [
+                SYSTEM_ACTOR.into(),
+                "member_joined".into(),
+                format!("group:g-{m}"),
+                format!("user:{p} · member"),
+            ],
         ),
         (
             "group.member_left",
@@ -241,7 +334,12 @@ async fn derives_every_logged_topic() {
                 actor_id: p.clone(),
                 reason: "left".into(),
             }),
-            [SYSTEM_ACTOR.into(), "member_left".into(), format!("group:g-{m}"), format!("user:{p} · left")],
+            [
+                SYSTEM_ACTOR.into(),
+                "member_left".into(),
+                format!("group:g-{m}"),
+                format!("user:{p} · left"),
+            ],
         ),
         (
             "group.role_changed",
@@ -252,7 +350,12 @@ async fn derives_every_logged_topic() {
                 actor_kind: "operator".into(),
                 actor_id: "op".into(),
             }),
-            [SYSTEM_ACTOR.into(), "role_changed".into(), format!("group:g-{m}"), format!("user:{p} → officer")],
+            [
+                SYSTEM_ACTOR.into(),
+                "role_changed".into(),
+                format!("group:g-{m}"),
+                format!("user:{p} → officer"),
+            ],
         ),
         (
             "lorehub.branch_pushed",
@@ -269,7 +372,12 @@ async fn derives_every_logged_topic() {
                 revisions_truncated: false,
                 on_default_branch: false,
             }),
-            [SYSTEM_ACTOR.into(), "branch_pushed".into(), format!("repository:r-{m}"), "main → h2".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "branch_pushed".into(),
+                format!("repository:r-{m}"),
+                "main → h2".into(),
+            ],
         ),
         (
             "lorehub.branch_created",
@@ -284,7 +392,12 @@ async fn derives_every_logged_topic() {
                 revisions_truncated: false,
                 on_default_branch: false,
             }),
-            [SYSTEM_ACTOR.into(), "branch_created".into(), format!("repository:r-{m}"), "main · h1".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "branch_created".into(),
+                format!("repository:r-{m}"),
+                "main · h1".into(),
+            ],
         ),
         (
             "lorehub.branch_deleted",
@@ -294,7 +407,12 @@ async fn derives_every_logged_topic() {
                 branch_name: "feature".into(),
                 last_head: "h3".into(),
             }),
-            [SYSTEM_ACTOR.into(), "branch_deleted".into(), format!("repository:r-{m}"), "feature · h3".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "branch_deleted".into(),
+                format!("repository:r-{m}"),
+                "feature · h3".into(),
+            ],
         ),
         (
             "lorehub.lock_changed",
@@ -306,7 +424,12 @@ async fn derives_every_logged_topic() {
                 owner: p.clone(),
                 locked: true,
             }),
-            [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("locked · a/b.umap · {p}")],
+            [
+                SYSTEM_ACTOR.into(),
+                "lock_changed".into(),
+                format!("repository:r-{m}"),
+                format!("locked · a/b.umap · {p}"),
+            ],
         ),
         (
             "lorehub.lock_changed",
@@ -318,7 +441,12 @@ async fn derives_every_logged_topic() {
                 owner: p.clone(),
                 locked: false,
             }),
-            [SYSTEM_ACTOR.into(), "lock_changed".into(), format!("repository:r-{m}"), format!("unlocked · a/b.umap · {p}")],
+            [
+                SYSTEM_ACTOR.into(),
+                "lock_changed".into(),
+                format!("repository:r-{m}"),
+                format!("unlocked · a/b.umap · {p}"),
+            ],
         ),
         (
             "lorehub.repository_changed",
@@ -328,7 +456,12 @@ async fn derives_every_logged_topic() {
                 change: lorehubevents::CHANGE_UNREGISTERED.into(),
                 by: p.clone(),
             }),
-            [SYSTEM_ACTOR.into(), "repository_changed".into(), format!("repository:r-{m}"), format!("unregistered · game · {p}")],
+            [
+                SYSTEM_ACTOR.into(),
+                "repository_changed".into(),
+                format!("repository:r-{m}"),
+                format!("unregistered · game · {p}"),
+            ],
         ),
         (
             "review.opened",
@@ -345,7 +478,12 @@ async fn derives_every_logged_topic() {
                 draft: 0,
                 reviewer_ids: vec![],
             }),
-            [SYSTEM_ACTOR.into(), "opened".into(), format!("merge_request:mr-{m}"), "Forest · Ann#0001".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "opened".into(),
+                format!("merge_request:mr-{m}"),
+                "Forest · Ann#0001".into(),
+            ],
         ),
         (
             "review.updated",
@@ -363,7 +501,12 @@ async fn derives_every_logged_topic() {
                 added_reviewer_ids: vec![],
                 description: "Trees".into(),
             }),
-            [SYSTEM_ACTOR.into(), "updated".into(), format!("merge_request:mr-{m}"), "ready · Ann#0001".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "updated".into(),
+                format!("merge_request:mr-{m}"),
+                "ready · Ann#0001".into(),
+            ],
         ),
         (
             "review.commented",
@@ -386,7 +529,12 @@ async fn derives_every_logged_topic() {
                 mentioned_ids: Vec::new(),
                 side: "new".into(),
             }),
-            [SYSTEM_ACTOR.into(), "commented".into(), format!("merge_request:mr-{m}"), "Bob#0002 · Forest".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "commented".into(),
+                format!("merge_request:mr-{m}"),
+                "Bob#0002 · Forest".into(),
+            ],
         ),
         (
             "review.reviewed",
@@ -403,7 +551,12 @@ async fn derives_every_logged_topic() {
                 comment_id: String::new(),
                 mentioned_ids: Vec::new(),
             }),
-            [SYSTEM_ACTOR.into(), "reviewed".into(), format!("merge_request:mr-{m}"), "approve · Bob#0002".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "reviewed".into(),
+                format!("merge_request:mr-{m}"),
+                "approve · Bob#0002".into(),
+            ],
         ),
         (
             "review.closed",
@@ -416,7 +569,12 @@ async fn derives_every_logged_topic() {
                 actor_id: p.clone(),
                 actor_handle: "Bob#0002".into(),
             }),
-            [SYSTEM_ACTOR.into(), "closed".into(), format!("merge_request:mr-{m}"), "Bob#0002 · Forest".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "closed".into(),
+                format!("merge_request:mr-{m}"),
+                "Bob#0002 · Forest".into(),
+            ],
         ),
         (
             "review.reopened",
@@ -429,7 +587,12 @@ async fn derives_every_logged_topic() {
                 actor_id: p.clone(),
                 actor_handle: "Ann#0001".into(),
             }),
-            [SYSTEM_ACTOR.into(), "reopened".into(), format!("merge_request:mr-{m}"), "Ann#0001 · Forest".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "reopened".into(),
+                format!("merge_request:mr-{m}"),
+                "Ann#0001 · Forest".into(),
+            ],
         ),
         (
             "review.merged",
@@ -449,7 +612,12 @@ async fn derives_every_logged_topic() {
                 into_default_branch: true,
                 merge_revision: String::new(),
             }),
-            [SYSTEM_ACTOR.into(), "merged".into(), format!("merge_request:mr-{m}"), "Forest · h2".into()],
+            [
+                SYSTEM_ACTOR.into(),
+                "merged".into(),
+                format!("merge_request:mr-{m}"),
+                "Forest · h2".into(),
+            ],
         ),
     ];
     let covered: HashSet<&str> = cases.iter().map(|(t, _, _)| *t).collect();
@@ -473,8 +641,15 @@ async fn derives_every_logged_topic() {
 
     for ((topic, _, want), (_, actor, got_topic, action, target, detail)) in cases.iter().zip(&got) {
         assert_eq!(got_topic, topic);
-        assert_eq!([actor, action, target, detail], [&want[0], &want[1], &want[2], &want[3]], "{topic}");
-        assert!(!target.contains("SECRET") && !detail.contains("SECRET"), "{topic} leaks the config value");
+        assert_eq!(
+            [actor, action, target, detail],
+            [&want[0], &want[1], &want[2], &want[3]],
+            "{topic}"
+        );
+        assert!(
+            !target.contains("SECRET") && !detail.contains("SECRET"),
+            "{topic} leaks the config value"
+        );
     }
     assert_eq!(debit_row.5, "-20 gems · shop");
 }
@@ -483,7 +658,11 @@ async fn derives_every_logged_topic() {
 /// names both users (neither acted); every other reason keeps `<reason> · <actor> → <other>`.
 #[tokio::test(flavor = "multi_thread")]
 async fn friend_removed_operator_reason_names_both_users() {
-    assert_eq!(OPERATOR_REMOVED, friendsevents::REASON_OPERATOR_REMOVED, "audit's literal drifted");
+    assert_eq!(
+        OPERATOR_REMOVED,
+        friendsevents::REASON_OPERATOR_REMOVED,
+        "audit's literal drifted"
+    );
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
     let removed = |reason: &str| {
@@ -496,7 +675,13 @@ async fn friend_removed_operator_reason_names_both_users() {
             reason: reason.into(),
         })
     };
-    let operator = insert(&pool, "friend.removed", &removed(friendsevents::REASON_OPERATOR_REMOVED), 0.0).await;
+    let operator = insert(
+        &pool,
+        "friend.removed",
+        &removed(friendsevents::REASON_OPERATOR_REMOVED),
+        0.0,
+    )
+    .await;
     let unfriended = insert(&pool, "friend.removed", &removed(friendsevents::REASON_UNFRIENDED), 0.0).await;
     let (operator_row, unfriended_row) = (derived(&pool, operator).await, derived(&pool, unfriended).await);
     delete(&pool, &[operator, unfriended]).await;
@@ -522,7 +707,10 @@ async fn malformed_payloads_derive_dashes() {
         }
     }
     let unknown = format!("test.{m}");
-    ids.push((unknown.as_str(), insert(&pool, &unknown, &json!({"user_id": "x"}), 0.0).await));
+    ids.push((
+        unknown.as_str(),
+        insert(&pool, &unknown, &json!({"user_id": "x"}), 0.0).await,
+    ));
     let empty_admin = admin("", "", "", "");
     ids.push(("admin.action", insert(&pool, "admin.action", &empty_admin, 0.0).await));
     let mut got = Vec::new();
@@ -542,7 +730,10 @@ async fn malformed_payloads_derive_dashes() {
             );
         }
         if topic == "admin.action" {
-            assert_eq!((actor.as_str(), action.as_str(), detail.as_str()), (MISSING, MISSING, MISSING));
+            assert_eq!(
+                (actor.as_str(), action.as_str(), detail.as_str()),
+                (MISSING, MISSING, MISSING)
+            );
         } else {
             assert_eq!(actor, SYSTEM_ACTOR, "{topic}");
             assert_eq!(action, topic.split_once('.').unwrap().1, "{topic}");
@@ -577,7 +768,12 @@ async fn time_shows_clock_today_and_date_before() {
             continue;
         }
         assert_eq!((today_text.clone(), older_text.clone()), want);
-        let clock = |s: &str| s.len() == 8 && s.chars().enumerate().all(|(i, c)| if i == 2 || i == 5 { c == ':' } else { c.is_ascii_digit() });
+        let clock = |s: &str| {
+            s.len() == 8
+                && s.chars()
+                    .enumerate()
+                    .all(|(i, c)| if i == 2 || i == 5 { c == ':' } else { c.is_ascii_digit() })
+        };
         assert!(clock(&today_text), "{today_text}");
         let (mon, rest) = older_text.split_at(3);
         assert!(mon.chars().all(|c| c.is_ascii_alphabetic()), "{older_text}");
@@ -643,15 +839,39 @@ async fn filters_narrow_the_page_and_the_total() {
     let Some(pool) = test_pool().await else { return };
     let m = marker(&pool).await;
     let (op, op2) = (format!("op-{m}"), format!("op2-{m}"));
-    let r1 = insert(&pool, "admin.action", &admin(&op, "wallet.credit", &format!("user:alpha-{m}"), "ok"), 40.0).await;
-    let r2 = insert(&pool, "admin.action", &admin(&op2, "x", "", &format!("failed: beta-{m}")), 30.0).await;
-    let r3 = insert(&pool, "wallet.changed", &wallet(&format!("alpha-{m}"), "gold", 5, 5, "q", "l"), 20.0).await;
-    let r4 = insert(&pool, "group.created", &payload(groupsevents::Created {
+    let r1 = insert(
+        &pool,
+        "admin.action",
+        &admin(&op, "wallet.credit", &format!("user:alpha-{m}"), "ok"),
+        40.0,
+    )
+    .await;
+    let r2 = insert(
+        &pool,
+        "admin.action",
+        &admin(&op2, "x", "", &format!("failed: beta-{m}")),
+        30.0,
+    )
+    .await;
+    let r3 = insert(
+        &pool,
+        "wallet.changed",
+        &wallet(&format!("alpha-{m}"), "gold", 5, 5, "q", "l"),
+        20.0,
+    )
+    .await;
+    let r4 = insert(
+        &pool,
+        "group.created",
+        &payload(groupsevents::Created {
             group_id: format!("gamma-{m}"),
             name: format!("BETA-{m} guild"),
             creator_id: "c".into(),
             join_policy: "open".into(),
-        }), 10.0).await;
+        }),
+        10.0,
+    )
+    .await;
     let store = Store::new(pool.clone());
     let upper_alpha = format!("ALPHA-{}", m.to_uppercase());
     let beta = format!("beta-{m}");

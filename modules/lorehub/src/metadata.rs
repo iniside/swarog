@@ -43,7 +43,9 @@ pub(crate) enum Error {
     Header,
     Version(u32),
     /// An entry's header or its key and value reach past the end of the blob.
-    Truncated { offset: usize },
+    Truncated {
+        offset: usize,
+    },
     /// `message` is stored under another type than a string.
     MessageType(u32),
     MessageUtf8,
@@ -115,11 +117,20 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Option<Meta>, Error> {
     let timestamp = timestamp.and_then(|(tag, value)| match (tag, <[u8; 8]>::try_from(value)) {
         (NUMERIC, Ok(bytes)) => Some(u64::from_le_bytes(bytes)),
         _ => {
-            tracing::warn!(tag, len = value.len(), "lorehub: revision metadata timestamp is not a u64; left out");
+            tracing::warn!(
+                tag,
+                len = value.len(),
+                "lorehub: revision metadata timestamp is not a u64; left out"
+            );
             None
         }
     });
-    Ok(Some(Meta { message, timestamp, created_by: string("created-by", created_by), committed_by: string("committed-by", committed_by) }))
+    Ok(Some(Meta {
+        message,
+        timestamp,
+        created_by: string("created-by", created_by),
+        committed_by: string("committed-by", committed_by),
+    }))
 }
 
 /// A string entry's value; another type, or bytes that are not UTF-8, is `None`, logged.
@@ -128,7 +139,11 @@ fn string(key: &str, entry: Option<(u32, &[u8])>) -> Option<String> {
     match (tag, std::str::from_utf8(value)) {
         (STRING, Ok(value)) => Some(value.to_owned()),
         _ => {
-            tracing::warn!(key, tag, "lorehub: revision metadata {key} is not a UTF-8 string; left out");
+            tracing::warn!(
+                key,
+                tag,
+                "lorehub: revision metadata {key} is not a UTF-8 string; left out"
+            );
             None
         }
     }

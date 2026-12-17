@@ -11,8 +11,7 @@ use sqlx::PgPool;
 
 use super::*;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
@@ -25,11 +24,10 @@ async fn test_pool() -> Option<PgPool> {
 
 /// A run-unique marker topic so assertions/cleanup never collide on the shared DB.
 async fn unique_topic(pool: &PgPool) -> String {
-    let (s,): (String,) =
-        sqlx::query_as("SELECT 'test.' || replace(gen_random_uuid()::text, '-', '')")
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (s,): (String,) = sqlx::query_as("SELECT 'test.' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     s
 }
 
@@ -101,11 +99,7 @@ const NOT_LOGGED: &[(&str, &str)] = &[
 #[test]
 fn durable_topics_match_events() {
     let got: HashSet<&str> = DURABLE_TOPICS.iter().copied().collect();
-    assert_eq!(
-        got.len(),
-        DURABLE_TOPICS.len(),
-        "duplicate topic in DURABLE_TOPICS"
-    );
+    assert_eq!(got.len(), DURABLE_TOPICS.len(), "duplicate topic in DURABLE_TOPICS");
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let sites = define_sites::event_define_sites(&root);
@@ -254,9 +248,7 @@ async fn record_handler_inserts_raw_json() {
     };
     let topic = unique_topic(&pool).await;
 
-    let handler = RecordHandler {
-        topic: topic.clone(),
-    };
+    let handler = RecordHandler { topic: topic.clone() };
     let raw = br#"{"character_id":"abc","name":"Test","class":"novice"}"#.to_vec();
     let mut tx = pool.begin().await.unwrap();
     let delivery = Delivery {
@@ -313,16 +305,8 @@ async fn prune_deletes_aged_rows_only_for_prune_name() {
 
     // audit-prune: the aged row goes, the fresh one stays.
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
-    assert_eq!(
-        count_topic(&pool, &old_topic).await,
-        0,
-        "old row survived prune"
-    );
-    assert_eq!(
-        count_topic(&pool, &fresh_topic).await,
-        1,
-        "fresh row was pruned"
-    );
+    assert_eq!(count_topic(&pool, &old_topic).await, 0, "old row survived prune");
+    assert_eq!(count_topic(&pool, &fresh_topic).await, 1, "fresh row was pruned");
 
     sqlx::query("DELETE FROM audit.log WHERE topic IN ($1, $2)")
         .bind(&old_topic)

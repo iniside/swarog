@@ -10,14 +10,7 @@ pub fn build(ctx: &mut Context<'_>) -> Result<Outcome> {
 pub fn clippy(ctx: &mut Context<'_>) -> Result<Outcome> {
     ctx.cargo(
         "clippy",
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-        ],
+        &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
     )
 }
 

@@ -31,8 +31,7 @@ impl Idp {
     /// best-effort: a taken port means a leftover process from an earlier run would
     /// answer the fleet's JWKS fetch with keys this run cannot sign for.
     pub async fn start() -> Result<Idp> {
-        let key = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048)
-            .context("generate the fixture RSA key")?;
+        let key = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).context("generate the fixture RSA key")?;
         let pem = key
             .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
             .context("encode the fixture key as PKCS#8")?;
@@ -55,12 +54,7 @@ impl Idp {
             "/jwks",
             axum::routing::get(move || {
                 let jwks = jwks.clone();
-                async move {
-                    (
-                        [(axum::http::header::CONTENT_TYPE, "application/json")],
-                        jwks,
-                    )
-                }
+                async move { ([(axum::http::header::CONTENT_TYPE, "application/json")], jwks) }
             }),
         );
         let port = proof_oidc_port();

@@ -37,7 +37,10 @@ async fn closed_registration_withholds_register_but_not_login() {
 
     // Empty input never reaches the store, so the lazy pool is never dialled: login
     // answers its own 401, not the registration gate's 404.
-    let e = svc.login(String::new(), String::new(), test_client()).await.unwrap_err();
+    let e = svc
+        .login(String::new(), String::new(), test_client())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized, "login has no gate");
 }
 
@@ -107,7 +110,10 @@ async fn login_and_verify_access_work_without_open_registration() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("gate-{}@test.local", suffix());
-    let sess = svc.register(email.clone(), "pw".into(), "G".into(), test_client()).await.unwrap();
+    let sess = svc
+        .register(email.clone(), "pw".into(), "G".into(), test_client())
+        .await
+        .unwrap();
 
     let closed = Arc::new(Service {
         tokens: test_tokens(&pool),

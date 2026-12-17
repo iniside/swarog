@@ -200,7 +200,10 @@ fn encode_batch_round_trips_every_target_variant_in_order() {
 /// `Codec` error rather than a panic on the receiving front.
 #[test]
 fn decode_batch_rejects_garbage_and_accepts_an_empty_batch() {
-    assert!(decode_batch(&encode_batch(1, 1, &[]).unwrap()).unwrap().envelopes.is_empty());
+    assert!(decode_batch(&encode_batch(1, 1, &[]).unwrap())
+        .unwrap()
+        .envelopes
+        .is_empty());
 
     let err = decode_batch(b"not json").expect_err("garbage must not decode");
     assert!(matches!(err, Error::Codec(_)), "{err}");
@@ -216,7 +219,14 @@ fn batch_round_trips_producer_seq_and_envelopes() {
     ];
     for (producer, seq) in [(7, 9), (u64::MAX, u64::MAX), (0, 1)] {
         let decoded = decode_batch(&encode_batch(producer, seq, &envelopes).unwrap()).unwrap();
-        assert_eq!(decoded, Batch { producer, seq, envelopes: envelopes.clone() });
+        assert_eq!(
+            decoded,
+            Batch {
+                producer,
+                seq,
+                envelopes: envelopes.clone()
+            }
+        );
     }
 }
 
@@ -224,8 +234,7 @@ fn batch_round_trips_producer_seq_and_envelopes() {
 /// rather than treat it as an unstamped batch.
 #[test]
 fn decode_batch_rejects_a_bare_envelope_array() {
-    let bare = serde_json::to_vec(&vec![Envelope::new(Target::All, Message::new("a", vec![1]))])
-        .unwrap();
+    let bare = serde_json::to_vec(&vec![Envelope::new(Target::All, Message::new("a", vec![1]))]).unwrap();
     assert!(matches!(decode_batch(&bare), Err(Error::Codec(_))));
     assert!(matches!(decode_batch(b"[]"), Err(Error::Codec(_))));
 }
@@ -243,8 +252,5 @@ fn decode_batch_rejects_an_unknown_header_key() {
 /// chunk can exceed the frame budget.
 #[test]
 fn batch_header_max_equals_the_widest_encoded_header() {
-    assert_eq!(
-        BATCH_HEADER_MAX,
-        encode_batch(u64::MAX, u64::MAX, &[]).unwrap().len()
-    );
+    assert_eq!(BATCH_HEADER_MAX, encode_batch(u64::MAX, u64::MAX, &[]).unwrap().len());
 }

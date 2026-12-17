@@ -30,11 +30,16 @@ impl ResourceServer {
     pub fn validate(&self) -> Result<(), Error> {
         web_url("server.audience", &self.audience, MAX_RESOURCE_AUDIENCE_BYTES)?;
         if !is_web_audience(&self.audience) {
-            return Err(Error::invalid("server.audience: does not start with http:// or https://"));
+            return Err(Error::invalid(
+                "server.audience: does not start with http:// or https://",
+            ));
         }
         resource_template(&self.resource_template)?;
-        let id_template =
-            template("server.resource_id_template", &self.resource_id_template, MAX_RESOURCE_ID_TEMPLATE_BYTES)?;
+        let id_template = template(
+            "server.resource_id_template",
+            &self.resource_id_template,
+            MAX_RESOURCE_ID_TEMPLATE_BYTES,
+        )?;
         wildcard(&self.resource_wildcard, id_template)?;
         if self.actions.is_empty() {
             return Err(Error::invalid(format!("server.actions: 1 to {MAX_ACTIONS} names")));
@@ -56,7 +61,10 @@ impl ResourceServer {
     /// no longer than the longest id rendered, so that id makes the longest grant.
     fn longest_grant(&self) -> ResourceGrant {
         let resource_id = render(&self.resource_id_template, &"f".repeat(MAX_RESOURCE_ID_BYTES));
-        ResourceGrant { resource_id, permission: self.actions.clone() }
+        ResourceGrant {
+            resource_id,
+            permission: self.actions.clone(),
+        }
     }
 }
 
@@ -113,7 +121,9 @@ fn wildcard(value: &str, (prefix, suffix): (&str, &str)) -> Result<(), Error> {
     }
     let id = value.strip_prefix(prefix).and_then(|rest| rest.strip_suffix(suffix));
     if id.is_some_and(|id| !id.is_empty() && id.bytes().all(is_resource_id_digit)) {
-        return Err(Error::invalid(format!("{FIELD}: is resource_id_template with a resource id in it")));
+        return Err(Error::invalid(format!(
+            "{FIELD}: is resource_id_template with a resource id in it"
+        )));
     }
     Ok(())
 }
@@ -133,7 +143,9 @@ fn resource_template(value: &str) -> Result<(), Error> {
     const FIELD: &str = "server.resource_template";
     let (prefix, suffix) = template(FIELD, value, MAX_RESOURCE_TEMPLATE_BYTES)?;
     if prefix.bytes().rev().take(2).any(|b| b == b'%') {
-        return Err(Error::invalid(format!("{FIELD}: a % right before {RESOURCE_ID_PLACEHOLDER}")));
+        return Err(Error::invalid(format!(
+            "{FIELD}: a % right before {RESOURCE_ID_PLACEHOLDER}"
+        )));
     }
     for id in ["0".to_string(), "f".repeat(MAX_RESOURCE_ID_BYTES)] {
         let resource = format!("{prefix}{id}{suffix}");
@@ -142,10 +154,14 @@ fn resource_template(value: &str) -> Result<(), Error> {
             return Err(Error::invalid(format!("{FIELD}: has a fragment")));
         }
         if url.as_str() != resource {
-            return Err(Error::invalid(format!("{FIELD}: not in the form the URL parser writes")));
+            return Err(Error::invalid(format!(
+                "{FIELD}: not in the form the URL parser writes"
+            )));
         }
         if prefix.len() <= url[..url::Position::BeforePath].len() {
-            return Err(Error::invalid(format!("{FIELD}: {RESOURCE_ID_PLACEHOLDER} is not in the path or query")));
+            return Err(Error::invalid(format!(
+                "{FIELD}: {RESOURCE_ID_PLACEHOLDER} is not in the path or query"
+            )));
         }
     }
     Ok(())

@@ -16,7 +16,11 @@ async fn a_browser_token_resolves_its_user_but_never_authenticates_an_op() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("browser-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "Browser".into(), test_client()).await.unwrap().user_id;
+    let pid = svc
+        .register(email, "pw".into(), "Browser".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     let minted = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let read = svc.store.browser_session(&minted.token).await.unwrap();
     let as_bearer = svc.tokens.verify_access(&minted.token).await.unwrap();
@@ -58,12 +62,22 @@ async fn killing_a_users_families_ends_its_browser_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
-        .register(format!("browser-kill-{}@test.local", suffix()), "pw".into(), "BrKill".into(), test_client())
+        .register(
+            format!("browser-kill-{}@test.local", suffix()),
+            "pw".into(),
+            "BrKill".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
     let other = svc
-        .register(format!("browser-keep-{}@test.local", suffix()), "pw".into(), "BrKeep".into(), test_client())
+        .register(
+            format!("browser-keep-{}@test.local", suffix()),
+            "pw".into(),
+            "BrKeep".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
@@ -91,7 +105,12 @@ async fn deleting_the_user_removes_its_browser_sessions_and_refuses_new_ones() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
-        .register(format!("browser-del-{}@test.local", suffix()), "pw".into(), "BrDel".into(), test_client())
+        .register(
+            format!("browser-del-{}@test.local", suffix()),
+            "pw".into(),
+            "BrDel".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
@@ -116,7 +135,12 @@ async fn a_raw_user_delete_cascades_to_its_browser_sessions() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
-        .register(format!("browser-cascade-{}@test.local", suffix()), "pw".into(), "BrCasc".into(), test_client())
+        .register(
+            format!("browser-cascade-{}@test.local", suffix()),
+            "pw".into(),
+            "BrCasc".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
@@ -140,7 +164,12 @@ async fn a_browser_session_racing_deletion_is_refused() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let pid = svc
-        .register(format!("browser-race-{}@test.local", suffix()), "pw".into(), "BrRace".into(), test_client())
+        .register(
+            format!("browser-race-{}@test.local", suffix()),
+            "pw".into(),
+            "BrRace".into(),
+            test_client(),
+        )
         .await
         .unwrap()
         .user_id;
@@ -157,13 +186,12 @@ async fn a_browser_session_racing_deletion_is_refused() {
     };
     let mut waited = false;
     for _ in 0..200 {
-        let blocked: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
-        )
-        .bind(gate_pid)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let blocked: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))")
+                .bind(gate_pid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         if blocked {
             waited = true;
             break;

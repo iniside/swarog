@@ -99,14 +99,32 @@ const LORE_CLIENT_AUDIENCE: &str = "lore";
 /// other check, so no sign-in bucket another check drained can refuse it.
 const SIGN_IN_CLIENT: &str = "203.0.113.79";
 
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[OC0{tag}] OIDC authorization code pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[OC0{tag}] OIDC authorization code pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
 
     // [OC1] the three clients, created through the portal action.
@@ -115,7 +133,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     public.extend(grants_both);
     let mut confidential = public.clone();
     confidential.push(("confidential", "true"));
-    let lore = [("grant_types", "authorization_code"), ("redirect_uris", REDIRECT_URI), ("audience", LORE_CLIENT_AUDIENCE)];
+    let lore = [
+        ("grant_types", "authorization_code"),
+        ("redirect_uris", REDIRECT_URI),
+        ("audience", LORE_CLIENT_AUDIENCE),
+    ];
     let pc = create_client(admin, front, pool, &format!("Oc public {nonce}"), &public).await?;
     let cc = create_client(admin, front, pool, &format!("Oc confidential {nonce}"), &confidential).await?;
     let lc = create_client(admin, front, pool, &format!("Oc lore {nonce}"), &lore).await?;
@@ -150,7 +172,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         bail!("fixture: [OC1] created no row for one of the clients");
     };
     if secret.is_empty() {
-        bail!("fixture: [OC1] revealed no secret for the confidential client {}", cr.client_id);
+        bail!(
+            "fixture: [OC1] revealed no secret for the confidential client {}",
+            cr.client_id
+        );
     }
     let (p_id, c_id, l_id) = (pr.client_id.as_str(), cr.client_id.as_str(), lr.client_id.as_str());
     let p_auth = Auth::Public(p_id);
@@ -176,9 +201,19 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let return_to = query(&format!("{front}{}", out.location), "return_to");
     let signed = sign_in(ctx, front, &out.location, &return_to, &email, &password, SIGN_IN_CLIENT).await?;
     let session = cookie_value(&set_cookie(&signed.cookies, SESSION));
-    let back = browse(|| ctx.http_noredirect.get(format!("{front}{return_to}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
+    let back = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{return_to}"))
+            .header(COOKIE, format!("{SESSION}={session}"))
+    })
+    .await?;
     let code = query(&back.location, "code");
-    let exchange = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", v2.as_str())];
+    let exchange = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT_URI),
+        ("code_verifier", v2.as_str()),
+    ];
     let (tok_code, tok) = post_form(ctx, &format!("{front}{TOKEN}"), &p_auth, &exchange).await?;
     let (p_access, p_refresh) = (s(&tok, "access_token"), s(&tok, "refresh_token"));
     let (me_code, me) = accounts_me(ctx, front, &p_access).await?;
@@ -223,12 +258,34 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     if session.is_empty() || p_access.is_empty() || p_refresh.is_empty() {
         bail!("fixture: [OC2] left no browser session or no P tokens for the later checks");
     }
-    let browser = Browser { ctx, front, session: &session };
+    let browser = Browser {
+        ctx,
+        front,
+        session: &session,
+    };
 
     // [OC3] a redirect URI P does not register: a page, never a redirect, and no code minted.
-    let codes_before = count(pool, "SELECT count(*) FROM accounts.oidc_codes WHERE client_id = $1", p_id).await?;
-    let foreign = browser.authorize(p_id, FOREIGN_REDIRECT_URI, "openid", &challenge(&verifier(&nonce, "p3")), "st3").await?;
-    let codes_after = count(pool, "SELECT count(*) FROM accounts.oidc_codes WHERE client_id = $1", p_id).await?;
+    let codes_before = count(
+        pool,
+        "SELECT count(*) FROM accounts.oidc_codes WHERE client_id = $1",
+        p_id,
+    )
+    .await?;
+    let foreign = browser
+        .authorize(
+            p_id,
+            FOREIGN_REDIRECT_URI,
+            "openid",
+            &challenge(&verifier(&nonce, "p3")),
+            "st3",
+        )
+        .await?;
+    let codes_after = count(
+        pool,
+        "SELECT count(*) FROM accounts.oidc_codes WHERE client_id = $1",
+        p_id,
+    )
+    .await?;
     p.check(
         &format!("[OC3{tag}] /authorize naming a redirect_uri the client does not register -> exactly 400, no Location, no code minted"),
         foreign.status == 400 && foreign.location.is_empty() && codes_after == codes_before,
@@ -242,13 +299,22 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ctx,
         &format!("{front}{TOKEN}"),
         &p_auth,
-        &[("grant_type", "authorization_code"), ("code", code4.as_str()), ("redirect_uri", FOREIGN_REDIRECT_URI), ("code_verifier", v4.as_str())],
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code4.as_str()),
+            ("redirect_uri", FOREIGN_REDIRECT_URI),
+            ("code_verifier", v4.as_str()),
+        ],
     )
     .await?;
     p.check(
         &format!("[OC4{tag}] /token with a redirect_uri other than the code's -> 400 invalid_grant, no token"),
         c4 == 400 && s(&t4, "error") == "invalid_grant" && s(&t4, "access_token").is_empty(),
-        format!("code={c4} error={:?} access_token={}", s(&t4, "error"), !s(&t4, "access_token").is_empty()),
+        format!(
+            "code={c4} error={:?} access_token={}",
+            s(&t4, "error"),
+            !s(&t4, "access_token").is_empty()
+        ),
     );
 
     // [OC5] a code exchanged with a well-formed verifier its challenge does not hash.
@@ -259,7 +325,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ctx,
         &format!("{front}{TOKEN}"),
         &p_auth,
-        &[("grant_type", "authorization_code"), ("code", code5.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", wrong.as_str())],
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code5.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", wrong.as_str()),
+        ],
     )
     .await?;
     p.check(
@@ -269,7 +340,8 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     );
 
     // [OC6] C presents P's refresh token: refused, and the token is left unconsumed.
-    let refresh = |token: &str| [("grant_type", "refresh_token"), ("refresh_token", token)].map(|(k, v)| (k, v.to_string()));
+    let refresh =
+        |token: &str| [("grant_type", "refresh_token"), ("refresh_token", token)].map(|(k, v)| (k, v.to_string()));
     let (c6, t6) = post_form(ctx, &format!("{front}{TOKEN}"), &c_auth, &as_str(&refresh(&p_refresh))).await?;
     let p_unused = unused(pool, &p_refresh).await?;
     p.check(
@@ -302,7 +374,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ctx,
         &format!("{front}{TOKEN}"),
         &c_auth,
-        &[("grant_type", "authorization_code"), ("code", code8.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", v8.as_str())],
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code8.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", v8.as_str()),
+        ],
     )
     .await?;
     let c_refresh1 = s(&t8, "refresh_token");
@@ -337,8 +414,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     .context("move the consumed C refresh token out of the grace window")?
     .rows_affected();
     let (op9, _) = post_json(ctx, &refresh_url, serde_json::json!({ "refresh_token": c_refresh1 })).await?;
-    let family = count(pool, "SELECT count(*) FROM accounts.token_families WHERE id::text = $1", &c_sid).await?;
-    let revocations = count(pool, "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1", &c_sid).await?;
+    let family = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE id::text = $1",
+        &c_sid,
+    )
+    .await?;
+    let revocations = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1",
+        &c_sid,
+    )
+    .await?;
     let (rot9, rot9_body) = post_form(ctx, &format!("{front}{TOKEN}"), &c_auth, &as_str(&refresh(&c_refresh2))).await?;
     let c_access3 = s(&rot9_body, "access_token");
     p.check(
@@ -355,7 +442,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ctx,
         &format!("{front}{TOKEN}"),
         &Auth::Public(l_id),
-        &[("grant_type", "authorization_code"), ("code", code10.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", v10.as_str())],
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code10.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", v10.as_str()),
+        ],
     )
     .await?;
     let l_access = s(&t10, "access_token");
@@ -381,10 +473,26 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // [OC11] P revokes its access token: the family goes, the bearer is refused within the pull
     // bound, the refresh token is dead, and C's bearer stays live.
-    let (c11, _) = post_form(ctx, &format!("{front}{REVOKE}"), &p_auth, &[("token", p_access2.as_str()), ("token_type_hint", "access_token")]).await?;
+    let (c11, _) = post_form(
+        ctx,
+        &format!("{front}{REVOKE}"),
+        &p_auth,
+        &[("token", p_access2.as_str()), ("token_type_hint", "access_token")],
+    )
+    .await?;
     let since = Instant::now();
-    let p_family = count(pool, "SELECT count(*) FROM accounts.token_families WHERE id::text = $1", &p_sid).await?;
-    let p_revocations = count(pool, "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1", &p_sid).await?;
+    let p_family = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE id::text = $1",
+        &p_sid,
+    )
+    .await?;
+    let p_revocations = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1",
+        &p_sid,
+    )
+    .await?;
     let bearer = until_refused(since, || async { Ok(accounts_me(ctx, front, &p_access2).await?.0) }).await?;
     let (dead, dead_body) = post_form(ctx, &format!("{front}{TOKEN}"), &p_auth, &as_str(&refresh(&p_refresh2))).await?;
     let (c_me, _) = accounts_me(ctx, front, &c_access3).await?;
@@ -447,26 +555,53 @@ struct Browser<'a> {
 
 impl Browser<'_> {
     /// `/authorize` as the signed-in browser asks it, never following the redirect.
-    async fn authorize(&self, client_id: &str, redirect_uri: &str, scope: &str, challenge: &str, state: &str) -> Result<Answer> {
+    async fn authorize(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+        scope: &str,
+        challenge: &str,
+        state: &str,
+    ) -> Result<Answer> {
         let request = authorize_request(client_id, redirect_uri, scope, challenge, state);
         let cookie = format!("{SESSION}={}", self.session);
-        browse(|| self.ctx.http_noredirect.get(format!("{}{AUTHORIZE}", self.front)).query(&request).header(COOKIE, &cookie)).await
+        browse(|| {
+            self.ctx
+                .http_noredirect
+                .get(format!("{}{AUTHORIZE}", self.front))
+                .query(&request)
+                .header(COOKIE, &cookie)
+        })
+        .await
     }
 
     /// A code for `client_id` at `REDIRECT_URI` bound to `verifier`'s challenge; a fixture the
     /// checks after [OC2] need, so its absence is an error.
     async fn code(&self, client_id: &str, scope: &str, verifier: &str) -> Result<String> {
-        let back = self.authorize(client_id, REDIRECT_URI, scope, &challenge(verifier), "st").await?;
+        let back = self
+            .authorize(client_id, REDIRECT_URI, scope, &challenge(verifier), "st")
+            .await?;
         let code = query(&back.location, "code");
         if back.status != 303 || code.is_empty() {
-            bail!("fixture: /authorize for {client_id} -> {} loc={:?}: {}", back.status, cut(&back.location), cut(&text(&back.body)));
+            bail!(
+                "fixture: /authorize for {client_id} -> {} loc={:?}: {}",
+                back.status,
+                cut(&back.location),
+                cut(&text(&back.body))
+            );
         }
         Ok(code)
     }
 }
 
 /// The query of an authorization request with PKCE S256; an empty `scope` counts as absent.
-fn authorize_request<'a>(client_id: &'a str, redirect_uri: &'a str, scope: &'a str, challenge: &'a str, state: &'a str) -> [(&'static str, &'a str); 7] {
+fn authorize_request<'a>(
+    client_id: &'a str,
+    redirect_uri: &'a str,
+    scope: &'a str,
+    challenge: &'a str,
+    state: &'a str,
+) -> [(&'static str, &'a str); 7] {
     [
         ("response_type", "code"),
         ("client_id", client_id),
@@ -481,10 +616,28 @@ fn authorize_request<'a>(client_id: &'a str, redirect_uri: &'a str, scope: &'a s
 /// The hosted form as a browser fills it after a hosted page sent it to `page`: GET it for the
 /// login-CSRF cookie, then POST the credentials with `return_to`, both as the `X-Forwarded-For`
 /// `client` of the caller's pass.
-pub(super) async fn sign_in(ctx: &Ctx, front: &str, page: &str, return_to: &str, email: &str, password: &str, client: &str) -> Result<Answer> {
-    let form_page = browse(|| ctx.http_noredirect.get(format!("{front}{page}")).header("X-Forwarded-For", client)).await?;
+pub(super) async fn sign_in(
+    ctx: &Ctx,
+    front: &str,
+    page: &str,
+    return_to: &str,
+    email: &str,
+    password: &str,
+    client: &str,
+) -> Result<Answer> {
+    let form_page = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{page}"))
+            .header("X-Forwarded-For", client)
+    })
+    .await?;
     let csrf = cookie_value(&set_cookie(&form_page.cookies, LOGIN_CSRF));
-    let form = [("csrf", csrf.as_str()), ("return_to", return_to), ("email", email), ("password", password)];
+    let form = [
+        ("csrf", csrf.as_str()),
+        ("return_to", return_to),
+        ("email", email),
+        ("password", password),
+    ];
     browse(|| {
         ctx.http_noredirect
             .post(format!("{front}{LOGIN}"))
@@ -499,31 +652,63 @@ pub(super) async fn sign_in(ctx: &Ctx, front: &str, page: &str, return_to: &str,
 /// signed out, `/authorize` with PKCE sends the browser to the hosted form, which signs `email` in
 /// from the `X-Forwarded-For` `xff` and returns it to `/authorize` for a code, which `/token`
 /// exchanges. A fixture of another pass, so a step that fails is an error naming it.
-pub(super) async fn login_access_token(ctx: &Ctx, front: &str, client_id: &str, email: &str, password: &str, nonce: &str,
-    xff: &str) -> Result<String> {
+pub(super) async fn login_access_token(
+    ctx: &Ctx,
+    front: &str,
+    client_id: &str,
+    email: &str,
+    password: &str,
+    nonce: &str,
+    xff: &str,
+) -> Result<String> {
     let v = verifier(nonce, "login");
     let ch = challenge(&v);
     let request = authorize_request(client_id, REDIRECT_URI, "openid", &ch, "st");
     let out = browse(|| ctx.http_noredirect.get(format!("{front}{AUTHORIZE}")).query(&request)).await?;
     let return_to = query(&format!("{front}{}", out.location), "return_to");
     if out.status != 303 || return_to.is_empty() {
-        bail!("fixture: signed-out /authorize for {client_id} -> {} loc={:?}", out.status, cut(&out.location));
+        bail!(
+            "fixture: signed-out /authorize for {client_id} -> {} loc={:?}",
+            out.status,
+            cut(&out.location)
+        );
     }
     let signed = sign_in(ctx, front, &out.location, &return_to, email, password, xff).await?;
     let session = cookie_value(&set_cookie(&signed.cookies, SESSION));
     if signed.status != 303 || session.is_empty() {
-        bail!("fixture: hosted sign-in for {client_id} -> {} session={}", signed.status, !session.is_empty());
+        bail!(
+            "fixture: hosted sign-in for {client_id} -> {} session={}",
+            signed.status,
+            !session.is_empty()
+        );
     }
-    let back = browse(|| ctx.http_noredirect.get(format!("{front}{return_to}")).header(COOKIE, format!("{SESSION}={session}"))).await?;
+    let back = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{return_to}"))
+            .header(COOKIE, format!("{SESSION}={session}"))
+    })
+    .await?;
     let code = query(&back.location, "code");
     if back.status != 303 || code.is_empty() {
-        bail!("fixture: signed-in /authorize for {client_id} -> {} loc={:?}", back.status, cut(&back.location));
+        bail!(
+            "fixture: signed-in /authorize for {client_id} -> {} loc={:?}",
+            back.status,
+            cut(&back.location)
+        );
     }
-    let form = [("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT_URI), ("code_verifier", v.as_str())];
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT_URI),
+        ("code_verifier", v.as_str()),
+    ];
     let (status, tok) = post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(client_id), &form).await?;
     let access = s(&tok, "access_token");
     if status != 200 || access.is_empty() {
-        bail!("fixture: /token for {client_id}'s code -> {status} error={:?}", s(&tok, "error"));
+        bail!(
+            "fixture: /token for {client_id}'s code -> {status} error={:?}",
+            s(&tok, "error")
+        );
     }
     Ok(access)
 }
@@ -565,7 +750,11 @@ pub(super) fn s(v: &Value, k: &str) -> String {
 }
 
 pub(super) async fn count(pool: &PgPool, sql: &'static str, a: &str) -> Result<i64> {
-    sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.with_context(|| format!("count: {sql}"))
+    sqlx::query_scalar(sql)
+        .bind(a)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("count: {sql}"))
 }
 
 /// Whether the refresh token is held and unconsumed; `None` when no row holds it.
@@ -597,31 +786,74 @@ pub(super) struct Created {
 impl Created {
     pub(super) fn detail(&self) -> String {
         let row = self.row.as_ref().map(|r| {
-            format!("id={} aud={} redirect_uris={:?} digest={}", r.client_id, r.audience, r.redirect_uris, r.secret_digest.is_some())
+            format!(
+                "id={} aud={} redirect_uris={:?} digest={}",
+                r.client_id,
+                r.audience,
+                r.redirect_uris,
+                r.secret_digest.is_some()
+            )
         });
-        format!("post={} toast={:?} secret={} row={row:?}", self.status, self.toast, self.secret.is_some())
+        format!(
+            "post={} toast={:?} secret={} row={row:?}",
+            self.status,
+            self.toast,
+            self.secret.is_some()
+        )
     }
 }
 
 /// Opens Create client on the clients page as the browser does, posts `fields` (a Multi field's key
 /// repeated) with `display`, follows the PRG `Location` and reads its toast and any reveal.
-pub(super) async fn create_client(admin: &reqwest::Client, front: &str, pool: &PgPool, display: &str, fields: &[(&str, &str)]) -> Result<Created> {
+pub(super) async fn create_client(
+    admin: &reqwest::Client,
+    front: &str,
+    pool: &PgPool,
+    display: &str,
+    fields: &[(&str, &str)],
+) -> Result<Created> {
     let (page_code, page) = fetch(admin, &format!("{front}{CLIENTS_PAGE}")).await?;
-    let Some(opener) = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/create-client")) else {
-        bail!("fixture: no accounts/create-client on {CLIENTS_PAGE}: status {page_code}: {}", cut(&text(&page)));
+    let Some(opener) = attr_values(&page, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_action/accounts/create-client"))
+    else {
+        bail!(
+            "fixture: no accounts/create-client on {CLIENTS_PAGE}: status {page_code}: {}",
+            cut(&text(&page))
+        );
     };
     let (modal_code, modal) = fetch(admin, &format!("{front}{opener}")).await?;
     let modal_fields = extract_form_fields(&modal);
-    let pick = |name: &str| modal_fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        modal_fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if modal_code != 200 || csrf.is_empty() || form_id.is_empty() {
         bail!("fixture: open {opener}: status {modal_code}: {}", cut(&text(&modal)));
     }
-    let mut form = vec![("_csrf", csrf.as_str()), ("_form", form_id.as_str()), ("_return", CLIENTS_PAGE), ("display_name", display)];
+    let mut form = vec![
+        ("_csrf", csrf.as_str()),
+        ("_form", form_id.as_str()),
+        ("_return", CLIENTS_PAGE),
+        ("display_name", display),
+    ];
     form.extend_from_slice(fields);
-    let r = patient(|| admin.post(format!("{front}/admin/_action/accounts/create-client")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/accounts/create-client"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get(LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get(LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let (toast, secret) = match location {
         Some(location) => {
@@ -637,6 +869,16 @@ pub(super) async fn create_client(admin: &reqwest::Client, front: &str, pool: &P
     .fetch_optional(pool)
     .await
     .context("read a created client")?;
-    let row = row.map(|(client_id, audience, redirect_uris, secret_digest)| ClientRow { client_id, audience, redirect_uris, secret_digest });
-    Ok(Created { status, toast, secret, row })
+    let row = row.map(|(client_id, audience, redirect_uris, secret_digest)| ClientRow {
+        client_id,
+        audience,
+        redirect_uris,
+        secret_digest,
+    });
+    Ok(Created {
+        status,
+        toast,
+        secret,
+        row,
+    })
 }

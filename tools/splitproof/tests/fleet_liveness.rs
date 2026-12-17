@@ -69,8 +69,7 @@ fn main() -> ExitCode {
 /// dependency on any GameBackend binary being built).
 #[cfg(windows)]
 fn exit_soon_spec(cwd: &Path) -> SpawnSpec {
-    let comspec =
-        std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("C:/Windows/System32/cmd.exe"));
+    let comspec = std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("C:/Windows/System32/cmd.exe"));
     SpawnSpec {
         label: "liveness-fixture".into(),
         executable: PathBuf::from(comspec),
@@ -113,7 +112,10 @@ fn fleet_liveness_reports_a_child_that_already_exited() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    let mut fleet = vec![Running { name: "fixture-svc", child }];
+    let mut fleet = vec![Running {
+        name: "fixture-svc",
+        child,
+    }];
     let dead = fleet_liveness(&mut fleet);
 
     assert_eq!(dead.len(), 1, "expected exactly one dead entry: {dead:?}");
@@ -149,7 +151,10 @@ fn fleet_liveness_ignores_a_still_running_child() {
         spec
     };
     let child = OwnedChild::spawn(sleep_spec).expect("spawn sleeping fixture");
-    let mut fleet = vec![Running { name: "sleeping-svc", child }];
+    let mut fleet = vec![Running {
+        name: "sleeping-svc",
+        child,
+    }];
 
     let dead = fleet_liveness(&mut fleet);
     assert!(dead.is_empty(), "still-running child reported dead: {dead:?}");

@@ -20,15 +20,25 @@ impl GitRunner for Git<'_> {
     fn run(&self, args: &[&str]) -> Result<String, Fail> {
         let verb = args.first().copied().unwrap_or_default();
         if !COMMANDS.contains(&verb) {
-            return Err(Fail::failed(format!("git {verb}: the step commands run only git {}", COMMANDS.join(", "))));
+            return Err(Fail::failed(format!(
+                "git {verb}: the step commands run only git {}",
+                COMMANDS.join(", ")
+            )));
         }
         let mut command = Command::new("git");
         if let Some(dir) = self.0 {
             command.current_dir(dir);
         }
-        let output = command.args(args).output().map_err(|err| Fail::failed(format!("git {verb}: {err}")))?;
+        let output = command
+            .args(args)
+            .output()
+            .map_err(|err| Fail::failed(format!("git {verb}: {err}")))?;
         if !output.status.success() {
-            return Err(Fail::failed(format!("git {verb} exited {}: {}", output.status, String::from_utf8_lossy(&output.stderr).trim())));
+            return Err(Fail::failed(format!(
+                "git {verb} exited {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -45,14 +55,23 @@ pub struct TaskLog<'a>(pub &'a dyn GitRunner);
 
 impl GitLog for TaskLog<'_> {
     fn messages(&self, key: &str) -> Result<Vec<String>, Fail> {
-        Ok(task_commits(self.0, key)?.into_iter().map(|(_, message)| message).collect())
+        Ok(task_commits(self.0, key)?
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect())
     }
 }
 
 /// (sha, message trimmed) of every commit of the history whose message holds `Task: <key>` (any case), however old, newest first.
 pub fn task_commits(git: &dyn GitRunner, key: &str) -> Result<Vec<(String, String)>, Fail> {
     let grep = format!("--grep=Task: {key}");
-    let text = git.run(&["log", "--fixed-strings", "--regexp-ignore-case", &grep, "--format=%x00%H%n%B"])?;
+    let text = git.run(&[
+        "log",
+        "--fixed-strings",
+        "--regexp-ignore-case",
+        &grep,
+        "--format=%x00%H%n%B",
+    ])?;
     Ok(text
         .split('\0')
         .filter_map(|commit| commit.trim_start().split_once('\n'))

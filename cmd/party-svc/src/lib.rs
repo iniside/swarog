@@ -23,8 +23,6 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
             wiring.peer_or("accounts", "127.0.0.1:9003"),
             accountsrpc::remote_factories(),
         )),
-        Box::new(remote::PushSender::new(
-            wiring.peer_or("gateway", "127.0.0.1:9013"),
-        )),
+        Box::new(remote::PushSender::new(wiring.peer_or("gateway", "127.0.0.1:9013"))),
     ]
 }

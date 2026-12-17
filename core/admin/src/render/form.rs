@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
-use controlplane::{decode_field, EntityRef, Field, FieldKind, FieldValue, FormSpec, Primitive, ReasonReq};
-use serde::Serialize;
+use super::*;
 use crate::engine::actions::{self, money_currency_key, Chrome};
 use crate::engine::labels::Labels;
 use crate::engine::panels::PanelState;
-use super::*;
+use controlplane::{decode_field, EntityRef, Field, FieldKind, FieldValue, FormSpec, Primitive, ReasonReq};
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 // ---- Form ----
 
@@ -75,7 +75,12 @@ pub(crate) struct PanelFormView {
 }
 
 fn posted_values(posted: Option<&[(String, String)]>, key: &str) -> Vec<String> {
-    posted.unwrap_or_default().iter().filter(|(k, _)| k == key).map(|(_, v)| v.clone()).collect()
+    posted
+        .unwrap_or_default()
+        .iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v.clone())
+        .collect()
 }
 
 /// A field shows its stored default when the form is fresh or the field readonly, else what
@@ -97,7 +102,10 @@ fn field(f: &Field, posted: Option<&[(String, String)]>, errors: &BTreeMap<Strin
         (FieldKind::Multi(_), _) => (String::new(), posted_values(reposted, &f.key), String::new()),
         (FieldKind::Money(_), _) => {
             let amount = posted_values(reposted, &f.key).into_iter().next().unwrap_or_default();
-            let currency = posted_values(reposted, &currency_name).into_iter().next().unwrap_or_default();
+            let currency = posted_values(reposted, &currency_name)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
             (amount, Vec::new(), currency)
         }
         _ => (raw.unwrap_or_default(), Vec::new(), String::new()),
@@ -136,7 +144,11 @@ fn field(f: &Field, posted: Option<&[(String, String)]>, errors: &BTreeMap<Strin
         currency_name,
         value,
         options,
-        ref_icon: if matches!(ref_kind.as_str(), "user") { "user" } else { "hash" },
+        ref_icon: if matches!(ref_kind.as_str(), "user") {
+            "user"
+        } else {
+            "hash"
+        },
         ref_search: if ref_kind.is_empty() {
             String::new()
         } else {
@@ -158,7 +170,11 @@ pub(crate) fn form(
     errors: &BTreeMap<String, String>,
 ) -> FormView {
     let named = posted.and_then(|body| actions::first(body, actions::FIELD_MODE));
-    let picked = spec.modes.iter().find(|m| Some(m.id.as_str()) == named).or(spec.modes.first());
+    let picked = spec
+        .modes
+        .iter()
+        .find(|m| Some(m.id.as_str()) == named)
+        .or(spec.modes.first());
     let modes = spec
         .modes
         .iter()
@@ -181,9 +197,11 @@ pub(crate) fn form(
             .iter()
             .filter_map(|f| match (&f.kind, instance) {
                 (FieldKind::RequestId, None) => None,
-                (FieldKind::RequestId, Some(id)) => {
-                    Some(FieldView { value: id.to_string(), readonly: true, ..field(f, None, errors) })
-                }
+                (FieldKind::RequestId, Some(id)) => Some(FieldView {
+                    value: id.to_string(),
+                    readonly: true,
+                    ..field(f, None, errors)
+                }),
                 _ => Some(field(f, posted, errors)),
             })
             .collect(),
@@ -194,7 +212,10 @@ pub(crate) fn form(
         reason,
         reason_label: spec.reason_label.clone().unwrap_or_else(|| "Reason".to_string()),
         reason_hint: spec.reason_hint.clone(),
-        reason_value: posted.and_then(|b| actions::first(b, actions::FIELD_REASON)).unwrap_or_default().to_string(),
+        reason_value: posted
+            .and_then(|b| actions::first(b, actions::FIELD_REASON))
+            .unwrap_or_default()
+            .to_string(),
         reason_error: errors.get(actions::FIELD_REASON).cloned(),
     }
 }

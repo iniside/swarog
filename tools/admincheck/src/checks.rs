@@ -140,11 +140,14 @@ fn kind_owners(manifests: &[Manifest], out: &mut Vec<String>) {
             }
         }
         for (kind, ids) in labels {
-            let owned = owners.get(kind).is_some_and(|modules| modules.contains(m.module.as_str()));
+            let owned = owners
+                .get(kind)
+                .is_some_and(|modules| modules.contains(m.module.as_str()));
             if !owned && owners.contains_key(kind) {
                 out.push(format!(
                     "{}: EntityLabel {:?} labels entity kind {kind:?}, which this module's manifest does not declare",
-                    m.module, ids.join(", ")
+                    m.module,
+                    ids.join(", ")
                 ));
             }
             if owned && ids.len() > 1 {
@@ -202,7 +205,10 @@ fn layouts(m: &Manifest, out: &mut Vec<String>) {
     for page in &m.pages {
         let laid_out = page.layout.ids();
         for id in page.tiles.iter().filter(|id| laid_out.contains(id)) {
-            out.push(format!("{}: page {:?} places {id:?} in both its tiles and its layout", m.module, page.id));
+            out.push(format!(
+                "{}: page {:?} places {id:?} in both its tiles and its layout",
+                m.module, page.id
+            ));
         }
         for id in page.tiles.iter().chain(laid_out) {
             let on_page = m
@@ -240,7 +246,11 @@ fn head_actions(m: &Manifest, out: &mut Vec<String>) {
         let primary: Vec<&str> = page
             .head_actions
             .iter()
-            .filter(|id| m.actions.iter().any(|a| &a.id == *id && a.emphasis == Emphasis::Primary))
+            .filter(|id| {
+                m.actions
+                    .iter()
+                    .any(|a| &a.id == *id && a.emphasis == Emphasis::Primary)
+            })
             .map(String::as_str)
             .collect();
         if primary.len() > 1 {
@@ -259,7 +269,9 @@ fn head_actions(m: &Manifest, out: &mut Vec<String>) {
 /// the panel's spec is known only when it answers.
 fn panel_actions(m: &Manifest, out: &mut Vec<String>) {
     for a in &m.actions {
-        let Some(contribution) = a.point.contribution() else { continue };
+        let Some(contribution) = a.point.contribution() else {
+            continue;
+        };
         let point = a.point.variant();
         if !m.contributions.iter().any(|c| c.id == contribution) {
             out.push(format!(
@@ -276,17 +288,30 @@ fn panel_actions(m: &Manifest, out: &mut Vec<String>) {
 fn prepared_actions(m: &Manifest, out: &mut Vec<String>) {
     for a in m.actions.iter().filter(|a| a.prepare) {
         if !matches!(a.then, Then::Confirm(_) | Then::Form(_)) {
-            out.push(format!("{}: action {:?} sets prepare but is not Then::Confirm or Then::Form", m.module, a.id));
+            out.push(format!(
+                "{}: action {:?} sets prepare but is not Then::Confirm or Then::Form",
+                m.module, a.id
+            ));
         }
         if matches!(a.point, ActionPoint::PanelForm(_)) {
-            out.push(format!("{}: PanelForm action {:?} sets prepare, but a panel form has no modal", m.module, a.id));
+            out.push(format!(
+                "{}: PanelForm action {:?} sets prepare, but a panel form has no modal",
+                m.module, a.id
+            ));
         }
     }
 }
 
 fn trailing_icons(m: &Manifest, out: &mut Vec<String>) {
-    for a in m.actions.iter().filter(|a| a.trailing_icon && !matches!(a.then, Then::Link(_))) {
-        out.push(format!("{}: action {:?} sets trailing_icon but is not Then::Link", m.module, a.id));
+    for a in m
+        .actions
+        .iter()
+        .filter(|a| a.trailing_icon && !matches!(a.then, Then::Link(_)))
+    {
+        out.push(format!(
+            "{}: action {:?} sets trailing_icon but is not Then::Link",
+            m.module, a.id
+        ));
     }
 }
 
@@ -295,7 +320,10 @@ fn trailing_icons(m: &Manifest, out: &mut Vec<String>) {
 fn copy_actions(m: &Manifest, out: &mut Vec<String>) {
     for a in m.actions.iter().filter(|a| matches!(a.then, Then::Copy)) {
         if !matches!(a.point, ActionPoint::PanelTool(_)) {
-            out.push(format!("{}: action {:?} is Then::Copy but not a PanelTool", m.module, a.id));
+            out.push(format!(
+                "{}: action {:?} is Then::Copy but not a PanelTool",
+                m.module, a.id
+            ));
         }
         if a.when_empty {
             let why = "sets when_empty, and an empty panel has no code block";
@@ -307,17 +335,30 @@ fn copy_actions(m: &Manifest, out: &mut Vec<String>) {
 fn icon_only(m: &Manifest, out: &mut Vec<String>) {
     for a in m.actions.iter().filter(|a| a.icon_only) {
         if !matches!(a.point, ActionPoint::TableRow(_)) {
-            out.push(format!("{}: action {:?} sets icon_only but is not a TableRow", m.module, a.id));
+            out.push(format!(
+                "{}: action {:?} sets icon_only but is not a TableRow",
+                m.module, a.id
+            ));
         }
         if a.icon.is_empty() {
-            out.push(format!("{}: action {:?} sets icon_only but has no icon", m.module, a.id));
+            out.push(format!(
+                "{}: action {:?} sets icon_only but has no icon",
+                m.module, a.id
+            ));
         }
     }
 }
 
 fn when_empty(m: &Manifest, out: &mut Vec<String>) {
-    for a in m.actions.iter().filter(|a| a.when_empty && !matches!(a.point, ActionPoint::PanelTool(_))) {
-        out.push(format!("{}: action {:?} sets when_empty but is not a PanelTool", m.module, a.id));
+    for a in m
+        .actions
+        .iter()
+        .filter(|a| a.when_empty && !matches!(a.point, ActionPoint::PanelTool(_)))
+    {
+        out.push(format!(
+            "{}: action {:?} sets when_empty but is not a PanelTool",
+            m.module, a.id
+        ));
     }
 }
 
@@ -328,7 +369,10 @@ fn id_lengths(m: &Manifest, out: &mut Vec<String>) {
         .map(|a| ("action", &a.id))
         .chain(m.contributions.iter().map(|c| ("contribution", &c.id)));
     for (what, id) in ids.filter(|(_, id)| id.len() > MAX_ID_BYTES) {
-        out.push(format!("{}: {what} id {id:?} is longer than {MAX_ID_BYTES} bytes", m.module));
+        out.push(format!(
+            "{}: {what} id {id:?} is longer than {MAX_ID_BYTES} bytes",
+            m.module
+        ));
     }
 }
 
@@ -390,7 +434,9 @@ fn section_merge(manifests: &[Manifest], out: &mut Vec<String>) {
         merge.sections.iter().map(|m| (m.section.id.as_str(), m)).collect();
     for lost in &merge.lost {
         let s = lost.declared;
-        let Some(winner) = winners.get(s.id.as_str()) else { continue };
+        let Some(winner) = winners.get(s.id.as_str()) else {
+            continue;
+        };
         let (label, order) = (&winner.section.label, winner.section.order);
         if (label, order) != (&s.label, s.order) {
             let by = winner.owner.unwrap_or("controlplane::SECTIONS");
@@ -415,7 +461,9 @@ pub fn peer_findings(monolith: &[Manifest], split: &[ProcessControlPlane]) -> Ve
     let mut out = Vec::new();
     match split.iter().find(|p| p.process == PORTAL_PROCESS) {
         Some(portal) => dialled_peers(portal, split, &mut out),
-        None => out.push(format!("no split process is named {PORTAL_PROCESS}, so no dial list is checked")),
+        None => out.push(format!(
+            "no split process is named {PORTAL_PROCESS}, so no dial list is checked"
+        )),
     }
 
     let mut hosts: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -426,15 +474,22 @@ pub fn peer_findings(monolith: &[Manifest], split: &[ProcessControlPlane]) -> Ve
     }
     for (module, processes) in hosts.iter().filter(|(_, processes)| processes.len() > 1) {
         let processes: Vec<&str> = processes.iter().copied().collect();
-        out.push(format!("{module}: hosted by more than one split process: {}", processes.join(", ")));
+        out.push(format!(
+            "{module}: hosted by more than one split process: {}",
+            processes.join(", ")
+        ));
     }
 
     let in_monolith: BTreeSet<&str> = monolith.iter().map(|m| m.module.as_str()).collect();
     for module in in_monolith.iter().filter(|m| !hosts.contains_key(*m)) {
-        out.push(format!("{module}: the monolith hosts this provider but no split process does"));
+        out.push(format!(
+            "{module}: the monolith hosts this provider but no split process does"
+        ));
     }
     for module in hosts.keys().filter(|m| !in_monolith.contains(*m)) {
-        out.push(format!("{module}: a split process hosts this provider but the monolith does not"));
+        out.push(format!(
+            "{module}: a split process hosts this provider but the monolith does not"
+        ));
     }
     out
 }
@@ -444,7 +499,10 @@ pub fn peer_findings(monolith: &[Manifest], split: &[ProcessControlPlane]) -> Ve
 /// `<peer>-svc` process that hosts at least one provider.
 fn dialled_peers(portal: &ProcessControlPlane, split: &[ProcessControlPlane], out: &mut Vec<String>) {
     let dialled: BTreeSet<&str> = portal.dialled.iter().map(String::as_str).collect();
-    for p in split.iter().filter(|p| p.process != PORTAL_PROCESS && !p.manifests.is_empty()) {
+    for p in split
+        .iter()
+        .filter(|p| p.process != PORTAL_PROCESS && !p.manifests.is_empty())
+    {
         if !dialled.contains(peer_of(p.process)) {
             let mut modules: Vec<&str> = p.manifests.iter().map(|m| m.module.as_str()).collect();
             modules.sort_unstable();
@@ -458,7 +516,9 @@ fn dialled_peers(portal: &ProcessControlPlane, split: &[ProcessControlPlane], ou
     }
     for peer in dialled {
         match split.iter().find(|p| peer_of(p.process) == peer) {
-            None => out.push(format!("{PORTAL_PROCESS} dials peer {peer:?}, but no split process is {peer}-svc")),
+            None => out.push(format!(
+                "{PORTAL_PROCESS} dials peer {peer:?}, but no split process is {peer}-svc"
+            )),
             Some(p) if p.manifests.is_empty() => out.push(format!(
                 "{PORTAL_PROCESS} dials peer {peer:?}, but {} hosts no control-plane provider",
                 p.process

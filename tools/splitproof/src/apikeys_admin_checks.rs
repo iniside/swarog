@@ -22,14 +22,38 @@ const POLICY: &str = "leaderboard.topScores";
 /// The ids after AD4 with their names. All are reported red together when the page draws no
 /// Create key opener, since each one opens a modal from it or from a row it leads to.
 const LATER: [(&str, &str); 8] = [
-    ("AD6b", "role.create through the portal -> 303, apikeys.roles row with the exact policy at rev 1"),
-    ("AD6c", "key.create -> 303 to ?reveal=<token>, the secret shown once and gone on the second GET"),
-    ("AD6d", "key row: secret_hash==base64url(sha256), role FK, no cleartext (reflected cols)"),
-    ("AD6e", "the minted key authenticates at the gateway: leaderboard 200, match.report 403"),
-    ("AD6f", "key.create on a role deleted after the form opened -> 409, no row"),
-    ("AD6g", "admin.action records each attempt's outcome: role.create ok twice, key.create ok and conflict"),
-    ("AD6h", "key.revoke twice -> Ok 'Key revoked', then NoOp 'already revoked', row unchanged"),
-    ("AD6i", "role.delete of a role a revoked key still uses -> 409, row kept; unused -> 303 deleted"),
+    (
+        "AD6b",
+        "role.create through the portal -> 303, apikeys.roles row with the exact policy at rev 1",
+    ),
+    (
+        "AD6c",
+        "key.create -> 303 to ?reveal=<token>, the secret shown once and gone on the second GET",
+    ),
+    (
+        "AD6d",
+        "key row: secret_hash==base64url(sha256), role FK, no cleartext (reflected cols)",
+    ),
+    (
+        "AD6e",
+        "the minted key authenticates at the gateway: leaderboard 200, match.report 403",
+    ),
+    (
+        "AD6f",
+        "key.create on a role deleted after the form opened -> 409, no row",
+    ),
+    (
+        "AD6g",
+        "admin.action records each attempt's outcome: role.create ok twice, key.create ok and conflict",
+    ),
+    (
+        "AD6h",
+        "key.revoke twice -> Ok 'Key revoked', then NoOp 'already revoked', row unchanged",
+    ),
+    (
+        "AD6i",
+        "role.delete of a role a revoked key still uses -> 409, row kept; unused -> 303 deleted",
+    ),
 ];
 
 /// The apikeys provider's page, its actions and the key they mint, drawn and posted through
@@ -72,7 +96,11 @@ pub(super) fn assertions<'a>(
             orphan_key: format!("orphankey-{nonce}"),
         };
         if let Err(e) = checks(ctx, pool, p, front, admin, tag, &names).await {
-            p.check(&format!("[AD60{tag}] apikeys admin pass completes"), false, format!("{e:#}"));
+            p.check(
+                &format!("[AD60{tag}] apikeys admin pass completes"),
+                false,
+                format!("{e:#}"),
+            );
         }
         // On every exit of `checks`, Ok or Err, so a pass that stopped short leaves no
         // working key or role in the reused DB.
@@ -105,7 +133,11 @@ async fn cleanup(pool: &PgPool, n: &Names, tag: &str) {
         Ok(done) => format!("{} removed", done.rows_affected()),
         Err(e) => format!("not removed: {e}"),
     };
-    println!("[splitproof] apikeys pass{tag} cleanup: keys {}, roles {}", said(&keys), said(&roles));
+    println!(
+        "[splitproof] apikeys pass{tag} cleanup: keys {}, roles {}",
+        said(&keys),
+        said(&roles)
+    );
 }
 
 async fn checks(
@@ -127,9 +159,18 @@ async fn checks(
     // shows a dev secret (the table shows a prefix at most).
     let (page_code, page) = fetch(admin, &format!("{front}{PAGE}")).await?;
     let page_hx = attr_values(&page, "hx-get");
-    let create_key_url = page_hx.iter().find(|u| u.starts_with("/admin/_action/apikeys/key.create")).cloned();
-    let keys_url = page_hx.iter().find(|u| u.starts_with("/admin/_panel/apikeys/keys")).cloned();
-    let roles_url = page_hx.iter().find(|u| u.starts_with("/admin/_panel/apikeys/roles")).cloned();
+    let create_key_url = page_hx
+        .iter()
+        .find(|u| u.starts_with("/admin/_action/apikeys/key.create"))
+        .cloned();
+    let keys_url = page_hx
+        .iter()
+        .find(|u| u.starts_with("/admin/_panel/apikeys/keys"))
+        .cloned();
+    let roles_url = page_hx
+        .iter()
+        .find(|u| u.starts_with("/admin/_panel/apikeys/roles"))
+        .cloned();
     let (keys_code, keys) = match &keys_url {
         Some(u) => fetch(admin, &format!("{front}{u}")).await?,
         None => (0, String::new()),
@@ -139,12 +180,21 @@ async fn checks(
         None => (0, String::new()),
     };
     let (dev_code, dev) = match &keys_url {
-        Some(u) => fetch(admin, &format!("{front}{u}{}q=dev-client", if u.contains('?') { '&' } else { '?' })).await?,
+        Some(u) => {
+            fetch(
+                admin,
+                &format!("{front}{u}{}q=dev-client", if u.contains('?') { '&' } else { '?' }),
+            )
+            .await?
+        }
         None => (0, String::new()),
     };
-    let dev_row = attr_values(&dev, "data-menu-url").iter().any(|u| u == "/admin/_menu/apikey/dev-client");
-    let leak =
-        ["dev-key-server", "dev-key-client"].iter().any(|s| keys.contains(s) || dev.contains(s) || page.contains(s));
+    let dev_row = attr_values(&dev, "data-menu-url")
+        .iter()
+        .any(|u| u == "/admin/_menu/apikey/dev-client");
+    let leak = ["dev-key-server", "dev-key-client"]
+        .iter()
+        .any(|s| keys.contains(s) || dev.contains(s) || page.contains(s));
     p.check(
         &format!("[AD3b{tag}] {PAGE} draws the Keys and Roles panels and the Create key opener, no dev secret"),
         page_code == 200
@@ -169,7 +219,12 @@ async fn checks(
     // `action_submit`): an apikeys action posted with a session and no _csrf is refused there,
     // 403 "invalid csrf token", whether or not any apikeys provider is reachable.
     let ad4_form = [("name", role_name), ("methods", POLICY)];
-    let ad4 = patient(|| admin.post(format!("{front}/admin/_action/apikeys/role.create")).form(&ad4_form)).await?;
+    let ad4 = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/apikeys/role.create"))
+            .form(&ad4_form)
+    })
+    .await?;
     let ad4_code = ad4.status().as_u16();
     let ad4_body = text(&ad4.text().await.unwrap_or_default());
     p.check(
@@ -190,7 +245,9 @@ async fn checks(
     // [AD6b] the Roles panel tool opens the role form; posted with one catalog method it
     // answers the 303 PRG with "Role created" and writes the role with exactly that policy at
     // revision 1.
-    let role_create_url = attr_values(&roles, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/apikeys/role.create"));
+    let role_create_url = attr_values(&roles, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_action/apikeys/role.create"));
     let Some(role_create_url) = role_create_url else {
         bail!("no apikeys/role.create tool on the Roles panel: {}", cut(&roles));
     };
@@ -251,14 +308,18 @@ async fn checks(
     let combined: Option<String> = if key_columns.is_empty() {
         None
     } else {
-        let casts = key_columns.iter().map(|c| format!("\"{c}\"::text")).collect::<Vec<_>>().join(", ");
+        let casts = key_columns
+            .iter()
+            .map(|c| format!("\"{c}\"::text"))
+            .collect::<Vec<_>>()
+            .join(", ");
         sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT concat_ws(chr(31), {casts}) FROM apikeys.keys WHERE name = $1"
         )))
-            .bind(key_name)
-            .fetch_optional(pool)
-            .await
-            .context("read the minted key row's columns")?
+        .bind(key_name)
+        .fetch_optional(pool)
+        .await
+        .context("read the minted key row's columns")?
     };
     let recomputed = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
     let hash_ok = key_meta.as_ref().is_some_and(|(h, _)| *h == recomputed);
@@ -278,14 +339,24 @@ async fn checks(
 
     // [AD6e] the minted key authenticates at the gateway: 200 on the one op its role allows,
     // 403 on another (transient gateway 429s retried past, never counted).
-    let auth_code = keyed(|| ctx.http.get(format!("{front}/leaderboard")).header("X-Api-Key", secret.as_str())).await?;
+    let auth_code = keyed(|| {
+        ctx.http
+            .get(format!("{front}/leaderboard"))
+            .header("X-Api-Key", secret.as_str())
+    })
+    .await?;
     let report = serde_json::json!({
         "ReportId": format!("ad6-{}", names.nonce),
         "Winner": harness_player("ad6-w"),
         "Loser": harness_player("ad6-l"),
     });
-    let deny_code =
-        keyed(|| ctx.http.post(format!("{front}/match/report")).header("X-Api-Key", secret.as_str()).json(&report)).await?;
+    let deny_code = keyed(|| {
+        ctx.http
+            .post(format!("{front}/match/report"))
+            .header("X-Api-Key", secret.as_str())
+            .json(&report)
+    })
+    .await?;
     p.check(
         &format!("[AD6e{tag}] {}", LATER[3].1),
         auth_code == 200 && deny_code == 403,
@@ -313,7 +384,11 @@ async fn checks(
         .context("count the orphan key rows")?;
     p.check(
         &format!("[AD6f{tag}] {}", LATER[4].1),
-        ghost == (303, "Role created".to_string()) && offers_ghost && dropped == 1 && orphan_code == 409 && orphan_rows == 0,
+        ghost == (303, "Role created".to_string())
+            && offers_ghost
+            && dropped == 1
+            && orphan_code == 409
+            && orphan_rows == 0,
         format!(
             "ghost={ghost:?} offered={offers_ghost} dropped={dropped} status={orphan_code} rows={orphan_rows} body={}",
             cut(&text(&orphan_body))
@@ -360,7 +435,10 @@ async fn checks(
             && after_first.as_ref().is_some_and(|(at, _)| at.is_some())
             && second == (303, format!("Key {key_name} is already revoked"))
             && after_second == after_first;
-        anyhow::Ok((ok, format!("first={first:?} row={after_first:?} second={second:?} row={after_second:?}")))
+        anyhow::Ok((
+            ok,
+            format!("first={first:?} row={after_first:?} second={second:?} row={after_second:?}"),
+        ))
     }
     .await;
     let (ad6h_ok, ad6h_detail) = ad6h.unwrap_or_else(|e| (false, format!("{e:#}")));
@@ -389,7 +467,10 @@ async fn checks(
             && gone_key == 1
             && unused == (303, "Role deleted".to_string())
             && after.is_none();
-        anyhow::Ok((ok, format!("in_use={in_use:?} kept={kept:?} key_deleted={gone_key} unused={unused:?} after={after:?}")))
+        anyhow::Ok((
+            ok,
+            format!("in_use={in_use:?} kept={kept:?} key_deleted={gone_key} unused={unused:?} after={after:?}"),
+        ))
     }
     .await;
     let (ad6i_ok, ad6i_detail) = ad6i.unwrap_or_else(|e| (false, format!("{e:#}")));
@@ -408,10 +489,21 @@ pub(super) struct Opened {
 pub(super) async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened> {
     let (code, html) = fetch(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&html);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&html));
+        bail!(
+            "open {url}: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&html)
+        );
     }
     Ok(Opened { html, csrf, form_id })
 }
@@ -419,12 +511,31 @@ pub(super) async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Res
 /// POST the instance `o` to `apikeys/{action}` with `fields`, as the browser posts it (with
 /// `_return` set to the page), then follow the PRG's `Location` and read the flash toast.
 /// Answers (status, toast text); without a `Location` the text is the answer's own.
-async fn post(admin: &reqwest::Client, front: &str, action: &str, o: &Opened, fields: &[(&str, &str)]) -> Result<(u16, String)> {
-    let mut form = vec![("_csrf", o.csrf.as_str()), ("_form", o.form_id.as_str()), ("_return", RETURN)];
+async fn post(
+    admin: &reqwest::Client,
+    front: &str,
+    action: &str,
+    o: &Opened,
+    fields: &[(&str, &str)],
+) -> Result<(u16, String)> {
+    let mut form = vec![
+        ("_csrf", o.csrf.as_str()),
+        ("_form", o.form_id.as_str()),
+        ("_return", RETURN),
+    ];
     form.extend_from_slice(fields);
-    let r = patient(|| admin.post(format!("{front}/admin/_action/apikeys/{action}")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/apikeys/{action}"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));
@@ -435,7 +546,13 @@ async fn post(admin: &reqwest::Client, front: &str, action: &str, o: &Opened, fi
 
 /// POST the Create key instance `o` for `name` on `role`, never following the redirect: the
 /// reveal it carries is one-shot. Answers (status, `Location`, body).
-async fn create_key(admin: &reqwest::Client, front: &str, o: &Opened, name: &str, role: &str) -> Result<(u16, String, String)> {
+async fn create_key(
+    admin: &reqwest::Client,
+    front: &str,
+    o: &Opened,
+    name: &str,
+    role: &str,
+) -> Result<(u16, String, String)> {
     let form = [
         ("_csrf", o.csrf.as_str()),
         ("_form", o.form_id.as_str()),
@@ -444,25 +561,45 @@ async fn create_key(admin: &reqwest::Client, front: &str, o: &Opened, name: &str
         ("role", role),
         ("expires", "Never"),
     ];
-    let r = patient(|| admin.post(format!("{front}/admin/_action/apikeys/key.create")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/apikeys/key.create"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
     Ok((status, location, r.text().await.unwrap_or_default()))
 }
 
 /// The `hx-get` of `apikeys/{action}` bound to `{kind}:{id}` in that row's menu.
-async fn menu_action(admin: &reqwest::Client, front: &str, kind: &str, id: &str, action: &str) -> Result<Option<String>> {
+async fn menu_action(
+    admin: &reqwest::Client,
+    front: &str,
+    kind: &str,
+    id: &str,
+    action: &str,
+) -> Result<Option<String>> {
     let (code, menu) = fetch(admin, &format!("{front}/admin/_menu/{kind}/{id}")).await?;
     if code != 200 {
         bail!("menu {kind}/{id}: status {code}: {}", cut(&menu));
     }
     let want = format!("/admin/_action/apikeys/{action}?");
-    Ok(attr_values(&menu, "hx-get").into_iter().find(|u| u.starts_with(&want) && u.contains(id)))
+    Ok(attr_values(&menu, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with(&want) && u.contains(id)))
 }
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
 pub(super) fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else { return String::new() };
+    let Some(at) = html.find("<div data-toast") else {
+        return String::new();
+    };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])

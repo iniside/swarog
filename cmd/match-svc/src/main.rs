@@ -38,8 +38,7 @@ async fn main() -> anyhow::Result<()> {
 
     // The `rating` stub's `register` provides the remote MmrReader before match's `init`
     // requires it (two-phase Build).
-    let wiring =
-        ProcessWiring::new().with_peer("rating", env_addr("RATING_EDGE_ADDR", "127.0.0.1:9007"));
+    let wiring = ProcessWiring::new().with_peer("rating", env_addr("RATING_EDGE_ADDR", "127.0.0.1:9007"));
     let mods = match_svc::modules(&wiring);
 
     // No client front: match-svc serves peers over the internal mTLS edge, not clients.

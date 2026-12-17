@@ -21,8 +21,7 @@ use crate::providers::{CredentialVerifier, VerifiedSubject, VerifyError, GUEST};
 use crate::secret::digest;
 use crate::store::Store;
 
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// The widest guest ticket this provider will look at. A minted ticket is a 36-char
 /// UUID + `.` + a 43-char base64url secret = 80 bytes; the cap leaves format headroom
@@ -59,11 +58,7 @@ fn new_subject() -> String {
     rand::rngs::OsRng.fill_bytes(&mut b);
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let hex = |part: &[u8]| {
-        part.iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    };
+    let hex = |part: &[u8]| part.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     format!(
         "{}-{}-{}-{}-{}",
         hex(&b[0..4]),

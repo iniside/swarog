@@ -24,7 +24,10 @@ pub struct Seen {
 
 impl Seen {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.as_str())
+        self.headers
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -59,9 +62,17 @@ pub fn stub(answers: Vec<(u16, &'static str)>) -> (String, mpsc::Receiver<Seen>)
             }
             let mut request_body = vec![0; length];
             reader.read_exact(&mut request_body).expect("body");
-            let content_type = if body.starts_with('{') { "application/json" } else { "text/plain; charset=utf-8" };
+            let content_type = if body.starts_with('{') {
+                "application/json"
+            } else {
+                "text/plain; charset=utf-8"
+            };
             let mut stream = reader.into_inner();
-            let seen = Seen { line: line.trim_end().to_string(), headers, body: String::from_utf8(request_body).expect("utf-8") };
+            let seen = Seen {
+                line: line.trim_end().to_string(),
+                headers,
+                body: String::from_utf8(request_body).expect("utf-8"),
+            };
             if status == 0 {
                 drop(stream);
                 let _ = sent.send(seen);
@@ -87,7 +98,10 @@ pub struct TempDir {
 impl TempDir {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!(
             "tracker-cli-test-{}-{nanos}-{}",
             std::process::id(),
@@ -133,12 +147,18 @@ pub struct Scripted {
 
 impl Scripted {
     pub fn new(answers: Vec<(i32, String)>) -> Self {
-        Scripted { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
+        Scripted {
+            answers: RefCell::new(answers.into()),
+            calls: RefCell::new(Vec::new()),
+        }
     }
 
     fn answer(&self, args: &[String]) -> (i32, String) {
         self.calls.borrow_mut().push(args.join(" "));
-        self.answers.borrow_mut().pop_front().expect("an unscripted lore command")
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .expect("an unscripted lore command")
     }
 
     pub fn commands(&self) -> Vec<String> {
@@ -161,5 +181,9 @@ pub fn run(env: &Env, argv: &[&str]) -> (i32, String, String) {
     let argv: Vec<String> = argv.iter().map(|arg| arg.to_string()).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = crate::run(&argv, env, &mut out, &mut err);
-    (code, String::from_utf8(out).expect("utf-8"), String::from_utf8(err).expect("utf-8"))
+    (
+        code,
+        String::from_utf8(out).expect("utf-8"),
+        String::from_utf8(err).expect("utf-8"),
+    )
 }

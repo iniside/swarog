@@ -9,17 +9,25 @@ fn deployment_name_is_read_from_its_variable() {
     with_env("ADMIN_DEPLOYMENT_NAME", Some(" emberline-prod "), || {
         assert_eq!(deployment_from_env().as_deref(), Some("emberline-prod"));
     });
-    with_env("ADMIN_DEPLOYMENT_NAME", None, || assert_eq!(deployment_from_env(), None));
+    with_env("ADMIN_DEPLOYMENT_NAME", None, || {
+        assert_eq!(deployment_from_env(), None)
+    });
 }
 
 /// The deployment name is trimmed; unset and blank draw "—"; the subtitle carries the workspace version.
 #[test]
 fn deployment_name_and_subtitle() {
-    assert_eq!(deployment_name(Some("  emberline-prod \n".to_string())).as_deref(), Some("emberline-prod"));
+    assert_eq!(
+        deployment_name(Some("  emberline-prod \n".to_string())).as_deref(),
+        Some("emberline-prod")
+    );
     assert_eq!(deployment_name(Some("   ".to_string())), None);
     assert_eq!(deployment_name(None), None);
     let v = env!("CARGO_PKG_VERSION");
-    assert_eq!(dashboard_subtitle(Some("emberline-prod")), format!("emberline-prod · Swarog {v}"));
+    assert_eq!(
+        dashboard_subtitle(Some("emberline-prod")),
+        format!("emberline-prod · Swarog {v}")
+    );
     assert_eq!(dashboard_subtitle(None), format!("— · Swarog {v}"));
 }
 
@@ -106,7 +114,10 @@ fn normalize_username_trims_and_rejects_empty_or_over_cap() {
     assert!(normalize_username("").is_err());
     assert!(normalize_username("   ").is_err());
     assert!(normalize_username(&"a".repeat(MAX_USERNAME_BYTES + 1)).is_err());
-    assert!(normalize_username(&"a".repeat(MAX_USERNAME_BYTES)).is_ok(), "exactly at the cap is accepted");
+    assert!(
+        normalize_username(&"a".repeat(MAX_USERNAME_BYTES)).is_ok(),
+        "exactly at the cap is accepted"
+    );
 }
 
 #[test]

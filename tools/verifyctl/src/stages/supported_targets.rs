@@ -117,8 +117,8 @@ fn check_target(ctx: &mut Context<'_>, target: &str) -> Result<Vec<String>> {
         )]);
     }
 
-    let json = std::fs::read_to_string(&log)
-        .with_context(|| format!("read cargo check json output {}", log.display()))?;
+    let json =
+        std::fs::read_to_string(&log).with_context(|| format!("read cargo check json output {}", log.display()))?;
     Ok(positive_control_findings(&json, target))
 }
 
@@ -165,11 +165,7 @@ fn target_specific_artifacts(json: &str, target: &str) -> BTreeSet<String> {
         if value.get("reason").and_then(|r| r.as_str()) != Some("compiler-artifact") {
             continue;
         }
-        let Some(name) = value
-            .get("target")
-            .and_then(|t| t.get("name"))
-            .and_then(|n| n.as_str())
-        else {
+        let Some(name) = value.get("target").and_then(|t| t.get("name")).and_then(|n| n.as_str()) else {
             continue;
         };
         if !CHECKED_CRATES.contains(&name) {

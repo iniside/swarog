@@ -59,8 +59,7 @@ type Collected = (Vec<String>, Vec<Hit>, BTreeMap<String, Vec<String>>);
 
 /// Dev-default DSN (mirrors CLAUDE.md). Only ever used to build a LAZY pool that
 /// never connects — `register`/`init` do no I/O.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// A `bus::Transport` that does nothing. `inventory::init` and `match::init` subscribe
 /// via `ctx.bus().on_tx(...)`, and `Bus::on_tx_raw` PANICS if no transport is installed
@@ -72,12 +71,7 @@ struct NoopTransport;
 
 #[async_trait::async_trait]
 impl Transport for NoopTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        _contract: &bus::EventContract,
-        _payload: &[u8],
-    ) -> Result<(), Error> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &bus::EventContract, _payload: &[u8]) -> Result<(), Error> {
         Ok(())
     }
 
@@ -125,11 +119,7 @@ fn observed_mandatory(hits: &[Hit], module: &str) -> BTreeSet<String> {
 ///
 /// Optional (`try_require`) hits are ignored — an optional dependency is deliberately
 /// allowed to be undeclared.
-fn undeclared(
-    hits: &[Hit],
-    declared: &BTreeMap<String, Vec<String>>,
-    allow: &[&str],
-) -> Vec<(String, String)> {
+fn undeclared(hits: &[Hit], declared: &BTreeMap<String, Vec<String>>, allow: &[&str]) -> Vec<(String, String)> {
     let mut out = BTreeSet::new();
     for (module, kind, key) in hits {
         if *kind != RequireKind::Mandatory {
@@ -157,10 +147,8 @@ fn collect_requires() -> anyhow::Result<Collected> {
         .map_err(|e| anyhow::anyhow!("requirecheck: build lazy pool: {e}"))?;
     // A transport MUST exist before init: inventory/match subscribe via on_tx, and
     // Bus::on_tx_raw panics without one. This no-op stands in for the app-owned plane.
-    let ctx = Arc::new(
-        Context::with_db_and_transport(pool, Arc::new(NoopTransport))
-            .with_pipe(pgpipe::Pipe::unreachable()),
-    );
+    let ctx =
+        Arc::new(Context::with_db_and_transport(pool, Arc::new(NoopTransport)).with_pipe(pgpipe::Pipe::unreachable()));
 
     // Install the require-observer; it attributes each require to the module whose init
     // is currently running (the marker set in phase 2 below). The closure touches only
@@ -168,15 +156,14 @@ fn collect_requires() -> anyhow::Result<Collected> {
     // invariant.
     let recorder = Arc::new(Mutex::new(Recorder::default()));
     let rec = recorder.clone();
-    ctx.registry()
-        .set_require_observer(Arc::new(move |kind, key| {
-            let mut r = rec.lock().unwrap();
-            let module = r
-                .current_module
-                .clone()
-                .unwrap_or_else(|| "(register-phase)".to_string());
-            r.hits.push((module, kind, key.to_string()));
-        }));
+    ctx.registry().set_require_observer(Arc::new(move |kind, key| {
+        let mut r = rec.lock().unwrap();
+        let module = r
+            .current_module
+            .clone()
+            .unwrap_or_else(|| "(register-phase)".to_string());
+        r.hits.push((module, kind, key.to_string()));
+    }));
 
     let modules: Vec<Box<dyn lifecycle::Module>> = DeploymentProfile::Monolith
         .processes()
@@ -198,10 +185,8 @@ fn collect_requires() -> anyhow::Result<Collected> {
     }
 
     let order: Vec<String> = modules.iter().map(|m| m.name().to_string()).collect();
-    let declared: BTreeMap<String, Vec<String>> = modules
-        .iter()
-        .map(|m| (m.name().to_string(), m.requires()))
-        .collect();
+    let declared: BTreeMap<String, Vec<String>> =
+        modules.iter().map(|m| (m.name().to_string(), m.requires())).collect();
     let hits = std::mem::take(&mut recorder.lock().unwrap().hits);
     Ok((order, hits, declared))
 }
@@ -274,9 +259,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     if violations.is_empty() {
-        println!(
-            "requirecheck: OK — every mandatory require() provider is declared in its caller's requires()"
-        );
+        println!("requirecheck: OK — every mandatory require() provider is declared in its caller's requires()");
         return Ok(());
     }
 

@@ -4,9 +4,9 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use sqlx::PgPool;
 
+use crate::accounts_token_checks::until_refused;
 use crate::apikeys_admin_checks::{fetch, patient};
 use crate::characters_admin_checks::{attr, attr_values, cut, table, text};
-use crate::accounts_token_checks::until_refused;
 use crate::{accounts_me, extract_form_fields, pass_nonce, post_json, Ctx, Proof};
 
 /// One login of the pass's user: its bearer, its refresh token and the refresh family both
@@ -46,14 +46,32 @@ type Button = (String, BTreeMap<String, String>);
 ///   `forbidden("not implemented yet")`: AR1/AR1m green, AR2-AR5 and AR2m-AR5m red as new (each
 ///   POST 403, the family's rows kept, its refresh token and bearer still 200), 0 changed and 0
 ///   stale (2026-11-24, step 19a).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[AR0{tag}] accounts admin writes pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[AR0{tag}] accounts admin writes pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let email = format!("ar-{nonce}@test.local");
     let register = serde_json::json!({ "email": email, "password": "pw", "displayName": "ArA", "clientId": accountsapi::DEV_GAME_CLIENT_ID });
@@ -62,7 +80,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let (_, b) = session(ctx, pool, front, "/accounts/login", login.clone()).await?;
     let (_, c) = session(ctx, pool, front, "/accounts/login", login).await?;
     let (me_code, me) = accounts_me(ctx, front, &a.token).await?;
-    let handle = me.get("handle").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let handle = me
+        .get("handle")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     if me_code != 200 || !handle.starts_with("ArA#") {
         bail!("fixture: accounts/me for {pid} -> {me_code} handle {handle:?}");
     }
@@ -86,7 +108,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let slot = attr_values(&page, "hx-get").contains(&sessions_url);
     let (s_code, s_body) = fetch(admin, &format!("{front}{sessions_url}")).await?;
     let buttons = row_buttons(&s_body);
-    let csrf_drawn = !buttons.is_empty() && buttons.iter().all(|(_, vals)| vals.get("_csrf").is_some_and(|v| !v.is_empty()));
+    let csrf_drawn = !buttons.is_empty()
+        && buttons
+            .iter()
+            .all(|(_, vals)| vals.get("_csrf").is_some_and(|v| !v.is_empty()));
     // The csrf value is the operator's, not the row's: compare every val but it.
     let mut drawn: Vec<Button> = buttons
         .into_iter()
@@ -126,11 +151,19 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         ),
     );
 
-    let csrf = extract_form_fields(&page).into_iter().find(|(k, _)| k == "_csrf").map(|(_, v)| v).unwrap_or_default();
+    let csrf = extract_form_fields(&page)
+        .into_iter()
+        .find(|(k, _)| k == "_csrf")
+        .map(|(_, v)| v)
+        .unwrap_or_default();
     if csrf.is_empty() {
         bail!("no _csrf on {pid}'s entity page: {}", cut(&page));
     }
-    let click = [("_csrf", csrf.as_str()), ("_entity", entity.as_str()), ("_item", b.family.as_str())];
+    let click = [
+        ("_csrf", csrf.as_str()),
+        ("_entity", entity.as_str()),
+        ("_item", b.family.as_str()),
+    ];
     let refresh_url = format!("{front}/accounts/refresh");
 
     // [AR2] Revoke on B's row, posted as the row button posts it, answers "Session revoked":
@@ -186,11 +219,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && before.0 > 0
             && before.1 > 0
             && after == before;
-        anyhow::Ok((ok, format!("aged={aged} repeat={second:?} a_c_rows_before={before:?} after={after:?}")))
+        anyhow::Ok((
+            ok,
+            format!("aged={aged} repeat={second:?} a_c_rows_before={before:?} after={after:?}"),
+        ))
     }
     .await;
     let (ar3_ok, ar3_detail) = ar3.unwrap_or_else(|e| (false, format!("{e:#}")));
-    p.check(&format!("[AR3{tag}] a repeated portal Revoke of the ended session is NoOp"), ar3_ok, ar3_detail);
+    p.check(
+        &format!("[AR3{tag}] a repeated portal Revoke of the ended session is NoOp"),
+        ar3_ok,
+        ar3_detail,
+    );
 
     // [AR4] Revoke all: the prepared modal names the user's handle and counts its two live
     // sessions; confirmed, it answers "All sessions revoked", the user holds no family, and
@@ -200,8 +240,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         let (modal_title, impact, first) = revoke_all(admin, front, &revoke_all_url).await?;
         let since = Instant::now();
         let left = families(pool, &pid).await?;
-        let a_refresh = post_json(ctx, &refresh_url, serde_json::json!({ "refresh_token": a.refresh })).await?.0;
-        let c_refresh = post_json(ctx, &refresh_url, serde_json::json!({ "refresh_token": c.refresh })).await?.0;
+        let a_refresh = post_json(ctx, &refresh_url, serde_json::json!({ "refresh_token": a.refresh }))
+            .await?
+            .0;
+        let c_refresh = post_json(ctx, &refresh_url, serde_json::json!({ "refresh_token": c.refresh }))
+            .await?
+            .0;
         let a_me = until_refused(since, || async { Ok(accounts_me(ctx, front, &a.token).await?.0) }).await?;
         let c_me = until_refused(since, || async { Ok(accounts_me(ctx, front, &c.token).await?.0) }).await?;
         let ok = modal_title == title
@@ -237,28 +281,42 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && impact.as_deref() == Some("0")
             && second == (303, "The user has no sessions".to_string())
             && left.is_empty();
-        anyhow::Ok((ok, format!("modal_title={modal_title:?} impact={impact:?} repeat={second:?} families_left={left:?}")))
+        anyhow::Ok((
+            ok,
+            format!("modal_title={modal_title:?} impact={impact:?} repeat={second:?} families_left={left:?}"),
+        ))
     }
     .await;
     let (ar5_ok, ar5_detail) = ar5.unwrap_or_else(|e| (false, format!("{e:#}")));
-    p.check(&format!("[AR5{tag}] a repeated portal Revoke all is NoOp over a user with no sessions"), ar5_ok, ar5_detail);
+    p.check(
+        &format!("[AR5{tag}] a repeated portal Revoke all is NoOp over a user with no sessions"),
+        ar5_ok,
+        ar5_detail,
+    );
     Ok(())
 }
 
 /// One register or login through the front door: (user id, the login). The family is read
 /// off the refresh token's row, so a call that minted no family fails the fixture.
-async fn session(ctx: &Ctx, pool: &PgPool, front: &str, path: &str, body: serde_json::Value) -> Result<(String, Login)> {
+async fn session(
+    ctx: &Ctx,
+    pool: &PgPool,
+    front: &str,
+    path: &str,
+    body: serde_json::Value,
+) -> Result<(String, Login)> {
     let (code, got) = post_json(ctx, &format!("{front}{path}"), body).await?;
     let field = |k: &str| got.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let (pid, token, refresh) = (field("user_id"), field("token"), field("refresh_token"));
     if !(200..300).contains(&code) || pid.is_empty() || token.is_empty() || refresh.is_empty() {
         bail!("fixture: {path} -> {code} {got}");
     }
-    let family: Option<String> = sqlx::query_scalar("SELECT family_id::text FROM accounts.refresh_tokens WHERE token = $1")
-        .bind(&refresh)
-        .fetch_optional(pool)
-        .await
-        .context("read a login's family")?;
+    let family: Option<String> =
+        sqlx::query_scalar("SELECT family_id::text FROM accounts.refresh_tokens WHERE token = $1")
+            .bind(&refresh)
+            .fetch_optional(pool)
+            .await
+            .context("read a login's family")?;
     let family = family.with_context(|| format!("fixture: {path}'s refresh token has no row"))?;
     Ok((pid, Login { token, refresh, family }))
 }
@@ -293,9 +351,18 @@ async fn families(pool: &PgPool, pid: &str) -> Result<Vec<String>> {
 /// followed and its flash toast read. Answers (status, toast text); without a `Location` the
 /// text is the answer's own.
 async fn submit(admin: &reqwest::Client, front: &str, action: &str, fields: &[(&str, &str)]) -> Result<(u16, String)> {
-    let r = patient(|| admin.post(format!("{front}/admin/_action/accounts/{action}")).form(fields)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/accounts/{action}"))
+            .form(fields)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));
@@ -307,17 +374,38 @@ async fn submit(admin: &reqwest::Client, front: &str, action: &str, fields: &[(&
 /// One Revoke all as the browser does it: GET the modal at `url` (the portal asks accounts to
 /// prepare it), read its `_csrf` and `_form` and POST them. Answers (modal title, the Active
 /// sessions impact value, (post status, toast text)).
-async fn revoke_all(admin: &reqwest::Client, front: &str, url: &str) -> Result<(String, Option<String>, (u16, String))> {
+async fn revoke_all(
+    admin: &reqwest::Client,
+    front: &str,
+    url: &str,
+) -> Result<(String, Option<String>, (u16, String))> {
     let (code, modal) = fetch(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&modal);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open the revoke-all modal: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&modal));
+        bail!(
+            "open the revoke-all modal: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&modal)
+        );
     }
     let title = section(&modal, "<h2>", "</h2>");
     let impact = impact(&modal, "Active sessions");
-    let posted = submit(admin, front, "revoke-all", &[("_csrf", csrf.as_str()), ("_form", form_id.as_str())]).await?;
+    let posted = submit(
+        admin,
+        front,
+        "revoke-all",
+        &[("_csrf", csrf.as_str()), ("_form", form_id.as_str())],
+    )
+    .await?;
     Ok((title, impact, posted))
 }
 
@@ -334,7 +422,9 @@ fn impact(html: &str, label: &str) -> Option<String> {
 /// The text of `html` from after the first `open` up to the next `close`, empty when `open` is
 /// not drawn.
 fn section(html: &str, open: &str, close: &str) -> String {
-    let Some(at) = html.find(open) else { return String::new() };
+    let Some(at) = html.find(open) else {
+        return String::new();
+    };
     let rest = &html[at + open.len()..];
     let end = rest.find(close).unwrap_or(rest.len());
     text(&rest[..end])
@@ -347,7 +437,9 @@ fn row_buttons(html: &str) -> Vec<Button> {
     rows.iter()
         .flat_map(|(_, cells)| cells.iter())
         .flat_map(|cell| {
-            let vals = attr_values(cell, "hx-vals").into_iter().map(|v| serde_json::from_str(&v).unwrap_or_default());
+            let vals = attr_values(cell, "hx-vals")
+                .into_iter()
+                .map(|v| serde_json::from_str(&v).unwrap_or_default());
             attr_values(cell, "hx-post").into_iter().zip(vals).collect::<Vec<_>>()
         })
         .collect()
@@ -355,7 +447,9 @@ fn row_buttons(html: &str) -> Vec<Button> {
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
 pub(super) fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else { return String::new() };
+    let Some(at) = html.find("<div data-toast") else {
+        return String::new();
+    };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])

@@ -7,12 +7,12 @@ use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
 use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL, DOCUMENT_STATUS_DDL};
 use crate::document_store::DOCUMENT_STORE_DDL;
-use crate::plan_edit_schema::PLAN_EDIT_DDL;
-use crate::plan_schema::PLAN_DDL;
 use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
+use crate::plan_edit_schema::PLAN_EDIT_DDL;
+use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
 use crate::scope_schema::{AREA_PATHS_DDL, PROJECT_SCOPE_DDL};
 use crate::step_event_schema::STEP_EVENT_DDL;
@@ -230,8 +230,10 @@ pub(crate) const ADDED_KEY_COLUMNS: [(&str, &str, &str); 1] = [("close_intents",
 
 /// Constraints a table holds since after its first release, as (table, constraint); `migrate` refuses
 /// a table without one.
-pub(crate) const ADDED_CONSTRAINTS: [(&str, &str); 2] =
-    [("links", "links_lore_revision_check"), ("decisions", "decisions_target_check")];
+pub(crate) const ADDED_CONSTRAINTS: [(&str, &str); 2] = [
+    ("links", "links_lore_revision_check"),
+    ("decisions", "decisions_target_check"),
+];
 
 /// Refuses an existing `tracker` table without one of [`ADDED_COLUMNS`], whose CHECK does not
 /// admit one of [`ADDED_CHECK_VALUES`], whose key lacks one of [`ADDED_KEY_COLUMNS`], or without one of

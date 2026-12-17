@@ -6,18 +6,15 @@ use sqlx::PgPool;
 
 use crate::address::parse_address;
 use crate::providers::{Provider, ProviderKind, KNOWN_PROVIDERS};
-use crate::service::{
-    is_test_key, validate_new, NewMail, TEST_KEY_PREFIX,
-};
+use crate::service::{is_test_key, validate_new, NewMail, TEST_KEY_PREFIX};
 use crate::store::{
-    cap_from_db_error, classify_existing, truncate_error, Enqueued, ExistingMail,
-    COLUMN_CAPS, LAST_ERROR_MAX_BYTES, STATE_CANCELLED, STATE_PARKED, STATE_PENDING, STATE_SENT,
+    cap_from_db_error, classify_existing, truncate_error, Enqueued, ExistingMail, COLUMN_CAPS, LAST_ERROR_MAX_BYTES,
+    STATE_CANCELLED, STATE_PARKED, STATE_PENDING, STATE_SENT,
 };
 use mailevents::{MAX_ADDRESS_BYTES, MAX_IDEMPOTENCY_KEY_BYTES};
 
 /// Fallback DSN for the live tests (which otherwise read `DATABASE_URL`).
-pub(crate) const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub(crate) const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// ONE lock for every test that touches the live DB. The delivery tests share this
 /// module's two durable subscriptions (and reset them), the prune probe takes a
@@ -101,12 +98,11 @@ pub(crate) async fn row_of(pool: &PgPool, key: &str) -> (String, String, i32, i3
 }
 
 pub(crate) async fn id_of(pool: &PgPool, key: &str) -> String {
-    let (id,): (String,) =
-        sqlx::query_as("SELECT id::text FROM mail.outbox WHERE idempotency_key = $1")
-            .bind(key)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (id,): (String,) = sqlx::query_as("SELECT id::text FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(key)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     id
 }
 
@@ -151,9 +147,7 @@ where
     DbGuard(Some(Box::new(move || Box::pin(f()))))
 }
 
-pub(crate) struct DbGuard(
-    Option<Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>>,
-);
+pub(crate) struct DbGuard(Option<Box<dyn FnOnce() -> futures::future::BoxFuture<'static, ()> + Send>>);
 
 impl Drop for DbGuard {
     /// `Drop` cannot await, and a spawned task would be dropped with the test's runtime
@@ -168,9 +162,7 @@ impl Drop for DbGuard {
             return;
         };
         if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
-            eprintln!(
-                "WARN: mail fixture cleanup SKIPPED — a guard needs `flavor = \"multi_thread\"`"
-            );
+            eprintln!("WARN: mail fixture cleanup SKIPPED — a guard needs `flavor = \"multi_thread\"`");
             return;
         }
         tokio::task::block_in_place(|| handle.block_on(f()));
@@ -334,10 +326,7 @@ async fn a_new_key_inserts_and_an_identical_replay_deduplicates() {
 
     let first = enqueue(&svc, &pool, &mail_of(&key, "hello")).await;
     assert!(matches!(first, Enqueued::Inserted(_)), "got {first:?}");
-    assert_eq!(
-        enqueue(&svc, &pool, &mail_of(&key, "hello")).await,
-        Enqueued::Duplicate
-    );
+    assert_eq!(enqueue(&svc, &pool, &mail_of(&key, "hello")).await, Enqueued::Duplicate);
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
         .bind(&key)
         .fetch_one(&pool)
@@ -422,8 +411,7 @@ async fn a_column_check_violation_resolves_to_the_cap_that_should_have_refused_i
         .execute(&pool)
         .await
         .expect_err("the column CHECK must refuse the over-long value");
-        let resolved = cap_from_db_error(&e)
-            .unwrap_or_else(|| panic!("23514 on {} resolved to no cap: {e}", cap.what));
+        let resolved = cap_from_db_error(&e).unwrap_or_else(|| panic!("23514 on {} resolved to no cap: {e}", cap.what));
         assert_eq!(resolved.what, cap.what);
         assert_eq!(resolved.constraint, cap.constraint);
     }
@@ -560,8 +548,14 @@ fn a_test_send_key_is_the_prefix_and_a_printable_request_id_within_the_key_cap()
     assert!(!is_test_key("req-1"), "the prefix is required");
     assert!(!is_test_key("admin-send-tst-req-1"), "a wrong prefix");
     assert!(!is_test_key(&format!("x{TEST_KEY_PREFIX}req-1")), "a leading byte");
-    assert!(!is_test_key(&format!("{TEST_KEY_PREFIX}req 1")), "a space is not printable");
-    assert!(!is_test_key(&format!("{TEST_KEY_PREFIX}req-\u{e9}")), "a non-ASCII byte");
+    assert!(
+        !is_test_key(&format!("{TEST_KEY_PREFIX}req 1")),
+        "a space is not printable"
+    );
+    assert!(
+        !is_test_key(&format!("{TEST_KEY_PREFIX}req-\u{e9}")),
+        "a non-ASCII byte"
+    );
 }
 
 /// The re-check lives in the ENQUEUE AUTHORITY, not at the form: a hand-posted body or a
@@ -580,7 +574,11 @@ async fn an_operator_send_carrying_a_key_this_page_never_minted_is_refused() {
         .await
         .expect_err("a producer-shaped key must not reach the outbox through the admin path");
     assert_eq!(e.status, opsapi::Status::Invalid, "{}", e.msg);
-    assert!(e.msg.contains("admin-send-test- key within the key cap"), "got {:?}", e.msg);
+    assert!(
+        e.msg.contains("admin-send-test- key within the key cap"),
+        "got {:?}",
+        e.msg
+    );
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
         .bind(&forged)
         .fetch_one(&pool)
@@ -650,10 +648,7 @@ async fn a_process_with_no_provider_contributes_a_permanently_failing_readiness_
         .iter()
         .find(|c| c.name() == "mail")
         .expect("mail must contribute a readiness check in BOTH arms");
-    let reason = check
-        .run()
-        .await
-        .expect_err("an undrained channel is never ready");
+    let reason = check.run().await.expect_err("an undrained channel is never ready");
     assert!(reason.contains("MAIL_PROVIDER"), "got {reason:?}");
     assert_eq!(reason, NO_PROVIDER_READY);
 }

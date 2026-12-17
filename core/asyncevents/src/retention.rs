@@ -111,9 +111,7 @@ impl Config {
             Some(value) => match parse_go_duration(value) {
                 Ok(Some(interval)) => interval,
                 Ok(None) => DEFAULT_INTERVAL,
-                Err(()) => anyhow::bail!(
-                    "EVENTS_HOUSEKEEP_INTERVAL={value:?} overflows its duration unit"
-                ),
+                Err(()) => anyhow::bail!("EVENTS_HOUSEKEEP_INTERVAL={value:?} overflows its duration unit"),
             },
         };
         if interval.is_zero() {
@@ -181,12 +179,7 @@ fn parse_go_duration(s: &str) -> Result<Option<Duration>, ()> {
 
 /// The retention task: sweep on a ticker until stopped. The first sweep lands one
 /// interval in (the immediate tick is consumed), so boot is never blocked on GC.
-pub(crate) async fn run(
-    pool: PgPool,
-    interval: Duration,
-    liveness: Liveness,
-    mut stop: watch::Receiver<bool>,
-) {
+pub(crate) async fn run(pool: PgPool, interval: Duration, liveness: Liveness, mut stop: watch::Receiver<bool>) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     ticker.tick().await; // consume the immediate first tick

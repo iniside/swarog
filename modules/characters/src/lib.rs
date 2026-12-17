@@ -29,14 +29,14 @@ pub use service::Service;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+#[allow(unused_imports)] // re-exported for tests.rs's `use super::*;`, unused by lib.rs's own code
+pub(crate) use bus::Bus;
 use charactersapi::{Ownership, User};
 use configapi::Config;
 use lifecycle::{Context, Ddl, Module};
-use registry::key;
 #[allow(unused_imports)] // re-exported for tests.rs's `use super::*;`, unused by lib.rs's own code
 pub(crate) use opsapi::Identity;
-#[allow(unused_imports)] // re-exported for tests.rs's `use super::*;`, unused by lib.rs's own code
-pub(crate) use bus::Bus;
+use registry::key;
 #[allow(unused_imports)] // re-exported for tests.rs's `use super::*;`, unused by lib.rs's own code
 pub(crate) use sqlx::{PgConnection, PgPool};
 
@@ -86,9 +86,7 @@ impl Default for Characters {
 
 impl Characters {
     pub fn new() -> Characters {
-        Characters {
-            svc: OnceLock::new(),
-        }
+        Characters { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -245,14 +243,9 @@ impl Module for Characters {
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            svc: self.svc(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
         // (d) The control-plane provider (the user's Characters tab, fact and tab count),
         // contributed unconditionally: whichever process hosts characters serves it.

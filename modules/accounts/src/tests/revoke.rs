@@ -4,9 +4,7 @@
 use accountsapi::grant_types::{AUTHORIZATION_CODE, REFRESH_TOKEN};
 
 use super::hosted_login::{client, registered, serve_default};
-use super::token::{
-    code_family, exchange, families, family_revocations, issue, json, set, token_client, SECRET,
-};
+use super::token::{code_family, exchange, families, family_revocations, issue, json, set, token_client, SECRET};
 use super::*;
 use crate::web::authorize::AUTHORIZE;
 use crate::web::device::DEVICE_AUTHORIZATION;
@@ -43,7 +41,12 @@ async fn login(
 ) -> (String, String, String) {
     let code = issue(svc, client_id, pid, "openid", None).await;
     let form = set(exchange(client_id, &code), "client_secret", secret.then_some(SECRET));
-    let resp = client().post(format!("{base}{TOKEN}")).form(&form).send().await.unwrap();
+    let resp = client()
+        .post(format!("{base}{TOKEN}"))
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 200);
     let body = json(resp).await;
     (
@@ -77,13 +80,30 @@ async fn revoking_a_refresh_token_writes_its_family_revocation() {
     revoke_ok(&base, &client_id, &refresh, "refresh token").await;
     assert_eq!(families(&pool, &family).await, 0);
     assert_eq!(family_revocations(&pool, &family).await, 1);
-    assert_eq!(families(&pool, &other_family).await, 1, "another login of the user went with it");
+    assert_eq!(
+        families(&pool, &other_family).await,
+        1,
+        "another login of the user went with it"
+    );
     assert_eq!(family_revocations(&pool, &other_family).await, 0);
 
     revoke_ok(&base, &client_id, &refresh, "the same token again").await;
-    assert_eq!(family_revocations(&pool, &family).await, 1, "a repeat wrote a second revocation");
-    let form = [("grant_type", REFRESH_TOKEN), ("refresh_token", refresh.as_str()), ("client_id", client_id.as_str())];
-    let resp = client().post(format!("{base}{TOKEN}")).form(&form).send().await.unwrap();
+    assert_eq!(
+        family_revocations(&pool, &family).await,
+        1,
+        "a repeat wrote a second revocation"
+    );
+    let form = [
+        ("grant_type", REFRESH_TOKEN),
+        ("refresh_token", refresh.as_str()),
+        ("client_id", client_id.as_str()),
+    ];
+    let resp = client()
+        .post(format!("{base}{TOKEN}"))
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 400, "a revoked refresh token rotated");
 
     cleanup_user(&pool, &pid).await;
@@ -105,17 +125,39 @@ async fn revoking_an_access_token_by_its_client_revokes_its_family() {
     let (access, _, family) = login(&base, &svc, &pool, &swarog, &pid, false).await;
     assert!(svc.tokens.verify_access(&access).await.unwrap().is_some());
     revoke_ok(&base, &swarog, &access, "swarog access token").await;
-    assert_eq!((families(&pool, &family).await, family_revocations(&pool, &family).await), (0, 1));
-    assert!(svc.tokens.verify_access(&access).await.unwrap().is_none(), "the revoked token still verifies");
+    assert_eq!(
+        (families(&pool, &family).await, family_revocations(&pool, &family).await),
+        (0, 1)
+    );
+    assert!(
+        svc.tokens.verify_access(&access).await.unwrap().is_none(),
+        "the revoked token still verifies"
+    );
 
     let (access, refresh, family) = login(&base, &svc, &pool, &lore, &pid, true).await;
-    assert!(svc.tokens.verify_access(&access).await.unwrap().is_none(), "the Swarog verifier took a Lore token");
+    assert!(
+        svc.tokens.verify_access(&access).await.unwrap().is_none(),
+        "the Swarog verifier took a Lore token"
+    );
     let resp = post_revoke(&base, &[("token", &access)], Some((&lore, SECRET))).await;
     assert_eq!(resp.status(), 200);
-    assert_eq!((families(&pool, &family).await, family_revocations(&pool, &family).await), (0, 1));
+    assert_eq!(
+        (families(&pool, &family).await, family_revocations(&pool, &family).await),
+        (0, 1)
+    );
     let form = [("grant_type", REFRESH_TOKEN), ("refresh_token", refresh.as_str())];
-    let resp = client().post(format!("{base}{TOKEN}")).basic_auth(&lore, Some(SECRET)).form(&form).send().await.unwrap();
-    assert_eq!(resp.status(), 400, "the family's refresh token outlived its access token's revocation");
+    let resp = client()
+        .post(format!("{base}{TOKEN}"))
+        .basic_auth(&lore, Some(SECRET))
+        .form(&form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status(),
+        400,
+        "the family's refresh token outlived its access token's revocation"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &swarog).await;
@@ -140,10 +182,18 @@ async fn an_unknown_or_foreign_token_is_a_200_that_revokes_nothing() {
         revoke_ok(&base, presenter, &refresh, case).await;
         revoke_ok(&base, presenter, &access, case).await;
     }
-    for token in ["not-a-token", "a.b.c", &"x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES + 1)] {
+    for token in [
+        "not-a-token",
+        "a.b.c",
+        &"x".repeat(accountsapi::MAX_ACCESS_TOKEN_BYTES + 1),
+    ] {
         revoke_ok(&base, &owner, token, "unknown").await;
     }
-    assert_eq!(families(&pool, &family).await, 1, "a foreign or unknown token revoked the family");
+    assert_eq!(
+        families(&pool, &family).await,
+        1,
+        "a foreign or unknown token revoked the family"
+    );
     assert_eq!(family_revocations(&pool, &family).await, 0);
     assert!(svc.tokens.verify_access(&access).await.unwrap().is_some());
 
@@ -165,15 +215,29 @@ async fn a_confidential_client_without_its_secret_is_401() {
     let (_, refresh, family) = login(&base, &svc, &pool, &client_id, &pid, true).await;
 
     let resp = post_revoke(&base, &[("token", &refresh), ("client_id", &client_id)], None).await;
-    assert!(resp.headers().get("www-authenticate").is_none(), "a Basic challenge without Basic");
+    assert!(
+        resp.headers().get("www-authenticate").is_none(),
+        "a Basic challenge without Basic"
+    );
     assert_eq!(resp.status(), 401);
     assert_eq!(json(resp).await["error"], "invalid_client");
     let resp = post_revoke(&base, &[("token", &refresh)], Some((&client_id, "cs_wrong"))).await;
     assert_eq!(resp.status(), 401);
-    assert!(resp.headers()["www-authenticate"].to_str().unwrap().starts_with("Basic "));
-    let wrong = [("token", refresh.as_str()), ("client_id", client_id.as_str()), ("client_secret", "cs_wrong")];
+    assert!(resp.headers()["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .starts_with("Basic "));
+    let wrong = [
+        ("token", refresh.as_str()),
+        ("client_id", client_id.as_str()),
+        ("client_secret", "cs_wrong"),
+    ];
     assert_eq!(post_revoke(&base, &wrong, None).await.status(), 401);
-    assert_eq!(families(&pool, &family).await, 1, "an unauthenticated request revoked the family");
+    assert_eq!(
+        families(&pool, &family).await,
+        1,
+        "an unauthenticated request revoked the family"
+    );
 
     let resp = post_revoke(&base, &[("client_id", &client_id), ("client_secret", SECRET)], None).await;
     assert_eq!(resp.status(), 400);
@@ -189,7 +253,10 @@ async fn a_confidential_client_without_its_secret_is_401() {
 
     let resp = post_revoke(&base, &[("token", &refresh)], Some((&client_id, SECRET))).await;
     assert_eq!(resp.status(), 200);
-    assert_eq!((families(&pool, &family).await, family_revocations(&pool, &family).await), (0, 1));
+    assert_eq!(
+        (families(&pool, &family).await, family_revocations(&pool, &family).await),
+        (0, 1)
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -198,7 +265,10 @@ async fn a_confidential_client_without_its_secret_is_401() {
 /// A database outage is 503, never a client error and never a silent 200.
 #[tokio::test]
 async fn a_database_outage_is_503() {
-    let svc = dead_service_at("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend", Arc::new(ArgonVerifier));
+    let svc = dead_service_at(
+        "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend",
+        Arc::new(ArgonVerifier),
+    );
     let base = serve_default(svc).await;
     let resp = post_revoke(&base, &[("token", "t"), ("client_id", "any")], None).await;
     assert_eq!(resp.status(), 503);

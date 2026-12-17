@@ -52,9 +52,15 @@ impl Held {
     pub(crate) fn badge(&self) -> Option<String> {
         let n = self.others.len();
         if n == 0 {
-            return self.more.then(|| format!("Files past the first {LOCK_PAGE} locks may be locked by others"));
+            return self
+                .more
+                .then(|| format!("Files past the first {LOCK_PAGE} locks may be locked by others"));
         }
-        let count = if self.more { format!("{n}+ files") } else { plural(n, "file", "files") };
+        let count = if self.more {
+            format!("{n}+ files")
+        } else {
+            plural(n, "file", "files")
+        };
         let mut names = self.others.iter().map(|lock| lock.owner_handle.as_str());
         let first = names.next().unwrap_or_default();
         let one = !first.is_empty() && names.all(|name| name == first);
@@ -71,12 +77,21 @@ pub(crate) fn changed(diff: &Diff) -> Option<HashSet<String>> {
     if diff.cut {
         return None;
     }
-    let conflicts = diff.conflicts.iter().flat_map(|conflict| conflict.change_from.iter().chain(&conflict.change_to));
+    let conflicts = diff
+        .conflicts
+        .iter()
+        .flat_map(|conflict| conflict.change_from.iter().chain(&conflict.change_to));
     let entries = diff.changes.iter().chain(conflicts);
     let entries = entries.flat_map(|change| [change.path.as_str(), change.path_from.as_str()]);
     let links = diff.links.iter().map(|change| change.link.path.as_str());
     let paths = entries.chain(links).chain(diff.other_paths.iter().map(String::as_str));
-    Some(paths.map(|path| path.trim_start_matches('/')).filter(|path| !path.is_empty()).map(str::to_string).collect())
+    Some(
+        paths
+            .map(|path| path.trim_start_matches('/'))
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// The first page of the locks on branch `branch` of `repository` read with `bearer` (none: `lorehub.publicLocks`),
@@ -97,8 +112,16 @@ pub(crate) async fn held(
     let page: Result<LockPage, OpError> = portal.gateway.locks(bearer, repository, branch, "").await;
     match page {
         Ok(page) => {
-            let (mine, others): (Vec<Lock>, Vec<Lock>) = page.locks.into_iter().partition(|lock| viewer.is_some_and(|viewer| is_mine(lock, viewer)));
-            Some(Held { others, mine, more: !page.next.is_empty(), whole_branch: false })
+            let (mine, others): (Vec<Lock>, Vec<Lock>) = page
+                .locks
+                .into_iter()
+                .partition(|lock| viewer.is_some_and(|viewer| is_mine(lock, viewer)));
+            Some(Held {
+                others,
+                mine,
+                more: !page.next.is_empty(),
+                whole_branch: false,
+            })
         }
         Err(error) => {
             read_budget::failed(&format!("the locks on {branch:?}"), &error);
@@ -110,10 +133,17 @@ pub(crate) async fn held(
 /// [`held`] for a page that shows the locks beside reads of its own (the compare page, the new merge request form):
 /// within [`COUNT_BUDGET`], none when the read fails or runs late, so the page leaves them out, never shows none, and
 /// is marked partial.
-pub(crate) async fn held_within(portal: &Portal, session: &Session, repository: &RepositoryId, branch: &str) -> Option<Held> {
+pub(crate) async fn held_within(
+    portal: &Portal,
+    session: &Session,
+    repository: &RepositoryId,
+    branch: &str,
+) -> Option<Held> {
     let token = token(session).await;
     let read = held(portal, Some(&session.user_id), Some(&token), repository, Some(branch));
-    read_budget::in_time(COUNT_BUDGET, &format!("the locks on {branch:?}"), read).await.flatten()
+    read_budget::in_time(COUNT_BUDGET, &format!("the locks on {branch:?}"), read)
+        .await
+        .flatten()
 }
 
 /// One lock as a page lists it, by its holder's handle, never an id.
@@ -142,7 +172,11 @@ impl HeldRow {
 }
 
 pub(crate) fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
 }
 
 #[cfg(test)]

@@ -10,8 +10,7 @@ use super::support::*;
 async fn readyz_all_green_is_200() {
     // No pool (nothing to ping) + a passing check → 200 "ok".
     let checks = vec![httpmw::ReadyCheck::new("cache", || async { Ok(()) })];
-    let (status, body) =
-        read_response(readyz_response(None, checks, READY_CHECK_TIMEOUT).await).await;
+    let (status, body) = read_response(readyz_response(None, checks, READY_CHECK_TIMEOUT).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, "ok");
 }
@@ -20,12 +19,9 @@ async fn readyz_all_green_is_200() {
 async fn readyz_failure_is_503_with_named_json_body() {
     let checks = vec![
         httpmw::ReadyCheck::new("cache", || async { Ok(()) }),
-        httpmw::ReadyCheck::new("downstream", || async {
-            Err("peer unreachable".to_string())
-        }),
+        httpmw::ReadyCheck::new("downstream", || async { Err("peer unreachable".to_string()) }),
     ];
-    let (status, body) =
-        read_response(readyz_response(None, checks, READY_CHECK_TIMEOUT).await).await;
+    let (status, body) = read_response(readyz_response(None, checks, READY_CHECK_TIMEOUT).await).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, r#"{"downstream":"failed"}"#);
     assert!(!body.contains("peer unreachable"), "error text leaked: {body}");
@@ -77,4 +73,3 @@ async fn readiness_snapshot_freezes_membership_but_keeps_checks_live() {
     healthy.store(true, Ordering::SeqCst);
     snapshot[0].run().await.unwrap();
 }
-

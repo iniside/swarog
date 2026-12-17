@@ -67,12 +67,8 @@ impl Client {
     /// Dials with an explicit [`rustls::ClientConfig`] — the seam the negative mTLS
     /// tests use to present a mismatched or absent client certificate. Production
     /// callers use [`Client::dial`].
-    pub async fn dial_with_config(
-        addr: SocketAddr,
-        client_cfg: rustls::ClientConfig,
-    ) -> Result<Client, Error> {
-        let qcc = QuicClientConfig::try_from(client_cfg)
-            .map_err(|e| Error::Tls(format!("quic client config: {e}")))?;
+    pub async fn dial_with_config(addr: SocketAddr, client_cfg: rustls::ClientConfig) -> Result<Client, Error> {
+        let qcc = QuicClientConfig::try_from(client_cfg).map_err(|e| Error::Tls(format!("quic client config: {e}")))?;
         let (mut endpoint, _) =
             crate::quic_rt::bind_endpoint(client_bind_addr(addr), None, "internal-client", Role::Edge)
                 .map_err(Error::Io)?;
@@ -116,12 +112,7 @@ impl Client {
     /// envelope's identity field. The gateway's RemoteBackend uses this to carry the
     /// verified user_id to a backend over the (mutually authenticated) edge, so the
     /// peer's generated adapter can read it from the envelope instead of re-verifying.
-    pub async fn call_raw_id(
-        &self,
-        method: &str,
-        identity: Option<&str>,
-        payload: &[u8],
-    ) -> Result<Vec<u8>, Error> {
+    pub async fn call_raw_id(&self, method: &str, identity: Option<&str>, payload: &[u8]) -> Result<Vec<u8>, Error> {
         let req = Request {
             method: method.to_string(),
             identity: identity.map(str::to_string),
@@ -130,7 +121,11 @@ impl Client {
         let env_bytes = serde_json::to_vec(&req).map_err(Error::Codec)?;
 
         // Fresh stream on the persistent connection (stream-per-call).
-        let (mut send, mut recv) = self.conn.open_bi().await.map_err(|e| Error::Connection(e.to_string()))?;
+        let (mut send, mut recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(|e| Error::Connection(e.to_string()))?;
         write_call_frame(&mut send, &env_bytes).await?;
         // Finish the write side: signals the stream is complete so the server reads
         // the full frame then EOF.
@@ -222,9 +217,7 @@ async fn read_call_frame(recv: &mut quinn::RecvStream) -> Result<Vec<u8>, Error>
 fn map_read_error(error: quinn::ReadExactError) -> Error {
     let message = error.to_string();
     match error {
-        quinn::ReadExactError::ReadError(quinn::ReadError::ConnectionLost(_)) => {
-            Error::Connection(message)
-        }
+        quinn::ReadExactError::ReadError(quinn::ReadError::ConnectionLost(_)) => Error::Connection(message),
         _ => Error::Stream(message),
     }
 }

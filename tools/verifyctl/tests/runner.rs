@@ -64,21 +64,13 @@ impl FakeRun {
         .unwrap();
         let baseline = root.join("docs/reference/public-api-baseline");
         std::fs::create_dir_all(&baseline).unwrap();
-        std::fs::write(
-            baseline.join("fixtureapi.txt"),
-            "# cargo-public-api fixture\n",
-        )
-        .unwrap();
+        std::fs::write(baseline.join("fixtureapi.txt"), "# cargo-public-api fixture\n").unwrap();
         // The committed ops-catalog artifact the codegen-freshness stage diffs against.
         // The fake cargo copies these exact bytes to its `--out` file, so the freshness
         // check compares equal -> PASS (mirrors the empty clients/csharp/Generated dir).
         let opscatalog_src = root.join("opscatalog/src");
         std::fs::create_dir_all(&opscatalog_src).unwrap();
-        std::fs::write(
-            opscatalog_src.join("generated.rs"),
-            "// fixture ops catalog\n",
-        )
-        .unwrap();
+        std::fs::write(opscatalog_src.join("generated.rs"), "// fixture ops catalog\n").unwrap();
         copy_as(&fixture(), &bin, "cargo");
         if audit_present {
             copy_as(&fixture(), &bin, "cargo-audit");
@@ -238,40 +230,24 @@ fn fake_path_covers_outcomes_audit_install_lease_and_summary_exits() {
     assert!(std::fs::read_to_string(&pass.record)
         .unwrap()
         .contains("splitproof borrowed verify-"));
-    assert!(!std::fs::read_to_string(&pass.record)
-        .unwrap()
-        .contains("POISON LEAKED"));
+    assert!(!std::fs::read_to_string(&pass.record).unwrap().contains("POISON LEAKED"));
     assert!(std::fs::read_to_string(&pass.record)
         .unwrap()
-        .contains(
-            "cargo-audit audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459"
-        ));
+        .contains("cargo-audit audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459"));
     let record = std::fs::read_to_string(&pass.record).unwrap();
     assert!(record.contains("cargo build --workspace --exclude verifyctl"));
     assert!(record.contains("cargo test --workspace --exclude verifyctl --no-fail-fast"));
     assert!(record.contains("cargo test -p verifyctl --target-dir"));
-    assert!(record.contains(
-        &pass
-            .root
-            .join("target/verifyctl-self")
-            .display()
-            .to_string()
-    ));
+    assert!(record.contains(&pass.root.join("target/verifyctl-self").display().to_string()));
     assert!(record.contains("splitproof skip-build 1"));
 
     let no_install = FakeRun::new("no-install", false);
-    let output = no_install
-        .command(&["--no-install", "--strict"])
-        .output()
-        .unwrap();
+    let output = no_install.command(&["--no-install", "--strict"]).output().unwrap();
     assert_exit(&output, 1);
     let strict_stdout = String::from_utf8_lossy(&output.stdout);
     // A missing tool under `--no-install` is a SKIP row, not a FAIL row, even
     // under `--strict` — that it is also not a red EXIT is `verdict`'s matrix.
-    assert_eq!(
-        fail_rows(&strict_stdout),
-        [LIVE_ONLY_STAGE_2, LIVE_ONLY_STAGE]
-    );
+    assert_eq!(fail_rows(&strict_stdout), [LIVE_ONLY_STAGE_2, LIVE_ONLY_STAGE]);
     assert!(strict_stdout.contains("audit                | SKIP"));
     assert!(strict_stdout.contains("public-api           | PASS"));
     assert!(strict_stdout.contains("fuzz                 | SKIP"));
@@ -290,9 +266,7 @@ fn fake_path_covers_outcomes_audit_install_lease_and_summary_exits() {
     assert!(std::fs::read_to_string(&install.record)
         .unwrap()
         .contains("install cargo-audit --locked"));
-    assert!(!std::fs::read_to_string(&install.record)
-        .unwrap()
-        .contains("--version"));
+    assert!(!std::fs::read_to_string(&install.record).unwrap().contains("--version"));
 
     let install_fail = FakeRun::new("install-fail", false);
     let output = install_fail
@@ -323,11 +297,7 @@ fn fake_path_covers_outcomes_audit_install_lease_and_summary_exits() {
     );
 
     let route_fail = FakeRun::new("route-fail", true);
-    let output = route_fail
-        .command(&[])
-        .env("RUSTFLAGS", "route-fail")
-        .output()
-        .unwrap();
+    let output = route_fail.command(&[]).env("RUSTFLAGS", "route-fail").output().unwrap();
     assert_exit(&output, 1);
     assert_eq!(
         fail_rows(&String::from_utf8_lossy(&output.stdout)),
@@ -362,10 +332,7 @@ fn fake_path_covers_outcomes_audit_install_lease_and_summary_exits() {
     assert_exit(&output, 1);
     let mut expected = vec![LIVE_ONLY_STAGE_2, LIVE_ONLY_STAGE, "public-api"];
     expected.extend(csharp_fail_rows());
-    assert_eq!(
-        fail_rows(&String::from_utf8_lossy(&output.stdout)),
-        expected
-    );
+    assert_eq!(fail_rows(&String::from_utf8_lossy(&output.stdout)), expected);
 
     let slow = FakeRun::new("slow-fail", true);
     let output = slow
@@ -378,16 +345,9 @@ fn fake_path_covers_outcomes_audit_install_lease_and_summary_exits() {
     let mut expected = vec![LIVE_ONLY_STAGE_2, LIVE_ONLY_STAGE];
     expected.extend(csharp_fail_rows());
     expected.push("mutants");
-    assert_eq!(
-        fail_rows(&String::from_utf8_lossy(&output.stdout)),
-        expected
-    );
+    assert_eq!(fail_rows(&String::from_utf8_lossy(&output.stdout)), expected);
 
-    let cli = Command::new(verifyctl())
-        .arg("--fast")
-        .arg("--all")
-        .output()
-        .unwrap();
+    let cli = Command::new(verifyctl()).arg("--fast").arg("--all").output().unwrap();
     assert_exit(&cli, 2);
 
     interruption_cleans_child_and_releases_lease();
@@ -456,10 +416,7 @@ fn exact_owned_cleanup_leaves_decoy_server_alive() {
             force_timeout: Duration::from_secs(2),
         })
         .unwrap();
-    assert!(
-        decoy.try_wait().unwrap().is_none(),
-        "decoy server was killed"
-    );
+    assert!(decoy.try_wait().unwrap().is_none(), "decoy server was killed");
     decoy
         .shutdown(ShutdownPolicy {
             graceful_timeout: Duration::from_millis(100),
@@ -490,10 +447,7 @@ fn interruption_cleans_child_and_releases_lease() {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "verifyctl did not stop"
-        );
+        assert!(started.elapsed() < Duration::from_secs(10), "verifyctl did not stop");
         std::thread::sleep(Duration::from_millis(25));
     };
     assert_eq!(status.code(), Some(130));
@@ -550,12 +504,7 @@ fn send_interrupt(pid: u32) {
 #[cfg(unix)]
 fn send_interrupt(pid: u32) {
     let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
-    assert_eq!(
-        result,
-        0,
-        "kill(SIGINT) failed: {}",
-        std::io::Error::last_os_error()
-    );
+    assert_eq!(result, 0, "kill(SIGINT) failed: {}", std::io::Error::last_os_error());
 }
 
 fn copy_as(source: &Path, directory: &Path, name: &str) {
@@ -614,8 +563,7 @@ fn weles_async_island_fails_on_a_banned_feature_and_on_a_vacuous_check() {
 
 /// The exact premise call the audit stage makes before cargo-audit. The fake
 /// cargo pins the same argv, so a dropped flag is a mismatch there too.
-const SQLITE_PREMISE_CALL: &str =
-    "cargo tree -i libsqlite3-sys --workspace --target all -e all --locked";
+const SQLITE_PREMISE_CALL: &str = "cargo tree -i libsqlite3-sys --workspace --target all -e all --locked";
 
 /// The audit stage passes, and passes BOTH ignores to cargo-audit, only after
 /// the premise call has run and reported a lock-only crate.
@@ -637,9 +585,7 @@ fn audit_passes_both_ignores_when_the_sqlite_premise_holds() {
         .unwrap_or_else(|| panic!("no premise call in the record:\n{record}"));
     let audit = record
         .lines()
-        .position(|line| {
-            line == "cargo-audit audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459"
-        })
+        .position(|line| line == "cargo-audit audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459")
         .unwrap_or_else(|| panic!("no cargo-audit call with both ignores:\n{record}"));
     assert!(premise < audit, "the premise must run before cargo-audit:\n{record}");
 }
@@ -659,7 +605,10 @@ fn audit_fails_without_running_cargo_audit_when_the_sqlite_premise_breaks() {
         // Any other cargo tree failure is an error, never "not compiled".
         ("sqlite-tree-error", "cargo tree -i libsqlite3-sys failed"),
         // Exit 0 and empty stdout without "nothing to print" is not a pass.
-        ("sqlite-silent", "printed nothing without its \"nothing to print\" warning"),
+        (
+            "sqlite-silent",
+            "printed nothing without its \"nothing to print\" warning",
+        ),
     ] {
         let run = FakeRun::new(control, true);
         let output = run.command(&[]).env("RUSTFLAGS", control).output().unwrap();
@@ -707,8 +656,16 @@ fn dep_invariants_fails_on_each_broken_invariant() {
     let _serial = VERIFY_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let two_axum = format!("{ONE_AXUM_LOCK}\n[[package]]\nname = \"axum\"\nversion = \"0.8.4\"\n");
     for (control, lock, reason) in [
-        ("dep-lock", two_axum.as_str(), "Cargo.lock holds 2 axum versions (0.7.9, 0.8.4)"),
-        ("dep-native", ONE_AXUM_LOCK, "lore-wire depends on libz-sys, which builds C"),
+        (
+            "dep-lock",
+            two_axum.as_str(),
+            "Cargo.lock holds 2 axum versions (0.7.9, 0.8.4)",
+        ),
+        (
+            "dep-native",
+            ONE_AXUM_LOCK,
+            "lore-wire depends on libz-sys, which builds C",
+        ),
         ("dep-tree-error", ONE_AXUM_LOCK, "cargo tree -p lore-wire failed"),
     ] {
         let run = FakeRun::new(control, true);
@@ -723,8 +680,9 @@ fn dep_invariants_fails_on_each_broken_invariant() {
             "{control}: stdout:\n{stdout}"
         );
         assert!(
-            stderr.lines().any(|line| line.starts_with("verifyctl: dep-invariants: ")
-                && line.contains(reason)),
+            stderr
+                .lines()
+                .any(|line| line.starts_with("verifyctl: dep-invariants: ") && line.contains(reason)),
             "{control}: stderr:\n{stderr}"
         );
         let record = std::fs::read_to_string(&run.record).unwrap();

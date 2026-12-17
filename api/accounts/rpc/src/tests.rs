@@ -60,10 +60,7 @@ fn provide_factories_provides_token_state_without_contributing_routes() {
         "provide_factories must contribute NO Operations (D2 gets routes from describe())"
     );
     let bindings: Vec<opsapi::OpBinding> = ctx.contributions(opsapi::BINDING_SLOT);
-    assert!(
-        bindings.is_empty(),
-        "provide_factories must contribute NO OpBindings"
-    );
+    assert!(bindings.is_empty(), "provide_factories must contribute NO OpBindings");
 
     // (3) The Auth ops are NOT provided as a `dyn Auth` client here: the D2 front routes
     // register/login/loginFederated/me over the edge from describe, never via a typed require.
@@ -127,32 +124,60 @@ fn registry_key_is_the_key_provide_remote_uses() {
         accountsapi::client_directory_rpc::REGISTRY_KEY,
         registry::key("accounts", "client_directory")
     );
-    assert_eq!(accountsapi::directory_rpc::REGISTRY_KEY, registry::key("accounts", "directory"));
-    assert_eq!(accountsapi::token_state_rpc::REGISTRY_KEY, registry::key("accounts", "token_state"));
+    assert_eq!(
+        accountsapi::directory_rpc::REGISTRY_KEY,
+        registry::key("accounts", "directory")
+    );
+    assert_eq!(
+        accountsapi::token_state_rpc::REGISTRY_KEY,
+        registry::key("accounts", "token_state")
+    );
     assert_eq!(
         accountsapi::token_verifier_rpc::REGISTRY_KEY,
         registry::key("accounts", "token_verifier")
     );
-    assert_eq!(accountsapi::service_tokens_rpc::REGISTRY_KEY, registry::key("accounts", "service_tokens"));
-    assert_eq!(accountsapi::agent_accounts_rpc::REGISTRY_KEY, registry::key("accounts", "agent_accounts"));
-    assert_eq!(accountsapi::agents_rpc::REGISTRY_KEY, registry::key("accounts", "agents"));
-    assert_eq!(accountsapi::profile_rpc::REGISTRY_KEY, registry::key("accounts", "profile"));
+    assert_eq!(
+        accountsapi::service_tokens_rpc::REGISTRY_KEY,
+        registry::key("accounts", "service_tokens")
+    );
+    assert_eq!(
+        accountsapi::agent_accounts_rpc::REGISTRY_KEY,
+        registry::key("accounts", "agent_accounts")
+    );
+    assert_eq!(
+        accountsapi::agents_rpc::REGISTRY_KEY,
+        registry::key("accounts", "agents")
+    );
+    assert_eq!(
+        accountsapi::profile_rpc::REGISTRY_KEY,
+        registry::key("accounts", "profile")
+    );
 
     // And the generated `provide_remote` provides each client under that same key.
     let ctx = apply(crate::remote_factories());
     let reg = ctx.registry();
-    assert!(reg.try_require::<dyn Auth>(accountsapi::auth_rpc::REGISTRY_KEY).is_some());
+    assert!(reg
+        .try_require::<dyn Auth>(accountsapi::auth_rpc::REGISTRY_KEY)
+        .is_some());
     assert!(reg
         .try_require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY)
         .is_some());
-    assert!(reg.try_require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY).is_some());
-    assert!(reg.try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY).is_some());
+    assert!(reg
+        .try_require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg
+        .try_require::<dyn TokenState>(accountsapi::token_state_rpc::REGISTRY_KEY)
+        .is_some());
     assert!(reg
         .try_require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY)
         .is_some());
     assert!(reg
         .try_require::<dyn ServiceTokens>(accountsapi::service_tokens_rpc::REGISTRY_KEY)
         .is_some());
-    assert!(reg.try_require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY).is_some());
-    assert!(reg.try_require::<dyn Profile>(accountsapi::profile_rpc::REGISTRY_KEY).is_some());
+    assert!(reg
+        .try_require::<dyn Agents>(accountsapi::agents_rpc::REGISTRY_KEY)
+        .is_some());
+    assert!(reg
+        .try_require::<dyn Profile>(accountsapi::profile_rpc::REGISTRY_KEY)
+        .is_some());
 }

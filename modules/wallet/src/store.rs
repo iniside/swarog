@@ -10,17 +10,15 @@ use walletapi::{Balance, Currency};
 /// ([`BalanceError::OutOfRange`]), and both verdicts share one message. Matched on the
 /// constraint NAME so no unrelated future CHECK rides this 409 mapping.
 pub(crate) fn is_out_of_range(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(|db| {
-        db.code().as_deref() == Some("23514") && db.constraint() == Some("balances_amount_check")
-    })
+    e.as_database_error()
+        .is_some_and(|db| db.code().as_deref() == Some("23514") && db.constraint() == Some("balances_amount_check"))
 }
 
 /// The caller named a currency the catalog does not hold. The FK is named EXPLICITLY in
 /// the DDL, rather than left to Postgres's auto-naming, so this matches a constraint we own.
 pub(crate) fn is_unknown_currency(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(|db| {
-        db.code().as_deref() == Some("23503") && db.constraint() == Some("balances_currency_fkey")
-    })
+    e.as_database_error()
+        .is_some_and(|db| db.code().as_deref() == Some("23503") && db.constraint() == Some("balances_currency_fkey"))
 }
 
 /// "Invalid text representation": the contract carries `user_id: String` while the
@@ -76,9 +74,8 @@ pub(crate) struct ExistingMovement {
 /// An operator's create naming a code the catalog already holds: the primary key, named
 /// `currencies_pkey` explicitly in the DDL, as 23505.
 pub(crate) fn is_duplicate_currency(e: &sqlx::Error) -> bool {
-    e.as_database_error().is_some_and(|db| {
-        db.code().as_deref() == Some("23505") && db.constraint() == Some("currencies_pkey")
-    })
+    e.as_database_error()
+        .is_some_and(|db| db.code().as_deref() == Some("23505") && db.constraint() == Some("currencies_pkey"))
 }
 
 /// What [`Store::write_currency_tx`] does with a code the catalog already holds. The clause
@@ -149,7 +146,9 @@ impl LedgerFilter<'_> {
             qb.push(" AND user_id = ").push_bind(p.to_string()).push("::uuid");
         }
         if let Some(s) = self.user_or_tx {
-            qb.push(" AND (user_id = ").push_bind(s.to_string()).push("::uuid OR id = ");
+            qb.push(" AND (user_id = ")
+                .push_bind(s.to_string())
+                .push("::uuid OR id = ");
             qb.push_bind(s.to_string()).push("::uuid)");
         }
         if let Some(c) = self.currency {
@@ -159,7 +158,9 @@ impl LedgerFilter<'_> {
             qb.push(" AND reason = ").push_bind(r.to_string());
         }
         if let Some(k) = self.key_prefix {
-            qb.push(" AND starts_with(idempotency_key, ").push_bind(k.to_string()).push(")");
+            qb.push(" AND starts_with(idempotency_key, ")
+                .push_bind(k.to_string())
+                .push(")");
         }
     }
 }
@@ -218,11 +219,7 @@ impl Store {
 
     /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
     /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(wallet_user_lock_key(user_id))
             .execute(&mut *conn)
@@ -233,16 +230,11 @@ impl Store {
     /// `true` once this user's deletion tombstone is committed. A plain read: its caller
     /// holds [`Store::lock_user_tx`] first, so the sweep either committed before the read
     /// or waits for the caller's transaction.
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM wallet.purged_users WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM wallet.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(found.is_some())
     }
 
@@ -314,15 +306,15 @@ impl Store {
         .bind(idempotency_key)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(row.map(
-            |(user_id, currency, delta, reason, balance_after)| ExistingMovement {
+        Ok(
+            row.map(|(user_id, currency, delta, reason, balance_after)| ExistingMovement {
                 user_id,
                 currency,
                 delta,
                 reason,
                 balance_after,
-            },
-        ))
+            }),
+        )
     }
 
     /// Applies the SIGNED `delta`, UPDATE first: Postgres evaluates a table CHECK against the
@@ -438,11 +430,7 @@ impl Store {
     /// deliver` does recover) backs the subscription off and pauses it for every subsequent
     /// user. Not firing the FK is the only way to satisfy both; the handler itself lands
     /// with wallet's grant path.
-    pub(crate) async fn currency_exists_tx(
-        &self,
-        conn: &mut PgConnection,
-        code: &str,
-    ) -> Result<bool, sqlx::Error> {
+    pub(crate) async fn currency_exists_tx(&self, conn: &mut PgConnection, code: &str) -> Result<bool, sqlx::Error> {
         let row: Option<i32> = sqlx::query_scalar("SELECT 1 FROM wallet.currencies WHERE code = $1")
             .bind(code)
             .fetch_optional(&mut *conn)
@@ -462,11 +450,7 @@ impl Store {
 
     /// Erases one purged user's money: balances go, ledger rows stay under
     /// [`Store::PURGE_SENTINEL`]. Runs on the sweep's handed delivery tx.
-    pub(crate) async fn purge_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn purge_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM wallet.balances WHERE user_id = $1::uuid")
             .bind(user_id)
             .execute(&mut *conn)
@@ -522,11 +506,10 @@ impl Store {
 
     /// No cursor, for the reason in [`Store::list_balances`].
     pub(crate) async fn list_currencies(&self) -> Result<Vec<Currency>, sqlx::Error> {
-        let rows: Vec<(String, String, String, i32)> = sqlx::query_as(
-            "SELECT code, display_name, kind, decimals FROM wallet.currencies ORDER BY code",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows: Vec<(String, String, String, i32)> =
+            sqlx::query_as("SELECT code, display_name, kind, decimals FROM wallet.currencies ORDER BY code")
+                .fetch_all(&self.pool)
+                .await?;
         Ok(rows
             .into_iter()
             .map(|(code, display_name, kind, decimals)| Currency {
@@ -606,16 +589,18 @@ impl Store {
                 rows.truncate(LEDGER_PAGE_SIZE as usize);
                 let rows: Vec<LedgerEntry> = rows
                     .into_iter()
-                    .map(|(seq, id, user_id, at, currency, delta, balance_after, reason)| LedgerEntry {
-                        seq,
-                        id,
-                        user_id,
-                        at,
-                        currency,
-                        delta,
-                        balance_after,
-                        reason,
-                    })
+                    .map(
+                        |(seq, id, user_id, at, currency, delta, balance_after, reason)| LedgerEntry {
+                            seq,
+                            id,
+                            user_id,
+                            at,
+                            currency,
+                            delta,
+                            balance_after,
+                            reason,
+                        },
+                    )
                     .collect();
                 let next_after = if more { rows.last().map(|e| e.seq) } else { None };
                 Ok(LedgerPage { rows, next_after })

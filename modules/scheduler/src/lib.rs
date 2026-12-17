@@ -73,7 +73,6 @@
 //! `dead`, and "no fully-healthy tick in [`TICK_STALL_MAX`]" flags a wedge/error loop
 //! that never exits.
 
-
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -275,10 +274,7 @@ impl Liveness {
         let last = self.last_ok_secs.load(Ordering::SeqCst);
         let stopping = self.stopping.load(Ordering::SeqCst);
         if stalled_from(last, coarse_now_secs(), stopping, stall_max) {
-            return Err(format!(
-                "no healthy scheduler tick in >{}s",
-                stall_max.as_secs()
-            ));
+            return Err(format!("no healthy scheduler tick in >{}s", stall_max.as_secs()));
         }
         Ok(())
     }
@@ -287,8 +283,7 @@ impl Liveness {
     /// before the first tick on a cold boot — age must start at 0, not "infinite").
     /// `max(1)` because `0` is the "never seeded" sentinel.
     fn mark_tick_ok(&self) {
-        self.last_ok_secs
-            .store(coarse_now_secs().max(1), Ordering::SeqCst);
+        self.last_ok_secs.store(coarse_now_secs().max(1), Ordering::SeqCst);
     }
 
     /// Marks a controlled shutdown: the supervision wrapper must not read the loop's
@@ -327,7 +322,9 @@ async fn due_schedules(pool: &PgPool, deadline: Duration) -> anyhow::Result<Vec<
     )))
     .execute(&mut *tx)
     .await?;
-    let rows: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(DUE_SQL.as_str())).fetch_all(&mut *tx).await?;
+    let rows: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(DUE_SQL.as_str()))
+        .fetch_all(&mut *tx)
+        .await?;
     tx.commit().await?; // read-only tx; commit ends the SET LOCAL scope
     Ok(rows.into_iter().map(|(n,)| n).collect())
 }
@@ -340,9 +337,7 @@ fn rotation_start(names: &[String], cursor: Option<&str>) -> usize {
     if names.is_empty() {
         return 0;
     }
-    let insertion = cursor.map_or(0, |cursor| {
-        names.partition_point(|name| name.as_str() <= cursor)
-    });
+    let insertion = cursor.map_or(0, |cursor| names.partition_point(|name| name.as_str() <= cursor));
     if insertion == names.len() {
         0
     } else {
@@ -459,17 +454,14 @@ pub(crate) async fn fire(
 
     // The module has no DSN of its own — the ctx-provided pool's connect options are
     // the sanctioned source (asyncevents' dedicated delivery backends are the precedent).
-    let mut conn = tokio::time::timeout(
-        ACQUIRE_DEADLINE,
-        PgConnection::connect_with(&*pool.connect_options()),
-    )
-    .await
-    .map_err(|_| {
-        anyhow::anyhow!(
-            "scheduler: dedicated fire connection timed out after {}s",
-            ACQUIRE_DEADLINE.as_secs()
-        )
-    })??;
+    let mut conn = tokio::time::timeout(ACQUIRE_DEADLINE, PgConnection::connect_with(&*pool.connect_options()))
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "scheduler: dedicated fire connection timed out after {}s",
+                ACQUIRE_DEADLINE.as_secs()
+            )
+        })??;
 
     let result = fire_on(&mut conn, bus, name, key, deadline, due).await;
 
@@ -561,9 +553,7 @@ async fn fire_locked(conn: &mut PgConnection, bus: &Bus, name: &str, due: Due) -
     bus.emit_tx(
         AnyTx::new(&mut *tx), // erased after the deref: Transaction<'_> isn't 'static
         &schedulerevents::FIRED,
-        &schedulerevents::Fired {
-            name: name.to_string(),
-        },
+        &schedulerevents::Fired { name: name.to_string() },
     )
     .await?;
     tx.commit().await?;
@@ -668,7 +658,7 @@ impl Scheduler {
                     );
                     t.abort();
                     match t.await {
-                        Ok(()) => {} // raced to a clean exit as abort was requested
+                        Ok(()) => {}                     // raced to a clean exit as abort was requested
                         Err(e) if e.is_cancelled() => {} // expected abort completion
                         Err(e) => tracing::error!(
                             error = %e,
@@ -760,11 +750,7 @@ impl Module for Scheduler {
             .get()
             .expect("scheduler.register must run before start")
             .clone();
-        let bus = self
-            .bus
-            .get()
-            .expect("scheduler.init must run before start")
-            .clone();
+        let bus = self.bus.get().expect("scheduler.init must run before start").clone();
 
         let (stop_tx, stop_rx) = watch::channel(false);
         // Supervision wrapper (mirrors the asyncevents worker wrapper): a panic inside
@@ -776,10 +762,9 @@ impl Module for Scheduler {
             tick_deadline: TICK_DEADLINE,
         };
         let task = tokio::spawn(async move {
-            let result =
-                std::panic::AssertUnwindSafe(run_loop(pool, bus, liveness.clone(), cfg, stop_rx))
-                    .catch_unwind()
-                    .await;
+            let result = std::panic::AssertUnwindSafe(run_loop(pool, bus, liveness.clone(), cfg, stop_rx))
+                .catch_unwind()
+                .await;
             if !liveness.stopping.load(Ordering::SeqCst) {
                 if result.is_err() {
                     tracing::error!("scheduler emission loop panicked while the module was running");
@@ -824,13 +809,7 @@ struct LoopCfg {
 /// Each tick gets ONE aggregate deadline (`Instant::now() + cfg.tick_deadline`) that
 /// bounds all its fires at the DB layer; a wedged statement lands in the error arm
 /// below, and only a FULLY-healthy tick refreshes the [`Liveness`] stamp.
-async fn run_loop(
-    pool: PgPool,
-    bus: Arc<Bus>,
-    liveness: Liveness,
-    cfg: LoopCfg,
-    mut stop: watch::Receiver<bool>,
-) {
+async fn run_loop(pool: PgPool, bus: Arc<Bus>, liveness: Liveness, cfg: LoopCfg, mut stop: watch::Receiver<bool>) {
     // Seed the staleness clock: HTTP serves before the first tick on a cold boot —
     // the stamp's age must start at 0, not read as an infinite stall.
     liveness.mark_tick_ok();
@@ -845,16 +824,7 @@ async fn run_loop(
             break;
         }
         let tick_deadline = Instant::now() + cfg.tick_deadline;
-        match tick(
-            &pool,
-            &bus,
-            cfg.tick_deadline,
-            tick_deadline,
-            &stop,
-            &mut cursor,
-        )
-        .await
-        {
+        match tick(&pool, &bus, cfg.tick_deadline, tick_deadline, &stop, &mut cursor).await {
             Ok(()) => liveness.mark_tick_ok(),
             Err(e) => tracing::error!(error = %e, "scheduler tick failed"),
         }

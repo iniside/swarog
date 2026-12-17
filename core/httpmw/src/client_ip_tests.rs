@@ -56,7 +56,11 @@ fn every_xff_line_is_one_chain_and_the_forged_first_line_never_decides() {
     assert_eq!(got, v4(203, 0, 113, 7));
     let got = client_ip(proxy, &xff(&["1.2.3.4", "203.0.113.7, 10.0.0.9"]), &trusted);
     assert_eq!(got, v4(203, 0, 113, 7), "the lines are walked last to first");
-    assert_eq!(client_ip(proxy, &xff(&["203.0.113.7", "garbage"]), &trusted), proxy, "a bad last line stops the walk");
+    assert_eq!(
+        client_ip(proxy, &xff(&["203.0.113.7", "garbage"]), &trusted),
+        proxy,
+        "a bad last line stops the walk"
+    );
 }
 
 #[test]
@@ -69,7 +73,11 @@ fn an_unreadable_line_is_an_unparsable_hop_and_the_forged_line_left_of_it_never_
     headers.append("x-forwarded-for", HeaderValue::from_bytes(b"203.0.113.\xff").unwrap());
     assert_eq!(client_ip(proxy, &headers, &trusted), proxy);
     headers.append("x-forwarded-for", HeaderValue::from_static("203.0.113.7"));
-    assert_eq!(client_ip(proxy, &headers, &trusted), v4(203, 0, 113, 7), "a readable client hop right of it decides");
+    assert_eq!(
+        client_ip(proxy, &headers, &trusted),
+        v4(203, 0, 113, 7),
+        "a readable client hop right of it decides"
+    );
 }
 
 #[test]
@@ -104,7 +112,11 @@ fn unparsable_first_untrusted_hop_is_the_peer_never_a_hop_further_left() {
     let proxy = v4(10, 0, 0, 1);
     let resolve = |line: &str| client_ip(proxy, &xff(&[line]), &trusted);
     assert_eq!(resolve("203.0.113.7, garbage"), proxy, "garbage is not skipped");
-    assert_eq!(resolve("203.0.113.7, unknown, 10.0.0.9"), proxy, "unknown behind a trusted hop");
+    assert_eq!(
+        resolve("203.0.113.7, unknown, 10.0.0.9"),
+        proxy,
+        "unknown behind a trusted hop"
+    );
     assert_eq!(resolve("203.0.113.7,"), proxy, "a trailing comma is an empty hop");
     assert_eq!(resolve("203.0.113.7, , 10.0.0.9"), proxy, "an empty hop in the middle");
     assert_eq!(resolve(""), proxy, "an empty header");
@@ -119,12 +131,27 @@ fn hops_lose_port_and_brackets_and_v4_mapped_is_v4() {
     assert_eq!(resolve("1.1.1.1, 203.0.113.7:5678"), v4(203, 0, 113, 7), "ip:port");
     assert_eq!(resolve("1.1.1.1, [2001:db8::1]:443"), v6, "[v6]:port");
     assert_eq!(resolve("1.1.1.1, [2001:db8::1]"), v6, "[v6]");
-    assert_eq!(resolve("1.1.1.1, 10.0.0.9:80"), v4(1, 1, 1, 1), "a trusted hop with a port is trusted");
-    assert_eq!(resolve("::ffff:203.0.113.7"), v4(203, 0, 113, 7), "a v4-mapped hop is v4");
+    assert_eq!(
+        resolve("1.1.1.1, 10.0.0.9:80"),
+        v4(1, 1, 1, 1),
+        "a trusted hop with a port is trusted"
+    );
+    assert_eq!(
+        resolve("::ffff:203.0.113.7"),
+        v4(203, 0, 113, 7),
+        "a v4-mapped hop is v4"
+    );
     let mapped_proxy: IpAddr = "::ffff:10.0.0.1".parse().unwrap();
-    assert_eq!(client_ip(mapped_proxy, &xff(&["203.0.113.7"]), &trusted), v4(203, 0, 113, 7));
+    assert_eq!(
+        client_ip(mapped_proxy, &xff(&["203.0.113.7"]), &trusted),
+        v4(203, 0, 113, 7)
+    );
     let mapped_peer: IpAddr = "::ffff:203.0.113.50".parse().unwrap();
-    assert_eq!(client_ip(mapped_peer, &xff(&[]), &trusted), v4(203, 0, 113, 50), "the peer is canonical");
+    assert_eq!(
+        client_ip(mapped_peer, &xff(&[]), &trusted),
+        v4(203, 0, 113, 50),
+        "the peer is canonical"
+    );
 }
 
 #[test]

@@ -28,7 +28,13 @@ async fn fixture() -> Fixture {
     let fake = lore(Vec::new());
     let gateway = FakeGateway::over(&fake);
     let (app, cookie, session) = signed_in_over(&issuer, &fake, &gateway, SCAN_BOUND).await;
-    Fixture { _issuer: issuer, app, cookie, csrf: session.csrf.clone(), gateway }
+    Fixture {
+        _issuer: issuer,
+        app,
+        cookie,
+        csrf: session.csrf.clone(),
+        gateway,
+    }
 }
 
 impl Fixture {
@@ -37,8 +43,17 @@ impl Fixture {
         let request = Request::post(path)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
-        let response = self.app.clone().oneshot(request.body(Body::from(form.to_string())).unwrap()).await.unwrap();
-        let location = response.headers().get(header::LOCATION).map(|value| value.to_str().unwrap().to_string()).unwrap_or_default();
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::from(form.to_string())).unwrap())
+            .await
+            .unwrap();
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|value| value.to_str().unwrap().to_string())
+            .unwrap_or_default();
         (response.status(), location)
     }
 
@@ -58,7 +73,11 @@ impl Fixture {
 
     /// The pin and unpin calls the gateway took.
     fn pin_calls(&self) -> usize {
-        self.gateway.calls().into_iter().filter(|c| c.path.ends_with("/pin") || c.path.ends_with("/unpin")).count()
+        self.gateway
+            .calls()
+            .into_iter()
+            .filter(|c| c.path.ends_with("/pin") || c.path.ends_with("/unpin"))
+            .count()
     }
 }
 
@@ -67,15 +86,29 @@ async fn pin_goes_back_to_the_repository_page_whose_head_then_shows_unpin() {
     let f = fixture().await;
     let body = f.root().await;
     let pin = format!(r#"<form method="post" action="/r/{REPO}/pin" style="display: contents">"#);
-    assert!(body.contains(&pin) && body.contains(r#"<button class="btn" type="submit">Pin</button></form>"#), "{body}");
+    assert!(
+        body.contains(&pin) && body.contains(r#"<button class="btn" type="submit">Pin</button></form>"#),
+        "{body}"
+    );
     assert!(body.contains(&format!(r#"name="csrf" value="{}""#, f.csrf)), "{body}");
 
-    let (status, location) = f.post(&format!("/r/{REPO}/pin"), &Fixture::form(&f.csrf, &format!("/r/{REPO}"))).await;
-    assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, format!("/r/{REPO}").as_str()));
+    let (status, location) = f
+        .post(
+            &format!("/r/{REPO}/pin"),
+            &Fixture::form(&f.csrf, &format!("/r/{REPO}")),
+        )
+        .await;
+    assert_eq!(
+        (status, location.as_str()),
+        (StatusCode::SEE_OTHER, format!("/r/{REPO}").as_str())
+    );
     assert_eq!(f.gateway.state.lock().unwrap().pins, vec![REPO.to_string()]);
     let body = f.root().await;
     let unpin = format!(r#"<form method="post" action="/r/{REPO}/unpin" style="display: contents">"#);
-    assert!(body.contains(&unpin) && body.contains(r#"<button class="btn" type="submit">Unpin</button></form>"#), "{body}");
+    assert!(
+        body.contains(&unpin) && body.contains(r#"<button class="btn" type="submit">Unpin</button></form>"#),
+        "{body}"
+    );
 
     let (status, location) = f.post(&format!("/r/{REPO}/unpin"), &Fixture::form(&f.csrf, "/")).await;
     assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, "/"));
@@ -99,9 +132,15 @@ async fn a_back_elsewhere_goes_to_the_repository_page() {
     let f = fixture().await;
     for back in ["https://elsewhere.example/", "//elsewhere.example", "/locks", ""] {
         let (status, location) = f.post(&format!("/r/{REPO}/pin"), &Fixture::form(&f.csrf, back)).await;
-        assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, format!("/r/{REPO}").as_str()), "{back:?}");
+        assert_eq!(
+            (status, location.as_str()),
+            (StatusCode::SEE_OTHER, format!("/r/{REPO}").as_str()),
+            "{back:?}"
+        );
     }
-    let (_, location) = f.post(&format!("/r/{REPO}/pin"), &Fixture::form(&f.csrf, "/?activity=agents")).await;
+    let (_, location) = f
+        .post(&format!("/r/{REPO}/pin"), &Fixture::form(&f.csrf, "/?activity=agents"))
+        .await;
     assert_eq!(location, "/?activity=agents");
 }
 

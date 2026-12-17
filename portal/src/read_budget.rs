@@ -13,7 +13,11 @@ use crate::request_id;
 
 /// What `read` answers within `budget`; none when it fails ([`failed`]) or runs late ([`late`]), which marks the
 /// page partial. `what` names the data in the log line ("the locks loreserver holds").
-pub(crate) async fn within<T, E: Display>(budget: Duration, what: &str, read: impl Future<Output = Result<T, E>>) -> Option<T> {
+pub(crate) async fn within<T, E: Display>(
+    budget: Duration,
+    what: &str,
+    read: impl Future<Output = Result<T, E>>,
+) -> Option<T> {
     match tokio::time::timeout(budget, read).await {
         Ok(Ok(answer)) => Some(answer),
         Ok(Err(error)) => {

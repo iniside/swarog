@@ -87,7 +87,19 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
     let repository = id(&format!("lp-repo-{nonce}"));
     let private = id(&format!("lp-private-{nonce}"));
     let mut creator = None;
-    let outcome = checks(ctx, pool, p, lore, front, &nonce, &repository, &private, &mut creator, tag).await;
+    let outcome = checks(
+        ctx,
+        pool,
+        p,
+        lore,
+        front,
+        &nonce,
+        &repository,
+        &private,
+        &mut creator,
+        tag,
+    )
+    .await;
     // Rows first, then the fake: a sweep between the two finds no granted R or Q to reconcile.
     let cleanup = match cleanup(pool, &repository, creator.as_deref()).await {
         Ok(()) => cleanup(pool, &private, None).await,
@@ -96,7 +108,11 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
     lore.forget(&repository);
     lore.forget(&private);
     if let Err(e) = outcome.and(cleanup) {
-        p.check(&format!("[LP0{tag}] the lorehub user-op pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LP0{tag}] the lorehub user-op pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
@@ -162,7 +178,14 @@ async fn post(ctx: &Ctx, front: &str, key: bool, token: Option<&str>, path: &str
         if r.status().is_success() {
             return Ok((code, r.json().await.unwrap_or(Value::Null)));
         }
-        return Ok((code, Value::String(r.text().await.with_context(|| format!("read POST {path}'s error body"))?)));
+        return Ok((
+            code,
+            Value::String(
+                r.text()
+                    .await
+                    .with_context(|| format!("read POST {path}'s error body"))?,
+            ),
+        ));
     }
     bail!("{path} rate-limited out")
 }
@@ -174,12 +197,18 @@ fn is_reason(body: &Value, reason: &str) -> bool {
 
 /// The row for `repo` in a `RepositoryPage` body.
 fn row<'a>(page: &'a Value, repo: &str) -> Option<&'a Value> {
-    page.get("repositories")?.as_array()?.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(repo))
+    page.get("repositories")?
+        .as_array()?
+        .iter()
+        .find(|r| r.get("id").and_then(Value::as_str) == Some(repo))
 }
 
 /// The `actions` of a list row.
 fn actions(row: &Value) -> Vec<&str> {
-    row.get("actions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+    row.get("actions")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 /// The client grants on `repo` as (client, role), ordered by client.
@@ -198,12 +227,14 @@ async fn client_grants(pool: &PgPool, repo: &str) -> Result<Vec<(String, String)
 /// Registers `repository` as granted under `name` and writes `grants` (principal kind, id, role)
 /// on it.
 async fn fixture(pool: &PgPool, repository: &[u8], name: &str, grants: &[(&str, &str, &str)]) -> Result<()> {
-    sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)")
-        .bind(repository)
-        .bind(name)
-        .execute(pool)
-        .await
-        .with_context(|| format!("register {name}"))?;
+    sqlx::query(
+        "INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, $2, 'splitproof', true)",
+    )
+    .bind(repository)
+    .bind(name)
+    .execute(pool)
+    .await
+    .with_context(|| format!("register {name}"))?;
     for (kind, principal, role) in grants {
         sqlx::query(
             "INSERT INTO authz.grants (kind, resource, principal_kind, principal_id, role) VALUES ($1, $2, $3, $4, $5)",
@@ -227,7 +258,17 @@ fn lock_rows(page: &Value) -> Vec<(String, String, String, String)> {
         .get("locks")
         .and_then(Value::as_array)
         .map(|locks| {
-            locks.iter().map(|l| (field(l, "repository"), field(l, "path"), field(l, "owner_id"), field(l, "owner_handle"))).collect()
+            locks
+                .iter()
+                .map(|l| {
+                    (
+                        field(l, "repository"),
+                        field(l, "path"),
+                        field(l, "owner_id"),
+                        field(l, "owner_handle"),
+                    )
+                })
+                .collect()
         })
         .unwrap_or_default();
     rows.sort();
@@ -251,8 +292,18 @@ async fn poll_locks(pool: &PgPool, repository: &[u8], want: i64) -> Result<i64> 
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, nonce: &str, repository: &[u8], private: &[u8],
-    creator: &mut Option<String>, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    lore: &FakeLore,
+    front: &str,
+    nonce: &str,
+    repository: &[u8],
+    private: &[u8],
+    creator: &mut Option<String>,
+    tag: &str,
+) -> Result<()> {
     let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE name LIKE $1")
         .bind(format!("{NAME_PREFIX}%"))
         .fetch_all(pool)
@@ -274,18 +325,53 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     // decoy client grants ----
     let branch = id(&format!("lp-branch-{nonce}"));
     let lock = |path: &str, owner: &str| wire_lock(&branch, &Sha256::digest(format!("{path}-{nonce}")), path, owner);
-    let (a_path, b_path, q_path, c_path) =
-        ("Content/Splitproof/LpA.umap", "Content/Splitproof/LpB.umap", "Content/Splitproof/LpQ.umap", "Content/Splitproof/LpC.umap");
-    lore.set(repository, Repo { locks: vec![lock(a_path, &a.user_id), lock(b_path, &b.user_id)], ..Default::default() });
-    lore.set(private, Repo { locks: vec![lock(q_path, &a.user_id), lock(c_path, &c.user_id)], ..Default::default() });
-    let grants = [("user", a.user_id.as_str(), CREATOR_ROLE), ("client", DECOY_CLIENT, PUBLIC_ROLE)];
+    let (a_path, b_path, q_path, c_path) = (
+        "Content/Splitproof/LpA.umap",
+        "Content/Splitproof/LpB.umap",
+        "Content/Splitproof/LpQ.umap",
+        "Content/Splitproof/LpC.umap",
+    );
+    lore.set(
+        repository,
+        Repo {
+            locks: vec![lock(a_path, &a.user_id), lock(b_path, &b.user_id)],
+            ..Default::default()
+        },
+    );
+    lore.set(
+        private,
+        Repo {
+            locks: vec![lock(q_path, &a.user_id), lock(c_path, &c.user_id)],
+            ..Default::default()
+        },
+    );
+    let grants = [
+        ("user", a.user_id.as_str(), CREATOR_ROLE),
+        ("client", DECOY_CLIENT, PUBLIC_ROLE),
+    ];
     fixture(pool, repository, &name, &grants).await?;
     fixture(pool, private, &format!("{NAME_PREFIX}private-{nonce}"), &grants).await?;
     let list = json!({"cursor": "", "limit": 100});
 
     // ---- [LP1] list: A sees R with its actions, B does not -------------------------------------
-    let (a_code, a_page) = post(ctx, front, true, Some(&a.token), "/lorehub/repositories/list", list.clone()).await?;
-    let (b_code, b_page) = post(ctx, front, true, Some(&b.token), "/lorehub/repositories/list", list.clone()).await?;
+    let (a_code, a_page) = post(
+        ctx,
+        front,
+        true,
+        Some(&a.token),
+        "/lorehub/repositories/list",
+        list.clone(),
+    )
+    .await?;
+    let (b_code, b_page) = post(
+        ctx,
+        front,
+        true,
+        Some(&b.token),
+        "/lorehub/repositories/list",
+        list.clone(),
+    )
+    .await?;
     let a_row = row(&a_page, &repo);
     p.check(
         &format!("[LP1{tag}] lorehub.list through {front}: the creator A -> 200 with R, its name and the owner action; B, holding nothing on R -> 200 without R"),
@@ -302,8 +388,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     let (am_code, am) = post(ctx, front, true, Some(&a.token), &path, json!({})).await?;
     let (bm_code, bm) = post(ctx, front, true, Some(&b.token), &path, json!({})).await?;
     let members = am.get("members").and_then(Value::as_array).cloned().unwrap_or_default();
-    let grantable: Vec<&str> =
-        am.get("grantable").and_then(Value::as_array).map(|g| g.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let grantable: Vec<&str> = am
+        .get("grantable")
+        .and_then(Value::as_array)
+        .map(|g| g.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     p.check(
         &format!("[LP2{tag}] lorehub.members on R through {front}: A -> 200, A the one member under {CREATOR_ROLE} with viewer grantable; B -> 404 {UNKNOWN_REPOSITORY:?} (I7)"),
         am_code == 200
@@ -318,8 +407,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP3] add_member: A gives C viewer -----------------------------------------------------
-    let (add_code, added) = post(ctx, front, true, Some(&a.token), &format!("/lorehub/repositories/{repo}/members"),
-        json!({"handle": c.handle, "role": "viewer"})).await?;
+    let (add_code, added) = post(
+        ctx,
+        front,
+        true,
+        Some(&a.token),
+        &format!("/lorehub/repositories/{repo}/members"),
+        json!({"handle": c.handle, "role": "viewer"}),
+    )
+    .await?;
     let grant: Option<String> = sqlx::query_scalar(
         "SELECT role FROM authz.grants WHERE kind = $1 AND resource = $2 AND principal_kind = 'user' AND principal_id = $3::uuid::text",
     )
@@ -329,7 +425,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     .fetch_optional(pool)
     .await
     .context("read C's grant on R")?;
-    let (c_code, c_page) = post(ctx, front, true, Some(&c.token), "/lorehub/repositories/list", list.clone()).await?;
+    let (c_code, c_page) = post(
+        ctx,
+        front,
+        true,
+        Some(&c.token),
+        "/lorehub/repositories/list",
+        list.clone(),
+    )
+    .await?;
     let c_actions = row(&c_page, &repo).map(actions);
     p.check(
         &format!("[LP3{tag}] lorehub.addMember on R through {front}: A adds C by handle as viewer -> 201 naming C, the authz grant row viewer, and C's lorehub.list shows R with read and without owner"),
@@ -347,8 +451,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     let made_public = json!({"public": true, "shown_public": false});
     let (pub_code, pub_body) = post(ctx, front, true, Some(&a.token), &visibility, made_public.clone()).await?;
     let when_public = client_grants(pool, &repo).await?;
-    let (priv_code, priv_body) =
-        post(ctx, front, true, Some(&a.token), &visibility, json!({"public": false, "shown_public": true})).await?;
+    let (priv_code, priv_body) = post(
+        ctx,
+        front,
+        true,
+        Some(&a.token),
+        &visibility,
+        json!({"public": false, "shown_public": true}),
+    )
+    .await?;
     let when_private = client_grants(pool, &repo).await?;
     let decoy = (DECOY_CLIENT.to_string(), PUBLIC_ROLE.to_string());
     let anonymous = (PROOF_LOREHUB_PUBLIC_CLIENT_ID.to_string(), PUBLIC_ROLE.to_string());
@@ -361,8 +472,15 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP5] create: A holds no global create-repo -------------------------------------------
-    let (create_code, create) = post(ctx, front, true, Some(&a.token), "/lorehub/repositories",
-        json!({"name": format!("{NAME_PREFIX}new-{nonce}"), "description": "", "public": false})).await?;
+    let (create_code, create) = post(
+        ctx,
+        front,
+        true,
+        Some(&a.token),
+        "/lorehub/repositories",
+        json!({"name": format!("{NAME_PREFIX}new-{nonce}"), "description": "", "public": false}),
+    )
+    .await?;
     let intents: i64 = sqlx::query_scalar("SELECT count(*) FROM lorehub.repository_intents WHERE user_id = $1")
         .bind(&a.user_id)
         .fetch_one(pool)
@@ -400,18 +518,30 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front:
     );
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------
-    let (r_locks, q_locks) = (poll_locks(pool, repository, 2).await?, poll_locks(pool, private, 2).await?);
+    let (r_locks, q_locks) = (
+        poll_locks(pool, repository, 2).await?,
+        poll_locks(pool, private, 2).await?,
+    );
     let locks_path = format!("/lorehub/repositories/{repo}/locks/list");
     let page_req = json!({"branch": "", "cursor": "", "limit": 100});
     let (al_code, al) = post(ctx, front, true, Some(&a.token), &locks_path, page_req.clone()).await?;
     let (cl_code, cl) = post(ctx, front, true, Some(&c.token), &locks_path, page_req.clone()).await?;
     let (bl_code, bl) = post(ctx, front, true, Some(&b.token), &locks_path, page_req.clone()).await?;
-    let mine = |path: &str, who: &crate::FriendUser, on: &str| (on.to_string(), path.to_string(), who.user_id.clone(), who.handle.clone());
+    let mine = |path: &str, who: &crate::FriendUser, on: &str| {
+        (
+            on.to_string(),
+            path.to_string(),
+            who.user_id.clone(),
+            who.handle.clone(),
+        )
+    };
     let mut want_r = vec![mine(a_path, &a, &repo), mine(b_path, &b, &repo)];
     want_r.sort();
     let named_r = |page: &Value| {
         page.get("locks").and_then(Value::as_array).is_some_and(|locks| {
-            locks.iter().all(|l| l.get("repository_name").and_then(Value::as_str) == Some(name.as_str()))
+            locks
+                .iter()
+                .all(|l| l.get("repository_name").and_then(Value::as_str) == Some(name.as_str()))
         })
     };
     p.check(

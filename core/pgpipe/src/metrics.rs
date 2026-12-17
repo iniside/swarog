@@ -31,8 +31,7 @@ const SERIES: [(&str, &str, Source); 3] = [
 /// Seconds, from 0.5 ms to 60 s: a request that stalls up to a client's 30 s timeout lands
 /// in a bucket of its own instead of the top one.
 const BUCKETS: [f64; 18] = [
-    0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0,
-    30.0, 45.0, 60.0,
+    0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0,
 ];
 
 /// Where a transaction's time goes, client side: the wait for a pooled connection, and the
@@ -79,8 +78,12 @@ pub(crate) fn collectors(counters: &Arc<Counters>, timings: &Timings) -> Vec<Box
         .map(|&(name, help, source)| {
             let opts = Opts::new(name, help);
             let desc = IntCounter::with_opts(opts.clone()).expect("valid pgpipe counter");
-            Box::new(CounterView { counters: counters.clone(), source, opts, desc })
-                as Box<dyn Collector>
+            Box::new(CounterView {
+                counters: counters.clone(),
+                source,
+                opts,
+                desc,
+            }) as Box<dyn Collector>
         })
         .collect();
     collectors.push(Box::new(timings.acquire.clone()));

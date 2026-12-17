@@ -12,6 +12,8 @@
 //! no data migration.
 
 mod admin;
+#[cfg(test)]
+mod admin_tests;
 pub mod conformance;
 mod projection;
 mod review;
@@ -19,8 +21,6 @@ mod review;
 mod review_tests;
 mod service;
 mod store;
-#[cfg(test)]
-mod admin_tests;
 #[cfg(test)]
 mod tests;
 
@@ -125,9 +125,7 @@ impl Default for NotificationsModule {
 
 impl NotificationsModule {
     pub fn new() -> NotificationsModule {
-        NotificationsModule {
-            svc: OnceLock::new(),
-        }
+        NotificationsModule { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -183,9 +181,7 @@ impl Module for NotificationsModule {
         ctx.bus().on_tx(
             projection::WALLET_CHANGED_SUB,
             &walletevents::CHANGED,
-            move |delivery, e: walletevents::Changed| {
-                projection::on_wallet_changed(credit_svc.clone(), delivery, e)
-            },
+            move |delivery, e: walletevents::Changed| projection::on_wallet_changed(credit_svc.clone(), delivery, e),
         );
 
         let promoted_svc = svc.clone();
@@ -219,9 +215,7 @@ impl Module for NotificationsModule {
         ctx.bus().on_tx(
             projection::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
-            move |delivery, e: accountsevents::UserDeleted| {
-                projection::on_user_deleted(purge_svc.clone(), delivery, e)
-            },
+            move |delivery, e: accountsevents::UserDeleted| projection::on_user_deleted(purge_svc.clone(), delivery, e),
         );
 
         // One subscription per `review.*` topic, each with its own checkpoint as above.
@@ -292,13 +286,9 @@ impl Module for NotificationsModule {
         ctx.bus()
             .on_tx_raw(projection::PRUNE_SUB, schedulerevents::FIRED.topic(), prune);
 
-        let purge_sweep: Arc<dyn bus::TxHandler> =
-            Arc::new(projection::PurgeSweepHandler { svc: svc.clone() });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            purge_sweep,
-        );
+        let purge_sweep: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: svc.clone() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), purge_sweep);
 
         for op in notificationsapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
@@ -315,10 +305,7 @@ impl Module for NotificationsModule {
             }),
         );
 
-        ctx.contribute(
-            opsapi::DESCRIBE_SLOT,
-            notificationsrpc::user_rpc::describe(),
-        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, notificationsrpc::user_rpc::describe());
 
         // Contributed unconditionally: whichever process hosts notifications serves its admin panels.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::NotificationsAdmin::new(self.svc()));
@@ -372,8 +359,7 @@ pub(crate) const DATA_TYPES: [(&str, &str); 4] = [
 /// `CREATE TABLE IF NOT EXISTS` keeps an older table as it is, so every declared column is
 /// required of an existing one and a column added to the DDL needs no second list.
 pub(crate) fn message_columns() -> anyhow::Result<Vec<(&'static str, &'static str)>> {
-    const TABLE_CONSTRAINTS: [&str; 6] =
-        ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "EXCLUDE"];
+    const TABLE_CONSTRAINTS: [&str; 6] = ["CONSTRAINT", "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "EXCLUDE"];
     let list = MESSAGE_COLUMNS;
     let mut columns = Vec::new();
     let mut entry = 0;
@@ -389,8 +375,7 @@ pub(crate) fn message_columns() -> anyhow::Result<Vec<(&'static str, &'static st
             ',' if depth == 0 => {
                 let mut words = list[entry..at].split_whitespace();
                 let name = words.next().unwrap_or("");
-                let table_constraint =
-                    TABLE_CONSTRAINTS.iter().any(|kw| name.eq_ignore_ascii_case(kw));
+                let table_constraint = TABLE_CONSTRAINTS.iter().any(|kw| name.eq_ignore_ascii_case(kw));
                 if !name.is_empty() && !table_constraint {
                     let word = words.next().unwrap_or("");
                     let (_, data_type) = DATA_TYPES

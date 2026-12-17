@@ -15,10 +15,15 @@ fn temp_dir(label: &str) -> PathBuf {
 
 /// The panic message of `f`, which must panic.
 fn panic_message<R>(f: impl FnOnce() -> R + std::panic::UnwindSafe) -> String {
-    let Err(err) = std::panic::catch_unwind(f) else { panic!("expected a panic") };
+    let Err(err) = std::panic::catch_unwind(f) else {
+        panic!("expected a panic")
+    };
     match err.downcast::<String>() {
         Ok(msg) => *msg,
-        Err(err) => err.downcast_ref::<&str>().expect("panic payload is a string").to_string(),
+        Err(err) => err
+            .downcast_ref::<&str>()
+            .expect("panic payload is a string")
+            .to_string(),
     }
 }
 
@@ -32,18 +37,17 @@ fn defines(body: &str) -> String {
 #[test]
 fn parse_define_sites_treats_additive_v2_beside_v1_as_two_clean_sites() {
     // A v1 define beside a legal additive v2 define for the SAME topic must NOT panic.
-    let text = defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 2, HistoryPolicy::KeepForever);\n");
+    let text =
+        defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 2, HistoryPolicy::KeepForever);\n");
     let sites = parse_define_sites("fixture", &text);
-    assert_eq!(
-        sites,
-        BTreeSet::from([("x".to_string(), 1), ("x".to_string(), 2)])
-    );
+    assert_eq!(sites, BTreeSet::from([("x".to_string(), 1), ("x".to_string(), 2)]));
 }
 
 #[test]
 #[should_panic(expected = "defined more than once")]
 fn parse_define_sites_panics_on_a_genuine_duplicate_topic_version_pair() {
-    let text = defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 1, HistoryPolicy::KeepForever);\n");
+    let text =
+        defines("define(\"x\", 1, HistoryPolicy::KeepForever);\ndefine(\"x\", 1, HistoryPolicy::KeepForever);\n");
     parse_define_sites("fixture", &text);
 }
 
@@ -152,11 +156,7 @@ fn union_define_sites_merges_distinct_sites_across_files() {
     let got = union_define_sites([("file-a", a.as_str()), ("file-b", b.as_str())]);
     assert_eq!(
         got,
-        BTreeSet::from([
-            ("x".to_string(), 1),
-            ("x".to_string(), 2),
-            ("y".to_string(), 1),
-        ])
+        BTreeSet::from([("x".to_string(), 1), ("x".to_string(), 2), ("y".to_string(), 1),])
     );
 }
 
@@ -165,10 +165,8 @@ fn union_define_sites_panics_naming_both_files_on_a_cross_file_duplicate() {
     // The cross-file duplicate path: same (topic, version) defined in two files must
     // panic and name BOTH file labels.
     let text = defines("define(\"x\", 1, H::K);\n");
-    let err = std::panic::catch_unwind(|| {
-        union_define_sites([("file-a", text.as_str()), ("file-b", text.as_str())])
-    })
-    .expect_err("cross-file duplicate (topic, version) must panic");
+    let err = std::panic::catch_unwind(|| union_define_sites([("file-a", text.as_str()), ("file-b", text.as_str())]))
+        .expect_err("cross-file duplicate (topic, version) must panic");
     let msg = err.downcast_ref::<String>().expect("panic payload is a String");
     assert!(msg.contains("file-a") && msg.contains("file-b"), "{msg}");
     assert!(msg.contains("duplicate define-site across files"), "{msg}");
@@ -192,10 +190,16 @@ fn an_import_below_its_call_inside_a_block_still_binds() {
 
 #[test]
 fn a_crate_relative_reimport_of_define_panics() {
-    for import in ["use crate::topics::define;", "use super::define;", "use self::m::define as d;"]
-    {
+    for import in [
+        "use crate::topics::define;",
+        "use super::define;",
+        "use self::m::define as d;",
+    ] {
         let msg = file_panic(&format!("{import}\n"));
-        assert!(msg.contains("f.rs:1") && msg.contains("cannot prove"), "{import}: {msg}");
+        assert!(
+            msg.contains("f.rs:1") && msg.contains("cannot prove"),
+            "{import}: {msg}"
+        );
     }
     // Green: an import of another crate's `define` is provably not `bus::define`.
     let text = "use other::define;\nfn f() { define(\"a\", 1, H::K); }\n";
@@ -227,8 +231,12 @@ fn a_bare_define_beside_a_crate_relative_glob_panics() {
 
 #[test]
 fn an_alias_of_the_bus_crate_panics() {
-    for import in ["use bus as b;", "use ::bus as b;", "use bus::{self as b};", "extern crate bus as b;"]
-    {
+    for import in [
+        "use bus as b;",
+        "use ::bus as b;",
+        "use bus::{self as b};",
+        "extern crate bus as b;",
+    ] {
         let msg = file_panic(&format!("{import}\nfn f() {{ b::define(\"a\", 1, H::K); }}\n"));
         assert!(msg.contains("f.rs:1") && msg.contains("as `b`"), "{import}: {msg}");
     }
@@ -275,7 +283,10 @@ fn define_referenced_as_a_value_panics() {
 #[test]
 fn a_macro_body_mentioning_define_that_is_not_expressions_panics() {
     let msg = file_panic("fn f() {\nm!(define; 1);\n}\n");
-    assert!(msg.contains("f.rs:2") && msg.contains("not a list of expressions"), "{msg}");
+    assert!(
+        msg.contains("f.rs:2") && msg.contains("not a list of expressions"),
+        "{msg}"
+    );
     // Green: a macro body that does not mention it is never parsed.
     assert!(parse_define_sites("f.rs", "fn f() { m!(x; 1); }\n").is_empty());
 }
@@ -399,8 +410,14 @@ fn a_define_in_a_module_crate_panics_naming_file_and_line() {
         "stray",
         &["api/z/events", "modules/x"],
         &[
-            ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
-            ("modules/x/src/lib.rs", "use bus::define;\n\nfn f() { define(\"x.a\", 1, H::K); }\n"),
+            (
+                "api/z/events/src/lib.rs",
+                "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n",
+            ),
+            (
+                "modules/x/src/lib.rs",
+                "use bus::define;\n\nfn f() { define(\"x.a\", 1, H::K); }\n",
+            ),
         ],
     );
     let msg = scan_panic(ws);
@@ -419,7 +436,10 @@ fn every_member_is_scanned_and_only_members() {
             "member",
             &["api/z/events", member],
             &[
-                ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
+                (
+                    "api/z/events/src/lib.rs",
+                    "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n",
+                ),
                 (&file, "use bus::define;\nfn f() { define(\"x.a\", 1, H::K); }\n"),
             ],
         );
@@ -431,8 +451,14 @@ fn every_member_is_scanned_and_only_members() {
         "nonmember",
         &["api/z/events"],
         &[
-            ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
-            ("scratch/src/lib.rs", "use bus::define;\nfn f() { define(\"x.a\", 1, H::K); }\n"),
+            (
+                "api/z/events/src/lib.rs",
+                "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n",
+            ),
+            (
+                "scratch/src/lib.rs",
+                "use bus::define;\nfn f() { define(\"x.a\", 1, H::K); }\n",
+            ),
         ],
     );
     assert_eq!(scan(ws), BTreeSet::from([("z.a".to_string(), 1)]));
@@ -444,13 +470,22 @@ fn cfg_test_and_test_file_defines_are_ignored() {
         "cfgtest",
         &["api/z/events", "modules/x"],
         &[
-            ("api/z/events/src/lib.rs", "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n"),
+            (
+                "api/z/events/src/lib.rs",
+                "use bus::define;\nfn f() { define(\"z.a\", 1, H::K); }\n",
+            ),
             (
                 "modules/x/src/lib.rs",
                 "#[cfg(test)]\nmod t { use bus::define; fn f() { define(\"x.a\", 1, H::K); } }\n",
             ),
-            ("modules/x/src/tests.rs", "use bus::define;\nfn f() { define(\"x.b\", 1, H::K); }\n"),
-            ("modules/x/tests/it.rs", "use bus::define;\nfn f() { define(\"x.c\", 1, H::K); }\n"),
+            (
+                "modules/x/src/tests.rs",
+                "use bus::define;\nfn f() { define(\"x.b\", 1, H::K); }\n",
+            ),
+            (
+                "modules/x/tests/it.rs",
+                "use bus::define;\nfn f() { define(\"x.c\", 1, H::K); }\n",
+            ),
         ],
     );
     assert_eq!(scan(ws), BTreeSet::from([("z.a".to_string(), 1)]));

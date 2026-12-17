@@ -4,15 +4,20 @@ use reviewapi::{
     TIMELINE_REVIEWERS,
 };
 
-use super::*;
 use super::merge_checks::{pass, push_by, PASSES};
 use super::purge::{user_deleted, with_purge_cleanup};
+use super::*;
 use crate::merge_checks::Outcome;
 use crate::purge::MRS_PER_FIRE;
 
 async fn all_timeline(f: &Fixture, caller: &str, merge_request_id: &str) -> Vec<TimelineEvent> {
     f.svc
-        .timeline(Identity::user(caller), merge_request_id.to_string(), String::new(), MAX_TIMELINE_LIMIT)
+        .timeline(
+            Identity::user(caller),
+            merge_request_id.to_string(),
+            String::new(),
+            MAX_TIMELINE_LIMIT,
+        )
         .await
         .unwrap()
         .items
@@ -40,33 +45,79 @@ async fn every_timeline_kind_is_recorded_in_tx() {
 
         let mr = create_with(&f, &author, &repository, &target, 1, &[]).await;
         let _ = f.svc.ready(Identity::user(&author), mr.id.clone()).await.unwrap();
-        let _ = f.svc.edit(Identity::user(&author), mr.id.clone(), "Updated".into(), "desc".into()).await.unwrap();
-        let _ = f.svc.edit(Identity::user(&author), mr.id.clone(), "Updated".into(), "desc".into()).await.unwrap();
+        let _ = f
+            .svc
+            .edit(Identity::user(&author), mr.id.clone(), "Updated".into(), "desc".into())
+            .await
+            .unwrap();
+        let _ = f
+            .svc
+            .edit(Identity::user(&author), mr.id.clone(), "Updated".into(), "desc".into())
+            .await
+            .unwrap();
         let _ = set_list(&f, &author, &mr.id, &["Rex#0002", "Max#0003"]).await.unwrap();
         let _ = set_list(&f, &author, &mr.id, &["Max#0003", "Rex#0002"]).await.unwrap();
         let _ = set_list(&f, &author, &mr.id, &["Max#0003"]).await.unwrap();
 
         let pushed_head = rev('c');
         let mut tx = p.begin().await.unwrap();
-        f.svc.store.track_push_tx(&mut tx, &repository, &mr.source_branch, &mr.source_head, &pushed_head, Some(&author)).await.unwrap();
+        f.svc
+            .store
+            .track_push_tx(
+                &mut tx,
+                &repository,
+                &mr.source_branch,
+                &mr.source_head,
+                &pushed_head,
+                Some(&author),
+            )
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
-        f.svc.review(Identity::user(&max), mr.id.clone(), "request_changes".into(), "needs fix".into(), pushed_head.clone()).await.unwrap();
-        f.svc.override_review(Identity::user(&author), mr.id.clone(), pushed_head.clone(), "hotfix".into()).await.unwrap();
+        f.svc
+            .review(
+                Identity::user(&max),
+                mr.id.clone(),
+                "request_changes".into(),
+                "needs fix".into(),
+                pushed_head.clone(),
+            )
+            .await
+            .unwrap();
+        f.svc
+            .override_review(
+                Identity::user(&author),
+                mr.id.clone(),
+                pushed_head.clone(),
+                "hotfix".into(),
+            )
+            .await
+            .unwrap();
 
-        let file_comment = f.svc.comment(
-            Identity::user(&max),
-            mr.id.clone(),
-            "nit".into(),
-            "src/lib.rs".into(),
-            12,
-            reviewapi::SIDE_NEW.into(),
-            pushed_head.clone(),
-            String::new(),
-        ).await.unwrap();
+        let file_comment = f
+            .svc
+            .comment(
+                Identity::user(&max),
+                mr.id.clone(),
+                "nit".into(),
+                "src/lib.rs".into(),
+                12,
+                reviewapi::SIDE_NEW.into(),
+                pushed_head.clone(),
+                String::new(),
+            )
+            .await
+            .unwrap();
         let general_comment = comment_on(&f, &max, &mr.id, "general", "").await.unwrap();
-        f.svc.resolve(Identity::user(&author), mr.id.clone(), file_comment.id.clone()).await.unwrap();
-        f.svc.resolve(Identity::user(&author), mr.id.clone(), general_comment.id.clone()).await.unwrap();
+        f.svc
+            .resolve(Identity::user(&author), mr.id.clone(), file_comment.id.clone())
+            .await
+            .unwrap();
+        f.svc
+            .resolve(Identity::user(&author), mr.id.clone(), general_comment.id.clone())
+            .await
+            .unwrap();
 
         f.svc.close(Identity::user(&max), mr.id.clone()).await.unwrap();
         f.svc.reopen(Identity::user(&max), mr.id.clone()).await.unwrap();
@@ -77,14 +128,31 @@ async fn every_timeline_kind_is_recorded_in_tx() {
 
         let merge_rev = rev('e');
         f.lore.merged.lock().unwrap().push(pushed_head.clone());
-        f.lore.matches.lock().unwrap().insert(pushed_head.clone(), merge_rev.clone());
+        f.lore
+            .matches
+            .lock()
+            .unwrap()
+            .insert(pushed_head.clone(), merge_rev.clone());
         push_by(&f, &p, &repository, &target, &rev('a'), &rev('d'), Some(&rex)).await;
-        assert_eq!(pass(&f, &repository).await, vec![Outcome::Done { merged: 1, truncated: false }]);
+        assert_eq!(
+            pass(&f, &repository).await,
+            vec![Outcome::Done {
+                merged: 1,
+                truncated: false
+            }]
+        );
 
         let items = all_timeline(&f, &author, &mr.id).await;
         let summary: Vec<(&str, &str, &str, &str)> = items
             .iter()
-            .map(|e| (e.kind.as_str(), e.actor_id.as_str(), e.actor_handle.as_str(), e.detail.as_str()))
+            .map(|e| {
+                (
+                    e.kind.as_str(),
+                    e.actor_id.as_str(),
+                    e.actor_handle.as_str(),
+                    e.detail.as_str(),
+                )
+            })
             .collect();
         assert_eq!(
             summary,
@@ -98,7 +166,12 @@ async fn every_timeline_kind_is_recorded_in_tx() {
                 (TIMELINE_REVIEWED, max.as_str(), "Max#0003", "request_changes"),
                 (TIMELINE_OVERRIDDEN, author.as_str(), "Ann#0001", pushed_head.as_str()),
                 (TIMELINE_RESOLVED, author.as_str(), "Ann#0001", "src/lib.rs"),
-                (TIMELINE_RESOLVED, author.as_str(), "Ann#0001", general_comment.id.as_str()),
+                (
+                    TIMELINE_RESOLVED,
+                    author.as_str(),
+                    "Ann#0001",
+                    general_comment.id.as_str()
+                ),
                 (TIMELINE_CLOSED, max.as_str(), "Max#0003", ""),
                 (TIMELINE_REOPENED, max.as_str(), "Max#0003", ""),
                 (TIMELINE_MERGED, rex.as_str(), "Rex#0002", merge_rev.as_str()),
@@ -120,11 +193,19 @@ async fn idempotent_resolve_writes_only_one_resolved_row() {
         f.authz.grant_write(&resolver, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&resolver, "Rex#0002");
-        let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
+        let mr = create_plain(&f, &author, &repository, &lore_id(), &target)
+            .await
+            .unwrap();
         let thread = comment_on(&f, &author, &mr.id, "check this", "").await.unwrap();
 
-        f.svc.resolve(Identity::user(&resolver), mr.id.clone(), thread.id.clone()).await.unwrap();
-        f.svc.resolve(Identity::user(&author), mr.id.clone(), thread.id.clone()).await.unwrap();
+        f.svc
+            .resolve(Identity::user(&resolver), mr.id.clone(), thread.id.clone())
+            .await
+            .unwrap();
+        f.svc
+            .resolve(Identity::user(&author), mr.id.clone(), thread.id.clone())
+            .await
+            .unwrap();
 
         let items = all_timeline(&f, &author, &mr.id).await;
         let resolved: Vec<&TimelineEvent> = items.iter().filter(|e| e.kind == TIMELINE_RESOLVED).collect();
@@ -151,7 +232,10 @@ async fn track_push_tx_writes_pushed_only_for_open_mrs_and_omits_purged_pusher()
         f.directory.insert(&gone_pusher, "Gus#0003");
 
         let closed_mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
-        f.svc.close(Identity::user(&author), closed_mr.id.clone()).await.unwrap();
+        f.svc
+            .close(Identity::user(&author), closed_mr.id.clone())
+            .await
+            .unwrap();
         let open_mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
 
         user_deleted(&f, &p, &gone_pusher).await;
@@ -161,16 +245,34 @@ async fn track_push_tx_writes_pushed_only_for_open_mrs_and_omits_purged_pusher()
 
         let head1 = rev('b');
         let mut tx = p.begin().await.unwrap();
-        f.svc.store.track_push_tx(&mut tx, &repository, &source, &open_mr.source_head, &head1, Some(&active_pusher)).await.unwrap();
+        f.svc
+            .store
+            .track_push_tx(
+                &mut tx,
+                &repository,
+                &source,
+                &open_mr.source_head,
+                &head1,
+                Some(&active_pusher),
+            )
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let head2 = rev('c');
         let mut tx = p.begin().await.unwrap();
-        f.svc.store.track_push_tx(&mut tx, &repository, &source, &head1, &head2, Some(&gone_pusher)).await.unwrap();
+        f.svc
+            .store
+            .track_push_tx(&mut tx, &repository, &source, &head1, &head2, Some(&gone_pusher))
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
 
         let closed_timeline = all_timeline(&f, &author, &closed_mr.id).await;
-        assert!(closed_timeline.iter().all(|e| e.kind != TIMELINE_PUSHED), "closed MR gets no pushed row");
+        assert!(
+            closed_timeline.iter().all(|e| e.kind != TIMELINE_PUSHED),
+            "closed MR gets no pushed row"
+        );
 
         let open_timeline = all_timeline(&f, &author, &open_mr.id).await;
         let pushed: Vec<(&str, &str, &str)> = open_timeline
@@ -180,10 +282,7 @@ async fn track_push_tx_writes_pushed_only_for_open_mrs_and_omits_purged_pusher()
             .collect();
         assert_eq!(
             pushed,
-            vec![
-                (active_pusher.as_str(), "", head1.as_str()),
-                ("", "", head2.as_str()),
-            ],
+            vec![(active_pusher.as_str(), "", head1.as_str()), ("", "", head2.as_str()),],
         );
     })
     .await;
@@ -201,8 +300,14 @@ async fn timeline_keyset_pagination_and_validation() {
 
         let mr = create_with(&f, &author, &repository, &target, 1, &[]).await;
         f.svc.ready(Identity::user(&author), mr.id.clone()).await.unwrap();
-        f.svc.edit(Identity::user(&author), mr.id.clone(), "T1".into(), String::new()).await.unwrap();
-        f.svc.edit(Identity::user(&author), mr.id.clone(), "T2".into(), String::new()).await.unwrap();
+        f.svc
+            .edit(Identity::user(&author), mr.id.clone(), "T1".into(), String::new())
+            .await
+            .unwrap();
+        f.svc
+            .edit(Identity::user(&author), mr.id.clone(), "T2".into(), String::new())
+            .await
+            .unwrap();
         f.svc.close(Identity::user(&author), mr.id.clone()).await.unwrap();
         f.svc.reopen(Identity::user(&author), mr.id.clone()).await.unwrap();
 
@@ -212,7 +317,11 @@ async fn timeline_keyset_pagination_and_validation() {
         let mut collected = Vec::new();
         let mut cursor = String::new();
         loop {
-            let page = f.svc.timeline(Identity::user(&author), mr.id.clone(), cursor, 2).await.unwrap();
+            let page = f
+                .svc
+                .timeline(Identity::user(&author), mr.id.clone(), cursor, 2)
+                .await
+                .unwrap();
             assert!(!page.items.is_empty());
             collected.extend(page.items);
             if page.next_cursor.is_empty() {
@@ -223,45 +332,75 @@ async fn timeline_keyset_pagination_and_validation() {
         assert_eq!(collected, full);
 
         assert_err(
-            f.svc.timeline(Identity::user(&outsider), mr.id.clone(), String::new(), 0).await,
+            f.svc
+                .timeline(Identity::user(&outsider), mr.id.clone(), String::new(), 0)
+                .await,
             Status::NotFound,
             NO_MERGE_REQUEST,
             "unread repository",
         );
         assert_err(
-            f.svc.timeline(Identity::user(&author), "not-a-uuid".into(), String::new(), 0).await,
+            f.svc
+                .timeline(Identity::user(&author), "not-a-uuid".into(), String::new(), 0)
+                .await,
             Status::NotFound,
             NO_MERGE_REQUEST,
             "malformed uuid",
         );
         assert_err(
-            f.svc.timeline(Identity::user(&author), "a".repeat(MAX_ID_BYTES + 1), String::new(), 0).await,
+            f.svc
+                .timeline(Identity::user(&author), "a".repeat(MAX_ID_BYTES + 1), String::new(), 0)
+                .await,
             Status::Invalid,
             &id_over_cap("merge request id"),
             "oversized id",
         );
         assert_err(
-            f.svc.timeline(Identity::user(&author), mr.id.clone(), "!!".into(), 0).await,
+            f.svc
+                .timeline(Identity::user(&author), mr.id.clone(), "!!".into(), 0)
+                .await,
             Status::Invalid,
             MALFORMED_CURSOR,
             "malformed cursor",
         );
         assert_err(
-            f.svc.timeline(Identity::user(&author), mr.id.clone(), "A".repeat(MAX_CURSOR_BYTES + 1), 0).await,
+            f.svc
+                .timeline(
+                    Identity::user(&author),
+                    mr.id.clone(),
+                    "A".repeat(MAX_CURSOR_BYTES + 1),
+                    0,
+                )
+                .await,
             Status::Invalid,
             &cursor_over_cap(MAX_CURSOR_BYTES),
             "oversized cursor",
         );
         assert_err(
-            f.svc.timeline(Identity::user(&author), mr.id.clone(), String::new(), -1).await,
+            f.svc
+                .timeline(Identity::user(&author), mr.id.clone(), String::new(), -1)
+                .await,
             Status::Invalid,
             "limit",
             "negative limit",
         );
 
-        let default_page = f.svc.timeline(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
+        let default_page = f
+            .svc
+            .timeline(Identity::user(&author), mr.id.clone(), String::new(), 0)
+            .await
+            .unwrap();
         assert_eq!(default_page.items, full);
-        let over_page = f.svc.timeline(Identity::user(&author), mr.id.clone(), String::new(), MAX_TIMELINE_LIMIT + 50).await.unwrap();
+        let over_page = f
+            .svc
+            .timeline(
+                Identity::user(&author),
+                mr.id.clone(),
+                String::new(),
+                MAX_TIMELINE_LIMIT + 50,
+            )
+            .await
+            .unwrap();
         assert_eq!(over_page.items, full);
     })
     .await;

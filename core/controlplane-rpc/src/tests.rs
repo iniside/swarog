@@ -41,7 +41,10 @@ struct Fixture {
 
 impl Fixture {
     fn parking() -> Arc<Fixture> {
-        Arc::new(Fixture { park_first: true, ..Fixture::default() })
+        Arc::new(Fixture {
+            park_first: true,
+            ..Fixture::default()
+        })
     }
 
     fn record(&self, seen: Seen) {
@@ -121,14 +124,21 @@ fn fixture_panel() -> PanelBody {
         meta: Some("since 14:02".into()),
         heading: Some("evt-7".into()),
         note: Some("last 4 h".into()),
-        banner: Some(Banner { tone: Tone::Err, text: "poisoned".into() }),
+        banner: Some(Banner {
+            tone: Tone::Err,
+            text: "poisoned".into(),
+        }),
         foot: Some("1 of 1".into()),
         tag: Some("paused".into()),
     }
 }
 
 fn fixture_link() -> Link {
-    Link::Page { module: MODULE.into(), page: "p".into(), params: BTreeMap::from([("id".into(), "7".into())]) }
+    Link::Page {
+        module: MODULE.into(),
+        page: "p".into(),
+        params: BTreeMap::from([("id".into(), "7".into())]),
+    }
 }
 
 /// The prepared confirm Step 9a describes: its text is built from `PrepareCall.item`.
@@ -169,7 +179,11 @@ impl Provider for Fixture {
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
         self.maybe_park(&self.invokes).await;
         self.record(Seen::Invoke(req));
-        Ok(InvokeOutcome::Ok { message: "kicked".into(), reveal: None, redirect: Some(fixture_link()) })
+        Ok(InvokeOutcome::Ok {
+            message: "kicked".into(),
+            reveal: None,
+            redirect: Some(fixture_link()),
+        })
     }
 
     async fn prepare(&self, req: PrepareCall) -> Result<Then, opsapi::Error> {
@@ -185,7 +199,9 @@ fn serve(fixture: &Arc<Fixture>) -> edge::RunningServer {
     let mut server = edge::Server::new();
     register_face(&mut server, vec![fixture.clone() as Arc<dyn Provider>]);
     let ca = edge::shared_dev_ca().expect("shared dev CA");
-    server.listen("127.0.0.1:0".parse().expect("loopback addr"), &ca).expect("edge listen")
+    server
+        .listen("127.0.0.1:0".parse().expect("loopback addr"), &ca)
+        .expect("edge listen")
 }
 
 /// The face a split portal holds: [`remote_factory`] applied by a real `remote::Stub`.
@@ -198,11 +214,14 @@ fn face_through_stub(addrs: Vec<SocketAddr>) -> (Source, Arc<AtomicUsize>) {
     let resolver: remote::PeerResolver = Arc::new(move || {
         let n = counted.fetch_add(1, Ordering::SeqCst);
         let addr = addrs[n.min(addrs.len() - 1)].to_string();
-        let resolved: Pin<Box<dyn Future<Output = Result<String, String>> + Send>> =
-            Box::pin(async move { Ok(addr) });
+        let resolved: Pin<Box<dyn Future<Output = Result<String, String>> + Send>> = Box::pin(async move { Ok(addr) });
         resolved
     });
-    let stub = remote::Stub::new(MODULE, remote::PeerSource::resolving(boot, resolver), vec![remote_factory(PEER)]);
+    let stub = remote::Stub::new(
+        MODULE,
+        remote::PeerSource::resolving(boot, resolver),
+        vec![remote_factory(PEER)],
+    );
     let ctx = lifecycle::Context::new();
     stub.register(&ctx).expect("stub register");
     let mut sources = ctx.contributions(SOURCE_SLOT);
@@ -269,7 +288,12 @@ async fn every_method_round_trips_over_a_loopback_edge() {
 
     assert_eq!(face.panel(panel_query()).await.expect("panel"), fixture_panel());
 
-    let search = SearchQuery { module: MODULE.into(), kind: "user".into(), q: "ali".into(), limit: 5 };
+    let search = SearchQuery {
+        module: MODULE.into(),
+        kind: "user".into(),
+        q: "ali".into(),
+        limit: 5,
+    };
     let hits = face.search(search.clone()).await.expect("search");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].link, fixture_link());
@@ -277,14 +301,29 @@ async fn every_method_round_trips_over_a_loopback_edge() {
 
     assert_eq!(
         face.invoke(invoke_call()).await.expect("invoke"),
-        InvokeOutcome::Ok { message: "kicked".into(), reveal: None, redirect: Some(fixture_link()) }
+        InvokeOutcome::Ok {
+            message: "kicked".into(),
+            reveal: None,
+            redirect: Some(fixture_link())
+        }
     );
 
-    assert_eq!(face.prepare(prepare_call()).await.expect("prepare"), prepared_confirm("evt-7"));
+    assert_eq!(
+        face.prepare(prepare_call()).await.expect("prepare"),
+        prepared_confirm("evt-7")
+    );
 
-    let copy = InvokeCall { action: "copy".into(), ..invoke_call() };
+    let copy = InvokeCall {
+        action: "copy".into(),
+        ..invoke_call()
+    };
     let err = face.invoke(copy).await.expect_err("a copy has no invoke");
-    assert_eq!(err.status, opsapi::Status::Invalid, "the serving face refuses a copy: {}", err.msg);
+    assert_eq!(
+        err.status,
+        opsapi::Status::Invalid,
+        "the serving face refuses a copy: {}",
+        err.msg
+    );
 
     assert_eq!(
         *fixture.seen.lock().expect("seen lock"),
@@ -311,14 +350,24 @@ async fn every_method_round_trips_over_a_loopback_edge() {
 async fn kill_in_flight<T: Send + 'static>(
     fixture: &Arc<Fixture>,
     call: impl FnOnce(Arc<dyn ControlPlane>) -> Pin<Box<dyn Future<Output = Result<T, opsapi::Error>> + Send>>,
-) -> (Result<T, opsapi::Error>, Arc<dyn ControlPlane>, usize, edge::RunningServer) {
+) -> (
+    Result<T, opsapi::Error>,
+    Arc<dyn ControlPlane>,
+    usize,
+    edge::RunningServer,
+) {
     let a = serve(fixture);
     let b = serve(fixture);
     let (source, dials) = face_through_stub(vec![a.local_addr(), b.local_addr()]);
     let pending = tokio::spawn(call(source.face.clone()));
-    tokio::time::timeout(WAIT, fixture.entered.notified()).await.expect("the provider never received the call");
+    tokio::time::timeout(WAIT, fixture.entered.notified())
+        .await
+        .expect("the provider never received the call");
     a.close();
-    let result = tokio::time::timeout(WAIT, pending).await.expect("the call never returned").expect("call task");
+    let result = tokio::time::timeout(WAIT, pending)
+        .await
+        .expect("the call never returned")
+        .expect("call task");
     (result, source.face, dials.load(Ordering::SeqCst), b)
 }
 
@@ -328,16 +377,24 @@ async fn kill_in_flight<T: Send + 'static>(
 #[tokio::test(flavor = "multi_thread")]
 async fn invoke_is_not_replayed_after_a_connection_fatal_error() {
     let fixture = Fixture::parking();
-    let (result, face, dials, b) =
-        kill_in_flight(&fixture, |face| Box::pin(async move { face.invoke(invoke_call()).await })).await;
+    let (result, face, dials, b) = kill_in_flight(&fixture, |face| {
+        Box::pin(async move { face.invoke(invoke_call()).await })
+    })
+    .await;
 
     let err = result.expect_err("the killed invoke fails");
     assert_eq!(err.status, opsapi::Status::Unavailable);
-    assert_eq!(fixture.invokes.load(Ordering::SeqCst), 1, "invoke ran once and was not replayed");
+    assert_eq!(
+        fixture.invokes.load(Ordering::SeqCst),
+        1,
+        "invoke ran once and was not replayed"
+    );
     assert_eq!(dials, 1, "no redial followed the connection-fatal error");
 
     // The redial target was live all along: the next, independent invoke reaches it.
-    face.invoke(invoke_call()).await.expect("a new invoke reaches the second peer");
+    face.invoke(invoke_call())
+        .await
+        .expect("a new invoke reaches the second peer");
     assert_eq!(fixture.invokes.load(Ordering::SeqCst), 2);
     b.close();
 }
@@ -347,11 +404,17 @@ async fn invoke_is_not_replayed_after_a_connection_fatal_error() {
 #[tokio::test(flavor = "multi_thread")]
 async fn prepare_is_replayed_once_after_a_connection_fatal_error() {
     let fixture = Fixture::parking();
-    let (result, _face, dials, b) =
-        kill_in_flight(&fixture, |face| Box::pin(async move { face.prepare(prepare_call()).await })).await;
+    let (result, _face, dials, b) = kill_in_flight(&fixture, |face| {
+        Box::pin(async move { face.prepare(prepare_call()).await })
+    })
+    .await;
 
     assert_eq!(result.expect("the replay answers"), prepared_confirm("evt-7"));
-    assert_eq!(fixture.prepares.load(Ordering::SeqCst), 2, "prepare ran once per connection");
+    assert_eq!(
+        fixture.prepares.load(Ordering::SeqCst),
+        2,
+        "prepare ran once per connection"
+    );
     assert_eq!(dials, 2, "the connection-fatal error redialled once");
     b.close();
 }

@@ -50,7 +50,11 @@ pub struct Verdict {
 pub fn judge(diffs: &BTreeSet<String>, accept: &BTreeMap<String, String>) -> Verdict {
     let (accepted, unaccepted) = diffs.iter().cloned().partition(|d| accept.contains_key(d));
     let stale = accept.keys().filter(|k| !diffs.contains(*k)).cloned().collect();
-    Verdict { accepted, unaccepted, stale }
+    Verdict {
+        accepted,
+        unaccepted,
+        stale,
+    }
 }
 
 #[cfg(test)]

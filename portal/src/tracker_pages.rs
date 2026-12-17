@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, now_ms, open_with_project, page, signed_in};
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{ItemSummary, Project, DEFAULT_PAGE_LIMIT};
 use crate::gateway::tracker::Tracker;
+use crate::gateway::tracker_types::{ItemSummary, Project, DEFAULT_PAGE_LIMIT};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
 use crate::manage_pages::{csrf_ok, Banner};
@@ -30,8 +30,14 @@ use crate::Portal;
 pub(crate) const TEMPLATES: [(&str, &str); 4] = [
     ("repo-tracker.html", include_str!("templates/repo-tracker.html")),
     ("tracker-projects.html", include_str!("templates/tracker-projects.html")),
-    ("tracker-project-new.html", include_str!("templates/tracker-project-new.html")),
-    ("tracker-my-agents.html", include_str!("templates/tracker-my-agents.html")),
+    (
+        "tracker-project-new.html",
+        include_str!("templates/tracker-project-new.html"),
+    ),
+    (
+        "tracker-my-agents.html",
+        include_str!("templates/tracker-my-agents.html"),
+    ),
 ];
 
 /// Public tracker read routes, mounted unconditionally with `optional_session` + `anonymous_limiter`.
@@ -186,15 +192,33 @@ impl ProjectChrome {
     /// The chrome of the project's pages under `/t/{key}`.
     pub(crate) fn of(project: &Project, signed_in: bool) -> Self {
         let base = project_base(&project.key, None);
-        let links = [base.clone(), format!("{base}/docs"), format!("{base}/items/new"), format!("{base}/settings")];
+        let links = [
+            base.clone(),
+            format!("{base}/docs"),
+            format!("{base}/items/new"),
+            format!("{base}/settings"),
+        ];
         Self::at(project, signed_in, base, links, "Items", "tracker-project.html", None)
     }
 
     /// The chrome of the project's pages under its repository `repo` (`/r/{id}`).
     pub(crate) fn in_repository(project: &Project, signed_in: bool, repo: RepoView) -> Self {
         let base = repo.href.clone();
-        let links = [format!("{base}/issues"), format!("{base}/docs"), format!("{base}/issues/new"), format!("{base}/settings/tracker")];
-        Self::at(project, signed_in, base, links, "Issues", "repo-tracker.html", Some(repo))
+        let links = [
+            format!("{base}/issues"),
+            format!("{base}/docs"),
+            format!("{base}/issues/new"),
+            format!("{base}/settings/tracker"),
+        ];
+        Self::at(
+            project,
+            signed_in,
+            base,
+            links,
+            "Issues",
+            "repo-tracker.html",
+            Some(repo),
+        )
     }
 
     /// The chrome of the project's pages under `/t/{key}`, or under its repository when `repo` is given.
@@ -262,7 +286,9 @@ impl ProjectChrome {
 /// A malformed `item_key` (no `{KEY}-{n}`) never takes the repository form: it links `/t/{key}/i/{item}`, encoded.
 pub(crate) fn item_link(key: &str, repo_href: Option<&str>, item_key: &str) -> String {
     match (item_project_key(item_key), repo_href) {
-        (Some(owner), Some(repo_href)) if owner == key => format!("{repo_href}/issues/{}", &item_key[owner.len() + 1..]),
+        (Some(owner), Some(repo_href)) if owner == key => {
+            format!("{repo_href}/issues/{}", &item_key[owner.len() + 1..])
+        }
         (owner, _) => format!("/t/{}/i/{}", encode_key(owner.unwrap_or(key)), encode_key(item_key)),
     }
 }
@@ -287,7 +313,10 @@ impl InRepository {
     /// ([`crate::browse_pages::TrackerOpening::answer`]).
     pub(crate) async fn open(portal: &Portal, session: Option<&Session>, id: &str) -> Result<Self, Response> {
         match open_with_project(portal, session, id).await {
-            Ok((opened, project)) => Ok(Self { view: opened.view(portal), project }),
+            Ok((opened, project)) => Ok(Self {
+                view: opened.view(portal),
+                project,
+            }),
             Err(opening) => Err(opening.answer(portal, session).await),
         }
     }
@@ -303,7 +332,11 @@ pub(crate) fn split_place(repo: Option<InRepository>) -> (Option<Project>, Optio
 }
 
 /// Project `key`: the one `known` already holds, else `tracker.get`.
-pub(crate) async fn known_or_read(tracker: &Tracker<'_>, key: &str, known: Option<Project>) -> Result<Project, OpError> {
+pub(crate) async fn known_or_read(
+    tracker: &Tracker<'_>,
+    key: &str,
+    known: Option<Project>,
+) -> Result<Project, OpError> {
     match known {
         Some(project) => Ok(project),
         None => tracker.get_project(key).await,
@@ -360,12 +393,25 @@ fn pager(base: &str, cursor: &str, trail: &[String], next_cursor: &str) -> (Opti
 
 pub(crate) fn banner_of(error: &OpError, fallback_unavailable: &str) -> Option<(StatusCode, Banner)> {
     let or_else = |text: &str, default: &str| {
-        if text.is_empty() { default.to_string() } else { text.to_string() }
+        if text.is_empty() {
+            default.to_string()
+        } else {
+            text.to_string()
+        }
     };
     Some(match error {
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(or_else(reason, "The request was invalid."))),
-        OpError::Forbidden(reason) => (StatusCode::FORBIDDEN, Banner::err(or_else(reason, "You are not allowed to do that."))),
-        OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(or_else(reason, "The state changed; reload and try again."))),
+        OpError::Invalid(reason) => (
+            StatusCode::BAD_REQUEST,
+            Banner::err(or_else(reason, "The request was invalid.")),
+        ),
+        OpError::Forbidden(reason) => (
+            StatusCode::FORBIDDEN,
+            Banner::err(or_else(reason, "You are not allowed to do that.")),
+        ),
+        OpError::Conflict(reason) => (
+            StatusCode::CONFLICT,
+            Banner::err(or_else(reason, "The state changed; reload and try again.")),
+        ),
         OpError::NotFound => (StatusCode::NOT_FOUND, Banner::err("Not found.")),
         OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(fallback_unavailable)),
         OpError::Unauthorized | OpError::Failed(_) => return None,
@@ -423,10 +469,7 @@ async fn projects(
     }
 }
 
-async fn new_project_page(
-    State(portal): State<Arc<Portal>>,
-    Extension(session): Extension<Arc<Session>>,
-) -> Response {
+async fn new_project_page(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>) -> Response {
     let model = NewProjectPage {
         title: "New project",
         user: signed_in(&portal, Some(&session)).await,
@@ -451,7 +494,12 @@ async fn create_project(
     }
     let public = form.visibility == "public";
     let bearer = token(&session).await;
-    let error = match portal.gateway.tracker(Some(&bearer)).create_project(&form.key, &form.name, &form.description, public, "").await {
+    let error = match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .create_project(&form.key, &form.name, &form.description, public, "")
+        .await
+    {
         Ok(created) if valid_project_key(&created.key) => {
             return Redirect::to(&format!("/t/{}", created.key)).into_response();
         }
@@ -461,7 +509,8 @@ async fn create_project(
         }
         Err(error) => error,
     };
-    let Some((status, banner)) = banner_of(&error, "Project creation is unavailable right now. Try again later.") else {
+    let Some((status, banner)) = banner_of(&error, "Project creation is unavailable right now. Try again later.")
+    else {
         return failed(&portal, Some(&session), &BrowseError::from(error)).await;
     };
     tracing::warn!("tracker create project refused: {error}");
@@ -488,7 +537,10 @@ fn claim_row(item: ItemSummary, now: u64) -> ClaimRow {
     let (project_href, item_href) = if project_key.is_empty() {
         (String::new(), "/tracker".to_string())
     } else {
-        (format!("/t/{}", encode_key(&project_key)), format!("/t/{}/i/{}", encode_key(&project_key), encode_key(&key)))
+        (
+            format!("/t/{}", encode_key(&project_key)),
+            format!("/t/{}/i/{}", encode_key(&project_key), encode_key(&key)),
+        )
     };
     let raw_exp = item.claim_expires_at.unwrap_or_default();
     let (expires_at, expires_in, expiring_soon, lapsed) = match rfc3339_ms(&raw_exp) {
@@ -548,7 +600,9 @@ fn back_params(back: &str) -> (String, Vec<String>) {
 }
 
 fn release_redirect(back: &str, key: &str) -> String {
-    let (cursor, trail) = if back == "/tracker/my-agents" || (back.starts_with("/tracker/my-agents?") && back.bytes().all(|b| b.is_ascii_graphic())) {
+    let (cursor, trail) = if back == "/tracker/my-agents"
+        || (back.starts_with("/tracker/my-agents?") && back.bytes().all(|b| b.is_ascii_graphic()))
+    {
         back_params(back)
     } else {
         (String::new(), Vec::new())
@@ -614,7 +668,11 @@ async fn render_my_agents(
             };
             let mut response = page(portal, "tracker-my-agents.html", &model);
             if response.status() == StatusCode::OK {
-                *response.status_mut() = if status == StatusCode::OK { StatusCode::BAD_REQUEST } else { status };
+                *response.status_mut() = if status == StatusCode::OK {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    status
+                };
             }
             response
         }
@@ -627,7 +685,11 @@ async fn my_agents(
     Extension(session): Extension<Arc<Session>>,
     params: Result<Query<ListParams>, QueryRejection>,
 ) -> Response {
-    let ListParams { cursor, trail, released } = params.ok().map(|Query(p)| p).unwrap_or_default();
+    let ListParams {
+        cursor,
+        trail,
+        released,
+    } = params.ok().map(|Query(p)| p).unwrap_or_default();
     let cursor = cursor.unwrap_or_default();
     let trail = trail_of(trail.as_deref().unwrap_or_default());
     let released = released_key(released.as_deref());
@@ -649,7 +711,10 @@ async fn release_claim(
         Err(error) => error,
     };
     let (status, banner) = match banner_of(&error, "Releasing the claim is unavailable right now. Try again later.") {
-        Some((StatusCode::NOT_FOUND, _)) => (StatusCode::NOT_FOUND, Banner::err("That item was not found or you may not read it.")),
+        Some((StatusCode::NOT_FOUND, _)) => (
+            StatusCode::NOT_FOUND,
+            Banner::err("That item was not found or you may not read it."),
+        ),
         Some(other) => other,
         None => return failed(&portal, Some(&session), &BrowseError::from(error)).await,
     };
@@ -659,8 +724,8 @@ async fn release_claim(
 }
 
 #[cfg(test)]
-#[path = "tracker_pages_tests.rs"]
-mod tests;
-#[cfg(test)]
 #[path = "tracker_chrome_tests.rs"]
 mod chrome_tests;
+#[cfg(test)]
+#[path = "tracker_pages_tests.rs"]
+mod tests;

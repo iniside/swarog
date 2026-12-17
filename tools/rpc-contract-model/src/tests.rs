@@ -25,11 +25,7 @@ fn a_module_split_out_of_lib_is_still_a_contract_source() {
     let found = contract_sources(&root).unwrap();
     assert_eq!(
         found,
-        vec![
-            root.join("lib.rs"),
-            root.join("nested/more.rs"),
-            root.join("topics.rs"),
-        ]
+        vec![root.join("lib.rs"), root.join("nested/more.rs"), root.join("topics.rs"),]
     );
     let _ = std::fs::remove_dir_all(root);
 }
@@ -120,10 +116,7 @@ fn a_directory_without_a_manifest_is_not_a_module() {
     std::fs::create_dir_all(root.join("modules/real")).unwrap();
     std::fs::create_dir_all(root.join("modules/stray/src")).unwrap();
     std::fs::write(root.join("modules/real/Cargo.toml"), "").unwrap();
-    assert_eq!(
-        served_domains(&root).unwrap(),
-        BTreeSet::from(["real".to_owned()])
-    );
+    assert_eq!(served_domains(&root).unwrap(), BTreeSet::from(["real".to_owned()]));
     let _ = std::fs::remove_dir_all(root);
 }
 

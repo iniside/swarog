@@ -80,10 +80,7 @@ impl Holdings for Inner {
         if owner_pid != pid {
             return Err(Error::forbidden("forbidden"));
         }
-        self.store
-            .list(&Owner::character(character_id))
-            .await
-            .map_err(internal)
+        self.store.list(&Owner::character(character_id)).await.map_err(internal)
     }
 
     /// Adds `qty` of `item_id` to the caller's own inventory (simulated IAP). A
@@ -120,18 +117,10 @@ impl Holdings for Inner {
         let owner = Owner::user(pid);
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         let granted: Result<(), Error> = async {
-            if !self
-                .store
-                .item_exists_exec(&mut tx, &item_id)
-                .await
-                .map_err(internal)?
-            {
+            if !self.store.item_exists_exec(&mut tx, &item_id).await.map_err(internal)? {
                 return Err(Error::invalid("unknown item"));
             }
-            self.store
-                .lock_user_tx(&mut tx, &owner.id)
-                .await
-                .map_err(internal)?;
+            self.store.lock_user_tx(&mut tx, &owner.id).await.map_err(internal)?;
             if self
                 .store
                 .is_user_purged_tx(&mut tx, &owner.id)

@@ -59,11 +59,8 @@ impl FakeHttp {
     /// `handler` receives `(path, body)` and answers. It runs on the fixture's
     /// thread, so it must not touch anything the stage's thread owns — every
     /// handler here answers from values moved into it.
-    pub(crate) fn start(
-        handler: impl Fn(&str, &[u8]) -> Answer + Send + Sync + 'static,
-    ) -> Result<Self> {
-        let listener =
-            TcpListener::bind(("127.0.0.1", 0)).context("bind a fake HTTP fixture port")?;
+    pub(crate) fn start(handler: impl Fn(&str, &[u8]) -> Answer + Send + Sync + 'static) -> Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).context("bind a fake HTTP fixture port")?;
         let port = listener.local_addr()?.port();
         listener
             .set_nonblocking(true)
@@ -91,7 +88,11 @@ impl FakeHttp {
                 }
             })
             .context("spawn a fake HTTP fixture")?;
-        Ok(Self { port, stop, thread: Some(thread) })
+        Ok(Self {
+            port,
+            stop,
+            thread: Some(thread),
+        })
     }
 
     pub(crate) fn port(&self) -> u16 {
@@ -152,9 +153,7 @@ fn serve_one(stream: TcpStream, handler: &impl Fn(&str, &[u8]) -> Answer) -> Res
 
     let mut body = Vec::new();
     if length > 0 {
-        reader
-            .get_mut()
-            .set_read_timeout(Some(READ_TIMEOUT))?;
+        reader.get_mut().set_read_timeout(Some(READ_TIMEOUT))?;
         (&mut reader)
             .take((length as u64).min(MAX_REQUEST_BYTES))
             .read_to_end(&mut body)?;

@@ -13,10 +13,10 @@ use async_trait::async_trait;
 use authzapi::{Actions, Principal, PrincipalKind};
 use opsapi::{Error, Identity};
 use trackerapi::{
-    check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep, DocumentDetail,
-    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Items, Link, LinkPage, LinkedItems, AUTHZ_KIND,
-    MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES, MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES,
-    RevisionPage, STATE_OPEN, WRITE,
+    check_key, Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep,
+    DocumentDetail, DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage,
+    Items, Link, LinkPage, LinkedItems, RevisionPage, AUTHZ_KIND, MAX_BODY_BYTES, MAX_FLAGS, MAX_HANDLE_BYTES,
+    MAX_MENTIONS, MAX_MODEL_BYTES, MAX_REASON_BYTES, MAX_TITLE_BYTES, STATE_OPEN, WRITE,
 };
 
 use crate::claims::check_token;
@@ -33,7 +33,10 @@ use crate::link_store;
 use crate::links::{comment_of, link_of, LinkWrite};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::query::{check_cursor_cap, decode_ts_cursor, encode_ts_cursor, page_limit};
-use crate::service::{authz, holds, internal, is_project_action, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, USER_PURGED};
+use crate::service::{
+    authz, holds, internal, is_project_action, is_uuid, user, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT,
+    USER_PURGED,
+};
 use crate::store::ProjectRow;
 
 const COMMENTS_CURSOR_TAG: &str = "comments";
@@ -107,11 +110,20 @@ pub(crate) fn check_fields(given: &GivenFields, model: &str, on_behalf_of: &str)
     if given.flags.len() > MAX_FLAGS {
         return Err(Error::invalid(format!("flags: at most {MAX_FLAGS}")));
     }
-    if given.flags.iter().enumerate().any(|(i, flag)| given.flags[..i].contains(flag)) {
+    if given
+        .flags
+        .iter()
+        .enumerate()
+        .any(|(i, flag)| given.flags[..i].contains(flag))
+    {
         return Err(Error::invalid(REPEATED_FLAG));
     }
     check_model(model)?;
-    check_handles(&[("owner", given.owner), ("delegate", given.delegate), ("on_behalf_of", on_behalf_of)])?;
+    check_handles(&[
+        ("owner", given.owner),
+        ("delegate", given.delegate),
+        ("on_behalf_of", on_behalf_of),
+    ])?;
     if !given.area.is_empty() && !is_uuid(given.area) {
         return Err(Error::invalid(MALFORMED_AREA));
     }
@@ -123,7 +135,9 @@ fn check_create(new: &CreateItem) -> Result<(), Error> {
         return Err(Error::invalid(format!("title: 1 to {MAX_TITLE_BYTES} bytes")));
     }
     if new.distinct_because.len() > MAX_REASON_BYTES {
-        return Err(Error::invalid(format!("distinct_because: at most {MAX_REASON_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "distinct_because: at most {MAX_REASON_BYTES} bytes"
+        )));
     }
     check_token("claim_token", &new.claim_token)?;
     let given = GivenFields {
@@ -182,20 +196,32 @@ pub(crate) fn purged(user: &str, caller: &Principal, stored: &[(&str, &str)]) ->
     if user == caller.id {
         return Error::forbidden(USER_PURGED);
     }
-    let field = stored.iter().find(|(_, id)| *id == user).map(|(field, _)| *field).unwrap_or("a user");
+    let field = stored
+        .iter()
+        .find(|(_, id)| *id == user)
+        .map(|(field, _)| *field)
+        .unwrap_or("a user");
     Error::invalid(format!("{field}: the user is deleted"))
 }
 
 pub(crate) fn shown(handles: &HashMap<String, String>, id: &Option<String>) -> String {
     match id {
-        Some(id) => handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+        Some(id) => handles
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
         None => String::new(),
     }
 }
 
 impl Projects {
     /// The user whose handle is `handle`, holding a role on `project`; `None` for an empty handle.
-    pub(crate) async fn named_member(&self, field: &str, project: &str, handle: String) -> Result<Option<Named>, Error> {
+    pub(crate) async fn named_member(
+        &self,
+        field: &str,
+        project: &str,
+        handle: String,
+    ) -> Result<Option<Named>, Error> {
         if handle.is_empty() {
             return Ok(None);
         }
@@ -203,7 +229,10 @@ impl Projects {
             return Err(Error::invalid(format!("{field}: no user has the handle")));
         };
         self.check_project_role(field, project, &found.user_id).await?;
-        Ok(Some(Named { id: found.user_id, handle: found.handle }))
+        Ok(Some(Named {
+            id: found.user_id,
+            handle: found.handle,
+        }))
     }
 
     /// The `delegate` a create or set-fields names: [`Self::named_member`], except that an agent is
@@ -216,16 +245,32 @@ impl Projects {
         let Some(found) = self.users.find_by_handle(handle).await? else {
             return Err(Error::invalid("delegate: no user has the handle"));
         };
-        let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
-        let member = self.parent_of(&principal).await?.unwrap_or_else(|| found.user_id.clone());
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: found.user_id.clone(),
+        };
+        let member = self
+            .parent_of(&principal)
+            .await?
+            .unwrap_or_else(|| found.user_id.clone());
         self.check_project_role("delegate", project, &member).await?;
-        Ok(Some(Named { id: found.user_id, handle: found.handle }))
+        Ok(Some(Named {
+            id: found.user_id,
+            handle: found.handle,
+        }))
     }
 
     /// Invalid unless `user` holds a role on `project`.
     async fn check_project_role(&self, field: &str, project: &str, user: &str) -> Result<(), Error> {
-        let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
-        let held = self.query.actions(principal, AUTHZ_KIND.into(), Some(project.to_string())).await.map_err(authz)?;
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: user.to_string(),
+        };
+        let held = self
+            .query
+            .actions(principal, AUTHZ_KIND.into(), Some(project.to_string()))
+            .await
+            .map_err(authz)?;
         // A global role on the kind is no role on the project.
         if !held.resource.iter().any(|action| is_project_action(action)) {
             return Err(Error::invalid(format!("{field}: holds no role on the project")));
@@ -239,7 +284,10 @@ impl Projects {
             tracing::warn!(error = %e, caller = %caller.id, "tracker: the agent lookup failed");
             Error::unavailable(AGENTS_UNAVAILABLE)
         })?;
-        Ok(parents.into_iter().find(|p| p.agent_id == caller.id).map(|p| p.parent_id))
+        Ok(parents
+            .into_iter()
+            .find(|p| p.agent_id == caller.id)
+            .map(|p| p.parent_id))
     }
 
     /// [`Self::named_member`] for a field an agent caller fills for its parent (`on_behalf_of`,
@@ -271,7 +319,10 @@ impl Projects {
         };
         let for_owner = || Error::invalid(format!("{field}: {AGENT_FOR_OWNER}"));
         let handle = if handle.is_empty() {
-            self.handles(vec![parent.clone()]).await?.remove(&parent).ok_or_else(for_owner)?
+            self.handles(vec![parent.clone()])
+                .await?
+                .remove(&parent)
+                .ok_or_else(for_owner)?
         } else {
             match self.users.find_by_handle(handle.clone()).await? {
                 Some(found) if found.user_id == parent => handle,
@@ -290,7 +341,9 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &row.id, &caller, new.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &row.id, &caller, new.on_behalf_of)
+            .await?;
         let delegate = self.delegate_member(&row.id, new.delegate).await?;
         let owner = match self.named_member("owner", &row.id, new.owner).await? {
             Some(owner) => Some(owner),
@@ -302,7 +355,10 @@ impl Projects {
             mentions.scope = self.read_scope(&caller, &held, &row.id).await?;
         }
         let creator = self.handles(vec![caller.id.clone()]).await?.remove(&caller.id);
-        let creator = Named { id: caller.id.clone(), handle: creator.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()) };
+        let creator = Named {
+            id: caller.id.clone(),
+            handle: creator.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+        };
         let owner = owner.unwrap_or_else(|| creator.clone());
         let handle_of = |named: &Option<Named>| named.as_ref().map(|n| n.handle.clone()).unwrap_or_default();
         let stored = NewItem {
@@ -324,9 +380,18 @@ impl Projects {
         };
         let (id, key, at) = match item_store::create(&self.pipe, &stored).await.map_err(internal)? {
             Created::Item { id, key, at } => (id, key, at),
-            Created::Similar(candidates) => return Ok(CreateResult { created: None, candidates }),
+            Created::Similar(candidates) => {
+                return Ok(CreateResult {
+                    created: None,
+                    candidates,
+                })
+            }
             Created::Purged(user) => {
-                let named = [("on_behalf_of", &*stored.on_behalf_of), ("owner", &*stored.owner), ("delegate", &*stored.delegate)];
+                let named = [
+                    ("on_behalf_of", &*stored.on_behalf_of),
+                    ("owner", &*stored.owner),
+                    ("delegate", &*stored.delegate),
+                ];
                 return Err(purged(&user, &caller, &named));
             }
             Created::Gone => return Err(Error::not_found(UNKNOWN_PROJECT)),
@@ -364,17 +429,28 @@ impl Projects {
             claim_model: String::new(),
             claim_expires_at: String::new(),
         };
-        Ok(CreateResult { created: Some(item), candidates: Vec::new() })
+        Ok(CreateResult {
+            created: Some(item),
+            candidates: Vec::new(),
+        })
     }
 
     /// [`Self::readable_item_to`] for a user.
-    pub(crate) async fn readable_item(&self, caller: &Principal, key: &str) -> Result<(ProjectRow, Actions, ItemRow), Error> {
+    pub(crate) async fn readable_item(
+        &self,
+        caller: &Principal,
+        key: &str,
+    ) -> Result<(ProjectRow, Actions, ItemRow), Error> {
         self.readable_item_to(Some(caller), key).await
     }
 
     /// The item `key`, its project's row and what `caller` holds there, when the caller can read
     /// it; NotFound otherwise. `None` is the anonymous caller.
-    pub(crate) async fn readable_item_to(&self, caller: Option<&Principal>, key: &str) -> Result<(ProjectRow, Actions, ItemRow), Error> {
+    pub(crate) async fn readable_item_to(
+        &self,
+        caller: Option<&Principal>,
+        key: &str,
+    ) -> Result<(ProjectRow, Actions, ItemRow), Error> {
         let Some((project_key, n)) = parse_key(key) else {
             return Err(Error::not_found(UNKNOWN_ITEM));
         };
@@ -390,7 +466,14 @@ impl Projects {
 
     /// The handles of every user `item` names.
     pub(crate) async fn item_handles(&self, item: &ItemRow) -> Result<HashMap<String, String>, Error> {
-        let ids = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for];
+        let ids = [
+            &item.owner,
+            &item.delegate,
+            &item.created_by,
+            &item.on_behalf_of,
+            &item.claimed_by,
+            &item.claimed_for,
+        ];
         let mut ids: Vec<String> = ids.into_iter().flatten().cloned().collect();
         ids.sort();
         ids.dedup();
@@ -409,12 +492,23 @@ impl Projects {
         )
         .map_err(internal)?;
         let plan_step = self.plan_step_of(&item.id).await?;
-        let users = [&item.owner, &item.delegate, &item.created_by, &item.on_behalf_of, &item.claimed_by, &item.claimed_for]
-            .into_iter()
-            .cloned();
+        let users = [
+            &item.owner,
+            &item.delegate,
+            &item.created_by,
+            &item.on_behalf_of,
+            &item.claimed_by,
+            &item.claimed_for,
+        ]
+        .into_iter()
+        .cloned();
         let users = users
             .chain(comments.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]))
-            .chain(links.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]));
+            .chain(
+                links
+                    .iter()
+                    .flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]),
+            );
         let mut ids: Vec<String> = users.flatten().chain(decision_users(&decisions)).collect();
         ids.sort();
         ids.dedup();
@@ -441,7 +535,10 @@ impl Projects {
             more_comments,
             links: links.into_iter().map(|l| link_of(l, &handles)).collect(),
             more_links,
-            decisions: decisions.into_iter().map(|d| decision_of(d, &project.key, &handles)).collect(),
+            decisions: decisions
+                .into_iter()
+                .map(|d| decision_of(d, &project.key, &handles))
+                .collect(),
             more_decisions,
             next_comments,
             next_links,
@@ -481,7 +578,11 @@ impl Projects {
             String::new()
         };
         rows.reverse();
-        let mut ids: Vec<String> = rows.iter().flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()]).flatten().collect();
+        let mut ids: Vec<String> = rows
+            .iter()
+            .flat_map(|c| [c.author.clone(), c.on_behalf_of.clone()])
+            .flatten()
+            .collect();
         ids.sort();
         ids.dedup();
         let handles = self.handles(ids).await?;
@@ -523,7 +624,11 @@ impl Projects {
         } else {
             String::new()
         };
-        let mut ids: Vec<String> = rows.iter().flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()]).flatten().collect();
+        let mut ids: Vec<String> = rows
+            .iter()
+            .flat_map(|l| [l.created_by.clone(), l.on_behalf_of.clone()])
+            .flatten()
+            .collect();
         ids.sort();
         ids.dedup();
         let handles = self.handles(ids).await?;
@@ -612,16 +717,30 @@ impl Items for Projects {
         self.item_get(None, key).await
     }
 
-    async fn item_history(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error> {
-        self.item_history_page(Some(&user(&identity)?), key, cursor, limit).await
+    async fn item_history(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemHistoryPage, Error> {
+        self.item_history_page(Some(&user(&identity)?), key, cursor, limit)
+            .await
     }
 
     async fn public_item_history(&self, key: String, cursor: String, limit: i64) -> Result<ItemHistoryPage, Error> {
         self.item_history_page(None, key, cursor, limit).await
     }
 
-    async fn item_comments(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error> {
-        self.item_comments_page(Some(&user(&identity)?), key, cursor, limit).await
+    async fn item_comments(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<CommentPage, Error> {
+        self.item_comments_page(Some(&user(&identity)?), key, cursor, limit)
+            .await
     }
 
     async fn public_item_comments(&self, key: String, cursor: String, limit: i64) -> Result<CommentPage, Error> {
@@ -636,7 +755,13 @@ impl Items for Projects {
         self.item_links_page(None, key, cursor, limit).await
     }
 
-    async fn items_linked_to(&self, identity: Identity, project: String, to_kind: String, to: String) -> Result<LinkedItems, Error> {
+    async fn items_linked_to(
+        &self,
+        identity: Identity,
+        project: String,
+        to_kind: String,
+        to: String,
+    ) -> Result<LinkedItems, Error> {
         self.linked_items(Some(&user(&identity)?), project, to_kind, to).await
     }
 
@@ -653,11 +778,38 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<ItemPage, Error> {
-        self.item_list(Some(&user(&identity)?), ListItems { project, query, fields, cursor, limit }).await
+        self.item_list(
+            Some(&user(&identity)?),
+            ListItems {
+                project,
+                query,
+                fields,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
-    async fn public_items(&self, project: String, query: String, fields: Vec<String>, cursor: String, limit: i64) -> Result<ItemPage, Error> {
-        self.item_list(None, ListItems { project, query, fields, cursor, limit }).await
+    async fn public_items(
+        &self,
+        project: String,
+        query: String,
+        fields: Vec<String>,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemPage, Error> {
+        self.item_list(
+            None,
+            ListItems {
+                project,
+                query,
+                fields,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
     async fn comment(
@@ -668,7 +820,8 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<Comment, Error> {
-        self.item_comment(user(&identity)?, key, body, on_behalf_of, model).await
+        self.item_comment(user(&identity)?, key, body, on_behalf_of, model)
+            .await
     }
 
     async fn record_decision(
@@ -681,7 +834,14 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<Decision, Error> {
-        let write = RecordDecision { key, decided_by, what, quote, on_behalf_of, model };
+        let write = RecordDecision {
+            key,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        };
         self.item_record_decision(user(&identity)?, write).await
     }
 
@@ -696,7 +856,15 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<Decision, Error> {
-        let write = DocumentDecision { project, slug, decided_by, what, quote, on_behalf_of, model };
+        let write = DocumentDecision {
+            project,
+            slug,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        };
         self.doc_record_decision(user(&identity)?, write).await
     }
 
@@ -710,7 +878,14 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<DocumentStatusChange, Error> {
-        let write = SetDocumentStatus { project, slug, from_status, status, on_behalf_of, model };
+        let write = SetDocumentStatus {
+            project,
+            slug,
+            from_status,
+            status,
+            on_behalf_of,
+            model,
+        };
         self.doc_set_status(user(&identity)?, write).await
     }
 
@@ -722,7 +897,16 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DecisionPage, Error> {
-        self.item_decisions(Some(&user(&identity)?), ListDecisions { project, query, cursor, limit }).await
+        self.item_decisions(
+            Some(&user(&identity)?),
+            ListDecisions {
+                project,
+                query,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
     async fn public_decisions(
@@ -732,7 +916,16 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DecisionPage, Error> {
-        self.item_decisions(None, ListDecisions { project, query, cursor, limit }).await
+        self.item_decisions(
+            None,
+            ListDecisions {
+                project,
+                query,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
     async fn link(
@@ -745,7 +938,18 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<Link, Error> {
-        self.item_link(user(&identity)?, LinkWrite { key, kind, to_kind, to, on_behalf_of, model }).await
+        self.item_link(
+            user(&identity)?,
+            LinkWrite {
+                key,
+                kind,
+                to_kind,
+                to,
+                on_behalf_of,
+                model,
+            },
+        )
+        .await
     }
 
     async fn unlink(
@@ -758,7 +962,18 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<(), Error> {
-        self.item_unlink(user(&identity)?, LinkWrite { key, kind, to_kind, to, on_behalf_of, model }).await
+        self.item_unlink(
+            user(&identity)?,
+            LinkWrite {
+                key,
+                kind,
+                to_kind,
+                to,
+                on_behalf_of,
+                model,
+            },
+        )
+        .await
     }
 
     async fn set_fields(
@@ -809,7 +1024,17 @@ impl Items for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<Item, Error> {
-        let write = SetState { key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model };
+        let write = SetState {
+            key,
+            expected_version,
+            state,
+            subject,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        };
         self.item_set_state(user(&identity)?, write).await
     }
 
@@ -825,7 +1050,8 @@ impl Items for Projects {
         model: String,
         ttl_secs: i64,
     ) -> Result<Claim, Error> {
-        self.item_claim(user(&identity)?, key, claimed_for, model, ttl_secs).await
+        self.item_claim(user(&identity)?, key, claimed_for, model, ttl_secs)
+            .await
     }
 
     async fn renew(&self, identity: Identity, key: String, token: String, ttl_secs: i64) -> Result<Item, Error> {
@@ -855,8 +1081,18 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<CommitPage, Error> {
-        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository, plan };
-        self.commit_page(Some(&user(&identity)?), project, filter, cursor, limit).await
+        let filter = CommitFilter {
+            pushed_by,
+            model,
+            agent_type,
+            kind,
+            task,
+            item,
+            repository,
+            plan,
+        };
+        self.commit_page(Some(&user(&identity)?), project, filter, cursor, limit)
+            .await
     }
 
     async fn public_commits(
@@ -873,7 +1109,16 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<CommitPage, Error> {
-        let filter = CommitFilter { pushed_by, model, agent_type, kind, task, item, repository, plan };
+        let filter = CommitFilter {
+            pushed_by,
+            model,
+            agent_type,
+            kind,
+            task,
+            item,
+            repository,
+            plan,
+        };
         self.commit_page(None, project, filter, cursor, limit).await
     }
 
@@ -929,7 +1174,17 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DocumentPage, Error> {
-        self.document_list(Some(&user(&identity)?), ListDocuments { project, doc_type, query, cursor, limit }).await
+        self.document_list(
+            Some(&user(&identity)?),
+            ListDocuments {
+                project,
+                doc_type,
+                query,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
     async fn public_documents(
@@ -940,7 +1195,17 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<DocumentPage, Error> {
-        self.document_list(None, ListDocuments { project, doc_type, query, cursor, limit }).await
+        self.document_list(
+            None,
+            ListDocuments {
+                project,
+                doc_type,
+                query,
+                cursor,
+                limit,
+            },
+        )
+        .await
     }
 
     async fn document_revisions(
@@ -951,7 +1216,8 @@ impl Items for Projects {
         cursor: String,
         limit: i64,
     ) -> Result<RevisionPage, Error> {
-        self.revision_page(Some(&user(&identity)?), project, slug, cursor, limit).await
+        self.revision_page(Some(&user(&identity)?), project, slug, cursor, limit)
+            .await
     }
 
     async fn public_document_revisions(

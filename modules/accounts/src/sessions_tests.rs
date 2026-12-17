@@ -2,9 +2,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN};
-use accountsapi::{
-    AgentAccounts as _, Auth as _, Profile as _, TokenState as _, ACCOUNT_SUSPENDED,
-};
+use accountsapi::{AgentAccounts as _, Auth as _, Profile as _, TokenState as _, ACCOUNT_SUSPENDED};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use opsapi::{Identity, Status};
@@ -72,9 +70,13 @@ async fn serve_oidc(svc: Arc<Service>, with_connect_info: bool) -> String {
         accountsapi::LOGIN_LIMIT_PER_SEC,
         accountsapi::LOGIN_LIMIT_BURST,
     );
-    let hosted =
-        web::Web::new(svc, true, web::LoginLimiter::new(bucket, Vec::new()), web::Flows::default())
-            .unwrap();
+    let hosted = web::Web::new(
+        svc,
+        true,
+        web::LoginLimiter::new(bucket, Vec::new()),
+        web::Flows::default(),
+    )
+    .unwrap();
     let app = web::router(Arc::new(hosted));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -110,8 +112,7 @@ async fn authorize_and_device_flows_populate_session_metadata() {
     let session_cookie = format!("{}={}", web::SESSION_COOKIE, browser.token);
     let session_digest = web::session::digest(&browser.token);
 
-    let auth_client =
-        insert_oidc_client(&pool, "Lore Portal", &[AUTHORIZATION_CODE, REFRESH_TOKEN]).await;
+    let auth_client = insert_oidc_client(&pool, "Lore Portal", &[AUTHORIZATION_CODE, REFRESH_TOKEN]).await;
     let challenge = pkce_challenge(VERIFIER);
     let long_ua = format!("PortalBrowser/1.0\t{}", "a".repeat(MAX_USER_AGENT_BYTES + 20));
     let auth_url = reqwest::Url::parse_with_params(
@@ -307,7 +308,14 @@ async fn non_oidc_flows_populate_expected_grant_kinds() {
         .unwrap();
     let login = svc.login(email, "pw".into(), test_client()).await.unwrap();
     let (fed, _) = svc
-        .external_login("epic", &format!("sub-{}", suffix()), "Fed", None, &test_client(), "federated")
+        .external_login(
+            "epic",
+            &format!("sub-{}", suffix()),
+            "Fed",
+            None,
+            &test_client(),
+            "federated",
+        )
         .await
         .unwrap();
     let guest = svc.create_guest(test_client()).await.unwrap();
@@ -327,17 +335,32 @@ async fn non_oidc_flows_populate_expected_grant_kinds() {
     let agent_sid = svc.tokens.verify_access(&agent_sess.token).await.unwrap().unwrap().sid;
 
     let reg_sessions = svc.list_sessions(Identity::user(&reg.user_id)).await.unwrap();
-    assert_eq!(reg_sessions.iter().find(|s| s.id == reg_sid).unwrap().grant_kind, "password");
-    assert_eq!(reg_sessions.iter().find(|s| s.id == login_sid).unwrap().grant_kind, "password");
+    assert_eq!(
+        reg_sessions.iter().find(|s| s.id == reg_sid).unwrap().grant_kind,
+        "password"
+    );
+    assert_eq!(
+        reg_sessions.iter().find(|s| s.id == login_sid).unwrap().grant_kind,
+        "password"
+    );
 
     let fed_sessions = svc.list_sessions(Identity::user(&fed.user_id)).await.unwrap();
-    assert_eq!(fed_sessions.iter().find(|s| s.id == fed_sid).unwrap().grant_kind, "federated");
+    assert_eq!(
+        fed_sessions.iter().find(|s| s.id == fed_sid).unwrap().grant_kind,
+        "federated"
+    );
 
     let guest_sessions = svc.list_sessions(Identity::user(&guest.user_id)).await.unwrap();
-    assert_eq!(guest_sessions.iter().find(|s| s.id == guest_sid).unwrap().grant_kind, "guest");
+    assert_eq!(
+        guest_sessions.iter().find(|s| s.id == guest_sid).unwrap().grant_kind,
+        "guest"
+    );
 
     let agent_sessions = svc.list_sessions(Identity::user(&agent.id)).await.unwrap();
-    assert_eq!(agent_sessions.iter().find(|s| s.id == agent_sid).unwrap().grant_kind, "agent");
+    assert_eq!(
+        agent_sessions.iter().find(|s| s.id == agent_sid).unwrap().grant_kind,
+        "agent"
+    );
 
     cleanup_user_and_agents(&pool, &reg.user_id).await;
     cleanup_user(&pool, &fed.user_id).await;
@@ -408,23 +431,24 @@ async fn refresh_updates_last_used_at_and_list_sessions_filters_stale_and_other_
     .unwrap();
 
     let listed_before = svc.list_sessions(Identity::user(&uid_a)).await.unwrap();
-    assert_eq!(listed_before.len(), 2, "stale unpruned and user B families must be excluded");
+    assert_eq!(
+        listed_before.len(),
+        2,
+        "stale unpruned and user B families must be excluded"
+    );
     assert_eq!(listed_before[0].id, sid_a2);
     assert_eq!(listed_before[1].id, sid_a1);
     let old_last_used = listed_before[1].last_used_at.clone();
 
     let refreshed = svc.refresh(sess_a1.refresh_token.clone()).await.unwrap();
-    let refreshed_sid = svc
-        .tokens
-        .verify_access(&refreshed.token)
-        .await
-        .unwrap()
-        .unwrap()
-        .sid;
+    let refreshed_sid = svc.tokens.verify_access(&refreshed.token).await.unwrap().unwrap().sid;
     assert_eq!(refreshed_sid, sid_a1);
 
     let listed_after = svc.list_sessions(Identity::user(&uid_a)).await.unwrap();
-    assert_eq!(listed_after[0].id, sid_a1, "refreshed session must sort first by last_used_at");
+    assert_eq!(
+        listed_after[0].id, sid_a1,
+        "refreshed session must sort first by last_used_at"
+    );
     assert_ne!(listed_after[0].last_used_at, old_last_used);
 
     let advanced: bool = sqlx::query_scalar(
@@ -457,9 +481,7 @@ async fn revoke_session_kills_own_family_is_idempotent_and_rejects_foreign_and_s
     let sid_a2 = svc.tokens.verify_access(&sess_a2.token).await.unwrap().unwrap().sid;
 
     let uid_b = register_user(&svc, "RevB").await;
-    let sid_b = svc.list_sessions(Identity::user(&uid_b)).await.unwrap()[0]
-        .id
-        .clone();
+    let sid_b = svc.list_sessions(Identity::user(&uid_b)).await.unwrap()[0].id.clone();
 
     let bad_id = svc
         .revoke_session(Identity::user(&uid_a), "not-a-uuid".into())
@@ -467,10 +489,7 @@ async fn revoke_session_kills_own_family_is_idempotent_and_rejects_foreign_and_s
         .unwrap_err();
     assert_eq!(bad_id.status, Status::Invalid);
 
-    let foreign = svc
-        .revoke_session(Identity::user(&uid_a), sid_b.clone())
-        .await
-        .unwrap();
+    let foreign = svc.revoke_session(Identity::user(&uid_a), sid_b.clone()).await.unwrap();
     assert!(!foreign.revoked);
     assert_eq!(svc.list_sessions(Identity::user(&uid_b)).await.unwrap().len(), 1);
 
@@ -486,13 +505,12 @@ async fn revoke_session_kills_own_family_is_idempotent_and_rejects_foreign_and_s
         .unwrap();
     assert!(!repeat.revoked);
 
-    let revocation_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid",
-    )
-    .bind(&sid_a1)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let revocation_rows: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_revocations WHERE family_id = $1::uuid")
+            .bind(&sid_a1)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(revocation_rows, 1);
 
     let remaining = svc.list_sessions(Identity::user(&uid_a)).await.unwrap();

@@ -66,40 +66,176 @@ fn workspace_root() -> PathBuf {
 /// per-arg path mapping `route_bindings()` does not.
 fn rpc_modules() -> Vec<(&'static str, Vec<opsapi::RouteBinding>, opsapi::DescribeManifest)> {
     vec![
-        ("accountsapi::agent_accounts_rpc", accountsapi::agent_accounts_rpc::route_bindings(), accountsapi::agent_accounts_rpc::describe()),
-        ("accountsapi::agents_rpc", accountsapi::agents_rpc::route_bindings(), accountsapi::agents_rpc::describe()),
-        ("accountsapi::auth_rpc", accountsapi::auth_rpc::route_bindings(), accountsapi::auth_rpc::describe()),
-        ("accountsapi::client_directory_rpc", accountsapi::client_directory_rpc::route_bindings(), accountsapi::client_directory_rpc::describe()),
-        ("accountsapi::directory_rpc", accountsapi::directory_rpc::route_bindings(), accountsapi::directory_rpc::describe()),
-        ("accountsapi::profile_rpc", accountsapi::profile_rpc::route_bindings(), accountsapi::profile_rpc::describe()),
-        ("accountsapi::service_tokens_rpc", accountsapi::service_tokens_rpc::route_bindings(), accountsapi::service_tokens_rpc::describe()),
-        ("accountsapi::token_state_rpc", accountsapi::token_state_rpc::route_bindings(), accountsapi::token_state_rpc::describe()),
-        ("accountsapi::token_verifier_rpc", accountsapi::token_verifier_rpc::route_bindings(), accountsapi::token_verifier_rpc::describe()),
-        ("apikeysapi::keys_rpc", apikeysapi::keys_rpc::route_bindings(), apikeysapi::keys_rpc::describe()),
-        ("authzapi::authz_catalog_rpc", authzapi::authz_catalog_rpc::route_bindings(), authzapi::authz_catalog_rpc::describe()),
-        ("authzapi::authz_write_rpc", authzapi::authz_write_rpc::route_bindings(), authzapi::authz_write_rpc::describe()),
-        ("authzapi::authz_query_rpc", authzapi::authz_query_rpc::route_bindings(), authzapi::authz_query_rpc::describe()),
-        ("charactersapi::ownership_rpc", charactersapi::ownership_rpc::route_bindings(), charactersapi::ownership_rpc::describe()),
-        ("charactersapi::user_rpc", charactersapi::user_rpc::route_bindings(), charactersapi::user_rpc::describe()),
-        ("configapi::config_snapshot_rpc", configapi::config_snapshot_rpc::route_bindings(), configapi::config_snapshot_rpc::describe()),
-        ("inventoryapi::holdings_rpc", inventoryapi::holdings_rpc::route_bindings(), inventoryapi::holdings_rpc::describe()),
-        ("leaderboardapi::leaderboard_rpc", leaderboardapi::leaderboard_rpc::route_bindings(), leaderboardapi::leaderboard_rpc::describe()),
-        ("lorehubapi::revisions_rpc", lorehubapi::revisions_rpc::route_bindings(), lorehubapi::revisions_rpc::describe()),
-        ("lorehubapi::user_rpc", lorehubapi::user_rpc::route_bindings(), lorehubapi::user_rpc::describe()),
-        ("matchapi::match_rpc", matchapi::match_rpc::route_bindings(), matchapi::match_rpc::describe()),
-        ("ratingapi::mmr_reader_rpc", ratingapi::mmr_reader_rpc::route_bindings(), ratingapi::mmr_reader_rpc::describe()),
-        ("walletapi::wallet_rpc", walletapi::wallet_rpc::route_bindings(), walletapi::wallet_rpc::describe()),
-        ("walletapi::user_rpc", walletapi::user_rpc::route_bindings(), walletapi::user_rpc::describe()),
-        ("notificationsapi::user_rpc", notificationsapi::user_rpc::route_bindings(), notificationsapi::user_rpc::describe()),
-        ("friendsapi::user_rpc", friendsapi::user_rpc::route_bindings(), friendsapi::user_rpc::describe()),
-        ("groupsapi::membership_rpc", groupsapi::membership_rpc::route_bindings(), groupsapi::membership_rpc::describe()),
-        ("groupsapi::user_rpc", groupsapi::user_rpc::route_bindings(), groupsapi::user_rpc::describe()),
-        ("storageapi::user_rpc", storageapi::user_rpc::route_bindings(), storageapi::user_rpc::describe()),
-        ("partyapi::user_rpc", partyapi::user_rpc::route_bindings(), partyapi::user_rpc::describe()),
-        ("reviewapi::user_rpc", reviewapi::user_rpc::route_bindings(), reviewapi::user_rpc::describe()),
-        ("trackerapi::user_rpc", trackerapi::user_rpc::route_bindings(), trackerapi::user_rpc::describe()),
-        ("trackerapi::items_rpc", trackerapi::items_rpc::route_bindings(), trackerapi::items_rpc::describe()),
-        ("controlplane::control_plane_rpc", controlplane::control_plane_rpc::route_bindings(), controlplane::control_plane_rpc::describe()),
+        (
+            "accountsapi::agent_accounts_rpc",
+            accountsapi::agent_accounts_rpc::route_bindings(),
+            accountsapi::agent_accounts_rpc::describe(),
+        ),
+        (
+            "accountsapi::agents_rpc",
+            accountsapi::agents_rpc::route_bindings(),
+            accountsapi::agents_rpc::describe(),
+        ),
+        (
+            "accountsapi::auth_rpc",
+            accountsapi::auth_rpc::route_bindings(),
+            accountsapi::auth_rpc::describe(),
+        ),
+        (
+            "accountsapi::client_directory_rpc",
+            accountsapi::client_directory_rpc::route_bindings(),
+            accountsapi::client_directory_rpc::describe(),
+        ),
+        (
+            "accountsapi::directory_rpc",
+            accountsapi::directory_rpc::route_bindings(),
+            accountsapi::directory_rpc::describe(),
+        ),
+        (
+            "accountsapi::profile_rpc",
+            accountsapi::profile_rpc::route_bindings(),
+            accountsapi::profile_rpc::describe(),
+        ),
+        (
+            "accountsapi::service_tokens_rpc",
+            accountsapi::service_tokens_rpc::route_bindings(),
+            accountsapi::service_tokens_rpc::describe(),
+        ),
+        (
+            "accountsapi::token_state_rpc",
+            accountsapi::token_state_rpc::route_bindings(),
+            accountsapi::token_state_rpc::describe(),
+        ),
+        (
+            "accountsapi::token_verifier_rpc",
+            accountsapi::token_verifier_rpc::route_bindings(),
+            accountsapi::token_verifier_rpc::describe(),
+        ),
+        (
+            "apikeysapi::keys_rpc",
+            apikeysapi::keys_rpc::route_bindings(),
+            apikeysapi::keys_rpc::describe(),
+        ),
+        (
+            "authzapi::authz_catalog_rpc",
+            authzapi::authz_catalog_rpc::route_bindings(),
+            authzapi::authz_catalog_rpc::describe(),
+        ),
+        (
+            "authzapi::authz_write_rpc",
+            authzapi::authz_write_rpc::route_bindings(),
+            authzapi::authz_write_rpc::describe(),
+        ),
+        (
+            "authzapi::authz_query_rpc",
+            authzapi::authz_query_rpc::route_bindings(),
+            authzapi::authz_query_rpc::describe(),
+        ),
+        (
+            "charactersapi::ownership_rpc",
+            charactersapi::ownership_rpc::route_bindings(),
+            charactersapi::ownership_rpc::describe(),
+        ),
+        (
+            "charactersapi::user_rpc",
+            charactersapi::user_rpc::route_bindings(),
+            charactersapi::user_rpc::describe(),
+        ),
+        (
+            "configapi::config_snapshot_rpc",
+            configapi::config_snapshot_rpc::route_bindings(),
+            configapi::config_snapshot_rpc::describe(),
+        ),
+        (
+            "inventoryapi::holdings_rpc",
+            inventoryapi::holdings_rpc::route_bindings(),
+            inventoryapi::holdings_rpc::describe(),
+        ),
+        (
+            "leaderboardapi::leaderboard_rpc",
+            leaderboardapi::leaderboard_rpc::route_bindings(),
+            leaderboardapi::leaderboard_rpc::describe(),
+        ),
+        (
+            "lorehubapi::revisions_rpc",
+            lorehubapi::revisions_rpc::route_bindings(),
+            lorehubapi::revisions_rpc::describe(),
+        ),
+        (
+            "lorehubapi::user_rpc",
+            lorehubapi::user_rpc::route_bindings(),
+            lorehubapi::user_rpc::describe(),
+        ),
+        (
+            "matchapi::match_rpc",
+            matchapi::match_rpc::route_bindings(),
+            matchapi::match_rpc::describe(),
+        ),
+        (
+            "ratingapi::mmr_reader_rpc",
+            ratingapi::mmr_reader_rpc::route_bindings(),
+            ratingapi::mmr_reader_rpc::describe(),
+        ),
+        (
+            "walletapi::wallet_rpc",
+            walletapi::wallet_rpc::route_bindings(),
+            walletapi::wallet_rpc::describe(),
+        ),
+        (
+            "walletapi::user_rpc",
+            walletapi::user_rpc::route_bindings(),
+            walletapi::user_rpc::describe(),
+        ),
+        (
+            "notificationsapi::user_rpc",
+            notificationsapi::user_rpc::route_bindings(),
+            notificationsapi::user_rpc::describe(),
+        ),
+        (
+            "friendsapi::user_rpc",
+            friendsapi::user_rpc::route_bindings(),
+            friendsapi::user_rpc::describe(),
+        ),
+        (
+            "groupsapi::membership_rpc",
+            groupsapi::membership_rpc::route_bindings(),
+            groupsapi::membership_rpc::describe(),
+        ),
+        (
+            "groupsapi::user_rpc",
+            groupsapi::user_rpc::route_bindings(),
+            groupsapi::user_rpc::describe(),
+        ),
+        (
+            "storageapi::user_rpc",
+            storageapi::user_rpc::route_bindings(),
+            storageapi::user_rpc::describe(),
+        ),
+        (
+            "partyapi::user_rpc",
+            partyapi::user_rpc::route_bindings(),
+            partyapi::user_rpc::describe(),
+        ),
+        (
+            "reviewapi::user_rpc",
+            reviewapi::user_rpc::route_bindings(),
+            reviewapi::user_rpc::describe(),
+        ),
+        (
+            "trackerapi::user_rpc",
+            trackerapi::user_rpc::route_bindings(),
+            trackerapi::user_rpc::describe(),
+        ),
+        (
+            "trackerapi::items_rpc",
+            trackerapi::items_rpc::route_bindings(),
+            trackerapi::items_rpc::describe(),
+        ),
+        (
+            "controlplane::control_plane_rpc",
+            controlplane::control_plane_rpc::route_bindings(),
+            controlplane::control_plane_rpc::describe(),
+        ),
     ]
 }
 
@@ -174,7 +310,11 @@ fn render_rows(rows: &[Row]) -> String {
          pub const OPERATIONS: &[OpInfo] = &[\n",
     );
     for r in rows {
-        let path_args: Vec<String> = r.path_args.iter().map(|(param, wildcard)| format!("({param:?}, {wildcard:?})")).collect();
+        let path_args: Vec<String> = r
+            .path_args
+            .iter()
+            .map(|(param, wildcard)| format!("({param:?}, {wildcard:?})"))
+            .collect();
         out.push_str(&format!(
             "    OpInfo {{ method: {:?}, verb: {:?}, path: {:?}, auth: {:?}, success: {}, path_args: &[{}] }},\n",
             r.method,
@@ -262,7 +402,9 @@ fn rpc_trait_labels(crate_dir: &Path) -> Result<Vec<String>> {
     let crate_name = std::fs::read_to_string(&cargo)?
         .lines()
         .find_map(|l| {
-            l.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')).map(String::from)
+            l.strip_prefix("name = \"")
+                .and_then(|r| r.strip_suffix('"'))
+                .map(String::from)
         })
         .ok_or_else(|| anyhow::anyhow!("no `name = \"..\"` in {}", cargo.display()))?
         .replace('-', "_");
@@ -276,9 +418,8 @@ fn rpc_trait_labels(crate_dir: &Path) -> Result<Vec<String>> {
             }
             let trait_name = lines[i + 1..].iter().find_map(|l| {
                 let t = l.trim_start();
-                t.strip_prefix("pub trait ").map(|r| {
-                    r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string()
-                })
+                t.strip_prefix("pub trait ")
+                    .map(|r| r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string())
             });
             match trait_name {
                 Some(t) if !t.is_empty() => {
@@ -339,7 +480,10 @@ fn self_check_rpc_list_at(root: &Path, listed: &[&'static str]) -> Result<()> {
     if drift.is_empty() {
         Ok(())
     } else {
-        bail!("opscatalog-gen: rpc-module hand-list drifted from its #[rpc] traits:\n  {}", drift.join("\n  "))
+        bail!(
+            "opscatalog-gen: rpc-module hand-list drifted from its #[rpc] traits:\n  {}",
+            drift.join("\n  ")
+        )
     }
 }
 

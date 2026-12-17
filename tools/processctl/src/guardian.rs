@@ -162,9 +162,7 @@ fn run_inner(status_pipe: &mut std::fs::File) -> std::io::Result<(ExitStatus, bo
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--")) {
         return Err(invalid("expected `-- <executable> [args...]`"));
     }
-    let original_executable = args
-        .next()
-        .ok_or_else(|| invalid("missing target executable"))?;
+    let original_executable = args.next().ok_or_else(|| invalid("missing target executable"))?;
     // Canonicalize only to validate existence with a precise error; hand the ORIGINAL
     // path to the child as argv[0]. A `cargo -> rustup` shim dispatches on argv[0]'s
     // basename, so exec'ing the resolved `rustup` path would make it run as rustup.
@@ -441,9 +439,7 @@ fn pidfd_open(pid: i32) -> std::io::Result<OwnedFd> {
 #[cfg(target_os = "linux")]
 fn proc_start_marker(pid: i32) -> std::io::Result<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    let close = stat
-        .rfind(')')
-        .ok_or_else(|| invalid("malformed target /proc stat"))?;
+    let close = stat.rfind(')').ok_or_else(|| invalid("malformed target /proc stat"))?;
     stat[close + 1..]
         .split_whitespace()
         .nth(19)
@@ -528,10 +524,7 @@ fn kill_direct_children() -> std::io::Result<usize> {
     let path = format!("/proc/self/task/{}/children", unsafe { libc::getpid() });
     let children = std::fs::read_to_string(path)?;
     let mut signalled = 0;
-    for pid in children
-        .split_whitespace()
-        .filter_map(|pid| pid.parse::<i32>().ok())
-    {
+    for pid in children.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()) {
         if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
             signalled += 1;
         }
@@ -556,9 +549,7 @@ fn run_inner(status_pipe: &mut std::fs::File) -> std::io::Result<(ExitStatus, bo
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--")) {
         return Err(invalid("expected `-- <executable> [args...]`"));
     }
-    let original_executable = args
-        .next()
-        .ok_or_else(|| invalid("missing target executable"))?;
+    let original_executable = args.next().ok_or_else(|| invalid("missing target executable"))?;
     let target_args: Vec<_> = args.collect();
     supervise_target(status_pipe, &original_executable, &target_args)
 }
@@ -648,10 +639,7 @@ fn spawn_suspended(
     for arg in args {
         argv_owned.push(cstring(arg.as_bytes())?);
     }
-    let mut argv: Vec<*mut libc::c_char> = argv_owned
-        .iter()
-        .map(|c| c.as_ptr() as *mut libc::c_char)
-        .collect();
+    let mut argv: Vec<*mut libc::c_char> = argv_owned.iter().map(|c| c.as_ptr() as *mut libc::c_char).collect();
     argv.push(std::ptr::null_mut());
 
     // The parent set the target's intended environment on THIS guardian via
@@ -665,10 +653,7 @@ fn spawn_suspended(
             env_owned.push(entry);
         }
     }
-    let mut envp: Vec<*mut libc::c_char> = env_owned
-        .iter()
-        .map(|c| c.as_ptr() as *mut libc::c_char)
-        .collect();
+    let mut envp: Vec<*mut libc::c_char> = env_owned.iter().map(|c| c.as_ptr() as *mut libc::c_char).collect();
     envp.push(std::ptr::null_mut());
 
     unsafe {
@@ -748,14 +733,7 @@ fn spawn_suspended(
         }
 
         let mut pid: libc::pid_t = 0;
-        let rc = libc::posix_spawn(
-            &mut pid,
-            c_path.as_ptr(),
-            &facts,
-            &attr,
-            argv.as_ptr(),
-            envp.as_ptr(),
-        );
+        let rc = libc::posix_spawn(&mut pid, c_path.as_ptr(), &facts, &attr, argv.as_ptr(), envp.as_ptr());
         libc::posix_spawn_file_actions_destroy(&mut facts);
         libc::posix_spawnattr_destroy(&mut attr);
         if rc != 0 {
@@ -780,11 +758,7 @@ fn kqueue_watch(target_pid: i32) -> std::io::Result<OwnedFd> {
         kevent_change(libc::SIGTERM as libc::uintptr_t, libc::EVFILT_SIGNAL, 0),
         kevent_change(libc::SIGINT as libc::uintptr_t, libc::EVFILT_SIGNAL, 0),
         kevent_change(libc::SIGUSR1 as libc::uintptr_t, libc::EVFILT_SIGNAL, 0),
-        kevent_change(
-            target_pid as libc::uintptr_t,
-            libc::EVFILT_PROC,
-            libc::NOTE_EXIT,
-        ),
+        kevent_change(target_pid as libc::uintptr_t, libc::EVFILT_PROC, libc::NOTE_EXIT),
     ];
     let rc = unsafe {
         libc::kevent(
@@ -826,16 +800,7 @@ fn supervise_kqueue(kq: &OwnedFd, target_pid: i32) -> std::io::Result<(ExitStatu
     let mut force = false;
     loop {
         let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-        let n = unsafe {
-            libc::kevent(
-                kq.as_raw_fd(),
-                std::ptr::null(),
-                0,
-                &mut event,
-                1,
-                std::ptr::null(),
-            )
-        };
+        let n = unsafe { libc::kevent(kq.as_raw_fd(), std::ptr::null(), 0, &mut event, 1, std::ptr::null()) };
         if n < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
@@ -862,8 +827,7 @@ fn supervise_kqueue(kq: &OwnedFd, target_pid: i32) -> std::io::Result<(ExitStatu
                 }
             }
             libc::EVFILT_PROC
-                if event.ident == target_pid as libc::uintptr_t
-                    && event.fflags & libc::NOTE_EXIT != 0 =>
+                if event.ident == target_pid as libc::uintptr_t && event.fflags & libc::NOTE_EXIT != 0 =>
             {
                 target_exited = true;
             }

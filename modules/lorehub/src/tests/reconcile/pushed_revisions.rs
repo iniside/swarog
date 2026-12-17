@@ -21,7 +21,12 @@ fn message(n: u16) -> String {
 
 /// A branch at revision `n`.
 fn at(id: [u8; 16], name: &str, n: u16) -> Branch {
-    Branch { id: id.to_vec(), name: name.into(), head: sig(n).to_vec(), fork_point: None }
+    Branch {
+        id: id.to_vec(),
+        name: name.into(),
+        head: sig(n).to_vec(),
+        fork_point: None,
+    }
 }
 
 impl FakeReads {
@@ -42,7 +47,12 @@ fn carried(event: &(String, serde_json::Value)) -> (Vec<(String, String)>, bool)
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| (r["signature"].as_str().unwrap().to_string(), r["message"].as_str().unwrap().to_string()))
+        .map(|r| {
+            (
+                r["signature"].as_str().unwrap().to_string(),
+                r["message"].as_str().unwrap().to_string(),
+            )
+        })
         .collect();
     (revisions, event.1["revisions_truncated"].as_bool().unwrap())
 }
@@ -61,7 +71,9 @@ async fn last(pool: &PgPool, id: &RepositoryId, count: usize) -> Vec<(String, se
 #[tokio::test]
 async fn a_push_carries_its_revisions_newest_first() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -70,18 +82,27 @@ async fn a_push_carries_its_revisions_newest_first() {
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
     reads.line(0, 3);
     reads.set_branches(vec![at(MAIN, "main", 3)]);
-    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(
+        reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(1)
+    );
 
     let pushed = &last(&pool, &id, 1).await[0];
     assert_eq!(pushed.0, lorehubevents::BRANCH_PUSHED.topic());
-    assert_eq!(carried(pushed), (expect([3, 2, 1]), false), "the three revisions above the old head, newest first");
+    assert_eq!(
+        carried(pushed),
+        (expect([3, 2, 1]), false),
+        "the three revisions above the old head, newest first"
+    );
     assert_eq!(pushed.1["on_default_branch"], false, "the fake names no default branch");
 }
 
 #[tokio::test]
 async fn a_new_branch_stops_at_its_fork_point_and_one_without_walks_its_whole_line() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -100,21 +121,39 @@ async fn a_new_branch_stops_at_its_fork_point_and_one_without_walks_its_whole_li
         }
         messages.insert(sig(100).to_vec(), message(100));
     }
-    let dev = Branch { fork_point: Some(sig(10).to_vec()), ..at(DEV, "dev", 12) };
+    let dev = Branch {
+        fork_point: Some(sig(10).to_vec()),
+        ..at(DEV, "dev", 12)
+    };
     let root = at([3; 16], "root", 102);
     reads.set_branches(vec![at(MAIN, "main", 10), dev, root]);
-    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(2));
+    assert_eq!(
+        reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(2)
+    );
 
     let created = last(&pool, &id, 2).await;
-    assert!(created.iter().all(|(topic, _)| topic == lorehubevents::BRANCH_CREATED.topic()));
-    assert_eq!(carried(&created[0]), (expect([12, 11]), false), "dev stops at its fork point");
-    assert_eq!(carried(&created[1]), (expect([102, 101, 100]), false), "no fork point: the whole line");
+    assert!(created
+        .iter()
+        .all(|(topic, _)| topic == lorehubevents::BRANCH_CREATED.topic()));
+    assert_eq!(
+        carried(&created[0]),
+        (expect([12, 11]), false),
+        "dev stops at its fork point"
+    );
+    assert_eq!(
+        carried(&created[1]),
+        (expect([102, 101, 100]), false),
+        "no fork point: the whole line"
+    );
 }
 
 #[tokio::test]
 async fn sixty_revisions_give_fifty_and_truncated() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -134,7 +173,9 @@ async fn sixty_revisions_give_fifty_and_truncated() {
 #[tokio::test]
 async fn the_branches_of_one_reconcile_share_its_budget() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -146,22 +187,40 @@ async fn the_branches_of_one_reconcile_share_its_budget() {
     for b in 0..ids.len() {
         reads.line(base(b), base(b) + 50);
     }
-    reads.set_branches(ids.iter().enumerate().map(|(b, id)| at(*id, "b", base(b) + 50)).collect());
-    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(5));
+    reads.set_branches(
+        ids.iter()
+            .enumerate()
+            .map(|(b, id)| at(*id, "b", base(b) + 50))
+            .collect(),
+    );
+    assert_eq!(
+        reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(5)
+    );
 
     let left: Vec<usize> = reads.walks.lock().unwrap().iter().map(|walk| walk.2).collect();
-    assert_eq!(left, vec![RECONCILE_REVISIONS, 150, 100, 50, 0], "each walk starts with what the walks before it left");
+    assert_eq!(
+        left,
+        vec![RECONCILE_REVISIONS, 150, 100, 50, 0],
+        "each walk starts with what the walks before it left"
+    );
     let pushed = last(&pool, &id, 5).await;
     for (b, event) in pushed[..4].iter().enumerate() {
         assert_eq!(carried(event), (expect((base(b) + 1..=base(b) + 50).rev()), false));
     }
-    assert_eq!(carried(&pushed[4]), (Vec::new(), true), "the fifth branch finds the budget spent");
+    assert_eq!(
+        carried(&pushed[4]),
+        (Vec::new(), true),
+        "the fifth branch finds the budget spent"
+    );
 }
 
 #[tokio::test]
 async fn a_seeded_reconcile_walks_nothing_and_carries_no_revisions() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -179,7 +238,9 @@ async fn a_seeded_reconcile_walks_nothing_and_carries_no_revisions() {
 #[tokio::test]
 async fn a_failed_message_read_still_emits_its_revisions_truncated() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -189,7 +250,10 @@ async fn a_failed_message_read_still_emits_its_revisions_truncated() {
     reads.line(0, 2);
     reads.fail_messages.store(true, Ordering::SeqCst);
     reads.set_branches(vec![at(MAIN, "main", 2)]);
-    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(
+        reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(1)
+    );
 
     let unread: Vec<(String, String)> = [2, 1].into_iter().map(|n| (to_hex(&sig(n)), String::new())).collect();
     assert_eq!(carried(&last(&pool, &id, 1).await[0]), (unread, true));
@@ -198,7 +262,9 @@ async fn a_failed_message_read_still_emits_its_revisions_truncated() {
 #[tokio::test]
 async fn a_push_to_the_default_branch_says_so() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -216,8 +282,19 @@ async fn a_push_to_the_default_branch_says_so() {
         .iter()
         .map(|(topic, payload)| (topic.clone(), payload["on_default_branch"].as_bool().unwrap()))
         .collect();
-    let (created, pushed) = (lorehubevents::BRANCH_CREATED.topic().to_string(), lorehubevents::BRANCH_PUSHED.topic().to_string());
-    assert_eq!(flags, vec![(created.clone(), true), (created, false), (pushed.clone(), true), (pushed, false)]);
+    let (created, pushed) = (
+        lorehubevents::BRANCH_CREATED.topic().to_string(),
+        lorehubevents::BRANCH_PUSHED.topic().to_string(),
+    );
+    assert_eq!(
+        flags,
+        vec![
+            (created.clone(), true),
+            (created, false),
+            (pushed.clone(), true),
+            (pushed, false)
+        ]
+    );
 }
 
 /// Only a reconcile writes `lorehub.branch_heads`, so the transaction sees the head the walk started
@@ -225,7 +302,9 @@ async fn a_push_to_the_default_branch_says_so() {
 #[tokio::test]
 async fn a_known_head_moved_after_the_walk_gives_no_revisions_and_truncated() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -235,10 +314,17 @@ async fn a_known_head_moved_after_the_walk_gives_no_revisions_and_truncated() {
     reads.line(0, 3);
     *reads.tamper.lock().unwrap() = Some((pool.clone(), id, MAIN.to_vec(), sig(1).to_vec()));
     reads.set_branches(vec![at(MAIN, "main", 3)]);
-    assert_eq!(reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(), Reconciled::Applied(1));
+    assert_eq!(
+        reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap(),
+        Reconciled::Applied(1)
+    );
 
     let pushed = &last(&pool, &id, 1).await[0];
-    assert_eq!(pushed.1["previous_head"], to_hex(&sig(1)), "the transaction's known head");
+    assert_eq!(
+        pushed.1["previous_head"],
+        to_hex(&sig(1)),
+        "the transaction's known head"
+    );
     assert_eq!(carried(pushed), (Vec::new(), true));
 }
 
@@ -246,7 +332,11 @@ async fn a_known_head_moved_after_the_walk_gives_no_revisions_and_truncated() {
 fn a_long_message_is_cut_on_a_char_boundary() {
     let long = format!("a{}", "é".repeat(MAX_MESSAGE_BYTES));
     let cut = cut(long.clone());
-    assert_eq!(cut.len(), MAX_MESSAGE_BYTES - 1, "the second byte of an é is past the limit");
+    assert_eq!(
+        cut.len(),
+        MAX_MESSAGE_BYTES - 1,
+        "the second byte of an é is past the limit"
+    );
     assert!(long.starts_with(&cut));
     assert_eq!(crate::reconcile::cut("short".into()), "short");
 }
@@ -254,7 +344,9 @@ fn a_long_message_is_cut_on_a_char_boundary() {
 #[tokio::test]
 async fn a_push_carries_each_revisions_metadata_and_a_blob_without_a_message_is_not_truncated() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -271,13 +363,22 @@ async fn a_push_carries_each_revisions_metadata_and_a_blob_without_a_message_is_
             committed_by: Some("committer".into()),
         };
         metadata.insert(sig(2).to_vec(), full);
-        metadata.insert(sig(1).to_vec(), Meta { committed_by: Some("committer".into()), ..Meta::default() });
+        metadata.insert(
+            sig(1).to_vec(),
+            Meta {
+                committed_by: Some("committer".into()),
+                ..Meta::default()
+            },
+        );
     }
     reads.set_branches(vec![at(MAIN, "main", 2)]);
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
 
     let pushed = &last(&pool, &id, 1).await[0];
-    assert_eq!(pushed.1["revisions_truncated"], false, "a blob read with no message is not a failed read");
+    assert_eq!(
+        pushed.1["revisions_truncated"], false,
+        "a blob read with no message is not a failed read"
+    );
     let revisions: Vec<lorehubevents::PushedRevision> = serde_json::from_value(pushed.1["revisions"].clone()).unwrap();
     let want = vec![
         lorehubevents::PushedRevision {
@@ -301,7 +402,9 @@ async fn a_push_carries_each_revisions_metadata_and_a_blob_without_a_message_is_
 #[tokio::test]
 async fn an_unread_blob_carries_metadata_read_false() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -315,7 +418,12 @@ async fn an_unread_blob_carries_metadata_read_false() {
 
     let pushed = &last(&pool, &id, 1).await[0];
     assert_eq!(pushed.1["revisions_truncated"], true);
-    let read: Vec<bool> = pushed.1["revisions"].as_array().unwrap().iter().map(|r| r["metadata_read"].as_bool().unwrap()).collect();
+    let read: Vec<bool> = pushed.1["revisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["metadata_read"].as_bool().unwrap())
+        .collect();
     assert_eq!(read, [true, false]);
 }
 
@@ -324,7 +432,9 @@ async fn an_unread_blob_carries_metadata_read_false() {
 #[tokio::test]
 async fn empty_metadata_is_read_when_the_metadata_read_answers_nothing() {
     let _serial = SERIAL.lock().await;
-    let Some((pool, bus, _, _)) = bridge().await else { return };
+    let Some((pool, bus, _, _)) = bridge().await else {
+        return;
+    };
     let inserted = Inserted::new(&pool);
     let id = inserted.fresh().await;
     insert_row(&inserted, &id).await;
@@ -338,9 +448,16 @@ async fn empty_metadata_is_read_when_the_metadata_read_answers_nothing() {
     reconcile(&BOUND, &pool, &bus, &reads, &id, &[]).await.unwrap();
 
     let pushed = &last(&pool, &id, 1).await[0];
-    assert_eq!(pushed.1["revisions_truncated"], false, "empty metadata is no failed read");
+    assert_eq!(
+        pushed.1["revisions_truncated"], false,
+        "empty metadata is no failed read"
+    );
     let revisions: Vec<lorehubevents::PushedRevision> = serde_json::from_value(pushed.1["revisions"].clone()).unwrap();
-    let want = lorehubevents::PushedRevision { signature: to_hex(&sig(1)), metadata_read: true, ..Default::default() };
+    let want = lorehubevents::PushedRevision {
+        signature: to_hex(&sig(1)),
+        metadata_read: true,
+        ..Default::default()
+    };
     assert_eq!(revisions, [want]);
 }
 
@@ -348,7 +465,11 @@ async fn empty_metadata_is_read_when_the_metadata_read_answers_nothing() {
 fn a_timestamp_past_i64_in_microseconds_is_left_out() {
     assert_eq!(committed_at(1_765_630_000_123), Some(1_765_630_000_123_000));
     assert_eq!(committed_at(i64::MAX as u64 / 1000), Some(i64::MAX / 1000 * 1000));
-    assert_eq!(committed_at(i64::MAX as u64 / 1000 + 1), None, "past i64 once in microseconds");
+    assert_eq!(
+        committed_at(i64::MAX as u64 / 1000 + 1),
+        None,
+        "past i64 once in microseconds"
+    );
     assert_eq!(committed_at(u64::MAX), None, "past i64 already");
 }
 
@@ -363,8 +484,14 @@ fn a_long_message_keeps_its_trailer_paragraph() {
     let long = with_trailers("body line\n", 3 * 1024, trailers);
     let kept = cut(long.clone());
     assert!(kept.len() <= MAX_MESSAGE_BYTES, "{}", kept.len());
-    assert!(kept.ends_with(&format!("\n\n{trailers}")), "the last paragraph is whole: {kept:?}");
-    assert!(long.starts_with(kept.split("\n\n").next().unwrap()), "the body keeps its start");
+    assert!(
+        kept.ends_with(&format!("\n\n{trailers}")),
+        "the last paragraph is whole: {kept:?}"
+    );
+    assert!(
+        long.starts_with(kept.split("\n\n").next().unwrap()),
+        "the body keeps its start"
+    );
     assert_eq!(kept.len(), MAX_MESSAGE_BYTES, "the body fills the room left");
 
     let trailing = format!("{long}\n\n  \n\t\n");
@@ -376,9 +503,16 @@ fn a_long_message_with_no_blank_line_or_a_long_last_paragraph_keeps_its_start() 
     let flat = "x".repeat(3 * 1024);
     assert_eq!(cut(flat.clone()), flat[..MAX_MESSAGE_BYTES]);
     let big_last = with_trailers("body ", 2048, &"t".repeat(MAX_MESSAGE_BYTES / 2 + 1));
-    assert_eq!(cut(big_last.clone()), big_last[..MAX_MESSAGE_BYTES], "a last paragraph over half the limit");
+    assert_eq!(
+        cut(big_last.clone()),
+        big_last[..MAX_MESSAGE_BYTES],
+        "a last paragraph over half the limit"
+    );
     let half = with_trailers("body ", 2048, &"t".repeat(MAX_MESSAGE_BYTES / 2));
-    assert!(cut(half).ends_with(&"t".repeat(MAX_MESSAGE_BYTES / 2)), "exactly half the limit is kept");
+    assert!(
+        cut(half).ends_with(&"t".repeat(MAX_MESSAGE_BYTES / 2)),
+        "exactly half the limit is kept"
+    );
 }
 
 #[test]

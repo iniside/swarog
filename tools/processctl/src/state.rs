@@ -34,12 +34,10 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<(), StateError>
 
 /// Validates that a tooling file is a private regular file owned by this user.
 pub fn validate_private_path(path: &Path) -> Result<(), StateError> {
-    open_state_for_read(path)
-        .map(drop)
-        .map_err(|source| StateError::Io {
-            operation: "validate private tooling file",
-            source,
-        })
+    open_state_for_read(path).map(drop).map_err(|source| StateError::Io {
+        operation: "validate private tooling file",
+        source,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -235,10 +233,7 @@ impl FleetState {
 #[derive(Debug, Error)]
 pub enum StateError {
     #[error("invalid {field}: {reason}")]
-    InvalidField {
-        field: &'static str,
-        reason: &'static str,
-    },
+    InvalidField { field: &'static str, reason: &'static str },
     #[error("serialize process state: {0}")]
     Serialize(#[from] serde_json::Error),
     #[error("{operation}: {source}")]
@@ -469,18 +464,15 @@ impl StateStore {
             operation: "build owner-only state DACL",
             source,
         })?;
-        let handle =
-            create_private_file(temp, &security, true).map_err(|source| StateError::Io {
-                operation: "create owner-only state temp file",
-                source,
-            })?;
+        let handle = create_private_file(temp, &security, true).map_err(|source| StateError::Io {
+            operation: "create owner-only state temp file",
+            source,
+        })?;
         let mut cleanup = TempCleanup::new(temp);
         let mut file = unsafe { std::fs::File::from_raw_handle(handle) };
-        validate_private_regular_windows(file.as_raw_handle() as _).map_err(|source| {
-            StateError::Io {
-                operation: "validate owner-only state temp file",
-                source,
-            }
+        validate_private_regular_windows(file.as_raw_handle() as _).map_err(|source| StateError::Io {
+            operation: "validate owner-only state temp file",
+            source,
         })?;
         self.inject(StateFailurePoint::Write)?;
         file.write_all(bytes).map_err(|source| StateError::Io {
@@ -492,10 +484,7 @@ impl StateStore {
             source,
         })?;
         self.inject(StateFailurePoint::Flush)?;
-        if unsafe {
-            windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(file.as_raw_handle() as _)
-        } == 0
-        {
+        if unsafe { windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(file.as_raw_handle() as _) } == 0 {
             return Err(StateError::Io {
                 operation: "flush state file buffers",
                 source: std::io::Error::last_os_error(),
@@ -686,12 +675,7 @@ impl OwnerOnlySecurity {
         let mut defaulted = 0;
         let mut dacl = std::ptr::null_mut();
         if unsafe {
-            windows_sys::Win32::Security::GetSecurityDescriptorDacl(
-                descriptor,
-                &mut present,
-                &mut dacl,
-                &mut defaulted,
-            )
+            windows_sys::Win32::Security::GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)
         } == 0
             || present == 0
             || dacl.is_null()
@@ -702,11 +686,7 @@ impl OwnerOnlySecurity {
         let mut owner = std::ptr::null_mut();
         let mut owner_defaulted = 0;
         if unsafe {
-            windows_sys::Win32::Security::GetSecurityDescriptorOwner(
-                descriptor,
-                &mut owner,
-                &mut owner_defaulted,
-            )
+            windows_sys::Win32::Security::GetSecurityDescriptorOwner(descriptor, &mut owner, &mut owner_defaulted)
         } == 0
             || owner.is_null()
         {
@@ -718,8 +698,7 @@ impl OwnerOnlySecurity {
 
     pub(crate) fn attributes(&self) -> windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
         windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>()
-                as u32,
+            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: self.descriptor,
             bInheritHandle: 0,
         }
@@ -744,16 +723,7 @@ pub(crate) fn current_user_sid_string() -> std::io::Result<String> {
         }
         let words = required.div_ceil(std::mem::size_of::<usize>() as u32) as usize;
         let mut buffer = vec![0usize; words];
-        if unsafe {
-            GetTokenInformation(
-                token,
-                TokenUser,
-                buffer.as_mut_ptr().cast(),
-                required,
-                &mut required,
-            )
-        } == 0
-        {
+        if unsafe { GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), required, &mut required) } == 0 {
             return Err(std::io::Error::last_os_error());
         }
         let user = unsafe { &*(buffer.as_ptr().cast::<TOKEN_USER>()) };
@@ -798,8 +768,7 @@ fn create_private_file(
     let handle = unsafe {
         windows_sys::Win32::Storage::FileSystem::CreateFileW(
             path.as_ptr(),
-            windows_sys::Win32::Foundation::GENERIC_READ
-                | windows_sys::Win32::Foundation::GENERIC_WRITE,
+            windows_sys::Win32::Foundation::GENERIC_READ | windows_sys::Win32::Foundation::GENERIC_WRITE,
             windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ,
             &attributes,
             if create_new {
@@ -826,19 +795,16 @@ fn create_private_file(
 }
 
 #[cfg(windows)]
-pub(crate) fn validate_private_regular_windows(
-    handle: windows_sys::Win32::Foundation::HANDLE,
-) -> std::io::Result<()> {
+pub(crate) fn validate_private_regular_windows(handle: windows_sys::Win32::Foundation::HANDLE) -> std::io::Result<()> {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
-        AclSizeInformation, GetAce, GetAclInformation, GetSecurityDescriptorControl,
-        ACCESS_ALLOWED_ACE, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
-        OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED,
+        AclSizeInformation, GetAce, GetAclInformation, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE,
+        ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ALL_ACCESS,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ALL_ACCESS, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT,
     };
 
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
@@ -871,8 +837,7 @@ pub(crate) fn validate_private_regular_windows(
         return Err(std::io::Error::from_raw_os_error(result as i32));
     }
     let validation = (|| {
-        if owner.is_null() || dacl.is_null() || sid_to_string(owner)? != current_user_sid_string()?
-        {
+        if owner.is_null() || dacl.is_null() || sid_to_string(owner)? != current_user_sid_string()? {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "processctl file owner is not the current user",

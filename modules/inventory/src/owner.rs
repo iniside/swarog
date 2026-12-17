@@ -11,9 +11,15 @@ pub(crate) struct Owner {
 
 impl Owner {
     pub(crate) fn user(id: impl Into<String>) -> Owner {
-        Owner { otype: "user".into(), id: id.into() }
+        Owner {
+            otype: "user".into(),
+            id: id.into(),
+        }
     }
     pub(crate) fn character(id: impl Into<String>) -> Owner {
-        Owner { otype: "character".into(), id: id.into() }
+        Owner {
+            otype: "character".into(),
+            id: id.into(),
+        }
     }
 }

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use super::render;
 use crate::pages::{
-    validate_menus, MockOpener, Page, Route, EXCLUDED, EXCLUDED_MOCK_APPENDS, EXCLUDED_MOCK_MENUS, EXCLUDED_MOCK_MODALS, EXCLUDED_TABS, NON_TAB_KEYS, PAGE_MAP,
-    PALETTE_ONCLICK,
+    validate_menus, MockOpener, Page, Route, EXCLUDED, EXCLUDED_MOCK_APPENDS, EXCLUDED_MOCK_MENUS,
+    EXCLUDED_MOCK_MODALS, EXCLUDED_TABS, NON_TAB_KEYS, PAGE_MAP, PALETTE_ONCLICK,
 };
 use crate::tests::{write, ScratchDir};
 
@@ -80,22 +80,46 @@ impl FakeRepo {
     /// [`FakeRepo::with_map`] that also draws each `(<host id>, <call>)` of `drawn` on its host,
     /// a page, tab or menu target of `page_map`, as a modal entry's opener is drawn, and appends
     /// `script` to `registry.js`, after `PAGES` and the stand-in modal openers are defined.
-    pub(crate) fn with_openers(name: &str, html: &str, page_map: &[Page], drawn: &[(&str, &str)], script: &str) -> FakeRepo {
+    pub(crate) fn with_openers(
+        name: &str,
+        html: &str,
+        page_map: &[Page],
+        drawn: &[(&str, &str)],
+        script: &str,
+    ) -> FakeRepo {
         let dir = ScratchDir::new(name);
         let redesign = dir.path().join("UILayout").join("redesign");
-        let pages: Vec<&str> = page_map.iter().map(|p| p.page).chain(EXCLUDED.iter().map(|(p, _)| *p)).collect();
+        let pages: Vec<&str> = page_map
+            .iter()
+            .map(|p| p.page)
+            .chain(EXCLUDED.iter().map(|(p, _)| *p))
+            .collect();
         for page in &pages {
-            write(&redesign.join(format!("{page}.html")), &format!("<script>PAGES.boot(\"{page}\")</script>"));
+            write(
+                &redesign.join(format!("{page}.html")),
+                &format!("<script>PAGES.boot(\"{page}\")</script>"),
+            );
         }
         // Each page's tab ids: none, or the first tab and every declared one.
         let tabs: std::collections::BTreeMap<&str, Vec<&str>> = pages
             .iter()
             .map(|page| {
-                let first_row = page_map.iter().any(|p| p.page == *page && matches!(p.route, Route::FirstRow(_)));
-                let mapped = page_map.iter().filter(|p| p.page == *page && p.is_page()).filter_map(|p| p.tab);
+                let first_row = page_map
+                    .iter()
+                    .any(|p| p.page == *page && matches!(p.route, Route::FirstRow(_)));
+                let mapped = page_map
+                    .iter()
+                    .filter(|p| p.page == *page && p.is_page())
+                    .filter_map(|p| p.tab);
                 let prefix = format!("{page}.");
-                let excluded = EXCLUDED_TABS.iter().filter_map(|(id, _)| id.strip_prefix(prefix.as_str()));
-                let ids = if first_row { std::iter::once("first").chain(mapped).chain(excluded).collect() } else { Vec::new() };
+                let excluded = EXCLUDED_TABS
+                    .iter()
+                    .filter_map(|(id, _)| id.strip_prefix(prefix.as_str()));
+                let ids = if first_row {
+                    std::iter::once("first").chain(mapped).chain(excluded).collect()
+                } else {
+                    Vec::new()
+                };
                 (*page, ids)
             })
             .collect();
@@ -108,7 +132,11 @@ impl FakeRepo {
             }
         }
         let mut defined: Vec<&str> = Vec::new();
-        for id in page_map.iter().filter_map(|p| p.menu.map(|m| m.mock)).chain(EXCLUDED_MOCK_MENUS.iter().map(|(id, _)| *id)) {
+        for id in page_map
+            .iter()
+            .filter_map(|p| p.menu.map(|m| m.mock))
+            .chain(EXCLUDED_MOCK_MENUS.iter().map(|(id, _)| *id))
+        {
             if !defined.contains(&id) {
                 defined.push(id);
             }
@@ -118,7 +146,11 @@ impl FakeRepo {
             MockOpener::Pages(name) => Some(name),
             MockOpener::Onclick(_) => None,
         });
-        for opener in page_map.iter().filter_map(|p| p.modal.map(|m| m.opener)).chain(excluded_openers) {
+        for opener in page_map
+            .iter()
+            .filter_map(|p| p.modal.map(|m| m.opener))
+            .chain(excluded_openers)
+        {
             if !openers.contains(&opener) {
                 openers.push(opener);
             }
@@ -146,18 +178,33 @@ impl FakeRepo {
             }
         }
         if let Some(host) = page_map.iter().find(|p| p.is_page() && p.is_compared_target()) {
-            calls.extend(NON_TAB_KEYS.iter().map(|(k, _)| (host.id(), format!("PAGES.{k}='x';REG.render()"))));
-            calls.extend(EXCLUDED_MOCK_APPENDS.iter().map(|(name, _)| (host.id(), format!("{name}('x')"))));
+            calls.extend(
+                NON_TAB_KEYS
+                    .iter()
+                    .map(|(k, _)| (host.id(), format!("PAGES.{k}='x';REG.render()"))),
+            );
+            calls.extend(
+                EXCLUDED_MOCK_APPENDS
+                    .iter()
+                    .map(|(name, _)| (host.id(), format!("{name}('x')"))),
+            );
         }
         calls.extend(drawn.iter().map(|(host, call)| (host.to_string(), call.to_string())));
         let mut page_draws: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         let mut menu_draws: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         for (host, call) in calls {
             let entry = page_map.iter().find(|q| q.id() == host && (q.is_page() || q.is_menu()));
-            let entry = entry.unwrap_or_else(|| panic!("FakeRepo: {host} is no page, tab or menu target of the page map"));
+            let entry =
+                entry.unwrap_or_else(|| panic!("FakeRepo: {host} is no page, tab or menu target of the page map"));
             match entry.menu {
-                Some(menu) => menu_draws.entry(format!("{}|{}", menu.mock, entry.page)).or_default().push(call),
-                None => page_draws.entry(format!("{}|{}", entry.page, entry.tab.unwrap_or_default())).or_default().push(call),
+                Some(menu) => menu_draws
+                    .entry(format!("{}|{}", menu.mock, entry.page))
+                    .or_default()
+                    .push(call),
+                None => page_draws
+                    .entry(format!("{}|{}", entry.page, entry.tab.unwrap_or_default()))
+                    .or_default()
+                    .push(call),
             }
         }
         for script in super::SCRIPTS {
@@ -252,9 +299,16 @@ fn the_harness_captures_the_body_before_an_after_hook_can_run() {
     let out = render(repo.path(), "index", "?u=aiko.tanaka", false).expect("renders");
     let keys = NON_TAB_KEYS.iter().map(|(k, _)| format!("PAGES.{k}='x';REG.render()"));
     let calls = keys.chain(EXCLUDED_MOCK_APPENDS.iter().map(|(n, _)| format!("{n}('x')")));
-    let draws: String = calls.map(|c| format!(r#"<button class="btn" onclick="{c}"></button>"#)).collect();
-    let want = format!(r#"<div class="app">search=?u=aiko.tanaka</div><button class="btn" onclick="REG.openSearch()"></button>{draws}"#);
-    assert_eq!(out, want, "the page with its search, its palette opener and its declared draws, not {AFTER_RAN}");
+    let draws: String = calls
+        .map(|c| format!(r#"<button class="btn" onclick="{c}"></button>"#))
+        .collect();
+    let want = format!(
+        r#"<div class="app">search=?u=aiko.tanaka</div><button class="btn" onclick="REG.openSearch()"></button>{draws}"#
+    );
+    assert_eq!(
+        out, want,
+        "the page with its search, its palette opener and its declared draws, not {AFTER_RAN}"
+    );
 }
 
 #[test]
@@ -265,13 +319,22 @@ fn the_real_apikeys_reveal_hook_does_not_run() {
     let reveal = render(&real_repo(), "apikeys", "?reveal=1", false).expect("renders with ?reveal=1");
     assert!(plain.contains(r#"<div class="app">"#), "{plain}");
     assert_eq!(reveal, plain);
-    assert!(!reveal.contains("Qm9yZWFsaXMt"), "the revealed secret is not in the page");
+    assert!(
+        !reveal.contains("Qm9yZWFsaXMt"),
+        "the revealed secret is not in the page"
+    );
 }
 
 #[test]
 fn a_missing_page_key_is_an_error() {
-    let e = format!("{:#}", render(&real_repo(), "noSuchPage", "", false).expect_err("no P.noSuchPage"));
-    assert!(e.contains("node failed rendering P.noSuchPage") && e.contains("PAGES.noSuchPage has no render()"), "{e}");
+    let e = format!(
+        "{:#}",
+        render(&real_repo(), "noSuchPage", "", false).expect_err("no P.noSuchPage")
+    );
+    assert!(
+        e.contains("node failed rendering P.noSuchPage") && e.contains("PAGES.noSuchPage has no render()"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -279,8 +342,14 @@ fn a_missing_mockup_script_is_an_error() {
     let repo = FakeRepo::new("mock-missing-script", r#"<div class="app"></div>"#);
     render(repo.path(), "index", "", false).expect("the full stand-in renders");
     std::fs::remove_file(repo.path().join(super::SCRIPTS[1])).expect("remove bundle.js");
-    let e = format!("{:#}", render(repo.path(), "index", "", false).expect_err("a script is missing"));
-    assert!(e.starts_with("mockup script ") && e.ends_with("bundle.js is missing"), "{e}");
+    let e = format!(
+        "{:#}",
+        render(repo.path(), "index", "", false).expect_err("a script is missing")
+    );
+    assert!(
+        e.starts_with("mockup script ") && e.ends_with("bundle.js is missing"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -291,13 +360,22 @@ fn a_render_that_never_assigns_the_body_is_an_error() {
         "var PAGES = { index: { meta: {}, render: function () { return ''; } } };\n",
     );
     write(&repo.path().join("UILayout/redesign/assets/registry.js"), registry);
-    let e = format!("{:#}", render(repo.path(), "index", "", false).expect_err("nothing captured"));
-    assert!(e.contains("REG.mount returned without assigning document.body.innerHTML"), "{e}");
+    let e = format!(
+        "{:#}",
+        render(repo.path(), "index", "", false).expect_err("nothing captured")
+    );
+    assert!(
+        e.contains("REG.mount returned without assigning document.body.innerHTML"),
+        "{e}"
+    );
 }
 
 /// The stand-in page every [`probe`](super::probe) test runs its bodies on: `index`, untabbed.
 fn index_page() -> &'static Page {
-    PAGE_MAP.iter().find(|p| p.page == "index" && p.is_page() && p.tab.is_none()).expect("PAGE_MAP has the index page")
+    PAGE_MAP
+        .iter()
+        .find(|p| p.page == "index" && p.is_page() && p.tab.is_none())
+        .expect("PAGE_MAP has the index page")
 }
 
 /// Probes every onclick of `html` on the stand-in `index` page, nothing declared.
@@ -307,13 +385,28 @@ fn probe_html(repo: &Path, html: &str) -> anyhow::Result<super::Probe> {
 
 /// [`probe_html`] with `non_tab_keys` the `PAGES` keys other than `tab` a body may assign.
 fn probe_listed(repo: &Path, html: &str, non_tab_keys: &[&str]) -> anyhow::Result<super::Probe> {
-    probe_declared(repo, html, &super::Declared { non_tab_keys, appenders: &[] })
+    probe_declared(
+        repo,
+        html,
+        &super::Declared {
+            non_tab_keys,
+            appenders: &[],
+        },
+    )
 }
 
 /// [`probe_html`] with `declared` the keys and appenders the probe accepts.
 fn probe_declared(repo: &Path, html: &str, declared: &super::Declared) -> anyhow::Result<super::Probe> {
     let doc = crate::html::parse(html).expect("parses");
-    super::probe(repo, "index", "index", index_page(), &doc, super::Onclicks::All, declared)
+    super::probe(
+        repo,
+        "index",
+        "index",
+        index_page(),
+        &doc,
+        super::Onclicks::All,
+        declared,
+    )
 }
 
 /// The tabs and menus a render draws are what its onclicks do in the harness: each `.tab` whose
@@ -333,7 +426,11 @@ fn the_probe_records_the_tabs_and_menus_the_onclicks_open() {
         r#"<button onclick="UI.openMenu(event,'user','bo')"></button>"#,
     ), &["repoTab"])
     .expect("probes");
-    assert_eq!(probe.tabs.tabs, ["profile", "items"], "another page's tab state is not a PAGES.tab tab");
+    assert_eq!(
+        probe.tabs.tabs,
+        ["profile", "items"],
+        "another page's tab state is not a PAGES.tab tab"
+    );
     assert_eq!(probe.tabs.selected.as_deref(), Some("items"));
     probe.check_tab("items").expect("the selected tab");
     let e = format!("{:#}", probe.check_tab("profile").expect_err("not selected"));
@@ -356,17 +453,31 @@ fn the_probe_records_the_tabs_and_menus_the_onclicks_open() {
 #[test]
 fn a_call_is_seen_whatever_its_spelling() {
     let repo = FakeRepo::new("mock-probe-spelling", r#"<div class="app"></div>"#);
-    let probe = probe_html(repo.path(), concat!(
-        r#"<button class="tab" onclick='PAGES.tab = "profile"; REG.render()'>P</button>"#,
-        r#"<button class="tab on" onclick="window.PAGES.tab = &quot;items&quot;;REG.render()">I</button>"#,
-        r#"<button onclick='UI.openMenu(event, "user", "aiko")'></button>"#,
-        r#"<button onclick="UI.openMenu( event , 'lock' )"></button>"#,
-    ))
+    let probe = probe_html(
+        repo.path(),
+        concat!(
+            r#"<button class="tab" onclick='PAGES.tab = "profile"; REG.render()'>P</button>"#,
+            r#"<button class="tab on" onclick="window.PAGES.tab = &quot;items&quot;;REG.render()">I</button>"#,
+            r#"<button onclick='UI.openMenu(event, "user", "aiko")'></button>"#,
+            r#"<button onclick="UI.openMenu( event , 'lock' )"></button>"#,
+        ),
+    )
     .expect("probes");
     assert_eq!(probe.tabs.tabs, ["profile", "items"]);
-    probe.check_tab("items").expect("the selected tab, set with double quotes");
-    assert_eq!(probe.menus, [("user".to_string(), Some("aiko".to_string())), ("lock".to_string(), None)]);
-    assert_eq!(probe.menu_arg("user").expect("drawn with spaces and double quotes"), Some("aiko"));
+    probe
+        .check_tab("items")
+        .expect("the selected tab, set with double quotes");
+    assert_eq!(
+        probe.menus,
+        [
+            ("user".to_string(), Some("aiko".to_string())),
+            ("lock".to_string(), None)
+        ]
+    );
+    assert_eq!(
+        probe.menu_arg("user").expect("drawn with spaces and double quotes"),
+        Some("aiko")
+    );
 }
 
 /// A tab entry's render probes only its `.tab` onclicks: a throwing body elsewhere on the page is
@@ -374,11 +485,38 @@ fn a_call_is_seen_whatever_its_spelling() {
 #[test]
 fn a_tab_probe_runs_only_the_tab_onclicks() {
     let repo = FakeRepo::new("mock-probe-tabs", r#"<div class="app"></div>"#);
-    let doc = crate::html::parse(r#"<button class="tab on" onclick="PAGES.tab='items'"></button><button onclick="nosuch()"></button>"#).expect("parses");
-    let probe = super::probe(repo.path(), "index", "index", index_page(), &doc, super::Onclicks::Tabs, &super::Declared::default()).expect("the tab body only");
+    let doc = crate::html::parse(
+        r#"<button class="tab on" onclick="PAGES.tab='items'"></button><button onclick="nosuch()"></button>"#,
+    )
+    .expect("parses");
+    let probe = super::probe(
+        repo.path(),
+        "index",
+        "index",
+        index_page(),
+        &doc,
+        super::Onclicks::Tabs,
+        &super::Declared::default(),
+    )
+    .expect("the tab body only");
     probe.check_tab("items").expect("selected");
-    let e = format!("{:#}", super::probe(repo.path(), "index", "index", index_page(), &doc, super::Onclicks::All, &super::Declared::default()).expect_err("nosuch throws"));
-    assert!(e.contains(r#"onclick "nosuch()" drawn on index threw in the harness"#), "{e}");
+    let e = format!(
+        "{:#}",
+        super::probe(
+            repo.path(),
+            "index",
+            "index",
+            index_page(),
+            &doc,
+            super::Onclicks::All,
+            &super::Declared::default()
+        )
+        .expect_err("nosuch throws")
+    );
+    assert!(
+        e.contains(r#"onclick "nosuch()" drawn on index threw in the harness"#),
+        "{e}"
+    );
 }
 
 /// The menu drift [`validate_menus`] reports for the menus `probe` recorded on the stand-in
@@ -399,11 +537,14 @@ fn menu_drift(repo: &Path, probe: &super::Probe) -> String {
 #[test]
 fn only_the_calls_that_run_are_recorded() {
     let repo = FakeRepo::new("mock-probe-run", r#"<div class="app"></div>"#);
-    let probe = probe_html(repo.path(), concat!(
-        r#"<button onclick="if (false) UI.openMenu(event,'ghost','x')"></button>"#,
-        r#"<button onclick="const s = &quot;UI.openMenu(event,'shade','y')&quot;; s.length"></button>"#,
-        r#"<button class="tab on" onclick="const k = 'tab'; PAGES[k] = 'items'"></button>"#,
-    ))
+    let probe = probe_html(
+        repo.path(),
+        concat!(
+            r#"<button onclick="if (false) UI.openMenu(event,'ghost','x')"></button>"#,
+            r#"<button onclick="const s = &quot;UI.openMenu(event,'shade','y')&quot;; s.length"></button>"#,
+            r#"<button class="tab on" onclick="const k = 'tab'; PAGES[k] = 'items'"></button>"#,
+        ),
+    )
     .expect("probes");
     assert!(probe.menus.is_empty(), "no call ran: {:?}", probe.menus);
     assert_eq!(probe.tabs.tabs, ["items"]);
@@ -447,7 +588,10 @@ fn a_tab_that_assigns_no_tab_fails() {
         r#"<button class="tab" onclick="if (false) PAGES.tab='x'"></button>"#,
         r#"<button class="tab" onclick="PAGES.repoTab='f'"></button>"#,
     );
-    let e = format!("{:#}", probe_listed(repo.path(), html, &["repoTab"]).expect_err("two bodies assign no tab"));
+    let e = format!(
+        "{:#}",
+        probe_listed(repo.path(), html, &["repoTab"]).expect_err("two bodies assign no tab")
+    );
     let want = concat!(
         "mockup onclick failed:\n",
         r#"  onclick "REG.render()" drawn on index is a .tab that assigns no PAGES.tab and no NON_TAB_KEYS key"#,
@@ -455,7 +599,18 @@ fn a_tab_that_assigns_no_tab_fails() {
         r#"  onclick "if (false) PAGES.tab='x'" drawn on index is a .tab that assigns no PAGES.tab and no NON_TAB_KEYS key"#,
     );
     assert_eq!(e, want);
-    let tabs = super::probe(repo.path(), "index", "index", index_page(), &crate::html::parse(html).expect("parses"), super::Onclicks::Tabs, &super::Declared { non_tab_keys: &["repoTab"], appenders: &[] });
+    let tabs = super::probe(
+        repo.path(),
+        "index",
+        "index",
+        index_page(),
+        &crate::html::parse(html).expect("parses"),
+        super::Onclicks::Tabs,
+        &super::Declared {
+            non_tab_keys: &["repoTab"],
+            appenders: &[],
+        },
+    );
     assert_eq!(format!("{:#}", tabs.expect_err("a tab probe checks too")), want);
 }
 
@@ -466,10 +621,24 @@ fn a_tab_with_no_onclick_fails() {
     let repo = FakeRepo::new("mock-probe-bare-tab", r#"<div class="app"></div>"#);
     let want = r##"mockup onclick failed:
   <a class="tab" href="#items"> ("Items") drawn on index is a .tab with no onclick"##;
-    let with = concat!(r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#, r##"<a class="tab" href="#items">Items</a>"##);
-    assert_eq!(format!("{:#}", probe_html(repo.path(), with).expect_err("a bare tab")), want);
+    let with = concat!(
+        r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#,
+        r##"<a class="tab" href="#items">Items</a>"##
+    );
+    assert_eq!(
+        format!("{:#}", probe_html(repo.path(), with).expect_err("a bare tab")),
+        want
+    );
     let doc = crate::html::parse(with).expect("parses");
-    let tabs = super::probe(repo.path(), "index", "index", index_page(), &doc, super::Onclicks::Tabs, &super::Declared::default());
+    let tabs = super::probe(
+        repo.path(),
+        "index",
+        "index",
+        index_page(),
+        &doc,
+        super::Onclicks::Tabs,
+        &super::Declared::default(),
+    );
     assert_eq!(format!("{:#}", tabs.expect_err("a tab probe checks too")), want);
     let alone = probe_html(repo.path(), r##"<a class="tab" href="#items">Items</a>"##);
     assert_eq!(format!("{:#}", alone.expect_err("no onclick at all")), want);
@@ -489,8 +658,17 @@ fn a_render_that_assigns_a_tab_key_fails() {
         "setTimeout(function () { setTimeout(function () { P.repoTab = 'f'; }, 1); }, 1); ",
         "document.body.innerHTML = ''; };\n",
     );
-    let repo = FakeRepo::with_openers("mock-probe-render-tab", r#"<div class="app"></div>"#, PAGE_MAP, &[], rerender);
-    let e = format!("{:#}", probe_listed(repo.path(), html, &["repoTab"]).expect_err("a re-render assigns"));
+    let repo = FakeRepo::with_openers(
+        "mock-probe-render-tab",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        rerender,
+    );
+    let e = format!(
+        "{:#}",
+        probe_listed(repo.path(), html, &["repoTab"]).expect_err("a re-render assigns")
+    );
     let want = concat!(
         "mockup onclick failed:\n",
         "  index: a render assigns PAGES.tab; tab ownership is unattributable\n",
@@ -499,11 +677,33 @@ fn a_render_that_assigns_a_tab_key_fails() {
     );
     assert_eq!(e, want);
     let mounted = "const r0 = PAGES.index.render; PAGES.index.render = function () { const P = window.PAGES; P.tab = 'x'; return r0.apply(this, arguments); };\n";
-    let repo = FakeRepo::with_openers("mock-probe-mount-tab", r#"<div class="app"></div>"#, PAGE_MAP, &[], mounted);
-    let e = format!("{:#}", probe_html(repo.path(), r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#).expect_err("the mount assigns"));
-    assert_eq!(e, "mockup onclick failed:\n  index: a render assigns PAGES.tab; tab ownership is unattributable");
+    let repo = FakeRepo::with_openers(
+        "mock-probe-mount-tab",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        mounted,
+    );
+    let e = format!(
+        "{:#}",
+        probe_html(
+            repo.path(),
+            r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#
+        )
+        .expect_err("the mount assigns")
+    );
+    assert_eq!(
+        e,
+        "mockup onclick failed:\n  index: a render assigns PAGES.tab; tab ownership is unattributable"
+    );
     let alias = "const P = window.PAGES; PAGES.viaAlias = function () { P.repoTab = 'f'; };\n";
-    let clean = FakeRepo::with_openers("mock-probe-render-clean", r#"<div class="app"></div>"#, PAGE_MAP, &[], alias);
+    let clean = FakeRepo::with_openers(
+        "mock-probe-render-clean",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        alias,
+    );
     let twin = r#"<button class="tab on" onclick="const P = window.PAGES; P.tab='a'; REG.render()"></button><button class="tab" onclick="PAGES.viaAlias();REG.render()"></button>"#;
     let probe = probe_listed(clean.path(), twin, &["repoTab"]).expect("only the bodies assign");
     assert_eq!(probe.tabs.tabs, ["a"]);
@@ -516,16 +716,22 @@ fn a_render_that_assigns_a_tab_key_fails() {
 fn menus_opened_through_a_re_render_a_timer_or_a_guard_are_recorded() {
     let script = "REG.render = function () { UI.openMenu({ stopPropagation: function () {} }, 'm1', 'a'); document.body.innerHTML = ''; };\n";
     let repo = FakeRepo::with_openers("mock-probe-paths", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-    let probe = probe_html(repo.path(), concat!(
-        r#"<button onclick="REG.render()"></button>"#,
-        r#"<button onclick="setTimeout(function () { UI.openMenu(event,'m2','b') }, 50)"></button>"#,
-        r#"<button onclick="if (this.closest('.row')) UI.openMenu(event,'m3','c')"></button>"#,
-    ))
+    let probe = probe_html(
+        repo.path(),
+        concat!(
+            r#"<button onclick="REG.render()"></button>"#,
+            r#"<button onclick="setTimeout(function () { UI.openMenu(event,'m2','b') }, 50)"></button>"#,
+            r#"<button onclick="if (this.closest('.row')) UI.openMenu(event,'m3','c')"></button>"#,
+        ),
+    )
     .expect("probes");
     assert_eq!(probe.menu_ids(), ["m1", "m2", "m3"]);
     let e = menu_drift(repo.path(), &probe);
     for id in ["m1", "m2", "m3"] {
-        assert!(e.contains(&format!("mockup menu index.menu.{id} is not a PAGE_MAP menu entry")), "{id}: {e}");
+        assert!(
+            e.contains(&format!("mockup menu index.menu.{id} is not a PAGE_MAP menu entry")),
+            "{id}: {e}"
+        );
     }
 }
 
@@ -536,10 +742,17 @@ fn menus_opened_through_a_re_render_a_timer_or_a_guard_are_recorded() {
 fn a_menu_opened_through_an_alias_is_recorded() {
     let script = "window.Swarog = Object.assign(window.UI, { MenuAction: UI.openMenu });\n";
     let repo = FakeRepo::with_openers("mock-probe-alias", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-    let probe = probe_html(repo.path(), r#"<button onclick="UI.MenuAction(event,'m4','a')"></button>"#).expect("probes");
+    let probe = probe_html(
+        repo.path(),
+        r#"<button onclick="UI.MenuAction(event,'m4','a')"></button>"#,
+    )
+    .expect("probes");
     assert_eq!(probe.menus, [("m4".to_string(), Some("a".to_string()))]);
     let e = menu_drift(repo.path(), &probe);
-    assert!(e.contains("mockup menu index.menu.m4 is not a PAGE_MAP menu entry"), "{e}");
+    assert!(
+        e.contains("mockup menu index.menu.m4 is not a PAGE_MAP menu entry"),
+        "{e}"
+    );
 }
 
 /// A body that appends a `.menu` outside every `UI.openMenu` call, which no call recorded, fails
@@ -548,12 +761,19 @@ fn a_menu_opened_through_an_alias_is_recorded() {
 fn a_menu_appended_outside_every_open_menu_call_is_an_error() {
     let repo = FakeRepo::new("mock-probe-loose", r#"<div class="app"></div>"#);
     let body = "const el = document.createElement('div'); el.className = 'menu'; document.body.appendChild(el)";
-    let e = format!("{:#}", probe_html(repo.path(), &format!(r#"<button onclick="{body}"></button>"#)).expect_err("a loose .menu"));
+    let e = format!(
+        "{:#}",
+        probe_html(repo.path(), &format!(r#"<button onclick="{body}"></button>"#)).expect_err("a loose .menu")
+    );
     let want = format!(
         "mockup onclick failed:\n  onclick {body:?} drawn on index appended <div class=\"menu\"> under no UI call, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"
     );
     assert_eq!(e, want);
-    probe_html(repo.path(), r#"<button onclick="UI.openMenu(event,'user','a')"></button>"#).expect("a recorded menu");
+    probe_html(
+        repo.path(),
+        r#"<button onclick="UI.openMenu(event,'user','a')"></button>"#,
+    )
+    .expect("a recorded menu");
 }
 
 /// A mockup whose `UI.openMenu` is missing or not the harness's recording wrapper (replaced after
@@ -561,14 +781,28 @@ fn a_menu_appended_outside_every_open_menu_call_is_an_error() {
 #[test]
 fn probing_a_mockup_whose_open_menu_is_not_recorded_is_an_error() {
     let cases = [
-        ("mock-probe-no-open-menu", "UI = { state: {}, defineMenu: function () {} };\n", "UI.openMenu, a listed opener, is no function of the mockup"),
-        ("mock-probe-replaced-open-menu", "UI.openMenu = function () {};\n", "the mockup's UI.openMenu is not the harness's recording wrapper"),
+        (
+            "mock-probe-no-open-menu",
+            "UI = { state: {}, defineMenu: function () {} };\n",
+            "UI.openMenu, a listed opener, is no function of the mockup",
+        ),
+        (
+            "mock-probe-replaced-open-menu",
+            "UI.openMenu = function () {};\n",
+            "the mockup's UI.openMenu is not the harness's recording wrapper",
+        ),
     ];
     for (name, script, want) in cases {
         let repo = FakeRepo::with_openers(name, r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-        let e = format!("{:#}", probe_html(repo.path(), r#"<button onclick="PAGES.tab='a'"></button>"#).expect_err("not recorded"));
+        let e = format!(
+            "{:#}",
+            probe_html(repo.path(), r#"<button onclick="PAGES.tab='a'"></button>"#).expect_err("not recorded")
+        );
         assert!(e.contains(want), "{name}: {e}");
-        let e = format!("{:#}", super::render_menu(repo.path(), "user", None).expect_err("not recorded"));
+        let e = format!(
+            "{:#}",
+            super::render_menu(repo.path(), "user", None).expect_err("not recorded")
+        );
         assert!(e.contains(want), "{name}: {e}");
     }
 }
@@ -578,10 +812,19 @@ fn probing_a_mockup_whose_open_menu_is_not_recorded_is_an_error() {
 #[test]
 fn the_harness_opens_the_real_user_menu() {
     let out = super::render_menu(&real_repo(), "user", Some("aiko.tanaka")).expect("opens");
-    assert!(out.starts_with(r#"<div class="menu">"#) && out.ends_with("</div>"), "{out}");
-    assert!(out.contains(r#"class="menu-group""#) && out.contains("Suspend account"), "{out}");
+    assert!(
+        out.starts_with(r#"<div class="menu">"#) && out.ends_with("</div>"),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"class="menu-group""#) && out.contains("Suspend account"),
+        "{out}"
+    );
     assert!(!out.contains(r#"class="app""#), "only the menu: {out}");
-    let e = format!("{:#}", super::render_menu(&real_repo(), "nosuchmenu", Some("x")).expect_err("no such menu"));
+    let e = format!(
+        "{:#}",
+        super::render_menu(&real_repo(), "nosuchmenu", Some("x")).expect_err("no such menu")
+    );
     assert!(e.contains("node failed rendering menu nosuchmenu"), "{e}");
 }
 
@@ -591,7 +834,19 @@ fn the_harness_opens_the_real_user_menu() {
 fn the_harness_records_every_real_registry_menu() {
     let mut ids = super::defined_menus(&real_repo()).expect("reads the registry");
     ids.sort();
-    assert_eq!(ids, ["apikey", "character", "group", "groupMember", "item", "lock", "repo", "user"]);
+    assert_eq!(
+        ids,
+        [
+            "apikey",
+            "character",
+            "group",
+            "groupMember",
+            "item",
+            "lock",
+            "repo",
+            "user"
+        ]
+    );
 }
 
 /// The harness wraps `defineMenu` when a script assigns `UI`, so a menu defined through a
@@ -608,9 +863,15 @@ fn the_harness_records_menus_defined_before_any_page_mounts() {
     );
     write(&repo.path().join("UILayout/redesign/assets/registry.js"), registry);
     assert_eq!(super::defined_menus(repo.path()).expect("reads"), ["alpha", "beta"]);
-    write(&repo.path().join("UILayout/redesign/assets/registry.js"), "window.UI = { defineMenu: function () {} };\n");
+    write(
+        &repo.path().join("UILayout/redesign/assets/registry.js"),
+        "window.UI = { defineMenu: function () {} };\n",
+    );
     let e = format!("{:#}", super::defined_menus(repo.path()).expect_err("no menu"));
-    assert_eq!(e, "the mockup defines no menu: the harness recorded no UI.defineMenu call");
+    assert_eq!(
+        e,
+        "the mockup defines no menu: the harness recorded no UI.defineMenu call"
+    );
 }
 
 /// The real mockup's poison skip, opened through the harness with no page: the `.scrim` its
@@ -618,8 +879,14 @@ fn the_harness_records_menus_defined_before_any_page_mounts() {
 #[test]
 fn the_harness_opens_the_real_skip_poison_modal() {
     let out = super::render_modal(&real_repo(), "skipPoison", &[]).expect("opens");
-    assert!(out.starts_with(r#"<div class="scrim"><div class="modal "#) && out.ends_with("</div></div>"), "{out}");
-    assert!(out.contains("Skip event #12,905?") && out.contains(r#"class="frag-label""#), "{out}");
+    assert!(
+        out.starts_with(r#"<div class="scrim"><div class="modal "#) && out.ends_with("</div></div>"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Skip event #12,905?") && out.contains(r#"class="frag-label""#),
+        "{out}"
+    );
     assert!(!out.contains(r#"class="app""#), "only the modal: {out}");
 }
 
@@ -629,7 +896,10 @@ fn the_harness_opens_the_real_skip_poison_modal() {
 fn the_harness_passes_the_entry_arguments_to_the_real_opener() {
     let out = super::render_modal(&real_repo(), "cancelMail", &["m-88213"]).expect("opens");
     assert!(out.contains("Cancel m-88213?") && out.contains("MiraVoss"), "{out}");
-    let e = format!("{:#}", super::render_modal(&real_repo(), "cancelMail", &[]).expect_err("no message id"));
+    let e = format!(
+        "{:#}",
+        super::render_modal(&real_repo(), "cancelMail", &[]).expect_err("no message id")
+    );
     assert!(e.contains("node failed rendering PAGES.cancelMail"), "{e}");
 }
 
@@ -638,10 +908,22 @@ fn the_harness_passes_the_entry_arguments_to_the_real_opener() {
 #[test]
 fn a_missing_opener_or_one_that_appends_no_scrim_is_an_error() {
     super::render_modal(&real_repo(), "skipPoison", &[]).expect("the clean case");
-    let e = format!("{:#}", super::render_modal(&real_repo(), "noSuchOpener", &[]).expect_err("not defined"));
-    assert!(e.contains("node failed rendering PAGES.noSuchOpener") && e.contains("PAGES.noSuchOpener is not a function"), "{e}");
-    let e = format!("{:#}", super::render_modal(&real_repo(), "actor", &["x"]).expect_err("no modal"));
-    assert!(e.contains("PAGES.actor() appended no element under UI.modal, UI.confirm, REG.openSearch"), "{e}");
+    let e = format!(
+        "{:#}",
+        super::render_modal(&real_repo(), "noSuchOpener", &[]).expect_err("not defined")
+    );
+    assert!(
+        e.contains("node failed rendering PAGES.noSuchOpener") && e.contains("PAGES.noSuchOpener is not a function"),
+        "{e}"
+    );
+    let e = format!(
+        "{:#}",
+        super::render_modal(&real_repo(), "actor", &["x"]).expect_err("no modal")
+    );
+    assert!(
+        e.contains("PAGES.actor() appended no element under UI.modal, UI.confirm, REG.openSearch"),
+        "{e}"
+    );
 }
 
 /// The stand-in opens every `PAGE_MAP` modal entry's opener with its arguments.
@@ -652,7 +934,9 @@ fn the_fake_repo_defines_every_page_map_opener() {
     assert!(!modals.is_empty(), "PAGE_MAP names a modal");
     for m in modals {
         let out = super::render_modal(repo.path(), m.opener, m.args).expect("opens");
-        let want = MOCK_MODAL.replace("{opener}", m.opener).replace("{args}", &m.args.join(","));
+        let want = MOCK_MODAL
+            .replace("{opener}", m.opener)
+            .replace("{args}", &m.args.join(","));
         assert_eq!(out, format!(r#"<div class="scrim">{want}</div>"#));
     }
 }
@@ -661,14 +945,33 @@ fn the_fake_repo_defines_every_page_map_opener() {
 /// with profile selected, and the user menu its header opens on the profile's handle.
 #[test]
 fn the_probe_reads_the_real_player_tabs_and_menu() {
-    let page = PAGE_MAP.iter().find(|p| p.page == "player" && p.is_page() && p.tab.is_none()).expect("PAGE_MAP has the player page");
+    let page = PAGE_MAP
+        .iter()
+        .find(|p| p.page == "player" && p.is_page() && p.tab.is_none())
+        .expect("PAGE_MAP has the player page");
     let html = render(&real_repo(), "player", &page.mock_search(), page.force).expect("renders");
     let doc = crate::html::parse(&html).expect("parses");
     let (keys, appenders) = production_declared();
-    let declared = super::Declared { non_tab_keys: &keys, appenders: &appenders };
-    let probe = super::probe(&real_repo(), "player", "player", page, &doc, super::Onclicks::All, &declared).expect("probes");
+    let declared = super::Declared {
+        non_tab_keys: &keys,
+        appenders: &appenders,
+    };
+    let probe = super::probe(
+        &real_repo(),
+        "player",
+        "player",
+        page,
+        &doc,
+        super::Onclicks::All,
+        &declared,
+    )
+    .expect("probes");
     assert_eq!(probe.tabs.selected.as_deref(), Some("profile"));
-    assert!(probe.tabs.tabs.len() > 1 && probe.tabs.tabs.iter().any(|t| t == "wallet"), "{:?}", probe.tabs);
+    assert!(
+        probe.tabs.tabs.len() > 1 && probe.tabs.tabs.iter().any(|t| t == "wallet"),
+        "{:?}",
+        probe.tabs
+    );
     assert_eq!(probe.menu_arg("user").expect("the header menu"), Some("aiko.tanaka"));
 }
 
@@ -677,9 +980,15 @@ fn the_probe_reads_the_real_player_tabs_and_menu() {
 #[test]
 fn the_harness_forces_the_ok_state_on_the_real_mockup() {
     let designed = render(&real_repo(), "player", "?u=aiko.tanaka", false).expect("renders");
-    assert!(designed.contains("Permission denied"), "the designed profile draws a denied panel");
+    assert!(
+        designed.contains("Permission denied"),
+        "the designed profile draws a denied panel"
+    );
     let ok = render(&real_repo(), "player", "?u=aiko.tanaka", true).expect("renders forced ok");
-    assert!(ok.contains("Personal data") && !ok.contains("Permission denied"), "forced ok draws no denied panel");
+    assert!(
+        ok.contains("Personal data") && !ok.contains("Permission denied"),
+        "forced ok draws no denied panel"
+    );
 }
 
 /// A mockup with no `UI.state` cannot be forced; its unforced render is the clean twin.
@@ -694,7 +1003,11 @@ fn forcing_a_mockup_without_ui_state_is_an_error() {
     write(&repo.path().join("UILayout/redesign/assets/registry.js"), registry);
     render(repo.path(), "index", "", false).expect("the unforced render");
     let e = format!("{:#}", render(repo.path(), "index", "", true).expect_err("no UI.state"));
-    assert!(e.contains("node failed rendering P.index forced ok") && e.contains("the mockup has no UI.state to force ok on"), "{e}");
+    assert!(
+        e.contains("node failed rendering P.index forced ok")
+            && e.contains("the mockup has no UI.state to force ok on"),
+        "{e}"
+    );
 }
 
 /// The onclick probe runs each body on the page mounted as the render that drew it: forced ok,
@@ -710,17 +1023,49 @@ fn the_onclick_probe_mounts_the_page_forced_ok_when_its_render_forces() {
     );
     let repo = FakeRepo::with_openers("mock-probe-forced", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
     let doc = crate::html::parse(r#"<button onclick="PAGES.okOnly()"></button>"#).expect("parses");
-    let forced = Page { force: true, ..*index_page() };
-    let forced = super::probe(repo.path(), "index", "index", &forced, &doc, super::Onclicks::All, &super::Declared::default()).expect("the forced probe").modals;
+    let forced = Page {
+        force: true,
+        ..*index_page()
+    };
+    let forced = super::probe(
+        repo.path(),
+        "index",
+        "index",
+        &forced,
+        &doc,
+        super::Onclicks::All,
+        &super::Declared::default(),
+    )
+    .expect("the forced probe")
+    .modals;
     assert_eq!(forced, [MockOpener::Pages("okOnly".to_string())]);
-    let designed = Page { force: false, ..*index_page() };
-    let designed = super::probe(repo.path(), "index", "index", &designed, &doc, super::Onclicks::All, &super::Declared::default()).expect("the unforced probe").modals;
-    assert!(designed.is_empty(), "unforced, the opener appends no .scrim: {designed:?}");
+    let designed = Page {
+        force: false,
+        ..*index_page()
+    };
+    let designed = super::probe(
+        repo.path(),
+        "index",
+        "index",
+        &designed,
+        &doc,
+        super::Onclicks::All,
+        &super::Declared::default(),
+    )
+    .expect("the unforced probe")
+    .modals;
+    assert!(
+        designed.is_empty(),
+        "unforced, the opener appends no .scrim: {designed:?}"
+    );
 }
 
 /// The production `NON_TAB_KEYS` keys and `EXCLUDED_MOCK_APPENDS` calls, as a probe declares them.
 fn production_declared() -> (Vec<&'static str>, Vec<&'static str>) {
-    (NON_TAB_KEYS.iter().map(|(k, _)| *k).collect(), EXCLUDED_MOCK_APPENDS.iter().map(|(n, _)| *n).collect())
+    (
+        NON_TAB_KEYS.iter().map(|(k, _)| *k).collect(),
+        EXCLUDED_MOCK_APPENDS.iter().map(|(n, _)| *n).collect(),
+    )
 }
 
 /// A timer the mount schedules runs in the mount phase, so one that assigns `PAGES.tab` or a
@@ -731,9 +1076,26 @@ fn a_mount_timer_that_assigns_a_tab_key_fails() {
         let script = format!(
             "const r0 = PAGES.index.render; PAGES.index.render = function () {{ setTimeout(function () {{ PAGES.{key} = 'x'; }}, 1); return r0.apply(this, arguments); }};\n"
         );
-        let repo = FakeRepo::with_openers(&format!("mock-probe-mount-timer-{key}"), r#"<div class="app"></div>"#, PAGE_MAP, &[], &script);
-        let e = format!("{:#}", probe_listed(repo.path(), r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#, listed).expect_err("the mount's timer assigns"));
-        assert_eq!(e, format!("mockup onclick failed:\n  index: a render assigns PAGES.{key}; tab ownership is unattributable"));
+        let repo = FakeRepo::with_openers(
+            &format!("mock-probe-mount-timer-{key}"),
+            r#"<div class="app"></div>"#,
+            PAGE_MAP,
+            &[],
+            &script,
+        );
+        let e = format!(
+            "{:#}",
+            probe_listed(
+                repo.path(),
+                r#"<button class="tab on" onclick="PAGES.tab='a'"></button>"#,
+                listed
+            )
+            .expect_err("the mount's timer assigns")
+        );
+        assert_eq!(
+            e,
+            format!("mockup onclick failed:\n  index: a render assigns PAGES.{key}; tab ownership is unattributable")
+        );
     }
 }
 
@@ -746,8 +1108,18 @@ fn a_menu_a_timer_appends_inside_open_menu_is_that_menus() {
         "  const el = document.createElement(\"div\"); el.className = \"menu\"; document.body.appendChild(el);\n",
         "}, 5); } });\n",
     );
-    let repo = FakeRepo::with_openers("mock-probe-deferred-menu", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-    let probe = probe_html(repo.path(), r#"<button onclick="UI.openMenu(event,'user','a')"></button>"#).expect("the menu is the call's");
+    let repo = FakeRepo::with_openers(
+        "mock-probe-deferred-menu",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        script,
+    );
+    let probe = probe_html(
+        repo.path(),
+        r#"<button onclick="UI.openMenu(event,'user','a')"></button>"#,
+    )
+    .expect("the menu is the call's");
     assert_eq!(probe.menus, [("user".to_string(), Some("a".to_string()))]);
 }
 
@@ -777,20 +1149,48 @@ fn an_element_no_recorded_opener_drew_fails_unless_its_call_is_declared() {
         "  banner: function () { document.body.appendChild(document.createElement(\"aside\")); },\n",
         "});\n",
     );
-    let repo = FakeRepo::with_openers("mock-probe-appenders", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
+    let repo = FakeRepo::with_openers(
+        "mock-probe-appenders",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        script,
+    );
     let popover = r#"<button onclick="UI.popover(event,'x')"></button>"#;
-    let e = format!("{:#}", probe_html(repo.path(), popover).expect_err("an undeclared popover"));
+    let e = format!(
+        "{:#}",
+        probe_html(repo.path(), popover).expect_err("an undeclared popover")
+    );
     let want = r#"mockup onclick failed:
   onclick "UI.popover(event,'x')" drawn on index appended <div class="popover"> under UI.popover, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"#;
     assert_eq!(e, want);
-    let probe = probe_declared(repo.path(), popover, &super::Declared { non_tab_keys: &[], appenders: &["UI.popover"] }).expect("declared");
+    let probe = probe_declared(
+        repo.path(),
+        popover,
+        &super::Declared {
+            non_tab_keys: &[],
+            appenders: &["UI.popover"],
+        },
+    )
+    .expect("declared");
     assert_eq!(probe.appenders, ["UI.popover"]);
     let html = r#"<button onclick="UI.banner()"></button>"#;
-    let e = format!("{:#}", probe_html(repo.path(), html).expect_err("an undeclared appender"));
+    let e = format!(
+        "{:#}",
+        probe_html(repo.path(), html).expect_err("an undeclared appender")
+    );
     let want = r#"mockup onclick failed:
   onclick "UI.banner()" drawn on index appended <aside> under UI.banner, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"#;
     assert_eq!(e, want);
-    let probe = probe_declared(repo.path(), html, &super::Declared { non_tab_keys: &[], appenders: &["UI.banner"] }).expect("declared");
+    let probe = probe_declared(
+        repo.path(),
+        html,
+        &super::Declared {
+            non_tab_keys: &[],
+            appenders: &["UI.banner"],
+        },
+    )
+    .expect("declared");
     assert_eq!(probe.appenders, ["UI.banner"]);
 }
 
@@ -803,8 +1203,17 @@ fn a_scrim_no_modal_opener_drew_fails() {
         "window.rawScrim = function () { const el = document.createElement(\"div\"); el.className = \"scrim\"; document.body.appendChild(el); };\n",
         "PAGES.viaModal = function () { UI.modal(\"\"); };\n",
     );
-    let repo = FakeRepo::with_openers("mock-probe-raw-scrim", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-    let e = format!("{:#}", probe_html(repo.path(), r#"<button onclick="rawScrim()"></button>"#).expect_err("a raw .scrim"));
+    let repo = FakeRepo::with_openers(
+        "mock-probe-raw-scrim",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        script,
+    );
+    let e = format!(
+        "{:#}",
+        probe_html(repo.path(), r#"<button onclick="rawScrim()"></button>"#).expect_err("a raw .scrim")
+    );
     let want = r#"mockup onclick failed:
   onclick "rawScrim()" drawn on index appended <div class="scrim"> under no UI call, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names"#;
     assert_eq!(e, want);
@@ -836,20 +1245,46 @@ fn a_modal_or_menu_is_the_first_element_its_opener_appends_whatever_its_class() 
         "} });\n",
     );
     let repo = FakeRepo::with_openers("mock-modal-class", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
-    assert_eq!(super::render_modal(repo.path(), "sheetModal", &[]).expect("opens"), r#"<div class="scrim"><p>sheet</p></div>"#);
-    assert_eq!(super::render_menu(repo.path(), "user", Some("a")).expect("opens"), r#"<div class="menu"><i>user</i></div>"#);
+    assert_eq!(
+        super::render_modal(repo.path(), "sheetModal", &[]).expect("opens"),
+        r#"<div class="scrim"><p>sheet</p></div>"#
+    );
+    assert_eq!(
+        super::render_menu(repo.path(), "user", Some("a")).expect("opens"),
+        r#"<div class="menu"><i>user</i></div>"#
+    );
 }
 
 /// Each listed opener must be a function of the mockup's `UI` or `REG`: one the mockup lost fails
 /// a modal render and a probe by name.
 #[test]
 fn a_listed_opener_the_mockup_lacks_fails_by_name() {
-    for (name, script) in [("UI.confirm", "delete UI.confirm;\n"), ("REG.openSearch", "delete REG.openSearch;\n")] {
-        let repo = FakeRepo::with_openers(&format!("mock-stale-{name}"), r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
+    for (name, script) in [
+        ("UI.confirm", "delete UI.confirm;\n"),
+        ("REG.openSearch", "delete REG.openSearch;\n"),
+    ] {
+        let repo = FakeRepo::with_openers(
+            &format!("mock-stale-{name}"),
+            r#"<div class="app"></div>"#,
+            PAGE_MAP,
+            &[],
+            script,
+        );
         let want = format!("{name}, a listed opener, is no function of the mockup");
-        let e = format!("{:#}", super::render_modal(repo.path(), PAGE_MAP.iter().find_map(|p| p.modal).expect("a modal").opener, &[]).expect_err("stale"));
+        let e = format!(
+            "{:#}",
+            super::render_modal(
+                repo.path(),
+                PAGE_MAP.iter().find_map(|p| p.modal).expect("a modal").opener,
+                &[]
+            )
+            .expect_err("stale")
+        );
         assert!(e.contains(&want), "{e}");
-        let e = format!("{:#}", probe_html(repo.path(), r#"<button onclick="1"></button>"#).expect_err("stale"));
+        let e = format!(
+            "{:#}",
+            probe_html(repo.path(), r#"<button onclick="1"></button>"#).expect_err("stale")
+        );
         assert!(e.contains(&want), "{e}");
     }
 }
@@ -866,15 +1301,30 @@ fn an_element_is_classed_by_its_innermost_listed_drawer() {
         "  openMenu: function () { REG.openSearch(); },\n",
         "});\n",
     );
-    let repo = FakeRepo::with_openers("mock-probe-innermost", r#"<div class="app"></div>"#, PAGE_MAP, &[], script);
+    let repo = FakeRepo::with_openers(
+        "mock-probe-innermost",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        script,
+    );
     let html = r#"<button onclick="UI.modal('')"></button>"#;
     let probe = probe_html(repo.path(), html).expect("the modal's");
     assert_eq!(probe.modals, [MockOpener::Onclick("UI.modal('')".to_string())]);
-    let probe = probe_declared(repo.path(), html, &super::Declared { non_tab_keys: &[], appenders: &["UI.banner"] }).expect("declared");
+    let probe = probe_declared(
+        repo.path(),
+        html,
+        &super::Declared {
+            non_tab_keys: &[],
+            appenders: &["UI.banner"],
+        },
+    )
+    .expect("declared");
     assert!(probe.modals.is_empty(), "{:?}", probe.modals);
     assert_eq!(probe.appenders, ["UI.banner"]);
     let menu = "UI.openMenu(event,'user')";
-    let probe = probe_html(repo.path(), &format!(r#"<button onclick="{menu}"></button>"#)).expect("a palette in a menu");
+    let probe =
+        probe_html(repo.path(), &format!(r#"<button onclick="{menu}"></button>"#)).expect("a palette in a menu");
     assert_eq!(probe.modals, [MockOpener::Onclick(menu.to_string())]);
     assert_eq!(probe.menus, [("user".to_string(), None)]);
 }
@@ -892,12 +1342,29 @@ fn the_mount_is_checked_once_and_with_no_body_drawn() {
     let threw = "mockup onclick failed:\n  index: the mount threw in the harness: a timer it scheduled threw: boom";
     let cases = [
         ("now", wrap(aside), appended),
-        ("timer", wrap(&format!("setTimeout(function () {{ {aside} }}, 1);")), appended),
-        ("throw", wrap("setTimeout(function () { throw new Error(\"boom\"); }, 1);"), threw),
+        (
+            "timer",
+            wrap(&format!("setTimeout(function () {{ {aside} }}, 1);")),
+            appended,
+        ),
+        (
+            "throw",
+            wrap("setTimeout(function () { throw new Error(\"boom\"); }, 1);"),
+            threw,
+        ),
     ];
     for (name, script, want) in cases {
-        let repo = FakeRepo::with_openers(&format!("mock-probe-mount-{name}"), r#"<div class="app"></div>"#, PAGE_MAP, &[], &script);
-        for html in ["<div></div>", r#"<button onclick="1"></button><button onclick="2"></button>"#] {
+        let repo = FakeRepo::with_openers(
+            &format!("mock-probe-mount-{name}"),
+            r#"<div class="app"></div>"#,
+            PAGE_MAP,
+            &[],
+            &script,
+        );
+        for html in [
+            "<div></div>",
+            r#"<button onclick="1"></button><button onclick="2"></button>"#,
+        ] {
             let e = format!("{:#}", probe_html(repo.path(), html).expect_err("the mount fails"));
             assert_eq!(e, want, "{name}: {html}");
         }
@@ -907,7 +1374,8 @@ fn the_mount_is_checked_once_and_with_no_body_drawn() {
 /// The harness's probe record of `bodies` on the stand-in `index` page, nothing declared.
 fn harness_probe(repo: &Path, bodies: &[&str]) -> serde_json::Value {
     let input = serde_json::json!({ "key": "index", "search": index_page().mock_search(), "force": false, "probe": bodies, "listed": [], "appenders": [] });
-    serde_json::from_str(&super::run_harness(repo, input, "the probe").expect("the harness runs")).expect("the probe record is JSON")
+    serde_json::from_str(&super::run_harness(repo, input, "the probe").expect("the harness runs"))
+        .expect("the probe record is JSON")
 }
 
 /// The mount's timers schedule `inner`, run as `PAGES.index` renders.
@@ -924,14 +1392,27 @@ fn a_mount_timer_that_re_renders_appends_as_the_mount() {
         "REG.render = function () { document.body.appendChild(document.createElement(\"aside\")); document.body.innerHTML = \"\"; };\n",
         mount_timer("REG.render();"),
     );
-    let repo = FakeRepo::with_openers("mock-probe-mount-render", r#"<div class="app"></div>"#, PAGE_MAP, &[], &script);
+    let repo = FakeRepo::with_openers(
+        "mock-probe-mount-render",
+        r#"<div class="app"></div>"#,
+        PAGE_MAP,
+        &[],
+        &script,
+    );
     let record = harness_probe(repo.path(), &["1", "2"]);
-    assert_eq!(record["mount"]["loose"].as_array().expect("a loose list").len(), 1, "{record}");
+    assert_eq!(
+        record["mount"]["loose"].as_array().expect("a loose list").len(),
+        1,
+        "{record}"
+    );
     for body in record["bodies"].as_array().expect("a body list") {
         assert_eq!(body["loose"], serde_json::json!([]), "{record}");
     }
     let want = "mockup onclick failed:\n  index: the mount appended <aside> under REG.mount, which no recorded opener drew and no EXCLUDED_MOCK_APPENDS entry names";
-    for html in ["<div></div>", r#"<button onclick="1"></button><button onclick="2"></button>"#] {
+    for html in [
+        "<div></div>",
+        r#"<button onclick="1"></button><button onclick="2"></button>"#,
+    ] {
         let e = format!("{:#}", probe_html(repo.path(), html).expect_err("the mount appends"));
         assert_eq!(e, want, "{html}");
     }
@@ -943,19 +1424,49 @@ fn a_mount_timer_that_re_renders_appends_as_the_mount() {
 #[test]
 fn a_modal_or_menu_the_mount_opens_is_the_mounts() {
     let cases = [
-        ("search", "REG.openSearch();", "scrims", serde_json::json!([null]), "index: the mount opened a modal outside every PAGES call, which no drawn control opens"),
-        ("pages", "PAGES.viaModal();", "scrims", serde_json::json!(["viaModal"]), "index: the mount opened a modal in PAGES.viaModal, which no drawn control opens"),
-        ("menu", "UI.openMenu({ stopPropagation: function () {} }, 'user', 'a');", "menus", serde_json::json!([["user", "a"]]), "index: the mount opened menu user, which no drawn control opens"),
+        (
+            "search",
+            "REG.openSearch();",
+            "scrims",
+            serde_json::json!([null]),
+            "index: the mount opened a modal outside every PAGES call, which no drawn control opens",
+        ),
+        (
+            "pages",
+            "PAGES.viaModal();",
+            "scrims",
+            serde_json::json!(["viaModal"]),
+            "index: the mount opened a modal in PAGES.viaModal, which no drawn control opens",
+        ),
+        (
+            "menu",
+            "UI.openMenu({ stopPropagation: function () {} }, 'user', 'a');",
+            "menus",
+            serde_json::json!([["user", "a"]]),
+            "index: the mount opened menu user, which no drawn control opens",
+        ),
     ];
     for (name, inner, field, mounted, want) in cases {
-        let script = format!("PAGES.viaModal = function () {{ UI.modal(\"\"); }};\n{}", mount_timer(inner));
-        let repo = FakeRepo::with_openers(&format!("mock-probe-mount-opens-{name}"), r#"<div class="app"></div>"#, PAGE_MAP, &[], &script);
+        let script = format!(
+            "PAGES.viaModal = function () {{ UI.modal(\"\"); }};\n{}",
+            mount_timer(inner)
+        );
+        let repo = FakeRepo::with_openers(
+            &format!("mock-probe-mount-opens-{name}"),
+            r#"<div class="app"></div>"#,
+            PAGE_MAP,
+            &[],
+            &script,
+        );
         let record = harness_probe(repo.path(), &["1", "2"]);
         assert_eq!(record["mount"][field], mounted, "{name}: {record}");
         for body in record["bodies"].as_array().expect("a body list") {
             assert_eq!(body[field], serde_json::json!([]), "{name}: {record}");
         }
-        for html in ["<div></div>", r#"<button onclick="1"></button><button onclick="2"></button>"#] {
+        for html in [
+            "<div></div>",
+            r#"<button onclick="1"></button><button onclick="2"></button>"#,
+        ] {
             let e = format!("{:#}", probe_html(repo.path(), html).expect_err("the mount opens"));
             assert_eq!(e, format!("mockup onclick failed:\n  {want}"), "{name}: {html}");
         }

@@ -6,8 +6,7 @@ use pgpipe::tokio_postgres::Row;
 use pgpipe::Pipe;
 use sqlx::{PgConnection, PgPool};
 use storageapi::{
-    ObjectSummary, StorageObject, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES,
-    MAX_OBJECTS_PER_OWNER,
+    ObjectSummary, StorageObject, ACL_PUBLIC_READ, MAX_COLLECTION_BYTES, MAX_KEY_BYTES, MAX_OBJECTS_PER_OWNER,
 };
 
 use crate::service::encode_admin_cursor;
@@ -373,11 +372,7 @@ impl Store {
 
     /// The sweep's half of the owner lock, on the delivery tx connection, released when that
     /// transaction ends.
-    pub(crate) async fn lock_owner_delivery(
-        &self,
-        conn: &mut PgConnection,
-        owner_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_owner_delivery(&self, conn: &mut PgConnection, owner_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query(OWNER_LOCK_SQL)
             .bind(owner_lock_key(owner_id))
             .execute(&mut *conn)
@@ -560,7 +555,6 @@ impl Store {
         Ok(done > 0)
     }
 
-
     /// The purge backlog: tombstones the sweep still owes work on, and
     /// the oldest one's UTC day `YYYY-MM-DD` (`""` when nothing is outstanding).
     /// `purged_users_pending_idx` serves the predicate, so the cost tracks outstanding work
@@ -615,11 +609,9 @@ impl Store {
     /// it for 300 s rather than reading it on each dashboard load. The bytes are normalized
     /// jsonb text (see [`SCHEMA_DDL`]), not the bytes the clients sent.
     pub(crate) async fn admin_used_bytes(&self) -> Result<i64, sqlx::Error> {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT coalesce(sum(octet_length(value::text)), 0)::bigint FROM storage.objects",
-        )
-        .fetch_one(&self.pool)
-        .await
+        sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(octet_length(value::text)), 0)::bigint FROM storage.objects")
+            .fetch_one(&self.pool)
+            .await
     }
 
     /// The count and the stored bytes of every object `owner_id` holds: the Cloud saves

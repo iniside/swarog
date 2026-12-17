@@ -20,8 +20,9 @@ pub struct Element {
     pub children: Vec<Node>,
 }
 
-const VOID: &[&str] =
-    &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+];
 const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title"];
 
 impl Element {
@@ -150,7 +151,11 @@ pub fn decode(s: &str) -> String {
 /// Parses a document or fragment into its top-level nodes. Comments, doctypes and
 /// processing instructions are dropped.
 pub fn parse(src: &str) -> Result<Vec<Node>> {
-    let mut stack: Vec<Element> = vec![Element { tag: String::new(), attrs: Vec::new(), children: Vec::new() }];
+    let mut stack: Vec<Element> = vec![Element {
+        tag: String::new(),
+        attrs: Vec::new(),
+        children: Vec::new(),
+    }];
     let bytes = src.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -162,13 +167,19 @@ pub fn parse(src: &str) -> Result<Vec<Node>> {
         }
         let rest = &src[i..];
         if rest.starts_with("<!--") {
-            let Some(end) = rest.find("-->") else { bail!("unterminated comment at byte {i}") };
+            let Some(end) = rest.find("-->") else {
+                bail!("unterminated comment at byte {i}")
+            };
             i += end + 3;
         } else if rest.starts_with("<!") || rest.starts_with("<?") {
-            let Some(end) = rest.find('>') else { bail!("unterminated declaration at byte {i}") };
+            let Some(end) = rest.find('>') else {
+                bail!("unterminated declaration at byte {i}")
+            };
             i += end + 1;
         } else if let Some(after) = rest.strip_prefix("</") {
-            let Some(end) = after.find('>') else { bail!("unterminated close tag at byte {i}") };
+            let Some(end) = after.find('>') else {
+                bail!("unterminated close tag at byte {i}")
+            };
             let name = after[..end].trim().to_ascii_lowercase();
             let top = stack.last().map(|e| e.tag.clone()).unwrap_or_default();
             if stack.len() == 1 {
@@ -194,7 +205,9 @@ pub fn parse(src: &str) -> Result<Vec<Node>> {
                 if end > 0 {
                     element.children.push(Node::Text(src[i..i + end].to_string()));
                 }
-                let Some(gt) = src[i + end..].find('>') else { bail!("unterminated </{}> at byte {i}", element.tag) };
+                let Some(gt) = src[i + end..].find('>') else {
+                    bail!("unterminated </{}> at byte {i}", element.tag)
+                };
                 i += end + gt + 1;
                 push(&mut stack, Node::Element(element));
             } else {
@@ -234,9 +247,27 @@ fn open_tag(src: &str) -> Result<(Element, bool, usize)> {
             bail!("unterminated <{tag}>");
         }
         match bytes[i] {
-            b'>' => return Ok((Element { tag, attrs, children: Vec::new() }, false, i + 1)),
+            b'>' => {
+                return Ok((
+                    Element {
+                        tag,
+                        attrs,
+                        children: Vec::new(),
+                    },
+                    false,
+                    i + 1,
+                ))
+            }
             b'/' if bytes.get(i + 1) == Some(&b'>') => {
-                return Ok((Element { tag, attrs, children: Vec::new() }, true, i + 2))
+                return Ok((
+                    Element {
+                        tag,
+                        attrs,
+                        children: Vec::new(),
+                    },
+                    true,
+                    i + 2,
+                ))
             }
             b'/' => {
                 i += 1;
@@ -262,7 +293,9 @@ fn open_tag(src: &str) -> Result<(Element, bool, usize)> {
         }
         let value = match bytes.get(i) {
             Some(&q @ (b'"' | b'\'')) => {
-                let Some(len) = src[i + 1..].find(q as char) else { bail!("unterminated attribute {name} in <{tag}>") };
+                let Some(len) = src[i + 1..].find(q as char) else {
+                    bail!("unterminated attribute {name} in <{tag}>")
+                };
                 let v = decode(&src[i + 1..i + 1 + len]);
                 i += len + 2;
                 v

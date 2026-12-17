@@ -34,10 +34,7 @@ fn a_renamed_borrow_marker_is_a_finding_naming_the_consequence() {
     // Neither crate's own tests can see this — weles would keep parsing its own
     // spelling green — and the symptom is the bug this arm was added for: a
     // borrowed `weles up` dies in argv parsing, so nothing can borrow a lease.
-    let diffs = borrow_marker_diffs(
-        "--processctl-borrowed-lease-v1",
-        "--processctl-borrowed-lease-v2",
-    );
+    let diffs = borrow_marker_diffs("--processctl-borrowed-lease-v1", "--processctl-borrowed-lease-v2");
     assert_eq!(diffs.len(), 1, "{diffs:?}");
     assert!(diffs[0].contains("unknown argument"), "{diffs:?}");
     assert!(diffs[0].contains("acquire_or_borrow"), "{diffs:?}");
@@ -142,11 +139,7 @@ fn a_pair_table_short_of_what_serde_declares_is_caught() {
     // variant to weles is a COMPILE error in `addr_kind_peer`, but fixing that
     // error without extending the table would leave the new variant compared by
     // nobody. serde's declared set is what refuses that.
-    let declared = vec![
-        "edge".to_string(),
-        "http".to_string(),
-        "player_edge".to_string(),
-    ];
+    let declared = vec!["edge".to_string(), "http".to_string(), "player_edge".to_string()];
     let compared = vec!["edge".to_string(), "http".to_string()];
     let diffs = coverage_diffs("AddrKind", "weles::manifest::AddrKind", &declared, &compared);
     assert_eq!(diffs.len(), 1, "{diffs:?}");
@@ -155,12 +148,7 @@ fn a_pair_table_short_of_what_serde_declares_is_caught() {
 
     // A stale table (comparing something serde no longer declares) is also a
     // finding — the removal direction, which a length check alone would miss.
-    let stale = coverage_diffs(
-        "AddrKind",
-        "weles::manifest::AddrKind",
-        &compared,
-        &declared,
-    );
+    let stale = coverage_diffs("AddrKind", "weles::manifest::AddrKind", &compared, &declared);
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].contains("stale"), "{stale:?}");
 }
@@ -227,9 +215,7 @@ fn a_renamed_request_field_is_caught_by_weles_deny_unknown_fields() {
 
 #[test]
 fn a_renamed_response_field_is_caught() {
-    let diffs = response_diffs(br#"{"addresses":["127.0.0.1:9000"]}"#, &[
-        "127.0.0.1:9000".to_string()
-    ]);
+    let diffs = response_diffs(br#"{"addresses":["127.0.0.1:9000"]}"#, &["127.0.0.1:9000".to_string()]);
     assert_eq!(diffs.len(), 1, "{diffs:?}");
     assert!(diffs[0].contains("CANNOT parse"), "{diffs:?}");
 }
@@ -303,10 +289,7 @@ fn a_transposed_pair_table_is_caught_by_the_bijection() {
     // two tables free to mirror the same mistake.
     assert_eq!(bijection_diffs(&addr_kind_pairs()), Vec::<String>::new());
 
-    let transposed = vec![
-        (WAddrKind::Edge, RAddrKind::Http),
-        (WAddrKind::Http, RAddrKind::Edge),
-    ];
+    let transposed = vec![(WAddrKind::Edge, RAddrKind::Http), (WAddrKind::Http, RAddrKind::Edge)];
     let diffs = bijection_diffs(&transposed);
     assert_eq!(diffs.len(), 2, "{diffs:?}");
     assert!(diffs[0].contains("transposed arm"), "{diffs:?}");
@@ -329,10 +312,7 @@ fn remote_only_addr_kind_variants_are_a_compile_error_not_a_runtime_check() {
 #[test]
 fn a_drifted_resolve_path_is_caught() {
     assert_eq!(
-        path_diffs(
-            weles::agentapi::RESOLVE_PATH,
-            remote::resolve::RESOLVE_PATH
-        ),
+        path_diffs(weles::agentapi::RESOLVE_PATH, remote::resolve::RESOLVE_PATH),
         Vec::<String>::new()
     );
     let diffs = path_diffs("/resolve", "/v2/resolve");

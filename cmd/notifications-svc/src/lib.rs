@@ -20,8 +20,6 @@ pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer
         Box::new(notifications::NotificationsModule::new()),
-        Box::new(remote::PushSender::new(
-            wiring.peer_or("gateway", "127.0.0.1:9013"),
-        )),
+        Box::new(remote::PushSender::new(wiring.peer_or("gateway", "127.0.0.1:9013"))),
     ]
 }

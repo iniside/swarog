@@ -10,8 +10,7 @@ use futures::future::BoxFuture;
 use opsapi::{Caller, Error, RetryMode};
 
 use crate::{
-    coarse_now_secs, edge_instance_factory, Instance, InstanceFactory, PROBE_INTERVAL_READY,
-    PROBE_INTERVAL_UNREADY,
+    coarse_now_secs, edge_instance_factory, Instance, InstanceFactory, PROBE_INTERVAL_READY, PROBE_INTERVAL_UNREADY,
 };
 
 // ===========================================================================
@@ -40,8 +39,7 @@ use crate::{
 /// `Vec<String>`; standalone it is a constant one-element list. Invoked by
 /// [`Pool::refresh`] to reconcile the instance set; an `Err` (agent unreachable) leaves
 /// the existing set in place for a later retry rather than tearing every instance down.
-pub type PeerListResolver =
-    Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<String>, String>> + Send + Sync>;
+pub type PeerListResolver = Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<String>, String>> + Send + Sync>;
 
 /// How often [`Pool::call`] will RE-RESOLVE the instance list. The per-instance dialers
 /// re-dial on their own reconnect and the per-instance probes flip health on their own
@@ -233,12 +231,7 @@ impl Pool {
     /// the exclusion target the wrong slot). Advances the cursor exactly as `select` does —
     /// the cursor is the WHERE-a-retry-lands input, orthogonal to `RetryMode`'s WHETHER.
     /// `None` = no selectable instance OTHER than `exclude` exists.
-    fn select_excluding(
-        &self,
-        instances: &[Instance],
-        now: u64,
-        exclude: Option<&str>,
-    ) -> Option<usize> {
+    fn select_excluding(&self, instances: &[Instance], now: u64, exclude: Option<&str>) -> Option<usize> {
         let n = instances.len();
         if n == 0 {
             return None;
@@ -550,8 +543,7 @@ impl Caller for Pool {
         // `Unavailable` and are indistinguishable at this boundary — but it is SAFE because
         // the `retry_mode` check above already excluded mutations; the extra failover on a
         // peer-answered `Unavailable` is a minor inefficiency, not a correctness issue.
-        if retry_mode != RetryMode::OnceAfterReconnect || first_err.status.is_definitive_answer()
-        {
+        if retry_mode != RetryMode::OnceAfterReconnect || first_err.status.is_definitive_answer() {
             return Err(first_err);
         }
 

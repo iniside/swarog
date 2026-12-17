@@ -101,10 +101,7 @@ async fn peer_answers_do_not_reset_or_replay() {
                     provenance: FailureProvenance::PeerAnswer,
                 },
             );
-            let err = r
-                .call("characters.ownerOf", None, b"{}", mode)
-                .await
-                .unwrap_err();
+            let err = r.call("characters.ownerOf", None, b"{}", mode).await.unwrap_err();
             assert_eq!(err.status, status, "mapped peer answer returned ({mode:?})");
             assert_eq!(dials.load(Ordering::SeqCst), 1, "no peer-answer redial ({mode:?})");
             assert_eq!(closes.load(Ordering::SeqCst), 0, "peer answer keeps conn ({mode:?})");
@@ -125,10 +122,7 @@ async fn stream_local_failures_do_not_reset_or_replay() {
                 provenance: FailureProvenance::StreamLocal,
             },
         );
-        let err = r
-            .call("characters.create", None, b"{}", mode)
-            .await
-            .unwrap_err();
+        let err = r.call("characters.create", None, b"{}", mode).await.unwrap_err();
         assert_eq!(err.status, opsapi::Status::Internal);
         assert_eq!(dials.load(Ordering::SeqCst), 1, "no stream-local redial ({mode:?})");
         assert_eq!(closes.load(Ordering::SeqCst), 0, "stream-local keeps conn ({mode:?})");
@@ -244,12 +238,7 @@ async fn stream_local_failure_preserves_concurrent_call_and_cached_connection() 
         .forget();
 
     let failure = reconnecting
-        .call(
-            "stream-local",
-            None,
-            b"{}",
-            RetryMode::OnceAfterReconnect,
-        )
+        .call("stream-local", None, b"{}", RetryMode::OnceAfterReconnect)
         .await
         .unwrap_err();
     assert_eq!(failure.status, opsapi::Status::Unavailable);
@@ -259,10 +248,7 @@ async fn stream_local_failure_preserves_concurrent_call_and_cached_connection() 
     release.add_permits(1);
     assert_eq!(parked.await.unwrap().unwrap(), b"parked-ok");
     assert_eq!(
-        reconnecting
-            .call("after", None, b"{}", RetryMode::Never)
-            .await
-            .unwrap(),
+        reconnecting.call("after", None, b"{}", RetryMode::Never).await.unwrap(),
         b"ok"
     );
     assert_eq!(dials.load(Ordering::SeqCst), 1, "follow-up reuses shared connection");
@@ -288,18 +274,33 @@ async fn edge_dialer_reresolves_the_address_on_each_dial() {
     let seen = calls.clone();
     let resolver: PeerResolver = Arc::new(move || {
         let n = seen.fetch_add(1, Ordering::SeqCst);
-        let addr = if n == 0 { "addr-ONE-unparseable" } else { "addr-TWO-unparseable" }.to_string();
+        let addr = if n == 0 {
+            "addr-ONE-unparseable"
+        } else {
+            "addr-TWO-unparseable"
+        }
+        .to_string();
         Box::pin(async move { Ok(addr) })
     });
     let dialer = EdgeDialer { resolve: resolver };
 
     // `Arc<dyn Conn>` is not `Debug`, so pattern-match rather than `unwrap_err`.
-    let Err(e1) = dialer.dial().await else { panic!("unparseable addr must not dial") };
+    let Err(e1) = dialer.dial().await else {
+        panic!("unparseable addr must not dial")
+    };
     assert_eq!(e1.status, opsapi::Status::Unavailable);
-    assert!(e1.to_string().contains("addr-ONE-unparseable"), "first dial names A: {e1}");
+    assert!(
+        e1.to_string().contains("addr-ONE-unparseable"),
+        "first dial names A: {e1}"
+    );
 
-    let Err(e2) = dialer.dial().await else { panic!("unparseable addr must not dial") };
-    assert!(e2.to_string().contains("addr-TWO-unparseable"), "second dial names B: {e2}");
+    let Err(e2) = dialer.dial().await else {
+        panic!("unparseable addr must not dial")
+    };
+    assert!(
+        e2.to_string().contains("addr-TWO-unparseable"),
+        "second dial names B: {e2}"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 2, "resolver invoked once per dial");
 }
 
@@ -307,10 +308,11 @@ async fn edge_dialer_reresolves_the_address_on_each_dial() {
 /// the same class as a bad address, so a consumer sees "peer not there", not a panic.
 #[tokio::test]
 async fn edge_dialer_maps_resolver_error_to_unavailable() {
-    let resolver: PeerResolver =
-        Arc::new(|| Box::pin(async { Err("agent said no".to_string()) }));
+    let resolver: PeerResolver = Arc::new(|| Box::pin(async { Err("agent said no".to_string()) }));
     let dialer = EdgeDialer { resolve: resolver };
-    let Err(err) = dialer.dial().await else { panic!("resolver error must not dial") };
+    let Err(err) = dialer.dial().await else {
+        panic!("resolver error must not dial")
+    };
     assert_eq!(err.status, opsapi::Status::Unavailable);
     assert!(err.to_string().contains("agent said no"), "{err}");
 }

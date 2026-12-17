@@ -25,8 +25,7 @@ use crate::auth::Timeouts;
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{
-    FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID,
-    REPO_TOKEN_PREFIX,
+    FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, REPO_TOKEN_PREFIX, USER_ID,
 };
 use crate::limiter::LOGIN_BURST;
 use crate::lore::browse::merge;
@@ -45,9 +44,16 @@ const PUBLIC_ONLY: &str = REPO_DENIED;
 const UNKNOWN: &str = "abababababababababababababababab";
 
 fn repository(hex: &str, name: &str) -> Repository {
-    let id: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+    let id: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
     let default_branch_name = "main".to_string();
-    Repository { id: Bytes::from(id), name: name.to_string(), default_branch_name, ..Default::default() }
+    Repository {
+        id: Bytes::from(id),
+        name: name.to_string(),
+        default_branch_name,
+        ..Default::default()
+    }
 }
 
 /// The user lists `SHARED` and `PRIVATE`; `lorehub.publicList` lists `SHARED` and `PUBLIC_ONLY`.
@@ -55,9 +61,16 @@ fn lore() -> FakeLore {
     let fake = FakeLore::default();
     let mut state = fake.state.lock().unwrap();
     state.repositories = vec![repository(SHARED, "shared-game"), repository(PRIVATE, "private-tools")];
-    state.public = vec![repository(SHARED, "shared-game"), repository(PUBLIC_ONLY, "public-demo")];
+    state.public = vec![
+        repository(SHARED, "shared-game"),
+        repository(PUBLIC_ONLY, "public-demo"),
+    ];
     // A branch with no revision: a repository page answers the empty page and reads no tree.
-    let main = Branch { id: Bytes::from_static(b"main-id"), name: "main".to_string(), ..Default::default() };
+    let main = Branch {
+        id: Bytes::from_static(b"main-id"),
+        name: "main".to_string(),
+        ..Default::default()
+    };
     state.branches = vec![main];
     drop(state);
     fake
@@ -81,9 +94,18 @@ async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Route
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
-    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let login = Login {
+        access_token: issuer.mint_login(),
+        refresh_token: None,
+        expires,
+    };
     let id = random_token();
-    portal.sessions.insert(id.clone(), Session::new(USER_ID.to_string(), HANDLE.to_string(), login), expires, now);
+    portal.sessions.insert(
+        id.clone(),
+        Session::new(USER_ID.to_string(), HANDLE.to_string(), login),
+        expires,
+        now,
+    );
     let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
     (app, portal, id, fake_gateway)
 }
@@ -105,7 +127,11 @@ async fn page(app: &Router, path: &str, session: Option<&str>) -> (StatusCode, S
 
 /// The bearers of every call of `method` the fake took.
 fn bearers(fake: &FakeLore, method: &str) -> Vec<String> {
-    fake.seen().into_iter().filter(|s| s.method == method).map(|s| s.bearer.unwrap_or_default()).collect()
+    fake.seen()
+        .into_iter()
+        .filter(|s| s.method == method)
+        .map(|s| s.bearer.unwrap_or_default())
+        .collect()
 }
 
 #[tokio::test]
@@ -119,8 +145,16 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     assert!(!body.contains("private-tools"), "{body}");
     assert!(body.contains("<th>Visibility</th>"), "{body}");
     // No user token, no review call: the Open merge requests cell of every row is a dash.
-    assert!(body.contains(r#"<th style="text-align: right">Open merge requests</th>"#), "{body}");
-    assert_eq!(body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#).count(), 2, "{body}");
+    assert!(
+        body.contains(r#"<th style="text-align: right">Open merge requests</th>"#),
+        "{body}"
+    );
+    assert_eq!(
+        body.matches(r#"<td style="text-align: right"><span class="dim">—</span></td><td style="text-align: right">"#)
+            .count(),
+        2,
+        "{body}"
+    );
     let calls = gateway.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].path, "/lorehub/public/repositories/list");
@@ -138,7 +172,10 @@ async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_g
     let (app, _, _, _) = portal(&issuer, &fake, true).await;
     let (status, body) = page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#), "{body}");
+    assert!(
+        body.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#),
+        "{body}"
+    );
     assert!(!body.contains(r#"aria-label="Account menu""#), "{body}");
     assert!(crate::assets::BOOT_JS.contains("var anchor = account ? (account.closest(\".acct\") || account) : null;"));
 }
@@ -151,7 +188,10 @@ async fn an_empty_public_list_lists_nothing_to_a_visitor() {
     fake.state.lock().unwrap().public.clear();
     let (status, body) = page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(!body.contains("shared-game") && !body.contains("private-tools"), "{body}");
+    assert!(
+        !body.contains("shared-game") && !body.contains("private-tools"),
+        "{body}"
+    );
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
@@ -163,11 +203,26 @@ async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     let (status, body) = page(&app, &format!("/r/{SHARED}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("hero.psd"), "the root page lists the pushed tree, past the empty page: {body}");
-    assert!(!body.contains("pin\" style=\"display: contents\""), "a visitor gets no Pin form: {body}");
-    assert!(pin_reads(&gateway).is_empty(), "a visitor's page reads no pins: {:?}", gateway.calls());
+    assert!(
+        body.contains("hero.psd"),
+        "the root page lists the pushed tree, past the empty page: {body}"
+    );
+    assert!(
+        !body.contains("pin\" style=\"display: contents\""),
+        "a visitor gets no Pin form: {body}"
+    );
+    assert!(
+        pin_reads(&gateway).is_empty(),
+        "a visitor's page reads no pins: {:?}",
+        gateway.calls()
+    );
     let read = bearers(&fake, "BranchList");
-    assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}{SHARED}-"))));
+    assert!(
+        !read.is_empty()
+            && read
+                .iter()
+                .all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}{SHARED}-")))
+    );
     assert_eq!(issuer.exchanges(), 0);
 }
 
@@ -176,15 +231,24 @@ fn with_binary_file(fake: &FakeLore) {
     {
         let mut state = fake.state.lock().unwrap();
         state.branches[0].latest = Bytes::from_static(&[1; 32]);
-        let address = Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() });
+        let address = Some(Address {
+            hash: Bytes::from_static(&[7; 32]),
+            context: Bytes::new(),
+        });
         let node = TreeNode {
             path: "hero.psd".to_string(),
             node_type: NodeType::File as i32,
             address,
             ..Default::default()
         };
-        state.tree = vec![RevisionTreeResponse { payload: Some(Payload::Node(node)) }];
-        let blob = Fragment { flags: 0, size_payload: 3, size_content: 3 };
+        state.tree = vec![RevisionTreeResponse {
+            payload: Some(Payload::Node(node)),
+        }];
+        let blob = Fragment {
+            flags: 0,
+            size_payload: 3,
+            size_content: 3,
+        };
         state.blobs.insert(vec![7; 32], (blob, vec![0xff, 0xfe, 0x00]));
     }
 }
@@ -205,7 +269,11 @@ fn hero_lock(repository: &str) -> serde_json::Value {
 
 /// The pin reads (`lorehub.pinned`) the gateway took.
 fn pin_reads(gateway: &FakeGateway) -> Vec<Call> {
-    gateway.calls().into_iter().filter(|c| c.path == "/lorehub/pins/list").collect()
+    gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path == "/lorehub/pins/list")
+        .collect()
 }
 
 /// The lock reads the gateway took, each as (path, bearer).
@@ -225,11 +293,15 @@ async fn without_query_an_anonymous_file_page_reads_its_lock_through_lore_public
     let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
-    assert_eq!(lock_reads(&gateway), [(format!("/lorehub/public/repositories/{SHARED}/locks/list"), None)]);
+    assert_eq!(
+        lock_reads(&gateway),
+        [(format!("/lorehub/public/repositories/{SHARED}/locks/list"), None)]
+    );
 }
 
 #[tokio::test]
-async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_through_lore_public_locks() {
+async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_reads_its_lock_through_lore_public_locks()
+{
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
@@ -239,18 +311,27 @@ async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_rea
     let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
-    assert_eq!(lock_reads(&gateway), [(format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None)]);
+    assert_eq!(
+        lock_reads(&gateway),
+        [(format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None)]
+    );
 
     // A repository the user holds is opened with the user's own token, so its lock is lorehub.locks'.
     let (status, _) = page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
     let reads = lock_reads(&gateway);
-    let bearer = reads.get(1).and_then(|(_, bearer)| bearer.clone()).filter(|b| b.starts_with("Bearer "));
+    let bearer = reads
+        .get(1)
+        .and_then(|(_, bearer)| bearer.clone())
+        .filter(|b| b.starts_with("Bearer "));
     assert!(bearer.is_some(), "{reads:?}");
-    assert_eq!(reads, [
-        (format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None),
-        (format!("/lorehub/repositories/{PRIVATE}/locks/list"), bearer),
-    ]);
+    assert_eq!(
+        reads,
+        [
+            (format!("/lorehub/public/repositories/{PUBLIC_ONLY}/locks/list"), None),
+            (format!("/lorehub/repositories/{PRIVATE}/locks/list"), bearer),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -262,18 +343,34 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     let route = format!("/r/{SHARED}/blob/hero.psd");
     let (status, body) = page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("Not locked") && !body.contains("/locks/lock") && !body.contains("read access"), "{body}");
+    assert!(
+        body.contains("Not locked") && !body.contains("/locks/lock") && !body.contains("read access"),
+        "{body}"
+    );
     assert!(!body.contains("Lock it before you edit"), "{body}");
 
     // Query answers another user's lock; the anonymous token reads no `lorehub.users`, so the holder goes unnamed.
     let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
-    let held = lore_wire::urc::lock::Lock { resource: Some(resource), owner: "user-bob-0123".to_string(), locked_at: None };
+    let held = lore_wire::urc::lock::Lock {
+        resource: Some(resource),
+        owner: "user-bob-0123".to_string(),
+        locked_at: None,
+    };
     fake.state.lock().unwrap().locks = vec![held];
     let (status, body) = page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("lockbox other") && body.contains("<b>Locked</b>"), "{body}");
-    assert!(!body.contains("Locked by") && !body.contains("user-bob"), "no id prefix: {body}");
-    assert!(!body.contains("/locks/release") && !body.contains("/locks/lock"), "{body}");
+    assert!(
+        body.contains("lockbox other") && body.contains("<b>Locked</b>"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("Locked by") && !body.contains("user-bob"),
+        "no id prefix: {body}"
+    );
+    assert!(
+        !body.contains("/locks/release") && !body.contains("/locks/lock"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -283,7 +380,10 @@ async fn an_anonymous_visitor_gets_one_not_found_page_for_a_private_and_an_unkno
     let (app, _, _, _) = portal(&issuer, &fake, true).await;
     let (private_status, private) = page(&app, &format!("/r/{PRIVATE}"), None).await;
     let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}"), None).await;
-    assert_eq!((private_status, unknown_status), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert_eq!(
+        (private_status, unknown_status),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+    );
     assert!(private.contains("Not found"), "{private}");
     assert_eq!(private, unknown);
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
@@ -297,12 +397,27 @@ async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_t
     let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
     let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("hero.psd"), "the root page lists the pushed tree, past the empty page: {body}");
-    assert!(!body.contains("pin\" style=\"display: contents\""), "a page read with the anonymous token has no Pin form: {body}");
-    assert!(pin_reads(&gateway).is_empty(), "a page read with the anonymous token reads no pins: {:?}", gateway.calls());
+    assert!(
+        body.contains("hero.psd"),
+        "the root page lists the pushed tree, past the empty page: {body}"
+    );
+    assert!(
+        !body.contains("pin\" style=\"display: contents\""),
+        "a page read with the anonymous token has no Pin form: {body}"
+    );
+    assert!(
+        pin_reads(&gateway).is_empty(),
+        "a page read with the anonymous token reads no pins: {:?}",
+        gateway.calls()
+    );
     assert_eq!(issuer.exchanges(), 1, "the user's exchange is tried first");
     let read = bearers(&fake, "BranchList");
-    assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}"))));
+    assert!(
+        !read.is_empty()
+            && read
+                .iter()
+                .all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}")))
+    );
     // A repository the user holds is read with the user's own token.
     let (status, _) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
@@ -337,17 +452,35 @@ async fn a_public_only_row_a_signed_in_user_cannot_read_shows_no_open_count() {
         .skip(1)
         .map(|row| {
             let cells: Vec<&str> = row.split("<td").collect();
-            let cell = cells[cells.len() - 2].split_once('>').unwrap().1.split("</td>").next().unwrap();
-            (row.contains(">public-demo<"), cell.replace(r#"<span class="dim">—</span>"#, "—"))
+            let cell = cells[cells.len() - 2]
+                .split_once('>')
+                .unwrap()
+                .1
+                .split("</td>")
+                .next()
+                .unwrap();
+            (
+                row.contains(">public-demo<"),
+                cell.replace(r#"<span class="dim">—</span>"#, "—"),
+            )
         })
         .collect();
     assert_eq!(cells.len(), 3, "{body}");
     for (public_only, cell) in cells {
         assert_eq!(cell, if public_only { "—" } else { "0" }, "{body}");
     }
-    let asked: Vec<_> = gateway.calls().into_iter().filter(|c| c.path.ends_with("/review/merge-requests/open-counts")).collect();
+    let asked: Vec<_> = gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path.ends_with("/review/merge-requests/open-counts"))
+        .collect();
     assert_eq!(asked.len(), 1, "{asked:?}");
-    let mut ids: Vec<&str> = asked[0].body["repositories"].as_array().unwrap().iter().map(|id| id.as_str().unwrap()).collect();
+    let mut ids: Vec<&str> = asked[0].body["repositories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .collect();
     ids.sort();
     let mut expected = [SHARED, PUBLIC_ONLY, PRIVATE];
     expected.sort();
@@ -366,13 +499,22 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
     assert!(!body.contains("public-demo"), "{body}");
     // The list cannot tell a public repository from a private one: no Visibility column.
     assert!(!body.contains("<th>Visibility</th>"), "{body}");
-    assert!(body.contains(crate::browse_pages::tests::STALE), "the public part left out is partial: {body}");
+    assert!(
+        body.contains(crate::browse_pages::tests::STALE),
+        "the public part left out is partial: {body}"
+    );
     let paths: Vec<_> = gateway.calls().into_iter().map(|c| c.path).collect();
-    assert!(paths.contains(&"/lorehub/public/repositories/list".to_string()), "{paths:?}");
+    assert!(
+        paths.contains(&"/lorehub/public/repositories/list".to_string()),
+        "{paths:?}"
+    );
     let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let read = bearers(&fake, "BranchList");
-    assert!(!read.is_empty() && read.iter().all(|b| !b.contains("anon-")), "{read:?}");
+    assert!(
+        !read.is_empty() && read.iter().all(|b| !b.contains("anon-")),
+        "{read:?}"
+    );
     // A public repository the user holds no grant on is not in the list: not found, as before.
     let (status, _) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -413,8 +555,14 @@ fn listed(n: u8, public: bool) -> ListedRepository {
 
 #[test]
 fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
-    let mut mine = Listing { entries: vec![listed(1, false), listed(2, false)], cut: false };
-    let public = Listing { entries: vec![listed(2, false), listed(3, false), listed(3, false)], cut: true };
+    let mut mine = Listing {
+        entries: vec![listed(1, false), listed(2, false)],
+        cut: false,
+    };
+    let public = Listing {
+        entries: vec![listed(2, false), listed(3, false), listed(3, false)],
+        cut: true,
+    };
     merge(&mut mine, public);
     let rows: Vec<_> = mine.entries.iter().map(|r| (r.id.0[0], r.public)).collect();
     assert_eq!(rows, [(1, false), (2, true), (3, true)]);
@@ -423,14 +571,37 @@ fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
 
 #[test]
 fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_row() {
-    let bare = |n: u8| ListedRepository { description: String::new(), default_branch: String::new(), ..listed(n, false) };
-    let mut mine = Listing { entries: vec![bare(1), bare(2)], cut: false };
+    let bare = |n: u8| ListedRepository {
+        description: String::new(),
+        default_branch: String::new(),
+        ..listed(n, false)
+    };
+    let mut mine = Listing {
+        entries: vec![bare(1), bare(2)],
+        cut: false,
+    };
     let mut described = listed(2, false);
     described.description = "the shared game".into();
-    merge(&mut mine, Listing { entries: vec![described], cut: false });
-    assert_eq!((mine.entries[0].default_branch.as_str(), mine.entries[0].public), ("", false));
+    merge(
+        &mut mine,
+        Listing {
+            entries: vec![described],
+            cut: false,
+        },
+    );
+    assert_eq!(
+        (mine.entries[0].default_branch.as_str(), mine.entries[0].public),
+        ("", false)
+    );
     let shared = &mine.entries[1];
-    assert_eq!((shared.description.as_str(), shared.default_branch.as_str(), shared.public), ("the shared game", "main", true));
+    assert_eq!(
+        (
+            shared.description.as_str(),
+            shared.default_branch.as_str(),
+            shared.public
+        ),
+        ("the shared game", "main", true)
+    );
 }
 
 #[test]
@@ -438,7 +609,10 @@ fn merge_fills_a_missing_last_push_and_lock_count_from_the_public_row() {
     let mut pushed = listed(1, false);
     pushed.last_push_at = Some("2026-12-01T00:00:00Z".into());
     pushed.last_push_handle = Some("Mine#0001".into());
-    let mut mine = Listing { entries: vec![pushed, listed(2, false)], cut: false };
+    let mut mine = Listing {
+        entries: vec![pushed, listed(2, false)],
+        cut: false,
+    };
     let mut public = listed(1, false);
     public.last_push_at = Some("2026-12-09T00:00:00Z".into());
     public.locks = Some(4);
@@ -446,11 +620,31 @@ fn merge_fills_a_missing_last_push_and_lock_count_from_the_public_row() {
     other.last_push_at = Some("2026-12-09T00:00:00Z".into());
     other.last_push_handle = Some("Other#0002".into());
     other.locks = Some(0);
-    merge(&mut mine, Listing { entries: vec![public, other], cut: false });
+    merge(
+        &mut mine,
+        Listing {
+            entries: vec![public, other],
+            cut: false,
+        },
+    );
     let kept = &mine.entries[0];
-    assert_eq!((kept.last_push_at.as_deref(), kept.last_push_handle.as_deref(), kept.locks), (Some("2026-12-01T00:00:00Z"), Some("Mine#0001"), Some(4)));
+    assert_eq!(
+        (
+            kept.last_push_at.as_deref(),
+            kept.last_push_handle.as_deref(),
+            kept.locks
+        ),
+        (Some("2026-12-01T00:00:00Z"), Some("Mine#0001"), Some(4))
+    );
     let filled = &mine.entries[1];
-    assert_eq!((filled.last_push_at.as_deref(), filled.last_push_handle.as_deref(), filled.locks), (Some("2026-12-09T00:00:00Z"), Some("Other#0002"), Some(0)));
+    assert_eq!(
+        (
+            filled.last_push_at.as_deref(),
+            filled.last_push_handle.as_deref(),
+            filled.locks
+        ),
+        (Some("2026-12-09T00:00:00Z"), Some("Other#0002"), Some(0))
+    );
 }
 
 #[tokio::test]
@@ -480,12 +674,18 @@ async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
     assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(over.headers()[header::RETRY_AFTER], "1");
     // A session is not limited, and the sign-in limit is its own.
-    assert_eq!(get(&app, "/repositories", Some(&session)).await.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, "/repositories", Some(&session)).await.status(),
+        StatusCode::OK
+    );
     let sign_in = Request::post("/login")
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Body::from("next=%2F"))
         .unwrap();
-    assert_eq!(app.clone().oneshot(sign_in).await.unwrap().status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        app.clone().oneshot(sign_in).await.unwrap().status(),
+        StatusCode::SEE_OTHER
+    );
 }
 
 #[tokio::test]
@@ -496,18 +696,27 @@ async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry()
     assert_eq!(PUBLIC_TTL, Duration::from_secs(60));
     let now = Instant::now();
     let first = public::repo_token(&portal, SHARED, now).await.unwrap();
-    let cached = public::repo_token(&portal, SHARED, now + Duration::from_secs(59)).await.unwrap();
+    let cached = public::repo_token(&portal, SHARED, now + Duration::from_secs(59))
+        .await
+        .unwrap();
     assert_eq!((first.as_str(), issuer.anonymous()), (cached.as_str(), 1));
     let fresh = public::repo_token(&portal, SHARED, now + PUBLIC_TTL).await.unwrap();
     assert_ne!(fresh, first);
     assert_eq!(issuer.anonymous(), 2);
 
-    issuer.set_faults(Faults { exchange_expires_in: Some(10), ..Faults::default() });
+    issuer.set_faults(Faults {
+        exchange_expires_in: Some(10),
+        ..Faults::default()
+    });
     let later = now + Duration::from_secs(120);
     let short = public::repo_token(&portal, PUBLIC_ONLY, later).await.unwrap();
-    let again = public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(9)).await.unwrap();
+    let again = public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(9))
+        .await
+        .unwrap();
     assert_eq!(short, again);
-    public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(10)).await.unwrap();
+    public::repo_token(&portal, PUBLIC_ONLY, later + Duration::from_secs(10))
+        .await
+        .unwrap();
     assert_eq!(issuer.anonymous(), 4);
     // A refusal is not cached.
     assert!(public::repo_token(&portal, PRIVATE, later).await.is_err());
@@ -533,7 +742,11 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
-    fake.state.lock().unwrap().locks = vec![lore_wire::urc::lock::Lock { resource: Some(resource), owner: "user-9".to_string(), locked_at: None }];
+    fake.state.lock().unwrap().locks = vec![lore_wire::urc::lock::Lock {
+        resource: Some(resource),
+        owner: "user-9".to_string(),
+        locked_at: None,
+    }];
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     let mut held = hero_lock(SHARED);
     held["owner_id"] = serde_json::json!("");
@@ -541,11 +754,22 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
     let (status, body) = page(&app, &format!("/r/{SHARED}/locks"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("hero.psd") && body.contains("marta.k"), "{body}");
-    assert!(!body.contains("/locks/release") && !body.contains("/locks/lock"), "{body}");
-    assert!(!body.contains("(you)") && !body.contains("user-9") && !body.contains("filter=mine"), "{body}");
+    assert!(
+        !body.contains("/locks/release") && !body.contains("/locks/lock"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("(you)") && !body.contains("user-9") && !body.contains("filter=mine"),
+        "{body}"
+    );
     let reads = lock_reads(&gateway);
     assert!(!reads.is_empty(), "{reads:?}");
-    assert!(reads.iter().all(|(path, bearer)| path == &format!("/lorehub/public/repositories/{SHARED}/locks/list") && bearer.is_none()), "{reads:?}");
+    assert!(
+        reads.iter().all(
+            |(path, bearer)| path == &format!("/lorehub/public/repositories/{SHARED}/locks/list") && bearer.is_none()
+        ),
+        "{reads:?}"
+    );
     // The Mine filter asked for by a visitor is the All page.
     let (status, mine) = page(&app, &format!("/r/{SHARED}/locks?filter=mine"), None).await;
     assert_eq!(status, StatusCode::OK, "{mine}");
@@ -559,7 +783,10 @@ async fn an_anonymous_visitor_gets_one_not_found_page_for_the_locks_of_a_private
     let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     let (private_status, private) = page(&app, &format!("/r/{PRIVATE}/locks"), None).await;
     let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}/locks"), None).await;
-    assert_eq!((private_status, unknown_status), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert_eq!(
+        (private_status, unknown_status),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+    );
     assert!(private.contains("Not found"), "{private}");
     assert_eq!(private, unknown);
     assert!(lock_reads(&gateway).is_empty());
@@ -572,12 +799,21 @@ async fn the_my_locks_page_and_both_lock_writes_still_redirect_a_visitor_to_logi
     let (app, _, _, _) = portal(&issuer, &fake, true).await;
     let response = get(&app, "/locks", None).await;
     assert!(response.status().is_redirection(), "{}", response.status());
-    assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"));
+    assert!(response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .starts_with("/login"));
     for path in [format!("/r/{SHARED}/locks/release"), format!("/r/{SHARED}/locks/lock")] {
         let request = Request::post(&path).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert!(response.status().is_redirection(), "{path}: {}", response.status());
-        assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"), "{path}");
+        assert!(
+            response.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("/login"),
+            "{path}"
+        );
     }
 }
 
@@ -588,5 +824,8 @@ async fn without_an_anonymous_client_the_locks_page_redirects_a_visitor_to_login
     let (app, _, _, _) = portal(&issuer, &fake, false).await;
     let response = get(&app, &format!("/r/{SHARED}/locks"), None).await;
     assert!(response.status().is_redirection(), "{}", response.status());
-    assert!(response.headers()[header::LOCATION].to_str().unwrap().starts_with("/login"));
+    assert!(response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .starts_with("/login"));
 }

@@ -85,7 +85,13 @@ fn manifest_declares_the_audit_log_page() {
     assert_eq!(m.entries.len(), 1);
     let nav = &m.entries[0];
     assert_eq!(
-        (nav.section.as_str(), nav.id.as_str(), nav.label.as_str(), nav.icon.as_str(), nav.page.as_str()),
+        (
+            nav.section.as_str(),
+            nav.id.as_str(),
+            nav.label.as_str(),
+            nav.icon.as_str(),
+            nav.page.as_str()
+        ),
         ("platform", "audit", "Audit log", "list", "log")
     );
     assert_eq!(nav.order, order::platform_nav::AUDIT);
@@ -93,7 +99,10 @@ fn manifest_declares_the_audit_log_page() {
 
     assert_eq!(m.pages.len(), 1);
     let page = &m.pages[0];
-    assert_eq!((page.id.as_str(), page.title.as_str(), page.subtitle.as_str()), (PAGE, TITLE, SUBTITLE));
+    assert_eq!(
+        (page.id.as_str(), page.title.as_str(), page.subtitle.as_str()),
+        (PAGE, TITLE, SUBTITLE)
+    );
     assert!(page.head_actions.is_empty());
     assert_eq!(page.layout, Layout::Stack(vec![LOG.to_string()]));
     assert_eq!(page.params, [PARAM_ACTOR, PARAM_TOPIC, PARAM_TIME]);
@@ -104,7 +113,10 @@ fn manifest_declares_the_audit_log_page() {
     let c = &m.contributions[0];
     assert_eq!((c.id.as_str(), c.title.as_str(), c.order), (LOG, "", 10));
     assert_eq!(c.point, Point::Page(PAGE.to_string()));
-    assert_eq!((c.min_role, c.cache_ttl_s, c.readonly.as_deref()), (Role::Viewer, None, None));
+    assert_eq!(
+        (c.min_role, c.cache_ttl_s, c.readonly.as_deref()),
+        (Role::Viewer, None, None)
+    );
 
     assert_eq!(m.actions.len(), 1);
     assert!(m.actions.iter().all(|a| !matches!(a.point, ActionPoint::PageHead(_))));
@@ -117,14 +129,30 @@ fn manifest_declares_the_audit_log_page() {
 fn dashboard_panel_declares_the_activity_timeline_and_its_tool() {
     let m = manifest();
     let c = &m.contributions[1];
-    assert_eq!((c.id.as_str(), c.title.as_str()), (ACTIVITY, "Recent operator activity"));
-    assert_eq!((c.point.clone(), c.order), (Point::DashboardPanel, order::dashboard_panel::AUDIT));
-    assert_eq!((c.min_role, c.cache_ttl_s, c.readonly.as_deref()), (Role::Viewer, None, None));
+    assert_eq!(
+        (c.id.as_str(), c.title.as_str()),
+        (ACTIVITY, "Recent operator activity")
+    );
+    assert_eq!(
+        (c.point.clone(), c.order),
+        (Point::DashboardPanel, order::dashboard_panel::AUDIT)
+    );
+    assert_eq!(
+        (c.min_role, c.cache_ttl_s, c.readonly.as_deref()),
+        (Role::Viewer, None, None)
+    );
 
     let tool = &m.actions[0];
-    assert_eq!((tool.id.as_str(), tool.label.as_str(), tool.icon.as_str()), (LOG_OPEN, "Audit log", "right"));
+    assert_eq!(
+        (tool.id.as_str(), tool.label.as_str(), tool.icon.as_str()),
+        (LOG_OPEN, "Audit log", "right")
+    );
     assert_eq!(tool.point, ActionPoint::PanelTool(ACTIVITY.to_string()));
-    let page = Link::Page { module: MODULE.to_string(), page: PAGE.to_string(), params: BTreeMap::new() };
+    let page = Link::Page {
+        module: MODULE.to_string(),
+        page: PAGE.to_string(),
+        params: BTreeMap::new(),
+    };
     assert_eq!(tool.then, Then::Link(page));
     assert_eq!(tool.emphasis, Emphasis::Ghost);
     assert!(tool.implemented && tool.trailing_icon);
@@ -157,10 +185,15 @@ fn activity_entries_draw_actor_action_and_meta_line() {
     let body = activity_body(&[
         activity("wallet.adjust", "user:p1", "ok"),
         activity("logout", MISSING, "ok"),
-        ActivityRow { actor: MISSING.to_string(), ..activity("x", "session", "ok") },
+        ActivityRow {
+            actor: MISSING.to_string(),
+            ..activity("x", "session", "ok")
+        },
     ]);
     assert_eq!(body.meta.as_deref(), Some("audit"));
-    let Primitive::Timeline(t) = &body.primitive else { panic!("expected a timeline") };
+    let Primitive::Timeline(t) = &body.primitive else {
+        panic!("expected a timeline")
+    };
     assert!(!t.days && !t.date_only && !t.live && t.cursor_before.is_none());
 
     let e = entries(&body);
@@ -204,18 +237,35 @@ fn activity_icon_and_tone_follow_the_action() {
         ("login-succeeded", "ip:127.0.0.1", None),
     ];
     for (action, detail, want) in tones {
-        assert_eq!(activity_tone(&activity(action, MISSING, detail)), want, "{action} {detail}");
+        assert_eq!(
+            activity_tone(&activity(action, MISSING, detail)),
+            want,
+            "{action} {detail}"
+        );
     }
     let body = activity_body(&[activity("core.events.pause", "sub", "failed: conflict")]);
-    assert_eq!((entries(&body)[0].icon.as_str(), entries(&body)[0].tone), ("zap", Some(Tone::Err)));
+    assert_eq!(
+        (entries(&body)[0].icon.as_str(), entries(&body)[0].tone),
+        ("zap", Some(Tone::Err))
+    );
 }
 
 /// H7: the pager carries the exact total, 25 rows a page and the next row's keyset
 /// position; the foot counts entries.
 #[test]
 fn page_info_carries_the_total_and_the_cursor() {
-    let next = LogCursor { at_us: 1_732_400_000_000_000, id: 42 };
-    let body = log_body(LogPage { rows: vec![row(1, "marta.k", "admin.action")], next: Some(next) }, 1204, Vec::new());
+    let next = LogCursor {
+        at_us: 1_732_400_000_000_000,
+        id: 42,
+    };
+    let body = log_body(
+        LogPage {
+            rows: vec![row(1, "marta.k", "admin.action")],
+            next: Some(next),
+        },
+        1204,
+        Vec::new(),
+    );
     let t = table(&body);
     assert_eq!(t.page.total, Some(1204));
     assert_eq!(t.page.size, 25);
@@ -226,10 +276,30 @@ fn page_info_carries_the_total_and_the_cursor() {
     assert_eq!(t.search_placeholder.as_deref(), Some(SEARCH_PLACEHOLDER));
     assert!(!t.selectable);
 
-    let last = log_body(LogPage { rows: Vec::new(), next: None }, 0, Vec::new());
-    assert_eq!((table(&last).page.next_cursor.as_deref(), table(&last).page.total), (None, Some(0)));
+    let last = log_body(
+        LogPage {
+            rows: Vec::new(),
+            next: None,
+        },
+        0,
+        Vec::new(),
+    );
+    assert_eq!(
+        (table(&last).page.next_cursor.as_deref(), table(&last).page.total),
+        (None, Some(0))
+    );
 
-    for bad in ["", "12", ".1", "1.", "a.1", "1.b", "-1.2", "1.2.3", "99999999999999999999.1"] {
+    for bad in [
+        "",
+        "12",
+        ".1",
+        "1.",
+        "a.1",
+        "1.b",
+        "-1.2",
+        "1.2.3",
+        "99999999999999999999.1",
+    ] {
         assert_eq!(parse_cursor(bad).unwrap_err().status, Status::Invalid, "{bad:?}");
     }
 }
@@ -237,7 +307,14 @@ fn page_info_carries_the_total_and_the_cursor() {
 /// H9: only Time carries a sort arrow (newest first); only Detail wraps.
 #[test]
 fn columns_sort_on_time_only() {
-    let body = log_body(LogPage { rows: Vec::new(), next: None }, 0, Vec::new());
+    let body = log_body(
+        LogPage {
+            rows: Vec::new(),
+            next: None,
+        },
+        0,
+        Vec::new(),
+    );
     let t = table(&body);
     let keys: Vec<&str> = t.columns.iter().map(|c| c.key.as_str()).collect();
     assert_eq!(keys, ["time", "actor", "topic", "action", "target", "detail"]);
@@ -252,14 +329,31 @@ fn columns_sort_on_time_only() {
 /// `system` and a missing login are plain tags.
 #[test]
 fn operator_actor_links_to_the_actor_filtered_page() {
-    let rows = vec![row(3, "marta.k", "admin.action"), row(2, SYSTEM_ACTOR, "wallet.changed"), row(1, MISSING, "admin.action")];
+    let rows = vec![
+        row(3, "marta.k", "admin.action"),
+        row(2, SYSTEM_ACTOR, "wallet.changed"),
+        row(1, MISSING, "admin.action"),
+    ];
     let body = log_body(LogPage { rows, next: None }, 3, Vec::new());
     let t = table(&body);
 
     let kinds: Vec<CellKind> = t.rows[0].cells.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, [CellKind::Mono, CellKind::User, CellKind::Ref, CellKind::Mono, CellKind::Mono, CellKind::Dim]);
+    assert_eq!(
+        kinds,
+        [
+            CellKind::Mono,
+            CellKind::User,
+            CellKind::Ref,
+            CellKind::Mono,
+            CellKind::Mono,
+            CellKind::Dim
+        ]
+    );
     let values: Vec<&str> = t.rows[0].cells.iter().map(|c| c.value.as_str()).collect();
-    assert_eq!(values, ["10:00:00", "marta.k", "admin.action", "wallet.credit", "user:p1", "ok"]);
+    assert_eq!(
+        values,
+        ["10:00:00", "marta.k", "admin.action", "wallet.credit", "user:p1", "ok"]
+    );
     let want = Link::Page {
         module: "audit".to_string(),
         page: "log".to_string(),
@@ -272,15 +366,30 @@ fn operator_actor_links_to_the_actor_filtered_page() {
         assert!(r.cells[1].link.is_none());
     }
     // No row opens anything: no entity, no row actions.
-    assert!(t.rows.iter().all(|r| r.entity.is_none() && r.actions.is_empty() && r.item.is_none()));
-    assert!(t.rows.iter().flat_map(|r| &r.cells).filter(|c| c.kind != CellKind::User).all(|c| c.link.is_none()));
+    assert!(t
+        .rows
+        .iter()
+        .all(|r| r.entity.is_none() && r.actions.is_empty() && r.item.is_none()));
+    assert!(t
+        .rows
+        .iter()
+        .flat_map(|r| &r.cells)
+        .filter(|c| c.kind != CellKind::User)
+        .all(|c| c.link.is_none()));
 }
 
 /// The toolbar: Topic over the logged topics, Actor over the store's options only, and the
 /// inert Time chip (A6).
 #[test]
 fn toolbar_offers_topic_actor_and_time() {
-    let body = log_body(LogPage { rows: Vec::new(), next: None }, 0, vec!["marta.k".into(), SYSTEM_ACTOR.into()]);
+    let body = log_body(
+        LogPage {
+            rows: Vec::new(),
+            next: None,
+        },
+        0,
+        vec!["marta.k".into(), SYSTEM_ACTOR.into()],
+    );
     let t = table(&body);
     let keys: Vec<&str> = t.filters.iter().map(|f| f.key.as_str()).collect();
     assert_eq!(keys, [PARAM_TOPIC, PARAM_ACTOR, PARAM_TIME]);
@@ -327,13 +436,19 @@ fn cursor_past_the_largest_at_is_refused() {
 
 async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
-    Audit::new().migrate(&Context::with_db(pool.clone())).await.expect("migrate audit schema");
+    Audit::new()
+        .migrate(&Context::with_db(pool.clone()))
+        .await
+        .expect("migrate audit schema");
     Some(pool)
 }
 
 /// A per-test-unique marker, placed in every fixture so a search finds only them.
 async fn marker(pool: &PgPool) -> String {
-    sqlx::query_scalar("SELECT 'mk' || replace(gen_random_uuid()::text, '-', '')").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT 'mk' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// Inserts one ledger row `age_s` seconds old and returns its id.
@@ -351,7 +466,11 @@ async fn insert(pool: &PgPool, topic: &str, payload: &Value, age_s: f64) -> i64 
 }
 
 async fn delete(pool: &PgPool, ids: &[i64]) {
-    sqlx::query("DELETE FROM audit.log WHERE id = ANY($1)").bind(ids).execute(pool).await.unwrap();
+    sqlx::query("DELETE FROM audit.log WHERE id = ANY($1)")
+        .bind(ids)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 /// A case's page params and the targets it draws, newest first.
@@ -372,9 +491,27 @@ async fn filter_params_narrow_the_page_and_the_total() {
     let op = format!("op-{m}");
     let (t1, t2, t3) = (format!("user:a-{m}"), format!("user:b-{m}"), format!("group:c-{m}"));
     let (t1, t2, t3) = (t1.as_str(), t2.as_str(), t3.as_str());
-    let r1 = insert(&pool, "admin.action", &json!({"actor": op, "action": "wallet.credit", "target": t1, "detail": "ok"}), 30.0).await;
-    let r2 = insert(&pool, "admin.action", &json!({"actor": "someone-else", "action": "x", "target": t2, "detail": "ok"}), 20.0).await;
-    let r3 = insert(&pool, "group.created", &json!({"group_id": format!("c-{m}"), "name": "g", "creator_id": "c", "join_policy": "open"}), 10.0).await;
+    let r1 = insert(
+        &pool,
+        "admin.action",
+        &json!({"actor": op, "action": "wallet.credit", "target": t1, "detail": "ok"}),
+        30.0,
+    )
+    .await;
+    let r2 = insert(
+        &pool,
+        "admin.action",
+        &json!({"actor": "someone-else", "action": "x", "target": t2, "detail": "ok"}),
+        20.0,
+    )
+    .await;
+    let r3 = insert(
+        &pool,
+        "group.created",
+        &json!({"group_id": format!("c-{m}"), "name": "g", "creator_id": "c", "join_policy": "open"}),
+        10.0,
+    )
+    .await;
     let p = AuditAdmin::new(pool.clone());
 
     let ghost = format!("ghost-{m}");
@@ -413,12 +550,25 @@ async fn search_is_trimmed_and_caps_are_inclusive() {
     let m = marker(&pool).await;
     let op = format!("op-{m}");
     let target = format!("user:{m}");
-    let id = insert(&pool, "admin.action", &json!({"actor": op, "action": "a", "target": target, "detail": "ok"}), 0.0).await;
+    let id = insert(
+        &pool,
+        "admin.action",
+        &json!({"actor": op, "action": "a", "target": target, "detail": "ok"}),
+        0.0,
+    )
+    .await;
     let p = AuditAdmin::new(pool.clone());
     let padded = p.panel(log_query(&format!("  {m}  "), &[])).await;
-    let blank = p.panel(log_query(&" ".repeat(MAX_NEEDLE_BYTES + 1), &[(PARAM_ACTOR, op.as_str())])).await;
+    let blank = p
+        .panel(log_query(
+            &" ".repeat(MAX_NEEDLE_BYTES + 1),
+            &[(PARAM_ACTOR, op.as_str())],
+        ))
+        .await;
     let at_cap_search = p.panel(log_query(&"x".repeat(MAX_NEEDLE_BYTES), &[])).await;
-    let at_cap_actor = p.panel(log_query("", &[(PARAM_ACTOR, "a".repeat(MAX_ACTOR_BYTES).as_str())])).await;
+    let at_cap_actor = p
+        .panel(log_query("", &[(PARAM_ACTOR, "a".repeat(MAX_ACTOR_BYTES).as_str())]))
+        .await;
     delete(&pool, &[id]).await;
 
     assert_eq!(ids_and_total(&padded.unwrap()), (vec![target.clone()], Some(1)));
@@ -441,7 +591,12 @@ async fn cursor_walks_to_the_next_page() {
     let p = AuditAdmin::new(pool.clone());
     let first = p.panel(log_query(&m, &[])).await;
     let cursor = first.as_ref().ok().and_then(|b| table(b).page.next_cursor.clone());
-    let second = p.panel(PanelQuery { cursor: cursor.clone(), ..log_query(&m, &[]) }).await;
+    let second = p
+        .panel(PanelQuery {
+            cursor: cursor.clone(),
+            ..log_query(&m, &[])
+        })
+        .await;
     delete(&pool, &ids).await;
 
     let (first_targets, first_total) = ids_and_total(first.as_ref().unwrap());
@@ -455,7 +610,12 @@ async fn cursor_walks_to_the_next_page() {
     assert_eq!(second_total, Some(26));
     assert!(table(&second).page.next_cursor.is_none());
 
-    let bad = p.panel(PanelQuery { cursor: Some("x.1".into()), ..log_query(&m, &[]) }).await;
+    let bad = p
+        .panel(PanelQuery {
+            cursor: Some("x.1".into()),
+            ..log_query(&m, &[])
+        })
+        .await;
     assert_eq!(bad.unwrap_err().status, Status::Invalid);
 }
 

@@ -12,13 +12,20 @@ use super::support::*;
 #[test]
 fn with_tls_sets_the_front_and_default_is_off() {
     let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None);
-    assert_eq!(cfg.tls, TlsFronts::default(), "TLS is opt-in; every existing process stays plain");
+    assert_eq!(
+        cfg.tls,
+        TlsFronts::default(),
+        "TLS is opt-in; every existing process stays plain"
+    );
 
     let front = TlsFront::Files {
         cert: std::path::PathBuf::from("c.pem"),
         key: std::path::PathBuf::from("k.pem"),
     };
-    let cfg = cfg.without_db().with_tls(TlsFronts { https: Some(front.clone()), client_files: None });
+    let cfg = cfg.without_db().with_tls(TlsFronts {
+        https: Some(front.clone()),
+        client_files: None,
+    });
     assert_eq!(cfg.tls.https, Some(front));
     // The other builder opt-outs survive alongside it.
     assert_eq!(cfg.database_url, None);
@@ -40,16 +47,8 @@ async fn serve_https_files_serves_router_and_drains_on_signal() {
     let (sig_tx, sig_rx) = tokio::sync::watch::channel(false);
     let (front, _) = resolve_https_tls(Some(&TlsFront::Files { cert, key })).unwrap();
     let front = front.expect("files mode resolves an HTTPS front");
-    let server = tokio::spawn(async move {
-        serve_https(
-            front,
-            &bind,
-            router,
-            std::time::Duration::from_secs(2),
-            sig_rx,
-        )
-        .await
-    });
+    let server =
+        tokio::spawn(async move { serve_https(front, &bind, router, std::time::Duration::from_secs(2), sig_rx).await });
 
     let client = tls_client(&cert_pem);
     let resp = get_when_up(&client, &format!("https://127.0.0.1:{port}/hello")).await;
@@ -80,10 +79,12 @@ async fn run_with_tls_files_serves_https() {
     let (cert, key, cert_pem) = mint_localhost_cert("run");
     let port = free_port();
 
-    let mut cfg =
-        Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
+    let mut cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
-    let cfg = cfg.with_tls(TlsFronts { https: Some(TlsFront::Files { cert, key }), client_files: None });
+    let cfg = cfg.with_tls(TlsFronts {
+        https: Some(TlsFront::Files { cert, key }),
+        client_files: None,
+    });
 
     tokio::select! {
         res = run(cfg, Vec::new(), None, None) => panic!("server exited early: {res:?}"),
@@ -95,4 +96,3 @@ async fn run_with_tls_files_serves_https() {
         } => {}
     }
 }
-

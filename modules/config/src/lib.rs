@@ -32,7 +32,6 @@
 //! reader trait, resolved via `registry::key("config", "reader")`) and
 //! `configevents` (the `config.changed` event) — never on this crate.
 
-
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -46,8 +45,7 @@ mod store;
 /// Fallback DSN — same default as the shared pool. Test-only now that the module owns
 /// no listener connection (the lazy-pool unit tests never issue a query).
 #[cfg(test)]
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// The broadcast-invalidation channel the `config.settings` write trigger `pg_notify`s
 /// and every config cache LISTENs on for its authoritative refresh.
@@ -219,9 +217,8 @@ $$;"#;
 /// [`SCHEMA_TEMPLATE_DDL`] with the history bound filled in from [`store::MAX_REVISIONS`], the
 /// one source of N, so the trigger's trim and the panel's read cannot drift. The trigger
 /// function is `CREATE OR REPLACE`, so an existing database picks the trim up on boot.
-static SCHEMA_DDL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    SCHEMA_TEMPLATE_DDL.replace("@MAX_REVISIONS@", &store::MAX_REVISIONS.to_string())
-});
+static SCHEMA_DDL: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| SCHEMA_TEMPLATE_DDL.replace("@MAX_REVISIONS@", &store::MAX_REVISIONS.to_string()));
 
 /// The writer [`Service::set`] and [`Service::set_tx`] record in `config.setting_history`.
 pub(crate) const SYSTEM_WRITER: &str = "system";
@@ -268,9 +265,7 @@ CREATE TRIGGER settings_notify
 async fn seed_history_contract(pool: &PgPool) -> anyhow::Result<()> {
     let contract = configevents::CHANGED.contract();
     let (policy, days): (&str, i32) = match contract.history {
-        bus::HistoryPolicy::MinRetention { days } => {
-            ("min_retention", i32::try_from(days).unwrap_or(i32::MAX))
-        }
+        bus::HistoryPolicy::MinRetention { days } => ("min_retention", i32::try_from(days).unwrap_or(i32::MAX)),
         bus::HistoryPolicy::KeepForever => ("keep_forever", 7),
     };
     let version = i32::try_from(contract.version)?;
@@ -383,13 +378,7 @@ impl Service {
     /// `config.settings` triggers are FOR EACH ROW, so each upsert still stamps its own
     /// revision + `pg_notify`s + appends its own durable `config.changed` event — all
     /// made visible atomically at commit.
-    pub async fn set_tx(
-        &self,
-        conn: &mut PgConnection,
-        ns: &str,
-        key: &str,
-        value: &str,
-    ) -> anyhow::Result<()> {
+    pub async fn set_tx(&self, conn: &mut PgConnection, ns: &str, key: &str, value: &str) -> anyhow::Result<()> {
         validate_ident(ns, key)?;
         sqlx::query(sqlx::AssertSqlSafe(UPSERT_SQL.as_str()))
             .bind(ns)
@@ -459,11 +448,7 @@ async fn load_snapshot_from(pool: &PgPool) -> anyhow::Result<(i64, Vec<Setting>)
     let settings = rows
         .into_iter()
         .filter_map(|(_, ns, key, value)| match (ns, key, value) {
-            (Some(namespace), Some(key), Some(value)) => Some(Setting {
-                namespace,
-                key,
-                value,
-            }),
+            (Some(namespace), Some(key), Some(value)) => Some(Setting { namespace, key, value }),
             _ => None, // the no-settings LEFT JOIN row (NULL setting columns)
         })
         .collect();
@@ -547,9 +532,7 @@ impl Default for Config {
 
 impl Config {
     pub fn new() -> Config {
-        Config {
-            svc: OnceLock::new(),
-        }
+        Config { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -579,10 +562,8 @@ impl Module for Config {
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("config.register ran twice"))?;
-        ctx.registry().provide::<dyn configapi::Config>(
-            registry::key("config", "reader"),
-            svc as Arc<dyn configapi::Config>,
-        );
+        ctx.registry()
+            .provide::<dyn configapi::Config>(registry::key("config", "reader"), svc as Arc<dyn configapi::Config>);
         Ok(())
     }
 
@@ -595,9 +576,7 @@ impl Module for Config {
     /// migrate (structural in `app::run`, #8), so `asyncevents.history_contracts`
     /// already exists.
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("config requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("config requires a DB pool"))?;
         Ddl::new(pool)
             .sql(&SCHEMA_DDL)
             .trigger("config.settings", "settings_stamp", SETTINGS_STAMP_TRIGGER_DDL)

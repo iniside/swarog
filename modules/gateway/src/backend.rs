@@ -26,12 +26,7 @@ use opsapi::{Caller, Error, Identity, LocalInvoker, Operation};
 /// `LocalBackend` and a `RemoteBackend` are interchangeable by construction.
 #[async_trait]
 pub trait OperationBackend: Send + Sync {
-    async fn invoke(
-        &self,
-        op: &Operation,
-        identity: Identity,
-        req: Vec<u8>,
-    ) -> Result<Vec<u8>, Error>;
+    async fn invoke(&self, op: &Operation, identity: Identity, req: Vec<u8>) -> Result<Vec<u8>, Error>;
 }
 
 /// Dispatches an operation to its provider IN-PROCESS. Holds the method-name →
@@ -49,17 +44,13 @@ impl LocalBackend {
 
 #[async_trait]
 impl OperationBackend for LocalBackend {
-    async fn invoke(
-        &self,
-        op: &Operation,
-        identity: Identity,
-        req: Vec<u8>,
-    ) -> Result<Vec<u8>, Error> {
+    async fn invoke(&self, op: &Operation, identity: Identity, req: Vec<u8>) -> Result<Vec<u8>, Error> {
         // A missing invoker is a wiring bug (a route was bound with no provider
         // registered in this process) surfaced as an error rather than a silent nil.
-        let inv = self.invokers.get(&op.method).ok_or_else(|| {
-            Error::internal(format!("gateway: no local invoker for operation {:?}", op.method))
-        })?;
+        let inv = self
+            .invokers
+            .get(&op.method)
+            .ok_or_else(|| Error::internal(format!("gateway: no local invoker for operation {:?}", op.method)))?;
         inv(identity, req).await
     }
 }
@@ -81,12 +72,7 @@ impl RemoteBackend {
 
 #[async_trait]
 impl OperationBackend for RemoteBackend {
-    async fn invoke(
-        &self,
-        op: &Operation,
-        identity: Identity,
-        req: Vec<u8>,
-    ) -> Result<Vec<u8>, Error> {
+    async fn invoke(&self, op: &Operation, identity: Identity, req: Vec<u8>) -> Result<Vec<u8>, Error> {
         // The error returned here is a TRANSPORT failure, returned verbatim: a completed
         // op's DOMAIN status (404/403/…) rides inside the returned bytes and is decoded by
         // the gateway's `encode`, exactly as on the Local path. `Caller::call` maps most

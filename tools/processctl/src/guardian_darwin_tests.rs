@@ -95,11 +95,7 @@ fn spawn_testee(target: &str, args: &[&str]) -> Testee {
 
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--exact",
-            "guardian::darwin_tests::guardian_testee",
-            "--nocapture",
-        ])
+        .args(["--exact", "guardian::darwin_tests::guardian_testee", "--nocapture"])
         .env("PROCESSCTL_GUARDIAN_TESTEE", "1")
         .env("PROCESSCTL_GT_TARGET", target)
         .env("PROCESSCTL_GT_ARGS", args.join("\u{1f}"))
@@ -216,10 +212,7 @@ fn group_kill_reaches_a_forked_descendant() {
     // get its own process group — the backgrounded sleep stays in the TARGET's
     // group. That is exactly why the guardian's `kill(-pgid)` reaches it and this
     // test is valid: the shell records the child's pid and waits.
-    let script = format!(
-        "sleep 30 & echo $! > {}; wait",
-        pidfile.to_string_lossy()
-    );
+    let script = format!("sleep 30 & echo $! > {}; wait", pidfile.to_string_lossy());
     let mut testee = spawn_testee("/bin/sh", &["-c", &script]);
     let root = testee.target_pid;
 
@@ -441,10 +434,7 @@ fn setsid_escapee_survives_group_kill() {
         my $pid = fork();\
         if ($pid == 0) { setsid(); open(my $f, '>', $pf) or die; print $f $$; close($f); sleep 300; exit 0; }\
         sleep 300;";
-    let mut testee = spawn_testee(
-        "/usr/bin/perl",
-        &["-e", script, pidfile.to_str().unwrap()],
-    );
+    let mut testee = spawn_testee("/usr/bin/perl", &["-e", script, pidfile.to_str().unwrap()]);
     let root = testee.target_pid;
 
     let deadline = Instant::now() + Duration::from_secs(10);

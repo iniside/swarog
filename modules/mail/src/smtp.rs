@@ -118,13 +118,8 @@ impl SmtpSender {
     /// Construction is PURE — no socket, no DNS (constraint #8). `relay`/`starttls_relay`
     /// only build TLS parameters from the host name; the first packet is sent by
     /// [`Sender::send`].
-    pub fn new(
-        settings: &SmtpSettings,
-        from: &str,
-        connect_timeout: Duration,
-    ) -> anyhow::Result<SmtpSender> {
-        let from = parse_address(from)
-            .map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
+    pub fn new(settings: &SmtpSettings, from: &str, connect_timeout: Duration) -> anyhow::Result<SmtpSender> {
+        let from = parse_address(from).map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
         let mut builder = match settings.tls {
             TlsMode::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&settings.host),
             TlsMode::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(&settings.host),
@@ -134,10 +129,7 @@ impl SmtpSender {
             .timeout(Some(connect_timeout))
             .hello_name(ClientId::Domain(hello_domain(&from)));
         if let Some((username, password)) = &settings.credentials {
-            builder = builder.credentials(Credentials::new(
-                username.clone(),
-                password.expose().to_string(),
-            ));
+            builder = builder.credentials(Credentials::new(username.clone(), password.expose().to_string()));
         }
         Ok(SmtpSender {
             transport: builder.build(),
@@ -162,8 +154,7 @@ impl SmtpSender {
         from: &str,
         connect_timeout: Duration,
     ) -> anyhow::Result<SmtpSender> {
-        let from = parse_address(from)
-            .map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
+        let from = parse_address(from).map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
         let transport = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
             .port(port)
             .timeout(Some(connect_timeout))
@@ -189,8 +180,7 @@ impl SmtpSender {
     ) -> anyhow::Result<SmtpSender> {
         use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 
-        let from = parse_address(from)
-            .map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
+        let from = parse_address(from).map_err(|reason| anyhow::anyhow!("the envelope sender {reason}"))?;
         let params = TlsParameters::builder(host.to_string())
             .certificate_store(CertificateStore::None)
             .add_root_certificate(Certificate::from_pem(root_pem)?)
@@ -236,8 +226,7 @@ impl SmtpSender {
     /// Such a row will never be accepted by any relay, which is why the caller maps this to
     /// the permanent arm.
     fn build_message(&self, m: &Outgoing<'_>) -> anyhow::Result<Message> {
-        let to = parse_address(m.to)
-            .map_err(|reason| anyhow::anyhow!("recipient {reason}"))?;
+        let to = parse_address(m.to).map_err(|reason| anyhow::anyhow!("recipient {reason}"))?;
         Ok(Message::builder()
             .from(self.from.clone())
             .to(Mailbox::new(None, to))

@@ -143,9 +143,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use processctl::{
-    OutputDestination, OwnedChild, ProcessGroupPolicy, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
-};
+use processctl::{OutputDestination, OwnedChild, ProcessGroupPolicy, ShutdownPolicy, SpawnSpec, WorkspaceLayout};
 
 use crate::model::Outcome;
 use crate::runner::{self, Context};
@@ -161,8 +159,7 @@ use crate::stages::fake_http;
 /// first spawn. This bound exists so a wedged boot fails the stage instead of hanging
 /// the run — it is a hang guard with headroom, never a stopwatch.
 fn boot_deadline(service_count: usize) -> Duration {
-    Duration::from_secs(service_count as u64 * weles::supervisor::HEALTH_DEADLINE.as_secs())
-        + Duration::from_secs(60)
+    Duration::from_secs(service_count as u64 * weles::supervisor::HEALTH_DEADLINE.as_secs()) + Duration::from_secs(60)
 }
 
 /// Teardown budget for `weles up`: Ctrl-Break/SIGTERM, then force. DERIVED from the
@@ -322,8 +319,13 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
         })?;
-        let readyz =
-            wait_ready(&mut fleet, &runtime, &client, &base, boot_deadline(fleet_def.services.len()))?;
+        let readyz = wait_ready(
+            &mut fleet,
+            &runtime,
+            &client,
+            &base,
+            boot_deadline(fleet_def.services.len()),
+        )?;
         // Only ask the rest if the fleet is up: probing a fleet that never
         // booted produces three findings for one fact.
         let (leaderboard, passthrough, swap) = if readyz == Ok(200) {
@@ -340,7 +342,12 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
             // future manifest reorder or a new passthrough cannot reopen this race.
             wait_fleet_serving(&mut fleet, &runtime, &client, &fleet_def.services)?;
             (
-                get(&runtime, &client, &format!("{base}/leaderboard"), &[("X-Api-Key", DEV_KEY)]),
+                get(
+                    &runtime,
+                    &client,
+                    &format!("{base}/leaderboard"),
+                    &[("X-Api-Key", DEV_KEY)],
+                ),
                 get(&runtime, &client, &format!("{base}/admin/login"), &[]),
                 // The used-vs-fetched half, against the stage's own agent — it
                 // needs the real peers and the real CA, so it runs HERE, inside
@@ -354,7 +361,13 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
                 Err(NOT_PROBED.to_string()),
             )
         };
-        Ok(Observed { decoy, readyz, leaderboard, passthrough, swap })
+        Ok(Observed {
+            decoy,
+            readyz,
+            leaderboard,
+            passthrough,
+            swap,
+        })
     })();
     let stopped = fleet.shutdown(fleet_shutdown_policy(fleet_def.services.len()));
     drop(fleet);
@@ -791,10 +804,8 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     // for — and the drift would show up as this stage failing to prove anything,
     // which is the worst possible place for it.
     let real = weles::manifest::PeerAddrs::from_fleet(&input.services);
-    let origin = fake_http::FakeHttp::start(|_route, _body| {
-        (200, ORIGIN_MARKER.as_bytes().to_vec())
-    })
-    .context("start the fake admin origin")?;
+    let origin = fake_http::FakeHttp::start(|_route, _body| (200, ORIGIN_MARKER.as_bytes().to_vec()))
+        .context("start the fake admin origin")?;
     // TWO sockets the stage OWNS and never serves QUIC on — the round-robin /
     // replica shape. `leaderboard`'s edge is answered as a SET of two instances,
     // both stage-owned ports no default could be, so a MANAGED gateway that
@@ -803,8 +814,7 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     // second silent. Held for the whole probe: dropping either frees the port the
     // agent advertised for it.
     let edge = UdpSocket::bind(("127.0.0.1", 0)).context("bind the first fake edge port")?;
-    let edge_second =
-        UdpSocket::bind(("127.0.0.1", 0)).context("bind the second fake edge port")?;
+    let edge_second = UdpSocket::bind(("127.0.0.1", 0)).context("bind the second fake edge port")?;
     for socket in [&edge, &edge_second] {
         socket
             .set_read_timeout(Some(EDGE_DIAL_WAIT))
@@ -825,20 +835,15 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
             vec![edge_addr.clone(), edge_second_addr.clone()],
         ),
     ];
-    let agent = fake_http::FakeHttp::start(move |route, body| {
-        agent_answer(route, body, &swaps, &real)
-    })
-    .context("start the fake agent")?;
+    let agent = fake_http::FakeHttp::start(move |route, body| agent_answer(route, body, &swaps, &real))
+        .context("start the fake agent")?;
 
     let http_port = dead_port()?;
     let client_port = dead_udp_port()?;
     let edge_port = dead_udp_port()?;
     let base = format!("http://127.0.0.1:{http_port}");
     let mut environment = input.environment.clone();
-    environment.insert(
-        "ORCHESTRATOR_URL".into(),
-        format!("http://127.0.0.1:{}", agent.port()),
-    );
+    environment.insert("ORCHESTRATOR_URL".into(), format!("http://127.0.0.1:{}", agent.port()));
     // Its OWN ports: the fleet's gateway holds 8082, the client plane's 9100, and — since
     // the front serves the push backplane's inbound face — the internal edge's 9013.
     // EDGE_ADDR must be stated: its default is `:9000`, which characters-svc is holding in
@@ -849,14 +854,8 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
     environment.insert("TLS_MODE".into(), "off".into());
     // The mTLS material weles minted for this fleet — without it the stubs cannot
     // dial the real peers, and the key check would never reach apikeys-svc.
-    environment.insert(
-        "EDGE_CA_CERT".into(),
-        input.ca_cert.to_string_lossy().into_owned(),
-    );
-    environment.insert(
-        "EDGE_CA_KEY".into(),
-        input.ca_key.to_string_lossy().into_owned(),
-    );
+    environment.insert("EDGE_CA_CERT".into(), input.ca_cert.to_string_lossy().into_owned());
+    environment.insert("EDGE_CA_KEY".into(), input.ca_key.to_string_lossy().into_owned());
 
     let mut child = OwnedChild::spawn(SpawnSpec {
         label: "verify-weles-managed-gateway-swap".into(),
@@ -887,8 +886,8 @@ fn swap_probe(input: &SwapInput) -> Result<SwapProbe> {
                 edge_second_dialled: false,
             });
         }
-        let origin_marker = body_of(&runtime, &client, &format!("{base}/admin/login"), &[])
-            .map(|body| body.contains(ORIGIN_MARKER));
+        let origin_marker =
+            body_of(&runtime, &client, &format!("{base}/admin/login"), &[]).map(|body| body.contains(ORIGIN_MARKER));
         // Drive ONE request, THEN look for the datagrams. The single request is
         // what triggers the pool's first refresh, which builds a per-instance
         // connection + probe for EVERY resolved instance; each probe then dials its
@@ -960,10 +959,7 @@ fn agent_answer(
         Err(error) => {
             return (
                 400,
-                weles::agentapi::drift_probe_encode_error_response(
-                    weles::agentapi::ErrorCode::BadRequest,
-                    &error,
-                ),
+                weles::agentapi::drift_probe_encode_error_response(weles::agentapi::ErrorCode::BadRequest, &error),
             )
         }
     };
@@ -1055,9 +1051,7 @@ fn wait_ready(
             return Ok(Ok(200));
         }
         if Instant::now() >= deadline {
-            return Ok(Err(
-                "the gateway did not answer /readyz within its boot deadline".into()
-            ));
+            return Ok(Err("the gateway did not answer /readyz within its boot deadline".into()));
         }
         std::thread::sleep(PROBE_INTERVAL);
     }
@@ -1176,12 +1170,7 @@ fn body_of(
         .map_err(|error: String| format!("{url}: {error}"))
 }
 
-fn get(
-    runtime: &tokio::runtime::Runtime,
-    client: &reqwest::Client,
-    url: &str,
-    headers: &[(&str, &str)],
-) -> Probe {
+fn get(runtime: &tokio::runtime::Runtime, client: &reqwest::Client, url: &str, headers: &[(&str, &str)]) -> Probe {
     runtime
         .block_on(async {
             let mut request = client.get(url);

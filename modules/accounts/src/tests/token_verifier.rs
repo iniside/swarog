@@ -18,9 +18,16 @@ fn resource_audience() -> String {
 }
 
 fn answer(audience: &str) -> ResourceAnswer {
-    let grant = ResourceGrant { resource_id: "urc-*".to_string(), permission: vec!["read".to_string()] };
+    let grant = ResourceGrant {
+        resource_id: "urc-*".to_string(),
+        permission: vec!["read".to_string()],
+    };
     let root_domains = vec!["lore.example".to_string()];
-    ResourceAnswer { audience: audience.to_string(), root_domains, grant: Some(grant) }
+    ResourceAnswer {
+        audience: audience.to_string(),
+        root_domains,
+        grant: Some(grant),
+    }
 }
 
 /// A new user registered through a public client of `audience`, so its login token carries
@@ -28,12 +35,18 @@ fn answer(audience: &str) -> ResourceAnswer {
 async fn login(pool: &PgPool, svc: &Service, audience: &str) -> (Session, String) {
     let client_id = insert_client_for(pool, &[PASSWORD], audience, &[]).await;
     let email = format!("verifier-{}@test.local", suffix().to_ascii_lowercase());
-    let session = svc.register(email, "pw".into(), "Verifier".into(), client_id.clone()).await.unwrap();
+    let session = svc
+        .register(email, "pw".into(), "Verifier".into(), client_id.clone())
+        .await
+        .unwrap();
     (session, client_id)
 }
 
 fn user(id: &str) -> Option<VerifiedSubject> {
-    Some(VerifiedSubject { kind: SubjectKind::User, id: id.to_string() })
+    Some(VerifiedSubject {
+        kind: SubjectKind::User,
+        id: id.to_string(),
+    })
 }
 
 async fn verify(svc: &Service, token: &str, audiences: &[&str]) -> Option<VerifiedSubject> {
@@ -54,11 +67,13 @@ async fn revoke(pool: &PgPool, column: &str, id: &str) {
 }
 
 async fn unrevoke(pool: &PgPool, column: &str, id: &str) {
-    sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM accounts.token_revocations WHERE {column}::text = $1")))
-        .bind(id)
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM accounts.token_revocations WHERE {column}::text = $1"
+    )))
+    .bind(id)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 /// A login token verifies for its client's audience, among others, as its user; an exchanged
@@ -87,7 +102,10 @@ async fn a_login_and_an_exchanged_token_verify_as_their_user() {
     delete_client(&pool, &client_id).await;
     assert_eq!(login_subject, user(&session.user_id));
     assert_eq!(exchanged_subject, user(&session.user_id));
-    assert_eq!(exchanged_elsewhere, None, "an exchanged token verifies only for its own audience");
+    assert_eq!(
+        exchanged_elsewhere, None,
+        "an exchanged token verifies only for its own audience"
+    );
 }
 
 /// A service token from the real `mint_service` verifies as its client; its client's cut-off
@@ -99,7 +117,11 @@ async fn a_service_token_verifies_as_its_client_until_the_client_is_cut_off() {
     let client_id = token_client(&pool, &[CLIENT_CREDENTIALS], true).await;
     let audience = resource_audience();
     let mut conn = pool.acquire().await.unwrap();
-    let (token, claims) = svc.tokens.mint_service(&mut conn, &client_id, answer(&audience), Tokens::unix_now()).await.unwrap();
+    let (token, claims) = svc
+        .tokens
+        .mint_service(&mut conn, &client_id, answer(&audience), Tokens::unix_now())
+        .await
+        .unwrap();
     drop(conn);
 
     let verified = verify(&svc, &token, &[&audience]).await;
@@ -109,7 +131,13 @@ async fn a_service_token_verifies_as_its_client_until_the_client_is_cut_off() {
     delete_client(&pool, &client_id).await;
 
     assert!(claims.is_service_account);
-    assert_eq!(verified, Some(VerifiedSubject { kind: SubjectKind::Client, id: client_id }));
+    assert_eq!(
+        verified,
+        Some(VerifiedSubject {
+            kind: SubjectKind::Client,
+            id: client_id
+        })
+    );
     assert_eq!(cut_off, None, "a client cut-off refuses its service token");
 }
 
@@ -123,7 +151,11 @@ async fn a_deleted_user_or_client_token_is_refused() {
     let (session, login_client) = login(&pool, &svc, &audience).await;
     let service_client = token_client(&pool, &[CLIENT_CREDENTIALS], true).await;
     let mut conn = pool.acquire().await.unwrap();
-    let (service, _) = svc.tokens.mint_service(&mut conn, &service_client, answer(&audience), Tokens::unix_now()).await.unwrap();
+    let (service, _) = svc
+        .tokens
+        .mint_service(&mut conn, &service_client, answer(&audience), Tokens::unix_now())
+        .await
+        .unwrap();
     drop(conn);
     assert!(verify(&svc, &session.token, &[&audience]).await.is_some());
     assert!(verify(&svc, &service, &[&audience]).await.is_some());
@@ -135,7 +167,10 @@ async fn a_deleted_user_or_client_token_is_refused() {
     delete_client(&pool, &login_client).await;
 
     assert_eq!(user_gone, None, "a deleted user's still-valid token is refused");
-    assert_eq!(client_gone, None, "a deleted client's still-valid service token is refused");
+    assert_eq!(
+        client_gone, None,
+        "a deleted client's still-valid service token is refused"
+    );
 }
 
 /// Each check refuses with `Ok(None)`: another audience, a forged signature, another `typ`,
@@ -151,9 +186,29 @@ async fn each_failed_check_is_none() {
     let claims: AccessClaims = serde_json::from_value(unverified_claims(&session.token)).unwrap();
     let mut conn = pool.acquire().await.unwrap();
     let typ = svc.tokens.sign_typed(&mut conn, "JWT", &claims).await.unwrap();
-    let issuer = svc.tokens.sign(&mut conn, &AccessClaims { iss: "https://other.example".into(), ..claims.clone() }).await.unwrap();
+    let issuer = svc
+        .tokens
+        .sign(
+            &mut conn,
+            &AccessClaims {
+                iss: "https://other.example".into(),
+                ..claims.clone()
+            },
+        )
+        .await
+        .unwrap();
     let past = Tokens::unix_now() - accountsapi::ACCESS_EXP_LEEWAY.as_secs() as i64 - 5;
-    let expired = svc.tokens.sign(&mut conn, &AccessClaims { exp: past, ..claims.clone() }).await.unwrap();
+    let expired = svc
+        .tokens
+        .sign(
+            &mut conn,
+            &AccessClaims {
+                exp: past,
+                ..claims.clone()
+            },
+        )
+        .await
+        .unwrap();
     drop(conn);
     let mut parts: Vec<&str> = session.token.split('.').collect();
     parts[2] = other.token.split('.').nth(2).unwrap();
@@ -194,12 +249,23 @@ async fn each_failed_check_is_none() {
 /// before any read: a dead store answers it the same.
 #[tokio::test]
 async fn a_refused_audience_list_is_invalid_before_any_read() {
-    let svc = dead_service_at("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend", Arc::new(ArgonVerifier));
-    let many: Vec<String> = (0..=accountsapi::MAX_VERIFY_AUDIENCES).map(|i| format!("https://rs{i}.example")).collect();
+    let svc = dead_service_at(
+        "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend",
+        Arc::new(ArgonVerifier),
+    );
+    let many: Vec<String> = (0..=accountsapi::MAX_VERIFY_AUDIENCES)
+        .map(|i| format!("https://rs{i}.example"))
+        .collect();
     for (name, audiences) in [
         ("empty", Vec::new()),
         ("over the cap", many),
-        ("holding swarog", vec!["https://lore.example".to_string(), accountsapi::SWAROG_AUDIENCE.to_string()]),
+        (
+            "holding swarog",
+            vec![
+                "https://lore.example".to_string(),
+                accountsapi::SWAROG_AUDIENCE.to_string(),
+            ],
+        ),
     ] {
         let err = svc.verify_access_token("t".into(), audiences).await.unwrap_err();
         assert_eq!(err.status, Status::Invalid, "{name}");
@@ -209,7 +275,13 @@ async fn a_refused_audience_list_is_invalid_before_any_read() {
 /// Keys and revocations that cannot be read are `Unavailable`, never a refusal.
 #[tokio::test]
 async fn an_unreadable_store_is_unavailable() {
-    let svc = dead_service_at("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend", Arc::new(ArgonVerifier));
-    let err = svc.verify_access_token("t".into(), vec!["https://lore.example".into()]).await.unwrap_err();
+    let svc = dead_service_at(
+        "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend",
+        Arc::new(ArgonVerifier),
+    );
+    let err = svc
+        .verify_access_token("t".into(), vec!["https://lore.example".into()])
+        .await
+        .unwrap_err();
     assert_eq!(err.status, Status::Unavailable);
 }

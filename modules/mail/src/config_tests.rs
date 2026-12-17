@@ -17,8 +17,7 @@ fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn ok(pairs: &[(&str, &str)]) -> MailConfig {
-    MailConfig::from_vars(&vars(pairs))
-        .unwrap_or_else(|e| panic!("{pairs:?} must be accepted, got {e:#}"))
+    MailConfig::from_vars(&vars(pairs)).unwrap_or_else(|e| panic!("{pairs:?} must be accepted, got {e:#}"))
 }
 
 /// The rejection AND its message: an operator who cannot see which variable is wrong reads
@@ -46,7 +45,10 @@ fn smtp_provider() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-fn with(base: &[(&'static str, &'static str)], extra: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+fn with(
+    base: &[(&'static str, &'static str)],
+    extra: &[(&'static str, &'static str)],
+) -> Vec<(&'static str, &'static str)> {
     let mut all = base.to_vec();
     all.extend_from_slice(extra);
     all
@@ -144,7 +146,10 @@ fn max_attempts_is_range_checked_at_both_ends() {
         MAX_MAX_ATTEMPTS
     );
     refused(&[(MAX_ATTEMPTS_ENV, "0")], MAX_ATTEMPTS_ENV);
-    refused(&[(MAX_ATTEMPTS_ENV, &(MAX_MAX_ATTEMPTS + 1).to_string())], MAX_ATTEMPTS_ENV);
+    refused(
+        &[(MAX_ATTEMPTS_ENV, &(MAX_MAX_ATTEMPTS + 1).to_string())],
+        MAX_ATTEMPTS_ENV,
+    );
     refused(&[(MAX_ATTEMPTS_ENV, "many")], MAX_ATTEMPTS_ENV);
 }
 
@@ -174,7 +179,10 @@ fn an_unknown_provider_names_the_list_it_was_checked_against() {
         PROVIDER_ENV,
     );
     assert!(msg.contains("sendgrid"), "{msg:?}");
-    assert!(msg.contains(LOG) && msg.contains(SMTP), "the known list must be shown: {msg:?}");
+    assert!(
+        msg.contains(LOG) && msg.contains(SMTP),
+        "the known list must be shown: {msg:?}"
+    );
 }
 
 #[test]
@@ -238,14 +246,19 @@ fn the_tls_mode_is_required_and_named_against_its_list() {
     without_tls.retain(|(k, _)| *k != SMTP_TLS_ENV);
     refused(&without_tls, SMTP_TLS_ENV);
     let msg = refused(&with(&smtp_provider(), &[(SMTP_TLS_ENV, "ssl")]), SMTP_TLS_ENV);
-    assert!(msg.contains(TlsMode::STARTTLS) && msg.contains(TlsMode::IMPLICIT), "{msg:?}");
+    assert!(
+        msg.contains(TlsMode::STARTTLS) && msg.contains(TlsMode::IMPLICIT),
+        "{msg:?}"
+    );
     for (name, mode) in [
         (TlsMode::STARTTLS, TlsMode::StartTls),
         (TlsMode::IMPLICIT, TlsMode::Implicit),
     ] {
         let cfg = ok(&with(&smtp_provider(), &[(SMTP_TLS_ENV, name)]));
-        let Some(crate::config::ProviderSettings { provider: Provider::Smtp(smtp), .. }) =
-            cfg.provider
+        let Some(crate::config::ProviderSettings {
+            provider: Provider::Smtp(smtp),
+            ..
+        }) = cfg.provider
         else {
             panic!("{name} must resolve")
         };
@@ -257,7 +270,10 @@ fn the_tls_mode_is_required_and_named_against_its_list() {
 #[test]
 fn the_smtp_port_defaults_and_is_range_checked() {
     let cfg = ok(&with(&smtp_provider(), &[(SMTP_PORT_ENV, "465")]));
-    let Some(crate::config::ProviderSettings { provider: Provider::Smtp(smtp), .. }) = cfg.provider
+    let Some(crate::config::ProviderSettings {
+        provider: Provider::Smtp(smtp),
+        ..
+    }) = cfg.provider
     else {
         panic!("a port must resolve")
     };
@@ -275,7 +291,10 @@ fn smtp_credentials_are_both_or_neither() {
         &smtp_provider(),
         &[(SMTP_USERNAME_ENV, "relay-user"), (SMTP_PASSWORD_ENV, "s3cret")],
     ));
-    let Some(crate::config::ProviderSettings { provider: Provider::Smtp(smtp), .. }) = cfg.provider
+    let Some(crate::config::ProviderSettings {
+        provider: Provider::Smtp(smtp),
+        ..
+    }) = cfg.provider
     else {
         panic!("a credentialed relay must resolve")
     };
@@ -313,8 +332,7 @@ fn any_smtp_variable_set_under_another_provider_fails_startup() {
         assert!(msg.contains(PROVIDER_ENV), "the remedy must name the provider: {msg:?}");
         // The same variable with NO provider at all: reported against MAIL_FROM's own
         // half-configuration rule, never silently accepted.
-        MailConfig::from_vars(&vars(&[(key, value)]))
-            .expect_err("an smtp variable with no provider must fail startup");
+        MailConfig::from_vars(&vars(&[(key, value)])).expect_err("an smtp variable with no provider must fail startup");
     }
 }
 

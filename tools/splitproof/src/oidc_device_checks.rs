@@ -96,22 +96,52 @@ const INTERVAL_SECS: i32 = 5;
 /// D2's default code lifetime, in seconds.
 const DEFAULT_TTL_SECS: i64 = 600;
 
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, issuer: &str, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    issuer: &str,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, issuer, tag).await {
-        p.check(&format!("[DG0{tag}] OIDC device authorization grant pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[DG0{tag}] OIDC device authorization grant pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, issuer: &str, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    issuer: &str,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
 
     // [DG1] the client through the portal, then a code pair from /device_authorization.
     let display = format!("Dg device {nonce}");
-    let fields = [("grant_types", DEVICE_CODE), ("grant_types", REFRESH_TOKEN), ("scopes", "openid")];
+    let fields = [
+        ("grant_types", DEVICE_CODE),
+        ("grant_types", REFRESH_TOKEN),
+        ("scopes", "openid"),
+    ];
     let dc = create_client(admin, front, pool, &display, &fields).await?;
     let Some(d_id) = dc.row.as_ref().map(|r| r.client_id.clone()) else {
-        p.check(&format!("[DG1{tag}] Create client stores a public device client; /device_authorization answers a code pair"), false, dc.detail());
+        p.check(
+            &format!(
+                "[DG1{tag}] Create client stores a public device client; /device_authorization answers a code pair"
+            ),
+            false,
+            dc.detail(),
+        );
         bail!("fixture: [DG1] created no device client");
     };
     let first = authorize_device(ctx, front, &d_id).await?;
@@ -151,7 +181,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // [DG2] the first poll of the pending code, its stamp compared with the database clock read
     // before it.
-    let before: String = sqlx::query_scalar("SELECT now()::text").fetch_one(pool).await.context("read the database clock")?;
+    let before: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(pool)
+        .await
+        .context("read the database clock")?;
     let (c2, t2) = poll(ctx, front, &d_id, &first.device_code).await?;
     let row2 = device_row(pool, &first.device_code).await?;
     let stamped: Option<bool> = sqlx::query_scalar(
@@ -180,11 +213,20 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
     // [DG4] signed out, the complete URI -> the hosted form -> back -> the confirm screen.
     let complete = path_of(&s(&first.body, "verification_uri_complete"));
-    let out = browse(|| ctx.http_noredirect.get(format!("{front}{complete}")).header("X-Forwarded-For", BROWSER_CLIENT)).await?;
+    let out = browse(|| {
+        ctx.http_noredirect
+            .get(format!("{front}{complete}"))
+            .header("X-Forwarded-For", BROWSER_CLIENT)
+    })
+    .await?;
     let return_to = query(&format!("{front}{}", out.location), "return_to");
     let signed = sign_in(ctx, front, &out.location, &return_to, &email, &password, BROWSER_CLIENT).await?;
     let session = cookie_value(&set_cookie(&signed.cookies, SESSION));
-    let browser = Browser { ctx, front, session: &session };
+    let browser = Browser {
+        ctx,
+        front,
+        session: &session,
+    };
     let confirm = browser.get(&return_to).await?;
     let csrf = csrf_of(&confirm.body);
     p.check(
@@ -225,7 +267,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
 
     // [DG5] approve with a csrf that is not the session's, with none, then with the confirm screen's.
-    let forged = browser.decide(APPROVE, &first.user_code, Some(&format!("forged-{nonce}"))).await?;
+    let forged = browser
+        .decide(APPROVE, &first.user_code, Some(&format!("forged-{nonce}")))
+        .await?;
     let missing = browser.decide(APPROVE, &first.user_code, None).await?;
     let row5a = device_row(pool, &first.device_code).await?;
     let approved = browser.decide(APPROVE, &first.user_code, Some(&csrf)).await?;
@@ -283,8 +327,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     if second.status != 200 || second.device_code.is_empty() {
         bail!("fixture: [DG7] /device_authorization -> {}", second.detail());
     }
-    let shown = browser.get(&path_of(&s(&second.body, "verification_uri_complete"))).await?;
-    let denied = browser.decide(DENY, &second.user_code, Some(&csrf_of(&shown.body))).await?;
+    let shown = browser
+        .get(&path_of(&s(&second.body, "verification_uri_complete")))
+        .await?;
+    let denied = browser
+        .decide(DENY, &second.user_code, Some(&csrf_of(&shown.body)))
+        .await?;
     let row7 = device_row(pool, &second.device_code).await?;
     let (c7, t7) = poll(ctx, front, &d_id, &second.device_code).await?;
     p.check(
@@ -301,8 +349,18 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // [DG8] [DG6]'s device_code replayed: refused, and its first redemption's family revoked.
     let (c8, t8) = poll(ctx, front, &d_id, &first.device_code).await?;
     let since = Instant::now();
-    let family = count(pool, "SELECT count(*) FROM accounts.token_families WHERE id::text = $1", &sid).await?;
-    let revocations = count(pool, "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1", &sid).await?;
+    let family = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE id::text = $1",
+        &sid,
+    )
+    .await?;
+    let revocations = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1",
+        &sid,
+    )
+    .await?;
     let bearer = until_refused(since, || async { Ok(accounts_me(ctx, front, &access).await?.0) }).await?;
     let rotate = [("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())];
     let (dead, dead_body) = post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(&d_id), &rotate).await?;
@@ -359,15 +417,34 @@ impl Issued {
 async fn authorize_device(ctx: &Ctx, front: &str, client_id: &str) -> Result<Issued> {
     let url = format!("{front}{DEVICE_AUTHORIZATION}");
     let form = [("client_id", client_id), ("scope", "openid")];
-    let r = patient(|| ctx.http.post(&url).header("X-Forwarded-For", DEVICE_CLIENT).header(USER_AGENT, DEVICE_AGENT).form(&form))
-        .await
-        .with_context(|| format!("POST {url}"))?;
+    let r = patient(|| {
+        ctx.http
+            .post(&url)
+            .header("X-Forwarded-For", DEVICE_CLIENT)
+            .header(USER_AGENT, DEVICE_AGENT)
+            .form(&form)
+    })
+    .await
+    .with_context(|| format!("POST {url}"))?;
     let status = r.status().as_u16();
-    let no_store = r.headers().get(CACHE_CONTROL).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("no-store"));
-    let body: Value = serde_json::from_str(&r.text().await.with_context(|| format!("read POST {url}"))?).unwrap_or(Value::Null);
+    let no_store = r
+        .headers()
+        .get(CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("no-store"));
+    let body: Value =
+        serde_json::from_str(&r.text().await.with_context(|| format!("read POST {url}"))?).unwrap_or(Value::Null);
     let int = |k: &str| body.get(k).and_then(Value::as_i64).unwrap_or_default();
     let (expires_in, interval) = (int("expires_in"), int("interval"));
-    Ok(Issued { status, no_store, device_code: s(&body, "device_code"), user_code: s(&body, "user_code"), expires_in, interval, body })
+    Ok(Issued {
+        status,
+        no_store,
+        device_code: s(&body, "device_code"),
+        user_code: s(&body, "user_code"),
+        expires_in,
+        interval,
+        body,
+    })
 }
 
 /// One poll of `device_code` by the public `client_id` at `/token`.
@@ -379,7 +456,13 @@ async fn poll(ctx: &Ctx, front: &str, client_id: &str, device_code: &str) -> Res
 /// Whether `code` is shown as D3 says: `XXXX-XXXX` from the user code alphabet.
 fn user_code_shaped(code: &str) -> bool {
     code.len() == 9
-        && code.char_indices().all(|(i, c)| if i == 4 { c == '-' } else { USER_CODE_ALPHABET.contains(c) })
+        && code.char_indices().all(|(i, c)| {
+            if i == 4 {
+                c == '-'
+            } else {
+                USER_CODE_ALPHABET.contains(c)
+            }
+        })
 }
 
 /// The path and query of the absolute `url`, so the request goes to the front under test.
@@ -394,7 +477,11 @@ fn path_of(url: &str) -> String {
 
 /// The `csrf` hidden field of a confirm screen, empty when it has none.
 fn csrf_of(html: &str) -> String {
-    extract_form_fields(html).into_iter().find(|(k, _)| k == "csrf").map(|(_, v)| v).unwrap_or_default()
+    extract_form_fields(html)
+        .into_iter()
+        .find(|(k, _)| k == "csrf")
+        .map(|(_, v)| v)
+        .unwrap_or_default()
 }
 
 /// The signed-in browser of the pass: its front and the `swarog_session` it presents, as
@@ -410,7 +497,14 @@ impl Browser<'_> {
     async fn get(&self, path: &str) -> Result<Answer> {
         let cookie = format!("{SESSION}={}", self.session);
         let url = format!("{}{path}", self.front);
-        browse(|| self.ctx.http_noredirect.get(&url).header("X-Forwarded-For", BROWSER_CLIENT).header(COOKIE, &cookie)).await
+        browse(|| {
+            self.ctx
+                .http_noredirect
+                .get(&url)
+                .header("X-Forwarded-For", BROWSER_CLIENT)
+                .header(COOKIE, &cookie)
+        })
+        .await
     }
 
     /// POSTs a confirm screen's decision form to `action`, its `csrf` field left out when `None`.
@@ -419,7 +513,15 @@ impl Browser<'_> {
         let url = format!("{}{action}", self.front);
         let mut form = vec![("user_code", user_code)];
         form.extend(csrf.map(|c| ("csrf", c)));
-        browse(|| self.ctx.http_noredirect.post(&url).header("X-Forwarded-For", BROWSER_CLIENT).header(COOKIE, &cookie).form(&form)).await
+        browse(|| {
+            self.ctx
+                .http_noredirect
+                .post(&url)
+                .header("X-Forwarded-For", BROWSER_CLIENT)
+                .header(COOKIE, &cookie)
+                .form(&form)
+        })
+        .await
     }
 }
 
@@ -441,7 +543,15 @@ fn digest(device_code: &str) -> Vec<u8> {
 
 /// The row of `device_code`, read by its digest; `None` when no row holds it.
 async fn device_row(pool: &PgPool, device_code: &str) -> Result<Option<DeviceRow>> {
-    type Row = (String, i32, String, Option<String>, Option<String>, bool, Option<String>);
+    type Row = (
+        String,
+        i32,
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+        Option<String>,
+    );
     let row: Option<Row> = sqlx::query_as(
         "SELECT status, interval_secs, requested_ip, user_agent, user_id::text, last_polled_at IS NOT NULL, family_id::text \
            FROM accounts.device_codes WHERE device_code_digest = $1",
@@ -450,15 +560,17 @@ async fn device_row(pool: &PgPool, device_code: &str) -> Result<Option<DeviceRow
     .fetch_optional(pool)
     .await
     .context("read a device code row")?;
-    Ok(row.map(|(status, interval_secs, requested_ip, user_agent, user_id, polled, family_id)| DeviceRow {
-        status,
-        interval_secs,
-        requested_ip,
-        user_agent,
-        user_id,
-        polled,
-        family_id,
-    }))
+    Ok(row.map(
+        |(status, interval_secs, requested_ip, user_agent, user_id, polled, family_id)| DeviceRow {
+            status,
+            interval_secs,
+            requested_ip,
+            user_agent,
+            user_id,
+            polled,
+            family_id,
+        },
+    ))
 }
 
 /// Pins the row's last poll so the next poll is too soon (now) or on time (an hour back):

@@ -45,9 +45,9 @@ pub(crate) fn parse(message: &str) -> Provenance {
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty())
     };
-    let model = find("Model").map(str::to_string).or_else(|| {
-        find("Co-Authored-By").map(|v| v.split_once(" <").map_or(v, |(name, _)| name).trim().to_string())
-    });
+    let model = find("Model")
+        .map(str::to_string)
+        .or_else(|| find("Co-Authored-By").map(|v| v.split_once(" <").map_or(v, |(name, _)| name).trim().to_string()));
     let task = find("Task").filter(|v| parse_key(v).is_some());
     let (plan, step) = match step_suffix(&subject) {
         Some((plan, step)) => (Some(plan), Some(step)),
@@ -122,7 +122,10 @@ fn trailer_line(line: &str) -> Option<(&str, &str)> {
     if !bytes.first().is_some_and(u8::is_ascii_alphanumeric) {
         return None;
     }
-    let token_len = bytes.iter().take_while(|b| b.is_ascii_alphanumeric() || **b == b'-').count();
+    let token_len = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
+        .count();
     let (key, rest) = line.split_at(token_len);
     let after = rest.trim_start().strip_prefix(':')?;
     after.starts_with(char::is_whitespace).then(|| (key, after.trim()))
@@ -134,7 +137,9 @@ fn step_suffix(subject: &str) -> Option<(String, String)> {
     let inner = &inner[inner.rfind('(')? + 1..];
     let (slug, rest) = inner.split_once(' ')?;
     let mut chars = slug.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    if !chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         || !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
         return None;

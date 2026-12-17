@@ -112,14 +112,7 @@ async fn wait_eligible(pool: &PgPool, topic: &str, want: i64) {
     panic!("events on {topic} never became frontier-eligible");
 }
 
-async fn insert_sub(
-    pool: &PgPool,
-    id: &str,
-    topic: &str,
-    state: &str,
-    failures: i32,
-    cursor: (i64, String, i64),
-) {
+async fn insert_sub(pool: &PgPool, id: &str, topic: &str, state: &str, failures: i32, cursor: (i64, String, i64)) {
     sqlx::query(
         "INSERT INTO asyncevents.subscriptions \
            (subscription_id, topic, contract_version, state, \
@@ -200,7 +193,11 @@ async fn skip_steps_past_one_failing_event_and_records_reason() {
 
     // Skipped exactly event 0.
     let (g0, x0, t0) = &pos[0];
-    assert_eq!(out.after.cursor, format!("{g0}/{x0}/{t0}"), "cursor must land on event 0 only");
+    assert_eq!(
+        out.after.cursor,
+        format!("{g0}/{x0}/{t0}"),
+        "cursor must land on event 0 only"
+    );
     // jsonb re-renders with spaces (`{"n": 0}`), so compare whitespace-insensitively.
     assert!(
         out.skipped_payload.replace(' ', "").contains("\"n\":0"),
@@ -211,7 +208,11 @@ async fn skip_steps_past_one_failing_event_and_records_reason() {
     assert_eq!(out.after.consecutive_failures, 0);
     assert_eq!(out.after.next_attempt_at, None);
     assert!(
-        out.after.last_error.as_deref().unwrap().contains("unrecoverable payload"),
+        out.after
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("unrecoverable payload"),
         "reason must be recorded: {:?}",
         out.after.last_error
     );
@@ -270,7 +271,10 @@ async fn skip_refuses_a_healthy_subscription() {
     insert_sub(&pool, &id, &topic, "active", 0, (0, "0".to_string(), 0)).await;
 
     let err = skip(&pool, &id, "no", None).await.unwrap_err();
-    assert!(matches!(&err, VerbError::Healthy { id: e } if *e == id), "unexpected: {err}");
+    assert!(
+        matches!(&err, VerbError::Healthy { id: e } if *e == id),
+        "unexpected: {err}"
+    );
     assert!(err.to_string().contains("refusing to skip"), "unexpected: {err}");
 
     cleanup(&pool, &topic, &id).await;
@@ -408,7 +412,10 @@ async fn unknown_subscription_is_not_found_from_every_verb() {
     let Some(pool) = test_pool().await else { return };
     let id = unique("sub.missing");
     let not_found = |what: &str, err: VerbError| {
-        assert!(matches!(&err, VerbError::NotFound { id: e } if *e == id), "{what}: {err}");
+        assert!(
+            matches!(&err, VerbError::NotFound { id: e } if *e == id),
+            "{what}: {err}"
+        );
     };
     not_found("snapshot", snapshot(&pool, &id).await.unwrap_err());
     not_found("retry", retry(&pool, &id).await.unwrap_err());
@@ -432,7 +439,10 @@ async fn retired_subscription_is_refused_by_every_moving_verb() {
     insert_sub(&pool, &id, &topic, "retired", 3, (0, "0".to_string(), 0)).await;
 
     let retired = |what: &str, err: VerbError| {
-        assert!(matches!(&err, VerbError::Retired { id: e } if *e == id), "{what}: {err}");
+        assert!(
+            matches!(&err, VerbError::Retired { id: e } if *e == id),
+            "{what}: {err}"
+        );
     };
     retired("retry", retry(&pool, &id).await.unwrap_err());
     retired("pause", pause(&pool, &id).await.unwrap_err());
@@ -456,10 +466,20 @@ async fn skip_with_no_eligible_event_is_nothing_to_skip() {
     let before = snapshot(&pool, &id).await.unwrap();
 
     let err = skip(&pool, &id, "r", None).await.unwrap_err();
-    assert!(matches!(&err, VerbError::NothingToSkip { id: e } if *e == id), "unexpected: {err}");
+    assert!(
+        matches!(&err, VerbError::NothingToSkip { id: e } if *e == id),
+        "unexpected: {err}"
+    );
     let resolved = skip(&pool, &id, "r", Some("e")).await.unwrap();
-    assert!(matches!(resolved, SkipResult::AlreadyResolved { healthy: false }), "{resolved:?}");
-    assert_eq!(snapshot(&pool, &id).await.unwrap(), before, "neither skip moved anything");
+    assert!(
+        matches!(resolved, SkipResult::AlreadyResolved { healthy: false }),
+        "{resolved:?}"
+    );
+    assert_eq!(
+        snapshot(&pool, &id).await.unwrap(),
+        before,
+        "neither skip moved anything"
+    );
 
     cleanup(&pool, &topic, &id).await;
 }
@@ -521,11 +541,18 @@ async fn poison_event_is_the_first_event_past_the_cursor() {
     insert_sub(&pool, &id, &topic, "paused", 4, (0, "101".to_string(), ties[0])).await;
     let before = snapshot(&pool, &id).await.unwrap();
 
-    let ev = poison_event(&pool, &id).await.unwrap().expect("an event past the cursor");
+    let ev = poison_event(&pool, &id)
+        .await
+        .unwrap()
+        .expect("an event past the cursor");
     assert_eq!(ev.event_id, ids[1], "the first event past the cursor");
     assert_eq!((ev.topic.as_str(), ev.version), (topic.as_str(), 1));
     assert_eq!(ev.payload["xid"], 102, "payload: {}", ev.payload);
-    assert_eq!(snapshot(&pool, &id).await.unwrap(), before, "poison_event moves nothing");
+    assert_eq!(
+        snapshot(&pool, &id).await.unwrap(),
+        before,
+        "poison_event moves nothing"
+    );
 
     deliver_onto(&pool, &id, "103", ties[2]).await;
     let none = poison_event(&pool, &id).await.unwrap();
@@ -552,8 +579,15 @@ async fn skip_expected_skips_only_the_previewed_event() {
     assert_eq!(preview.event_id, ids[0]);
     let out = skipped(skip(&pool, &id, "poison", Some(&preview.event_id)).await.unwrap());
     assert_eq!(out.skipped_event_id, preview.event_id);
-    assert_eq!(out.after.cursor, format!("0/201/{}", ties[0]), "the cursor lands on the previewed event only");
-    assert_eq!((out.after.state.as_str(), out.after.consecutive_failures), ("active", 0));
+    assert_eq!(
+        out.after.cursor,
+        format!("0/201/{}", ties[0]),
+        "the cursor lands on the previewed event only"
+    );
+    assert_eq!(
+        (out.after.state.as_str(), out.after.consecutive_failures),
+        ("active", 0)
+    );
     let next = poison_event(&pool, &id).await.unwrap().expect("the following event");
     assert_eq!(next.event_id, ids[1], "skip stepped past one event, no more");
 
@@ -579,8 +613,15 @@ async fn skip_expected_after_a_retry_delivered_it_is_already_resolved() {
     deliver_onto(&pool, &id, "301", ties[0]).await;
     let before = snapshot(&pool, &id).await.unwrap();
     let resolved = skip(&pool, &id, "late", Some(&preview.event_id)).await.unwrap();
-    assert!(matches!(resolved, SkipResult::AlreadyResolved { healthy: true }), "{resolved:?}");
-    assert_eq!(snapshot(&pool, &id).await.unwrap(), before, "the delivered cursor stays; 302 is not skipped");
+    assert!(
+        matches!(resolved, SkipResult::AlreadyResolved { healthy: true }),
+        "{resolved:?}"
+    );
+    assert_eq!(
+        snapshot(&pool, &id).await.unwrap(),
+        before,
+        "the delivered cursor stays; 302 is not skipped"
+    );
 
     cleanup(&pool, &topic, &id).await;
 }
@@ -600,7 +641,10 @@ async fn skip_expected_behind_another_event_is_already_resolved() {
     let before = snapshot(&pool, &id).await.unwrap();
 
     let resolved = skip(&pool, &id, "wrong event", Some(&ids[1])).await.unwrap();
-    assert!(matches!(resolved, SkipResult::AlreadyResolved { healthy: false }), "{resolved:?}");
+    assert!(
+        matches!(resolved, SkipResult::AlreadyResolved { healthy: false }),
+        "{resolved:?}"
+    );
     assert_eq!(snapshot(&pool, &id).await.unwrap(), before, "neither event is skipped");
 
     cleanup(&pool, &topic, &id).await;
@@ -611,8 +655,14 @@ async fn skip_expected_behind_another_event_is_already_resolved() {
 #[test]
 fn verb_error_messages_are_the_operator_messages() {
     let id = "s.v1".to_string();
-    assert_eq!(VerbError::NotFound { id: id.clone() }.to_string(), "eventctl: no such subscription \"s.v1\"");
-    assert_eq!(VerbError::Retired { id: id.clone() }.to_string(), "subscription \"s.v1\" is retired");
+    assert_eq!(
+        VerbError::NotFound { id: id.clone() }.to_string(),
+        "eventctl: no such subscription \"s.v1\""
+    );
+    assert_eq!(
+        VerbError::Retired { id: id.clone() }.to_string(),
+        "subscription \"s.v1\" is retired"
+    );
     assert_eq!(
         VerbError::Healthy { id: id.clone() }.to_string(),
         "eventctl: refusing to skip \"s.v1\" — it is active with no failures; skip only steps past the \
@@ -625,5 +675,9 @@ fn verb_error_messages_are_the_operator_messages() {
     let db = VerbError::from(anyhow!("connection refused").context("eventctl: read subscription"));
     assert_eq!(db.to_string(), "eventctl: read subscription: connection refused");
     let wrapped = anyhow::Error::new(db);
-    assert_eq!(format!("{wrapped:#}"), "eventctl: read subscription: connection refused", "no repeated chain");
+    assert_eq!(
+        format!("{wrapped:#}"),
+        "eventctl: read subscription: connection refused",
+        "no repeated chain"
+    );
 }

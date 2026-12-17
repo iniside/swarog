@@ -56,11 +56,17 @@ fn an_ipv6_slash_64_is_one_bucket_and_v4_mapped_is_its_v4_address() {
     let lim = IpLimiter::new("test", 0.0, 1);
     let v6 = |text: &str| text.parse::<IpAddr>().unwrap();
     assert!(lim.allow(v6("2001:db8:1:2::1")));
-    assert!(!lim.allow(v6("2001:db8:1:2:ffff:ffff:ffff:ffff")), "another address in the same /64");
+    assert!(
+        !lim.allow(v6("2001:db8:1:2:ffff:ffff:ffff:ffff")),
+        "another address in the same /64"
+    );
     assert!(lim.allow(v6("2001:db8:1:3::1")), "the next /64 has its own bucket");
     assert_eq!(lim.bucket_count(), 2);
     assert!(lim.allow(ip(192, 0, 2, 1)));
-    assert!(!lim.allow(v6("::ffff:192.0.2.1")), "a v4-mapped address is its v4 address");
+    assert!(
+        !lim.allow(v6("::ffff:192.0.2.1")),
+        "a v4-mapped address is its v4 address"
+    );
     assert!(lim.allow(ip(192, 0, 2, 2)), "IPv4 stays per address");
     assert_eq!(lim.bucket_count(), 4);
 }
@@ -140,13 +146,21 @@ fn saturating_one_limiter_moves_only_its_own_labelled_series() {
     assert!(push.allow(ip(1, 1, 1, 1)), "the one visitor slot is taken");
     assert!(!push.allow(ip(2, 2, 2, 2)), "a second IP is refused at the cap");
     assert!(!push.allow(ip(3, 3, 3, 3)));
-    assert_eq!(series("push_invoke"), push_before + 2, "push_invoke counted its own refusals");
+    assert_eq!(
+        series("push_invoke"),
+        push_before + 2,
+        "push_invoke counted its own refusals"
+    );
     assert_eq!(series("http"), http_before, "the http series did not move");
 
     assert!(http.allow(ip(1, 1, 1, 1)));
     assert!(!http.allow(ip(2, 2, 2, 2)));
     assert_eq!(series("http"), http_before + 1);
-    assert_eq!(series("push_invoke"), push_before + 2, "and push_invoke did not move for http");
+    assert_eq!(
+        series("push_invoke"),
+        push_before + 2,
+        "and push_invoke did not move for http"
+    );
 }
 
 #[test]
@@ -160,7 +174,16 @@ fn would_allow_peeks_without_spending_or_creating_a_bucket() {
     assert!(lim.allow_at(who, t0));
     assert!(!lim.would_allow_at(who, t0), "the bucket is empty");
     assert!(!lim.allow_at(who, t0), "and allow agrees");
-    assert!(lim.would_allow_at(who, t0 + Duration::from_secs(1)), "a second's refill");
-    assert!(!lim.would_allow_at(ip(5, 5, 5, 5), t0), "a new IP at the visitor cap, as allow refuses it");
-    assert!(!IpLimiter::new("test", 1.0, 0).would_allow_at(who, t0), "a zero burst admits nothing");
+    assert!(
+        lim.would_allow_at(who, t0 + Duration::from_secs(1)),
+        "a second's refill"
+    );
+    assert!(
+        !lim.would_allow_at(ip(5, 5, 5, 5), t0),
+        "a new IP at the visitor cap, as allow refuses it"
+    );
+    assert!(
+        !IpLimiter::new("test", 1.0, 0).would_allow_at(who, t0),
+        "a zero burst admits nothing"
+    );
 }

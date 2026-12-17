@@ -78,7 +78,11 @@ fn mint(name: &str) -> Minted {
     let mut leaf_params = CertificateParams::new(vec![name.to_string()]).unwrap();
     leaf_params.distinguished_name.push(DnType::CommonName, name);
     let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).unwrap();
-    Minted { ca_pem: ca.pem(), cert_pem: leaf.pem(), key_pem: leaf_key.serialize_pem() }
+    Minted {
+        ca_pem: ca.pem(),
+        cert_pem: leaf.pem(),
+        key_pem: leaf_key.serialize_pem(),
+    }
 }
 
 fn fresh_dir(tag: &str) -> std::path::PathBuf {
@@ -125,8 +129,9 @@ fn handshake(
     name: &str,
 ) -> Result<(Option<Vec<u8>>, Option<rustls::ProtocolVersion>), String> {
     let server_name = rustls::pki_types::ServerName::try_from(name.to_string()).unwrap();
-    let mut c: rustls::Connection =
-        rustls::ClientConnection::new(Arc::new(client), server_name).unwrap().into();
+    let mut c: rustls::Connection = rustls::ClientConnection::new(Arc::new(client), server_name)
+        .unwrap()
+        .into();
     let mut s: rustls::Connection = rustls::ServerConnection::new(server).unwrap().into();
     for _ in 0..16 {
         if !c.is_handshaking() && !s.is_handshaking() {
@@ -194,7 +199,9 @@ fn resolver_backed_client_plane_config_enforces_the_client_plane_invariants() {
     let client = anchor(&ca).client_tls_public().unwrap();
     let roots = |ca: &Path| {
         let mut store = RootCertStore::empty();
-        store.add(CertificateDer::from_pem_slice(&std::fs::read(ca).unwrap()).unwrap()).unwrap();
+        store
+            .add(CertificateDer::from_pem_slice(&std::fs::read(ca).unwrap()).unwrap())
+            .unwrap();
         store
     };
     let certs = pem_cert_resolver(&dir.join("cert.pem"), &dir.join("key.pem")).unwrap();
@@ -248,7 +255,10 @@ fn pem_cert_resolver_errors_name_the_path() {
     let empty = dir.join("empty.pem");
     std::fs::write(&empty, "").unwrap();
     let msg = err(&empty, &key);
-    assert!(msg.contains(&format!("{empty:?}")) && msg.contains("no PEM CERTIFICATE"), "empty chain: {msg}");
+    assert!(
+        msg.contains(&format!("{empty:?}")) && msg.contains("no PEM CERTIFICATE"),
+        "empty chain: {msg}"
+    );
 
     let other_key = dir.join("other-key.pem");
     std::fs::write(&other_key, &other.key_pem).unwrap();
@@ -258,10 +268,16 @@ fn pem_cert_resolver_errors_name_the_path() {
     let two_keys = dir.join("two-keys.pem");
     std::fs::write(&two_keys, format!("{}{}", m.key_pem, other.key_pem)).unwrap();
     let msg = err(&cert, &two_keys);
-    assert!(msg.contains(&format!("{two_keys:?}")) && msg.contains("holds 2 private keys"), "two keys: {msg}");
+    assert!(
+        msg.contains(&format!("{two_keys:?}")) && msg.contains("holds 2 private keys"),
+        "two keys: {msg}"
+    );
 
     let msg = err(&cert, &empty);
-    assert!(msg.contains(&format!("{empty:?}")) && msg.contains("holds 0 private keys"), "no key: {msg}");
+    assert!(
+        msg.contains(&format!("{empty:?}")) && msg.contains("holds 0 private keys"),
+        "no key: {msg}"
+    );
 }
 
 /// A dial that failed because the client refused the server's certificate for `cause`
@@ -297,13 +313,21 @@ async fn resolver_backed_client_plane_server_presents_the_resolvers_certificate(
     let wrong_name = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "other.test", &anchor(&ca)))
         .await
         .expect("dial hang-guard");
-    assert_certificate_rejected(wrong_name, "a server name outside the cert's SANs", r#"certificate not valid for name "other.test""#);
+    assert_certificate_rejected(
+        wrong_name,
+        "a server name outside the cert's SANs",
+        r#"certificate not valid for name "other.test""#,
+    );
 
     let dev = DevCA::generate().unwrap().trust_anchor();
     let wrong_anchor = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &dev))
         .await
         .expect("dial hang-guard");
-    assert_certificate_rejected(wrong_anchor, "a DevCA anchor accepting the minted certificate", "UnknownIssuer");
+    assert_certificate_rejected(
+        wrong_anchor,
+        "a DevCA anchor accepting the minted certificate",
+        "UnknownIssuer",
+    );
     running.close();
 }
 
@@ -323,10 +347,17 @@ async fn system_roots_reject_a_self_made_ca_on_the_certificate() {
         .expect("dial hang-guard")
         .expect("the minted CA's anchor must accept its own leaf");
 
-    let system = tokio::time::timeout(guard, ClientPlaneClient::dial(addr, "client.test", &TrustAnchor::system_roots()))
-        .await
-        .expect("dial hang-guard");
-    assert_certificate_rejected(system, "the OS trust store accepting a self-made CA's leaf", SYSTEM_ROOTS_REFUSAL);
+    let system = tokio::time::timeout(
+        guard,
+        ClientPlaneClient::dial(addr, "client.test", &TrustAnchor::system_roots()),
+    )
+    .await
+    .expect("dial hang-guard");
+    assert_certificate_rejected(
+        system,
+        "the OS trust store accepting a self-made CA's leaf",
+        SYSTEM_ROOTS_REFUSAL,
+    );
     running.close();
 }
 

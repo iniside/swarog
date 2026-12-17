@@ -68,9 +68,15 @@ pub(crate) fn parse_scan(output: &str) -> Result<Scan, Fail> {
     for line in output.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let event: Value = serde_json::from_str(line).map_err(|err| unreadable(&format!("{err} in {line:.80}")))?;
         let data = &event["data"];
-        match event["tagName"].as_str().ok_or_else(|| unreadable("an event without tagName"))? {
+        match event["tagName"]
+            .as_str()
+            .ok_or_else(|| unreadable("an event without tagName"))?
+        {
             "repositoryStatusRevision" => {
-                let name = data["branchName"].as_str().filter(|name| !name.is_empty()).ok_or_else(|| unreadable("no branchName"))?;
+                let name = data["branchName"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| unreadable("no branchName"))?;
                 if branch.is_none() {
                     local_ahead = data["isLocalAhead"].as_i64().unwrap_or(0) != 0;
                     remote_branch = data["remoteBranchExist"].as_i64().unwrap_or(0) != 0;
@@ -78,8 +84,13 @@ pub(crate) fn parse_scan(output: &str) -> Result<Scan, Fail> {
                 branch.get_or_insert_with(|| name.to_string());
             }
             "repositoryStatusFile" => {
-                let path = data["path"].as_str().filter(|path| !path.is_empty()).ok_or_else(|| unreadable("a file without path"))?;
-                let flag = data["flagStaged"].as_bool().ok_or_else(|| unreadable("a file without flagStaged"))?;
+                let path = data["path"]
+                    .as_str()
+                    .filter(|path| !path.is_empty())
+                    .ok_or_else(|| unreadable("a file without path"))?;
+                let flag = data["flagStaged"]
+                    .as_bool()
+                    .ok_or_else(|| unreadable("a file without flagStaged"))?;
                 let directory = data["type"].as_str() == Some("directory");
                 files.push(ScanFile {
                     path: path.trim_end_matches('/').to_string(),
@@ -87,7 +98,11 @@ pub(crate) fn parse_scan(output: &str) -> Result<Scan, Fail> {
                     action: data["action"].as_str().unwrap_or_default().to_string(),
                     directory,
                 });
-                let path = if directory && !path.ends_with('/') { format!("{path}/") } else { path.to_string() };
+                let path = if directory && !path.ends_with('/') {
+                    format!("{path}/")
+                } else {
+                    path.to_string()
+                };
                 if flag {
                     staged.push(path.clone());
                 }
@@ -106,7 +121,14 @@ pub(crate) fn parse_scan(output: &str) -> Result<Scan, Fail> {
     if !complete {
         return Err(unreadable("no complete event"));
     }
-    Ok(Scan { branch, staged, changed, files, local_ahead, remote_branch })
+    Ok(Scan {
+        branch,
+        staged,
+        changed,
+        files,
+        local_ahead,
+        remote_branch,
+    })
 }
 
 fn flag(args: &Args, name: &str) -> Result<String, Fail> {
@@ -132,12 +154,29 @@ fn adopt(store: &Store, profile: &str, own: &str, task: &str) -> Result<Option<B
         if path.file_stem().and_then(|stem| stem.to_str()) == Some(own) {
             continue;
         }
-        let Some(saved) = read_json::<Baseline>(&path).ok().flatten().filter(|saved| saved.task.eq_ignore_ascii_case(task)) else { continue };
-        let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        let Some(saved) = read_json::<Baseline>(&path)
+            .ok()
+            .flatten()
+            .filter(|saved| saved.task.eq_ignore_ascii_case(task))
+        else {
+            continue;
+        };
+        let modified = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
         found.push((modified, path, saved));
     }
-    let Some((_, path, saved)) = found.into_iter().max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1))) else { return Ok(None) };
-    let from = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
+    let Some((_, path, saved)) = found
+        .into_iter()
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+    else {
+        return Ok(None);
+    };
+    let from = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_string();
     // The lease moves first, then the own file is written, then the old one goes: a failure after any step leaves a state a re-run
     // finishes (no lease in the old file and no own file adopts again, the move being a no-op; own file and a lease elsewhere never arises).
     claims::move_claim(store, profile, &from, own, task)?;
@@ -146,14 +185,29 @@ fn adopt(store: &Store, profile: &str, own: &str, task: &str) -> Result<Option<B
     Ok(Some(saved))
 }
 
-pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
+pub fn start(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    runner: &dyn Runner,
+) -> Result<(), Fail> {
     args.only(&["agent", "model", "on-behalf-of"])?;
     let key = args::one_word(rest, "an item key")?;
     let agent = flag(args, "agent")?;
     let model = flag(args, "model")?;
-    let session_key = session::key(ctx.env).ok_or_else(|| Fail::usage("no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID"))?;
+    let session_key = session::key(ctx.env).ok_or_else(|| {
+        Fail::usage(
+            "no session key (TRACKER_SESSION_ID, CODEX_THREAD_ID or CLAUDE_CODE_SESSION_ID): set TRACKER_SESSION_ID",
+        )
+    })?;
     let session = Session::open(ctx)?;
-    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let steps = LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    };
     let task_branch = key.to_ascii_lowercase();
 
     let (code, stdout) = steps.capture(&["--json", "status", "--scan"])?;
@@ -201,7 +255,11 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
                     message: format!("{key}: the task branch {task_branch} has uncommitted work and this session holds no baseline for it: commit or discard that work, or continue from the session that started the step"),
                 });
             }
-            let first = Baseline { task: key.to_string(), baseline: scan.changed, agent: agent.clone() };
+            let first = Baseline {
+                task: key.to_string(),
+                baseline: scan.changed,
+                agent: agent.clone(),
+            };
             write_json(&baseline_path, &first)?;
             first
         }
@@ -212,9 +270,21 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
     let key = match held {
         Some(held) => held.key,
         None => match claims::acquire(ctx, key, &model, 0, "") {
-            Ok(answer) => answer["item"]["key"].as_str().filter(|held| !held.is_empty()).unwrap_or(key).to_string(),
-            Err(Fail::Failed { status: Some(409), message }) => {
-                return Err(Fail::Step { code: EXIT_CLAIMED, state: "claimed-by-other".to_string(), next: None, message: format!("{key}: {message} (claimed by someone else, or by you from another session)") });
+            Ok(answer) => answer["item"]["key"]
+                .as_str()
+                .filter(|held| !held.is_empty())
+                .unwrap_or(key)
+                .to_string(),
+            Err(Fail::Failed {
+                status: Some(409),
+                message,
+            }) => {
+                return Err(Fail::Step {
+                    code: EXIT_CLAIMED,
+                    state: "claimed-by-other".to_string(),
+                    next: None,
+                    message: format!("{key}: {message} (claimed by someone else, or by you from another session)"),
+                });
             }
             Err(fail) => return Err(fail),
         },
@@ -237,7 +307,11 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, err: &m
         "on_behalf_of": on_behalf_of(ctx, args, &session)?,
     });
     if let Err(fail) = session.call(route("tracker.recordStepEvent"), &[("key", &key)], Some(&event)) {
-        let _ = writeln!(err, "tracker: warning: the start event of {key} was not recorded: {}", fail.message());
+        let _ = writeln!(
+            err,
+            "tracker: warning: the start event of {key} was not recorded: {}",
+            fail.message()
+        );
     }
 
     let next = StepState::InProgress.next(&key);

@@ -27,7 +27,12 @@ fn compact_diff(want: &str, got: &str) -> String {
     let w: Vec<&str> = want.split('\n').collect();
     let g: Vec<&str> = got.split('\n').collect();
     let prefix = w.iter().zip(&g).take_while(|(a, b)| a == b).count();
-    let suffix = w[prefix..].iter().rev().zip(g[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let suffix = w[prefix..]
+        .iter()
+        .rev()
+        .zip(g[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
     let (w_end, g_end) = (w.len() - suffix, g.len() - suffix);
     let start = prefix.saturating_sub(DIFF_CONTEXT);
     let after = (w_end + DIFF_CONTEXT).min(w.len());
@@ -93,14 +98,20 @@ fn gate(dir: &Path, cases: &[(String, String)], bless: bool, ci: bool) -> Result
     let produced: BTreeSet<String> = cases.iter().map(|(name, _)| format!("{name}.html")).collect();
     let mut orphans: Vec<PathBuf> = match fs::read_dir(dir) {
         Ok(entries) => entries
-            .map(|entry| entry.map(|e| e.path()).map_err(|e| format!("read {}: {e}", dir.display())))
+            .map(|entry| {
+                entry
+                    .map(|e| e.path())
+                    .map_err(|e| format!("read {}: {e}", dir.display()))
+            })
             .collect::<Result<Vec<_>, _>>()?,
         Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(format!("read {}: {e}", dir.display())),
     };
     orphans.retain(|path| {
         path.extension().is_some_and(|ext| ext == "html")
-            && !path.file_name().is_some_and(|n| produced.contains(&*n.to_string_lossy()))
+            && !path
+                .file_name()
+                .is_some_and(|n| produced.contains(&*n.to_string_lossy()))
     });
     orphans.sort();
     for path in orphans {
@@ -113,7 +124,9 @@ fn gate(dir: &Path, cases: &[(String, String)], bless: bool, ci: bool) -> Result
         }
     }
     if bless {
-        return Err(format!("blessed {blessed} file(s), deleted {deleted} orphan(s); rerun without ADMIN_BLESS"));
+        return Err(format!(
+            "blessed {blessed} file(s), deleted {deleted} orphan(s); rerun without ADMIN_BLESS"
+        ));
     }
     if failures.is_empty() {
         return Ok(());
@@ -129,11 +142,18 @@ fn gate(dir: &Path, cases: &[(String, String)], bless: bool, ci: bool) -> Result
 fn golden_renders_match_testdata() {
     let env = render::env().expect("templates compile");
     let first = goldens(&cases(&env));
-    assert_eq!(first, goldens(&cases(&env)), "two renders of the same view models differ");
+    assert_eq!(
+        first,
+        goldens(&cases(&env)),
+        "two renders of the same view models differ"
+    );
     let mut seen = BTreeSet::new();
     for (name, _) in &first {
         assert!(
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
             "golden case name {name:?} is not [a-z0-9_]+"
         );
         assert!(seen.insert(name.clone()), "golden case {name} is defined twice");
@@ -150,9 +170,15 @@ fn golden_renders_match_testdata() {
 fn golden_gate_fails_on_diff_missing_orphan_and_bless() {
     let dir = std::env::temp_dir().join(format!("admin-golden-gate-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let cases = vec![("alpha".to_string(), "<a>\n<b>\n".to_string()), ("beta".to_string(), "<x>\n".to_string())];
+    let cases = vec![
+        ("alpha".to_string(), "<a>\n<b>\n".to_string()),
+        ("beta".to_string(), "<x>\n".to_string()),
+    ];
     let err = gate(&dir, &cases, false, false).unwrap_err();
-    assert!(err.starts_with("2 golden failure(s)") && err.matches("missing golden file").count() == 2, "{err}");
+    assert!(
+        err.starts_with("2 golden failure(s)") && err.matches("missing golden file").count() == 2,
+        "{err}"
+    );
 
     let err = gate(&dir, &cases, true, true).unwrap_err();
     assert!(err.starts_with("refusing ADMIN_BLESS=1 while CI is set"), "{err}");
@@ -167,7 +193,10 @@ fn golden_gate_fails_on_diff_missing_orphan_and_bless() {
     fs::write(dir.join("alpha.html"), "<a>\n<B>\n").unwrap();
     let err = gate(&dir, &cases, false, false).unwrap_err();
     assert!(err.starts_with("1 golden failure(s)"), "{err}");
-    assert!(err.contains("alpha: render differs") && err.contains("\n-<B>\n+<b>\n"), "{err}");
+    assert!(
+        err.contains("alpha: render differs") && err.contains("\n-<B>\n+<b>\n"),
+        "{err}"
+    );
 
     fs::remove_file(dir.join("beta.html")).unwrap();
     fs::write(dir.join("gamma.html"), "<g>\n").unwrap();
@@ -176,7 +205,10 @@ fn golden_gate_fails_on_diff_missing_orphan_and_bless() {
     assert!(err.starts_with("3 golden failure(s)"), "{err}");
     assert!(err.contains("alpha: render differs"), "{err}");
     assert!(err.contains("beta: missing golden file"), "{err}");
-    assert!(err.contains("orphan golden file") && err.contains("gamma.html"), "{err}");
+    assert!(
+        err.contains("orphan golden file") && err.contains("gamma.html"),
+        "{err}"
+    );
 
     let err = gate(&dir, &cases, true, true).unwrap_err();
     assert!(err.starts_with("refusing"), "{err}");
@@ -196,7 +228,12 @@ fn golden_form_is_injective_over_render_newlines() {
     assert_ne!(golden_form("<a><b>"), golden_form("<a>\n<b>"));
     assert_eq!(golden_form("<a><b>x</b>"), "<a>\n<b>x</b>\n");
     // A render that holds the marker itself still maps one to one.
-    let marked = [format!("<a>{RAW_NEWLINE}\n<b>"), format!("<a>{RAW_NEWLINE}<b>"), "<a>\n<b>".to_string(), "<a><b>".to_string()];
+    let marked = [
+        format!("<a>{RAW_NEWLINE}\n<b>"),
+        format!("<a>{RAW_NEWLINE}<b>"),
+        "<a>\n<b>".to_string(),
+        "<a><b>".to_string(),
+    ];
     let forms: BTreeSet<String> = marked.iter().map(|raw| golden_form(raw)).collect();
     assert_eq!(forms.len(), marked.len(), "{forms:#?}");
 }
@@ -206,5 +243,8 @@ fn golden_diff_shows_only_the_first_differing_run() {
     let want: String = (0..40).map(|i| format!("<l{i}>\n")).collect();
     let got = want.replace("<l20>", "<L20>");
     let diff = compact_diff(&want, &got);
-    assert_eq!(diff, "--- golden\n+++ render\n@@ -19,5 +19,5 @@\n <l18>\n <l19>\n-<l20>\n+<L20>\n <l21>\n <l22>\n");
+    assert_eq!(
+        diff,
+        "--- golden\n+++ render\n@@ -19,5 +19,5 @@\n <l18>\n <l19>\n-<l20>\n+<L20>\n <l21>\n <l22>\n"
+    );
 }

@@ -102,7 +102,9 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
 /// [`remote_factories`] (provide + routes); this is ADDITIVE, not a replacement. (As of D2
 /// `cmd/gateway-svc` is a describe consumer and calls THIS entry point.)
 pub fn provide_factories() -> Vec<remote::RemoteFactory> {
-    vec![Box::new(|ctx, caller| token_state_rpc::provide_remote(ctx.registry(), caller))]
+    vec![Box::new(|ctx, caller| {
+        token_state_rpc::provide_remote(ctx.registry(), caller)
+    })]
 }
 
 #[cfg(test)]

@@ -130,7 +130,9 @@ impl Config {
         let client_id = required(CLIENT_ID)?;
         // The secret is used as given: only a blank one counts as unset.
         let client_secret = ClientSecret(
-            get(CLIENT_SECRET).filter(|v| !v.trim().is_empty()).ok_or(ConfigError::Missing(CLIENT_SECRET))?,
+            get(CLIENT_SECRET)
+                .filter(|v| !v.trim().is_empty())
+                .ok_or(ConfigError::Missing(CLIENT_SECRET))?,
         );
         let redirect_uri = web_url(REDIRECT_URI)?;
         if redirect_uri.path() != CALLBACK_PATH {
@@ -151,7 +153,10 @@ impl Config {
             None | Some("1" | "true" | "on") => true,
             Some("0" | "false" | "off") => false,
             Some(other) => {
-                return Err(invalid(COOKIE_SECURE, format!("`{other}` is not 0/false/off or 1/true/on")));
+                return Err(invalid(
+                    COOKIE_SECURE,
+                    format!("`{other}` is not 0/false/off or 1/true/on"),
+                ));
             }
         };
         let trusted_proxies = match value(TRUSTED_PROXIES) {
@@ -162,7 +167,10 @@ impl Config {
         let display_name = value(DISPLAY_NAME);
         let public_secret = get(PUBLIC_CLIENT_SECRET).filter(|v| !v.trim().is_empty());
         let public_client = match (value(PUBLIC_CLIENT_ID), public_secret) {
-            (Some(id), Some(secret)) => Some(PublicClient { id, secret: ClientSecret(secret) }),
+            (Some(id), Some(secret)) => Some(PublicClient {
+                id,
+                secret: ClientSecret(secret),
+            }),
             (None, None) => None,
             (Some(_), None) => return Err(ConfigError::Missing(PUBLIC_CLIENT_SECRET)),
             (None, Some(_)) => return Err(ConfigError::Missing(PUBLIC_CLIENT_ID)),
@@ -171,7 +179,10 @@ impl Config {
         let api_key = ClientSecret(required(API_KEY)?);
         // A header value: visible ASCII only; the reason never quotes the key.
         if !api_key.0.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(invalid(API_KEY, "it holds a character other than visible ASCII".to_string()));
+            return Err(invalid(
+                API_KEY,
+                "it holds a character other than visible ASCII".to_string(),
+            ));
         }
         Ok(Config {
             issuer,
@@ -226,5 +237,9 @@ fn trusted_proxies(list: &str) -> Result<Vec<IpNet>, String> {
             Err(_) => Err(format!("`{item}` is not a CIDR or an IP")),
         }
     };
-    list.split(',').map(str::trim).filter(|item| !item.is_empty()).map(item).collect()
+    list.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(item)
+        .collect()
 }

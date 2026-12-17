@@ -124,8 +124,16 @@ impl Page {
     /// this entry without its menu, a page, whose host entry ([`Page::hosts`]) may force.
     pub fn host(&self) -> Page {
         match self.modal {
-            Some(_) => Page { modal: None, force: false, ..*self },
-            None => Page { menu: None, force: false, ..*self },
+            Some(_) => Page {
+                modal: None,
+                force: false,
+                ..*self
+            },
+            None => Page {
+                menu: None,
+                force: false,
+                ..*self
+            },
         }
     }
 
@@ -192,7 +200,10 @@ fn names_param(search: &str, name: &str) -> bool {
 }
 
 fn is_id(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 /// A portal module or action id: `[a-z0-9._-]+`, as `core.events` and `poison.skip` are.
@@ -202,21 +213,35 @@ fn is_action_id(id: &str) -> bool {
 
 /// A `<module>/<action>` path of two [`is_action_id`] ids.
 fn is_action_path(path: &str) -> bool {
-    path.split_once('/').is_some_and(|(module, action)| is_action_id(module) && is_action_id(action))
+    path.split_once('/')
+        .is_some_and(|(module, action)| is_action_id(module) && is_action_id(action))
 }
 
 /// A JavaScript identifier the harness can look up as `PAGES[<opener>]`.
 fn is_opener(name: &str) -> bool {
     let mut bytes = name.bytes();
-    let first = bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$');
+    let first = bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$');
     first && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
 }
 
 /// The user row menu (`registry.js` `UI.defineMenu("user")`), the portal's `player` row actions.
-const USER_MENU: Menu = Menu { mock: "user", kind: "player" };
+const USER_MENU: Menu = Menu {
+    mock: "user",
+    kind: "player",
+};
 
 pub const PAGE_MAP: &[Page] = &[
-    Page { page: "index", route: Route::Mapped("/admin"), search: "", tab: None, menu: None, modal: None, force: false },
+    Page {
+        page: "index",
+        route: Route::Mapped("/admin"),
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
     Page {
         page: "events",
         route: Route::Mapped("/admin/p/core.events/events"),
@@ -232,7 +257,13 @@ pub const PAGE_MAP: &[Page] = &[
         search: "",
         tab: None,
         menu: None,
-        modal: Some(Modal { id: "skip-poison", opener: "skipPoison", args: &[], module: "core.events", action: "poison.skip" }),
+        modal: Some(Modal {
+            id: "skip-poison",
+            opener: "skipPoison",
+            args: &[],
+            module: "core.events",
+            action: "poison.skip",
+        }),
         force: false,
     },
     Page {
@@ -253,7 +284,15 @@ pub const PAGE_MAP: &[Page] = &[
         modal: None,
         force: false,
     },
-    Page { page: "player", route: Route::FirstRow("players"), search: "?u=aiko.tanaka", tab: None, menu: None, modal: None, force: false },
+    Page {
+        page: "player",
+        route: Route::FirstRow("players"),
+        search: "?u=aiko.tanaka",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
     Page {
         page: "player",
         route: Route::FirstRow("players"),
@@ -389,22 +428,12 @@ pub const PAGE_MAP: &[Page] = &[
         modal: None,
         force: false,
     },
-    Page { page: "apikeys", route: Route::Mapped("/admin/p/apikeys/keys"), search: "", tab: None, menu: None, modal: None, force: false },
     Page {
         page: "apikeys",
         route: Route::Mapped("/admin/p/apikeys/keys"),
         search: "",
         tab: None,
         menu: None,
-        modal: Some(Modal { id: "create-key", opener: "createKey", args: &[], module: "apikeys", action: "key.create" }),
-        force: false,
-    },
-    Page {
-        page: "apikeys",
-        route: Route::Mapped("/admin/p/apikeys/keys"),
-        search: "",
-        tab: None,
-        menu: Some(Menu { mock: "apikey", kind: "apikey" }),
         modal: None,
         force: false,
     },
@@ -413,11 +442,55 @@ pub const PAGE_MAP: &[Page] = &[
         route: Route::Mapped("/admin/p/apikeys/keys"),
         search: "",
         tab: None,
-        menu: Some(Menu { mock: "apikey", kind: "apikey" }),
-        modal: Some(Modal { id: "revoke", opener: "revokeKey", args: &["ak_9f2c"], module: "apikeys", action: "key.revoke" }),
+        menu: None,
+        modal: Some(Modal {
+            id: "create-key",
+            opener: "createKey",
+            args: &[],
+            module: "apikeys",
+            action: "key.create",
+        }),
         force: false,
     },
-    Page { page: "mail", route: Route::Mapped("/admin/p/mail/outbox"), search: "", tab: None, menu: None, modal: None, force: false },
+    Page {
+        page: "apikeys",
+        route: Route::Mapped("/admin/p/apikeys/keys"),
+        search: "",
+        tab: None,
+        menu: Some(Menu {
+            mock: "apikey",
+            kind: "apikey",
+        }),
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "apikeys",
+        route: Route::Mapped("/admin/p/apikeys/keys"),
+        search: "",
+        tab: None,
+        menu: Some(Menu {
+            mock: "apikey",
+            kind: "apikey",
+        }),
+        modal: Some(Modal {
+            id: "revoke",
+            opener: "revokeKey",
+            args: &["ak_9f2c"],
+            module: "apikeys",
+            action: "key.revoke",
+        }),
+        force: false,
+    },
+    Page {
+        page: "mail",
+        route: Route::Mapped("/admin/p/mail/outbox"),
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
     Page {
         page: "scheduler",
         route: Route::Mapped("/admin/p/scheduler/schedules"),
@@ -436,12 +509,60 @@ pub const PAGE_MAP: &[Page] = &[
         modal: None,
         force: false,
     },
-    Page { page: "audit", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
-    Page { page: "character", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
-    Page { page: "characters", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
-    Page { page: "group", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
-    Page { page: "groups", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
-    Page { page: "items", route: Route::Pending, search: "", tab: None, menu: None, modal: None, force: false },
+    Page {
+        page: "audit",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "character",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "characters",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "group",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "groups",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
+    Page {
+        page: "items",
+        route: Route::Pending,
+        search: "",
+        tab: None,
+        menu: None,
+        modal: None,
+        force: false,
+    },
     Page {
         page: "economy",
         route: Route::Mapped("/admin/p/wallet/economy"),
@@ -465,8 +586,14 @@ const NO_PLAYER_LORE: &str = "no player-side Lore page";
 const LORE: &str = "lore";
 
 pub const EXCLUDED: &[(&str, &str)] = &[
-    ("states", "Declared deviation D3: no states page; the golden render test pins every panel state"),
-    ("catalog", "Declared deviation D3: no catalog page; the golden render test pins every primitive"),
+    (
+        "states",
+        "Declared deviation D3: no states page; the golden render test pins every panel state",
+    ),
+    (
+        "catalog",
+        "Declared deviation D3: no catalog page; the golden render test pins every primitive",
+    ),
     ("lore-repos", NO_LORE),
     ("lore-repo", NO_LORE),
     ("lore-permissions", NO_LORE_PERMISSIONS),
@@ -478,9 +605,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
 
 /// Tabs the mockup draws on a `FirstRow` page that no `PAGE_MAP` tab entry diffs, as
 /// `<page>.<tab>` with the reason. [`validate_tabs`] holds it to the mockup render.
-pub const EXCLUDED_TABS: &[(&str, &str)] = &[
-    ("player.lore", NO_PLAYER_LORE),
-];
+pub const EXCLUDED_TABS: &[(&str, &str)] = &[("player.lore", NO_PLAYER_LORE)];
 
 /// Menus the portal draws on a compared page or tab ([`Page::is_compared_host`]) that no
 /// `PAGE_MAP` menu entry diffs, as `(<host id>, <kind>, <reason>)`, the host a page or tab
@@ -872,8 +997,18 @@ pub struct MockModalExclusion<'a> {
 /// the crawl requires on every page it fetches.
 pub const PALETTE_ONCLICK: &str = "REG.openSearch()";
 
-const fn mock_modal(host: &'static str, opener: MockOpener<&'static str>, portal: PortalModal<'static>, why: &'static str) -> MockModalExclusion<'static> {
-    MockModalExclusion { host, opener, portal, why }
+const fn mock_modal(
+    host: &'static str,
+    opener: MockOpener<&'static str>,
+    portal: PortalModal<'static>,
+    why: &'static str,
+) -> MockModalExclusion<'static> {
+    MockModalExclusion {
+        host,
+        opener,
+        portal,
+        why,
+    }
 }
 
 /// Modal openers the mockup draws on a compared page, tab or menu target ([`MockOpener`]) that no
@@ -950,7 +1085,8 @@ pub const EXCLUDED_MOCK_MODALS: &[MockModalExclusion] = &[
 const SUSPEND: PortalModal = PortalModal::Disabled("accounts/suspend");
 const DELETE_ACCOUNT: PortalModal = PortalModal::Disabled("accounts/delete-account");
 
-const NO_SUSPEND: &str = "no suspension exists: suspend is new domain behaviour the plan excludes, so the portal has no suspend modal";
+const NO_SUSPEND: &str =
+    "no suspension exists: suspend is new domain behaviour the plan excludes, so the portal has no suspend modal";
 const NO_DELETE: &str =
     "deletion is the player's own two-step flow with no operator path, so the portal has no delete-account modal";
 
@@ -1002,7 +1138,11 @@ pub fn mockup_pages(redesign: &Path) -> Result<BTreeMap<String, String>> {
         if path.extension().and_then(|e| e.to_str()) != Some("html") {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
         let src = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
         let key = boot_key(&src).with_context(|| format!("{}: no PAGES.boot(\"<key>\") call", path.display()))?;
         out.insert(stem, key);
@@ -1026,11 +1166,17 @@ fn boot_key(src: &str) -> Option<String> {
 /// module and action ids and such a host entry, or, when it names a menu, that menu target as
 /// a `PAGE_MAP` menu entry. No search names a `state`
 /// parameter, and only a page or tab entry forces the ok state.
-pub(crate) fn validate_lists(mockup: &BTreeMap<String, String>, page_map: &[Page], excluded: &[(&str, &str)]) -> Result<()> {
+pub(crate) fn validate_lists(
+    mockup: &BTreeMap<String, String>,
+    page_map: &[Page],
+    excluded: &[(&str, &str)],
+) -> Result<()> {
     let mut problems = Vec::new();
     let mut seen: BTreeMap<String, &str> = BTreeMap::new();
-    let listed =
-        page_map.iter().map(|p| (p.id(), p.page, "PAGE_MAP")).chain(excluded.iter().map(|(p, _)| (p.to_string(), *p, "EXCLUDED")));
+    let listed = page_map
+        .iter()
+        .map(|p| (p.id(), p.page, "PAGE_MAP"))
+        .chain(excluded.iter().map(|(p, _)| (p.to_string(), *p, "EXCLUDED")));
     for (id, page, list) in listed {
         if let Some(first) = seen.insert(id.clone(), list) {
             problems.push(format!("{id} is listed in {first} and again in {list}"));
@@ -1046,63 +1192,105 @@ pub(crate) fn validate_lists(mockup: &BTreeMap<String, String>, page_map: &[Page
     }
     for p in page_map {
         if let Route::FirstRow(list) = p.route {
-            if !page_map.iter().any(|q| q.page == list && matches!(q.route, Route::Mapped(_))) {
-                problems.push(format!("PAGE_MAP {} follows {list}, which is not a Mapped page", p.page));
+            if !page_map
+                .iter()
+                .any(|q| q.page == list && matches!(q.route, Route::Mapped(_)))
+            {
+                problems.push(format!(
+                    "PAGE_MAP {} follows {list}, which is not a Mapped page",
+                    p.page
+                ));
             }
         }
         if let Some(menu) = p.menu.filter(|_| p.is_menu()) {
             let id = p.id();
             for (what, name) in [("menu", menu.mock), ("kind", menu.kind)] {
                 if !is_id(name) {
-                    problems.push(format!("PAGE_MAP {id} names {what} {name:?}, which is not a [a-z0-9_-]+ id"));
+                    problems.push(format!(
+                        "PAGE_MAP {id} names {what} {name:?}, which is not a [a-z0-9_-]+ id"
+                    ));
                 }
             }
             let host = p.host();
             if p.route == Route::Pending {
                 problems.push(format!("PAGE_MAP {id} names a menu of {}, which is pending", host.id()));
             } else if !page_map.iter().any(|q| q.hosts(&host)) {
-                problems.push(format!("PAGE_MAP {id} is a menu of {}, which has no entry with the same route", host.id()));
+                problems.push(format!(
+                    "PAGE_MAP {id} is a menu of {}, which has no entry with the same route",
+                    host.id()
+                ));
             }
         }
         if let Some(modal) = p.modal {
             let id = p.id();
             if !is_id(modal.id) {
-                problems.push(format!("PAGE_MAP {id} names modal {:?}, which is not a [a-z0-9_-]+ id", modal.id));
+                problems.push(format!(
+                    "PAGE_MAP {id} names modal {:?}, which is not a [a-z0-9_-]+ id",
+                    modal.id
+                ));
             }
             if !is_opener(modal.opener) {
-                problems.push(format!("PAGE_MAP {id} names opener {:?}, which is not a JavaScript identifier", modal.opener));
+                problems.push(format!(
+                    "PAGE_MAP {id} names opener {:?}, which is not a JavaScript identifier",
+                    modal.opener
+                ));
             }
             for (what, name) in [("module", modal.module), ("action", modal.action)] {
                 if !is_action_id(name) {
-                    problems.push(format!("PAGE_MAP {id} names {what} {name:?}, which is not a [a-z0-9._-]+ id"));
+                    problems.push(format!(
+                        "PAGE_MAP {id} names {what} {name:?}, which is not a [a-z0-9._-]+ id"
+                    ));
                 }
             }
             let host = p.host();
             if p.route == Route::Pending {
-                problems.push(format!("PAGE_MAP {id} names a modal of {}, which is pending", host.id()));
+                problems.push(format!(
+                    "PAGE_MAP {id} names a modal of {}, which is pending",
+                    host.id()
+                ));
             } else if host.menu.is_some() {
                 if !page_map.iter().any(|q| q.is_menu() && *q == host) {
-                    problems.push(format!("PAGE_MAP {id} is a modal of menu {}, which is no PAGE_MAP menu entry", host.id()));
+                    problems.push(format!(
+                        "PAGE_MAP {id} is a modal of menu {}, which is no PAGE_MAP menu entry",
+                        host.id()
+                    ));
                 }
             } else if !page_map.iter().any(|q| q.hosts(&host)) {
-                problems.push(format!("PAGE_MAP {id} is a modal of {}, which has no entry with the same route", host.id()));
+                problems.push(format!(
+                    "PAGE_MAP {id} is a modal of {}, which has no entry with the same route",
+                    host.id()
+                ));
             }
         }
         if names_param(p.search, "state") {
-            problems.push(format!("PAGE_MAP {} carries state in its search; a forced state is the force field", p.id()));
+            problems.push(format!(
+                "PAGE_MAP {} carries state in its search; a forced state is the force field",
+                p.id()
+            ));
         }
         if p.force && !p.is_page() {
-            problems.push(format!("PAGE_MAP {} forces the ok state, which only a page or tab entry may", p.id()));
+            problems.push(format!(
+                "PAGE_MAP {} forces the ok state, which only a page or tab entry may",
+                p.id()
+            ));
         }
         let Some(tab) = p.tab else { continue };
         let id = p.id();
         if !is_id(tab) {
-            problems.push(format!("PAGE_MAP {id} names tab {tab:?}, which is not a [a-z0-9_-]+ id"));
+            problems.push(format!(
+                "PAGE_MAP {id} names tab {tab:?}, which is not a [a-z0-9_-]+ id"
+            ));
         }
         if !matches!(p.route, Route::FirstRow(_)) {
             problems.push(format!("PAGE_MAP {id} names a tab, which only a FirstRow page has"));
-        } else if !page_map.iter().any(|q| q.page == p.page && q.tab.is_none() && q.is_page() && q.route == p.route) {
-            problems.push(format!("PAGE_MAP {id} is a tab of {}, which has no untabbed entry with the same route", p.page));
+        } else if !page_map
+            .iter()
+            .any(|q| q.page == p.page && q.tab.is_none() && q.is_page() && q.route == p.route)
+        {
+            problems.push(format!(
+                "PAGE_MAP {id} is a tab of {}, which has no untabbed entry with the same route",
+                p.page
+            ));
         }
     }
     for (page, why) in excluded {
@@ -1126,7 +1314,9 @@ pub fn validate_tabs(drawn: &[(&str, DrawnTabs)], page_map: &[Page], excluded_ta
     for (page, d) in drawn {
         for tab in d.tabs.iter().filter(|t| d.selected.as_ref() != Some(*t)) {
             let id = format!("{page}.{tab}");
-            let mapped = page_map.iter().any(|p| p.page == *page && p.tab == Some(tab.as_str()) && p.is_page());
+            let mapped = page_map
+                .iter()
+                .any(|p| p.page == *page && p.tab == Some(tab.as_str()) && p.is_page());
             let excluded = excluded_tabs.iter().any(|(t, _)| *t == id);
             match (mapped, excluded) {
                 (false, false) => problems.push(format!("mockup tab {id} is in neither PAGE_MAP nor EXCLUDED_TABS")),
@@ -1139,7 +1329,10 @@ pub fn validate_tabs(drawn: &[(&str, DrawnTabs)], page_map: &[Page], excluded_ta
     let drawn_as = |id: &str| {
         drawn.iter().find_map(|(page, d)| {
             let tab = id.strip_prefix(page)?.strip_prefix('.')?;
-            d.tabs.iter().any(|t| t == tab).then_some((*page, d.selected.as_deref() == Some(tab)))
+            d.tabs
+                .iter()
+                .any(|t| t == tab)
+                .then_some((*page, d.selected.as_deref() == Some(tab)))
         })
     };
     // A mapped tab the mockup stops drawing: without this, a markup change that hides every
@@ -1163,7 +1356,9 @@ pub fn validate_tabs(drawn: &[(&str, DrawnTabs)], page_map: &[Page], excluded_ta
         }
         match drawn_as(id) {
             None => problems.push(format!("EXCLUDED_TABS lists {id}, which the mockup does not draw")),
-            Some((page, true)) => problems.push(format!("EXCLUDED_TABS lists {id}, the tab the untabbed {page} entry diffs")),
+            Some((page, true)) => problems.push(format!(
+                "EXCLUDED_TABS lists {id}, the tab the untabbed {page} entry diffs"
+            )),
             Some((_, false)) => {}
         }
     }
@@ -1189,36 +1384,53 @@ pub fn validate_menus(
     let mut problems = Vec::new();
     for (host, menus) in drawn {
         for menu in menus {
-            if !page_map.iter().any(|p| p.is_menu() && p.menu.is_some_and(|m| m.mock == menu) && p.host().id() == *host) {
+            if !page_map
+                .iter()
+                .any(|p| p.is_menu() && p.menu.is_some_and(|m| m.mock == menu) && p.host().id() == *host)
+            {
                 problems.push(format!("mockup menu {host}.menu.{menu} is not a PAGE_MAP menu entry"));
             }
         }
     }
     for id in defined {
-        let mapped = page_map.iter().any(|p| p.is_menu() && p.menu.is_some_and(|m| m.mock == id));
+        let mapped = page_map
+            .iter()
+            .any(|p| p.is_menu() && p.menu.is_some_and(|m| m.mock == id));
         let excluded = excluded_mock_menus.iter().any(|(m, _)| m == id);
         match (mapped, excluded) {
-            (false, false) => problems.push(format!("mockup menu {id} is in neither PAGE_MAP nor EXCLUDED_MOCK_MENUS")),
-            (true, true) => problems.push(format!("mockup menu {id} is listed in PAGE_MAP and again in EXCLUDED_MOCK_MENUS")),
+            (false, false) => problems.push(format!(
+                "mockup menu {id} is in neither PAGE_MAP nor EXCLUDED_MOCK_MENUS"
+            )),
+            (true, true) => problems.push(format!(
+                "mockup menu {id} is listed in PAGE_MAP and again in EXCLUDED_MOCK_MENUS"
+            )),
             _ => {}
         }
     }
     let is_defined = |id: &str| defined.iter().any(|d| d == id);
     for p in page_map {
         if let Some(menu) = p.menu.filter(|m| !is_defined(m.mock)) {
-            problems.push(format!("PAGE_MAP {} names menu {}, which the mockup registry does not define", p.id(), menu.mock));
+            problems.push(format!(
+                "PAGE_MAP {} names menu {}, which the mockup registry does not define",
+                p.id(),
+                menu.mock
+            ));
         }
     }
     let mut seen = BTreeSet::new();
     for (id, why) in excluded_mock_menus {
         if !seen.insert(*id) {
-            problems.push(format!("{id} is listed in EXCLUDED_MOCK_MENUS and again in EXCLUDED_MOCK_MENUS"));
+            problems.push(format!(
+                "{id} is listed in EXCLUDED_MOCK_MENUS and again in EXCLUDED_MOCK_MENUS"
+            ));
         }
         if why.trim().is_empty() {
             problems.push(format!("EXCLUDED_MOCK_MENUS {id} has no reason"));
         }
         if !is_defined(id) {
-            problems.push(format!("EXCLUDED_MOCK_MENUS lists {id}, which the mockup registry does not define"));
+            problems.push(format!(
+                "EXCLUDED_MOCK_MENUS lists {id}, which the mockup registry does not define"
+            ));
         }
     }
     if !problems.is_empty() {
@@ -1233,8 +1445,12 @@ pub fn validate_menus(
 pub fn is_modal_host(page_map: &[Page], excluded_menus: &[(&str, &str, &str)], host: &str) -> bool {
     let hosts = compared_hosts(page_map);
     let page = hosts.iter().any(|h| h == host);
-    let menu = page_map.iter().any(|p| p.is_menu() && p.is_compared_target() && p.id() == host);
-    let excluded_menu = excluded_menus.iter().any(|(h, kind, _)| hosts.iter().any(|c| c == h) && excluded_menu_id(h, kind) == host);
+    let menu = page_map
+        .iter()
+        .any(|p| p.is_menu() && p.is_compared_target() && p.id() == host);
+    let excluded_menu = excluded_menus
+        .iter()
+        .any(|(h, kind, _)| hosts.iter().any(|c| c == h) && excluded_menu_id(h, kind) == host);
     page || menu || excluded_menu
 }
 
@@ -1244,12 +1460,19 @@ pub fn is_modal_host(page_map: &[Page], excluded_menus: &[(&str, &str, &str)], h
 /// ([`is_modal_host`]), and a
 /// `<module>/<action>` of `[a-z0-9._-]+` ids, and is not a modal entry of that host too.
 pub fn validate_excluded_modals(lists: &Lists) -> Result<()> {
-    let Lists { page_map, excluded_menus, excluded_modals, .. } = *lists;
+    let Lists {
+        page_map,
+        excluded_menus,
+        excluded_modals,
+        ..
+    } = *lists;
     let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
     for (host, action, why) in excluded_modals {
         if !seen.insert((*host, *action)) {
-            problems.push(format!("{host} modal {action} is listed in EXCLUDED_MODALS and again in EXCLUDED_MODALS"));
+            problems.push(format!(
+                "{host} modal {action} is listed in EXCLUDED_MODALS and again in EXCLUDED_MODALS"
+            ));
         }
         if why.why.trim().is_empty() {
             problems.push(format!("EXCLUDED_MODALS {host} modal {action} has no reason"));
@@ -1260,10 +1483,17 @@ pub fn validate_excluded_modals(lists: &Lists) -> Result<()> {
             ));
         }
         if !is_action_path(action) {
-            problems.push(format!("EXCLUDED_MODALS {host} names action {action:?}, which is not a <module>/<action> of [a-z0-9._-]+ ids"));
+            problems.push(format!(
+                "EXCLUDED_MODALS {host} names action {action:?}, which is not a <module>/<action> of [a-z0-9._-]+ ids"
+            ));
         }
-        if page_map.iter().any(|p| p.modal.is_some_and(|m| m.action_path() == *action) && p.host().id() == *host) {
-            problems.push(format!("{host} modal {action} is listed in PAGE_MAP and again in EXCLUDED_MODALS"));
+        if page_map
+            .iter()
+            .any(|p| p.modal.is_some_and(|m| m.action_path() == *action) && p.host().id() == *host)
+        {
+            problems.push(format!(
+                "{host} modal {action} is listed in PAGE_MAP and again in EXCLUDED_MODALS"
+            ));
         }
     }
     if !problems.is_empty() {
@@ -1277,7 +1507,11 @@ pub fn validate_excluded_modals(lists: &Lists) -> Result<()> {
 /// a claim on any other host, an `EXCLUDED_MENUS` menu among them, is never checked on either
 /// side. The crawl runs it before it fetches anything.
 pub fn validate_mock_modal_hosts(lists: &Lists) -> Result<()> {
-    let Lists { page_map, excluded_mock_modals, .. } = *lists;
+    let Lists {
+        page_map,
+        excluded_mock_modals,
+        ..
+    } = *lists;
     let problems: Vec<String> = excluded_mock_modals
         .iter()
         .filter(|x| !page_map.iter().any(|p| p.is_compared_target() && p.id() == x.host))
@@ -1307,22 +1541,46 @@ pub fn validate_mock_modal_hosts(lists: &Lists) -> Result<()> {
 /// [`PortalModal::Absent`] exclusion holds the claim only when it waits for a module other than
 /// the claimed action's module; one waiting for that module could be the claimed action's opener.
 pub fn validate_mock_modals(drawn: &[(String, Vec<MockOpener<String>>)], lists: &Lists) -> Result<()> {
-    let Lists { page_map, excluded_menus, excluded_modals, excluded_mock_modals, .. } = *lists;
+    let Lists {
+        page_map,
+        excluded_menus,
+        excluded_modals,
+        excluded_mock_modals,
+        ..
+    } = *lists;
     let drawn_on = |host: &str| drawn.iter().find(|(h, _)| h == host).map(|(_, o)| o.as_slice());
     let mapped = |host: &str, opener: MockOpener<&str>| {
-        page_map.iter().find(|p| p.modal.is_some_and(|m| MockOpener::Pages(m.opener) == opener) && p.host().id() == host)
+        page_map
+            .iter()
+            .find(|p| p.modal.is_some_and(|m| MockOpener::Pages(m.opener) == opener) && p.host().id() == host)
     };
-    let excluded = |host: &str, opener: MockOpener<&str>| excluded_mock_modals.iter().find(|x| x.host == host && x.opener == opener);
+    let excluded = |host: &str, opener: MockOpener<&str>| {
+        excluded_mock_modals
+            .iter()
+            .find(|x| x.host == host && x.opener == opener)
+    };
     let palette = MockOpener::Onclick(lists.palette_onclick);
     let mut problems = Vec::new();
-    if !drawn.iter().any(|(_, openers)| openers.iter().any(|o| o.as_str() == palette)) {
-        problems.push(format!("PALETTE_ONCLICK declares the shell palette {palette}, which no compared mockup render draws as a modal"));
+    if !drawn
+        .iter()
+        .any(|(_, openers)| openers.iter().any(|o| o.as_str() == palette))
+    {
+        problems.push(format!(
+            "PALETTE_ONCLICK declares the shell palette {palette}, which no compared mockup render draws as a modal"
+        ));
     }
     for (host, openers) in drawn {
         for opener in openers.iter().filter(|o| o.as_str() != palette) {
-            match (mapped(host, opener.as_str()).is_some(), excluded(host, opener.as_str()).is_some()) {
-                (false, false) => problems.push(format!("mockup modal {host} {opener} is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS")),
-                (true, true) => problems.push(format!("mockup modal {host} {opener} is listed in PAGE_MAP and again in EXCLUDED_MOCK_MODALS")),
+            match (
+                mapped(host, opener.as_str()).is_some(),
+                excluded(host, opener.as_str()).is_some(),
+            ) {
+                (false, false) => problems.push(format!(
+                    "mockup modal {host} {opener} is in neither PAGE_MAP nor EXCLUDED_MOCK_MODALS"
+                )),
+                (true, true) => problems.push(format!(
+                    "mockup modal {host} {opener} is listed in PAGE_MAP and again in EXCLUDED_MOCK_MODALS"
+                )),
                 _ => {}
             }
         }
@@ -1330,20 +1588,35 @@ pub fn validate_mock_modals(drawn: &[(String, Vec<MockOpener<String>>)], lists: 
     for p in page_map {
         let Some(modal) = p.modal else { continue };
         let host = p.host().id();
-        if drawn_on(&host).is_some_and(|openers| !openers.iter().any(|o| o.as_str() == MockOpener::Pages(modal.opener))) {
-            problems.push(format!("PAGE_MAP {} opens PAGES.{}, which the {host} mockup render does not draw as a modal", p.id(), modal.opener));
+        if drawn_on(&host).is_some_and(|openers| !openers.iter().any(|o| o.as_str() == MockOpener::Pages(modal.opener)))
+        {
+            problems.push(format!(
+                "PAGE_MAP {} opens PAGES.{}, which the {host} mockup render does not draw as a modal",
+                p.id(),
+                modal.opener
+            ));
         }
     }
     let mut seen = BTreeSet::new();
-    for MockModalExclusion { host, opener, portal, why } in excluded_mock_modals {
+    for MockModalExclusion {
+        host,
+        opener,
+        portal,
+        why,
+    } in excluded_mock_modals
+    {
         if !seen.insert((*host, *opener)) {
-            problems.push(format!("{host} {opener} is listed in EXCLUDED_MOCK_MODALS and again in EXCLUDED_MOCK_MODALS"));
+            problems.push(format!(
+                "{host} {opener} is listed in EXCLUDED_MOCK_MODALS and again in EXCLUDED_MOCK_MODALS"
+            ));
         }
         if why.trim().is_empty() {
             problems.push(format!("EXCLUDED_MOCK_MODALS {host} {opener} has no reason"));
         }
         if *opener == palette {
-            problems.push(format!("EXCLUDED_MOCK_MODALS lists {host} {opener}, the shell palette PALETTE_ONCLICK declares on every host"));
+            problems.push(format!(
+                "EXCLUDED_MOCK_MODALS lists {host} {opener}, the shell palette PALETTE_ONCLICK declares on every host"
+            ));
         }
         if let Some(action) = portal.action() {
             if !is_action_path(action) {
@@ -1356,17 +1629,23 @@ pub fn validate_mock_modals(drawn: &[(String, Vec<MockOpener<String>>)], lists: 
             }
         }
         if !drawn_on(host).is_some_and(|openers| openers.iter().any(|o| o.as_str() == *opener)) {
-            problems.push(format!("EXCLUDED_MOCK_MODALS lists {host} {opener}, which no compared {host} mockup render draws as a modal"));
+            problems.push(format!(
+                "EXCLUDED_MOCK_MODALS lists {host} {opener}, which no compared {host} mockup render draws as a modal"
+            ));
         }
     }
     for (host, action, _) in excluded_modals {
-        let mock_host = excluded_menus.iter().find(|(h, kind, _)| excluded_menu_id(h, kind) == *host).map_or(*host, |(h, _, _)| *h);
+        let mock_host = excluded_menus
+            .iter()
+            .find(|(h, kind, _)| excluded_menu_id(h, kind) == *host)
+            .map_or(*host, |(h, _, _)| *h);
         let Some(openers) = drawn_on(mock_host) else {
             problems.push(format!("EXCLUDED_MODALS {host} modal {action} says the mockup has no opener of it, but no compared {mock_host} mockup render was checked"));
             continue;
         };
         for opener in openers.iter().map(MockOpener::as_str).filter(|o| *o != palette) {
-            let mapped_other = mapped(mock_host, opener).is_some_and(|p| p.modal.is_some_and(|m| m.action_path() != *action));
+            let mapped_other =
+                mapped(mock_host, opener).is_some_and(|p| p.modal.is_some_and(|m| m.action_path() != *action));
             let module = action.split_once('/').map_or(*action, |(m, _)| m);
             let excluded_other = excluded(mock_host, opener).is_some_and(|x| match x.portal {
                 PortalModal::Absent(waits_for) => waits_for != module,
@@ -1397,7 +1676,10 @@ pub fn lookup<'m>(lists: &Lists<'m>, page: &str) -> Result<&'m Page> {
     if let Some((_, why)) = lists.excluded_tabs.iter().find(|(t, _)| *t == page) {
         bail!("tab {page} is excluded: {why}");
     }
-    bail!("unknown page {page}; pages: {}", lists.page_map.iter().map(Page::id).collect::<Vec<_>>().join(", "))
+    bail!(
+        "unknown page {page}; pages: {}",
+        lists.page_map.iter().map(Page::id).collect::<Vec<_>>().join(", ")
+    )
 }
 
 #[cfg(test)]

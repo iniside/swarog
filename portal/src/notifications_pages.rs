@@ -82,18 +82,33 @@ struct Scope<'a> {
 impl<'a> Scope<'a> {
     /// The scope the query or a form asked for: an unknown tab is `unread`, an unknown kind filters nothing.
     fn of(tab: Option<&str>, repository: &'a str, kind: &'a str) -> Self {
-        let kind = REASONS.iter().map(|(key, _)| *key).find(|key| *key == kind).unwrap_or("");
-        Scope { tab: tab_of(tab), repository: repository.trim(), kind }
+        let kind = REASONS
+            .iter()
+            .map(|(key, _)| *key)
+            .find(|key| *key == kind)
+            .unwrap_or("");
+        Scope {
+            tab: tab_of(tab),
+            repository: repository.trim(),
+            kind,
+        }
     }
 
     fn filter(&self) -> InboxFilter<'a> {
-        InboxFilter { unread_only: self.tab == "unread", repository: self.repository, kind: self.kind }
+        InboxFilter {
+            unread_only: self.tab == "unread",
+            repository: self.repository,
+            kind: self.kind,
+        }
     }
 }
 
 /// The tab's key: an unknown or missing one is `unread`.
 fn tab_of(asked: Option<&str>) -> &'static str {
-    TABS.iter().map(|(key, _)| *key).find(|key| asked == Some(key)).unwrap_or("unread")
+    TABS.iter()
+        .map(|(key, _)| *key)
+        .find(|key| asked == Some(key))
+        .unwrap_or("unread")
 }
 
 /// The page of `scope` from `cursor` (empty: the first page).
@@ -225,46 +240,60 @@ fn row(n: Notification, names: &Names, now: u64) -> (String, Row) {
     let unread = n.read_at.is_empty();
     let read_href = format!("/notifications/{}/read", segment(&n.id));
     let Some((tone, verb)) = review(&n.kind).filter(|_| !n.repository.is_empty() && !n.subject.is_empty()) else {
-        return (day, Row {
+        return (
+            day,
+            Row {
+                read_href,
+                unread,
+                kind: n.kind,
+                tone: "",
+                actor: n.actor_handle,
+                verb: n.title,
+                number: 0,
+                title: String::new(),
+                href: String::new(),
+                review_href: String::new(),
+                body: n.body,
+                repository,
+                repository_href,
+                file: n.file,
+                line: n.line,
+                when,
+            },
+        );
+    };
+    let mr = format!("/r/{}/mr/{}", segment(&n.repository), segment(&n.subject));
+    let href = if n.file.is_empty() {
+        mr.clone()
+    } else {
+        format!("{mr}/files")
+    };
+    let review_href = if n.kind == "review.requested" {
+        format!("{mr}/files")
+    } else {
+        String::new()
+    };
+    (
+        day,
+        Row {
             read_href,
             unread,
             kind: n.kind,
-            tone: "",
+            tone,
             actor: n.actor_handle,
-            verb: n.title,
-            number: 0,
-            title: String::new(),
-            href: String::new(),
-            review_href: String::new(),
+            verb: verb.to_string(),
+            number: n.number,
+            title: n.title,
+            href,
+            review_href,
             body: n.body,
             repository,
             repository_href,
             file: n.file,
             line: n.line,
             when,
-        });
-    };
-    let mr = format!("/r/{}/mr/{}", segment(&n.repository), segment(&n.subject));
-    let href = if n.file.is_empty() { mr.clone() } else { format!("{mr}/files") };
-    let review_href = if n.kind == "review.requested" { format!("{mr}/files") } else { String::new() };
-    (day, Row {
-        read_href,
-        unread,
-        kind: n.kind,
-        tone,
-        actor: n.actor_handle,
-        verb: verb.to_string(),
-        number: n.number,
-        title: n.title,
-        href,
-        review_href,
-        body: n.body,
-        repository,
-        repository_href,
-        file: n.file,
-        line: n.line,
-        when,
-    })
+        },
+    )
 }
 
 /// The shell bell's line for `n`: its kind's icon and tone, the actor and what happened (a review's `!number`, else
@@ -276,7 +305,14 @@ pub(crate) fn bell(n: Notification, now: u64) -> BellRow {
         Some((tone, verb)) => (tone, format!("{verb} {}", n.title), 0),
         None => ("", n.title, 0),
     };
-    BellRow { kind: n.kind, tone, actor: n.actor_handle, verb, number, when }
+    BellRow {
+        kind: n.kind,
+        tone,
+        actor: n.actor_handle,
+        verb,
+        number,
+        when,
+    }
 }
 
 /// The Repository and Reason chips over `scope`; the repository options are the names one `lorehub.list` page read,
@@ -286,22 +322,51 @@ fn chips(scope: Scope<'_>, names: &HashMap<String, String>, names_read: bool) ->
     repositories.sort_by(|a, b| a.1.cmp(b.1).then(a.0.cmp(b.0)));
     let repository = Chip {
         label: "Repository",
-        value: (!scope.repository.is_empty())
-            .then(|| names.get(scope.repository).cloned().unwrap_or_else(|| crate::repository_names::UNKNOWN_REPOSITORY.to_string())),
-        clear: href(Scope { repository: "", ..scope }, ""),
+        value: (!scope.repository.is_empty()).then(|| {
+            names
+                .get(scope.repository)
+                .cloned()
+                .unwrap_or_else(|| crate::repository_names::UNKNOWN_REPOSITORY.to_string())
+        }),
+        clear: href(
+            Scope {
+                repository: "",
+                ..scope
+            },
+            "",
+        ),
         options: repositories
             .into_iter()
-            .map(|(id, name)| ChipOption { label: name.clone(), href: href(Scope { repository: id, ..scope }, "") })
+            .map(|(id, name)| ChipOption {
+                label: name.clone(),
+                href: href(
+                    Scope {
+                        repository: id,
+                        ..scope
+                    },
+                    "",
+                ),
+            })
             .collect(),
-        none: if names_read { "No repositories" } else { "Repositories could not be read." },
+        none: if names_read {
+            "No repositories"
+        } else {
+            "Repositories could not be read."
+        },
     };
     let reason = Chip {
         label: "Reason",
-        value: REASONS.iter().find(|(key, _)| *key == scope.kind).map(|(_, label)| label.to_string()),
+        value: REASONS
+            .iter()
+            .find(|(key, _)| *key == scope.kind)
+            .map(|(_, label)| label.to_string()),
         clear: href(Scope { kind: "", ..scope }, ""),
         options: REASONS
             .iter()
-            .map(|(key, label)| ChipOption { label: label.to_string(), href: href(Scope { kind: key, ..scope }, "") })
+            .map(|(key, label)| ChipOption {
+                label: label.to_string(),
+                href: href(Scope { kind: key, ..scope }, ""),
+            })
             .collect(),
         none: "",
     };
@@ -310,13 +375,23 @@ fn chips(scope: Scope<'_>, names: &HashMap<String, String>, names_read: bool) ->
 
 /// The page of `scope` from `cursor`, with `banner` over it, answered with `status`. Its shell bell is the plain link
 /// to this page: the page lists the inbox itself.
-async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &str, banner: Option<Banner>, status: StatusCode) -> Response {
+async fn render(
+    portal: &Portal,
+    session: &Session,
+    scope: Scope<'_>,
+    cursor: &str,
+    banner: Option<Banner>,
+    status: StatusCode,
+) -> Response {
     let token = token(session).await;
     let filter = scope.filter();
     let tab = scope.tab;
     let inbox = portal.gateway.inbox(&token);
-    let (listed, names, counts) =
-        tokio::join!(inbox.list(&filter, cursor, PAGE), portal.gateway.repository_names(&token), shell::counts(&portal, &session));
+    let (listed, names, counts) = tokio::join!(
+        inbox.list(&filter, cursor, PAGE),
+        portal.gateway.repository_names(&token),
+        shell::counts(&portal, &session)
+    );
     let (mut names, names_read) = match names {
         Ok((by_id, more)) => (Names { by_id, more }, true),
         Err(error) => {
@@ -325,7 +400,11 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
         }
     };
     if let Ok(listed) = &listed {
-        let shown = listed.items.iter().map(|n| n.repository.as_str()).chain([scope.repository]);
+        let shown = listed
+            .items
+            .iter()
+            .map(|n| n.repository.as_str())
+            .chain([scope.repository]);
         names.complete(portal, session, shown).await;
     }
     let first = (!cursor.is_empty()).then(|| href(scope, ""));
@@ -343,7 +422,12 @@ async fn render(portal: &Portal, session: &Session, scope: Scope<'_>, cursor: &s
     };
     let tabs = TABS
         .iter()
-        .map(|(key, label)| Tab { label, href: href(Scope { tab: key, ..scope }, ""), on: *key == tab, count: unread.filter(|_| *key == "unread") })
+        .map(|(key, label)| Tab {
+            label,
+            href: href(Scope { tab: key, ..scope }, ""),
+            on: *key == tab,
+            count: unread.filter(|_| *key == "unread"),
+        })
         .collect();
     let shows_unread = rows.iter().flatten().flat_map(|day| &day.rows).any(|row| row.unread);
     let model = NotificationsPage {
@@ -381,10 +465,23 @@ async fn notifications(
     Extension(session): Extension<Arc<Session>>,
     params: Result<Query<Params>, QueryRejection>,
 ) -> Response {
-    let params = params.map(|Query(params)| params).unwrap_or(Params { tab: None, cursor: None, repository: None, kind: None });
+    let params = params.map(|Query(params)| params).unwrap_or(Params {
+        tab: None,
+        cursor: None,
+        repository: None,
+        kind: None,
+    });
     let (repository, kind) = (params.repository.unwrap_or_default(), params.kind.unwrap_or_default());
     let scope = Scope::of(params.tab.as_deref(), &repository, &kind);
-    render(&portal, &session, scope, &params.cursor.unwrap_or_default(), None, StatusCode::OK).await
+    render(
+        &portal,
+        &session,
+        scope,
+        &params.cursor.unwrap_or_default(),
+        None,
+        StatusCode::OK,
+    )
+    .await
 }
 
 #[derive(Default, Deserialize)]
@@ -407,18 +504,41 @@ impl MarkForm {
 
 /// 303 back to `scope` when the op took `sent`; else the page with the refusal's banner, or the page of its own that
 /// an error that is no refusal answers. The op is never sent again.
-async fn answered(portal: &Portal, session: &Session, scope: Scope<'_>, sent: Result<(), OpError>, doing: &str) -> Response {
+async fn answered(
+    portal: &Portal,
+    session: &Session,
+    scope: Scope<'_>,
+    sent: Result<(), OpError>,
+    doing: &str,
+) -> Response {
     let error = match sent {
         Ok(()) => return Redirect::to(&href(scope, "")).into_response(),
         Err(error) => error,
     };
     let (status, banner) = match &error {
-        OpError::NotFound => (StatusCode::NOT_FOUND, Banner::err("That notification is not in your inbox.")),
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(format!("{doing} was refused: {reason}"))),
-        OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(format!("{doing} was refused: {reason}"))),
-        OpError::Forbidden(reason) => (StatusCode::FORBIDDEN, Banner::err(format!("{doing} was refused: {reason}"))),
-        OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later."))),
-        OpError::Unauthorized | OpError::Failed(_) => return failed(portal, Some(session), &BrowseError::from(error)).await,
+        OpError::NotFound => (
+            StatusCode::NOT_FOUND,
+            Banner::err("That notification is not in your inbox."),
+        ),
+        OpError::Invalid(reason) => (
+            StatusCode::BAD_REQUEST,
+            Banner::err(format!("{doing} was refused: {reason}")),
+        ),
+        OpError::Conflict(reason) => (
+            StatusCode::CONFLICT,
+            Banner::err(format!("{doing} was refused: {reason}")),
+        ),
+        OpError::Forbidden(reason) => (
+            StatusCode::FORBIDDEN,
+            Banner::err(format!("{doing} was refused: {reason}")),
+        ),
+        OpError::Unavailable(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Banner::err(format!("{doing} is unavailable right now. Try again later.")),
+        ),
+        OpError::Unauthorized | OpError::Failed(_) => {
+            return failed(portal, Some(session), &BrowseError::from(error)).await
+        }
     };
     tracing::warn!("{doing} for {} refused: {error}", session.user_id);
     render(portal, session, scope, "", Some(banner), status).await
@@ -439,14 +559,22 @@ async fn mark_read(
     answered(&portal, &session, form.scope(), sent, "Marking as read").await
 }
 
-async fn mark_all_read(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<MarkForm>) -> Response {
+async fn mark_all_read(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Form(form): Form<MarkForm>,
+) -> Response {
     if !csrf_ok(&session, form.csrf.as_deref()) {
         tracing::warn!("mark all as read refused: the form does not carry the session's CSRF token");
         return StatusCode::FORBIDDEN.into_response();
     }
     let token = token(&session).await;
     let scope = form.scope();
-    let sent = portal.gateway.inbox(&token).mark_all_read(&form.up_to, &scope.filter()).await;
+    let sent = portal
+        .gateway
+        .inbox(&token)
+        .mark_all_read(&form.up_to, &scope.filter())
+        .await;
     answered(&portal, &session, scope, sent, "Marking all as read").await
 }
 

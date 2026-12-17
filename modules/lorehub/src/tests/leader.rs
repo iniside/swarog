@@ -6,8 +6,8 @@ use super::token_cache::Mint;
 use super::*;
 use crate::bridge::{Bridge, SWEEP_SECS_VAR};
 use crate::leader::{
-    supervise, BridgeSession, Candidacy, Health, Lead, PgCandidacy, Session, Supervisor, IDLE_SESSION_TIMEOUT, LOCK_CLASS,
-    PROBE_PERIOD,
+    supervise, BridgeSession, Candidacy, Health, Lead, PgCandidacy, Session, Supervisor, IDLE_SESSION_TIMEOUT,
+    LOCK_CLASS, PROBE_PERIOD,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
@@ -36,10 +36,17 @@ async fn two_candidates_never_both_lead() {
     let Some(pool) = test_pool().await else { return };
     let (a, b) = (candidacy(&pool, 1001), candidacy(&pool, 1001));
     let lead = a.try_lead().await.unwrap().expect("the first candidate leads");
-    assert!(b.try_lead().await.unwrap().is_none(), "the second candidate follows while the first leads");
+    assert!(
+        b.try_lead().await.unwrap().is_none(),
+        "the second candidate follows while the first leads"
+    );
     assert!(b.try_lead().await.unwrap().is_none(), "and on every retry");
     lead.release().await;
-    let lead = b.try_lead().await.unwrap().expect("a released lock goes to the next candidate");
+    let lead = b
+        .try_lead()
+        .await
+        .unwrap()
+        .expect("a released lock goes to the next candidate");
     assert!(a.try_lead().await.unwrap().is_none(), "the first candidate now follows");
     lead.release().await;
 }
@@ -52,10 +59,18 @@ async fn a_killed_leader_connection_hands_over() {
     lead.probe().await.expect("a live leader connection answers its probe");
     assert!(b.try_lead().await.unwrap().is_none());
     let pid = holder(&pool, 1002).await.expect("the leader holds the lock");
-    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1, 5000)").bind(pid).fetch_one(&pool).await.unwrap();
+    let killed: bool = sqlx::query_scalar("SELECT pg_terminate_backend($1, 5000)")
+        .bind(pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(killed, "the leader's backend ended");
     lead.probe().await.expect_err("the probe of a killed connection fails");
-    let lead = b.try_lead().await.unwrap().expect("the lock of a killed leader goes to the next candidate");
+    let lead = b
+        .try_lead()
+        .await
+        .unwrap()
+        .expect("the lock of a killed leader goes to the next candidate");
     lead.release().await;
 }
 
@@ -63,8 +78,14 @@ async fn a_killed_leader_connection_hands_over() {
 async fn the_lock_connection_bounds_an_idle_session() {
     let Some(pool) = test_pool().await else { return };
     let mut conn = candidacy(&pool, 1004).connect().await.unwrap();
-    let timeout: String = sqlx::query_scalar("SHOW idle_session_timeout").fetch_one(&mut conn).await.unwrap();
-    assert_eq!(timeout, IDLE_SESSION_TIMEOUT, "the server ends a vanished leader's session and frees its lock");
+    let timeout: String = sqlx::query_scalar("SHOW idle_session_timeout")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        timeout, IDLE_SESSION_TIMEOUT,
+        "the server ends a vanished leader's session and frees its lock"
+    );
     sqlx::Connection::close(conn).await.unwrap();
 }
 
@@ -94,7 +115,11 @@ async fn stop_is_graceful_and_releases_the_lock() {
     assert!(supervisor.stop().await, "the loop ends within the grace");
     assert_eq!(holder(&pool, 1003).await, None, "stop released the lock");
     assert_eq!(supervisor.health.check(), Ok(()), "a stopped bridge is not dead");
-    let next = candidacy(&pool, 1003).try_lead().await.unwrap().expect("another candidate takes the lock");
+    let next = candidacy(&pool, 1003)
+        .try_lead()
+        .await
+        .unwrap()
+        .expect("another candidate takes the lock");
     next.release().await;
 }
 
@@ -159,7 +184,10 @@ struct Counting<S> {
 
 impl<S> Counting<S> {
     fn new(inner: S) -> Counting<S> {
-        Counting { inner, starts: Mutex::default() }
+        Counting {
+            inner,
+            starts: Mutex::default(),
+        }
     }
 
     fn starts(&self) -> Vec<Instant> {
@@ -191,16 +219,24 @@ impl Session for Failing {
 
 #[tokio::test(start_paused = true)]
 async fn a_failing_session_restarts_with_doubling_backoff_capped_at_30s() {
-    let session = Counting::new(Failing { after: Mutex::default() });
+    let session = Counting::new(Failing {
+        after: Mutex::default(),
+    });
     let supervisor = run_until(Granting::default(), session, |s| s.session.starts().len() >= 8).await;
     assert_eq!(offsets(&supervisor.session.starts()[..8]), [0, 1, 3, 7, 15, 31, 61, 91]);
-    assert_eq!(supervisor.candidacy.tries.lock().unwrap().len(), 1, "the lead is kept across restarts");
+    assert_eq!(
+        supervisor.candidacy.tries.lock().unwrap().len(),
+        1,
+        "the lead is kept across restarts"
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_session_that_ran_30s_restarts_after_the_first_backoff() {
     let after = [Duration::ZERO, Duration::ZERO, Duration::from_secs(40)];
-    let session = Counting::new(Failing { after: Mutex::new(after.into()) });
+    let session = Counting::new(Failing {
+        after: Mutex::new(after.into()),
+    });
     let supervisor = run_until(Granting::default(), session, |s| s.session.starts().len() >= 5).await;
     // 0 fails, 1 s; 1 fails, 2 s; 3 runs 40 s, fails at 43, 1 s; 44 fails, 2 s.
     assert_eq!(offsets(&supervisor.session.starts()[..5]), [0, 1, 3, 44, 46]);
@@ -213,35 +249,67 @@ async fn a_refused_mint_backs_off_instead_of_spinning() {
     let config = config_of(&vars).unwrap().unwrap();
     let mint = Mint::answering(vec![Err(Error::new(Status::Unauthorized, "unknown client"))]);
     // Never dialed: the refused mint ends each run first.
-    let pool = sqlx::postgres::PgPoolOptions::new().connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
-    let session =
-        Counting::new(BridgeSession { bridge: Arc::new(Bridge::new(config, mint.clone())), pool, bus: Arc::new(bus::Bus::new()) });
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://nobody@127.0.0.1:1/none")
+        .unwrap();
+    let session = Counting::new(BridgeSession {
+        bridge: Arc::new(Bridge::new(config, mint.clone())),
+        pool,
+        bus: Arc::new(bus::Bus::new()),
+    });
     let supervisor = run_until(Granting::default(), session, |s| s.session.starts().len() >= 4).await;
     assert_eq!(offsets(&supervisor.session.starts()[..4]), [0, 1, 3, 7]);
-    assert_eq!(mint.calls(), 1, "a refused setup is not minted again within the sweep period");
+    assert_eq!(
+        mint.calls(),
+        1,
+        "a refused setup is not minted again within the sweep period"
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_probe_returns_to_candidacy() {
-    let granting = Granting { lost: true, ..Granting::default() };
+    let granting = Granting {
+        lost: true,
+        ..Granting::default()
+    };
     let session = Counting::new(Holding::default());
     let supervisor = run_until(granting, session, |s| s.candidacy.tries.lock().unwrap().len() >= 3).await;
     let tries = supervisor.candidacy.tries.lock().unwrap().clone();
-    assert_eq!(offsets(&tries[..3]), [0, PROBE_PERIOD.as_secs(), 2 * PROBE_PERIOD.as_secs()]);
-    assert_eq!(supervisor.session.starts().len(), 3, "each lead starts the session afresh");
+    assert_eq!(
+        offsets(&tries[..3]),
+        [0, PROBE_PERIOD.as_secs(), 2 * PROBE_PERIOD.as_secs()]
+    );
+    assert_eq!(
+        supervisor.session.starts().len(),
+        3,
+        "each lead starts the session afresh"
+    );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_flapping_leader_with_no_sweep_turns_red() {
-    let granting = Granting { lost: true, ..Granting::default() };
+    let granting = Granting {
+        lost: true,
+        ..Granting::default()
+    };
     let supervisor = Supervisor::new(granting, Holding::default(), Duration::from_secs(60));
     supervisor.start();
     supervisor.candidacy.tried.notified().await;
     tokio::time::sleep(Duration::from_secs(179)).await;
-    assert_eq!(supervisor.health.check(), Ok(()), "under three sweep periods since the first lead");
+    assert_eq!(
+        supervisor.health.check(),
+        Ok(()),
+        "under three sweep periods since the first lead"
+    );
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(supervisor.candidacy.tries.lock().unwrap().len() >= 30, "the lead was lost and retaken every probe");
-    let red = supervisor.health.check().expect_err("a re-lead after a lost probe keeps the stall clock");
+    assert!(
+        supervisor.candidacy.tries.lock().unwrap().len() >= 30,
+        "the lead was lost and retaken every probe"
+    );
+    let red = supervisor
+        .health
+        .check()
+        .expect_err("a re-lead after a lost probe keeps the stall clock");
     assert!(red.contains("no complete sweep"), "{red}");
     assert!(supervisor.stop().await, "the loop ends within the grace");
 }
@@ -268,9 +336,20 @@ impl Candidacy for Scripted {
 
 #[tokio::test(start_paused = true)]
 async fn a_follower_answer_resets_the_error_retry() {
-    let answers = [Some("database unreachable"), Some("database unreachable"), None, Some("database unreachable")];
-    let scripted = Scripted { answers: Mutex::new(answers.into()), ..Scripted::default() };
-    let supervisor = run_until(scripted, Holding::default(), |s| s.candidacy.tries.lock().unwrap().len() >= 5).await;
+    let answers = [
+        Some("database unreachable"),
+        Some("database unreachable"),
+        None,
+        Some("database unreachable"),
+    ];
+    let scripted = Scripted {
+        answers: Mutex::new(answers.into()),
+        ..Scripted::default()
+    };
+    let supervisor = run_until(scripted, Holding::default(), |s| {
+        s.candidacy.tries.lock().unwrap().len() >= 5
+    })
+    .await;
     let tries = supervisor.candidacy.tries.lock().unwrap().clone();
     // 0 fails, 1 s; 1 fails, 2 s; 3 follows, 5 s; 8 fails, 1 s again; 9.
     assert_eq!(offsets(&tries[..5]), [0, 1, 3, 8, 9]);
@@ -304,9 +383,15 @@ async fn readiness_is_red_on_a_stalled_sweep_and_green_on_a_follower() {
     assert_eq!(health.check(), Ok(()), "a candidate is green");
     health.lead();
     tokio::time::advance(Duration::from_secs(180)).await;
-    assert_eq!(health.check(), Ok(()), "three sweep periods since the lead was taken are not a stall");
+    assert_eq!(
+        health.check(),
+        Ok(()),
+        "three sweep periods since the lead was taken are not a stall"
+    );
     tokio::time::advance(Duration::from_secs(1)).await;
-    let red = health.check().expect_err("a leader with no sweep in over three periods is red");
+    let red = health
+        .check()
+        .expect_err("a leader with no sweep in over three periods is red");
     assert!(red.contains("no complete sweep"), "{red}");
     health.swept();
     assert_eq!(health.check(), Ok(()), "a complete sweep turns it green");
@@ -328,7 +413,9 @@ async fn a_sweep_ending_after_a_lost_lead_records_nothing() {
     health.unlead();
     health.swept();
     health.lead();
-    health.check().expect_err("a sweep recorded while not leading would hide the stall");
+    health
+        .check()
+        .expect_err("a sweep recorded while not leading would hide the stall");
 }
 
 #[tokio::test(start_paused = true)]
@@ -374,19 +461,33 @@ impl Candidacy for LostThenUnreachable {
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_lead_with_the_lock_out_of_reach_is_green_until_it_leads_again() {
-    let supervisor = Supervisor::new(LostThenUnreachable::default(), Holding::default(), Duration::from_secs(60));
+    let supervisor = Supervisor::new(
+        LostThenUnreachable::default(),
+        Holding::default(),
+        Duration::from_secs(60),
+    );
     supervisor.start();
     supervisor.candidacy.tried.notified().await;
     tokio::time::sleep(Duration::from_secs(400)).await;
     let tries = supervisor.candidacy.tries.lock().unwrap().len();
-    assert!(tries >= 3, "the lead was lost and the lock then stayed out of reach ({tries} tries)");
-    assert_eq!(supervisor.health.check(), Ok(()), "a process that lost its lead and cannot take the lock does not lead");
+    assert!(
+        tries >= 3,
+        "the lead was lost and the lock then stayed out of reach ({tries} tries)"
+    );
+    assert_eq!(
+        supervisor.health.check(),
+        Ok(()),
+        "a process that lost its lead and cannot take the lock does not lead"
+    );
     supervisor.candidacy.reachable.store(true, Ordering::SeqCst);
     while supervisor.candidacy.tries.lock().unwrap().len() == tries {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let red = supervisor.health.check().expect_err("a re-lead keeps the stall clock of the lead lost 400 s ago");
+    let red = supervisor
+        .health
+        .check()
+        .expect_err("a re-lead keeps the stall clock of the lead lost 400 s ago");
     assert!(red.contains("no complete sweep"), "{red}");
     assert!(supervisor.stop().await, "the loop ends within the grace");
 }

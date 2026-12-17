@@ -19,7 +19,10 @@ type Boxed<T> = Pin<Box<dyn Stream<Item = Result<T, GrpcStatus>> + Send>>;
 pub(super) type Blob = (Fragment, Vec<u8>);
 
 fn item_status(code: Code) -> Option<ItemStatus> {
-    Some(ItemStatus { code: code as u32, message: format!("the fake answers {code:?}") })
+    Some(ItemStatus {
+        code: code as u32,
+        message: format!("the fake answers {code:?}"),
+    })
 }
 
 #[tonic::async_trait]
@@ -35,13 +38,19 @@ impl StorageService for FakeLore {
         }
         let mut state = self.state.lock().unwrap();
         state.got.extend(asked.iter().cloned());
-        let unasked = state.unasked.iter().map(|hash| Address { hash: hash.clone().into(), context: Default::default() });
+        let unasked = state.unasked.iter().map(|hash| Address {
+            hash: hash.clone().into(),
+            context: Default::default(),
+        });
         let mut answers: Vec<_> = unasked
             .chain(asked.into_iter().rev())
             .filter(|address| !state.unanswered.iter().any(|hash| *hash == address.hash.to_vec()))
             .map(|address| {
                 let hash = address.hash.to_vec();
-                let mut answer = GetResponse { address: Some(address), ..Default::default() };
+                let mut answer = GetResponse {
+                    address: Some(address),
+                    ..Default::default()
+                };
                 if let Some((_, code)) = state.item_errors.iter().find(|(listed, _)| *listed == hash) {
                     answer.status = item_status(*code);
                 } else if let Some((fragment, payload)) = state.blobs.get(&hash) {
@@ -107,7 +116,10 @@ impl StorageService for FakeLore {
         Err(GrpcStatus::unimplemented("fake"))
     }
 
-    async fn mutable_compare_and_swap(&self, _: Request<MutableCompareAndSwapRequest>) -> Answer<MutableCompareAndSwapResponse> {
+    async fn mutable_compare_and_swap(
+        &self,
+        _: Request<MutableCompareAndSwapRequest>,
+    ) -> Answer<MutableCompareAndSwapResponse> {
         Err(GrpcStatus::unimplemented("fake"))
     }
 }

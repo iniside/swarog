@@ -6,9 +6,9 @@ use accountsapi::MAX_HANDLE_BYTES;
 use base64::Engine;
 use opsapi::{Error, Status};
 use reviewapi::{
-    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_FILE_BYTES,
-    MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS,
-    MAX_ACTIVITY_LIMIT, MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
+    DEFAULT_PAGE_LIMIT, LORE_ID_LEN, MAX_ACTIVITY_LIMIT, MAX_BODY_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES,
+    MAX_FILE_BYTES, MAX_ID_BYTES, MAX_LABELS, MAX_LABEL_BYTES, MAX_MERGE_REVISIONS, MAX_PAGE_LIMIT, MAX_REVIEWERS,
+    MAX_REVISION_COMMENTS_LIMIT, MAX_TIMELINE_LIMIT, MAX_TITLE_BYTES, MAX_VIEWED_CURSOR_BYTES, REVISION_LEN, SIDE_NEW,
     SIDE_OLD,
 };
 
@@ -91,7 +91,8 @@ pub(crate) const NOT_CLOSED: &str = "merge request is not closed";
 /// What `reopen` answers for a merged merge request (Conflict).
 pub(crate) const MERGED_IS_FINAL: &str = "a merged merge request cannot be reopened";
 
-pub(crate) const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+pub(crate) const B64: base64::engine::general_purpose::GeneralPurpose =
+    base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub(crate) fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -101,7 +102,9 @@ pub(crate) fn check_lore_id(field: &str, value: &str) -> Result<(), Error> {
     if is_hex(value, LORE_ID_LEN) {
         Ok(())
     } else {
-        Err(Error::invalid(format!("{field} must be {LORE_ID_LEN} lowercase hex characters")))
+        Err(Error::invalid(format!(
+            "{field} must be {LORE_ID_LEN} lowercase hex characters"
+        )))
     }
 }
 
@@ -118,7 +121,9 @@ pub(crate) fn check_revision(value: &str) -> Result<(), Error> {
     if is_hex(value, REVISION_LEN) {
         Ok(())
     } else {
-        Err(Error::invalid(format!("revision must be {REVISION_LEN} lowercase hex characters")))
+        Err(Error::invalid(format!(
+            "revision must be {REVISION_LEN} lowercase hex characters"
+        )))
     }
 }
 
@@ -194,7 +199,9 @@ pub(crate) fn check_comment_placement(body: &str, file: &str, line: i64, side: &
         return Err(Error::invalid("a line needs a file"));
     }
     if line > 0 && side != SIDE_OLD && side != SIDE_NEW {
-        return Err(Error::invalid(format!("a line needs side {SIDE_OLD:?} or {SIDE_NEW:?}")));
+        return Err(Error::invalid(format!(
+            "a line needs side {SIDE_OLD:?} or {SIDE_NEW:?}"
+        )));
     }
     if line == 0 && !side.is_empty() {
         return Err(Error::invalid("a side needs a line"));
@@ -291,7 +298,13 @@ pub(crate) fn page<T>(mut rows: Vec<(T, Position)>, limit: i64) -> (Vec<T>, Stri
     (rows.into_iter().map(|(item, _)| item).collect(), next)
 }
 
-pub(crate) fn check_create_bounds(title: &str, description: &str, draft: i64, labels: &[String], reviewers: &[String]) -> Result<(), Error> {
+pub(crate) fn check_create_bounds(
+    title: &str,
+    description: &str,
+    draft: i64,
+    labels: &[String],
+    reviewers: &[String],
+) -> Result<(), Error> {
     check_title_description(title, description)?;
     if draft != 0 && draft != 1 {
         return Err(Error::invalid("draft must be 0 or 1"));
@@ -329,7 +342,9 @@ pub(crate) fn check_reviewer_handles(reviewers: &[String]) -> Result<(), Error> 
         return Err(Error::invalid(format!("at most {MAX_REVIEWERS} reviewers")));
     }
     if reviewers.iter().any(|h| h.len() > MAX_HANDLE_BYTES) {
-        return Err(Error::invalid(format!("a reviewer handle exceeds {MAX_HANDLE_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "a reviewer handle exceeds {MAX_HANDLE_BYTES} bytes"
+        )));
     }
     reviewers.iter().try_for_each(|h| refuse_nul("a reviewer handle", h))
 }

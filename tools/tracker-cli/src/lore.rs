@@ -24,14 +24,22 @@ pub trait Runner {
     /// Runs with inherited stdio; the child's exit code.
     fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail>;
     /// Runs with stdout captured and stderr inherited; the exit code and stdout.
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail>;
+    fn capture(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+    ) -> Result<(i32, String), Fail>;
 }
 
 /// The real process runner.
 pub struct Process;
 
 fn spawn_failure(program: &str, err: std::io::Error) -> Fail {
-    Fail::failed(format!("cannot run `{program}`: {err}; set {BIN_VAR} or put lore on PATH"))
+    Fail::failed(format!(
+        "cannot run `{program}`: {err}; set {BIN_VAR} or put lore on PATH"
+    ))
 }
 
 /// A child killed by a signal has no code; it counts as a failure.
@@ -50,17 +58,28 @@ fn command(program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]
 
 impl Runner for Process {
     fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
-        let status = command(program, args, env, remove).status().map_err(|err| spawn_failure(program, err))?;
+        let status = command(program, args, env, remove)
+            .status()
+            .map_err(|err| spawn_failure(program, err))?;
         Ok(code(status))
     }
 
-    fn capture(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<(i32, String), Fail> {
+    fn capture(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+    ) -> Result<(i32, String), Fail> {
         let output = command(program, args, env, remove)
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit())
             .output()
             .map_err(|err| spawn_failure(program, err))?;
-        Ok((code(output.status), String::from_utf8_lossy(&output.stdout).into_owned()))
+        Ok((
+            code(output.status),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+        ))
     }
 }
 
@@ -85,14 +104,18 @@ pub fn lore(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner) -> Resul
         return Err(Fail::usage("usage: tracker lore [--profile <name>] -- <lore args...>"));
     }
     if args.has("json") {
-        return Err(Fail::usage("`--json` before `--` is tracker's flag; put it after `--` to give it to lore"));
+        return Err(Fail::usage(
+            "`--json` before `--` is tracker's flag; put it after `--` to give it to lore",
+        ));
     }
     let mut lore_args: Vec<String> = rest.iter().map(|arg| arg.to_string()).collect();
     let signs = message_index(&lore_args);
     if signs.is_none() {
         for flag in ["task", "agent", "model"] {
             if args.value(flag)?.is_some() {
-                return Err(Fail::usage(format!("`--{flag}` only applies to lore commit, revision commit and revision amend")));
+                return Err(Fail::usage(format!(
+                    "`--{flag}` only applies to lore commit, revision commit and revision amend"
+                )));
             }
         }
     }
@@ -127,7 +150,12 @@ const GLOBAL_VALUE_FLAGS: &[(&str, usize)] = &[
 
 /// `commit` and `revision commit` flags that take values (RevisionCommitArgs, lore-client/src/cli/
 /// commands/revision.rs:166-180; `commit` is cli.rs:353).
-const COMMIT_VALUE_FLAGS: &[(&str, usize)] = &[("--link", 1), ("--layer", 1), ("--link-message", 2), ("--layer-message", 2)];
+const COMMIT_VALUE_FLAGS: &[(&str, usize)] = &[
+    ("--link", 1),
+    ("--layer", 1),
+    ("--link-message", 2),
+    ("--layer-message", 2),
+];
 
 /// `revision amend` takes only its message (RevisionAmendArgs, revision.rs:184-188).
 const AMEND_VALUE_FLAGS: &[(&str, usize)] = &[];
@@ -137,7 +165,10 @@ fn flag_width(word: &str, own: &[(&str, usize)]) -> usize {
     if word.contains('=') {
         return 0;
     }
-    own.iter().chain(GLOBAL_VALUE_FLAGS).find(|(flag, _)| *flag == word).map_or(0, |(_, count)| *count)
+    own.iter()
+        .chain(GLOBAL_VALUE_FLAGS)
+        .find(|(flag, _)| *flag == word)
+        .map_or(0, |(_, count)| *count)
 }
 
 /// The first index at or after `at` that is not a global flag with its value.
@@ -184,7 +215,9 @@ fn message_index(words: &[String]) -> Option<usize> {
 /// A trailer line: a token, a colon, a space and a value.
 fn trailer_name(line: &str) -> Option<&str> {
     let (name, value) = line.split_once(": ")?;
-    let token = !name.is_empty() && name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let token = !name.is_empty()
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     (token && !value.trim().is_empty()).then_some(name)
 }
 
@@ -197,7 +230,11 @@ fn trailer_paragraph(body: &str) -> Option<&str> {
 
 /// The message's own value for a trailer, case-insensitively by name, from its trailer paragraph.
 pub(crate) fn trailer_value<'a>(message: &'a str, name: &str) -> Option<&'a str> {
-    trailer_paragraph(message)?.lines().filter_map(|line| line.split_once(": ")).find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.trim())
+    trailer_paragraph(message)?
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim())
 }
 
 fn one_line(name: &str, value: &str) -> Result<(), Fail> {
@@ -213,27 +250,43 @@ pub type SigningFlags<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
 /// The `--task`, `--agent` and `--model` values, each refused unless it is one non-empty line, and trimmed:
 /// `tracker lore` and `tracker mr merge` both sign with these trimmed values.
 pub fn signing_flags(args: &Args) -> Result<SigningFlags<'_>, Fail> {
-    Ok((signing_flag(args, "task")?, signing_flag(args, "agent")?, signing_flag(args, "model")?))
+    Ok((
+        signing_flag(args, "task")?,
+        signing_flag(args, "agent")?,
+        signing_flag(args, "model")?,
+    ))
 }
 
 fn signing_flag<'a>(args: &'a Args, name: &str) -> Result<Option<&'a str>, Fail> {
-    let Some(value) = args.value(name)? else { return Ok(None) };
+    let Some(value) = args.value(name)? else {
+        return Ok(None);
+    };
     one_line(name, value)?;
     Ok(Some(value.trim()))
 }
 
 pub(crate) fn my_claims(session: &crate::http::Session) -> Result<serde_json::Value, Fail> {
-    session.call(crate::routes::route("tracker.myClaims"), &[], Some(&serde_json::json!({ "cursor": "", "limit": 0 })))
+    session.call(
+        crate::routes::route("tracker.myClaims"),
+        &[],
+        Some(&serde_json::json!({ "cursor": "", "limit": 0 })),
+    )
 }
 
 /// The model of the caller's own claim on `key` (`tracker.myClaims` lists only the claims held by or for the caller).
 pub fn claim_model(session: &crate::http::Session, key: &str) -> Result<String, Fail> {
     let answer = my_claims(session)?;
-    let claim = crate::claims::items(&answer).iter().find(|item| item["key"].as_str().is_some_and(|held| held.eq_ignore_ascii_case(key)));
+    let claim = crate::claims::items(&answer)
+        .iter()
+        .find(|item| item["key"].as_str().is_some_and(|held| held.eq_ignore_ascii_case(key)));
     let Some(claim) = claim else {
         return Err(Fail::usage(format!("you hold no claim on task {key}; pass --model")));
     };
-    match claim["claim_model"].as_str().map(str::trim).filter(|model| !model.is_empty()) {
+    match claim["claim_model"]
+        .as_str()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+    {
         Some(model) => Ok(model.to_string()),
         None => Err(Fail::usage(format!("task {key} has no claim model; pass --model"))),
     }
@@ -241,7 +294,13 @@ pub fn claim_model(session: &crate::http::Session, key: &str) -> Result<String, 
 
 /// Refuses an item key the tracker does not know (its `tracker.getItem` answer, a 404 included).
 pub fn known_task(session: &crate::http::Session, key: &str) -> Result<(), Fail> {
-    session.call(crate::routes::route("tracker.getItem"), &[("key", key)], Some(&serde_json::json!({}))).map(|_| ())
+    session
+        .call(
+            crate::routes::route("tracker.getItem"),
+            &[("key", key)],
+            Some(&serde_json::json!({})),
+        )
+        .map(|_| ())
 }
 
 /// The message with its trailers: `Task:` (`--task`, else the profile's one claim; a key the tracker
@@ -256,7 +315,9 @@ fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
     let known = |key: &str| known_task(&session, key);
     let task = match (trailer_value(message, "Task"), flag_task) {
         (Some(held), Some(flag)) if !held.eq_ignore_ascii_case(flag) => {
-            return Err(Fail::usage(format!("the message holds `Task: {held}` but `--task {flag}` was given")));
+            return Err(Fail::usage(format!(
+                "the message holds `Task: {held}` but `--task {flag}` was given"
+            )));
         }
         (Some(held), _) => {
             known(held)?;
@@ -269,9 +330,24 @@ fn sign(ctx: &Ctx, args: &Args, message: &str) -> Result<String, Fail> {
         (None, None) => {
             let answer = my_claims(&session)?;
             match crate::claims::items(&answer) {
-                [one] => Some(one["key"].as_str().filter(|key| !key.is_empty()).ok_or_else(|| Fail::failed("a claim without a key"))?.to_string()),
-                [] => return Err(Fail::usage("no claimed item to sign the commit with: claim one or name it with --task <key>")),
-                many => return Err(Fail::usage(format!("{} claimed items: name the commit's with --task <key>", many.len()))),
+                [one] => Some(
+                    one["key"]
+                        .as_str()
+                        .filter(|key| !key.is_empty())
+                        .ok_or_else(|| Fail::failed("a claim without a key"))?
+                        .to_string(),
+                ),
+                [] => {
+                    return Err(Fail::usage(
+                        "no claimed item to sign the commit with: claim one or name it with --task <key>",
+                    ))
+                }
+                many => {
+                    return Err(Fail::usage(format!(
+                        "{} claimed items: name the commit's with --task <key>",
+                        many.len()
+                    )))
+                }
             }
         }
     };

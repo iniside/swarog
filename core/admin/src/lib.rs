@@ -47,8 +47,8 @@ use lifecycle::{Context, Ddl, Module};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
-pub mod conformance;
 mod assets;
+pub mod conformance;
 mod drawn_orders;
 mod engine;
 mod events_provider;
@@ -61,25 +61,22 @@ mod render;
 mod routes;
 mod session;
 pub(crate) use assets::{
-    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS, PORTAL_CSS,
-    TOKENS_CSS,
+    asset, font, ADMIN_JS, BUNDLE_CSS, CSS, FONTS_CSS, HTMX_JS, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, JS,
+    PORTAL_CSS, TOKENS_CSS,
 };
 pub use drawn_orders::drawn_orders;
 pub use identity::{normalize_username, parse_role, role_name};
 pub use migrations::migrate_users;
 pub(crate) use migrations::{users_ddl, FORMS_DDL, LOGIN_ATTEMPTS_DDL, REVEALS_DDL, SESSIONS_DDL};
-pub use password::{argon2_params_for_parity_test, hash_password, verify_password};
-pub(crate) use password::{
-    password_within_cap, username_within_cap, ArgonVerifier, DUMMY_HASH, PasswordVerifier,
-};
 #[cfg(test)]
 pub(crate) use password::MAX_USERNAME_BYTES;
-pub(crate) use session::{
-    new_token, prune_expired_reveals, router, security_headers, see_other, token_digest, AdminState,
-    Authed, REVEAL_TTL,
-};
+pub use password::{argon2_params_for_parity_test, hash_password, verify_password};
+pub(crate) use password::{password_within_cap, username_within_cap, ArgonVerifier, PasswordVerifier, DUMMY_HASH};
 #[cfg(test)]
 pub(crate) use session::{backoff_secs, GENERIC_LOGIN_ERROR, SESSION_COOKIE, USER_LOCK_THRESHOLD};
+pub(crate) use session::{
+    new_token, prune_expired_reveals, router, security_headers, see_other, token_digest, AdminState, Authed, REVEAL_TTL,
+};
 
 // ---------------------------------------------------------------------------
 // Module
@@ -169,7 +166,10 @@ impl Admin {
             return;
         };
         let _ = stop_tx.send(true);
-        if tokio::time::timeout(engine::manifests::STOP_GRACE, &mut task).await.is_err() {
+        if tokio::time::timeout(engine::manifests::STOP_GRACE, &mut task)
+            .await
+            .is_err()
+        {
             task.abort();
             let _ = task.await;
         }
@@ -373,6 +373,6 @@ fn cookie_secure_on() -> bool {
 // is unreachable.
 // ============================================================================
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod golden_tests;
+#[cfg(test)]
+mod tests;

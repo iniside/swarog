@@ -45,9 +45,7 @@ impl Default for Storage {
 
 impl Storage {
     pub fn new() -> Storage {
-        Storage {
-            svc: OnceLock::new(),
-        }
+        Storage { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -105,10 +103,7 @@ impl Module for Storage {
             }),
         );
 
-        ctx.contribute(
-            opsapi::DESCRIBE_SLOT,
-            storagerpc::user_rpc::describe(),
-        );
+        ctx.contribute(opsapi::DESCRIBE_SLOT, storagerpc::user_rpc::describe());
 
         // Contributed unconditionally: whichever process hosts storage serves its admin panels.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::StorageAdmin::new(self.svc()));
@@ -140,14 +135,9 @@ impl Module for Storage {
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            svc: self.svc(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
         Ok(())
     }
 }

@@ -40,8 +40,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
 use crate::config::{
-    MailConfig, FROM_ENV, PROVIDER_ENV, SEND_TIMEOUT_ENV, SMTP_HOST_ENV, SMTP_PASSWORD_ENV,
-    SMTP_PORT_ENV, SMTP_TLS_ENV, SMTP_USERNAME_ENV,
+    MailConfig, FROM_ENV, PROVIDER_ENV, SEND_TIMEOUT_ENV, SMTP_HOST_ENV, SMTP_PASSWORD_ENV, SMTP_PORT_ENV,
+    SMTP_TLS_ENV, SMTP_USERNAME_ENV,
 };
 use crate::providers::{Outgoing, SendError, Sender, SMTP};
 use crate::smtp::{SmtpSender, TlsMode};
@@ -129,8 +129,7 @@ const BANNER: &[u8] = b"220 fixture.invalid ESMTP\r\n";
 
 /// The cleartext EHLO reply of [`Script::StartTls`]. AUTH is on offer BEFORE the upgrade,
 /// so a client that would authenticate in the clear is given every chance to.
-const CAPABILITIES_WITH_STARTTLS: &str =
-    "250-fixture.invalid\r\n250-STARTTLS\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n";
+const CAPABILITIES_WITH_STARTTLS: &str = "250-fixture.invalid\r\n250-STARTTLS\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n";
 
 /// The EHLO reply inside a TLS session: no STARTTLS (the session is already encrypted),
 /// AUTH PLAIN on offer.
@@ -191,24 +190,11 @@ impl Relay {
                     }
                     Script::RecordFirstBytesThenClose => record_bytes(stream, &recorded).await,
                     Script::Dialogue(replies) => {
-                        converse(
-                            stream,
-                            true,
-                            CAPABILITIES_WITHOUT_STARTTLS,
-                            Some(*replies),
-                            &recorded,
-                        )
-                        .await;
+                        converse(stream, true, CAPABILITIES_WITHOUT_STARTTLS, Some(*replies), &recorded).await;
                     }
                     Script::StartTls(acceptor) => {
-                        let upgrade = converse(
-                            stream,
-                            true,
-                            CAPABILITIES_WITH_STARTTLS,
-                            Some(ACCEPTED),
-                            &recorded,
-                        )
-                        .await;
+                        let upgrade =
+                            converse(stream, true, CAPABILITIES_WITH_STARTTLS, Some(ACCEPTED), &recorded).await;
                         if let Some(stream) = upgrade {
                             // No banner: the client re-issues EHLO on the fresh session.
                             serve_tls(acceptor, stream, false, &recorded).await;
@@ -348,12 +334,7 @@ async fn answer<W: AsyncWrite + Unpin>(tx: &mut W, reply: &[u8]) -> bool {
 /// transcript with [`TLS_UP`] and speaks the accepted dialogue inside the session. A
 /// handshake the client abandons — a certificate it refused — ends the connection with no
 /// marker, which is what lets a test tell "never encrypted" from "encrypted, then failed".
-async fn serve_tls(
-    acceptor: &TlsAcceptor,
-    stream: TcpStream,
-    greet: bool,
-    transcript: &Arc<Mutex<Vec<String>>>,
-) {
+async fn serve_tls(acceptor: &TlsAcceptor, stream: TcpStream, greet: bool, transcript: &Arc<Mutex<Vec<String>>>) {
     let Ok(session) = acceptor.accept(stream).await else {
         return;
     };
@@ -380,23 +361,27 @@ fn mint(san: &str) -> Minted {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).expect("CA parameters");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    ca_params.distinguished_name.push(DnType::CommonName, "mail smtp_tests CA");
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "mail smtp_tests CA");
     let ca = ca_params.self_signed(&ca_key).expect("the self-signed CA");
 
     let leaf_key = KeyPair::generate().expect("a leaf key");
     let mut leaf_params = CertificateParams::new(vec![san.to_string()]).expect("leaf parameters");
-    leaf_params.distinguished_name.push(DnType::CommonName, "mail smtp_tests relay");
-    let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).expect("the CA-signed leaf");
+    leaf_params
+        .distinguished_name
+        .push(DnType::CommonName, "mail smtp_tests relay");
+    let leaf = leaf_params
+        .signed_by(&leaf_key, &ca, &ca_key)
+        .expect("the CA-signed leaf");
 
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der()));
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("the ring provider supports the default versions")
-    .with_no_client_auth()
-    .with_single_cert(vec![leaf.der().clone()], key)
-    .expect("the leaf and its key form a server identity");
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports the default versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf.der().clone()], key)
+        .expect("the leaf and its key form a server identity");
     Minted {
         ca_pem: ca.pem(),
         acceptor: TlsAcceptor::from(Arc::new(config)),
@@ -458,10 +443,7 @@ fn smtp_sender_with(
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
     let cfg = MailConfig::from_vars(&vars).expect("the fixture's relay configuration");
-    let settings = cfg
-        .provider
-        .as_ref()
-        .expect("an smtp provider is configured");
+    let settings = cfg.provider.as_ref().expect("an smtp provider is configured");
     let sender = settings
         .provider
         .sender(&settings.from, cfg.send_timeout)
@@ -473,13 +455,8 @@ fn smtp_sender_with(
 /// delivery without TLS.
 fn plaintext_sender(addr: SocketAddr) -> Arc<dyn Sender> {
     Arc::new(
-        SmtpSender::plaintext_for_tests(
-            "127.0.0.1",
-            addr.port(),
-            FROM,
-            Duration::from_millis(SEND_TIMEOUT_MS),
-        )
-        .expect("the plaintext transport builds"),
+        SmtpSender::plaintext_for_tests("127.0.0.1", addr.port(), FROM, Duration::from_millis(SEND_TIMEOUT_MS))
+            .expect("the plaintext transport builds"),
     )
 }
 
@@ -612,7 +589,10 @@ async fn a_relay_that_refuses_the_recipient_parks_the_row() {
         "the parked row carries the relay's own words: {:?}",
         reason(&result)
     );
-    assert!(relay.wrote(&format!("RCPT TO:<{RECIPIENT}>")), "the refusal was of OUR recipient");
+    assert!(
+        relay.wrote(&format!("RCPT TO:<{RECIPIENT}>")),
+        "the refusal was of OUR recipient"
+    );
     assert!(
         matches!(row_write(result), Disposition::Parked { .. }),
         "a permanent verdict parks the row for an operator instead of retrying it"
@@ -796,7 +776,11 @@ async fn a_relay_that_never_greets_is_stopped_by_the_configured_send_timeout() {
         "the drain's budget must be what fired, not lettre's connect bound: {:?}",
         reason(&result)
     );
-    assert_eq!(relay.hits(), 1, "the connection was accepted — the hang is past the connect");
+    assert_eq!(
+        relay.hits(),
+        1,
+        "the connection was accepted — the hang is past the connect"
+    );
     assert!(
         matches!(row_write(result), Disposition::Retry { .. }),
         "an elapsed budget is infrastructure: the message may well be deliverable"
@@ -835,12 +819,11 @@ fn auth_lines(transcript: &[String]) -> Vec<usize> {
 /// `tls_up`: a fresh EHLO first, then exactly one `AUTH PLAIN` carrying the configured
 /// credential, then the envelope — and the relay's `250` for the message, which the
 /// sender reported as a delivery.
-fn assert_authenticated_delivery_inside_tls(
-    result: Result<(), SendError>,
-    transcript: &[String],
-    tls_up: usize,
-) {
-    assert!(result.is_ok(), "the relay accepted the message, got {result:?} over {transcript:?}");
+fn assert_authenticated_delivery_inside_tls(result: Result<(), SendError>, transcript: &[String], tls_up: usize) {
+    assert!(
+        result.is_ok(),
+        "the relay accepted the message, got {result:?} over {transcript:?}"
+    );
     assert_eq!(
         transcript.get(tls_up + 1).map(String::as_str),
         Some(HELLO),
@@ -913,7 +896,9 @@ async fn the_production_starttls_dial_refuses_an_untrusted_certificate_before_au
     );
     assert_eq!(
         rustls_failure(&result),
-        Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)),
+        Some(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::UnknownIssuer
+        )),
         "the certificate check is what stopped the dial, got {result:?}"
     );
     assert_infra(&result);
@@ -951,7 +936,9 @@ async fn the_production_implicit_dial_refuses_an_untrusted_certificate_before_an
     );
     assert_eq!(
         rustls_failure(&result),
-        Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)),
+        Some(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::UnknownIssuer
+        )),
         "the certificate check is what stopped the dial, got {result:?}"
     );
     assert_infra(&result);

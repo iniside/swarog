@@ -38,16 +38,16 @@ use crate::lore::history::{Diff, RevisionRef};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::merge_request_pages::{
-    checked, files_label, head, may, read_merge_request, read_only_threads, query_value, refusal, revision_count, revisions_text,
-    token, when, Head, May, Read, Thread,
+    checked, files_label, head, may, query_value, read_merge_request, read_only_threads, refusal, revision_count,
+    revisions_text, token, when, Head, May, Read, Thread,
 };
 use crate::merge_request_revisions::fork_point;
 use crate::pages::encode_path;
-use crate::read_budget;
 use crate::pages_history::{
     self, binary_view, position, row_of, Binary, BinaryView, Diffs, FileDiff, FileRow, LineForm, DIFF_CAP_LABEL,
     DIFF_TIME, MAX_DIFFS,
 };
+use crate::read_budget;
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -225,12 +225,18 @@ pub(crate) fn diff_pair(mr: &MergeRequest, ends: &Ends) -> Result<Pair, BrowseEr
 
 /// The changed files of `pair`: how many, and whether the diff was cut at its cap; one diff read, no content.
 pub(crate) async fn changed(repo: &Repo<'_>, pair: Pair) -> Result<(usize, bool), BrowseError> {
-    let diff = repo.diff(RevisionRef::Signature(pair.base), RevisionRef::Signature(pair.source)).await?;
+    let diff = repo
+        .diff(RevisionRef::Signature(pair.base), RevisionRef::Signature(pair.source))
+        .await?;
     Ok((pages_history::file_changes(&diff).len(), diff.cut))
 }
 
 /// The diff of `pair` and the content of its first [`MAX_DIFFS`] changed files, both sides each, read until `deadline`.
-pub(crate) async fn compare(repo: &Repo<'_>, pair: Pair, deadline: tokio::time::Instant) -> Result<Compared, BrowseError> {
+pub(crate) async fn compare(
+    repo: &Repo<'_>,
+    pair: Pair,
+    deadline: tokio::time::Instant,
+) -> Result<Compared, BrowseError> {
     let Pair { base, source, forked } = pair;
     compare_from(repo, base, source, forked, deadline).await
 }
@@ -254,24 +260,36 @@ pub(crate) async fn compare_from(
     forked: bool,
     deadline: tokio::time::Instant,
 ) -> Result<Compared, BrowseError> {
-    let diff = repo.diff(RevisionRef::Signature(base), RevisionRef::Signature(source)).await?;
+    let diff = repo
+        .diff(RevisionRef::Signature(base), RevisionRef::Signature(source))
+        .await?;
     // Collected first: a lazy iterator held across the awaits would make the handler not Send.
     let pairs: Vec<_> = pages_history::file_changes(&diff)
         .into_iter()
         .take(MAX_DIFFS)
         .map(|change| async {
-            tokio::join!(read(repo, change.content_from.as_ref()), read(repo, change.content_to.as_ref()))
+            tokio::join!(
+                read(repo, change.content_from.as_ref()),
+                read(repo, change.content_to.as_ref())
+            )
         })
         .collect();
     let (reads, late) = gather(pairs, deadline).await;
     if late {
         read_budget::missed("the diffs of the files past the content reads' deadline");
     }
-    Ok(Compared { diff, reads, late, forked })
+    Ok(Compared {
+        diff,
+        reads,
+        late,
+        forked,
+    })
 }
 
 fn unhex(text: &str, what: &str) -> Result<Bytes, BrowseError> {
-    pages_history::unhex(text).map(Bytes::from).ok_or_else(|| not_found(format_args!("the {what} {text:?} is not hex")))
+    pages_history::unhex(text)
+        .map(Bytes::from)
+        .ok_or_else(|| not_found(format_args!("the {what} {text:?} is not hex")))
 }
 
 /// The diffed files: each with its new and its old path (empty when it did not move), the line diffs and the counts.
@@ -294,18 +312,37 @@ pub(crate) struct Shown {
 
 /// The line diffs of `compared`: CPU work bounded by [`DIFF_TIME`], off the runtime's worker threads.
 pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
-    let Compared { diff, reads, late, forked } = compared;
+    let Compared {
+        diff,
+        reads,
+        late,
+        forked,
+    } = compared;
     let cut = diff.cut;
     let built = tokio::task::spawn_blocking(move || {
         let changes = pages_history::file_changes(&diff);
         let diffs = pages_history::diffs(&changes, &reads, Instant::now() + DIFF_TIME);
-        let paths = changes.iter().take(diffs.diffs.len()).map(|c| (c.path.clone(), c.path_from.clone())).collect();
+        let paths = changes
+            .iter()
+            .take(diffs.diffs.len())
+            .map(|c| (c.path.clone(), c.path_from.clone()))
+            .collect();
         let changed = changes.iter().map(|c| c.path.clone()).collect();
-        Built { diffs, paths, changed, count: changes.len() }
+        Built {
+            diffs,
+            paths,
+            changed,
+            count: changes.len(),
+        }
     })
     .await;
     match built {
-        Ok(built) => Ok(Shown { built, late, forked, cut }),
+        Ok(built) => Ok(Shown {
+            built,
+            late,
+            forked,
+            cut,
+        }),
         Err(error) => Err(BrowseError::Failed(format!("the files page was not built: {error}"))),
     }
 }
@@ -314,28 +351,50 @@ pub(crate) async fn build(compared: Compared) -> Result<Shown, BrowseError> {
 /// else under the row showing its line of its side; nowhere when no rendered row shows that line.
 fn aim(sections: &mut [Section], paths: &[(String, String)], target: Target) {
     let at = paths.iter().position(|(path, _)| *path == target.file);
-    let Some(section) = at.and_then(|at| sections.get_mut(at)) else { return };
+    let Some(section) = at.and_then(|at| sections.get_mut(at)) else {
+        return;
+    };
     let (hunk, row, side) = if target.line == 0 {
         (0, 0, String::new())
     } else {
-        let Some((hunk, row)) = position(&section.diff, &target.side, target.line) else { return };
+        let Some((hunk, row)) = position(&section.diff, &target.side, target.line) else {
+            return;
+        };
         (hunk, row, target.side)
     };
-    section.diff.form = Some(LineForm { line: target.line, side, hunk, row, body: target.body });
+    section.diff.form = Some(LineForm {
+        line: target.line,
+        side,
+        hunk,
+        row,
+        body: target.body,
+    });
 }
 
 /// The changed `files` (whose new paths `changed` holds) grouped by folder: the files at the repository's root first,
 /// under no heading, then each folder once, in the order the diff first names it, with its files in the diff's order.
 /// Each row keeps its place in the diff as its link target.
 fn tree(files: Vec<FileRow>, changed: &[String]) -> Vec<Folder> {
-    let mut folders: Vec<Folder> = vec![Folder { dir: String::new(), rows: Vec::new() }];
+    let mut folders: Vec<Folder> = vec![Folder {
+        dir: String::new(),
+        rows: Vec::new(),
+    }];
     let mut at_dir: HashMap<String, usize> = HashMap::from([(String::new(), 0)]);
     for (at, (file, path)) in files.into_iter().zip(changed).enumerate() {
         let path = path.trim_start_matches('/');
-        let (dir, name) = path.rfind('/').map_or(("", path), |slash| (&path[..=slash], &path[slash + 1..]));
-        let row = TreeRow { index: at + 1, name: name.to_string(), file };
+        let (dir, name) = path
+            .rfind('/')
+            .map_or(("", path), |slash| (&path[..=slash], &path[slash + 1..]));
+        let row = TreeRow {
+            index: at + 1,
+            name: name.to_string(),
+            file,
+        };
         let slot = *at_dir.entry(dir.to_string()).or_insert_with(|| {
-            folders.push(Folder { dir: dir.to_string(), rows: Vec::new() });
+            folders.push(Folder {
+                dir: dir.to_string(),
+                rows: Vec::new(),
+            });
             folders.len() - 1
         });
         folders[slot].rows.push(row);
@@ -390,8 +449,12 @@ fn place(
     for thread in threads {
         // A thread about the whole merge request is the Conversation page's; review.get's first page holds the root
         // of every reply on it, so a thread without its root is not on this page.
-        let Some(root) = roots.get(&thread.root_id.to_ascii_lowercase()) else { continue };
-        let at = paths.iter().position(|(path, from)| *path == root.file || (!from.is_empty() && *from == root.file));
+        let Some(root) = roots.get(&thread.root_id.to_ascii_lowercase()) else {
+            continue;
+        };
+        let at = paths
+            .iter()
+            .position(|(path, from)| *path == root.file || (!from.is_empty() && *from == root.file));
         let Some(section) = at.and_then(|at| sections.get_mut(at)) else {
             elsewhere.push(thread);
             continue;
@@ -417,7 +480,12 @@ async fn view(
 ) -> Response {
     let target = params.ok().and_then(|Query(params)| {
         let line = params.line.parse().ok()?;
-        Some(Target { file: params.file, line, side: params.side, body: String::new() })
+        Some(Target {
+            file: params.file,
+            line,
+            side: params.side,
+            body: String::new(),
+        })
     });
     render(&portal, session.as_deref(), &id, &mr, target, None, StatusCode::OK).await
 }
@@ -433,7 +501,13 @@ async fn render(
     banner: Option<Banner>,
     status: StatusCode,
 ) -> Response {
-    let Read { repository, bearer, view, repo_name, ends } = match read_merge_request(portal, session, id, mr, "").await {
+    let Read {
+        repository,
+        bearer,
+        view,
+        repo_name,
+        ends,
+    } = match read_merge_request(portal, session, id, mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -469,7 +543,13 @@ async fn render(
                 None => None,
             }
         },
-        held(portal, writer.map(|writer| writer.user_id.as_str()), bearer.as_deref(), &repository, source),
+        held(
+            portal,
+            writer.map(|writer| writer.user_id.as_str()),
+            bearer.as_deref(),
+            &repository,
+            source
+        ),
     );
     let locks_failed = source.is_some() && locks.is_none();
     let locks_more = locks.as_ref().is_some_and(|held| held.more);
@@ -477,7 +557,15 @@ async fn render(
         None => (None, false),
         Some(Ok(page)) => {
             let more = !page.next_cursor.is_empty();
-            (Some(page.items.into_iter().map(|mark| (mark.file, mark.revision)).collect::<HashMap<_, _>>()), more)
+            (
+                Some(
+                    page.items
+                        .into_iter()
+                        .map(|mark| (mark.file, mark.revision))
+                        .collect::<HashMap<_, _>>(),
+                ),
+                more,
+            )
         }
         Some(Err(error)) => {
             read_budget::failed(&format!("the viewed marks on merge request {}", mr.id), &error);
@@ -485,7 +573,10 @@ async fn render(
         }
     };
     // The binary totals of the sizes read, by the rule the Conversation page's Details line uses.
-    let binary = compared.as_ref().ok().and_then(|compared| binary_view(compared.totals().2));
+    let binary = compared
+        .as_ref()
+        .ok()
+        .and_then(|compared| binary_view(compared.totals().2));
     let built = match compared {
         Ok(compared) => build(compared).await,
         Err(error) => Err(error),
@@ -535,14 +626,36 @@ async fn render(
         lock_page: LOCK_PAGE,
     };
     let model = match built {
-        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, .. }, paths, changed, count }, late, forked, cut }) => {
+        Ok(Shown {
+            built:
+                Built {
+                    diffs:
+                        Diffs {
+                            diffs,
+                            files,
+                            added,
+                            removed,
+                            ..
+                        },
+                    paths,
+                    changed,
+                    count,
+                },
+            late,
+            forked,
+            cut,
+        }) => {
             let mut sections: Vec<Section> = diffs
                 .into_iter()
                 .zip(&paths)
                 .map(|(mut diff, (path, from))| {
                     let (lock, lock_mine) = lock_on(locks.as_ref(), path, from, now);
                     diff.file = path.clone();
-                    diff.line_href = if writer.is_some() { format!("{}/files?file={}", model.href, query_value(path)) } else { String::new() };
+                    diff.line_href = if writer.is_some() {
+                        format!("{}/files?file={}", model.href, query_value(path))
+                    } else {
+                        String::new()
+                    };
                     diff.viewed = viewed_state(marks.as_ref(), path, &mr.source_head);
                     diff.size_pair = true;
                     Section {
@@ -559,10 +672,16 @@ async fn render(
             }
             let undiffed = count.saturating_sub(sections.len());
             // Counted only over marks all read and a diff not cut, so never a wrong number.
-            let viewed_count = marks.as_ref().filter(|_| !viewed_more && !cut && count > 0).map(|marks| {
-                let viewed = changed.iter().filter(|path| viewed_state(Some(marks), path, &mr.source_head) == "viewed").count();
-                format!("{viewed} of {count} viewed")
-            });
+            let viewed_count = marks
+                .as_ref()
+                .filter(|_| !viewed_more && !cut && count > 0)
+                .map(|marks| {
+                    let viewed = changed
+                        .iter()
+                        .filter(|path| viewed_state(Some(marks), path, &mr.source_head) == "viewed")
+                        .count();
+                    format!("{viewed} of {count} viewed")
+                });
             let tree = tree(files, &changed);
             let files_count = Some(files_label(count, cut));
             FilesPage {
@@ -638,7 +757,12 @@ async fn comment(
         ..NewComment::default()
     };
     let sent = portal.gateway.review(&token).comment(&mr, &new).await.map(drop);
-    let target = Target { file: form.file, line: form.line, side: form.side, body: form.body };
+    let target = Target {
+        file: form.file,
+        line: form.line,
+        side: form.side,
+        body: form.body,
+    };
     answered(&portal, &session, &id, &mr, sent, "Commenting", Some(target)).await
 }
 
@@ -652,7 +776,13 @@ async fn viewed(
         return refusal;
     }
     let sent = match form.viewed {
-        Some(viewed) => portal.gateway.review(&token(&session).await).viewed(&mr, &form.file, &form.revision, viewed).await,
+        Some(viewed) => {
+            portal
+                .gateway
+                .review(&token(&session).await)
+                .viewed(&mr, &form.file, &form.revision, viewed)
+                .await
+        }
         None => Err(OpError::Invalid("viewed must be true or false".to_string())),
     };
     answered(&portal, &session, &id, &mr, sent, "Marking files viewed", None).await

@@ -151,7 +151,13 @@ fn session_row(s: SessionSummary, current_sid: Option<&str>, now: u64) -> Sessio
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| if s.client_name.is_empty() { s.client_id.clone() } else { s.client_name.clone() });
+        .unwrap_or_else(|| {
+            if s.client_name.is_empty() {
+                s.client_id.clone()
+            } else {
+                s.client_name.clone()
+            }
+        });
     let created = rfc3339_ms(&s.created_at)
         .map(|ms| ago(ms, now))
         .unwrap_or_else(|| s.created_at.clone());
@@ -194,8 +200,16 @@ fn format_expiry(expires_at: &str, now: u64, with_date: bool) -> (String, bool) 
         return ("expired".to_string(), true);
     }
     let days = (exp_ms - now) / DAY_MS;
-    let rel = if days == 0 { "today".to_string() } else { format!("in {days} d") };
-    let text = if with_date { format!("{} · {rel}", date(exp_ms)) } else { rel };
+    let rel = if days == 0 {
+        "today".to_string()
+    } else {
+        format!("in {days} d")
+    };
+    let text = if with_date {
+        format!("{} · {rel}", date(exp_ms))
+    } else {
+        rel
+    };
     (text, days <= 7)
 }
 
@@ -249,8 +263,14 @@ fn refusal(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
             };
             (StatusCode::FORBIDDEN, Banner::err(msg))
         }
-        OpError::Invalid(reason) => (StatusCode::BAD_REQUEST, Banner::err(format!("{doing} was refused: {reason}"))),
-        OpError::Conflict(reason) => (StatusCode::CONFLICT, Banner::err(format!("{doing} was refused: {reason}"))),
+        OpError::Invalid(reason) => (
+            StatusCode::BAD_REQUEST,
+            Banner::err(format!("{doing} was refused: {reason}")),
+        ),
+        OpError::Conflict(reason) => (
+            StatusCode::CONFLICT,
+            Banner::err(format!("{doing} was refused: {reason}")),
+        ),
         OpError::NotFound => (StatusCode::NOT_FOUND, Banner::err(format!("{doing}: not found."))),
         OpError::Unavailable(_) => (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -403,7 +423,12 @@ async fn update_profile(
     let profile_name = (!trimmed.is_empty()).then_some(trimmed);
     let show_profile_name = matches!(form.show_as.as_deref(), Some("profile" | "display_name" | "true"));
     let bearer = token(&session).await;
-    match portal.gateway.profile(&bearer).update_profile(profile_name, show_profile_name).await {
+    match portal
+        .gateway
+        .profile(&bearer)
+        .update_profile(profile_name, show_profile_name)
+        .await
+    {
         Ok(me) => {
             session.set_profile_cache(Some(ProfileCache {
                 profile_name: me.profile_name,
@@ -444,7 +469,12 @@ async fn revoke_session(
         return refused;
     }
     let bearer = token(&session).await;
-    match portal.gateway.profile(&bearer).revoke_session(form.family_id.trim()).await {
+    match portal
+        .gateway
+        .profile(&bearer)
+        .revoke_session(form.family_id.trim())
+        .await
+    {
         Ok(res) => {
             let _ = res.revoked;
             Redirect::to("/profile").into_response()

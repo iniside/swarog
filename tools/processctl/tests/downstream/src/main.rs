@@ -8,9 +8,8 @@ mod linux_fixture {
     use std::time::{Duration, Instant};
 
     use processctl::{
-        BorrowedLease, FleetState, LeaseError, ManagedProcess, OutputDestination, OwnedChild,
-        ProcessGroupPolicy, ProcessIdentity, RolloutLock, ShutdownOutcome, ShutdownPolicy,
-        SpawnSpec, StartMarker, StateStore,
+        BorrowedLease, FleetState, LeaseError, ManagedProcess, OutputDestination, OwnedChild, ProcessGroupPolicy,
+        ProcessIdentity, RolloutLock, ShutdownOutcome, ShutdownPolicy, SpawnSpec, StartMarker, StateStore,
     };
 
     pub(super) fn entry() -> ExitCode {
@@ -39,10 +38,7 @@ mod linux_fixture {
     }
 
     fn child(args: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>> {
-        let mode = args
-            .first()
-            .and_then(|arg| arg.to_str())
-            .ok_or("missing child mode")?;
+        let mode = args.first().and_then(|arg| arg.to_str()).ok_or("missing child mode")?;
         let ready = args.get(1).map(PathBuf::from).ok_or("missing ready path")?;
         match mode {
             "exit" => Ok(()),
@@ -92,10 +88,7 @@ mod linux_fixture {
                     .stderr(Stdio::null())
                     .spawn()?;
                 wait_file(&descendant_ready)?;
-                std::fs::write(
-                    ready,
-                    format!("{}\n{}", std::process::id(), descendant.id()),
-                )?;
+                std::fs::write(ready, format!("{}\n{}", std::process::id(), descendant.id()))?;
                 std::mem::forget(descendant);
                 std::thread::sleep(Duration::from_secs(60));
                 Ok(())
@@ -103,8 +96,7 @@ mod linux_fixture {
             "fd-check" => {
                 let clean = (3..64).all(|fd| {
                     let result = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-                    result < 0
-                        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF)
+                    result < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF)
                 });
                 std::fs::write(ready, if clean { "closed" } else { "open" })?;
                 Ok(())
@@ -112,8 +104,8 @@ mod linux_fixture {
             "stdin-check" => {
                 let unavailable = unsafe { libc::fcntl(0, libc::F_GETFD) } < 0
                     && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF);
-                let replaced_with_null = std::fs::read_link("/proc/self/fd/0")
-                    .is_ok_and(|target| target == Path::new("/dev/null"));
+                let replaced_with_null =
+                    std::fs::read_link("/proc/self/fd/0").is_ok_and(|target| target == Path::new("/dev/null"));
                 std::fs::write(
                     ready,
                     if unavailable || replaced_with_null {
@@ -129,9 +121,7 @@ mod linux_fixture {
                 // preserve the ORIGINAL (symlink) path here, not the canonicalized
                 // real binary, so a `cargo -> rustup` shim dispatches on basename
                 // `cargo`. See argv_zero_symlink_test.
-                let argv0 = std::env::args_os()
-                    .next()
-                    .ok_or("child was exec'd without argv[0]")?;
+                let argv0 = std::env::args_os().next().ok_or("child was exec'd without argv[0]")?;
                 std::fs::write(ready, argv0.to_string_lossy().as_bytes())?;
                 Ok(())
             }
@@ -143,11 +133,7 @@ mod linux_fixture {
         let dir = test_dir()?;
         let sibling_guardian = std::env::current_exe()?.with_file_name("processctl-guardian");
         if sibling_guardian.exists() {
-            return Err(format!(
-                "unexpected sibling guardian: {}",
-                sibling_guardian.display()
-            )
-            .into());
+            return Err(format!("unexpected sibling guardian: {}", sibling_guardian.display()).into());
         }
 
         let ready = dir.join("force-tree.ready");
@@ -214,11 +200,7 @@ mod linux_fixture {
         wait_file(&ready)?;
         match exit_190.shutdown(policy(Duration::from_secs(3)))? {
             ShutdownOutcome::Graceful(status) if status.code() == Some(190) => {}
-            other => {
-                return Err(
-                    format!("target exit 190 collided with guardian status: {other:?}").into(),
-                )
-            }
+            other => return Err(format!("target exit 190 collided with guardian status: {other:?}").into()),
         }
 
         let mut exit_1 = spawn("exit-1", &dir.join("exit-1-unused"))?;
@@ -242,10 +224,7 @@ mod linux_fixture {
     }
 
     fn crash_supervisor(args: Vec<OsString>) -> Result<(), Box<dyn std::error::Error>> {
-        let supervisor_ready = args
-            .first()
-            .map(PathBuf::from)
-            .ok_or("missing supervisor ready")?;
+        let supervisor_ready = args.first().map(PathBuf::from).ok_or("missing supervisor ready")?;
         let tree_ready = args.get(1).map(PathBuf::from).ok_or("missing tree ready")?;
         let owned = spawn("tree-escaped", &tree_ready)?;
         wait_file(&tree_ready)?;
@@ -264,8 +243,7 @@ mod linux_fixture {
         let cargo_link = dir.join("cargo");
         std::os::unix::fs::symlink(std::env::current_exe()?, &cargo_link)?;
         let ready = dir.join("argv-zero.ready");
-        let mut child =
-            spawn_executable(&cargo_link, ["child", "argv-zero", path_str(&ready)?])?;
+        let mut child = spawn_executable(&cargo_link, ["child", "argv-zero", path_str(&ready)?])?;
         wait_file(&ready)?;
         let observed = std::fs::read_to_string(&ready)?;
         let expected = path_str(&cargo_link)?;
@@ -378,11 +356,7 @@ mod linux_fixture {
 
     fn inherited_lease_test(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         // verifyctl's real lease shape: ONE lease, several roles.
-        let mut owner = RolloutLock::acquire(
-            dir.join("rollout.lock"),
-            "fixture-borrow",
-            ["splitproof", "weles"],
-        )?;
+        let mut owner = RolloutLock::acquire(dir.join("rollout.lock"), "fixture-borrow", ["splitproof", "weles"])?;
         let ready = dir.join("borrower.ready");
         let error_log = ready.with_extension("err");
         assert!(matches!(
@@ -398,10 +372,9 @@ mod linux_fixture {
         while !ready.exists() {
             if let Some(status) = borrower.try_wait()? {
                 let detail = std::fs::read_to_string(&error_log).unwrap_or_default();
-                return Err(format!(
-                    "borrower exited before consuming the inherited lease ({status}): {detail}"
-                )
-                .into());
+                return Err(
+                    format!("borrower exited before consuming the inherited lease ({status}): {detail}").into(),
+                );
             }
             if Instant::now() >= deadline {
                 let detail = std::fs::read_to_string(&error_log).unwrap_or_default();
@@ -409,9 +382,7 @@ mod linux_fixture {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        if std::fs::read_to_string(&ready)? != "borrowed-ok"
-            || !wait_borrowed_status(&mut borrower)?.success()
-        {
+        if std::fs::read_to_string(&ready)? != "borrowed-ok" || !wait_borrowed_status(&mut borrower)?.success() {
             return Err("borrower did not consume the inherited lease".into());
         }
         drop(borrower);
@@ -423,9 +394,7 @@ mod linux_fixture {
         let weles_ready = dir.join("weles-borrower.ready");
         let mut weles = owner.spawn_borrower(borrower_spec_as(&weles_ready, "weles")?, "weles")?;
         wait_file(&weles_ready)?;
-        if std::fs::read_to_string(&weles_ready)? != "borrowed-ok"
-            || !wait_borrowed_status(&mut weles)?.success()
-        {
+        if std::fs::read_to_string(&weles_ready)? != "borrowed-ok" || !wait_borrowed_status(&mut weles)?.success() {
             let detail = std::fs::read_to_string(weles_ready.with_extension("err"))?;
             return Err(format!("second role could not borrow the same lease: {detail}").into());
         }
@@ -456,12 +425,9 @@ mod linux_fixture {
     fn markers(dir: &Path) -> Result<usize, Box<dyn std::error::Error>> {
         Ok(std::fs::read_dir(dir)?
             .filter(|entry| {
-                entry.as_ref().is_ok_and(|entry| {
-                    entry
-                        .path()
-                        .extension()
-                        .is_some_and(|value| value == "borrowed")
-                })
+                entry
+                    .as_ref()
+                    .is_ok_and(|entry| entry.path().extension().is_some_and(|value| value == "borrowed"))
             })
             .count())
     }
@@ -492,18 +458,14 @@ mod linux_fixture {
         };
         match owner.spawn_borrower(ignored_spec, "splitproof") {
             Err(LeaseError::CredentialDeliveryTimeout(_)) => {}
-            Err(error) => {
-                return Err(format!("unexpected oversized delivery error: {error}").into())
-            }
+            Err(error) => return Err(format!("unexpected oversized delivery error: {error}").into()),
             Ok(_) => return Err("oversized credential fit in the bounded pipe".into()),
         }
 
         let ready = dir.join("oversized-borrower.ready");
         let mut borrower = owner.spawn_borrower(borrower_spec(&ready)?, "splitproof")?;
         wait_file(&ready)?;
-        if std::fs::read_to_string(&ready)? != "borrowed-ok"
-            || !wait_borrowed_status(&mut borrower)?.success()
-        {
+        if std::fs::read_to_string(&ready)? != "borrowed-ok" || !wait_borrowed_status(&mut borrower)?.success() {
             return Err("oversized credential retry did not complete".into());
         }
         Ok(())
@@ -559,15 +521,11 @@ mod linux_fixture {
             .and_then(|arg| arg.to_str())
             .unwrap_or("splitproof")
             .to_string();
-        let lease = BorrowedLease::consume_inherited_if_present(&role)?
-            .ok_or("borrower marker was not detected")?;
+        let lease = BorrowedLease::consume_inherited_if_present(&role)?.ok_or("borrower marker was not detected")?;
         if lease.run_id() != "fixture-borrow" || BorrowedLease::consume_inherited(&role).is_ok() {
             return Err("borrower credential was wrong or consumable twice".into());
         }
-        let ready = args
-            .first()
-            .map(PathBuf::from)
-            .ok_or("missing borrower ready")?;
+        let ready = args.first().map(PathBuf::from).ok_or("missing borrower ready")?;
         let child_ready = ready.with_extension("child");
         let grandchild_ready = ready.with_extension("grandchild");
         let mut child = Command::new(std::env::current_exe()?)
@@ -611,10 +569,7 @@ mod linux_fixture {
         )
     }
 
-    fn spawn_executable<I, S>(
-        executable: &Path,
-        args: I,
-    ) -> Result<OwnedChild, processctl::ProcessError>
+    fn spawn_executable<I, S>(executable: &Path, args: I) -> Result<OwnedChild, processctl::ProcessError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
@@ -626,10 +581,7 @@ mod linux_fixture {
         OwnedChild::spawn(SpawnSpec {
             label: executable.display().to_string(),
             executable: executable.to_path_buf(),
-            args: args
-                .into_iter()
-                .map(|arg| arg.as_ref().to_owned())
-                .collect(),
+            args: args.into_iter().map(|arg| arg.as_ref().to_owned()).collect(),
             env,
             cwd: std::env::current_dir().expect("current directory"),
             stdout: OutputDestination::Null,
@@ -649,9 +601,7 @@ mod linux_fixture {
         wait_status(child).map(|_| ())
     }
 
-    fn wait_status(
-        child: &mut OwnedChild,
-    ) -> Result<std::process::ExitStatus, Box<dyn std::error::Error>> {
+    fn wait_status(child: &mut OwnedChild) -> Result<std::process::ExitStatus, Box<dyn std::error::Error>> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(status) = child.try_wait()? {
@@ -702,8 +652,7 @@ mod linux_fixture {
     }
 
     fn test_dir() -> std::io::Result<PathBuf> {
-        let path =
-            std::env::temp_dir().join(format!("processctl-downstream-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("processctl-downstream-{}", std::process::id()));
         if path.exists() {
             std::fs::remove_dir_all(&path)?;
         }
@@ -712,8 +661,7 @@ mod linux_fixture {
     }
 
     fn path_str(path: &Path) -> Result<&str, Box<dyn std::error::Error>> {
-        path.to_str()
-            .ok_or_else(|| "fixture path is not UTF-8".into())
+        path.to_str().ok_or_else(|| "fixture path is not UTF-8".into())
     }
 
     fn set_executable(path: &Path) -> std::io::Result<()> {

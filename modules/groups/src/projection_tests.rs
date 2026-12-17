@@ -14,8 +14,8 @@ use groupsevents::REASON_EXPIRED;
 use sqlx::PgPool;
 
 use crate::projection::{
-    retention_days_from_env, PruneHandler, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS,
-    PRUNE_BATCH, PRUNE_SCHEDULE_NAME, RETENTION_ENV,
+    retention_days_from_env, PruneHandler, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, PRUNE_BATCH,
+    PRUNE_SCHEDULE_NAME, RETENTION_ENV,
 };
 use crate::tests::{cleanup_groups, ensure_schema, test_pool, unique_uuid, DB_LOCK};
 
@@ -85,9 +85,33 @@ async fn prune_deletes_pending_past_retention_and_leaves_member_untouched() {
     let requested = unique_uuid(&pool).await;
     let member = unique_uuid(&pool).await;
 
-    seed_aged(&pool, &group_id, &invited, STATE_INVITED, "", DEFAULT_RETENTION_DAYS + 5).await;
-    seed_aged(&pool, &group_id, &requested, STATE_REQUESTED, "", DEFAULT_RETENTION_DAYS + 5).await;
-    seed_aged(&pool, &group_id, &member, STATE_MEMBER, ROLE_MEMBER, DEFAULT_RETENTION_DAYS + 5).await;
+    seed_aged(
+        &pool,
+        &group_id,
+        &invited,
+        STATE_INVITED,
+        "",
+        DEFAULT_RETENTION_DAYS + 5,
+    )
+    .await;
+    seed_aged(
+        &pool,
+        &group_id,
+        &requested,
+        STATE_REQUESTED,
+        "",
+        DEFAULT_RETENTION_DAYS + 5,
+    )
+    .await;
+    seed_aged(
+        &pool,
+        &group_id,
+        &member,
+        STATE_MEMBER,
+        ROLE_MEMBER,
+        DEFAULT_RETENTION_DAYS + 5,
+    )
+    .await;
 
     let handler = PruneHandler {
         retention_days: DEFAULT_RETENTION_DAYS,
@@ -96,7 +120,10 @@ async fn prune_deletes_pending_past_retention_and_leaves_member_untouched() {
     let mut tx = pool.begin().await.unwrap();
     handler
         .call(
-            Delivery { event_id: "groups-prune-basic", tx: AnyTx::new(&mut *tx) },
+            Delivery {
+                event_id: "groups-prune-basic",
+                tx: AnyTx::new(&mut *tx),
+            },
             fired_payload(PRUNE_SCHEDULE_NAME),
         )
         .await
@@ -104,13 +131,20 @@ async fn prune_deletes_pending_past_retention_and_leaves_member_untouched() {
     tx.commit().await.unwrap();
 
     let remaining = row_states(&pool, &group_id).await;
-    assert_eq!(remaining, vec![STATE_MEMBER.to_string()], "only the member row must survive");
+    assert_eq!(
+        remaining,
+        vec![STATE_MEMBER.to_string()],
+        "only the member row must survive"
+    );
 
     for pid in [&invited, &requested] {
         let events = member_left_events(&pool, &group_id, pid).await;
         assert_eq!(events.len(), 1, "exactly one member_left per swept row for {pid}");
         assert_eq!(events[0].0, REASON_EXPIRED);
-        assert_eq!(events[0].1, "", "no party ended it — actor_id must be empty, never a stand-in id");
+        assert_eq!(
+            events[0].1, "",
+            "no party ended it — actor_id must be empty, never a stand-in id"
+        );
     }
     assert!(
         member_left_events(&pool, &group_id, &member).await.is_empty(),
@@ -174,7 +208,10 @@ async fn prune_batch_loop_terminates_across_a_tie_at_the_256_row_boundary() {
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
         handler.call(
-            Delivery { event_id: "groups-prune-tie", tx: AnyTx::new(&mut *tx) },
+            Delivery {
+                event_id: "groups-prune-tie",
+                tx: AnyTx::new(&mut *tx),
+            },
             fired_payload(PRUNE_SCHEDULE_NAME),
         ),
     )
@@ -211,7 +248,15 @@ async fn prune_ignores_a_foreign_schedule_name() {
 
     let group_id = unique_uuid(&pool).await;
     let user_id = unique_uuid(&pool).await;
-    seed_aged(&pool, &group_id, &user_id, STATE_INVITED, "", DEFAULT_RETENTION_DAYS + 5).await;
+    seed_aged(
+        &pool,
+        &group_id,
+        &user_id,
+        STATE_INVITED,
+        "",
+        DEFAULT_RETENTION_DAYS + 5,
+    )
+    .await;
 
     let handler = PruneHandler {
         retention_days: DEFAULT_RETENTION_DAYS,
@@ -220,14 +265,21 @@ async fn prune_ignores_a_foreign_schedule_name() {
     let mut tx = pool.begin().await.unwrap();
     handler
         .call(
-            Delivery { event_id: "groups-prune-foreign", tx: AnyTx::new(&mut *tx) },
+            Delivery {
+                event_id: "groups-prune-foreign",
+                tx: AnyTx::new(&mut *tx),
+            },
             fired_payload("some-other-schedule"),
         )
         .await
         .expect("a foreign schedule name must still answer Ok");
     tx.commit().await.unwrap();
 
-    assert_eq!(row_states(&pool, &group_id).await, vec![STATE_INVITED.to_string()], "nothing deleted");
+    assert_eq!(
+        row_states(&pool, &group_id).await,
+        vec![STATE_INVITED.to_string()],
+        "nothing deleted"
+    );
     assert!(
         member_left_events(&pool, &group_id, &user_id).await.is_empty(),
         "nothing emitted for a schedule this handler does not own"
@@ -273,7 +325,11 @@ async fn only_an_unset_retention_variable_takes_the_compiled_default() {
     guard.set("45");
     assert_eq!(retention_days_from_env().unwrap(), 45);
     guard.set("  7  ");
-    assert_eq!(retention_days_from_env().unwrap(), 7, "surrounding whitespace is trimmed, not a failure");
+    assert_eq!(
+        retention_days_from_env().unwrap(),
+        7,
+        "surrounding whitespace is trimmed, not a failure"
+    );
 }
 
 #[tokio::test]
@@ -283,7 +339,10 @@ async fn a_present_but_unusable_retention_value_fails_startup() {
     for raw in ["   ", "\t", "0", "-1", "3651", "not-a-number", "30.5", "30 days"] {
         guard.set(raw);
         let err = retention_days_from_env().unwrap_err().to_string();
-        assert!(err.contains(RETENTION_ENV), "{raw:?} must fail startup naming the variable, got {err}");
+        assert!(
+            err.contains(RETENTION_ENV),
+            "{raw:?} must fail startup naming the variable, got {err}"
+        );
     }
     guard.set(MAX_RETENTION_DAYS.to_string());
     assert_eq!(
@@ -311,7 +370,10 @@ async fn a_non_unicode_retention_value_fails_startup() {
     };
     guard.set(&bad);
     let err = retention_days_from_env().unwrap_err().to_string();
-    assert!(err.contains("not valid unicode"), "a non-unicode value must bail, got {err}");
+    assert!(
+        err.contains("not valid unicode"),
+        "a non-unicode value must bail, got {err}"
+    );
 }
 
 /// The end-to-end proof that a bad value fails BOOT, not first delivery:
@@ -327,7 +389,9 @@ async fn a_bad_retention_value_fails_module_init_not_first_delivery() {
 
     let ctx = Context::with_db(pool.clone());
     let module = Groups::new();
-    let err = module.init(&ctx).expect_err("init must fail fast on a bad retention value");
+    let err = module
+        .init(&ctx)
+        .expect_err("init must fail fast on a bad retention value");
     assert!(
         err.to_string().contains(RETENTION_ENV),
         "the boot failure must name the offending variable, got {err}"

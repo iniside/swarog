@@ -3,12 +3,68 @@
 
 use crate::Fail;
 
-const VALUE_FLAGS: &[&str] =
-    &["profile", "gateway", "api-key-file", "client-id", "lore-client", "project", "from", "claim", "ttl", "for", "model", "limit", "cursor",
-    "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "on-behalf-of", "query",
-    "fields", "expected-version", "what", "quote", "by", "subject", "title", "clear", "item",
-    "repo", "state", "review", "round-limit", "approvals", "override", "source", "target", "description-file", "reviewer", "file", "line",
-    "side", "head", "agent", "task", "kind", "plan", "message", "include", "extend", "extend-area", "why", "desc", "co-author", "tag", "after", "out",
+const VALUE_FLAGS: &[&str] = &[
+    "profile",
+    "gateway",
+    "api-key-file",
+    "client-id",
+    "lore-client",
+    "project",
+    "from",
+    "claim",
+    "ttl",
+    "for",
+    "model",
+    "limit",
+    "cursor",
+    "type",
+    "priority",
+    "flag",
+    "area",
+    "owner",
+    "delegate",
+    "distinct-because",
+    "body",
+    "body-file",
+    "on-behalf-of",
+    "query",
+    "fields",
+    "expected-version",
+    "what",
+    "quote",
+    "by",
+    "subject",
+    "title",
+    "clear",
+    "item",
+    "repo",
+    "state",
+    "review",
+    "round-limit",
+    "approvals",
+    "override",
+    "source",
+    "target",
+    "description-file",
+    "reviewer",
+    "file",
+    "line",
+    "side",
+    "head",
+    "agent",
+    "task",
+    "kind",
+    "plan",
+    "message",
+    "include",
+    "extend",
+    "extend-area",
+    "why",
+    "desc",
+    "co-author",
+    "tag",
+    "after",
+    "out",
 ];
 const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft"];
 /// Flags every command accepts.
@@ -46,7 +102,9 @@ pub fn parse(argv: &[String]) -> Result<Args, Fail> {
         }
         if arg == "-m" {
             match rest.next() {
-                Some(value) if !value.starts_with("--") => args.flags.push(("message".to_string(), Some(value.clone()))),
+                Some(value) if !value.starts_with("--") => {
+                    args.flags.push(("message".to_string(), Some(value.clone())))
+                }
                 _ => return Err(Fail::usage("`-m` needs a value")),
             }
             continue;
@@ -95,7 +153,11 @@ impl Args {
 
     /// Every value of a flag that may repeat, in the order given.
     pub fn values(&self, name: &str) -> Vec<&str> {
-        self.flags.iter().filter(|(flag, _)| flag == name).filter_map(|(_, value)| value.as_deref()).collect()
+        self.flags
+            .iter()
+            .filter(|(flag, _)| flag == name)
+            .filter_map(|(_, value)| value.as_deref())
+            .collect()
     }
 
     /// Whether a bool flag was given.
@@ -104,12 +166,17 @@ impl Args {
     }
 
     pub fn require(&self, name: &str) -> Result<&str, Fail> {
-        self.value(name)?.ok_or_else(|| Fail::usage(format!("`--{name}` is required")))
+        self.value(name)?
+            .ok_or_else(|| Fail::usage(format!("`--{name}` is required")))
     }
 
     /// Refuses any flag outside `allowed` and the global ones.
     pub fn only(&self, allowed: &[&str]) -> Result<(), Fail> {
-        match self.flags.iter().find(|(name, _)| !GLOBAL_FLAGS.contains(&name.as_str()) && !allowed.contains(&name.as_str())) {
+        match self
+            .flags
+            .iter()
+            .find(|(name, _)| !GLOBAL_FLAGS.contains(&name.as_str()) && !allowed.contains(&name.as_str()))
+        {
             Some((name, _)) => Err(Fail::usage(format!("`--{name}` does not apply to this command"))),
             None => Ok(()),
         }
@@ -119,7 +186,11 @@ impl Args {
 /// The flag's value as an integer.
 pub fn int(args: &Args, name: &str) -> Result<Option<i64>, Fail> {
     args.value(name)?
-        .map(|value| value.parse().map_err(|_| Fail::usage(format!("`--{name} {value}`: expected an integer"))))
+        .map(|value| {
+            value
+                .parse()
+                .map_err(|_| Fail::usage(format!("`--{name} {value}`: expected an integer")))
+        })
         .transpose()
 }
 

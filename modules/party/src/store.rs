@@ -141,11 +141,7 @@ impl Store {
         })
     }
 
-    pub(crate) async fn renew_and_view(
-        &self,
-        user_id: &str,
-        lease_secs: i64,
-    ) -> Result<ViewRow, sqlx::Error> {
+    pub(crate) async fn renew_and_view(&self, user_id: &str, lease_secs: i64) -> Result<ViewRow, sqlx::Error> {
         let (party_id, revision, leader_id, member_ids, readies, lease_until): ViewTuple =
             sqlx::query_as(RENEW_VIEW_SQL)
                 .bind(user_id)
@@ -228,11 +224,7 @@ impl Store {
     }
 
     /// Taken ON THE TX CONNECTION and released at commit/rollback.
-    pub(crate) async fn lock_party_tx(
-        &self,
-        conn: &mut PgConnection,
-        party_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_party_tx(&self, conn: &mut PgConnection, party_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(party_lock_key(party_id))
             .execute(&mut *conn)
@@ -241,11 +233,7 @@ impl Store {
     }
 
     /// Taken ON THE TX CONNECTION and released at commit/rollback. Before any party lock.
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -254,17 +242,11 @@ impl Store {
     }
 
     /// The permanent deletion tombstone; a redelivery is a no-op.
-    pub(crate) async fn plant_purged_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO party.purged_users (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING",
-        )
-        .bind(user_id)
-        .execute(&mut *conn)
-        .await?;
+    pub(crate) async fn plant_purged_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("INSERT INTO party.purged_users (user_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 
@@ -295,13 +277,12 @@ impl Store {
         party_id: &str,
         user_id: &str,
     ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM party.members WHERE user_id = $1::uuid AND party_id = $2::uuid",
-        )
-        .bind(user_id)
-        .bind(party_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let found: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM party.members WHERE user_id = $1::uuid AND party_id = $2::uuid")
+                .bind(user_id)
+                .bind(party_id)
+                .fetch_optional(&mut *conn)
+                .await?;
         Ok(found.is_some())
     }
 
@@ -401,13 +382,12 @@ impl Store {
         party_id: &str,
         user_id: &str,
     ) -> Result<Option<Removal>, sqlx::Error> {
-        let settled: Option<(i64, bool)> = sqlx::query_as(
-            "SELECT out_revision, out_dissolved FROM party.remove_member($1::uuid, $2::uuid)",
-        )
-        .bind(party_id)
-        .bind(user_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let settled: Option<(i64, bool)> =
+            sqlx::query_as("SELECT out_revision, out_dissolved FROM party.remove_member($1::uuid, $2::uuid)")
+                .bind(party_id)
+                .bind(user_id)
+                .fetch_optional(&mut *conn)
+                .await?;
         Ok(settled.map(|(revision, dissolved)| Removal {
             removed: vec![user_id.to_string()],
             revision,
@@ -417,11 +397,7 @@ impl Store {
 
     /// Takes the party lock and removes `user_id` in ONE autocommit call. `None` when the
     /// user is no longer a member of `party_id` once the lock is held.
-    pub(crate) async fn leave(
-        &self,
-        user_id: &str,
-        party_id: &str,
-    ) -> Result<Option<Removal>, sqlx::Error> {
+    pub(crate) async fn leave(&self, user_id: &str, party_id: &str) -> Result<Option<Removal>, sqlx::Error> {
         let (outcome, revision, dissolved): (String, Option<i64>, Option<bool>) = sqlx::query_as(
             "SELECT out_outcome, out_revision, out_dissolved \
                FROM party.leave($1::uuid, $2::uuid, $3)",
@@ -475,13 +451,12 @@ impl Store {
         party_id: &str,
         removed: Vec<String>,
     ) -> Result<Removal, sqlx::Error> {
-        let (revision, dissolved): (i64, bool) = sqlx::query_as(
-            "SELECT out_revision, out_dissolved FROM party.settle_removal($1::uuid, $2::uuid[])",
-        )
-        .bind(party_id)
-        .bind(removed.as_slice())
-        .fetch_one(&mut *conn)
-        .await?;
+        let (revision, dissolved): (i64, bool) =
+            sqlx::query_as("SELECT out_revision, out_dissolved FROM party.settle_removal($1::uuid, $2::uuid[])")
+                .bind(party_id)
+                .bind(removed.as_slice())
+                .fetch_one(&mut *conn)
+                .await?;
         Ok(Removal {
             removed,
             revision,
@@ -539,22 +514,21 @@ impl Store {
         invitee_id: &str,
         ttl_secs: i64,
     ) -> Result<InviteRow, sqlx::Error> {
-        let (invite_id, party_id, inviter_id, expires_at): (String, String, String, String) =
-            sqlx::query_as(concat!(
-                "INSERT INTO party.invites (id, party_id, inviter_id, invitee_id, expires_at) \
+        let (invite_id, party_id, inviter_id, expires_at): (String, String, String, String) = sqlx::query_as(concat!(
+            "INSERT INTO party.invites (id, party_id, inviter_id, invitee_id, expires_at) \
                  VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, \
                          now() + make_interval(secs => $4::double precision)) \
                  ON CONFLICT (party_id, invitee_id) DO UPDATE \
                     SET inviter_id = EXCLUDED.inviter_id, expires_at = EXCLUDED.expires_at \
                  RETURNING id::text, party_id::text, inviter_id::text, ",
-                rfc3339!("expires_at")
-            ))
-            .bind(party_id)
-            .bind(inviter_id)
-            .bind(invitee_id)
-            .bind(ttl_secs)
-            .fetch_one(&mut *conn)
-            .await?;
+            rfc3339!("expires_at")
+        ))
+        .bind(party_id)
+        .bind(inviter_id)
+        .bind(invitee_id)
+        .bind(ttl_secs)
+        .fetch_one(&mut *conn)
+        .await?;
         Ok(InviteRow {
             invite_id,
             party_id,
@@ -600,13 +574,11 @@ impl Store {
     }
 
     pub(crate) async fn decline(&self, invite_id: &str, invitee_id: &str) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query(
-            "DELETE FROM party.invites WHERE id = $1::uuid AND invitee_id = $2::uuid",
-        )
-        .bind(invite_id)
-        .bind(invitee_id)
-        .execute(&self.pool)
-        .await?;
+        let done = sqlx::query("DELETE FROM party.invites WHERE id = $1::uuid AND invitee_id = $2::uuid")
+            .bind(invite_id)
+            .bind(invitee_id)
+            .execute(&self.pool)
+            .await?;
         Ok(done.rows_affected() == 1)
     }
 
@@ -615,12 +587,10 @@ impl Store {
         conn: &mut PgConnection,
         user_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "DELETE FROM party.invites WHERE invitee_id = $1::uuid OR inviter_id = $1::uuid",
-        )
-        .bind(user_id)
-        .execute(&mut *conn)
-        .await?;
+        sqlx::query("DELETE FROM party.invites WHERE invitee_id = $1::uuid OR inviter_id = $1::uuid")
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 
@@ -646,9 +616,7 @@ impl Store {
     ) -> anyhow::Result<Transaction<'static, Postgres>> {
         let mut tx = tokio::time::timeout(acquire, self.pool.begin())
             .await
-            .map_err(|_| {
-                anyhow::anyhow!("party: pool checkout timed out after {}s", acquire.as_secs())
-            })??;
+            .map_err(|_| anyhow::anyhow!("party: pool checkout timed out after {}s", acquire.as_secs()))??;
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "SET LOCAL statement_timeout = {}",
             statement_timeout.as_millis().clamp(1, i32::MAX as u128)

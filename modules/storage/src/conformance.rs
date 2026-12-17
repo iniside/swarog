@@ -154,11 +154,6 @@ pub fn conformance_list_collection_rejected(len: usize) -> bool {
 pub fn conformance_cursor_rejected(len: usize) -> bool {
     let rt = runtime();
     let svc = service(&rt);
-    let outcome = rt.block_on(svc.list(
-        Identity::user(PROBE_USER),
-        "c".to_string(),
-        legal(len),
-        0,
-    ));
+    let outcome = rt.block_on(svc.list(Identity::user(PROBE_USER), "c".to_string(), legal(len), 0));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg == cursor_too_long_message())
 }

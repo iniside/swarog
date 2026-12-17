@@ -46,10 +46,7 @@ pub(crate) async fn ensure_schema(pool: &PgPool) {
         .migrate()
         .await
         .unwrap();
-    Party::new()
-        .migrate(&Context::with_db(pool.clone()))
-        .await
-        .unwrap();
+    Party::new().migrate(&Context::with_db(pool.clone())).await.unwrap();
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -143,10 +140,7 @@ impl Directory for FakeDirectory {
             return Err(Error::internal("fake directory down"));
         }
         let users = self.users.lock().unwrap();
-        Ok(users
-            .values()
-            .find(|p| p.handle.eq_ignore_ascii_case(&handle))
-            .cloned())
+        Ok(users.values().find(|p| p.handle.eq_ignore_ascii_case(&handle)).cloned())
     }
 }
 
@@ -215,11 +209,7 @@ impl RecordingSink {
 }
 
 impl push::Sink for RecordingSink {
-    fn send(
-        &self,
-        target: &push::Target,
-        msg: &push::Message,
-    ) -> Result<push::Delivered, push::Error> {
+    fn send(&self, target: &push::Target, msg: &push::Message) -> Result<push::Delivered, push::Error> {
         let push::Target::User(user) = target else {
             self.violations
                 .lock()
@@ -252,13 +242,12 @@ async fn committed_before_push(pool: &PgPool, user: &str, msg: &push::Message) -
                 Err(e) => return Some(format!("undecodable state push: {e}")),
             };
             if view.party_id.is_empty() {
-                let committed: Option<i64> = sqlx::query_scalar(
-                    "SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid",
-                )
-                .bind(user)
-                .fetch_optional(pool)
-                .await
-                .unwrap();
+                let committed: Option<i64> =
+                    sqlx::query_scalar("SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid")
+                        .bind(user)
+                        .fetch_optional(pool)
+                        .await
+                        .unwrap();
                 match committed {
                     Some(r) if r >= view.revision => None,
                     other => Some(format!(
@@ -283,13 +272,12 @@ async fn committed_before_push(pool: &PgPool, user: &str, msg: &push::Message) -
                     // a party that is gone is legitimate only if the user's own later stamp
                     // (the removal that dissolved it) is already above this push's revision.
                     None => {
-                        let superseded: Option<i64> = sqlx::query_scalar(
-                            "SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid",
-                        )
-                        .bind(user)
-                        .fetch_optional(pool)
-                        .await
-                        .unwrap();
+                        let superseded: Option<i64> =
+                            sqlx::query_scalar("SELECT revision FROM party.user_revisions WHERE user_id = $1::uuid")
+                                .bind(user)
+                                .fetch_optional(pool)
+                                .await
+                                .unwrap();
                         match superseded {
                             Some(r) if r > view.revision => None,
                             other => Some(format!(
@@ -307,12 +295,11 @@ async fn committed_before_push(pool: &PgPool, user: &str, msg: &push::Message) -
                 Ok(v) => v,
                 Err(e) => return Some(format!("undecodable invite push: {e}")),
             };
-            let found: Option<i32> =
-                sqlx::query_scalar("SELECT 1 FROM party.invites WHERE id = $1::uuid")
-                    .bind(&view.invite_id)
-                    .fetch_optional(pool)
-                    .await
-                    .unwrap();
+            let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM party.invites WHERE id = $1::uuid")
+                .bind(&view.invite_id)
+                .fetch_optional(pool)
+                .await
+                .unwrap();
             found
                 .is_none()
                 .then(|| format!("invite push for {} before its row committed", view.invite_id))
@@ -603,11 +590,7 @@ pub(crate) async fn create_party(fx: &Fixture, leader: &str) -> String {
 
 /// `leader` invites `member` by handle; returns the invite id.
 pub(crate) async fn invite_id(fx: &Fixture, leader: &str, member: &str) -> String {
-    fx.svc
-        .invite(who(leader), fx.handle(member))
-        .await
-        .unwrap()
-        .invite_id
+    fx.svc.invite(who(leader), fx.handle(member)).await.unwrap().invite_id
 }
 
 /// `leader` invites `member`, who accepts; returns the member's resulting view.
@@ -800,7 +783,10 @@ async fn lease_env_unset_is_the_default_and_blank_fails() {
     for blank in ["", "   ", "\t"] {
         guard.set(blank);
         let err = lease_secs_from_env().unwrap_err().to_string();
-        assert!(err.contains(LEASE_ENV), "blank {blank:?} must fail naming the variable: {err}");
+        assert!(
+            err.contains(LEASE_ENV),
+            "blank {blank:?} must fail naming the variable: {err}"
+        );
     }
 }
 
@@ -906,17 +892,26 @@ async fn module_init_contributes_ops_edge_and_readiness_and_stop_is_controlled()
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let dir = Arc::new(FakeDirectory::new());
-    ctx.registry()
-        .provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, dir.clone() as Arc<dyn Directory>);
+    ctx.registry().provide::<dyn Directory>(
+        accountsapi::directory_rpc::REGISTRY_KEY,
+        dir.clone() as Arc<dyn Directory>,
+    );
     let module = Party::new();
     assert_eq!(module.requires(), vec!["accounts".to_string()]);
     module.register(&ctx).unwrap();
     module.init(&ctx).unwrap();
 
     assert_eq!(ctx.contributions(opsapi::SLOT).len(), 11, "one op per User method");
-    assert_eq!(ctx.contributions(edge::EDGE_SLOT).len(), 1, "edge face contributed unconditionally");
+    assert_eq!(
+        ctx.contributions(edge::EDGE_SLOT).len(),
+        1,
+        "edge face contributed unconditionally"
+    );
     let checks = ctx.contributions(httpmw::READINESS_SLOT);
-    let party_check = checks.iter().find(|c| c.name() == "party").expect("party readiness check");
+    let party_check = checks
+        .iter()
+        .find(|c| c.name() == "party")
+        .expect("party readiness check");
     party_check.run().await.expect("an unstarted sweep reads ready");
 
     module.start(&ctx).await.unwrap();
@@ -925,7 +920,10 @@ async fn module_init_contributes_ops_edge_and_readiness_and_stop_is_controlled()
         .await
         .expect("stop resolves inside the app's 5s grace")
         .unwrap();
-    party_check.run().await.expect("a controlled stop never reads as a stall");
+    party_check
+        .run()
+        .await
+        .expect("a controlled stop never reads as a stall");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -940,7 +938,9 @@ fn conformance_target_handle_cap_rejects_only_over_the_cap() {
     assert!(conformance::conformance_target_handle_rejected(
         accountsapi::MAX_HANDLE_BYTES + 1
     ));
-    assert!(!conformance::conformance_target_handle_rejected(accountsapi::MAX_HANDLE_BYTES));
+    assert!(!conformance::conformance_target_handle_rejected(
+        accountsapi::MAX_HANDLE_BYTES
+    ));
     assert!(!conformance::conformance_target_handle_rejected(1));
 }
 
@@ -997,12 +997,16 @@ async fn liveness_goes_red_only_after_stall_max_without_a_healthy_pass() {
     tokio::time::advance(Duration::from_secs(1)).await;
     liveness.mark_pass_ok();
     tokio::time::advance(sweep::STALL_MAX).await;
-    liveness.check(sweep::STALL_MAX).expect("exactly STALL_MAX is not yet stale");
+    liveness
+        .check(sweep::STALL_MAX)
+        .expect("exactly STALL_MAX is not yet stale");
     tokio::time::advance(Duration::from_secs(1)).await;
     let err = liveness.check(sweep::STALL_MAX).expect_err("past STALL_MAX is red");
     assert!(err.contains("no healthy party sweep pass"), "got {err}");
     liveness.mark_pass_ok();
-    liveness.check(sweep::STALL_MAX).expect("a healthy pass restores readiness");
+    liveness
+        .check(sweep::STALL_MAX)
+        .expect("a healthy pass restores readiness");
 }
 
 /// Once-wrong branch: `set_stopping` suppresses the stall verdict, so a process that is
@@ -1028,7 +1032,9 @@ async fn controlled_stop_is_not_dead_but_an_uncontrolled_exit_is() {
     controlled.set_stopping();
     tx.send(true).unwrap();
     sweep::spawn(lazy_service(), controlled.clone(), rx).await.unwrap();
-    controlled.check(sweep::STALL_MAX).expect("a controlled stop is not dead");
+    controlled
+        .check(sweep::STALL_MAX)
+        .expect("a controlled stop is not dead");
 
     let uncontrolled = sweep::Liveness::default();
     let (tx, rx) = tokio::sync::watch::channel(false);

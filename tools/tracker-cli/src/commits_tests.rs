@@ -14,8 +14,16 @@ fn caller(base: &str) -> TempDir {
     let mut stored = profile(base);
     stored.project = Some("TRK".into());
     store.save_profile("me", &stored).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
@@ -24,7 +32,10 @@ fn caller(base: &str) -> TempDir {
 fn commits_sends_every_filter_and_prints_a_table_with_the_next_page_command() {
     let (base, seen) = stub(vec![(200, PAGE), (200, r#"{"commits":[],"next":""}"#)]);
     let dir = caller(&base);
-    let argv = ["commits", "--model", "opus", "--agent", "core", "--kind", "feat", "--task", "TRK-7", "--item", "TRK-8", "--plan", "demo", "--by", "u-1", "--limit", "2"];
+    let argv = [
+        "commits", "--model", "opus", "--agent", "core", "--kind", "feat", "--task", "TRK-7", "--item", "TRK-8",
+        "--plan", "demo", "--by", "u-1", "--limit", "2",
+    ];
     let (code, out, err) = run(&dir.env(), &argv);
     assert_eq!(code, 0, "{err}");
     assert_eq!(
@@ -45,7 +56,10 @@ fn commits_sends_every_filter_and_prints_a_table_with_the_next_page_command() {
     assert_eq!(code, 0);
     assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["commits"], json!([]));
     let body: Value = serde_json::from_str(&seen.recv_timeout(Duration::from_secs(5)).unwrap().body).unwrap();
-    assert_eq!((body["project"].clone(), body["cursor"].clone(), body["limit"].clone()), (json!("OTH"), json!("c2"), json!(0)));
+    assert_eq!(
+        (body["project"].clone(), body["cursor"].clone(), body["limit"].clone()),
+        (json!("OTH"), json!("c2"), json!(0))
+    );
 }
 
 #[test]

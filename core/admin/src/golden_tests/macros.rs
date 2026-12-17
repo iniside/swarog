@@ -22,16 +22,52 @@ pub(super) const fn mc(
     also: &'static [&'static str],
     cases: &'static [&'static str],
 ) -> MacroCase {
-    MacroCase { template, name, signature, also, cases }
+    MacroCase {
+        template,
+        name,
+        signature,
+        also,
+        cases,
+    }
 }
 
 /// Every macro of every `templates/*.tmpl`, with its signature and the cases that reach it.
 pub(super) const MACRO_CASES: &[MacroCase] = &[
-    mc("primitives", "icon", "<svg class=\"i ", &[], &["state_ok", "modal_form"]),
-    mc("primitives", "cell_one", "user-cell", &[], &["cell_kinds", "table_list_columns"]),
-    mc("primitives", "cell", "user-cell", &["cell_one"], &["cell_kinds", "modal_confirm_danger_impact_reason"]),
-    mc("primitives", "hx_action", "hx-disabled-elt=\"this\"", &[], &["tools_emphasis", "menu_row_actions"]),
-    mc("primitives", "action_content", "<svg class=\"i ", &["icon"], &["tools_emphasis", "table_row_actions"]),
+    mc(
+        "primitives",
+        "icon",
+        "<svg class=\"i ",
+        &[],
+        &["state_ok", "modal_form"],
+    ),
+    mc(
+        "primitives",
+        "cell_one",
+        "user-cell",
+        &[],
+        &["cell_kinds", "table_list_columns"],
+    ),
+    mc(
+        "primitives",
+        "cell",
+        "user-cell",
+        &["cell_one"],
+        &["cell_kinds", "modal_confirm_danger_impact_reason"],
+    ),
+    mc(
+        "primitives",
+        "hx_action",
+        "hx-disabled-elt=\"this\"",
+        &[],
+        &["tools_emphasis", "menu_row_actions"],
+    ),
+    mc(
+        "primitives",
+        "action_content",
+        "<svg class=\"i ",
+        &["icon"],
+        &["tools_emphasis", "table_row_actions"],
+    ),
     mc(
         "primitives",
         "action_button",
@@ -47,12 +83,36 @@ pub(super) const MACRO_CASES: &[MacroCase] = &[
         &["table_row_actions"],
     ),
     mc("primitives", "menu_item", "menu-item", &[], &["menu_row_actions"]),
-    mc("primitives", "refused", "data-refusal=\"", &[], &["tools_emphasis", "menu_row_actions_down"]),
+    mc(
+        "primitives",
+        "refused",
+        "data-refusal=\"",
+        &[],
+        &["tools_emphasis", "menu_row_actions_down"],
+    ),
     mc("primitives", "menu", "menu-group", &[], &["menu_row_actions"]),
     mc("primitives", "toast", "data-toast", &[], &["modal_result_toast"]),
-    mc("primitives", "state_block", "state-icon", &[], &["state_empty", "state_error", "state_denied"]),
-    mc("primitives", "loading_block", "class=\"sk grow\"", &[], &["slot_panel_loading"]),
-    mc("primitives", "denied_detail", "Requires role <span class=\"tag\">", &[], &["state_denied", "slot_panel_denied"]),
+    mc(
+        "primitives",
+        "state_block",
+        "state-icon",
+        &[],
+        &["state_empty", "state_error", "state_denied"],
+    ),
+    mc(
+        "primitives",
+        "loading_block",
+        "class=\"sk grow\"",
+        &[],
+        &["slot_panel_loading"],
+    ),
+    mc(
+        "primitives",
+        "denied_detail",
+        "Requires role <span class=\"tag\">",
+        &[],
+        &["state_denied", "slot_panel_denied"],
+    ),
     mc(
         "primitives",
         "fetch_attrs",
@@ -79,11 +139,34 @@ pub(super) const MACRO_CASES: &[MacroCase] = &[
         "table_toolbar",
         "tbl-toolbar",
         &[],
-        &["table_highlight_row_menu", "table_empty_search", "queue_search_empty", "queue_filter_empty"],
+        &[
+            "table_highlight_row_menu",
+            "table_empty_search",
+            "queue_search_empty",
+            "queue_filter_empty",
+        ],
     ),
-    mc("primitives", "table_foot", "class=\"pager\"", &[], &["table_highlight_row_menu"]),
-    mc("primitives", "table", "aria-label=\"Row actions\"", &[], &["table_highlight_row_menu"]),
-    mc("primitives", "bulk_bar", "data-bulkbar", &[], &["table_multi_bulk", "table_multi_bulk_viewer"]),
+    mc(
+        "primitives",
+        "table_foot",
+        "class=\"pager\"",
+        &[],
+        &["table_highlight_row_menu"],
+    ),
+    mc(
+        "primitives",
+        "table",
+        "aria-label=\"Row actions\"",
+        &[],
+        &["table_highlight_row_menu"],
+    ),
+    mc(
+        "primitives",
+        "bulk_bar",
+        "data-bulkbar",
+        &[],
+        &["table_multi_bulk", "table_multi_bulk_viewer"],
+    ),
     mc(
         "primitives",
         "props",
@@ -96,9 +179,21 @@ pub(super) const MACRO_CASES: &[MacroCase] = &[
         "kpi",
         "<div class=\"kpi-value\">",
         &[],
-        &["tile_delta_ok_up", "tile_stale", "kpi_tiles", "kpi_tiles_panel_point", "kpi_panel_point"],
+        &[
+            "tile_delta_ok_up",
+            "tile_stale",
+            "kpi_tiles",
+            "kpi_tiles_panel_point",
+            "kpi_panel_point",
+        ],
     ),
-    mc("primitives", "timeline", "<ul class=\"tl\">", &[], &["timeline_two_days_older"]),
+    mc(
+        "primitives",
+        "timeline",
+        "<ul class=\"tl\">",
+        &[],
+        &["timeline_two_days_older"],
+    ),
     mc(
         "primitives",
         "field",
@@ -125,21 +220,92 @@ pub(super) const MACRO_CASES: &[MacroCase] = &[
         "panel_form",
         "form-actions",
         &[],
-        &["panel_form", "panel_form_readonly", "panel_form_rerender_409_locked", "panel_form_rerender_mode_revoke"],
+        &[
+            "panel_form",
+            "panel_form_readonly",
+            "panel_form_rerender_409_locked",
+            "panel_form_rerender_mode_revoke",
+        ],
     ),
-    mc("primitives", "queue_counts", "q-counts", &[], &["queue_items_actions", "queue_empty", "queue_search_empty"]),
-    mc("primitives", "queue_action", " danger-ghost\"", &["row_button"], &["queue_items_actions"]),
-    mc("primitives", "queue", "class=\"attempts\"", &[], &["queue_items_actions"]),
-    mc("primitives", "services", "class=\"svc\"", &[], &["services_one_column", "services_two_columns"]),
-    mc("primitives", "services_body", "class=\"grid g-2\"", &["shell.html"], &["services_two_columns"]),
+    mc(
+        "primitives",
+        "queue_counts",
+        "q-counts",
+        &[],
+        &["queue_items_actions", "queue_empty", "queue_search_empty"],
+    ),
+    mc(
+        "primitives",
+        "queue_action",
+        " danger-ghost\"",
+        &["row_button"],
+        &["queue_items_actions"],
+    ),
+    mc(
+        "primitives",
+        "queue",
+        "class=\"attempts\"",
+        &[],
+        &["queue_items_actions"],
+    ),
+    mc(
+        "primitives",
+        "services",
+        "class=\"svc\"",
+        &[],
+        &["services_one_column", "services_two_columns"],
+    ),
+    mc(
+        "primitives",
+        "services_body",
+        "class=\"grid g-2\"",
+        &["shell.html"],
+        &["services_two_columns"],
+    ),
     mc("primitives", "chart", "<svg class=\"chart\"", &[], &["chart_two_axes"]),
-    mc("primitives", "chart_legend", "<div class=\"legend\">", &[], &["chart_two_axes"]),
-    mc("primitives", "attention_rows", "<a class=\"btn sm\" href=\"", &[], &["attention_ok"]),
-    mc("primitives", "body", "<div class=\"row\"><h1>", &["panel_fragment", "shell.html"], &["header_ok"]),
+    mc(
+        "primitives",
+        "chart_legend",
+        "<div class=\"legend\">",
+        &[],
+        &["chart_two_axes"],
+    ),
+    mc(
+        "primitives",
+        "attention_rows",
+        "<a class=\"btn sm\" href=\"",
+        &[],
+        &["attention_ok"],
+    ),
+    mc(
+        "primitives",
+        "body",
+        "<div class=\"row\"><h1>",
+        &["panel_fragment", "shell.html"],
+        &["header_ok"],
+    ),
     mc("primitives", "empty_body", "No results", &[], &["table_empty_search"]),
-    mc("primitives", "panel_fragment", "data-panel-url", &[], &["state_ok", "tile_delta_ok_up", "nav_counter_err"]),
-    mc("primitives", "search", "palette-group", &[], &["search_results_and_error"]),
-    mc("modal", "modal", "data-modal-close>Cancel", &[], &["modal_confirm_danger_impact_reason", "modal_form"]),
+    mc(
+        "primitives",
+        "panel_fragment",
+        "data-panel-url",
+        &[],
+        &["state_ok", "tile_delta_ok_up", "nav_counter_err"],
+    ),
+    mc(
+        "primitives",
+        "search",
+        "palette-group",
+        &[],
+        &["search_results_and_error"],
+    ),
+    mc(
+        "modal",
+        "modal",
+        "data-modal-close>Cancel",
+        &[],
+        &["modal_confirm_danger_impact_reason", "modal_form"],
+    ),
     mc("modal", "result", "data-toast", &["toast"], &["modal_result_toast"]),
     mc("modal", "reveal", "data-reveal", &[], &["reveal_secret"]),
 ];
@@ -150,7 +316,9 @@ fn template_macros(source: &str) -> Vec<(String, String)> {
     for open in ["{%- macro ", "{% macro "] {
         for (at, _) in source.match_indices(open) {
             let rest = &source[at + open.len()..];
-            let Some((name, _)) = rest.split_once('(') else { continue };
+            let Some((name, _)) = rest.split_once('(') else {
+                continue;
+            };
             let body = rest.split_once("endmacro").map_or(rest, |(body, _)| body);
             out.push((name.trim().to_string(), body.to_string()));
         }
@@ -162,10 +330,17 @@ fn template_macros(source: &str) -> Vec<(String, String)> {
 fn outside_macros(source: &str) -> String {
     let mut out = String::new();
     let mut rest = source;
-    while let Some(at) = ["{%- macro ", "{% macro "].iter().filter_map(|open| rest.find(open)).min() {
+    while let Some(at) = ["{%- macro ", "{% macro "]
+        .iter()
+        .filter_map(|open| rest.find(open))
+        .min()
+    {
         out.push_str(&rest[..at]);
         let after = &rest[at..];
-        let end = after.find("endmacro").and_then(|e| after[e..].find("%}").map(|c| e + c + 2)).unwrap_or(after.len());
+        let end = after
+            .find("endmacro")
+            .and_then(|e| after[e..].find("%}").map(|c| e + c + 2))
+            .unwrap_or(after.len());
         rest = &after[end..];
     }
     out.push_str(rest);
@@ -194,7 +369,9 @@ pub(super) fn marked_templates(templates: &[(String, String)]) -> Vec<(String, S
             for open in ["{%- macro ", "{% macro "] {
                 for (at, _) in src.match_indices(open) {
                     let rest = &src[at + open.len()..];
-                    let Some((name, _)) = rest.split_once('(') else { continue };
+                    let Some((name, _)) = rest.split_once('(') else {
+                        continue;
+                    };
                     let Some(close) = src[at..].find("%}") else { continue };
                     // Past a `-%}`'s trimmed whitespace, which a marker before it would keep.
                     let mut end = at + close + 2;
@@ -233,7 +410,8 @@ pub(super) fn env_of(templates: &[(String, String)]) -> Environment<'static> {
     for (t, src) in templates {
         let name: &'static str = Box::leak(format!("{t}.html").into_boxed_str());
         let src: &'static str = Box::leak(src.clone().into_boxed_str());
-        env.add_template(name, src).unwrap_or_else(|e| panic!("template {name} compiles: {e}"));
+        env.add_template(name, src)
+            .unwrap_or_else(|e| panic!("template {name} compiles: {e}"));
     }
     env
 }
@@ -246,8 +424,15 @@ pub(super) fn templates() -> Vec<(String, String)> {
         .map(|entry| entry.expect("templates entry").path())
         .filter(|p| p.extension().is_some_and(|e| e == "tmpl"))
         .map(|p| {
-            let stem = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('.').next()).unwrap_or_default();
-            (stem.to_string(), fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display())))
+            let stem = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split('.').next())
+                .unwrap_or_default();
+            (
+                stem.to_string(),
+                fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display())),
+            )
         })
         .collect();
     out.sort();
@@ -266,10 +451,16 @@ pub(super) fn check_macro_cases(
 ) -> Result<(), Vec<String>> {
     let macros: Vec<(&str, String, String)> = templates
         .iter()
-        .flat_map(|(t, src)| template_macros(src).into_iter().map(move |(m, body)| (t.as_str(), m, body)))
+        .flat_map(|(t, src)| {
+            template_macros(src)
+                .into_iter()
+                .map(move |(m, body)| (t.as_str(), m, body))
+        })
         .collect();
-    let outside: Vec<(String, String)> =
-        templates.iter().map(|(t, src)| (format!("{t}.html"), outside_macros(src))).collect();
+    let outside: Vec<(String, String)> = templates
+        .iter()
+        .map(|(t, src)| (format!("{t}.html"), outside_macros(src)))
+        .collect();
     let declared: BTreeSet<(&str, &str)> = macros.iter().map(|(t, m, _)| (*t, m.as_str())).collect();
     let listed: BTreeSet<(&str, &str)> = entries.iter().map(|e| (e.template, e.name)).collect();
     let mut problems = Vec::new();
@@ -287,7 +478,12 @@ pub(super) fn check_macro_cases(
             .iter()
             .filter(|(_, _, body)| body.contains(e.signature))
             .map(|(_, m, _)| m.as_str())
-            .chain(outside.iter().filter(|(_, text)| text.contains(e.signature)).map(|(t, _)| t.as_str()))
+            .chain(
+                outside
+                    .iter()
+                    .filter(|(_, text)| text.contains(e.signature))
+                    .map(|(t, _)| t.as_str()),
+            )
             .collect();
         let others: BTreeSet<&str> = holders.iter().copied().filter(|m| *m != e.name).collect();
         let also: BTreeSet<&str> = e.also.iter().copied().collect();
@@ -298,8 +494,12 @@ pub(super) fn check_macro_cases(
             ));
         }
         if !holders.contains(e.name) {
-            let own = macros.iter().find(|(t, m, _)| *t == e.template && m == e.name).map(|(_, _, b)| b.as_str());
-            let calls_all = !e.also.is_empty() && e.also.iter().all(|a| own.is_some_and(|b| b.contains(&format!("{a}("))));
+            let own = macros
+                .iter()
+                .find(|(t, m, _)| *t == e.template && m == e.name)
+                .map(|(_, _, b)| b.as_str());
+            let calls_all =
+                !e.also.is_empty() && e.also.iter().all(|a| own.is_some_and(|b| b.contains(&format!("{a}("))));
             if !calls_all {
                 problems.push(format!(
                     "{}/{}: its source does not hold signature {:?} and it does not call every macro that does",
@@ -312,14 +512,20 @@ pub(super) fn check_macro_cases(
         }
         for case in e.cases {
             match renders.get(case) {
-                None => problems.push(format!("{}/{} names case {case}, which does not exist", e.template, e.name)),
+                None => problems.push(format!(
+                    "{}/{} names case {case}, which does not exist",
+                    e.template, e.name
+                )),
                 Some(render) if !render.contains(e.signature) => problems.push(format!(
                     "{}/{}: case {case} does not render signature {:?}",
                     e.template, e.name, e.signature
                 )),
                 Some(_) => {}
             }
-            if !marked.get(case).is_some_and(|m| m.contains(&marker(e.template, e.name))) {
+            if !marked
+                .get(case)
+                .is_some_and(|m| m.contains(&marker(e.template, e.name)))
+            {
                 problems.push(format!("{}/{}: case {case} does not run the macro", e.template, e.name));
             }
         }
@@ -341,7 +547,11 @@ fn golden_cases_cover_every_macro_variant_and_state() {
     let marked: BTreeMap<&str, &str> = marked_cases.iter().map(|c| (c.name, c.raw.as_str())).collect();
     assert_eq!(marked.len(), renders.len(), "the marked templates render every case");
     for (name, raw) in &marked {
-        assert_eq!(&unmark(raw), renders[name], "case {name}: the marked render, unmarked, is the production render");
+        assert_eq!(
+            &unmark(raw),
+            renders[name],
+            "case {name}: the marked render, unmarked, is the production render"
+        );
     }
 
     if let Err(problems) = check_macro_cases(MACRO_CASES, &templates(), &renders, &marked) {
@@ -354,11 +564,15 @@ fn golden_cases_cover_every_macro_variant_and_state() {
     let state_variants = enum_variants(PANEL_STATE_SOURCE, "PanelState").expect("PanelState parses");
     let state_variants: Vec<&str> = state_variants.iter().map(String::as_str).collect();
     check_variant_coverage("PanelState", &state_variants, &states).unwrap_or_else(|e| panic!("{e}"));
-    for (named, own) in
-        primitives.iter().map(|n| (*n, by_name.get(n).and_then(|c| c.primitive))).chain(
-            states.iter().map(|n| (*n, by_name.get(n).and_then(|c| c.state))),
-        )
+    for (named, own) in primitives
+        .iter()
+        .map(|n| (*n, by_name.get(n).and_then(|c| c.primitive)))
+        .chain(states.iter().map(|n| (*n, by_name.get(n).and_then(|c| c.state))))
     {
-        assert_eq!(own, Some(named), "case {named} is named for a variant it does not render");
+        assert_eq!(
+            own,
+            Some(named),
+            "case {named} is named for a variant it does not render"
+        );
     }
 }

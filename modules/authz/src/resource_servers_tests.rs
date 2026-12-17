@@ -51,7 +51,10 @@ async fn stored(svc: &Service, kind: &str) -> Option<ResourceServer> {
 /// A pool whose sessions carry `application_name` `app`, so a test counts only its own.
 async fn own_pool(app: &str) -> PgPool {
     let options: PgConnectOptions = testdb::dsn().parse().unwrap();
-    PgPoolOptions::new().connect_with(options.application_name(app)).await.unwrap()
+    PgPoolOptions::new()
+        .connect_with(options.application_name(app))
+        .await
+        .unwrap()
 }
 
 /// Polls until `n` sessions named `app` wait behind `holder`.
@@ -110,7 +113,9 @@ async fn a_redeclaration_replaces_the_row_and_frees_the_old_audience_and_templat
     declare_server(&svc, &kind, second.clone()).await.unwrap();
     assert_eq!(stored(&svc, &kind).await, Some(second));
 
-    declare_server(&svc, &heir, server_of(&kind)).await.expect("the replaced audience and template are free");
+    declare_server(&svc, &heir, server_of(&kind))
+        .await
+        .expect("the replaced audience and template are free");
     cleanup(&pool, &[&kind, &heir], &[]).await;
 }
 
@@ -121,9 +126,15 @@ async fn an_undeclared_kind_or_another_owners_kind_is_refused() {
     let kind = declared_kind(&svc, &pool, "rs-owner").await;
     let undeclared = unique_kind(&pool, "rs-none").await;
 
-    let foreign = svc.declare_resource_server(kind.clone(), "owner-b".into(), server_of(&kind)).await;
+    let foreign = svc
+        .declare_resource_server(kind.clone(), "owner-b".into(), server_of(&kind))
+        .await;
     expect_err(foreign, Status::Conflict, KIND_OWNED_ELSEWHERE);
-    expect_err(declare_server(&svc, &undeclared, server_of(&undeclared)).await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(
+        declare_server(&svc, &undeclared, server_of(&undeclared)).await,
+        Status::NotFound,
+        UNKNOWN_KIND,
+    );
     assert_eq!(stored(&svc, &kind).await, None);
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -134,8 +145,15 @@ async fn an_action_outside_the_catalog_is_unknown_action() {
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let kind = declared_kind(&svc, &pool, "rs-action").await;
 
-    let server = ResourceServer { actions: strings(&["read", "fly"]), ..server_of(&kind) };
-    expect_err(declare_server(&svc, &kind, server).await, Status::Invalid, UNKNOWN_ACTION);
+    let server = ResourceServer {
+        actions: strings(&["read", "fly"]),
+        ..server_of(&kind)
+    };
+    expect_err(
+        declare_server(&svc, &kind, server).await,
+        Status::Invalid,
+        UNKNOWN_ACTION,
+    );
     assert_eq!(stored(&svc, &kind).await, None);
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -150,14 +168,23 @@ async fn another_kinds_audience_in_any_spelling_is_audience_taken() {
     declare_server(&svc, &a, server_of(&a)).await.unwrap();
 
     let host = a.to_uppercase();
-    let spellings =
-        [format!("https://{a}.example"), format!("https://{host}.EXAMPLE/"), format!("https://{a}.example:443")];
+    let spellings = [
+        format!("https://{a}.example"),
+        format!("https://{host}.EXAMPLE/"),
+        format!("https://{a}.example:443"),
+    ];
     for audience in spellings {
-        let server = ResourceServer { audience: audience.clone(), ..server_of(&b) };
+        let server = ResourceServer {
+            audience: audience.clone(),
+            ..server_of(&b)
+        };
         expect_err(declare_server(&svc, &b, server).await, Status::Conflict, AUDIENCE_TAKEN);
     }
     assert_eq!(stored(&svc, &b).await, None);
-    let elsewhere = ResourceServer { audience: format!("https://{a}.example/b"), ..server_of(&b) };
+    let elsewhere = ResourceServer {
+        audience: format!("https://{a}.example/b"),
+        ..server_of(&b)
+    };
     declare_server(&svc, &b, elsewhere.clone()).await.unwrap();
     assert_eq!(stored(&svc, &b).await, Some(elsewhere));
     cleanup(&pool, &[&a, &b], &[]).await;
@@ -171,10 +198,20 @@ async fn an_overlapping_template_of_another_kind_is_refused_and_a_disjoint_one_s
     let b = declared_kind(&svc, &pool, "rs-tpl-b").await;
     declare_server(&svc, &a, server_of(&a)).await.unwrap();
 
-    let overlapping = ResourceServer { resource_template: format!("https://{a}.example/r/{{id}}a"), ..server_of(&b) };
-    expect_err(declare_server(&svc, &b, overlapping).await, Status::Conflict, RESOURCE_TEMPLATE_OVERLAPS);
+    let overlapping = ResourceServer {
+        resource_template: format!("https://{a}.example/r/{{id}}a"),
+        ..server_of(&b)
+    };
+    expect_err(
+        declare_server(&svc, &b, overlapping).await,
+        Status::Conflict,
+        RESOURCE_TEMPLATE_OVERLAPS,
+    );
     assert_eq!(stored(&svc, &b).await, None);
-    let disjoint = ResourceServer { resource_template: format!("https://{a}.example/r/x{{id}}"), ..server_of(&b) };
+    let disjoint = ResourceServer {
+        resource_template: format!("https://{a}.example/r/x{{id}}"),
+        ..server_of(&b)
+    };
     declare_server(&svc, &b, disjoint.clone()).await.unwrap();
     assert_eq!(stored(&svc, &b).await, Some(disjoint));
     cleanup(&pool, &[&a, &b], &[]).await;
@@ -187,7 +224,11 @@ async fn a_declaration_over_the_grant_bound_is_invalid_and_stores_nothing() {
     let kind = declared_kind(&svc, &pool, "rs-bound").await;
 
     let actions: Vec<String> = (0..16).map(|i| format!("{i:0>64}")).collect();
-    let server = ResourceServer { required_action: actions[0].clone(), actions, ..server_of(&kind) };
+    let server = ResourceServer {
+        required_action: actions[0].clone(),
+        actions,
+        ..server_of(&kind)
+    };
     let err = declare_server(&svc, &kind, server).await.unwrap_err();
     assert_eq!(err.status, Status::Invalid, "{err:?}");
     assert!(err.msg.contains(&MAX_RESOURCE_GRANT_BYTES.to_string()), "{}", err.msg);
@@ -206,15 +247,30 @@ async fn migrate_refuses_a_resource_servers_table_without_root_domains() {
         let pool = pool.clone();
         async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
     };
-    crate::refuse_stale_resource_servers(&pool, &schema).await.expect("an absent table passes");
+    crate::refuse_stale_resource_servers(&pool, &schema)
+        .await
+        .expect("an absent table passes");
     run(format!("CREATE SCHEMA {schema}")).await;
-    run(format!("CREATE TABLE {schema}.resource_servers (kind text PRIMARY KEY, resource_wildcard text NOT NULL)"))
-        .await;
-    let refused = crate::refuse_stale_resource_servers(&pool, &schema).await.unwrap_err().to_string();
+    run(format!(
+        "CREATE TABLE {schema}.resource_servers (kind text PRIMARY KEY, resource_wildcard text NOT NULL)"
+    ))
+    .await;
+    let refused = crate::refuse_stale_resource_servers(&pool, &schema)
+        .await
+        .unwrap_err()
+        .to_string();
     let remedy = format!("DROP SCHEMA {schema} CASCADE");
-    assert!(refused.contains("no root_domains column") && refused.contains(&remedy), "{refused}");
-    run(format!("ALTER TABLE {schema}.resource_servers ADD COLUMN root_domains text[] NOT NULL")).await;
-    crate::refuse_stale_resource_servers(&pool, &schema).await.expect("a current table passes");
+    assert!(
+        refused.contains("no root_domains column") && refused.contains(&remedy),
+        "{refused}"
+    );
+    run(format!(
+        "ALTER TABLE {schema}.resource_servers ADD COLUMN root_domains text[] NOT NULL"
+    ))
+    .await;
+    crate::refuse_stale_resource_servers(&pool, &schema)
+        .await
+        .expect("a current table passes");
     run(format!("DROP SCHEMA {schema} CASCADE")).await;
 }
 
@@ -229,13 +285,22 @@ async fn two_concurrent_overlapping_declarations_store_exactly_one() {
     let a = declared_kind(&svc, &pool, "rs-race-a").await;
     let b = declared_kind(&svc, &pool, "rs-race-b").await;
     let app = format!("authz-rs-race-{}", random_suffix(&pool).await);
-    let racers = Arc::new(Service { lock_wait: Duration::from_secs(600), ..Service::new(own_pool(&app).await) });
+    let racers = Arc::new(Service {
+        lock_wait: Duration::from_secs(600),
+        ..Service::new(own_pool(&app).await)
+    });
     let first = server_of(&a);
-    let second = ResourceServer { resource_template: format!("https://{a}.example/r/{{id}}a"), ..server_of(&b) };
+    let second = ResourceServer {
+        resource_template: format!("https://{a}.example/r/{{id}}a"),
+        ..server_of(&b)
+    };
 
     let mut holder = pool.begin().await.unwrap();
     let holder_pid = backend_pid(&mut holder).await;
-    svc.store.lock_tx(&mut holder, resource_servers_lock_key()).await.unwrap();
+    svc.store
+        .lock_tx(&mut holder, resource_servers_lock_key())
+        .await
+        .unwrap();
     let spawn = |kind: &str, server: ResourceServer| {
         let (racers, kind) = (racers.clone(), kind.to_string());
         tokio::spawn(async move { declare_server(&racers, &kind, server).await })
@@ -244,10 +309,16 @@ async fn two_concurrent_overlapping_declarations_store_exactly_one() {
     let queued = own_waiters(&pool, &app, holder_pid, 2).await;
     holder.rollback().await.unwrap();
     let outcomes = [x.await.unwrap(), y.await.unwrap()];
-    assert!(queued, "the declarations never queued on the registry lock: {outcomes:?}");
+    assert!(
+        queued,
+        "the declarations never queued on the registry lock: {outcomes:?}"
+    );
 
     let won = outcomes.iter().filter(|o| o.is_ok()).count();
-    let lost = outcomes.iter().filter(|o| matches!(o, Err(e) if e.msg == RESOURCE_TEMPLATE_OVERLAPS)).count();
+    let lost = outcomes
+        .iter()
+        .filter(|o| matches!(o, Err(e) if e.msg == RESOURCE_TEMPLATE_OVERLAPS))
+        .count();
     assert_eq!((won, lost), (1, 1), "{outcomes:?}");
     let rows = [stored(&svc, &a).await.is_some(), stored(&svc, &b).await.is_some()];
     assert_eq!(rows.iter().filter(|row| **row).count(), 1, "{rows:?}");
@@ -265,12 +336,21 @@ async fn a_declaration_waiting_past_its_lock_wait_is_unavailable() {
     assert_eq!(svc.lock_wait, RESOURCE_SERVER_LOCK_WAIT);
     assert_eq!(RESOURCE_SERVER_LOCK_WAIT, Duration::from_secs(5));
     let kind = declared_kind(&svc, &pool, "rs-busy").await;
-    let impatient = Service { lock_wait: Duration::from_millis(100), ..Service::new(pool.clone()) };
+    let impatient = Service {
+        lock_wait: Duration::from_millis(100),
+        ..Service::new(pool.clone())
+    };
 
     let mut holder = pool.begin().await.unwrap();
-    svc.store.lock_tx(&mut holder, resource_servers_lock_key()).await.unwrap();
-    let answer =
-        tokio::time::timeout(Duration::from_secs(60), declare_server(&impatient, &kind, server_of(&kind))).await;
+    svc.store
+        .lock_tx(&mut holder, resource_servers_lock_key())
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(
+        Duration::from_secs(60),
+        declare_server(&impatient, &kind, server_of(&kind)),
+    )
+    .await;
     holder.rollback().await.unwrap();
     let err = answer.expect("the declaration waited past its lock wait").unwrap_err();
     assert_eq!(err.status, Status::Unavailable, "{err:?}");
@@ -284,8 +364,10 @@ async fn a_declaration_waiting_past_its_lock_wait_is_unavailable() {
 /// an id.
 async fn served_kind(svc: &Service, pool: &PgPool, tag: &str) -> (String, impl Fn(&str) -> String) {
     let kind = declared_kind(svc, pool, tag).await;
-    let server =
-        ResourceServer { resource_template: format!("https://{kind}.example/r/{{id}}/view"), ..server_of(&kind) };
+    let server = ResourceServer {
+        resource_template: format!("https://{kind}.example/r/{{id}}/view"),
+        ..server_of(&kind)
+    };
     declare_server(svc, &kind, server).await.unwrap();
     let host = kind.clone();
     (kind, move |id: &str| format!("https://{host}.example/r/{id}/view"))
@@ -296,8 +378,15 @@ async fn access(svc: &Service, principal: Principal, resource: &str) -> Resource
 }
 
 fn granted(kind: &str, id: &str, permission: &[&str]) -> ResourceAccess {
-    let grant = ResourceGrant { resource_id: format!("urc-{id}"), permission: strings(permission) };
-    ResourceAccess::Granted { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind), grant }
+    let grant = ResourceGrant {
+        resource_id: format!("urc-{id}"),
+        permission: strings(permission),
+    };
+    ResourceAccess::Granted {
+        audience: format!("https://{kind}.example"),
+        root_domains: root_domains_of(kind),
+        grant,
+    }
 }
 
 #[tokio::test]
@@ -319,7 +408,11 @@ async fn a_resource_no_template_admits_is_not_a_resource() {
         format!("{}\u{7}", url("0")),
     ];
     for resource in misses {
-        assert_eq!(access(&svc, user(&p), &resource).await, ResourceAccess::NotAResource, "{resource:?}");
+        assert_eq!(
+            access(&svc, user(&p), &resource).await,
+            ResourceAccess::NotAResource,
+            "{resource:?}"
+        );
     }
     let malformed = svc.resource_access(user("not-a-uuid"), url("0")).await;
     expect_err(malformed, Status::Invalid, MALFORMED_USER_ID);
@@ -349,21 +442,39 @@ async fn resource_access_grants_the_held_actions_the_server_carries() {
     let (p, q) = (unique_user(&pool).await, unique_user(&pool).await);
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str(), q.as_str()])).await;
     let (kind, url) = served_kind(&svc, &pool, "rs-grant").await;
-    svc.create_role(&kind, "global-r", strings(&["create-repo", "write"])).await.unwrap();
-    svc.create_role(&kind, "on-r", strings(&["read", "admin"])).await.unwrap();
+    svc.create_role(&kind, "global-r", strings(&["create-repo", "write"]))
+        .await
+        .unwrap();
+    svc.create_role(&kind, "on-r", strings(&["read", "admin"]))
+        .await
+        .unwrap();
     let id = "0123456789abcdef";
     svc.set_global_role(&kind, &user(&p), "global-r").await.unwrap();
     grant(&svc, &kind, id, &p, "on-r").await.unwrap();
     svc.set_global_role(&kind, &user(&q), "global-r").await.unwrap();
 
-    assert_eq!(access(&svc, user(&p), &url(id)).await, granted(&kind, id, &["admin", "read", "write"]));
+    assert_eq!(
+        access(&svc, user(&p), &url(id)).await,
+        granted(&kind, id, &["admin", "read", "write"])
+    );
     assert_eq!(access(&svc, user(&q), &url(id)).await, ResourceAccess::Denied);
-    assert_eq!(access(&svc, user(&p), &url("0")).await, ResourceAccess::Denied, "the role on another id");
+    assert_eq!(
+        access(&svc, user(&p), &url("0")).await,
+        ResourceAccess::Denied,
+        "the role on another id"
+    );
 
     declare(&svc, &kind, &["admin", "create-repo", "read"]).await;
-    assert_eq!(access(&svc, user(&p), &url(id)).await, granted(&kind, id, &["admin", "read"]));
+    assert_eq!(
+        access(&svc, user(&p), &url(id)).await,
+        granted(&kind, id, &["admin", "read"])
+    );
     declare(&svc, &kind, &["admin", "create-repo", "write"]).await;
-    assert_eq!(access(&svc, user(&p), &url(id)).await, ResourceAccess::Denied, "read left the catalog");
+    assert_eq!(
+        access(&svc, user(&p), &url(id)).await,
+        ResourceAccess::Denied,
+        "read left the catalog"
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -390,7 +501,10 @@ async fn a_client_resource_grant_is_granted() {
     let (kind, url) = served_kind(&svc, &pool, "rs-client").await;
     plant_client_grant(&pool, &kind, "abc", "svc-a", CREATOR_ROLE).await;
 
-    assert_eq!(access(&svc, client("svc-a"), &url("abc")).await, granted(&kind, "abc", &["admin", "read", "write"]));
+    assert_eq!(
+        access(&svc, client("svc-a"), &url("abc")).await,
+        granted(&kind, "abc", &["admin", "read", "write"])
+    );
     assert_eq!(access(&svc, client("svc-b"), &url("abc")).await, ResourceAccess::Denied);
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -400,8 +514,15 @@ async fn audience_access(svc: &Service, principal: Principal, audience: &str) ->
 }
 
 fn wildcard(kind: &str, permission: &[&str]) -> ResourceAccess {
-    let grant = ResourceGrant { resource_id: "urc-*".into(), permission: strings(permission) };
-    ResourceAccess::Granted { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind), grant }
+    let grant = ResourceGrant {
+        resource_id: "urc-*".into(),
+        permission: strings(permission),
+    };
+    ResourceAccess::Granted {
+        audience: format!("https://{kind}.example"),
+        root_domains: root_domains_of(kind),
+        grant,
+    }
 }
 
 /// The global role answers first, cut to the server's actions and the current catalog, as a
@@ -412,26 +533,51 @@ async fn audience_access_grants_the_global_role_on_the_wildcard() {
     let p = unique_user(&pool).await;
     let (_ctx, svc) = wired(&pool, Some(&[p.as_str()])).await;
     let (kind, _) = served_kind(&svc, &pool, "aud-grant").await;
-    svc.create_role(&kind, "service", strings(&["create-repo", "read", "write"])).await.unwrap();
+    svc.create_role(&kind, "service", strings(&["create-repo", "read", "write"]))
+        .await
+        .unwrap();
     plant_client_global_role(&pool, &kind, "svc-a", "service").await;
     plant_client_grant(&pool, &kind, "abc", "svc-b", CREATOR_ROLE).await;
     svc.set_global_role(&kind, &user(&p), "service").await.unwrap();
     let audience = format!("https://{kind}.example");
 
-    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, wildcard(&kind, &["read", "write"]));
-    assert_eq!(audience_access(&svc, user(&p), &audience).await, wildcard(&kind, &["read", "write"]));
+    assert_eq!(
+        audience_access(&svc, client("svc-a"), &audience).await,
+        wildcard(&kind, &["read", "write"])
+    );
+    assert_eq!(
+        audience_access(&svc, user(&p), &audience).await,
+        wildcard(&kind, &["read", "write"])
+    );
     let respelled = format!("HTTPS://{}.EXAMPLE/", kind.to_uppercase());
-    assert_eq!(audience_access(&svc, client("svc-a"), &respelled).await, wildcard(&kind, &["read", "write"]));
-    assert_eq!(audience_access(&svc, client("svc-b"), &audience).await, listing(&kind), "a resource role");
-    assert_eq!(audience_access(&svc, client("svc-c"), &audience).await, ResourceAccess::Denied, "no role");
+    assert_eq!(
+        audience_access(&svc, client("svc-a"), &respelled).await,
+        wildcard(&kind, &["read", "write"])
+    );
+    assert_eq!(
+        audience_access(&svc, client("svc-b"), &audience).await,
+        listing(&kind),
+        "a resource role"
+    );
+    assert_eq!(
+        audience_access(&svc, client("svc-c"), &audience).await,
+        ResourceAccess::Denied,
+        "no role"
+    );
 
     declare(&svc, &kind, &["admin", "create-repo", "read"]).await;
-    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, wildcard(&kind, &["read"]));
+    assert_eq!(
+        audience_access(&svc, client("svc-a"), &audience).await,
+        wildcard(&kind, &["read"])
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
 fn listing(kind: &str) -> ResourceAccess {
-    ResourceAccess::Listing { audience: format!("https://{kind}.example"), root_domains: root_domains_of(kind) }
+    ResourceAccess::Listing {
+        audience: format!("https://{kind}.example"),
+        root_domains: root_domains_of(kind),
+    }
 }
 
 /// Without a global role that answers, a role on one resource whose actions, in the current
@@ -444,14 +590,20 @@ async fn audience_access_lists_for_a_role_on_one_resource() {
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let (kind, _) = served_kind(&svc, &pool, "aud-list").await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
-    svc.create_role(&kind, "writer", strings(&["admin", "write"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["admin", "write"]))
+        .await
+        .unwrap();
     plant_client_grant(&pool, &kind, "abc", "svc-v", "viewer").await;
     plant_client_grant(&pool, &kind, "abc", "svc-w", "writer").await;
     plant_client_global_role(&pool, &kind, "svc-w", "writer").await;
     let gone = format!("svc-gone-{kind}");
     plant_client_grant(&pool, &kind, "abc", &gone, "viewer").await;
     let audience = format!("https://{kind}.example");
-    assert_eq!(audience_access(&svc, client(&gone), &audience).await, listing(&kind), "before the delete");
+    assert_eq!(
+        audience_access(&svc, client(&gone), &audience).await,
+        listing(&kind),
+        "before the delete"
+    );
     let mut tx = pool.begin().await.unwrap();
     svc.store.plant_purged_client_tx(&mut tx, &gone).await.unwrap();
     tx.commit().await.unwrap();
@@ -466,11 +618,30 @@ async fn audience_access_lists_for_a_role_on_one_resource() {
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(audience_access(&svc, user(&p), &audience).await, listing(&kind), "a user");
-    assert_eq!(audience_access(&svc, client("svc-w"), &audience).await, ResourceAccess::Denied, "no read anywhere");
-    assert_eq!(audience_access(&svc, client("svc-n"), &audience).await, ResourceAccess::Denied, "no grant");
-    assert_eq!(audience_access(&svc, client(&gone), &audience).await, ResourceAccess::Denied, "a deleted client");
-    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1").bind(&gone).execute(&pool).await;
+    assert_eq!(
+        audience_access(&svc, user(&p), &audience).await,
+        listing(&kind),
+        "a user"
+    );
+    assert_eq!(
+        audience_access(&svc, client("svc-w"), &audience).await,
+        ResourceAccess::Denied,
+        "no read anywhere"
+    );
+    assert_eq!(
+        audience_access(&svc, client("svc-n"), &audience).await,
+        ResourceAccess::Denied,
+        "no grant"
+    );
+    assert_eq!(
+        audience_access(&svc, client(&gone), &audience).await,
+        ResourceAccess::Denied,
+        "a deleted client"
+    );
+    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1")
+        .bind(&gone)
+        .execute(&pool)
+        .await;
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -479,11 +650,16 @@ async fn audience_access_without_the_required_action_is_denied() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Some(&[])).await;
     let (kind, _) = served_kind(&svc, &pool, "aud-deny").await;
-    svc.create_role(&kind, "writer", strings(&["admin", "write"])).await.unwrap();
+    svc.create_role(&kind, "writer", strings(&["admin", "write"]))
+        .await
+        .unwrap();
     plant_client_global_role(&pool, &kind, "svc-a", "writer").await;
 
     let audience = format!("https://{kind}.example");
-    assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, ResourceAccess::Denied);
+    assert_eq!(
+        audience_access(&svc, client("svc-a"), &audience).await,
+        ResourceAccess::Denied
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -495,13 +671,27 @@ async fn an_unknown_audience_is_not_a_resource() {
     let (kind, url) = served_kind(&svc, &pool, "aud-none").await;
     plant_client_global_role(&pool, &kind, "svc-a", CREATOR_ROLE).await;
 
-    let at_cap = format!("https://h/{}", "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len()));
-    for audience in [format!("https://{kind}.example.org"), url("0"), String::new(), at_cap.clone()] {
-        assert_eq!(audience_access(&svc, client("svc-a"), &audience).await, ResourceAccess::NotAResource, "{audience}");
+    let at_cap = format!(
+        "https://h/{}",
+        "a".repeat(MAX_RESOURCE_AUDIENCE_BYTES - "https://h/".len())
+    );
+    for audience in [
+        format!("https://{kind}.example.org"),
+        url("0"),
+        String::new(),
+        at_cap.clone(),
+    ] {
+        assert_eq!(
+            audience_access(&svc, client("svc-a"), &audience).await,
+            ResourceAccess::NotAResource,
+            "{audience}"
+        );
     }
     let over = svc.audience_access(client("svc-a"), format!("{at_cap}a")).await;
     assert_eq!(over.unwrap_err().status, Status::Invalid);
-    let malformed = svc.audience_access(user("not-a-uuid"), format!("https://{kind}.example")).await;
+    let malformed = svc
+        .audience_access(user("not-a-uuid"), format!("https://{kind}.example"))
+        .await;
     expect_err(malformed, Status::Invalid, MALFORMED_USER_ID);
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -529,9 +719,15 @@ fn templates_overlap_exactly_when_their_resources_meet() {
 fn template_overlap_respects_the_id_length_bound() {
     let digits = |n: usize| "0".repeat(n);
     let longest = format!("https://h/{}{{id}}", digits(MAX_RESOURCE_ID_BYTES - 1));
-    assert!(overlap("https://h/{id}", &longest), "an id of MAX_RESOURCE_ID_BYTES zeros is both");
+    assert!(
+        overlap("https://h/{id}", &longest),
+        "an id of MAX_RESOURCE_ID_BYTES zeros is both"
+    );
     let beyond = format!("https://h/{}{{id}}", digits(MAX_RESOURCE_ID_BYTES));
-    assert!(!overlap("https://h/{id}", &beyond), "the second needs more digits than an id holds");
+    assert!(
+        !overlap("https://h/{id}", &beyond),
+        "the second needs more digits than an id holds"
+    );
 }
 
 #[test]
@@ -557,6 +753,12 @@ fn an_audience_compares_in_the_form_the_url_parser_writes() {
     assert_eq!(canonical_audience("https://H.Example"), "https://h.example/");
     assert_eq!(canonical_audience("https://h.example:443/"), "https://h.example/");
     assert_eq!(canonical_audience("http://h.example:80"), "http://h.example/");
-    assert_ne!(canonical_audience("https://h.example/A"), canonical_audience("https://h.example/a"));
-    assert_ne!(canonical_audience("https://h.example/a"), canonical_audience("https://h.example/a/"));
+    assert_ne!(
+        canonical_audience("https://h.example/A"),
+        canonical_audience("https://h.example/a")
+    );
+    assert_ne!(
+        canonical_audience("https://h.example/a"),
+        canonical_audience("https://h.example/a/")
+    );
 }

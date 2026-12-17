@@ -18,9 +18,9 @@ use tonic::codegen::Bytes;
 use url::Url;
 
 use super::{Count, Divergence, HistoryQuery, LinkChange, RevisionRef, DIFF_CAP, HISTORY_PAGE};
-use crate::lore::linked::Link;
 use crate::auth::Timeouts;
 use crate::lore::fake_lore::{FakeLore, Seen};
+use crate::lore::linked::Link;
 use crate::lore::{Lore, LoreError, RepositoryId};
 
 const REPO: RepositoryId = RepositoryId([5; 16]);
@@ -31,7 +31,12 @@ fn lore_at(addr: SocketAddr) -> Lore {
 }
 
 fn seen(method: &'static str) -> Seen {
-    Seen { method, partition: Some(REPO.0.to_vec()), bearer: Some(format!("Bearer {TOKEN}")), resources: Vec::new() }
+    Seen {
+        method,
+        partition: Some(REPO.0.to_vec()),
+        bearer: Some(format!("Bearer {TOKEN}")),
+        resources: Vec::new(),
+    }
 }
 
 fn sig(name: &str) -> Bytes {
@@ -44,7 +49,10 @@ fn branch(id: &str, tip: &str, fork: Option<(&str, &str)>) -> Branch {
         name: id.to_string(),
         latest: sig(tip),
         stack: fork
-            .map(|(on, at)| BranchPoint { branch_id: sig(on), revision_signature: sig(at) })
+            .map(|(on, at)| BranchPoint {
+                branch_id: sig(on),
+                revision_signature: sig(at),
+            })
             .into_iter()
             .collect(),
         ..Default::default()
@@ -87,14 +95,23 @@ fn forked(main: usize, feature: usize) -> (FakeLore, Branch, Branch) {
 #[tokio::test]
 async fn each_call_carries_the_repository_its_token_and_its_request() {
     let (fake, _, _) = forked(4, 2);
-    fake.state.lock().unwrap().revision = Some(Revision { signature: sig("m3"), ..Default::default() });
+    fake.state.lock().unwrap().revision = Some(Revision {
+        signature: sig("m3"),
+        ..Default::default()
+    });
     let lore = lore_at(fake.serve(None).await);
     let tip = || RevisionRef::Signature(sig("m3"));
 
     let revision = lore.revision(&REPO, TOKEN, tip()).await.unwrap();
     assert_eq!(revision.signature, sig("m3"));
-    lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), tip()).await.unwrap();
-    let query = HistoryQuery { branch: Some(sig("main")), limit: 500, ..Default::default() };
+    lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), tip())
+        .await
+        .unwrap();
+    let query = HistoryQuery {
+        branch: Some(sig("main")),
+        limit: 500,
+        ..Default::default()
+    };
     let page = lore.history(&REPO, TOKEN, query).await.unwrap();
     let ids: Vec<_> = page.revisions.iter().map(|r| r.id.clone()).collect();
     assert_eq!(ids, [sig("m3"), sig("m2"), sig("m1"), sig("m0")]);
@@ -104,7 +121,11 @@ async fn each_call_carries_the_repository_its_token_and_its_request() {
     let methods = ["RevisionInfo", "RevisionDiff", "BranchRevisionList"];
     assert_eq!(fake.seen(), methods.map(seen).to_vec());
     let asked = fake.state.lock().unwrap().histories.clone();
-    assert_eq!(asked[0].limit, Some(HISTORY_PAGE), "a limit past loreserver's page is clamped to it");
+    assert_eq!(
+        asked[0].limit,
+        Some(HISTORY_PAGE),
+        "a limit past loreserver's page is clamped to it"
+    );
 }
 
 #[tokio::test]
@@ -112,13 +133,22 @@ async fn a_history_page_stops_at_its_limit_and_says_there_is_more() {
     let (fake, _, _) = forked(5, 1);
     let lore = lore_at(fake.serve(None).await);
 
-    let query = HistoryQuery { branch: Some(sig("main")), limit: 2, ..Default::default() };
+    let query = HistoryQuery {
+        branch: Some(sig("main")),
+        limit: 2,
+        ..Default::default()
+    };
     let page = lore.history(&REPO, TOKEN, query).await.unwrap();
     assert_eq!(page.revisions.len(), 2);
     assert!(page.more);
     // The next page starts at the last revision's parent.
     let source = page.revisions[1].parent_self.clone();
-    let query = HistoryQuery { branch: Some(sig("main")), source, limit: 2, ..Default::default() };
+    let query = HistoryQuery {
+        branch: Some(sig("main")),
+        source,
+        limit: 2,
+        ..Default::default()
+    };
     let page = lore.history(&REPO, TOKEN, query).await.unwrap();
     let ids: Vec<_> = page.revisions.iter().map(|r| r.id.clone()).collect();
     assert_eq!(ids, [sig("m2"), sig("m1")]);
@@ -130,17 +160,31 @@ async fn ahead_and_behind_count_the_two_walks_from_the_fork_point() {
     let lore = lore_at(fake.serve(None).await);
 
     let divergence = lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap();
-    let ahead = Count { revisions: 3, more: false };
-    let behind = Count { revisions: 2, more: false };
+    let ahead = Count {
+        revisions: 3,
+        more: false,
+    };
+    let behind = Count {
+        revisions: 2,
+        more: false,
+    };
     assert_eq!(divergence, Some(Divergence { ahead, behind }));
     assert_eq!((ahead.label(), behind.label()), ("3".to_string(), "2".to_string()));
 
     let mut asked = fake.state.lock().unwrap().histories.clone();
     asked.sort_by_key(|request| request.branch.is_none());
-    assert_eq!(asked[0].branch, Some(sig("feature")), "ahead walks the branch to its own fork point");
+    assert_eq!(
+        asked[0].branch,
+        Some(sig("feature")),
+        "ahead walks the branch to its own fork point"
+    );
     assert_eq!((asked[0].source.clone(), asked[0].target.clone()), (None, None));
     assert_eq!(asked[1].branch, None);
-    assert_eq!(asked[1].source, Some(sig("m3")), "behind walks from the default branch's tip");
+    assert_eq!(
+        asked[1].source,
+        Some(sig("m3")),
+        "behind walks from the default branch's tip"
+    );
     assert_eq!(asked[1].target, Some(sig("m1")), "behind stops at the fork point");
     assert!(asked.iter().all(|request| request.limit == Some(HISTORY_PAGE)));
 }
@@ -150,8 +194,18 @@ async fn a_walk_with_more_than_a_page_counts_as_100_plus() {
     let (fake, default, feature) = forked(150, 1);
     let lore = lore_at(fake.serve(None).await);
 
-    let divergence = lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap().unwrap();
-    assert_eq!(divergence.behind, Count { revisions: 100, more: true });
+    let divergence = lore
+        .divergence(&REPO, TOKEN, &feature, &default)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        divergence.behind,
+        Count {
+            revisions: 100,
+            more: true
+        }
+    );
     assert_eq!(divergence.behind.label(), "100+");
     assert_eq!(divergence.ahead.label(), "1");
 }
@@ -164,43 +218,70 @@ async fn no_walk_for_the_default_branch_or_a_branch_forked_from_another() {
 
     assert_eq!(lore.divergence(&REPO, TOKEN, &default, &default).await.unwrap(), None);
     assert_eq!(lore.divergence(&REPO, TOKEN, &nested, &default).await.unwrap(), None);
-    assert!(lore.divergence(&REPO, TOKEN, &feature, &default).await.unwrap().is_some());
+    assert!(lore
+        .divergence(&REPO, TOKEN, &feature, &default)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(fake.seen().len(), 2, "only the forked branch is walked");
 }
 
 fn change(path: &str) -> RevisionDiffResponse {
-    RevisionDiffResponse { payload: Some(Payload::Change(DiffChange { path: path.to_string(), ..Default::default() })) }
+    RevisionDiffResponse {
+        payload: Some(Payload::Change(DiffChange {
+            path: path.to_string(),
+            ..Default::default()
+        })),
+    }
 }
 
 #[tokio::test]
 async fn a_diff_skips_its_header_and_is_cut_at_the_cap() {
     let fake = FakeLore::default();
-    let header = RevisionDiffHeader { signature_to: sig("m3"), ..Default::default() };
-    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Header(header)) }];
+    let header = RevisionDiffHeader {
+        signature_to: sig("m3"),
+        ..Default::default()
+    };
+    let mut answers = vec![RevisionDiffResponse {
+        payload: Some(Payload::Header(header)),
+    }];
     answers.extend((0..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     fake.state.lock().unwrap().diff = answers.clone();
     let lore = lore_at(fake.serve(None).await);
     let to = || RevisionRef::Signature(sig("m3"));
 
-    let whole = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to()).await.unwrap();
+    let whole = lore
+        .diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to())
+        .await
+        .unwrap();
     assert_eq!(whole.changes.len(), DIFF_CAP);
     assert!(!whole.cut, "a diff of exactly the cap is whole");
 
     answers.push(change("one-too-many"));
     fake.state.lock().unwrap().diff = answers;
-    let cut = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to()).await.unwrap();
+    let cut = lore
+        .diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), to())
+        .await
+        .unwrap();
     assert_eq!(cut.changes.len(), DIFF_CAP);
     assert!(cut.cut);
     assert!(cut.changes.iter().all(|c| c.path != "one-too-many"));
 }
 
 fn linked(path: &str) -> DiffChange {
-    DiffChange { path: path.to_string(), link_repository_index: 1, ..Default::default() }
+    DiffChange {
+        path: path.to_string(),
+        link_repository_index: 1,
+        ..Default::default()
+    }
 }
 
 fn conflict(from: DiffChange, to: DiffChange) -> RevisionDiffResponse {
     RevisionDiffResponse {
-        payload: Some(Payload::Conflict(DiffConflict { change_from: Some(from), change_to: Some(to) })),
+        payload: Some(Payload::Conflict(DiffConflict {
+            change_from: Some(from),
+            change_to: Some(to),
+        })),
     }
 }
 
@@ -208,48 +289,110 @@ fn conflict(from: DiffChange, to: DiffChange) -> RevisionDiffResponse {
 async fn a_diff_keeps_a_link_mount_as_a_link_and_drops_the_rest_of_a_linked_repository_before_the_cap() {
     let fake = FakeLore::default();
     let linked_repo = RepositoryId([9; 16]);
-    let partition = DiffPartition { index: 1, link_partition: Bytes::copy_from_slice(&linked_repo.0) };
-    let mut answers = vec![RevisionDiffResponse { payload: Some(Payload::Partition(partition)) }];
-    answers.push(RevisionDiffResponse { payload: Some(Payload::Change(linked("lib/linked.txt"))) });
-    let here = || DiffChange { path: "both.txt".to_string(), ..Default::default() };
+    let partition = DiffPartition {
+        index: 1,
+        link_partition: Bytes::copy_from_slice(&linked_repo.0),
+    };
+    let mut answers = vec![RevisionDiffResponse {
+        payload: Some(Payload::Partition(partition)),
+    }];
+    answers.push(RevisionDiffResponse {
+        payload: Some(Payload::Change(linked("lib/linked.txt"))),
+    });
+    let here = || DiffChange {
+        path: "both.txt".to_string(),
+        ..Default::default()
+    };
     answers.push(conflict(linked("lib/both.txt"), here()));
     answers.push(conflict(here(), linked("lib/both.txt")));
     // A re-pin as loreserver sends it: the mount, LINK-typed, `Keep`, under the linked index.
-    let pin = DiffChange { node_type: NodeType::Link as i32, action: Action::Keep as i32, ..linked("lib") };
-    answers.push(RevisionDiffResponse { payload: Some(Payload::Change(pin)) });
+    let pin = DiffChange {
+        node_type: NodeType::Link as i32,
+        action: Action::Keep as i32,
+        ..linked("lib")
+    };
+    answers.push(RevisionDiffResponse {
+        payload: Some(Payload::Change(pin)),
+    });
     answers.extend((2..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     answers.push(conflict(here(), here()));
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
 
-    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = lore
+        .diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+        .await;
     let diff = diff.unwrap();
     let linked_kept: Vec<_> = diff.changes.iter().filter(|c| c.link_repository_index != 0).collect();
     assert!(linked_kept.is_empty(), "{linked_kept:?}");
     assert_eq!(diff.changes.len(), DIFF_CAP - 2);
-    assert_eq!(diff.conflicts.len(), 1, "a conflict with either half linked is dropped whole");
-    let link = Link { path: "lib".to_string(), repository: Some(linked_repo), tracking: false };
-    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Keep }]);
-    assert!(!diff.cut, "linked content does not count against the cap, the link does");
-    assert_eq!(fake.seen(), vec![seen("RevisionDiff")], "no call names a linked partition");
+    assert_eq!(
+        diff.conflicts.len(),
+        1,
+        "a conflict with either half linked is dropped whole"
+    );
+    let link = Link {
+        path: "lib".to_string(),
+        repository: Some(linked_repo),
+        tracking: false,
+    };
+    assert_eq!(
+        diff.links,
+        vec![LinkChange {
+            link,
+            action: Action::Keep
+        }]
+    );
+    assert!(
+        !diff.cut,
+        "linked content does not count against the cap, the link does"
+    );
+    assert_eq!(
+        fake.seen(),
+        vec![seen("RevisionDiff")],
+        "no call names a linked partition"
+    );
 }
 
 fn nested(path: &str) -> DiffChange {
-    DiffChange { node_type: NodeType::Link as i32, link_repository_index: 2, ..change_at(path) }
+    DiffChange {
+        node_type: NodeType::Link as i32,
+        link_repository_index: 2,
+        ..change_at(path)
+    }
 }
 
 fn mount(path: &str, index: u32) -> RevisionDiffResponse {
-    let change = DiffChange { node_type: NodeType::Link as i32, link_repository_index: index, ..change_at(path) };
-    RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+    let change = DiffChange {
+        node_type: NodeType::Link as i32,
+        link_repository_index: index,
+        ..change_at(path)
+    };
+    RevisionDiffResponse {
+        payload: Some(Payload::Change(change)),
+    }
 }
 
 fn change_at(path: &str) -> DiffChange {
-    DiffChange { path: path.to_string(), ..Default::default() }
+    DiffChange {
+        path: path.to_string(),
+        ..Default::default()
+    }
 }
 
 fn partition(index: u32, repository: RepositoryId) -> RevisionDiffResponse {
-    let announcement = DiffPartition { index, link_partition: Bytes::copy_from_slice(&repository.0) };
-    RevisionDiffResponse { payload: Some(Payload::Partition(announcement)) }
+    let announcement = DiffPartition {
+        index,
+        link_partition: Bytes::copy_from_slice(&repository.0),
+    };
+    RevisionDiffResponse {
+        payload: Some(Payload::Partition(announcement)),
+    }
 }
 
 #[tokio::test]
@@ -259,10 +402,20 @@ async fn a_link_change_counts_against_the_diff_cap() {
     answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     fake.state.lock().unwrap().diff = answers.clone();
     let lore = lore_at(fake.serve(None).await);
-    let diff = || lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3")));
+    let diff = || {
+        lore.diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+    };
 
     let whole = diff().await.unwrap();
-    assert_eq!((whole.links.len(), whole.changes.len(), whole.cut), (1, DIFF_CAP - 1, false));
+    assert_eq!(
+        (whole.links.len(), whole.changes.len(), whole.cut),
+        (1, DIFF_CAP - 1, false)
+    );
 
     answers.push(change("one-too-many"));
     fake.state.lock().unwrap().diff = answers;
@@ -282,7 +435,9 @@ async fn a_diff_drops_linked_content_and_a_link_or_conflict_nested_under_a_mount
         // A link mounted in the linked repository: nested, so never shown (D12 Q19).
         mount("lib/vendor", 2),
         // Content of the linked repository, judged by its index.
-        RevisionDiffResponse { payload: Some(Payload::Change(linked("lib/notes.txt"))) },
+        RevisionDiffResponse {
+            payload: Some(Payload::Change(linked("lib/notes.txt"))),
+        },
         // A conflict on the nested link: a half that is a link under a mount.
         conflict(nested("lib/vendor"), nested("lib/vendor")),
         mount("zero", 0),
@@ -291,34 +446,71 @@ async fn a_diff_drops_linked_content_and_a_link_or_conflict_nested_under_a_mount
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
 
-    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = lore
+        .diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+        .await;
     let diff = diff.unwrap();
     let paths: Vec<_> = diff.changes.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(paths, vec!["own.txt"]);
     assert!(diff.conflicts.is_empty(), "{:?}", diff.conflicts);
-    let lib = Link { path: "lib".to_string(), repository: Some(lib), tracking: false };
+    let lib = Link {
+        path: "lib".to_string(),
+        repository: Some(lib),
+        tracking: false,
+    };
     // A mount at index 0 names no announced repository: the view's "linked from another" note.
-    let zero = Link { path: "zero".to_string(), repository: None, tracking: false };
+    let zero = Link {
+        path: "zero".to_string(),
+        repository: None,
+        tracking: false,
+    };
     let action = Action::default();
-    assert_eq!(diff.links, vec![LinkChange { link: lib, action }, LinkChange { link: zero, action }]);
+    assert_eq!(
+        diff.links,
+        vec![LinkChange { link: lib, action }, LinkChange { link: zero, action }]
+    );
 }
 
 #[tokio::test]
 async fn a_diff_keeps_the_old_path_of_a_moved_mount_and_the_own_paths_of_a_hidden_conflict() {
     let fake = FakeLore::default();
-    let moved = DiffChange { node_type: NodeType::Link as i32, path_from: "old/lib".to_string(), ..change_at("lib") };
-    let own = DiffChange { path_from: "Maps/Was.umap".to_string(), ..change_at("Maps/A.umap") };
+    let moved = DiffChange {
+        node_type: NodeType::Link as i32,
+        path_from: "old/lib".to_string(),
+        ..change_at("lib")
+    };
+    let own = DiffChange {
+        path_from: "Maps/Was.umap".to_string(),
+        ..change_at("Maps/A.umap")
+    };
     let answers = vec![
         partition(1, RepositoryId([9; 16])),
-        RevisionDiffResponse { payload: Some(Payload::Change(moved)) },
+        RevisionDiffResponse {
+            payload: Some(Payload::Change(moved)),
+        },
         conflict(linked("lib/A.umap"), own),
     ];
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
 
-    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = lore
+        .diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+        .await;
     let diff = diff.unwrap();
-    assert_eq!((diff.links.len(), diff.conflicts.len(), diff.hidden_conflicts), (1, 0, 1));
+    assert_eq!(
+        (diff.links.len(), diff.conflicts.len(), diff.hidden_conflicts),
+        (1, 0, 1)
+    );
     assert_eq!(diff.other_paths, ["old/lib", "Maps/A.umap", "Maps/Was.umap"]);
 }
 
@@ -333,23 +525,47 @@ async fn a_deleted_mount_is_no_mount_and_an_own_folder_added_at_its_path_is_kept
         action: Action::Delete as i32,
         ..change_at("m")
     };
-    let added = DiffChange { action: Action::Add as i32, ..change_at("m/x.txt") };
+    let added = DiffChange {
+        action: Action::Add as i32,
+        ..change_at("m/x.txt")
+    };
     let answers = vec![
         partition(1, RepositoryId([9; 16])),
-        RevisionDiffResponse { payload: Some(Payload::Change(deleted)) },
-        RevisionDiffResponse { payload: Some(Payload::Change(added)) },
+        RevisionDiffResponse {
+            payload: Some(Payload::Change(deleted)),
+        },
+        RevisionDiffResponse {
+            payload: Some(Payload::Change(added)),
+        },
         conflict(change_at("m/y.txt"), change_at("m/y.txt")),
     ];
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
 
-    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = lore
+        .diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+        .await;
     let diff = diff.unwrap();
     let paths: Vec<_> = diff.changes.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(paths, vec!["m/x.txt"]);
     assert_eq!(diff.conflicts.len(), 1, "{:?}", diff.conflicts);
-    let link = Link { path: "m".to_string(), repository: Some(RepositoryId([9; 16])), tracking: false };
-    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Delete }]);
+    let link = Link {
+        path: "m".to_string(),
+        repository: Some(RepositoryId([9; 16])),
+        tracking: false,
+    };
+    assert_eq!(
+        diff.links,
+        vec![LinkChange {
+            link,
+            action: Action::Delete
+        }]
+    );
 }
 
 #[tokio::test]
@@ -357,19 +573,46 @@ async fn a_re_pinned_link_sent_twice_is_one_link_change_and_counts_once_against_
     // A two-way diff sends a re-pin as the pin change and again as the walk's Modify.
     let fake = FakeLore::default();
     let pin = || {
-        let change = DiffChange { node_type: NodeType::Link as i32, action: Action::Keep as i32, ..linked("lib") };
-        RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+        let change = DiffChange {
+            node_type: NodeType::Link as i32,
+            action: Action::Keep as i32,
+            ..linked("lib")
+        };
+        RevisionDiffResponse {
+            payload: Some(Payload::Change(change)),
+        }
     };
     let mut answers = vec![partition(1, RepositoryId([9; 16])), pin(), pin()];
     answers.extend((1..DIFF_CAP).map(|i| change(&format!("file{i}"))));
     fake.state.lock().unwrap().diff = answers;
     let lore = lore_at(fake.serve(None).await);
 
-    let diff = lore.diff(&REPO, TOKEN, RevisionRef::Signature(sig("m2")), RevisionRef::Signature(sig("m3"))).await;
+    let diff = lore
+        .diff(
+            &REPO,
+            TOKEN,
+            RevisionRef::Signature(sig("m2")),
+            RevisionRef::Signature(sig("m3")),
+        )
+        .await;
     let diff = diff.unwrap();
-    let link = Link { path: "lib".to_string(), repository: Some(RepositoryId([9; 16])), tracking: false };
-    assert_eq!(diff.links, vec![LinkChange { link, action: Action::Keep }]);
-    assert_eq!((diff.changes.len(), diff.cut), (DIFF_CAP - 1, false), "the link counts once");
+    let link = Link {
+        path: "lib".to_string(),
+        repository: Some(RepositoryId([9; 16])),
+        tracking: false,
+    };
+    assert_eq!(
+        diff.links,
+        vec![LinkChange {
+            link,
+            action: Action::Keep
+        }]
+    );
+    assert_eq!(
+        (diff.changes.len(), diff.cut),
+        (DIFF_CAP - 1, false),
+        "the link counts once"
+    );
 }
 
 #[tokio::test]
@@ -394,7 +637,10 @@ async fn a_stalled_server_times_out_each_call_into_the_retry_page() {
     let (fake, default, feature) = forked(4, 2);
     fake.state.lock().unwrap().stall = true;
     let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_millis(300) };
+    let timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_millis(300),
+    };
     let lore = Lore::new(&Url::parse(&format!("http://{addr}")).unwrap(), None, timeouts).unwrap();
     let at = || RevisionRef::Signature(sig("m3"));
 
@@ -411,5 +657,8 @@ async fn a_stalled_server_times_out_each_call_into_the_retry_page() {
 }
 
 async fn stalled<T: std::fmt::Debug>(call: impl Future<Output = Result<T, LoreError>>) -> LoreError {
-    tokio::time::timeout(Duration::from_secs(30), call).await.expect("bounded").expect_err("stalled")
+    tokio::time::timeout(Duration::from_secs(30), call)
+        .await
+        .expect("bounded")
+        .expect_err("stalled")
 }

@@ -124,7 +124,16 @@ async fn refuse_or_fail(
         banner
     };
     tracing::warn!("tracker mutation on {:?} refused: {error}", at.item);
-    render_item_with_forms(portal, Some(session), at, PageParams::default(), kept, Some(banner), status).await
+    render_item_with_forms(
+        portal,
+        Some(session),
+        at,
+        PageParams::default(),
+        kept,
+        Some(banner),
+        status,
+    )
+    .await
 }
 
 pub(crate) async fn set_fields(
@@ -178,7 +187,10 @@ pub(crate) async fn set_fields(
     match portal.gateway.tracker(Some(&bearer)).set_fields(&item, &payload).await {
         Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
         Err(error) => {
-            let kept = KeptForms { edit: Some(form), ..KeptForms::default() };
+            let kept = KeptForms {
+                edit: Some(form),
+                ..KeptForms::default()
+            };
             refuse_or_fail(
                 &portal,
                 &session,
@@ -223,7 +235,10 @@ pub(crate) async fn set_state(
     match portal.gateway.tracker(Some(&bearer)).set_state(&item, &payload).await {
         Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
         Err(error) => {
-            let kept = KeptForms { state: Some(form), ..KeptForms::default() };
+            let kept = KeptForms {
+                state: Some(form),
+                ..KeptForms::default()
+            };
             refuse_or_fail(
                 &portal,
                 &session,
@@ -262,7 +277,10 @@ pub(crate) async fn comment(
     {
         Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
-            let kept = KeptForms { comment: Some(form), ..KeptForms::default() };
+            let kept = KeptForms {
+                comment: Some(form),
+                ..KeptForms::default()
+            };
             refuse_or_fail(
                 &portal,
                 &session,
@@ -300,10 +318,18 @@ pub(crate) async fn record_decision(
         on_behalf_of: form.on_behalf_of.trim(),
         model: form.model.trim(),
     };
-    match portal.gateway.tracker(Some(&bearer)).record_decision(&item, &payload).await {
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .record_decision(&item, &payload)
+        .await
+    {
         Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
-            let kept = KeptForms { decision: Some(form), ..KeptForms::default() };
+            let kept = KeptForms {
+                decision: Some(form),
+                ..KeptForms::default()
+            };
             refuse_or_fail(
                 &portal,
                 &session,
@@ -344,7 +370,10 @@ pub(crate) async fn link(
     match portal.gateway.tracker(Some(&bearer)).link(&item, &payload).await {
         Ok(_) => Redirect::to(&at.href(&item)).into_response(),
         Err(error) => {
-            let kept = KeptForms { link: Some(form), ..KeptForms::default() };
+            let kept = KeptForms {
+                link: Some(form),
+                ..KeptForms::default()
+            };
             refuse_or_fail(
                 &portal,
                 &session,

@@ -44,7 +44,9 @@ const MAX_VERIFIER_CHARS: usize = 128;
 pub(crate) enum TokenError {
     InvalidRequest,
     /// `basic`: the request authenticated with a Basic header, so the 401 challenges it.
-    InvalidClient { basic: bool },
+    InvalidClient {
+        basic: bool,
+    },
     InvalidGrant,
     UnauthorizedClient,
     UnsupportedGrantType,
@@ -107,11 +109,14 @@ impl IntoResponse for TokenError {
         };
         let mut resp = no_store((status, Json(body)).into_response());
         if self == (TokenError::InvalidClient { basic: true }) {
-            resp.headers_mut()
-                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"accounts\""));
+            resp.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"accounts\""),
+            );
         }
         if self == TokenError::Limited {
-            resp.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         }
         resp
     }
@@ -188,7 +193,10 @@ fn basic_credentials(headers: &HeaderMap) -> Option<Option<(String, String)>> {
     if !scheme.eq_ignore_ascii_case("Basic") {
         return None;
     }
-    let decoded = STANDARD.decode(encoded.trim()).ok().and_then(|b| String::from_utf8(b).ok());
+    let decoded = STANDARD
+        .decode(encoded.trim())
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok());
     Some(decoded.and_then(|pair| {
         let (id, secret) = pair.split_once(':')?;
         Some((form_decode(id)?, form_decode(secret)?))
@@ -212,11 +220,15 @@ pub(crate) async fn authenticate_client(
         Some(Some((id, _))) if body_id.is_some_and(|b| *b != id) => return Err(TokenError::InvalidRequest),
         Some(Some((id, secret))) => (id, Some(secret), true),
         None => {
-            let Some(id) = body_id else { return Err(TokenError::InvalidClient { basic: false }) };
+            let Some(id) = body_id else {
+                return Err(TokenError::InvalidClient { basic: false });
+            };
             (id.clone(), body_secret.cloned(), false)
         }
     };
-    client_by_credentials(svc, &client_id, secret.as_deref()).await?.ok_or(TokenError::InvalidClient { basic })
+    client_by_credentials(svc, &client_id, secret.as_deref())
+        .await?
+        .ok_or(TokenError::InvalidClient { basic })
 }
 
 /// The client `client_id` names when `secret` authenticates it: a confidential client's secret,
@@ -299,8 +311,14 @@ pub(crate) async fn token(
     }
 }
 
-async fn grant(svc: &Service, headers: &HeaderMap, form: &HashMap<String, String>) -> Result<TokenResponse, TokenError> {
-    let Some(grant_type) = form.get("grant_type") else { return Err(TokenError::InvalidRequest) };
+async fn grant(
+    svc: &Service,
+    headers: &HeaderMap,
+    form: &HashMap<String, String>,
+) -> Result<TokenResponse, TokenError> {
+    let Some(grant_type) = form.get("grant_type") else {
+        return Err(TokenError::InvalidRequest);
+    };
     let client = authenticate_client(svc, headers, form).await?;
     let listed = |grant: &str| client.grant_types.iter().any(|g| g == grant);
     match grant_type.as_str() {
@@ -323,7 +341,9 @@ async fn refresh_grant(
     client: &TokenClient,
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
-    let Some(refresh_token) = form.get("refresh_token") else { return Err(TokenError::InvalidRequest) };
+    let Some(refresh_token) = form.get("refresh_token") else {
+        return Err(TokenError::InvalidRequest);
+    };
     let session = svc
         .refresh_as(refresh_token.clone(), RefreshPresenter::Client(&client.client_id))
         .await
@@ -354,20 +374,25 @@ async fn exchange_grant(
     }
 }
 
-async fn query_resource_access(
-    svc: &Service,
-    user_id: &str,
-    resource: &str,
-) -> Result<ResourceAnswer, TokenError> {
+async fn query_resource_access(svc: &Service, user_id: &str, resource: &str) -> Result<ResourceAnswer, TokenError> {
     let Some(authz) = svc.authz.get() else {
         tracing::error!("token: a token exchange needs authz, and this process resolved no authz query");
         return Err(TokenError::Unavailable);
     };
-    let principal = Principal { kind: PrincipalKind::User, id: user_id.to_string() };
+    let principal = Principal {
+        kind: PrincipalKind::User,
+        id: user_id.to_string(),
+    };
     match authz.resource_access(principal, resource.to_string()).await {
-        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
-            Ok(ResourceAnswer { audience, root_domains, grant: Some(grant) })
-        }
+        Ok(ResourceAccess::Granted {
+            audience,
+            root_domains,
+            grant,
+        }) => Ok(ResourceAnswer {
+            audience,
+            root_domains,
+            grant: Some(grant),
+        }),
         Ok(ResourceAccess::NotAResource) => Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => Err(TokenError::AccessDenied),
         Ok(ResourceAccess::Listing { audience, .. }) => {
@@ -384,11 +409,15 @@ async fn exchange_access_grant(
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
     let param = |name: &str| form.get(name).map(String::as_str);
-    let Some(subject_token) = param("subject_token") else { return Err(TokenError::InvalidRequest) };
+    let Some(subject_token) = param("subject_token") else {
+        return Err(TokenError::InvalidRequest);
+    };
     if param("scope").is_some() {
         return Err(TokenError::InvalidScope);
     }
-    let Some(resource) = param("resource") else { return Err(TokenError::InvalidTarget) };
+    let Some(resource) = param("resource") else {
+        return Err(TokenError::InvalidTarget);
+    };
     let now = Tokens::unix_now();
     let subject = match svc.tokens.verify_subject(subject_token, &client.audience, now).await {
         Ok(Some(claims)) if claims.client_id == client.client_id => claims,
@@ -396,7 +425,12 @@ async fn exchange_access_grant(
         Err(e) => return Err(unavailable("subject verification", format!("{e:#}"))),
     };
     let answer = query_resource_access(svc, &subject.sub, resource).await?;
-    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("exchange transaction", e))?;
+    let mut tx = svc
+        .store
+        .pool
+        .begin()
+        .await
+        .map_err(|e| unavailable("exchange transaction", e))?;
     let (token, claims) = match mint_exchange_tx(svc, &mut tx, client, &subject, answer, now).await {
         Ok(minted) => minted,
         Err(e) => {
@@ -422,13 +456,16 @@ async fn exchange_pat_grant(
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
     let param = |name: &str| form.get(name).map(String::as_str);
-    let Some(subject_token) = param("subject_token") else { return Err(TokenError::InvalidRequest) };
+    let Some(subject_token) = param("subject_token") else {
+        return Err(TokenError::InvalidRequest);
+    };
     if param("scope").is_some() {
         return Err(TokenError::InvalidScope);
     }
-    let Some(resource) = param("resource") else { return Err(TokenError::InvalidTarget) };
-    if !subject_token.starts_with(accountsapi::PAT_PREFIX)
-        || subject_token.len() > accountsapi::MAX_OPAQUE_TOKEN_BYTES
+    let Some(resource) = param("resource") else {
+        return Err(TokenError::InvalidTarget);
+    };
+    if !subject_token.starts_with(accountsapi::PAT_PREFIX) || subject_token.len() > accountsapi::MAX_OPAQUE_TOKEN_BYTES
     {
         return Err(TokenError::InvalidGrant);
     }
@@ -452,14 +489,21 @@ async fn exchange_pat_grant(
             grant.permission.retain(|a| a == "read" || a == "presign");
         }
         accountsapi::PAT_ACCESS_WRITE => {
-            grant.permission.retain(|a| a == "read" || a == "presign" || a == "write");
+            grant
+                .permission
+                .retain(|a| a == "read" || a == "presign" || a == "write");
         }
         _ => return Err(TokenError::AccessDenied),
     }
     if !grant.permission.iter().any(|a| a == "read") {
         return Err(TokenError::AccessDenied);
     }
-    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("pat exchange transaction", e))?;
+    let mut tx = svc
+        .store
+        .pool
+        .begin()
+        .await
+        .map_err(|e| unavailable("pat exchange transaction", e))?;
     let (token, claims) = match mint_pat_exchange_tx(svc, &mut tx, client, &pat, answer).await {
         Ok(minted) => minted,
         Err(e) => {
@@ -597,8 +641,11 @@ async fn mint_exchange_tx(
 /// gateway's or a relying party's audience check, nor a login token the resource server's. Every
 /// mint of a resource server's token calls it inside its transaction.
 async fn refuse_unsafe_audience(svc: &Service, conn: &mut PgConnection, audience: &str) -> Result<(), TokenError> {
-    let refusal =
-        svc.store.audience_refusal_tx(conn, audience).await.map_err(|e| unavailable("audience check", e))?;
+    let refusal = svc
+        .store
+        .audience_refusal_tx(conn, audience)
+        .await
+        .map_err(|e| unavailable("audience check", e))?;
     if let Some(why) = refusal {
         tracing::error!(%audience, why, "token: authz answered an audience no minted token may carry; refused to mint");
         return Err(TokenError::Unavailable);
@@ -683,16 +730,25 @@ async fn service_token(
         tracing::error!("token: a client credentials grant needs authz, and this process resolved no authz query");
         return Err(TokenError::Unavailable);
     };
-    let principal = Principal { kind: PrincipalKind::Client, id: client.client_id.clone() };
+    let principal = Principal {
+        kind: PrincipalKind::Client,
+        id: client.client_id.clone(),
+    };
     let for_resource = matches!(target, Target::Resource(_));
     let access = match target {
         Target::Resource(resource) => authz.resource_access(principal, resource.to_string()).await,
         Target::Audience(audience) => authz.audience_access(principal, audience.to_string()).await,
     };
     let answer = match access {
-        Ok(ResourceAccess::Granted { audience, root_domains, grant }) => {
-            ResourceAnswer { audience, root_domains, grant: Some(grant) }
-        }
+        Ok(ResourceAccess::Granted {
+            audience,
+            root_domains,
+            grant,
+        }) => ResourceAnswer {
+            audience,
+            root_domains,
+            grant: Some(grant),
+        },
         Ok(ResourceAccess::NotAResource) => return Err(TokenError::InvalidTarget),
         Ok(ResourceAccess::Denied) => return Err(TokenError::AccessDenied),
         Ok(ResourceAccess::Listing { audience, .. }) if for_resource => {
@@ -700,13 +756,22 @@ async fn service_token(
             return Err(TokenError::ListOnly);
         }
         Ok(ResourceAccess::Listing { audience, root_domains }) => match list_only {
-            ListOnly::Mint => ResourceAnswer { audience, root_domains, grant: None },
+            ListOnly::Mint => ResourceAnswer {
+                audience,
+                root_domains,
+                grant: None,
+            },
             ListOnly::Refuse => return Err(TokenError::AccessDenied),
         },
         Err(e) => return Err(unavailable("authz service access", e)),
     };
     let now = Tokens::unix_now();
-    let mut tx = svc.store.pool.begin().await.map_err(|e| unavailable("service transaction", e))?;
+    let mut tx = svc
+        .store
+        .pool
+        .begin()
+        .await
+        .map_err(|e| unavailable("service transaction", e))?;
     let (token, claims) = match mint_service_tx(svc, &mut tx, client, answer, now).await {
         Ok(minted) => minted,
         Err(e) => {
@@ -729,18 +794,27 @@ pub(crate) async fn wire_service_token(
     audience: &str,
 ) -> Result<accountsapi::ServiceToken, Error> {
     if !exact_audience(audience) {
-        return Err(Error::invalid("audience must be a resource server's audience as declared"));
+        return Err(Error::invalid(
+            "audience must be a resource server's audience as declared",
+        ));
     }
     let refused = || Error::unauthorized("client refused");
-    let Some(client) = client_by_credentials(svc, client_id, Some(client_secret)).await.map_err(wire_error)? else {
+    let Some(client) = client_by_credentials(svc, client_id, Some(client_secret))
+        .await
+        .map_err(wire_error)?
+    else {
         return Err(refused());
     };
     if !client.grant_types.iter().any(|g| g == CLIENT_CREDENTIALS) {
         return Err(refused());
     }
-    let (token, claims) =
-        service_token(svc, &client, Target::Audience(audience), ListOnly::Refuse).await.map_err(wire_error)?;
-    Ok(accountsapi::ServiceToken { token, expires_in_secs: claims.exp.saturating_sub(claims.iat) })
+    let (token, claims) = service_token(svc, &client, Target::Audience(audience), ListOnly::Refuse)
+        .await
+        .map_err(wire_error)?;
+    Ok(accountsapi::ServiceToken {
+        token,
+        expires_in_secs: claims.exp.saturating_sub(claims.iat),
+    })
 }
 
 /// A [`TokenError`] of the client credentials path as the wire's [`Error`].
@@ -751,7 +825,10 @@ fn wire_error(e: TokenError) -> Error {
         TokenError::AccessDenied => Error::forbidden("the client holds no access to the audience"),
         TokenError::Unavailable => Error::unavailable("service token unavailable"),
         other => {
-            tracing::error!(?other, "token: the client credentials path answered an error it never makes");
+            tracing::error!(
+                ?other,
+                "token: the client credentials path answered an error it never makes"
+            );
             Error::internal("service token failed")
         }
     }
@@ -785,7 +862,9 @@ async fn mint_service_tx(
 /// RFC 7636 §4.1: 43 to 128 unreserved characters.
 fn well_formed_verifier(verifier: &str) -> bool {
     (MIN_VERIFIER_CHARS..=MAX_VERIFIER_CHARS).contains(&verifier.len())
-        && verifier.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+        && verifier
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
 }
 
 /// Redeems the code in its own committed statement, then checks it against the request and
@@ -796,7 +875,9 @@ async fn code_grant(
     client: &TokenClient,
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
-    let Some(code) = form.get("code") else { return Err(TokenError::InvalidRequest) };
+    let Some(code) = form.get("code") else {
+        return Err(TokenError::InvalidRequest);
+    };
     let redeemed = match svc.store.redeem_oidc_code(&svc.store.pool, code).await {
         Ok(Some(redeemed)) => redeemed,
         Ok(None) => return Err(refuse_unredeemable(svc, code).await),
@@ -814,7 +895,9 @@ async fn code_grant(
     if !ct_eq(challenge.as_bytes(), redeemed.code_challenge.as_bytes()) {
         return Err(TokenError::InvalidGrant);
     }
-    let (session, id_token) = mint_code(svc, &redeemed).await.map_err(|e| grant_error("code mint", e))?;
+    let (session, id_token) = mint_code(svc, &redeemed)
+        .await
+        .map_err(|e| grant_error("code mint", e))?;
     let mut answer = TokenResponse::new(session);
     answer.scope = Some(redeemed.scope).filter(|s| !s.is_empty());
     answer.id_token = id_token;
@@ -829,7 +912,9 @@ async fn device_grant(
     client: &TokenClient,
     form: &HashMap<String, String>,
 ) -> Result<TokenResponse, TokenError> {
-    let Some(device_code) = form.get("device_code") else { return Err(TokenError::InvalidRequest) };
+    let Some(device_code) = form.get("device_code") else {
+        return Err(TokenError::InvalidRequest);
+    };
     let poll = svc
         .store
         .poll_device_code(device_code, &client.client_id)
@@ -847,7 +932,9 @@ async fn device_grant(
         DevicePoll::Pending => return Err(TokenError::AuthorizationPending),
         DevicePoll::Denied => return Err(TokenError::AccessDenied),
     };
-    let (session, id_token) = mint_code(svc, &redeemed).await.map_err(|e| grant_error("device mint", e))?;
+    let (session, id_token) = mint_code(svc, &redeemed)
+        .await
+        .map_err(|e| grant_error("device mint", e))?;
     let mut answer = TokenResponse::new(session);
     answer.scope = Some(redeemed.scope).filter(|s| !s.is_empty());
     answer.id_token = id_token;
@@ -905,8 +992,16 @@ async fn mint_code_tx(
     code: &RedeemedGrant<'_>,
 ) -> Result<(accountsapi::Session, Option<String>), Error> {
     let invalid_grant = || Error::unauthorized("invalid grant");
-    svc.store.lock_code_family_tx(conn, code.family_id).await.map_err(internal)?;
-    if svc.store.family_revoked_tx(conn, code.family_id).await.map_err(internal)? {
+    svc.store
+        .lock_code_family_tx(conn, code.family_id)
+        .await
+        .map_err(internal)?;
+    if svc
+        .store
+        .family_revoked_tx(conn, code.family_id)
+        .await
+        .map_err(internal)?
+    {
         return Err(invalid_grant());
     }
     let Some(grants) = svc
@@ -917,7 +1012,12 @@ async fn mint_code_tx(
     else {
         return Err(invalid_grant());
     };
-    if !svc.store.key_share_user_tx(conn, code.user_id).await.map_err(internal)? {
+    if !svc
+        .store
+        .key_share_user_tx(conn, code.user_id)
+        .await
+        .map_err(internal)?
+    {
         return Err(invalid_grant());
     }
     if svc.store.suspended_tx(conn, code.user_id).await.map_err(internal)? {
@@ -946,6 +1046,10 @@ async fn mint_code_tx(
         sid: Some(code.family_id),
         handle: &minted.handle,
     });
-    let id_token = svc.tokens.sign_id(conn, &claims).await.map_err(|e| internal(format!("{e:#}")))?;
+    let id_token = svc
+        .tokens
+        .sign_id(conn, &claims)
+        .await
+        .map_err(|e| internal(format!("{e:#}")))?;
     Ok((session, Some(id_token)))
 }

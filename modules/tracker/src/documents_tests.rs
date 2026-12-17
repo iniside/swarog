@@ -5,13 +5,14 @@
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
-    DocSection, DocStep, DocumentSynced, Items, StepTask, CONTRIBUTOR_ROLE, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES, MAX_DOC_STEPS, MAX_HANDLE_BYTES,
-    MAX_DOC_SECTIONS, MAX_MODEL_BYTES, MAX_STEP_TAGS, MAX_TAG_BYTES, MAX_TITLE_BYTES, User, VIEWER_ROLE,
+    DocSection, DocStep, DocumentSynced, Items, StepTask, User, CONTRIBUTOR_ROLE, MAX_BODY_BYTES, MAX_DOC_BODY_BYTES,
+    MAX_DOC_SECTIONS, MAX_DOC_STEPS, MAX_HANDLE_BYTES, MAX_MODEL_BYTES, MAX_STEP_TAGS, MAX_TAG_BYTES, MAX_TITLE_BYTES,
+    VIEWER_ROLE,
 };
 
 use crate::documents::{
-    MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, PLAN_APPROVED, PLAN_FORMAT_DIFFERS, PLAN_UNREADABLE, SECTIONS_MISSING,
-    SyncDocument, TASK_TYPE_ARCHIVED,
+    SyncDocument, MALFORMED_SLUG, MALFORMED_STEP_ID, NEGATIVE_VERSION, PLAN_APPROVED, PLAN_FORMAT_DIFFERS,
+    PLAN_UNREADABLE, SECTIONS_MISSING, TASK_TYPE_ARCHIVED,
 };
 use crate::items::MAY_NOT_WRITE;
 use crate::service::UNKNOWN_PROJECT;
@@ -26,7 +27,13 @@ const FIRST: (&str, &str, &str, &str) = ("1", "", "First", "do the first thing")
 
 /// A first sync into `project` of the plan `A plan` with `priority`, `area`, the `Steps` intro `intro` and `steps`
 /// (id, key, title, text), its body the render the server compares it with.
-fn plan_doc(project: &str, priority: &str, area: &str, intro: &str, steps: &[(&str, &str, &str, &str)]) -> SyncDocument {
+fn plan_doc(
+    project: &str,
+    priority: &str,
+    area: &str,
+    intro: &str,
+    steps: &[(&str, &str, &str, &str)],
+) -> SyncDocument {
     let (body, steps, sections) = plan_body("A plan", priority, area, intro, steps);
     SyncDocument {
         project: project.into(),
@@ -56,14 +63,45 @@ async fn sync(f: &Fixture, user: &str, d: SyncDocument) -> Result<DocumentSynced
 
 async fn sync_status(f: &Fixture, user: &str, d: SyncDocument, status: &str) -> Result<DocumentSynced, Error> {
     let items: &dyn Items = &f.projects;
-    let SyncDocument { project, slug, doc_type, title, body, steps, expected_version, on_behalf_of, model, priority, area, sections } = d;
+    let SyncDocument {
+        project,
+        slug,
+        doc_type,
+        title,
+        body,
+        steps,
+        expected_version,
+        on_behalf_of,
+        model,
+        priority,
+        area,
+        sections,
+    } = d;
     items
-        .sync_document(who(user), project, slug, doc_type, status.into(), title, body, steps, expected_version, on_behalf_of, model, priority, area, sections)
+        .sync_document(
+            who(user),
+            project,
+            slug,
+            doc_type,
+            status.into(),
+            title,
+            body,
+            steps,
+            expected_version,
+            on_behalf_of,
+            model,
+            priority,
+            area,
+            sections,
+        )
         .await
 }
 
 async fn documents(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM tracker.documents").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM tracker.documents")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// A case name, the change to a valid sync and the refusal it gets.
@@ -84,29 +122,93 @@ async fn every_input_rule_is_refused_with_its_field() {
     };
     let long_title = "t".repeat(252);
     let cases: Vec<Case<'_>> = vec![
-        ("empty slug", Box::new(|d| d.slug = String::new()), MALFORMED_SLUG.into()),
-        ("upper slug", Box::new(|d| d.slug = "A-plan".into()), MALFORMED_SLUG.into()),
-        ("dash first", Box::new(|d| d.slug = "-plan".into()), MALFORMED_SLUG.into()),
-        ("long slug", Box::new(|d| d.slug = "a".repeat(257)), MALFORMED_SLUG.into()),
-        ("empty title", Box::new(|d| d.title = String::new()), "title: 1 to 255 bytes".into()),
-        ("long title", Box::new(|d| d.title = "t".repeat(256)), "title: 1 to 255 bytes".into()),
-        ("body", Box::new(|d| d.body = "b".repeat(MAX_DOC_BODY_BYTES + 1)), format!("body: at most {MAX_DOC_BODY_BYTES} bytes")),
-        ("version", Box::new(|d| d.expected_version = -1), NEGATIVE_VERSION.into()),
-        ("model", Box::new(|d| d.model = "m".repeat(MAX_MODEL_BYTES + 1)), format!("model: at most {MAX_MODEL_BYTES} bytes")),
+        (
+            "empty slug",
+            Box::new(|d| d.slug = String::new()),
+            MALFORMED_SLUG.into(),
+        ),
+        (
+            "upper slug",
+            Box::new(|d| d.slug = "A-plan".into()),
+            MALFORMED_SLUG.into(),
+        ),
+        (
+            "dash first",
+            Box::new(|d| d.slug = "-plan".into()),
+            MALFORMED_SLUG.into(),
+        ),
+        (
+            "long slug",
+            Box::new(|d| d.slug = "a".repeat(257)),
+            MALFORMED_SLUG.into(),
+        ),
+        (
+            "empty title",
+            Box::new(|d| d.title = String::new()),
+            "title: 1 to 255 bytes".into(),
+        ),
+        (
+            "long title",
+            Box::new(|d| d.title = "t".repeat(256)),
+            "title: 1 to 255 bytes".into(),
+        ),
+        (
+            "body",
+            Box::new(|d| d.body = "b".repeat(MAX_DOC_BODY_BYTES + 1)),
+            format!("body: at most {MAX_DOC_BODY_BYTES} bytes"),
+        ),
+        (
+            "version",
+            Box::new(|d| d.expected_version = -1),
+            NEGATIVE_VERSION.into(),
+        ),
+        (
+            "model",
+            Box::new(|d| d.model = "m".repeat(MAX_MODEL_BYTES + 1)),
+            format!("model: at most {MAX_MODEL_BYTES} bytes"),
+        ),
         (
             "on behalf of",
             Box::new(|d| d.on_behalf_of = "h".repeat(MAX_HANDLE_BYTES + 1)),
             format!("on_behalf_of: at most {MAX_HANDLE_BYTES} bytes"),
         ),
-        ("letter id", Box::new(|d| d.steps[0].id = "a".into()), MALFORMED_STEP_ID.into()),
-        ("two letters", Box::new(|d| d.steps[0].id = "1ab".into()), MALFORMED_STEP_ID.into()),
-        ("empty id", Box::new(|d| d.steps[0].id = String::new()), MALFORMED_STEP_ID.into()),
-        ("huge id", Box::new(|d| d.steps[0].id = "99999999999".into()), MALFORMED_STEP_ID.into()),
-        ("leading zero", Box::new(|d| d.steps[0].id = "01".into()), MALFORMED_STEP_ID.into()),
-        ("zero padded", Box::new(|d| d.steps[0].id = format!("{}1", "0".repeat(299))), MALFORMED_STEP_ID.into()),
+        (
+            "letter id",
+            Box::new(|d| d.steps[0].id = "a".into()),
+            MALFORMED_STEP_ID.into(),
+        ),
+        (
+            "two letters",
+            Box::new(|d| d.steps[0].id = "1ab".into()),
+            MALFORMED_STEP_ID.into(),
+        ),
+        (
+            "empty id",
+            Box::new(|d| d.steps[0].id = String::new()),
+            MALFORMED_STEP_ID.into(),
+        ),
+        (
+            "huge id",
+            Box::new(|d| d.steps[0].id = "99999999999".into()),
+            MALFORMED_STEP_ID.into(),
+        ),
+        (
+            "leading zero",
+            Box::new(|d| d.steps[0].id = "01".into()),
+            MALFORMED_STEP_ID.into(),
+        ),
+        (
+            "zero padded",
+            Box::new(|d| d.steps[0].id = format!("{}1", "0".repeat(299))),
+            MALFORMED_STEP_ID.into(),
+        ),
         (
             "too many steps",
-            Box::new(move |d| d.steps = (1..=MAX_DOC_STEPS + 1).map(|n| step(&n.to_string(), "", "t", 0, 0)).collect()),
+            Box::new(move |d| {
+                d.steps = (1..=MAX_DOC_STEPS + 1)
+                    .map(|n| step(&n.to_string(), "", "t", 0, 0))
+                    .collect()
+            }),
             format!("steps: at most {MAX_DOC_STEPS}"),
         ),
         (
@@ -132,7 +234,12 @@ async fn every_input_rule_is_refused_with_its_field() {
         (
             "too many sections",
             Box::new(|d| {
-                d.sections = (0..=MAX_DOC_SECTIONS).map(|n| DocSection { title: n.to_string(), body: String::new() }).collect()
+                d.sections = (0..=MAX_DOC_SECTIONS)
+                    .map(|n| DocSection {
+                        title: n.to_string(),
+                        body: String::new(),
+                    })
+                    .collect()
             }),
             format!("sections: at most {MAX_DOC_SECTIONS}"),
         ),
@@ -143,11 +250,24 @@ async fn every_input_rule_is_refused_with_its_field() {
         ),
         (
             "repeated section title",
-            Box::new(|d| d.sections.push(DocSection { title: "Steps".into(), body: String::new() })),
+            Box::new(|d| {
+                d.sections.push(DocSection {
+                    title: "Steps".into(),
+                    body: String::new(),
+                })
+            }),
             "sections: section titles are unique".into(),
         ),
-        ("key", Box::new(|d| d.steps[0].key = "swg-1".into()), "steps: the key of step 1 is not an item key".into()),
-        ("empty step title", Box::new(|d| d.steps[0].title = String::new()), "steps: the title of step 1 is 1 to 252 bytes".into()),
+        (
+            "key",
+            Box::new(|d| d.steps[0].key = "swg-1".into()),
+            "steps: the key of step 1 is not an item key".into(),
+        ),
+        (
+            "empty step title",
+            Box::new(|d| d.steps[0].title = String::new()),
+            "steps: the title of step 1 is 1 to 252 bytes".into(),
+        ),
         (
             "step title with its prefix",
             Box::new(move |d| {
@@ -204,7 +324,11 @@ async fn every_input_rule_is_refused_with_its_field() {
         let mut d = doc("SWG");
         set(&mut d);
         let err = sync(&f, ALICE, d).await.unwrap_err();
-        assert_eq!((err.status, err.msg.as_str()), (Status::Invalid, msg.as_str()), "{name}");
+        assert_eq!(
+            (err.status, err.msg.as_str()),
+            (Status::Invalid, msg.as_str()),
+            "{name}"
+        );
     }
     // The checks run before any I/O: an unknown project still answers Invalid.
     let mut d = doc("NOPE");
@@ -215,19 +339,37 @@ async fn every_input_rule_is_refused_with_its_field() {
     // document is stored as sent, so its steps need not render.
     let mut d = doc("NOPE");
     d.doc_type = "research".into();
-    d.steps = (0..MAX_DOC_STEPS).map(|n| step(&n.to_string(), "", "t", 0, 0)).collect();
+    d.steps = (0..MAX_DOC_STEPS)
+        .map(|n| step(&n.to_string(), "", "t", 0, 0))
+        .collect();
     assert_refused(sync(&f, ALICE, d).await, Status::NotFound, UNKNOWN_PROJECT);
     // Adjacent texts and an empty one at a boundary pass, as does a step title at its cap.
     let mut d = doc("SWG");
     d.doc_type = "research".into();
-    d.steps = vec![step("1", "", "A", 0, 10), step("2", "", "B", 10, 10), step("2a", "", &"t".repeat(251), 10, 12)];
+    d.steps = vec![
+        step("1", "", "A", 0, 10),
+        step("2", "", "B", 10, 10),
+        step("2a", "", &"t".repeat(251), 10, 12),
+    ];
     let synced = sync(&f, ALICE, d).await.unwrap();
-    assert_eq!(synced.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["1", "2", "2a"]);
+    assert_eq!(
+        synced.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["1", "2", "2a"]
+    );
     // Ids in any order pass, a plan's included.
-    let mut d = plan_doc("SWG", "", "", "", &[("2", "", "A", "a"), ("1a", "", "B", "b"), ("1", "", "C", "c")]);
+    let mut d = plan_doc(
+        "SWG",
+        "",
+        "",
+        "",
+        &[("2", "", "A", "a"), ("1a", "", "B", "b"), ("1", "", "C", "c")],
+    );
     d.slug = "b-plan".into();
     let synced = sync(&f, ALICE, d).await.unwrap();
-    assert_eq!(synced.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["2", "1a", "1"]);
+    assert_eq!(
+        synced.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        ["2", "1a", "1"]
+    );
 }
 
 #[tokio::test]
@@ -244,10 +386,28 @@ async fn a_body_at_the_cap_syncs_end_to_end() {
     body.push_str(&"word ".repeat((MAX_DOC_BODY_BYTES - body.len()) / 5));
     body.push_str(&"y".repeat(MAX_DOC_BODY_BYTES - body.len()));
     assert_eq!(body.len(), MAX_DOC_BODY_BYTES);
-    d.steps = vec![DocStep { id: "1".into(), key: String::new(), title: "Big".into(), start: head.len() as i64, end: (head.len() + text.len()) as i64, tags: Vec::new() }];
+    d.steps = vec![DocStep {
+        id: "1".into(),
+        key: String::new(),
+        title: "Big".into(),
+        start: head.len() as i64,
+        end: (head.len() + text.len()) as i64,
+        tags: Vec::new(),
+    }];
     d.body = body;
     let synced = sync(&f, ALICE, d).await.unwrap();
-    assert_eq!(synced, DocumentSynced { version: 1, steps: vec![StepTask { id: "1".into(), key: "SWG-1".into() }], obsoleted: vec![], kept: vec![] });
+    assert_eq!(
+        synced,
+        DocumentSynced {
+            version: 1,
+            steps: vec![StepTask {
+                id: "1".into(),
+                key: "SWG-1".into()
+            }],
+            obsoleted: vec![],
+            kept: vec![]
+        }
+    );
     let (stored, task): (i32, i32) = sqlx::query_as(
         "SELECT octet_length(d.body), octet_length(i.body) FROM tracker.documents d \
          JOIN tracker.document_steps ds ON ds.document_id = d.id JOIN tracker.items i ON i.id = ds.item_id",
@@ -260,7 +420,10 @@ async fn a_body_at_the_cap_syncs_end_to_end() {
 
 /// (status, version) of the document `a-plan`.
 async fn stored(pool: &PgPool) -> (String, i64) {
-    sqlx::query_as("SELECT status, version FROM tracker.documents WHERE slug = 'a-plan'").fetch_one(pool).await.unwrap()
+    sqlx::query_as("SELECT status, version FROM tracker.documents WHERE slug = 'a-plan'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -270,18 +433,37 @@ async fn a_sync_creates_a_draft_and_never_writes_the_status_it_sends() {
     f.create(ALICE, "SWG", false).await.unwrap();
     let mut d = plan_doc("SWG", "", "", "", &[]);
     assert_eq!(sync_status(&f, ALICE, d.clone(), "done").await.unwrap().version, 1);
-    assert_eq!(stored(&pool).await, ("draft".into(), 1), "a new document is a draft whatever the request sends");
+    assert_eq!(
+        stored(&pool).await,
+        ("draft".into(), 1),
+        "a new document is a draft whatever the request sends"
+    );
 
     d.expected_version = 1;
     for status in ["in progress", "", "Not a status"] {
-        assert_eq!(sync_status(&f, ALICE, d.clone(), status).await.unwrap().version, 1, "{status:?}");
-        assert_eq!(stored(&pool).await, ("draft".into(), 1), "a status alone writes nothing: {status:?}");
+        assert_eq!(
+            sync_status(&f, ALICE, d.clone(), status).await.unwrap().version,
+            1,
+            "{status:?}"
+        );
+        assert_eq!(
+            stored(&pool).await,
+            ("draft".into(), 1),
+            "a status alone writes nothing: {status:?}"
+        );
     }
-    sqlx::query("UPDATE tracker.documents SET status = 'waiting for approval' WHERE slug = 'a-plan'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.documents SET status = 'waiting for approval' WHERE slug = 'a-plan'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let more = plan_doc("SWG", "", "", "More text.", &[]);
     (d.body, d.sections) = (more.body, more.sections);
     assert_eq!(sync_status(&f, ALICE, d.clone(), "draft").await.unwrap().version, 2);
-    assert_eq!(stored(&pool).await, ("waiting for approval".into(), 2), "a new revision keeps the stored status");
+    assert_eq!(
+        stored(&pool).await,
+        ("waiting for approval".into(), 2),
+        "a new revision keeps the stored status"
+    );
 }
 
 #[tokio::test]
@@ -302,8 +484,18 @@ async fn a_caller_without_write_is_refused() {
 async fn the_sync_refusals_are_op_errors() {
     let f = fixture().await;
     f.create(ALICE, "SWG", false).await.unwrap();
-    assert_eq!(sync(&f, ALICE, doc("SWG")).await.unwrap().steps, vec![StepTask { id: "1".into(), key: "SWG-1".into() }]);
-    assert_refused(sync(&f, ALICE, doc("SWG")).await, Status::Conflict, "expected_version: the document is at version 1");
+    assert_eq!(
+        sync(&f, ALICE, doc("SWG")).await.unwrap().steps,
+        vec![StepTask {
+            id: "1".into(),
+            key: "SWG-1".into()
+        }]
+    );
+    assert_refused(
+        sync(&f, ALICE, doc("SWG")).await,
+        Status::Conflict,
+        "expected_version: the document is at version 1",
+    );
     let mut behind = doc("SWG");
     behind.expected_version = 1;
     assert_refused(
@@ -313,14 +505,25 @@ async fn the_sync_refusals_are_op_errors() {
     );
     let mut wrong_key = plan_doc("SWG", "", "", "", &[("1", "SWG-7", "First", "do the first thing")]);
     wrong_key.expected_version = 1;
-    assert_refused(sync(&f, ALICE, wrong_key).await, Status::Invalid, "steps: SWG-7 is not step 1 of this document");
+    assert_refused(
+        sync(&f, ALICE, wrong_key).await,
+        Status::Invalid,
+        "steps: SWG-7 is not step 1 of this document",
+    );
     let mut doc_type = doc("SWG");
     doc_type.slug = "another".into();
     doc_type.doc_type = "nope".into();
-    assert_refused(sync(&f, ALICE, doc_type).await, Status::Invalid, "doc_type: not one of plan, research, reference");
+    assert_refused(
+        sync(&f, ALICE, doc_type).await,
+        Status::Invalid,
+        "doc_type: not one of plan, research, reference",
+    );
     let mut removed = plan_doc("SWG", "", "", "", &[]);
     removed.expected_version = 1;
-    assert_eq!(sync(&f, ALICE, removed).await.unwrap().obsoleted, vec!["SWG-1".to_string()]);
+    assert_eq!(
+        sync(&f, ALICE, removed).await.unwrap().obsoleted,
+        vec!["SWG-1".to_string()]
+    );
     // The plan without its step is a new version.
     let mut reused = doc("SWG");
     reused.expected_version = 2;
@@ -340,7 +543,13 @@ async fn the_body_links_the_keys_it_names_outside_its_step_headings() {
     assert_eq!(named.key, "SWG-1");
     let first = sync(&f, ALICE, doc("SWG")).await.unwrap();
     assert_eq!(first.steps[0].key, "SWG-2");
-    let mut d = plan_doc("SWG", "", "", "This addresses SWG-1.", &[("1", "SWG-2", "First", "do the first thing")]);
+    let mut d = plan_doc(
+        "SWG",
+        "",
+        "",
+        "This addresses SWG-1.",
+        &[("1", "SWG-2", "First", "do the first thing")],
+    );
     d.expected_version = 1;
     assert_eq!(sync(&f, ALICE, d).await.unwrap().version, 2);
     let linked: Vec<String> = sqlx::query_scalar(
@@ -358,9 +567,15 @@ async fn an_archived_task_type_refuses_a_keyless_step_naming_the_type() {
     let f = fixture().await;
     let pool = pool().await;
     f.create(ALICE, "SWG", false).await.unwrap();
-    sqlx::query("UPDATE tracker.types SET archived = true WHERE name = 'task'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.types SET archived = true WHERE name = 'task'")
+        .execute(&pool)
+        .await
+        .unwrap();
     let got = sync(&f, ALICE, doc("SWG")).await;
-    sqlx::query("UPDATE tracker.types SET archived = false WHERE name = 'task'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.types SET archived = false WHERE name = 'task'")
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_refused(got, Status::Invalid, TASK_TYPE_ARCHIVED);
     assert_eq!(documents(&pool).await, 0);
 }
@@ -415,12 +630,19 @@ async fn a_new_step_task_gets_the_owner_priority_and_area_of_the_sync() {
     let pool = pool().await;
     let project = f.create(ALICE, "SWG", false).await.unwrap();
     f.authz.grants(BOB, &project.id, CONTRIBUTOR_ROLE);
-    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+    let core = f
+        .projects
+        .add_area(who(ALICE), project.id.clone(), "core".into())
+        .await
+        .unwrap();
 
     let mut d = plan_doc("SWG", "now", "core", "", &[FIRST]);
     d.on_behalf_of = "Bob#0002".into();
     assert_eq!(sync(&f, ALICE, d).await.unwrap().steps[0].key, "SWG-1");
-    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), Some("now".into()), Some(core.id.clone()), 1));
+    assert_eq!(
+        task_fields(&pool, "SWG-1").await,
+        (Some(BOB.into()), Some("now".into()), Some(core.id.clone()), 1)
+    );
     let changes = task_changes(&pool, "SWG-1", 1).await;
     assert_eq!(changes["owner"], serde_json::json!([null, BOB]));
     assert_eq!(changes["priority"], serde_json::json!([null, "now"]));
@@ -439,17 +661,41 @@ async fn a_resync_fills_an_empty_owner_and_brings_no_priority_or_area_back() {
     let pool = pool().await;
     let project = f.create(ALICE, "SWG", false).await.unwrap();
     f.authz.grants(BOB, &project.id, CONTRIBUTOR_ROLE);
-    f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
-    sync(&f, ALICE, plan_doc("SWG", "now", "core", "", &[FIRST])).await.unwrap();
+    f.projects
+        .add_area(who(ALICE), project.id.clone(), "core".into())
+        .await
+        .unwrap();
+    sync(&f, ALICE, plan_doc("SWG", "now", "core", "", &[FIRST]))
+        .await
+        .unwrap();
     // Cleared by hand, then the owner emptied as a task synced before sync set owners.
     let none = String::new;
     let clear = vec!["priority".to_string(), "area".to_string()];
     let items: &dyn Items = &f.projects;
     items
-        .set_fields(who(ALICE), "SWG-1".into(), 1, none(), none(), none(), none(), Vec::new(), none(), none(), none(), clear, none(), none())
+        .set_fields(
+            who(ALICE),
+            "SWG-1".into(),
+            1,
+            none(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+            none(),
+            clear,
+            none(),
+            none(),
+        )
         .await
         .unwrap();
-    sqlx::query("UPDATE tracker.items SET owner = NULL WHERE project_id = $1::uuid").bind(&project.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE tracker.items SET owner = NULL WHERE project_id = $1::uuid")
+        .bind(&project.id)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(task_fields(&pool, "SWG-1").await, (None, None, None, 2));
 
     // The plan's own priority and area are unchanged, so the document is too.
@@ -457,10 +703,15 @@ async fn a_resync_fills_an_empty_owner_and_brings_no_priority_or_area_back() {
     again.on_behalf_of = "Bob#0002".into();
     assert_eq!(sync(&f, ALICE, again).await.unwrap().version, 1);
     assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), None, None, 3));
-    assert_eq!(task_changes(&pool, "SWG-1", 3).await, serde_json::json!({"owner": [null, BOB]}));
+    assert_eq!(
+        task_changes(&pool, "SWG-1", 3).await,
+        serde_json::json!({"owner": [null, BOB]})
+    );
 
     // A filled owner is never replaced, and an unchanged step is no change.
-    sync(&f, ALICE, keyed("SWG", "now", "core", "SWG-1", "First")).await.unwrap();
+    sync(&f, ALICE, keyed("SWG", "now", "core", "SWG-1", "First"))
+        .await
+        .unwrap();
     assert_eq!(task_fields(&pool, "SWG-1").await, (Some(BOB.into()), None, None, 3));
 }
 
@@ -470,10 +721,24 @@ async fn an_unknown_or_archived_priority_or_area_is_refused_with_no_write() {
     let pool = pool().await;
     let project = f.create(ALICE, "SWG", false).await.unwrap();
     let other = f.create(ALICE, "OTH", false).await.unwrap();
-    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
-    let gone = f.projects.add_area(who(ALICE), project.id.clone(), "gone".into()).await.unwrap();
-    f.projects.archive_area(who(ALICE), project.id.clone(), gone.id.clone()).await.unwrap();
-    f.projects.add_area(who(ALICE), other.id.clone(), "elsewhere".into()).await.unwrap();
+    let core = f
+        .projects
+        .add_area(who(ALICE), project.id.clone(), "core".into())
+        .await
+        .unwrap();
+    let gone = f
+        .projects
+        .add_area(who(ALICE), project.id.clone(), "gone".into())
+        .await
+        .unwrap();
+    f.projects
+        .archive_area(who(ALICE), project.id.clone(), gone.id.clone())
+        .await
+        .unwrap();
+    f.projects
+        .add_area(who(ALICE), other.id.clone(), "elsewhere".into())
+        .await
+        .unwrap();
     let live = format!("{} (core)", core.id);
 
     for (priority, area, message) in [
@@ -486,14 +751,26 @@ async fn an_unknown_or_archived_priority_or_area_is_refused_with_no_write() {
         let d = plan_doc("SWG", priority, area, "", &[FIRST]);
         let err = sync(&f, ALICE, d).await.unwrap_err();
         assert_eq!(err.status, Status::Invalid, "{priority}/{area}: {err:?}");
-        assert!(err.msg.starts_with(&message), "{priority}/{area}: {} is not {message}", err.msg);
+        assert!(
+            err.msg.starts_with(&message),
+            "{priority}/{area}: {} is not {message}",
+            err.msg
+        );
     }
     let mut long = doc("SWG");
     long.area = "a".repeat(MAX_TITLE_BYTES + 1);
-    assert_refused(sync(&f, ALICE, long).await, Status::Invalid, &format!("area: at most {MAX_TITLE_BYTES} bytes"));
+    assert_refused(
+        sync(&f, ALICE, long).await,
+        Status::Invalid,
+        &format!("area: at most {MAX_TITLE_BYTES} bytes"),
+    );
     let mut long = doc("SWG");
     long.priority = "p".repeat(MAX_TITLE_BYTES + 1);
-    assert_refused(sync(&f, ALICE, long).await, Status::Invalid, &format!("priority: at most {MAX_TITLE_BYTES} bytes"));
+    assert_refused(
+        sync(&f, ALICE, long).await,
+        Status::Invalid,
+        &format!("priority: at most {MAX_TITLE_BYTES} bytes"),
+    );
     assert_eq!((documents(&pool).await, items_of(&pool, &project.id).await), (0, 0));
 }
 
@@ -502,22 +779,45 @@ async fn an_archived_area_blocks_only_a_sync_that_creates_a_step() {
     let f = fixture().await;
     let pool = pool().await;
     let project = f.create(ALICE, "SWG", false).await.unwrap();
-    let core = f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
-    sync(&f, ALICE, plan_doc("SWG", "", "core", "", &[FIRST])).await.unwrap();
-    f.projects.archive_area(who(ALICE), project.id.clone(), core.id.clone()).await.unwrap();
+    let core = f
+        .projects
+        .add_area(who(ALICE), project.id.clone(), "core".into())
+        .await
+        .unwrap();
+    sync(&f, ALICE, plan_doc("SWG", "", "core", "", &[FIRST]))
+        .await
+        .unwrap();
+    f.projects
+        .archive_area(who(ALICE), project.id.clone(), core.id.clone())
+        .await
+        .unwrap();
 
     // The renamed heading is a new version of the plan.
     let again = keyed("SWG", "", "core", "SWG-1", "First, renamed");
     assert_eq!(sync(&f, ALICE, again).await.unwrap().version, 2);
-    assert_eq!(task_fields(&pool, "SWG-1").await, (Some(ALICE.into()), None, Some(core.id.clone()), 2));
+    assert_eq!(
+        task_fields(&pool, "SWG-1").await,
+        (Some(ALICE.into()), None, Some(core.id.clone()), 2)
+    );
 
-    let mut grown =
-        plan_doc("SWG", "", "core", "", &[("1", "SWG-1", "First, renamed", "do the first thing"), ("2", "", "Second", "then this")]);
+    let mut grown = plan_doc(
+        "SWG",
+        "",
+        "core",
+        "",
+        &[
+            ("1", "SWG-1", "First, renamed", "do the first thing"),
+            ("2", "", "Second", "then this"),
+        ],
+    );
     grown.expected_version = 2;
-    assert_refused(sync(&f, ALICE, grown).await, Status::Invalid, "area: archived; one of none");
+    assert_refused(
+        sync(&f, ALICE, grown).await,
+        Status::Invalid,
+        "area: archived; one of none",
+    );
     assert_eq!(items_of(&pool, &project.id).await, 1);
 }
-
 
 /// (version, revisions, plan revisions) of the document `a-plan`.
 async fn versions(pool: &PgPool) -> (i64, i64, i64) {
@@ -550,7 +850,13 @@ async fn a_plan_that_does_not_render_as_sent_is_refused_before_any_io() {
     d.steps[0].title = "Other".into();
     assert_refused(sync(&f, ALICE, d).await, Status::Invalid, PLAN_FORMAT_DIFFERS);
     let mut d = doc("NOPE");
-    d.sections.insert(0, DocSection { title: "Goal".into(), body: "## Not a section".into() });
+    d.sections.insert(
+        0,
+        DocSection {
+            title: "Goal".into(),
+            body: "## Not a section".into(),
+        },
+    );
     assert_refused(sync(&f, ALICE, d).await, Status::Invalid, PLAN_UNREADABLE);
     assert_eq!(documents(&pool).await, 0);
 
@@ -569,12 +875,18 @@ async fn a_resync_differing_only_in_its_header_status_version_or_blank_lines_mak
     f.create(ALICE, "SWG", false).await.unwrap();
     sync(&f, ALICE, doc("SWG")).await.unwrap();
     assert_eq!(versions(&pool).await, (1, 1, 1));
-    let stored: String = sqlx::query_scalar("SELECT body FROM tracker.documents WHERE slug = 'a-plan'").fetch_one(&pool).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT body FROM tracker.documents WHERE slug = 'a-plan'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     // The file as exported (the stored body), and as an older tool wrote it: no Version: line, a Status: line,
     // extra blank lines and trailing spaces.
     let exported = keyed("SWG", "", "", "SWG-1", "First");
-    assert!(stored.starts_with("# A plan\nVersion: 1\n\n## Steps\n\n### Step 1 (SWG-1): First [t]\n"), "{stored}");
+    assert!(
+        stored.starts_with("# A plan\nVersion: 1\n\n## Steps\n\n### Step 1 (SWG-1): First [t]\n"),
+        "{stored}"
+    );
     let mut as_stored = exported.clone();
     let offset = stored.len() as i64 - as_stored.body.len() as i64;
     as_stored.steps[0].start += offset;
@@ -582,12 +894,19 @@ async fn a_resync_differing_only_in_its_header_status_version_or_blank_lines_mak
     as_stored.body = stored.clone();
     assert_eq!(sync(&f, ALICE, as_stored).await.unwrap().version, 1);
     let mut older = exported.clone();
-    older.body = older.body.replacen("# A plan\n\n", "# A plan\nVersion: 7\n\nStatus: draft\n\n\n", 1).replace("[t]\n", "[t]  \n");
+    older.body = older
+        .body
+        .replacen("# A plan\n\n", "# A plan\nVersion: 7\n\nStatus: draft\n\n\n", 1)
+        .replace("[t]\n", "[t]  \n");
     let shift = older.body.len() as i64 - exported.body.len() as i64;
     older.steps[0].start += shift;
     older.steps[0].end += shift;
     assert_eq!(sync(&f, ALICE, older).await.unwrap().version, 1);
-    assert_eq!(versions(&pool).await, (1, 1, 1), "no new revision for a header-only difference");
+    assert_eq!(
+        versions(&pool).await,
+        (1, 1, 1),
+        "no new revision for a header-only difference"
+    );
 
     // A real change is one new revision, the stored body the render.
     let changed = keyed("SWG", "", "", "SWG-1", "First, renamed");
@@ -600,7 +919,10 @@ async fn a_plan_sync_stores_its_header_sections_step_positions_tags_and_keys() {
     let f = fixture().await;
     let pool = pool().await;
     let project = f.create(ALICE, "SWG", false).await.unwrap();
-    f.projects.add_area(who(ALICE), project.id.clone(), "core".into()).await.unwrap();
+    f.projects
+        .add_area(who(ALICE), project.id.clone(), "core".into())
+        .await
+        .unwrap();
     let body = "# Tagged\n\nPriority: now\nArea: core\n\n## Goal\n\nShip it.\n\n## Steps\n\nIntro.\n\n\
                 ### Step 2: Second [core, db]\n\nsecond text\n\n### Step 1a: First [t]\n\nfirst text\n\n## Notes\n\nLast.\n";
     let range = |text: &str| {
@@ -609,20 +931,52 @@ async fn a_plan_sync_stores_its_header_sections_step_positions_tags_and_keys() {
     };
     let step = |id: &str, title: &str, text: &str, tags: &[&str]| {
         let (start, end) = range(text);
-        DocStep { id: id.into(), key: String::new(), title: title.into(), start, end, tags: tags.iter().map(|t| t.to_string()).collect() }
+        DocStep {
+            id: id.into(),
+            key: String::new(),
+            title: title.into(),
+            start,
+            end,
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        }
     };
-    let section = |title: &str, body: &str| DocSection { title: title.into(), body: body.into() };
+    let section = |title: &str, body: &str| DocSection {
+        title: title.into(),
+        body: body.into(),
+    };
     let mut d = doc("SWG");
     d.title = "Tagged".into();
     d.priority = "now".into();
     d.area = "core".into();
     d.body = body.into();
-    d.steps = vec![step("2", "Second", "second text", &["core", "db"]), step("1a", "First", "first text", &["t"])];
-    d.sections = vec![section("Goal", "Ship it."), section("Steps", "Intro."), section("Notes", "Last.")];
+    d.steps = vec![
+        step("2", "Second", "second text", &["core", "db"]),
+        step("1a", "First", "first text", &["t"]),
+    ];
+    d.sections = vec![
+        section("Goal", "Ship it."),
+        section("Steps", "Intro."),
+        section("Notes", "Last."),
+    ];
     let synced = sync(&f, ALICE, d).await.unwrap();
-    assert_eq!(synced.steps, vec![StepTask { id: "2".into(), key: "SWG-1".into() }, StepTask { id: "1a".into(), key: "SWG-2".into() }]);
+    assert_eq!(
+        synced.steps,
+        vec![
+            StepTask {
+                id: "2".into(),
+                key: "SWG-1".into()
+            },
+            StepTask {
+                id: "1a".into(),
+                key: "SWG-2".into()
+            }
+        ]
+    );
 
-    let stored: String = sqlx::query_scalar("SELECT body FROM tracker.documents WHERE slug = 'a-plan'").fetch_one(&pool).await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT body FROM tracker.documents WHERE slug = 'a-plan'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         stored,
         "# Tagged\nVersion: 1\n\nPriority: now\nArea: core\n\n## Goal\n\nShip it.\n\n## Steps\n\nIntro.\n\n\
@@ -643,13 +997,30 @@ async fn a_plan_sync_stores_its_header_sections_step_positions_tags_and_keys() {
         )
     );
     let steps: Vec<(String, i32, Vec<String>)> =
-        sqlx::query_as("SELECT step_id, position, tags FROM tracker.plan_steps ORDER BY position").fetch_all(&pool).await.unwrap();
-    assert_eq!(steps, [("2".into(), 1, vec!["core".into(), "db".into()]), ("1a".into(), 2, vec!["t".to_string()])]);
-    let snapshot: (i64, serde_json::Value) =
-        sqlx::query_as("SELECT version, snapshot FROM tracker.plan_revisions").fetch_one(&pool).await.unwrap();
+        sqlx::query_as("SELECT step_id, position, tags FROM tracker.plan_steps ORDER BY position")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        steps,
+        [
+            ("2".into(), 1, vec!["core".into(), "db".into()]),
+            ("1a".into(), 2, vec!["t".to_string()])
+        ]
+    );
+    let snapshot: (i64, serde_json::Value) = sqlx::query_as("SELECT version, snapshot FROM tracker.plan_revisions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(snapshot.0, 1);
-    assert_eq!((snapshot.1["title"].as_str(), snapshot.1["priority"].as_str()), (Some("Tagged"), Some("now")));
-    assert_eq!(snapshot.1["steps"][0], serde_json::json!({"id": "2", "key": "SWG-1", "title": "Second", "tags": ["core", "db"], "text": "second text"}));
+    assert_eq!(
+        (snapshot.1["title"].as_str(), snapshot.1["priority"].as_str()),
+        (Some("Tagged"), Some("now"))
+    );
+    assert_eq!(
+        snapshot.1["steps"][0],
+        serde_json::json!({"id": "2", "key": "SWG-1", "title": "Second", "tags": ["core", "db"], "text": "second text"})
+    );
 }
 
 #[tokio::test]
@@ -659,12 +1030,29 @@ async fn an_approved_structured_plan_is_refused_and_a_draft_one_syncs() {
     f.create(ALICE, "SWG", false).await.unwrap();
     sync(&f, ALICE, doc("SWG")).await.unwrap();
     for status in ["in progress", "done"] {
-        sqlx::query("UPDATE tracker.documents SET status = $1 WHERE slug = 'a-plan'").bind(status).execute(&pool).await.unwrap();
-        assert_refused(sync(&f, ALICE, keyed("SWG", "", "", "SWG-1", "Renamed")).await, Status::Conflict, PLAN_APPROVED);
+        sqlx::query("UPDATE tracker.documents SET status = $1 WHERE slug = 'a-plan'")
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_refused(
+            sync(&f, ALICE, keyed("SWG", "", "", "SWG-1", "Renamed")).await,
+            Status::Conflict,
+            PLAN_APPROVED,
+        );
         // Even a stale file is told the plan is approved.
         assert_refused(sync(&f, ALICE, doc("SWG")).await, Status::Conflict, PLAN_APPROVED);
     }
     assert_eq!(versions(&pool).await, (1, 1, 1));
-    sqlx::query("UPDATE tracker.documents SET status = 'waiting for approval' WHERE slug = 'a-plan'").execute(&pool).await.unwrap();
-    assert_eq!(sync(&f, ALICE, keyed("SWG", "", "", "SWG-1", "Renamed")).await.unwrap().version, 2);
+    sqlx::query("UPDATE tracker.documents SET status = 'waiting for approval' WHERE slug = 'a-plan'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sync(&f, ALICE, keyed("SWG", "", "", "SWG-1", "Renamed"))
+            .await
+            .unwrap()
+            .version,
+        2
+    );
 }

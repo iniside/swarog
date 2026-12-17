@@ -82,19 +82,16 @@ async fn reconcile_one(pool: &PgPool, entry: &SubEntry) -> anyhow::Result<()> {
     // The explicit-position params ride after the shared five; xid8 crosses the
     // boundary as text (the crate-wide codec convention — see `store`).
     let insert = match entry.spec.start {
-        bus::StartPosition::Explicit(p) => {
-            insert.bind(p.generation).bind(p.xid.to_string()).bind(p.tie)
-        }
+        bus::StartPosition::Explicit(p) => insert.bind(p.generation).bind(p.xid.to_string()).bind(p.tie),
         _ => insert,
     };
     insert.execute(&mut *tx).await?;
 
-    let stored: (String,) = sqlx::query_as(
-        "SELECT spec_hash FROM asyncevents.subscriptions WHERE subscription_id = $1",
-    )
-    .bind(entry.spec.id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let stored: (String,) =
+        sqlx::query_as("SELECT spec_hash FROM asyncevents.subscriptions WHERE subscription_id = $1")
+            .bind(entry.spec.id)
+            .fetch_one(&mut *tx)
+            .await?;
     if stored.0 != hash {
         anyhow::bail!(
             "asyncevents: subscription {:?} is registered with spec {:?} but the stored \

@@ -10,7 +10,12 @@ use crate::store::Store;
 /// the portal keeps the id.
 pub(crate) async fn client_labels(store: &Store, refs: &[String]) -> sqlx::Result<Primitive> {
     let names = store.client_names(refs).await?;
-    Ok(Primitive::ColumnCells(names.into_iter().map(|(id, name)| (id, text(CellKind::Text, name))).collect()))
+    Ok(Primitive::ColumnCells(
+        names
+            .into_iter()
+            .map(|(id, name)| (id, text(CellKind::Text, name)))
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

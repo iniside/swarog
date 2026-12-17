@@ -18,8 +18,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bus::Bus;
 use lorehubevents::{
-    BranchCreated, BranchDeleted, BranchPushed, LockChanged, PushedRevision, BRANCH_CREATED, BRANCH_DELETED, BRANCH_PUSHED,
-    LOCK_CHANGED, MAX_MESSAGE_BYTES, MAX_PUSHED_REVISIONS,
+    BranchCreated, BranchDeleted, BranchPushed, LockChanged, PushedRevision, BRANCH_CREATED, BRANCH_DELETED,
+    BRANCH_PUSHED, LOCK_CHANGED, MAX_MESSAGE_BYTES, MAX_PUSHED_REVISIONS,
 };
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Semaphore;
@@ -156,7 +156,9 @@ pub(crate) async fn reconcile_within(
     hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<Reconciled> {
-    Ok(reconcile_listing(bound, pool, bus, reads, repository, hints, deadline).await?.0)
+    Ok(reconcile_listing(bound, pool, bus, reads, repository, hints, deadline)
+        .await?
+        .0)
 }
 
 /// Each listed branch's head, by branch id.
@@ -176,8 +178,14 @@ pub(crate) async fn reconcile_listing(
     hints: &[Hint],
     deadline: Duration,
 ) -> anyhow::Result<(Reconciled, Option<Heads>)> {
-    let _permit = bound.acquire().await.map_err(|_| anyhow::anyhow!("lorehub: the reconcile bound is closed"))?;
-    let read: Option<i64> = sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(pool).await?;
+    let _permit = bound
+        .acquire()
+        .await
+        .map_err(|_| anyhow::anyhow!("lorehub: the reconcile bound is closed"))?;
+    let read: Option<i64> = sqlx::query_scalar(GENERATION)
+        .bind(&repository[..])
+        .fetch_optional(pool)
+        .await?;
     let Some(mut generation) = read else {
         return Ok((Reconciled::Absent, None));
     };
@@ -196,7 +204,9 @@ pub(crate) async fn reconcile_listing(
             .await
             .map_err(|_| anyhow::anyhow!("lorehub: lock Query past its deadline"))??;
         let known = known_heads(pool, repository).await?;
-        let changed = branches.iter().any(|branch| known.heads.get(&branch.id) != Some(&branch.head));
+        let changed = branches
+            .iter()
+            .any(|branch| known.heads.get(&branch.id) != Some(&branch.head));
         if changed && default_branch.is_none() {
             default_branch = Some(read_default_branch(reads, repository, deadline).await);
         }
@@ -214,8 +224,10 @@ pub(crate) async fn reconcile_listing(
         .await?;
         if bumped.is_none() {
             // A miss is a row gone or no longer granted, or a generation another reconcile moved.
-            let moved: Option<i64> =
-                sqlx::query_scalar(GENERATION).bind(&repository[..]).fetch_optional(&mut *tx).await?;
+            let moved: Option<i64> = sqlx::query_scalar(GENERATION)
+                .bind(&repository[..])
+                .fetch_optional(&mut *tx)
+                .await?;
             tx.rollback().await?;
             match moved {
                 None => return Ok((Reconciled::Absent, None)),
@@ -223,8 +235,15 @@ pub(crate) async fn reconcile_listing(
             }
             continue;
         }
-        let heads: Heads = branches.iter().map(|branch| (branch.id.clone(), branch.head.clone())).collect();
-        let walks = Walks { known: &known.heads, walked: &walked, default_branch: default_branch.as_ref().and_then(Option::as_deref) };
+        let heads: Heads = branches
+            .iter()
+            .map(|branch| (branch.id.clone(), branch.head.clone()))
+            .collect();
+        let walks = Walks {
+            known: &known.heads,
+            walked: &walked,
+            default_branch: default_branch.as_ref().and_then(Option::as_deref),
+        };
         let mut emitted = apply_branches(&mut tx, bus, repository, branches, hints, &walks).await?;
         emitted += apply_locks(&mut tx, bus, repository, locks).await?;
         tx.commit().await?;
@@ -241,16 +260,20 @@ struct Known {
 }
 
 async fn known_heads(pool: &PgPool, repository: &RepositoryId) -> anyhow::Result<Known> {
-    let rows: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT branch, head FROM lorehub.branch_heads WHERE repository = $1")
-        .bind(&repository[..])
-        .fetch_all(pool)
-        .await?;
+    let rows: Vec<(Vec<u8>, Vec<u8>)> =
+        sqlx::query_as("SELECT branch, head FROM lorehub.branch_heads WHERE repository = $1")
+            .bind(&repository[..])
+            .fetch_all(pool)
+            .await?;
     let reconciled: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM lorehub.reconciled_repositories WHERE repository = $1)")
             .bind(&repository[..])
             .fetch_one(pool)
             .await?;
-    Ok(Known { heads: rows.into_iter().collect(), seeded: !reconciled })
+    Ok(Known {
+        heads: rows.into_iter().collect(),
+        seeded: !reconciled,
+    })
 }
 
 /// The default branch id, `None` (logged) when Lore names none, past `deadline` or on a failed read.
@@ -310,10 +333,15 @@ async fn walk(
             fresh.push((key, Vec::new(), true));
             continue;
         };
-        let (line, truncated) = reads.first_parent_line(repository, head, stop_at, MAX_PUSHED_REVISIONS, budget).await;
+        let (line, truncated) = reads
+            .first_parent_line(repository, head, stop_at, MAX_PUSHED_REVISIONS, budget)
+            .await;
         fresh.push((key, line, truncated));
     }
-    let hashes: Vec<Vec<u8>> = fresh.iter().flat_map(|(_, line, _)| line.iter().map(|revision| revision.metadata.clone())).collect();
+    let hashes: Vec<Vec<u8>> = fresh
+        .iter()
+        .flat_map(|(_, line, _)| line.iter().map(|revision| revision.metadata.clone()))
+        .collect();
     let mut metadata = if hashes.is_empty() {
         Vec::new()
     } else {
@@ -358,7 +386,10 @@ async fn walk(
 pub(crate) fn committed_at(ms: u64) -> Option<i64> {
     let at = i64::try_from(ms).ok().and_then(|ms| ms.checked_mul(1000));
     if at.is_none() {
-        tracing::warn!(timestamp = ms, "lorehub: revision metadata timestamp is out of range; left out");
+        tracing::warn!(
+            timestamp = ms,
+            "lorehub: revision metadata timestamp is out of range; left out"
+        );
     }
     at
 }
@@ -425,10 +456,16 @@ impl Walks<'_> {
             return Walked::default();
         }
         if self.known.get(branch) != old {
-            return Walked { revisions: Vec::new(), truncated: true };
+            return Walked {
+                revisions: Vec::new(),
+                truncated: true,
+            };
         }
         let key = (branch.to_vec(), old.cloned(), head.to_vec());
-        self.walked.get(&key).cloned().unwrap_or(Walked { revisions: Vec::new(), truncated: true })
+        self.walked.get(&key).cloned().unwrap_or(Walked {
+            revisions: Vec::new(),
+            truncated: true,
+        })
     }
 
     fn on_default_branch(&self, branch: &[u8]) -> bool {
@@ -464,21 +501,25 @@ async fn apply_branches(
     .await?
     .rows_affected()
         == 1;
-    let mut known: BTreeMap<BranchKey, (String, Vec<u8>)> =
-        rows.into_iter().map(|(branch, name, head)| (branch, (name, head))).collect();
+    let mut known: BTreeMap<BranchKey, (String, Vec<u8>)> = rows
+        .into_iter()
+        .map(|(branch, name, head)| (branch, (name, head)))
+        .collect();
     let seen: BTreeMap<BranchKey, Branch> = branches.into_iter().map(|branch| (branch.id.clone(), branch)).collect();
     let repo = to_hex(repository);
     let mut emitted = 0;
     for (id, branch) in &seen {
         match known.remove(id) {
             None => {
-                sqlx::query("INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)")
-                    .bind(&repository[..])
-                    .bind(id)
-                    .bind(&branch.name)
-                    .bind(&branch.head)
-                    .execute(&mut *conn)
-                    .await?;
+                sqlx::query(
+                    "INSERT INTO lorehub.branch_heads (repository, branch, name, head) VALUES ($1, $2, $3, $4)",
+                )
+                .bind(&repository[..])
+                .bind(id)
+                .bind(&branch.name)
+                .bind(&branch.head)
+                .execute(&mut *conn)
+                .await?;
                 let hint = hint_for(hints, id, &branch.head);
                 let walked = walks.of(id, None, &branch.head, seeded);
                 let created = BranchCreated {
@@ -499,7 +540,11 @@ async fn apply_branches(
                         .execute(&mut *conn)
                         .await?;
                 }
-                let row = Row { repository, branch: Some(&id[..]), actor: created.pushed_by.as_deref() };
+                let row = Row {
+                    repository,
+                    branch: Some(&id[..]),
+                    actor: created.pushed_by.as_deref(),
+                };
                 record(conn, bus, &BRANCH_CREATED, &created, row).await?;
                 emitted += 1;
             }
@@ -507,26 +552,27 @@ async fn apply_branches(
                 if name == branch.name && head == branch.head {
                     continue;
                 }
-                sqlx::query("UPDATE lorehub.branch_heads SET name = $3, head = $4 WHERE repository = $1 AND branch = $2")
-                    .bind(&repository[..])
-                    .bind(id)
-                    .bind(&branch.name)
-                    .bind(&branch.head)
-                    .execute(&mut *conn)
-                    .await?;
+                sqlx::query(
+                    "UPDATE lorehub.branch_heads SET name = $3, head = $4 WHERE repository = $1 AND branch = $2",
+                )
+                .bind(&repository[..])
+                .bind(id)
+                .bind(&branch.name)
+                .bind(&branch.head)
+                .execute(&mut *conn)
+                .await?;
                 if head == branch.head {
                     continue;
                 }
                 let hint = hint_for(hints, id, &branch.head);
                 let walked = walks.of(id, Some(&head), &branch.head, false);
-                let first_push =
-                    sqlx::query("DELETE FROM lorehub.first_pushes WHERE repository = $1 AND branch = $2")
-                        .bind(&repository[..])
-                        .bind(id)
-                        .execute(&mut *conn)
-                        .await?
-                        .rows_affected()
-                        == 1;
+                let first_push = sqlx::query("DELETE FROM lorehub.first_pushes WHERE repository = $1 AND branch = $2")
+                    .bind(&repository[..])
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?
+                    .rows_affected()
+                    == 1;
                 let pushed = BranchPushed {
                     repository: repo.clone(),
                     branch: to_hex(id),
@@ -540,7 +586,11 @@ async fn apply_branches(
                     revisions_truncated: walked.truncated,
                     on_default_branch: walks.on_default_branch(id),
                 };
-                let row = Row { repository, branch: Some(&id[..]), actor: pushed.pushed_by.as_deref() };
+                let row = Row {
+                    repository,
+                    branch: Some(&id[..]),
+                    actor: pushed.pushed_by.as_deref(),
+                };
                 record(conn, bus, &BRANCH_PUSHED, &pushed, row).await?;
                 emitted += 1;
             }
@@ -558,14 +608,23 @@ async fn apply_branches(
             branch_name: name,
             last_head: to_hex(&head),
         };
-        let row = Row { repository, branch: Some(&id[..]), actor: None };
+        let row = Row {
+            repository,
+            branch: Some(&id[..]),
+            actor: None,
+        };
         record(conn, bus, &BRANCH_DELETED, &deleted, row).await?;
         emitted += 1;
     }
     Ok(emitted)
 }
 
-async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, locks: Vec<Lock>) -> anyhow::Result<usize> {
+async fn apply_locks(
+    conn: &mut PgConnection,
+    bus: &Bus,
+    repository: &RepositoryId,
+    locks: Vec<Lock>,
+) -> anyhow::Result<usize> {
     let rows: Vec<LockRow> = sqlx::query_as(
         "SELECT branch, hash, path, owner, (extract(epoch FROM locked_at) * 1000000)::bigint
            FROM lorehub.locks WHERE repository = $1",
@@ -576,11 +635,22 @@ async fn apply_locks(conn: &mut PgConnection, bus: &Bus, repository: &Repository
     let mut known: BTreeMap<LockKey, Lock> = rows
         .into_iter()
         .map(|(branch, hash, path, owner, locked_at)| {
-            ((branch.clone(), hash.clone()), Lock { branch, hash, path, owner, locked_at })
+            (
+                (branch.clone(), hash.clone()),
+                Lock {
+                    branch,
+                    hash,
+                    path,
+                    owner,
+                    locked_at,
+                },
+            )
         })
         .collect();
-    let seen: BTreeMap<LockKey, Lock> =
-        locks.into_iter().map(|lock| ((lock.branch.clone(), lock.hash.clone()), lock)).collect();
+    let seen: BTreeMap<LockKey, Lock> = locks
+        .into_iter()
+        .map(|lock| ((lock.branch.clone(), lock.hash.clone()), lock))
+        .collect();
     let mut emitted = 0;
     for (key, lock) in &seen {
         if let Some(held) = known.remove(key) {
@@ -622,7 +692,13 @@ async fn release(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, 
     emit_lock(conn, bus, repository, held, false).await
 }
 
-async fn emit_lock(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId, lock: &Lock, locked: bool) -> anyhow::Result<()> {
+async fn emit_lock(
+    conn: &mut PgConnection,
+    bus: &Bus,
+    repository: &RepositoryId,
+    lock: &Lock,
+    locked: bool,
+) -> anyhow::Result<()> {
     let changed = LockChanged {
         repository: to_hex(repository),
         branch: to_hex(&lock.branch),
@@ -631,7 +707,11 @@ async fn emit_lock(conn: &mut PgConnection, bus: &Bus, repository: &RepositoryId
         owner: lock.owner.clone(),
         locked,
     };
-    let row = Row { repository, branch: Some(&lock.branch[..]), actor: Some(&lock.owner) };
+    let row = Row {
+        repository,
+        branch: Some(&lock.branch[..]),
+        actor: Some(&lock.owner),
+    };
     record(conn, bus, &LOCK_CHANGED, &changed, row).await
 }
 

@@ -139,7 +139,12 @@ impl AuthzAdmin {
 
     async fn global(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
-        Ok(global_body(&self.svc.global_holders_page(kind, req.cursor.as_deref(), PAGE_SIZE).await?))
+        Ok(global_body(
+            &self
+                .svc
+                .global_holders_page(kind, req.cursor.as_deref(), PAGE_SIZE)
+                .await?,
+        ))
     }
 
     /// The user a filter value names: a user id as given, a handle through the directory;
@@ -150,7 +155,10 @@ impl AuthzAdmin {
             Some(id) => Some(id),
             None => self.svc.find_user_by_handle(value).await?,
         };
-        Ok(id.map(|id| Principal { kind: PrincipalKind::User, id }))
+        Ok(id.map(|id| Principal {
+            kind: PrincipalKind::User,
+            id,
+        }))
     }
 
     async fn grants(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
@@ -163,8 +171,10 @@ impl AuthzAdmin {
                 None => return Ok(narrowed(grants_table(Vec::new(), None), unknown_user(value))),
             },
         };
-        let page =
-            self.svc.grants_page(kind, resource, principal.as_ref(), req.cursor.as_deref(), PAGE_SIZE).await?;
+        let page = self
+            .svc
+            .grants_page(kind, resource, principal.as_ref(), req.cursor.as_deref(), PAGE_SIZE)
+            .await?;
         Ok(grants_body(&page, resource.is_some() || principal.is_some()))
     }
 
@@ -184,11 +194,20 @@ impl AuthzAdmin {
     /// The kind's role `name`, or NotFound [`UNKNOWN_ROLE`].
     async fn role(&self, kind: &str, name: &str) -> Result<RoleEntry, Error> {
         let roles = self.svc.roles_of_kind(kind).await?;
-        roles.into_iter().find(|r| r.name == name).ok_or_else(|| Error::not_found(UNKNOWN_ROLE))
+        roles
+            .into_iter()
+            .find(|r| r.name == name)
+            .ok_or_else(|| Error::not_found(UNKNOWN_ROLE))
     }
 
     async fn role_names(&self, kind: &str) -> Result<Vec<String>, Error> {
-        Ok(self.svc.roles_of_kind(kind).await?.into_iter().map(|r| r.name).collect())
+        Ok(self
+            .svc
+            .roles_of_kind(kind)
+            .await?
+            .into_iter()
+            .map(|r| r.name)
+            .collect())
     }
 
     /// The client `id` names, through the module's `ClientDirectory`; `None` for an id no client
@@ -223,7 +242,10 @@ impl AuthzAdmin {
         }
         Ok(match self.client(value).await? {
             Some(c) => Ok(Chosen {
-                principal: Principal { kind: PrincipalKind::Client, id: c.client_id },
+                principal: Principal {
+                    kind: PrincipalKind::Client,
+                    id: c.client_id,
+                },
                 field: FIELD_CLIENT,
                 name: Some(c.display_name),
             }),
@@ -293,7 +315,11 @@ impl AuthzAdmin {
             Ok(chosen) => chosen,
             Err(outcome) => return Ok(outcome),
         };
-        match self.svc.set_global_role(kind, &chosen.principal, input(req, FIELD_ROLE)).await {
+        match self
+            .svc
+            .set_global_role(kind, &chosen.principal, input(req, FIELD_ROLE))
+            .await
+        {
             Ok(()) => Ok(done(&chosen.toast("Global role set", "for"))),
             Err(e) => on_field(e, &[chosen.field, FIELD_ROLE]),
         }
@@ -308,9 +334,15 @@ impl AuthzAdmin {
                 PrincipalKind::User => "user",
                 PrincipalKind::Client => "client",
             };
-            return Ok(InvokeOutcome::NoOp { message: format!("The {who} already holds {role}") });
+            return Ok(InvokeOutcome::NoOp {
+                message: format!("The {who} already holds {role}"),
+            });
         }
-        match self.svc.change_global_role(kind, &shown.principal, shown.role, role).await {
+        match self
+            .svc
+            .change_global_role(kind, &shown.principal, shown.role, role)
+            .await
+        {
             Ok(()) => Ok(done("Global role changed")),
             Err(e) => on_field(e, &[FIELD_ROLE]),
         }
@@ -319,7 +351,9 @@ impl AuthzAdmin {
     async fn clear_global(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), false)?;
-        self.svc.clear_global_role_shown(kind, &shown.principal, shown.role).await?;
+        self.svc
+            .clear_global_role_shown(kind, &shown.principal, shown.role)
+            .await?;
         Ok(done("Global role cleared"))
     }
 
@@ -329,8 +363,15 @@ impl AuthzAdmin {
             Ok(chosen) => chosen,
             Err(outcome) => return Ok(outcome),
         };
-        let (resource, role) = (input(req, FIELD_RESOURCE).to_string(), input(req, FIELD_ROLE).to_string());
-        match self.svc.grant(kind.to_string(), resource, chosen.principal.clone(), role).await {
+        let (resource, role) = (
+            input(req, FIELD_RESOURCE).to_string(),
+            input(req, FIELD_ROLE).to_string(),
+        );
+        match self
+            .svc
+            .grant(kind.to_string(), resource, chosen.principal.clone(), role)
+            .await
+        {
             Ok(()) => Ok(done(&chosen.toast("Role granted", "to"))),
             Err(e) => on_field(e, &[FIELD_RESOURCE, chosen.field, FIELD_ROLE]),
         }
@@ -340,7 +381,9 @@ impl AuthzAdmin {
         let kind = bound_kind(req.entity.as_ref())?;
         let shown = shown(req.item.as_deref(), true)?;
         let resource = shown.resource.unwrap_or_default();
-        self.svc.revoke_shown(kind, resource, &shown.principal, shown.role).await?;
+        self.svc
+            .revoke_shown(kind, resource, &shown.principal, shown.role)
+            .await?;
         Ok(done("Grant revoked"))
     }
 }
@@ -390,8 +433,14 @@ fn shown(item: Option<&str>, on_resource: bool) -> Result<Shown<'_>, Error> {
     let mut parts = item.unwrap_or_default().splitn(3, ' ');
     let (role, who, resource) = (parts.next(), parts.next(), parts.next());
     let principal = who.and_then(|who| match who.strip_prefix(CLIENT_ITEM) {
-        Some(id) => (!id.is_empty()).then(|| Principal { kind: PrincipalKind::Client, id: id.to_string() }),
-        None => canonical_user_id(who).map(|id| Principal { kind: PrincipalKind::User, id }),
+        Some(id) => (!id.is_empty()).then(|| Principal {
+            kind: PrincipalKind::Client,
+            id: id.to_string(),
+        }),
+        None => canonical_user_id(who).map(|id| Principal {
+            kind: PrincipalKind::User,
+            id,
+        }),
     });
     match (role, principal) {
         (Some(role), Some(principal)) if !role.is_empty() && resource.is_some() == on_resource => Ok(Shown {
@@ -405,7 +454,8 @@ fn shown(item: Option<&str>, on_resource: bool) -> Result<Shown<'_>, Error> {
 
 /// The role a Roles row action is bound to.
 fn role_item(item: Option<&str>) -> Result<&str, Error> {
-    item.filter(|i| !i.is_empty()).ok_or_else(|| Error::invalid("needs the role it acts on"))
+    item.filter(|i| !i.is_empty())
+        .ok_or_else(|| Error::invalid("needs the role it acts on"))
 }
 
 fn input<'a>(req: &'a InvokeCall, key: &str) -> &'a str {
@@ -437,12 +487,18 @@ pub(crate) fn stale(e: Error, expected: i64, current: i64) -> Result<InvokeOutco
     if current == expected {
         Err(e)
     } else {
-        Ok(InvokeOutcome::Conflict { current_revision: revision(current) })
+        Ok(InvokeOutcome::Conflict {
+            current_revision: revision(current),
+        })
     }
 }
 
 fn done(message: &str) -> InvokeOutcome {
-    InvokeOutcome::Ok { message: message.to_string(), reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message: message.to_string(),
+        reveal: None,
+        redirect: None,
+    }
 }
 
 fn field_error(key: &str, msg: String) -> InvokeOutcome {
@@ -451,9 +507,9 @@ fn field_error(key: &str, msg: String) -> InvokeOutcome {
 
 /// `e` as the error of the field among `fields` that [`FIELD_MESSAGES`] gives it, else `e`.
 fn on_field(e: Error, fields: &[&str]) -> Result<InvokeOutcome, Error> {
-    let named = FIELD_MESSAGES.iter().find(|(m, f)| {
-        fields.contains(f) && (e.msg == *m || (m.ends_with(':') && e.msg.starts_with(m)))
-    });
+    let named = FIELD_MESSAGES
+        .iter()
+        .find(|(m, f)| fields.contains(f) && (e.msg == *m || (m.ends_with(':') && e.msg.starts_with(m))));
     match named {
         Some((_, field)) => Ok(field_error(field, e.msg)),
         None => Err(e),
@@ -477,7 +533,10 @@ fn param<'a>(req: &'a PanelQuery, key: &str) -> Option<&'a str> {
 }
 
 fn empty(title: &str, detail: &str) -> PanelBody {
-    PanelBody::new(Primitive::Empty { title: title.to_string(), detail: detail.to_string() })
+    PanelBody::new(Primitive::Empty {
+        title: title.to_string(),
+        detail: detail.to_string(),
+    })
 }
 
 fn unknown_user(handle: &str) -> String {
@@ -664,7 +723,11 @@ pub(crate) fn roles_body(catalog: &[String], roles: &[RoleEntry]) -> PanelBody {
         return empty(NO_ROLES, NO_ROLES_DETAIL);
     }
     let mut columns = vec![column("role", "Role", CellKind::Strong, Align::Left)];
-    columns.extend(catalog.iter().map(|a| column(&format!("action:{a}"), a, CellKind::Toggle, Align::Left)));
+    columns.extend(
+        catalog
+            .iter()
+            .map(|a| column(&format!("action:{a}"), a, CellKind::Toggle, Align::Left)),
+    );
     columns.push(column("holders", "Holders", CellKind::Number, Align::Right));
     let rows = roles
         .iter()
@@ -713,7 +776,12 @@ pub(crate) fn global_body(page: &HoldersPage) -> PanelBody {
         column("principal", "Holder", CellKind::User, Align::Left),
         column("role", "Role", CellKind::Mono, Align::Left),
     ];
-    PanelBody::new(Primitive::DataTable(table(columns, rows, page.next.clone(), Noun::new("holder", "holders"))))
+    PanelBody::new(Primitive::DataTable(table(
+        columns,
+        rows,
+        page.next.clone(),
+        Noun::new("holder", "holders"),
+    )))
 }
 
 /// A page of the kind's grants by resource then principal; `filtered` names the empty state.
@@ -781,17 +849,24 @@ fn via(held: Option<&HeldRole>, action: &str) -> Cell {
 /// What `user` is answered on the kind, and on `resource` when given: one row per catalog
 /// action with the global and the resource role that answer it, the roles held in the note, and
 /// a warning while the user is deleted but not yet swept.
-pub(crate) fn effective_body(
-    user: &str,
-    resource: Option<&str>,
-    catalog: &[String],
-    e: &Explanation,
-) -> PanelBody {
+pub(crate) fn effective_body(user: &str, resource: Option<&str>, catalog: &[String], e: &Explanation) -> PanelBody {
     let (global, on_resource) = (e.global.as_ref(), e.resource.as_ref());
-    let allows = |a: &String| [global, on_resource].into_iter().flatten().any(|h| h.actions.contains(a));
+    let allows = |a: &String| {
+        [global, on_resource]
+            .into_iter()
+            .flatten()
+            .any(|h| h.actions.contains(a))
+    };
     let rows = catalog
         .iter()
-        .map(|a| row(vec![cell(CellKind::Mono, a.clone()), toggle(allows(a)), via(global, a), via(on_resource, a)]))
+        .map(|a| {
+            row(vec![
+                cell(CellKind::Mono, a.clone()),
+                toggle(allows(a)),
+                via(global, a),
+                via(on_resource, a),
+            ])
+        })
         .collect();
     let allowed = catalog.iter().filter(|a| allows(a)).count();
     let global_note = global.map_or("none", |h| h.role.as_str());
@@ -916,10 +991,20 @@ pub(crate) fn role_form(catalog: &[String], role: Option<&RoleEntry>) -> FormSpe
         ..field(FIELD_ACTIONS, "Actions", kind)
     };
     match role {
-        Some(r) => {
-            form(vec![name, actions], format!("Edit role {}", r.name), "Save role", None, Some(revision(r.revision)))
-        }
-        None => form(vec![name, actions], "Create role".to_string(), "Create role", None, None),
+        Some(r) => form(
+            vec![name, actions],
+            format!("Edit role {}", r.name),
+            "Save role",
+            None,
+            Some(revision(r.revision)),
+        ),
+        None => form(
+            vec![name, actions],
+            "Create role".to_string(),
+            "Create role",
+            None,
+            None,
+        ),
     }
 }
 
@@ -1032,30 +1117,93 @@ fn actions() -> Vec<ActionDecl> {
     vec![
         ActionDecl {
             when_empty: true,
-            ..action(ROLE_CREATE, tool(ROLES), "Role", "plus", 10, Then::Form(role_form(&[], None)))
+            ..action(
+                ROLE_CREATE,
+                tool(ROLES),
+                "Role",
+                "plus",
+                10,
+                Then::Form(role_form(&[], None)),
+            )
         },
-        action(CREATOR_SET, tool(ROLES), "Creator role…", "shield", 20, Then::Form(creator_form(&[], None))),
-        action(ROLE_EDIT, on_row(ROLES), "Edit…", "edit", 10, Then::Form(role_form(&[], None))),
+        action(
+            CREATOR_SET,
+            tool(ROLES),
+            "Creator role…",
+            "shield",
+            20,
+            Then::Form(creator_form(&[], None)),
+        ),
+        action(
+            ROLE_EDIT,
+            on_row(ROLES),
+            "Edit…",
+            "edit",
+            10,
+            Then::Form(role_form(&[], None)),
+        ),
         ActionDecl {
             danger: true,
-            ..action(ROLE_DELETE, on_row(ROLES), "Delete…", "trash", 20, Then::Confirm(role_delete_confirm("")))
+            ..action(
+                ROLE_DELETE,
+                on_row(ROLES),
+                "Delete…",
+                "trash",
+                20,
+                Then::Confirm(role_delete_confirm("")),
+            )
         },
         ActionDecl {
             when_empty: true,
-            ..action(GLOBAL_SET, tool(GLOBAL), "Global role", "plus", 10, Then::Form(global_form(&[])))
+            ..action(
+                GLOBAL_SET,
+                tool(GLOBAL),
+                "Global role",
+                "plus",
+                10,
+                Then::Form(global_form(&[])),
+            )
         },
-        action(GLOBAL_CHANGE, on_row(GLOBAL), "Change…", "edit", 10, Then::Form(change_form(&[], None, ""))),
+        action(
+            GLOBAL_CHANGE,
+            on_row(GLOBAL),
+            "Change…",
+            "edit",
+            10,
+            Then::Form(change_form(&[], None, "")),
+        ),
         ActionDecl {
             danger: true,
-            ..action(GLOBAL_CLEAR, on_row(GLOBAL), "Clear…", "ban", 20, Then::Confirm(clear_confirm("", "")))
+            ..action(
+                GLOBAL_CLEAR,
+                on_row(GLOBAL),
+                "Clear…",
+                "ban",
+                20,
+                Then::Confirm(clear_confirm("", "")),
+            )
         },
         ActionDecl {
             when_empty: true,
-            ..action(GRANT_SET, tool(GRANTS), "Grant", "plus", 10, Then::Form(grant_form(&[])))
+            ..action(
+                GRANT_SET,
+                tool(GRANTS),
+                "Grant",
+                "plus",
+                10,
+                Then::Form(grant_form(&[])),
+            )
         },
         ActionDecl {
             danger: true,
-            ..action(GRANT_REVOKE, on_row(GRANTS), "Revoke…", "ban", 10, Then::Confirm(revoke_confirm("", "", "")))
+            ..action(
+                GRANT_REVOKE,
+                on_row(GRANTS),
+                "Revoke…",
+                "ban",
+                10,
+                Then::Confirm(revoke_confirm("", "", "")),
+            )
         },
     ]
 }
@@ -1102,7 +1250,12 @@ pub(crate) fn manifest() -> Manifest {
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Resource kind"),
             contribution(ROLES, tab("roles", "Roles", &[]), 10, "Roles"),
             contribution(GLOBAL, tab("global", "Global", &[]), 20, "Global roles"),
-            contribution(GRANTS, tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_USER]), 30, "Grants"),
+            contribution(
+                GRANTS,
+                tab("grants", "Grants", &[PARAM_RESOURCE, PARAM_USER]),
+                30,
+                "Grants",
+            ),
             contribution(
                 EFFECTIVE,
                 tab("effective", "Effective", &[PARAM_USER, PARAM_RESOURCE]),
@@ -1180,7 +1333,11 @@ impl Provider for AuthzAdmin {
             GLOBAL_SET => Ok(Then::Form(global_form(&self.role_names(kind).await?))),
             GLOBAL_CHANGE => {
                 let shown = shown(item, false)?;
-                Ok(Then::Form(change_form(&self.role_names(kind).await?, Some(shown.role), &holder(&shown.principal))))
+                Ok(Then::Form(change_form(
+                    &self.role_names(kind).await?,
+                    Some(shown.role),
+                    &holder(&shown.principal),
+                )))
             }
             GLOBAL_CLEAR => {
                 let shown = shown(item, false)?;
@@ -1190,7 +1347,11 @@ impl Provider for AuthzAdmin {
             GRANT_REVOKE => {
                 let shown = shown(item, true)?;
                 let resource = shown.resource.unwrap_or_default();
-                Ok(Then::Confirm(revoke_confirm(shown.role, &holder(&shown.principal), resource)))
+                Ok(Then::Confirm(revoke_confirm(
+                    shown.role,
+                    &holder(&shown.principal),
+                    resource,
+                )))
             }
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }

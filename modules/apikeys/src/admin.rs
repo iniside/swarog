@@ -11,10 +11,9 @@ use controlplane::order;
 use controlplane::{
     encode_field, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl,
     DataTable, Emphasis, EntityKindDecl, EntityRef, Field, FieldKind, FieldValue, FilterDef, FilterKind, FormSpec,
-    InvokeCall, InvokeOutcome,
-    Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo, PanelBody, PanelQuery, Point, PrepareCall, Primitive,
-    Provider, ReasonReq, Role, Row, SearchDecl, SearchHit, SearchQuery, SecretReveal, Then,
-    DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
+    InvokeCall, InvokeOutcome, Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo, PanelBody, PanelQuery,
+    Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit, SearchQuery, SecretReveal,
+    Then, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
 };
 use opsapi::Error;
 
@@ -79,7 +78,9 @@ impl ApiKeysAdmin {
     async fn keys(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if needle.is_some_and(|n| n.len() > MAX_NEEDLE_BYTES) {
-            return Err(Error::invalid(format!("{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes"
+            )));
         }
         let status = match req.params.get(FILTER_STATUS).map(String::as_str) {
             None => None,
@@ -91,7 +92,9 @@ impl ApiKeysAdmin {
         let role_names: Vec<String> = roles.into_iter().map(|r| r.name).collect();
         let role = req.params.get(FILTER_ROLE).map(String::as_str);
         if role.is_some_and(|r| r.len() > MAX_NAME_BYTES) {
-            return Err(Error::invalid(format!("{MODULE}: the role filter is longer than {MAX_NAME_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the role filter is longer than {MAX_NAME_BYTES} bytes"
+            )));
         }
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
         let rows = self
@@ -164,10 +167,16 @@ impl ApiKeysAdmin {
             return Err(revoked_key(&key.name));
         }
         if key.role == role {
-            return Ok(InvokeOutcome::NoOp { message: format!("Key {} already has role {role}", key.name) });
+            return Ok(InvokeOutcome::NoOp {
+                message: format!("Key {} already has role {role}", key.name),
+            });
         }
         match self.svc.set_key_role(&key.name, expected, role).await {
-            Ok(()) => Ok(InvokeOutcome::Ok { message: "Role changed".to_string(), reveal: None, redirect: None }),
+            Ok(()) => Ok(InvokeOutcome::Ok {
+                message: "Role changed".to_string(),
+                reveal: None,
+                redirect: None,
+            }),
             Err(WriteError::Conflict(msg)) => {
                 let now = self.bound_key(req.entity.as_ref()).await?;
                 if now.revoked {
@@ -176,7 +185,9 @@ impl ApiKeysAdmin {
                 if now.revision == expected {
                     return Err(Error::conflict(msg));
                 }
-                Ok(InvokeOutcome::Conflict { current_revision: now.revision.max(0) as u64 })
+                Ok(InvokeOutcome::Conflict {
+                    current_revision: now.revision.max(0) as u64,
+                })
             }
             Err(e) => Err(write_error(e)),
         }
@@ -185,8 +196,14 @@ impl ApiKeysAdmin {
     async fn revoke(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let name = key_name(req.entity.as_ref())?;
         match self.svc.revoke_key(name).await.map_err(write_error)? {
-            Revoke::Revoked => Ok(InvokeOutcome::Ok { message: "Key revoked".to_string(), reveal: None, redirect: None }),
-            Revoke::AlreadyRevoked => Ok(InvokeOutcome::NoOp { message: format!("Key {name} is already revoked") }),
+            Revoke::Revoked => Ok(InvokeOutcome::Ok {
+                message: "Key revoked".to_string(),
+                reveal: None,
+                redirect: None,
+            }),
+            Revoke::AlreadyRevoked => Ok(InvokeOutcome::NoOp {
+                message: format!("Key {name} is already revoked"),
+            }),
             Revoke::Absent => Err(Error::not_found(format!("{MODULE}: key {name:?} does not exist"))),
         }
     }
@@ -208,7 +225,11 @@ impl ApiKeysAdmin {
             Err(msg) => return Ok(field_error(FIELD_METHODS, msg)),
         };
         match self.svc.create_role(name, &policy).await {
-            Ok(()) => Ok(InvokeOutcome::Ok { message: "Role created".to_string(), reveal: None, redirect: None }),
+            Ok(()) => Ok(InvokeOutcome::Ok {
+                message: "Role created".to_string(),
+                reveal: None,
+                redirect: None,
+            }),
             Err(WriteError::Taken) => Ok(field_error(FIELD_NAME, "a role with this name exists".to_string())),
             Err(e) => Err(write_error(e)),
         }
@@ -225,16 +246,24 @@ impl ApiKeysAdmin {
         let expected = form_revision(req, "editing a policy")?;
         let role = self.bound_role(req.entity.as_ref()).await?;
         if same_methods(&role.policy, &policy) {
-            return Ok(InvokeOutcome::NoOp { message: format!("Role {} already has this policy", role.name) });
+            return Ok(InvokeOutcome::NoOp {
+                message: format!("Role {} already has this policy", role.name),
+            });
         }
         match self.svc.set_role_policy(&role.name, expected, &policy).await {
-            Ok(()) => Ok(InvokeOutcome::Ok { message: "Policy saved".to_string(), reveal: None, redirect: None }),
+            Ok(()) => Ok(InvokeOutcome::Ok {
+                message: "Policy saved".to_string(),
+                reveal: None,
+                redirect: None,
+            }),
             Err(WriteError::Conflict(msg)) => {
                 let now = self.bound_role(req.entity.as_ref()).await?;
                 if now.revision == expected {
                     return Err(Error::conflict(msg));
                 }
-                Ok(InvokeOutcome::Conflict { current_revision: now.revision.max(0) as u64 })
+                Ok(InvokeOutcome::Conflict {
+                    current_revision: now.revision.max(0) as u64,
+                })
             }
             Err(e) => Err(write_error(e)),
         }
@@ -245,9 +274,15 @@ impl ApiKeysAdmin {
     async fn delete_role(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let name = role_name(req.entity.as_ref())?;
         if self.svc.delete_role(name).await.map_err(write_error)? {
-            Ok(InvokeOutcome::Ok { message: "Role deleted".to_string(), reveal: None, redirect: None })
+            Ok(InvokeOutcome::Ok {
+                message: "Role deleted".to_string(),
+                reveal: None,
+                redirect: None,
+            })
         } else {
-            Ok(InvokeOutcome::NoOp { message: format!("Role {name} does not exist") })
+            Ok(InvokeOutcome::NoOp {
+                message: format!("Role {name} does not exist"),
+            })
         }
     }
 }
@@ -494,7 +529,10 @@ pub(crate) fn scopes_cell(policy: &str) -> Cell {
             .into_iter()
     };
     match tags.next() {
-        Some(first) => Cell { more: tags.collect(), ..first },
+        Some(first) => Cell {
+            more: tags.collect(),
+            ..first
+        },
         None => cell(CellKind::Muted, "—"),
     }
 }
@@ -518,8 +556,14 @@ pub(crate) fn roles_body(rows: &[RoleRow]) -> PanelBody {
     let table = DataTable {
         columns: vec![
             column("role", "Role", CellKind::Strong),
-            Column { wrap: true, ..column("scopes", "Scopes", CellKind::Ref) },
-            Column { align: Align::Right, ..column("keys", "Keys", CellKind::Number) },
+            Column {
+                wrap: true,
+                ..column("scopes", "Scopes", CellKind::Ref)
+            },
+            Column {
+                align: Align::Right,
+                ..column("keys", "Keys", CellKind::Number)
+            },
         ],
         rows: rows.iter().map(role_row).collect(),
         page: PageInfo {
@@ -564,7 +608,15 @@ fn contribution(id: &str, order: i32, title: &str) -> ContributionDecl {
     }
 }
 
-fn key_action(id: &str, label: &str, icon: &str, order: i32, min_role: Role, then: Then, implemented: bool) -> ActionDecl {
+fn key_action(
+    id: &str,
+    label: &str,
+    icon: &str,
+    order: i32,
+    min_role: Role,
+    then: Then,
+    implemented: bool,
+) -> ActionDecl {
     ActionDecl {
         id: id.to_string(),
         point: ActionPoint::RowAction(KEY_KIND.to_string()),
@@ -604,7 +656,12 @@ fn role_names(roles: &[RoleRow]) -> Vec<String> {
 
 /// A policy as plain text: `full`, or its methods joined by commas.
 fn policy_text(policy: &str) -> String {
-    policy.split(',').map(str::trim).filter(|m| !m.is_empty()).collect::<Vec<_>>().join(", ")
+    policy
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The create form over the stored roles: the first is the default and its policy the help.
@@ -681,9 +738,7 @@ pub(crate) fn revoke_confirm_for(key: &KeyRow) -> ConfirmSpec {
     };
     ConfirmSpec {
         title: format!("Revoke {}?", key.name),
-        impact: vec![
-            ("Key".to_string(), id),
-        ],
+        impact: vec![("Key".to_string(), id)],
         type_to_confirm: Some(key.name.clone()),
         ..revoke_confirm()
     }
@@ -716,7 +771,12 @@ pub(crate) fn role_form(roles: &[RoleRow], role: Option<&RoleRow>) -> FormSpec {
         default: role.map(|r| r.name.clone()),
         ..field(FIELD_NAME, "Name", FieldKind::String)
     };
-    let picked = role.map(|r| policy_methods(&r.policy).into_iter().map(String::from).collect::<Vec<_>>());
+    let picked = role.map(|r| {
+        policy_methods(&r.policy)
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    });
     // Optional here: a role may hold only typed methods; `compose_policy` is the one rule
     // that a policy names `full` or at least one method.
     let methods = Field {
@@ -815,10 +875,26 @@ pub(crate) fn manifest() -> Manifest {
                 point: ActionPoint::PageHead(PAGE.to_string()),
                 emphasis: Emphasis::Primary,
                 prepare: true,
-                ..key_action(KEY_CREATE, "Create key", "plus", 10, Role::Operator, Then::Form(create_form(&[])), true)
+                ..key_action(
+                    KEY_CREATE,
+                    "Create key",
+                    "plus",
+                    10,
+                    Role::Operator,
+                    Then::Form(create_form(&[])),
+                    true,
+                )
             },
             // NEW: no secret rotation exists.
-            key_action(KEY_ROTATE, "Rotate secret…", "refresh", 10, Role::Operator, Then::Invoke, false),
+            key_action(
+                KEY_ROTATE,
+                "Rotate secret…",
+                "refresh",
+                10,
+                Role::Operator,
+                Then::Invoke,
+                false,
+            ),
             ActionDecl {
                 prepare: true,
                 ..key_action(
@@ -834,18 +910,40 @@ pub(crate) fn manifest() -> Manifest {
             ActionDecl {
                 danger: true,
                 prepare: true,
-                ..key_action(KEY_REVOKE, "Revoke…", "ban", 30, Role::Operator, Then::Confirm(revoke_confirm()), true)
+                ..key_action(
+                    KEY_REVOKE,
+                    "Revoke…",
+                    "ban",
+                    30,
+                    Role::Operator,
+                    Then::Confirm(revoke_confirm()),
+                    true,
+                )
             },
             ActionDecl {
                 point: ActionPoint::PanelTool(ROLES.to_string()),
                 when_empty: true,
                 prepare: true,
-                ..key_action(ROLE_CREATE, "Role", "plus", 10, Role::Admin, Then::Form(role_form(&[], None)), true)
+                ..key_action(
+                    ROLE_CREATE,
+                    "Role",
+                    "plus",
+                    10,
+                    Role::Admin,
+                    Then::Form(role_form(&[], None)),
+                    true,
+                )
             },
             role_action(ROLE_EDIT, "Edit policy…", "edit", 10, Then::Form(role_form(&[], None))),
             ActionDecl {
                 danger: true,
-                ..role_action(ROLE_DELETE, "Delete role…", "trash", 20, Then::Confirm(role_delete_confirm()))
+                ..role_action(
+                    ROLE_DELETE,
+                    "Delete role…",
+                    "trash",
+                    20,
+                    Then::Confirm(role_delete_confirm()),
+                )
             },
         ],
         search: vec![SearchDecl {
@@ -878,7 +976,12 @@ impl Provider for ApiKeysAdmin {
             return Ok(Vec::new());
         }
         let limit = i64::from(req.limit.min(PAGE_SIZE as u32));
-        let rows = self.svc.store.keys_page(Some(q), None, None, None, limit).await.map_err(internal)?;
+        let rows = self
+            .svc
+            .store
+            .keys_page(Some(q), None, None, None, limit)
+            .await
+            .map_err(internal)?;
         Ok(rows.iter().map(search_hit).collect())
     }
 
@@ -906,7 +1009,9 @@ impl Provider for ApiKeysAdmin {
             KEY_CREATE => {
                 let roles = self.svc.store.roles_with_counts().await.map_err(internal)?;
                 if roles.is_empty() {
-                    return Err(Error::conflict(format!("{MODULE}: no role exists; create a role first")));
+                    return Err(Error::conflict(format!(
+                        "{MODULE}: no role exists; create a role first"
+                    )));
                 }
                 Ok(Then::Form(create_form(&roles)))
             }
@@ -918,7 +1023,9 @@ impl Provider for ApiKeysAdmin {
                 let roles = self.svc.store.roles_with_counts().await.map_err(internal)?;
                 Ok(Then::Form(change_role_form(&roles, Some(&key))))
             }
-            KEY_REVOKE => Ok(Then::Confirm(revoke_confirm_for(&self.bound_key(req.entity.as_ref()).await?))),
+            KEY_REVOKE => Ok(Then::Confirm(revoke_confirm_for(
+                &self.bound_key(req.entity.as_ref()).await?,
+            ))),
             ROLE_CREATE => {
                 let roles = self.svc.store.roles_with_counts().await.map_err(internal)?;
                 Ok(Then::Form(role_form(&roles, None)))
@@ -932,7 +1039,9 @@ impl Provider for ApiKeysAdmin {
                     .ok_or_else(|| Error::not_found(format!("{MODULE}: role {name:?} does not exist")))?;
                 Ok(Then::Form(role_form(&roles, Some(role))))
             }
-            ROLE_DELETE => Ok(Then::Confirm(role_delete_confirm_for(&self.bound_role(req.entity.as_ref()).await?))),
+            ROLE_DELETE => Ok(Then::Confirm(role_delete_confirm_for(
+                &self.bound_role(req.entity.as_ref()).await?,
+            ))),
             other => Err(Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
         }
     }

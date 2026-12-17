@@ -70,25 +70,17 @@ fn concrete_quinn_call_errors_preserve_only_connection_loss_as_fatal() {
         (quinn::WriteError::ZeroRttRejected, false, "0-RTT write"),
     ];
     for (error, fatal, name) in write_cases {
-        assert_eq!(
-            matches!(map_write_error(error), Error::Connection(_)),
-            fatal,
-            "{name}"
-        );
+        assert_eq!(matches!(map_write_error(error), Error::Connection(_)), fatal, "{name}");
     }
 
     let read_cases = [
         (
-            quinn::ReadExactError::ReadError(quinn::ReadError::ConnectionLost(
-                quinn::ConnectionError::LocallyClosed,
-            )),
+            quinn::ReadExactError::ReadError(quinn::ReadError::ConnectionLost(quinn::ConnectionError::LocallyClosed)),
             true,
             "read connection lost",
         ),
         (
-            quinn::ReadExactError::ReadError(quinn::ReadError::Reset(
-                quinn::VarInt::from_u32(9),
-            )),
+            quinn::ReadExactError::ReadError(quinn::ReadError::Reset(quinn::VarInt::from_u32(9))),
             false,
             "peer reset",
         ),
@@ -110,11 +102,7 @@ fn concrete_quinn_call_errors_preserve_only_connection_loss_as_fatal() {
         ),
     ];
     for (error, fatal, name) in read_cases {
-        assert_eq!(
-            matches!(map_read_error(error), Error::Connection(_)),
-            fatal,
-            "{name}"
-        );
+        assert_eq!(matches!(map_read_error(error), Error::Connection(_)), fatal, "{name}");
     }
 }
 
@@ -191,12 +179,21 @@ async fn internal_connection_is_live_in_the_edge_ledger_on_both_ends_until_each_
     let endpoint = client._endpoint.clone();
     let port = endpoint.local_addr().unwrap().port();
     assert!(edge.is_live(client_id), "the dialed connection is not live");
-    assert!(edge.live_remote_ports().contains(&port), "the accepted connection is not live");
+    assert!(
+        edge.live_remote_ports().contains(&port),
+        "the accepted connection is not live"
+    );
 
     client.close();
     drop(client);
-    assert!(!edge.is_live(client_id), "the dropped client's connection is still live");
+    assert!(
+        !edge.is_live(client_id),
+        "the dropped client's connection is still live"
+    );
     running.shutdown(Duration::from_secs(30)).await;
-    assert!(!edge.live_remote_ports().contains(&port), "the ended accepted connection is still live");
+    assert!(
+        !edge.live_remote_ports().contains(&port),
+        "the ended accepted connection is still live"
+    );
     drop(endpoint);
 }

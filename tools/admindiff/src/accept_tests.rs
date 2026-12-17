@@ -12,7 +12,10 @@ fn comments_and_blank_lines_are_skipped_and_the_last_bar_splits() {
     let entries = parse(src).expect("parses");
     assert_eq!(
         entries,
-        BTreeMap::from([("frame div.app: mock-only a | b".to_string(), "data difference: two bars".to_string())])
+        BTreeMap::from([(
+            "frame div.app: mock-only a | b".to_string(),
+            "data difference: two bars".to_string()
+        )])
     );
 }
 
@@ -20,8 +23,15 @@ fn comments_and_blank_lines_are_skipped_and_the_last_bar_splits() {
 fn an_entry_without_a_reason_is_an_error() {
     assert_eq!(err("frame div.app: mock-only a"), "line 1: no \" | <reason>\"");
     // The line is trimmed first, so a bare ` | ` at its end leaves no separator at all.
-    assert_eq!(err("# c\nframe div.app: mock-only a |   "), "line 2: no \" | <reason>\"");
-    assert_eq!(err("frame div.app: mock-only a|reason"), "line 1: no \" | <reason>\"", "the bar needs its spaces");
+    assert_eq!(
+        err("# c\nframe div.app: mock-only a |   "),
+        "line 2: no \" | <reason>\""
+    );
+    assert_eq!(
+        err("frame div.app: mock-only a|reason"),
+        "line 1: no \" | <reason>\"",
+        "the bar needs its spaces"
+    );
 }
 
 #[test]
@@ -33,8 +43,10 @@ fn a_duplicate_entry_is_an_error_and_every_problem_is_listed() {
 #[test]
 fn judge_sorts_differences_into_accepted_unaccepted_and_stale() {
     let diffs: BTreeSet<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
-    let accept: BTreeMap<String, String> =
-        [("a", "why"), ("z", "fixed long ago")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let accept: BTreeMap<String, String> = [("a", "why"), ("z", "fixed long ago")]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
     let v = judge(&diffs, &accept);
     assert_eq!(v.accepted, ["a"]);
     assert_eq!(v.unaccepted, ["b", "c"]);
@@ -62,7 +74,10 @@ fn the_committed_accept_files_parse() {
 #[test]
 fn a_printed_hint_is_not_part_of_the_key() {
     let entries = parse("x: mock-only tr#ab (\"failed · m-1\") | reason").expect("parses");
-    assert_eq!(entries, BTreeMap::from([("x: mock-only tr#ab".to_string(), "reason".to_string())]));
+    assert_eq!(
+        entries,
+        BTreeMap::from([("x: mock-only tr#ab".to_string(), "reason".to_string())])
+    );
 }
 
 #[test]

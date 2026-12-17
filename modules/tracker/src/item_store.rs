@@ -36,7 +36,11 @@ pub(crate) struct NewItem {
 /// What [`create`] answers.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Created {
-    Item { id: String, key: String, at: String },
+    Item {
+        id: String,
+        key: String,
+        at: String,
+    },
     /// Open items the new one may duplicate; nothing was written.
     Similar(Vec<Candidate>),
     /// A user of the write is deleted.
@@ -48,7 +52,10 @@ pub(crate) enum Created {
     /// The claim token names no unlapsed claim of the actor on an item it reads.
     NoClaim,
     /// `what` is no live row; `live` lists the live ones, empty when there are none.
-    Refused { what: Refusal, live: String },
+    Refused {
+        what: Refusal,
+        live: String,
+    },
     /// A status `tracker.create_item` does not answer.
     Unexpected(String),
 }
@@ -199,7 +206,10 @@ pub(crate) enum Written {
     NoClaim,
     /// A release without the token by neither the `claimed_for` user nor a project admin.
     NotYours,
-    Refused { what: Refusal, live: String },
+    Refused {
+        what: Refusal,
+        live: String,
+    },
     Unexpected(String),
 }
 
@@ -219,7 +229,12 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
     let detail: Option<String> = row.get(1);
     let detail = detail.unwrap_or_default();
     match status.as_str() {
-        "ok" => Written::Item(Box::new(ItemRow::from_row(row, 2, key.to_string(), project.to_string()))),
+        "ok" => Written::Item(Box::new(ItemRow::from_row(
+            row,
+            2,
+            key.to_string(),
+            project.to_string(),
+        ))),
         "purged" => Written::Purged(detail),
         "gone" => Written::Gone,
         "stale" => match detail.parse() {
@@ -244,7 +259,8 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
 }
 
 /// `tracker.set_item_fields`'s call (`item_write_schema.rs`).
-const SET_FIELDS_SQL: &str = "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
+const SET_FIELDS_SQL: &str =
+    "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
                NULLIF($6, ''), NULLIF($7, ''), NULLIF($8::text[], '{}'), NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, \
                NULLIF($11, '')::uuid, $12::text[], $13::uuid, NULLIF($14, '')::uuid, $15, $16::text[], $17::bigint[], \
                $18, $19::text[]::uuid[])";
@@ -281,7 +297,12 @@ pub(crate) async fn set_fields(pipe: &Pipe, write: &FieldsWrite, key: &str, proj
 }
 
 /// [`set_fields`] inside the caller's transaction, after the locks it took (`plan_step_guard.rs`).
-pub(crate) async fn set_fields_in(tx: &Transaction<'_>, write: &FieldsWrite, key: &str, project: &str) -> Result<Written, Error> {
+pub(crate) async fn set_fields_in(
+    tx: &Transaction<'_>,
+    write: &FieldsWrite,
+    key: &str,
+    project: &str,
+) -> Result<Written, Error> {
     let params = fields_params(write);
     let types: Vec<Type> = params.iter().map(|(_, ty)| ty.clone()).collect();
     let statement = tx.prepare_typed(SET_FIELDS_SQL, &types).await.map_err(Error::Db)?;
@@ -362,10 +383,19 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
     let status: String = row.get(0);
     let detail: Option<String> = row.get(1);
     Ok(match status.as_str() {
-        "ok" => Created::Item { id: row.get(2), key: row.get(3), at: row.get(4) },
+        "ok" => Created::Item {
+            id: row.get(2),
+            key: row.get(3),
+            at: row.get(4),
+        },
         "similar" => Created::Similar(
             rows.iter()
-                .map(|row| Candidate { key: row.get(3), title: row.get(5), state: row.get(6), score: row.get(7) })
+                .map(|row| Candidate {
+                    key: row.get(3),
+                    title: row.get(5),
+                    state: row.get(6),
+                    score: row.get(7),
+                })
                 .collect(),
         ),
         "purged" => Created::Purged(detail.unwrap_or_default()),
@@ -373,7 +403,10 @@ pub(crate) async fn create(pipe: &Pipe, new: &NewItem) -> Result<Created, Error>
         "pending" => Created::Pending,
         "claim" => Created::NoClaim,
         other => match refusal(other) {
-            Some(what) => Created::Refused { what, live: detail.unwrap_or_default() },
+            Some(what) => Created::Refused {
+                what,
+                live: detail.unwrap_or_default(),
+            },
             None => Created::Unexpected(status),
         },
     })
@@ -447,7 +480,10 @@ pub(crate) async fn list(
         .iter()
         .map(|row| {
             let n: i64 = row.get(0);
-            (n, ItemRow::from_row(row, 1, format!("{}-{n}", project.key), project.id.clone()))
+            (
+                n,
+                ItemRow::from_row(row, 1, format!("{}-{n}", project.key), project.id.clone()),
+            )
         })
         .collect())
 }
@@ -457,7 +493,10 @@ pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Opt
     let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, c.* \
                FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id \
                CROSS JOIN LATERAL tracker.item_columns(i.id) c WHERE p.key = $1 AND i.n = $2";
-    let Some(row) = pipe.query_opt(sql, &[(&project_key, Type::TEXT), (&n, Type::INT8)]).await? else {
+    let Some(row) = pipe
+        .query_opt(sql, &[(&project_key, Type::TEXT), (&n, Type::INT8)])
+        .await?
+    else {
         return Ok(None);
     };
     let project = ProjectRow::from_row(&row);

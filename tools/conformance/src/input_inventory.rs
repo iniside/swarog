@@ -4,10 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context as _, Result};
-use syn::{
-    Attribute, Fields, GenericArgument, Item, ItemEnum, ItemStruct, ItemTrait, PathArguments, TraitItem,
-    Type,
-};
+use syn::{Attribute, Fields, GenericArgument, Item, ItemEnum, ItemStruct, ItemTrait, PathArguments, TraitItem, Type};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Exposure {
@@ -66,8 +63,8 @@ type Types = BTreeMap<String, Shape>;
 /// Rust primitives, which by construction carry no caller-supplied text. This is a
 /// closed category, not a hand-maintained decision list.
 const SCALAR_TYPES: &[&str] = &[
-    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
-    "u64", "u128", "usize",
+    "bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
+    "usize",
 ];
 
 /// One NON-primitive request type the traversal deliberately stops at.
@@ -137,10 +134,7 @@ pub fn discover(workspace_root: &Path) -> Result<BTreeSet<InputKey>> {
             .with_context(|| format!("read contract sources {}", src.display()))?;
         let sources = files
             .iter()
-            .map(|path| {
-                std::fs::read_to_string(path)
-                    .with_context(|| format!("read RPC contract {}", path.display()))
-            })
+            .map(|path| std::fs::read_to_string(path).with_context(|| format!("read RPC contract {}", path.display())))
             .collect::<Result<Vec<_>>>()?;
         let discovered = discover_sources(&sources, root)
             .with_context(|| format!("discover request fields under {}", src.display()))?;
@@ -247,9 +241,7 @@ fn walk_items<'a>(
                 continue;
             }
             Item::Macro(mac)
-                if root == ContractRoot::ControlPlane
-                    && mac.ident.is_none()
-                    && mac.mac.path.is_ident("variants") =>
+                if root == ContractRoot::ControlPlane && mac.ident.is_none() && mac.mac.path.is_ident("variants") =>
             {
                 let item = variants_enum(&mac.mac)?;
                 (item.ident.to_string(), parse_enum(&item))
@@ -415,10 +407,7 @@ fn collect_type(
     if written == JSON_VALUE_TYPE {
         return record(method, field, exposure, out);
     }
-    if OPAQUE_REQUEST_TYPES
-        .iter()
-        .any(|opaque| opaque.name == written)
-    {
+    if OPAQUE_REQUEST_TYPES.iter().any(|opaque| opaque.name == written) {
         return Ok(());
     }
     bail!(
@@ -610,12 +599,7 @@ fn lower_camel(snake: &str) -> String {
 }
 
 pub fn render_key(key: &InputKey) -> String {
-    format!(
-        "{}\t{}\t{}",
-        key.wire_method,
-        key.wire_field_name,
-        key.exposure.label()
-    )
+    format!("{}\t{}\t{}", key.wire_method, key.wire_field_name, key.exposure.label())
 }
 
 pub fn render_golden(keys: &BTreeSet<InputKey>) -> String {

@@ -7,8 +7,8 @@
 use super::*;
 
 use crate::guest::{is_minted_subject, mint_ticket, MAX_GUEST_CREDENTIAL_BYTES};
-use crate::secret::digest as secret_hash;
 use crate::providers::{Providers, GUEST};
+use crate::secret::digest as secret_hash;
 use crate::store::Store;
 
 // ============================================================================
@@ -192,7 +192,10 @@ async fn wrong_secret_is_unauthorized() {
     let (subject, _secret) = minted.device_secret.split_once('.').unwrap();
     let wrong = format!("{subject}.not-the-real-secret");
 
-    let e = svc.login_federated(GUEST.to_string(), wrong, test_client()).await.unwrap_err();
+    let e = svc
+        .login_federated(GUEST.to_string(), wrong, test_client())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Unauthorized);
 
     cleanup_user(&pool, &minted.user_id).await;
@@ -278,18 +281,20 @@ async fn stored_digest_cannot_be_replayed_as_the_secret() {
     let (subject, secret) = minted.device_secret.split_once('.').unwrap();
     let digest = secret_hash(secret);
 
-    let (stored_digest,): (Option<String>,) = sqlx::query_as(
-        "SELECT secret_hash FROM accounts.identities WHERE provider = 'guest' AND subject = $1",
-    )
-    .bind(subject)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (stored_digest,): (Option<String>,) =
+        sqlx::query_as("SELECT secret_hash FROM accounts.identities WHERE provider = 'guest' AND subject = $1")
+            .bind(subject)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(stored_digest.as_deref(), Some(digest.as_str()));
 
     let identity = svc.me(Identity::user(minted.user_id.clone())).await.unwrap();
     assert!(
-        identity.identities.iter().all(|i| i.provider != "guest" || i.subject == subject),
+        identity
+            .identities
+            .iter()
+            .all(|i| i.provider != "guest" || i.subject == subject),
         "me() must never carry the secret, only provider/subject"
     );
 
@@ -324,13 +329,12 @@ async fn returning_guest_login_preserves_the_stored_digest_across_replays() {
         .expect("second login with the same ticket must succeed");
     assert_eq!(second.user_id, minted.user_id);
 
-    let (digest_after_second,): (Option<String>,) = sqlx::query_as(
-        "SELECT secret_hash FROM accounts.identities WHERE provider = 'guest' AND subject = $1",
-    )
-    .bind(subject)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (digest_after_second,): (Option<String>,) =
+        sqlx::query_as("SELECT secret_hash FROM accounts.identities WHERE provider = 'guest' AND subject = $1")
+            .bind(subject)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         digest_after_second.as_deref(),
         Some(expected_digest.as_str()),
@@ -354,11 +358,17 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
     let (_ctx, svc) = wired_with_guest(&pool).await;
     let client = insert_client(&pool, &[accountsapi::grant_types::GUEST]).await;
     let email = format!("gonly-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email.clone(), "pw".into(), "GOnly".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email.clone(), "pw".into(), "GOnly".into(), test_client())
+        .await
+        .unwrap();
 
     let minted = svc.create_guest(client.clone()).await;
     let replayed = match &minted {
-        Ok(m) => Some(svc.login_federated(GUEST.to_string(), m.device_secret.clone(), client.clone()).await),
+        Ok(m) => Some(
+            svc.login_federated(GUEST.to_string(), m.device_secret.clone(), client.clone())
+                .await,
+        ),
         Err(_) => None,
     };
     let password = svc.login(email, "pw".into(), client.clone()).await;
@@ -377,12 +387,11 @@ async fn a_guest_only_client_serves_guests_but_not_passwords() {
 
 /// Refresh rows and token families of `user_id`.
 async fn token_rows(pool: &PgPool, user_id: &str) -> (i64, Vec<String>) {
-    let refresh: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let refresh: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     let families: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM accounts.token_families WHERE user_id = $1::uuid")
             .bind(user_id)
@@ -437,8 +446,15 @@ async fn a_client_without_the_refresh_grant_mints_no_refresh_token() {
         "a family with no refresh row is pruned once its access expires"
     );
     let e = empty_refresh.unwrap_err();
-    assert_eq!(e.status, opsapi::Status::Unauthorized, "refresh of an empty token: {e:?}");
-    assert!(!held.refresh_token.is_empty(), "a client with the grant still gets a refresh token");
+    assert_eq!(
+        e.status,
+        opsapi::Status::Unauthorized,
+        "refresh of an empty token: {e:?}"
+    );
+    assert!(
+        !held.refresh_token.is_empty(),
+        "a client with the grant still gets a refresh token"
+    );
     assert_eq!(held_refresh_rows, 1);
     rotated.unwrap();
 }
@@ -457,7 +473,10 @@ async fn a_login_without_a_refresh_token_is_last_seen_and_counted_active() {
     let guest = svc.create_guest(bare.clone()).await.unwrap();
     let row = svc.store.user_row(&guest.user_id).await.unwrap();
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").execute(&mut *tx).await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let with_guest = svc.store.active_users_24h_tx(&mut tx).await.unwrap();
     sqlx::query(
         "UPDATE accounts.token_families \
@@ -482,7 +501,11 @@ async fn a_login_without_a_refresh_token_is_last_seen_and_counted_active() {
         (0..crate::store::access_expires_in_secs()).contains(&secs),
         "last seen counts from the mint, not from the access expiry: {secs}"
     );
-    assert_eq!(with_guest - without_guest, 1, "the guest's login counts as active in the last 24 hours");
+    assert_eq!(
+        with_guest - without_guest,
+        1,
+        "the guest's login counts as active in the last 24 hours"
+    );
 }
 
 /// A client without the guest grant mints no guest and logs no guest back in; an
@@ -496,8 +519,12 @@ async fn a_client_without_the_guest_grant_serves_no_guest() {
     let minted = svc.create_guest(test_client()).await.unwrap();
 
     let refused_mint = svc.create_guest(client.clone()).await;
-    let refused_login = svc.login_federated(GUEST.to_string(), minted.device_secret.clone(), client.clone()).await;
-    let unknown_login = svc.login_federated(GUEST.to_string(), minted.device_secret.clone(), unknown).await;
+    let refused_login = svc
+        .login_federated(GUEST.to_string(), minted.device_secret.clone(), client.clone())
+        .await;
+    let unknown_login = svc
+        .login_federated(GUEST.to_string(), minted.device_secret.clone(), unknown)
+        .await;
     if let Ok(m) = &refused_mint {
         cleanup_user(&pool, &m.user_id).await;
     }

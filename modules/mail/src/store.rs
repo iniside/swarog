@@ -1,9 +1,6 @@
 use sqlx::PgConnection;
 
-use mailevents::{
-    MAX_ADDRESS_BYTES, MAX_BODY_BYTES, MAX_IDEMPOTENCY_KEY_BYTES, MAX_KIND_BYTES,
-    MAX_SUBJECT_BYTES,
-};
+use mailevents::{MAX_ADDRESS_BYTES, MAX_BODY_BYTES, MAX_IDEMPOTENCY_KEY_BYTES, MAX_KIND_BYTES, MAX_SUBJECT_BYTES};
 use opsapi::Error;
 
 use crate::service::NewMail;
@@ -70,8 +67,7 @@ pub(crate) const IDEMPOTENCY_KEY: ColumnCap = ColumnCap {
     constraint: "mail_outbox_key_len_check",
 };
 
-pub(crate) const COLUMN_CAPS: &[&ColumnCap] =
-    &[&RECIPIENT, &SUBJECT, &BODY, &KIND, &IDEMPOTENCY_KEY];
+pub(crate) const COLUMN_CAPS: &[&ColumnCap] = &[&RECIPIENT, &SUBJECT, &BODY, &KIND, &IDEMPOTENCY_KEY];
 
 impl ColumnCap {
     /// `Status::Invalid` — one message's data quality, which the durable handler answers
@@ -97,10 +93,7 @@ pub(crate) fn cap_from_db_error(e: &sqlx::Error) -> Option<&'static ColumnCap> {
         return None;
     }
     let constraint = db.constraint()?;
-    COLUMN_CAPS
-        .iter()
-        .copied()
-        .find(|cap| cap.constraint == constraint)
+    COLUMN_CAPS.iter().copied().find(|cap| cap.constraint == constraint)
 }
 
 /// What the unique `idempotency_key` did with one enqueue. `Conflict` exists because a
@@ -166,11 +159,7 @@ impl Store {
     /// message already owns this key — and the re-read runs on the SAME connection, so it
     /// sees the caller's own uncommitted rows (a request replayed twice inside one
     /// transaction) as well as committed ones.
-    pub(crate) async fn enqueue_tx(
-        &self,
-        conn: &mut PgConnection,
-        m: &NewMail<'_>,
-    ) -> Result<Enqueued, sqlx::Error> {
+    pub(crate) async fn enqueue_tx(&self, conn: &mut PgConnection, m: &NewMail<'_>) -> Result<Enqueued, sqlx::Error> {
         let inserted: Option<(String,)> = sqlx::query_as(
             "INSERT INTO mail.outbox (idempotency_key, recipient, subject, body, kind) \
              VALUES ($1, $2, $3, $4, $5) \
@@ -215,15 +204,13 @@ impl Store {
         .bind(idempotency_key)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(
-            row.map(|(recipient, subject, body, kind, state)| ExistingMail {
-                recipient,
-                subject,
-                body,
-                kind,
-                state,
-            }),
-        )
+        Ok(row.map(|(recipient, subject, body, kind, state)| ExistingMail {
+            recipient,
+            subject,
+            body,
+            kind,
+            state,
+        }))
     }
 }
 
@@ -382,10 +369,7 @@ impl Store {
     /// because the earliest pending row may be leased or backed off into the future —
     /// what the gauge reports is how overdue the outbox's head is, and `0` means nothing
     /// is due.
-    pub(crate) async fn gauges_tx(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<OutboxGauges, sqlx::Error> {
+    pub(crate) async fn gauges_tx(&self, conn: &mut PgConnection) -> Result<OutboxGauges, sqlx::Error> {
         let (parked, overdue): (i64, f64) = sqlx::query_as(
             "SELECT \
                (SELECT count(*) FROM mail.outbox WHERE state = 'parked'), \
@@ -470,10 +454,7 @@ pub(crate) struct OutboxListRow {
 type ListRow = (String, String, String, String, i32, Option<String>, Option<i64>, i64);
 
 impl Store {
-    pub(crate) async fn stats_tx(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<OutboxStats, sqlx::Error> {
+    pub(crate) async fn stats_tx(&self, conn: &mut PgConnection) -> Result<OutboxStats, sqlx::Error> {
         let (pending, retrying, parked, sent_24h): (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT p.fresh, p.retrying, \
                (SELECT count(*) FROM mail.outbox WHERE state = 'parked'), \
@@ -574,11 +555,7 @@ impl Store {
     /// The `state = 'parked'` leg is the whole guard: a row that moved (cancelled, or
     /// requeued by another operator) matches zero rows, which the caller reports as a
     /// stale form rather than silently resetting a row it never showed.
-    pub(crate) async fn requeue_parked_tx(
-        &self,
-        conn: &mut PgConnection,
-        id: &str,
-    ) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn requeue_parked_tx(&self, conn: &mut PgConnection, id: &str) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(
             "UPDATE mail.outbox \
                 SET state = 'pending', attempts = 0, generation = generation + 1, \
@@ -627,10 +604,9 @@ impl Store {
         .execute(&mut *conn)
         .await?
         .rows_affected() as i64;
-        let (still_parked,): (i64,) =
-            sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE state = 'parked'")
-                .fetch_one(&mut *conn)
-                .await?;
+        let (still_parked,): (i64,) = sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE state = 'parked'")
+            .fetch_one(&mut *conn)
+            .await?;
         Ok((moved, still_parked))
     }
 
@@ -648,11 +624,7 @@ impl Store {
     ///
     /// A row that moved (sent, parked, cancelled) or never failed matches zero rows, which
     /// the caller reports as a stale form.
-    pub(crate) async fn retry_now_tx(
-        &self,
-        conn: &mut PgConnection,
-        id: &str,
-    ) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn retry_now_tx(&self, conn: &mut PgConnection, id: &str) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(
             "UPDATE mail.outbox \
                 SET next_attempt_at = now(), generation = generation + 1, updated_at = now() \
@@ -696,11 +668,7 @@ impl Store {
     ///
     /// `body` is NOT blanked, for the reason [`Store::cancel_pending_tx`] gives; `last_error`
     /// stays as the record of why it was parked. Any other state matches zero rows.
-    pub(crate) async fn cancel_parked_tx(
-        &self,
-        conn: &mut PgConnection,
-        id: &str,
-    ) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn cancel_parked_tx(&self, conn: &mut PgConnection, id: &str) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(
             "UPDATE mail.outbox \
                 SET state = 'cancelled', updated_at = now() \
@@ -721,11 +689,7 @@ impl Store {
     /// from the duplicate-vs-conflict comparison, so blanking a cancelled row would make a
     /// durable replay of that request compare `"" != body`, answer `Conflict`, and drop
     /// the message while reporting the operator's own cancel as a producer bug.
-    pub(crate) async fn cancel_pending_tx(
-        &self,
-        conn: &mut PgConnection,
-        id: &str,
-    ) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn cancel_pending_tx(&self, conn: &mut PgConnection, id: &str) -> Result<u64, sqlx::Error> {
         let done = sqlx::query(
             "UPDATE mail.outbox \
                 SET state = 'cancelled', updated_at = now() \

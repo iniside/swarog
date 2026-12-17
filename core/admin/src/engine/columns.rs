@@ -29,8 +29,14 @@ pub(crate) enum ColumnOutcome {
 /// The distinct ids of `table`'s rows whose entity is of `kind`, in first-row order.
 pub(crate) fn refs(table: &DataTable, kind: &str) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
-    let ids = table.rows.iter().filter_map(|r| r.entity.as_ref()).filter(|e| e.kind == kind);
-    ids.filter(|e| seen.insert(e.id.as_str())).map(|e| e.id.clone()).collect()
+    let ids = table
+        .rows
+        .iter()
+        .filter_map(|r| r.entity.as_ref())
+        .filter(|e| e.kind == kind);
+    ids.filter(|e| seen.insert(e.id.as_str()))
+        .map(|e| e.id.clone())
+        .collect()
 }
 
 /// Calls every `EntityListColumn` of `kind` concurrently, each column under its own deadline, with
@@ -48,7 +54,9 @@ pub(crate) async fn fan_out(
         return Vec::new();
     }
     let decls = snapshot.contributions(|pt| matches!(pt, Point::EntityListColumn { kind: k, .. } if k == kind));
-    let allowed = decls.into_iter().filter(|(_, decl)| roles::allows(operator, decl.min_role));
+    let allowed = decls
+        .into_iter()
+        .filter(|(_, decl)| roles::allows(operator, decl.min_role));
     let calls = allowed.filter_map(|(module, decl)| {
         let Point::EntityListColumn { label, align, .. } = &decl.point else {
             return None;
@@ -62,7 +70,12 @@ pub(crate) async fn fan_out(
             if let ColumnOutcome::Failed(why) = &outcome {
                 tracing::warn!(module = %module, contribution = %decl.id, %why, "admin: a list column failed");
             }
-            ListColumn { module: module.to_string(), label: label.clone(), align: *align, outcome }
+            ListColumn {
+                module: module.to_string(),
+                label: label.clone(),
+                align: *align,
+                outcome,
+            }
         })
     });
     futures::future::join_all(calls).await

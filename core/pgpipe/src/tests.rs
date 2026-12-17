@@ -49,7 +49,10 @@ async fn concurrent_calls_on_one_client_share_socket_writes() {
     assert_eq!(answers, (1..=64).collect::<Vec<i64>>());
     let concurrent_writes = counters.socket_writes.load(Ordering::Relaxed) - writes;
     assert_eq!(counters.statements.load(Ordering::Relaxed) - statements, 64);
-    assert!(concurrent_writes <= 8, "64 concurrent statements took {concurrent_writes} writes");
+    assert!(
+        concurrent_writes <= 8,
+        "64 concurrent statements took {concurrent_writes} writes"
+    );
 
     let writes = counters.socket_writes.load(Ordering::Relaxed);
     for n in 0..64 {
@@ -82,8 +85,7 @@ async fn failing_statement_leaves_the_next_pipelined_one_intact() {
     let writes = pipe.counters().socket_writes.load(Ordering::Relaxed);
     let bad_params = [(&"not-a-uuid" as _, Type::TEXT)];
     let good_params = [(&id as _, Type::TEXT)];
-    let (bad, good) =
-        tokio::join!(pipe.query_one(sql, &bad_params), pipe.query_one(sql, &good_params));
+    let (bad, good) = tokio::join!(pipe.query_one(sql, &bad_params), pipe.query_one(sql, &good_params));
     assert_eq!(pipe.counters().socket_writes.load(Ordering::Relaxed) - writes, 1);
     assert_eq!(bad.unwrap_err().code(), Some(&SqlState::INVALID_TEXT_REPRESENTATION));
     assert_eq!(good.unwrap().get::<_, String>(0), id);
@@ -120,8 +122,12 @@ async fn dropped_transaction_rolls_back_and_releases_its_lock() {
     {
         let mut conn = pipe.transaction().await.unwrap();
         let tx = conn.transaction().await.unwrap();
-        tx.execute("SELECT pg_advisory_xact_lock($1)", &[&LOCK_KEY]).await.unwrap();
-        tx.execute("CREATE TEMP TABLE pgpipe_rollback_probe (id int)", &[]).await.unwrap();
+        tx.execute("SELECT pg_advisory_xact_lock($1)", &[&LOCK_KEY])
+            .await
+            .unwrap();
+        tx.execute("CREATE TEMP TABLE pgpipe_rollback_probe (id int)", &[])
+            .await
+            .unwrap();
     }
 
     let conn = pipe.transaction().await.unwrap();
@@ -170,7 +176,10 @@ async fn session_timeouts_are_set_at_connect() {
 #[tokio::test]
 async fn statement_over_the_timeout_is_cancelled_and_the_client_lives_on() {
     let Some(_db) = testdb::test_pool().await else { return };
-    let config = Config { statement_timeout: Duration::from_millis(100), ..config(1, 1) };
+    let config = Config {
+        statement_timeout: Duration::from_millis(100),
+        ..config(1, 1)
+    };
     let pipe = Pipe::new(&testdb::dsn(), config).unwrap();
     let err = pipe.query_one("SELECT pg_sleep(5)::text", &[]).await.unwrap_err();
     assert_eq!(err.code(), Some(&SqlState::QUERY_CANCELED), "{err}");
@@ -184,8 +193,13 @@ async fn statements_counts_every_call_the_server_answered() {
     let Some(pipe) = live_pipe(1, 1).await else { return };
     assert_eq!(add_one(&pipe, 0).await, 1);
     let statements = pipe.counters().statements.load(Ordering::Relaxed);
-    let refused = pipe.query_one("SELECT $1::int8 + $2::int8", &[(&1i64, Type::INT8)]).await;
-    assert!(matches!(&refused, Err(Error::Db(e)) if e.as_db_error().is_none()), "{refused:?}");
+    let refused = pipe
+        .query_one("SELECT $1::int8 + $2::int8", &[(&1i64, Type::INT8)])
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Db(e)) if e.as_db_error().is_none()),
+        "{refused:?}"
+    );
     assert_eq!(pipe.counters().statements.load(Ordering::Relaxed), statements);
     let failed = pipe.query_one("SELECT 1 / $1::int8", &[(&0i64, Type::INT8)]).await;
     assert_eq!(failed.unwrap_err().code(), Some(&SqlState::DIVISION_BY_ZERO));
@@ -251,13 +265,22 @@ fn collectors_read_the_counters_on_every_scrape() {
             .iter()
             .flat_map(|c| c.collect())
             .filter(|family| family.get_name().ends_with("_total"))
-            .map(|family| (family.get_name().to_string(), family.get_metric()[0].get_counter().get_value()))
+            .map(|family| {
+                (
+                    family.get_name().to_string(),
+                    family.get_metric()[0].get_counter().get_value(),
+                )
+            })
             .collect()
     };
     let names: Vec<String> = read(&pipe).into_iter().map(|(name, _)| name).collect();
     assert_eq!(
         names,
-        ["pgpipe_socket_writes_total", "pgpipe_statements_total", "pgpipe_dials_total"]
+        [
+            "pgpipe_socket_writes_total",
+            "pgpipe_statements_total",
+            "pgpipe_dials_total"
+        ]
     );
     pipe.counters().statements.fetch_add(7, Ordering::Relaxed);
     assert_eq!(read(&pipe)[1].1, 7.0);
@@ -322,10 +345,19 @@ fn zero_clients_is_a_config_error() {
 fn sub_millisecond_session_timeouts_are_config_errors() {
     let dsn = "postgres://u@localhost/db?sslmode=disable";
     for timeout in [Duration::ZERO, Duration::from_micros(999)] {
-        let lock = Config { lock_timeout: timeout, ..config(1, 1) };
+        let lock = Config {
+            lock_timeout: timeout,
+            ..config(1, 1)
+        };
         assert!(matches!(Pipe::new(dsn, lock), Err(Error::Config(_))), "{timeout:?}");
-        let statement = Config { statement_timeout: timeout, ..config(1, 1) };
-        assert!(matches!(Pipe::new(dsn, statement), Err(Error::Config(_))), "{timeout:?}");
+        let statement = Config {
+            statement_timeout: timeout,
+            ..config(1, 1)
+        };
+        assert!(
+            matches!(Pipe::new(dsn, statement), Err(Error::Config(_))),
+            "{timeout:?}"
+        );
     }
 }
 
@@ -346,7 +378,10 @@ async fn dial_abandoned_by_its_waiter_ends_at_its_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let dsn = format!("postgres://u@127.0.0.1:{port}/db?sslmode=disable");
-    let config = Config { connect_timeout: Duration::from_millis(200), ..config(1, 1) };
+    let config = Config {
+        connect_timeout: Duration::from_millis(200),
+        ..config(1, 1)
+    };
     let pipe = Pipe::new(&dsn, config).unwrap();
     let mut first = tokio::select! {
         _ = pipe.query_one("SELECT 1", &[]) => panic!("the listener never answers"),
@@ -362,23 +397,38 @@ async fn dial_abandoned_by_its_waiter_ends_at_its_deadline() {
         let pipe = pipe.clone();
         async move { pipe.query_one("SELECT 1", &[]).await.err() }
     });
-    let _held = timeout(HANG_GUARD, listener.accept()).await.expect("a fresh dial").unwrap();
+    let _held = timeout(HANG_GUARD, listener.accept())
+        .await
+        .expect("a fresh dial")
+        .unwrap();
     let err = second.await.unwrap().expect("the listener never answers");
-    assert!(matches!(&err, Error::Dial(e) if matches!(**e, DialError::Timeout(_))), "{err}");
+    assert!(
+        matches!(&err, Error::Dial(e) if matches!(**e, DialError::Timeout(_))),
+        "{err}"
+    );
     assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 2);
 }
 
 #[test]
 fn dial_task_ended_without_settling_frees_its_slot() {
     let pipe = Pipe::unreachable();
-    let first = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let first = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     first.block_on(async { assert!(pipe.client().now_or_never().is_none()) });
     drop(first);
-    let second = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let second = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let err = match second.block_on(pipe.client()) {
         Ok(_) => panic!("the unreachable DSN never dials"),
         Err(err) => err,
     };
-    assert!(matches!(&err, Error::Dial(e) if !matches!(**e, DialError::Task(_))), "{err}");
+    assert!(
+        matches!(&err, Error::Dial(e) if !matches!(**e, DialError::Task(_))),
+        "{err}"
+    );
     assert_eq!(pipe.counters().dials.load(Ordering::Relaxed), 1);
 }

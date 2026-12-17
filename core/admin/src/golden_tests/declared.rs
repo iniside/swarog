@@ -7,7 +7,10 @@ fn golden_renders_convert_every_drawn_enum_variant() {
     let env = render::env().expect("templates compile");
     let record = seen_in(&cases(&env));
     if let Err(problems) = check_declared(controlplane::declared_enums(), &record) {
-        panic!("declared enums against the golden renders:\n  {}", problems.join("\n  "));
+        panic!(
+            "declared enums against the golden renders:\n  {}",
+            problems.join("\n  ")
+        );
     }
 }
 
@@ -16,7 +19,10 @@ fn seen_in(cases: &[Case]) -> render::seen::Record {
     let mut out = render::seen::Record::new();
     for (name, converted) in cases.iter().flat_map(|c| &c.seen) {
         out.entry(*name)
-            .or_insert_with(|| render::seen::Converted { declared: converted.declared, converted: BTreeSet::new() })
+            .or_insert_with(|| render::seen::Converted {
+                declared: converted.declared,
+                converted: BTreeSet::new(),
+            })
             .converted
             .extend(&converted.converted);
     }
@@ -66,36 +72,69 @@ fn check_declared(declared: &[DeclaredEnum], record: &render::seen::Record) -> R
 #[test]
 fn check_declared_names_each_unconverted_variant_and_misdrawn_enum() {
     let declared = [
-        DeclaredEnum { name: "Tone", variants: &["Ok", "Warn"], drawn: true },
-        DeclaredEnum { name: "Axis", variants: &["Left", "Right"], drawn: true },
-        DeclaredEnum { name: "FilterKind", variants: &["Text"], drawn: false },
+        DeclaredEnum {
+            name: "Tone",
+            variants: &["Ok", "Warn"],
+            drawn: true,
+        },
+        DeclaredEnum {
+            name: "Axis",
+            variants: &["Left", "Right"],
+            drawn: true,
+        },
+        DeclaredEnum {
+            name: "FilterKind",
+            variants: &["Text"],
+            drawn: false,
+        },
     ];
     let entry = |e: &DeclaredEnum, converted: &[&'static str]| {
-        (e.name, render::seen::Converted { declared: e.variants, converted: converted.iter().copied().collect() })
+        (
+            e.name,
+            render::seen::Converted {
+                declared: e.variants,
+                converted: converted.iter().copied().collect(),
+            },
+        )
     };
-    let full =
-        render::seen::Record::from([entry(&declared[0], &["Ok", "Warn"]), entry(&declared[1], &["Left", "Right"])]);
+    let full = render::seen::Record::from([
+        entry(&declared[0], &["Ok", "Warn"]),
+        entry(&declared[1], &["Left", "Right"]),
+    ]);
     assert_eq!(check_declared(&declared, &full), Ok(()));
 
-    let short =
-        render::seen::Record::from([entry(&declared[0], &["Ok"]), entry(&declared[1], &["Left", "Right"])]);
-    assert_eq!(check_declared(&declared, &short), Err(vec!["Tone::Warn is converted by no golden case".to_string()]));
+    let short = render::seen::Record::from([entry(&declared[0], &["Ok"]), entry(&declared[1], &["Left", "Right"])]);
+    assert_eq!(
+        check_declared(&declared, &short),
+        Err(vec!["Tone::Warn is converted by no golden case".to_string()])
+    );
 
     let no_axis = render::seen::Record::from([entry(&declared[0], &["Ok", "Warn"])]);
     assert_eq!(
         check_declared(&declared, &no_axis),
-        Err(vec!["Axis is converted by no golden case: Axis::Left, Axis::Right".to_string()])
+        Err(vec![
+            "Axis is converted by no golden case: Axis::Left, Axis::Right".to_string()
+        ])
     );
 
     let mut undrawn = full.clone();
     undrawn.extend([entry(&declared[2], &["Text"])]);
     assert_eq!(
         check_declared(&declared, &undrawn),
-        Err(vec!["FilterKind is declared undrawn but the render converted it".to_string()])
+        Err(vec![
+            "FilterKind is declared undrawn but the render converted it".to_string()
+        ])
     );
 
     let mut extra = full.clone();
-    extra.extend([entry(&DeclaredEnum { name: "Fresh", variants: &["A"], drawn: true }, &["A"])]);
+    extra.extend([entry(
+        &DeclaredEnum {
+            name: "Fresh",
+            variants: &["A"],
+            drawn: true,
+        },
+        &["A"],
+    )]);
     assert_eq!(
         check_declared(&declared, &extra),
         Err(vec!["Fresh is converted but not declared through variants!".to_string()])
@@ -103,14 +142,19 @@ fn check_declared_names_each_unconverted_variant_and_misdrawn_enum() {
 
     assert_eq!(
         check_declared(&declared[2..], &full),
-        Err(vec!["controlplane::declared_enums() holds no drawn enum: no variants! entry is linked".to_string()])
+        Err(vec![
+            "controlplane::declared_enums() holds no drawn enum: no variants! entry is linked".to_string()
+        ])
     );
 }
 
 /// Every `.rs` file under `core/controlplane/src`, read from disk at test time, as (path
 /// relative to that directory, source).
 fn controlplane_sources() -> Vec<(String, String)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("controlplane").join("src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("controlplane")
+        .join("src");
     let mut out = Vec::new();
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -119,8 +163,15 @@ fn controlplane_sources() -> Vec<(String, String)> {
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
-                let rel = path.strip_prefix(&root).expect("under src").to_string_lossy().replace('\\', "/");
-                out.push((rel, fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))));
+                let rel = path
+                    .strip_prefix(&root)
+                    .expect("under src")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((
+                    rel,
+                    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+                ));
             }
         }
     }
@@ -178,9 +229,16 @@ fn undeclared_enums(files: &[(String, String)]) -> Vec<String> {
 #[test]
 fn every_controlplane_enum_is_declared_drawn_or_undrawn() {
     let files = controlplane_sources();
-    assert!(files.iter().any(|(path, _)| path == "lib.rs"), "controlplane's lib.rs is read: {files:?}");
+    assert!(
+        files.iter().any(|(path, _)| path == "lib.rs"),
+        "controlplane's lib.rs is read: {files:?}"
+    );
     let undeclared = undeclared_enums(&files);
-    assert!(undeclared.is_empty(), "undeclared controlplane enums:\n  {}", undeclared.join("\n  "));
+    assert!(
+        undeclared.is_empty(),
+        "undeclared controlplane enums:\n  {}",
+        undeclared.join("\n  ")
+    );
 }
 
 /// A bare `pub enum` and one inside a `variants!` with no form each fail, naming the enum; one

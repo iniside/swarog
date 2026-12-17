@@ -8,8 +8,7 @@ fn form_extractor_decodes_minijinja_attributes_once() {
         extract_form_fields(html),
         vec![(
             "_expected_state".to_string(),
-            r#"{"name":"dev&ops","literal":"&quot;","path":"a/b","quote":"'","tag":"<>"}"#
-                .to_string(),
+            r#"{"name":"dev&ops","literal":"&quot;","path":"a/b","quote":"'","tag":"<>"}"#.to_string(),
         )],
     );
 }
@@ -22,8 +21,7 @@ fn stale_listener_probe_bails_when_the_port_is_already_bound() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
     let port = listener.local_addr().expect("local addr").port();
 
-    let error = super::ensure_no_stale_listener("probe-svc", port)
-        .expect_err("occupied port must be rejected");
+    let error = super::ensure_no_stale_listener("probe-svc", port).expect_err("occupied port must be rejected");
     let message = format!("{error:#}");
     assert!(
         message.contains(&format!(":{port}")) && message.contains("probe-svc"),
@@ -56,10 +54,19 @@ fn ledger_user_cell_refuses_an_unlabelled_uuid() {
     assert!(!user_cell_ok(&cell(&link, "0", pid), pid, "Ledger#1812"));
     // Another user's label, a link to another user, or no link at all is no pass either.
     assert!(!user_cell_ok(&cell(&link, "L", "Ledger#0001"), pid, "Ledger#1812"));
-    assert!(!user_cell_ok(&cell("&#x2f;admin&#x2f;e&#x2f;user&#x2f;other", "L", "Ledger#1812"), pid, "Ledger#1812"));
-    assert!(!user_cell_ok(r#"<span class="user-cell"><span>Ledger#1812</span></span>"#, pid, "Ledger#1812"));
+    assert!(!user_cell_ok(
+        &cell("&#x2f;admin&#x2f;e&#x2f;user&#x2f;other", "L", "Ledger#1812"),
+        pid,
+        "Ledger#1812"
+    ));
+    assert!(!user_cell_ok(
+        r#"<span class="user-cell"><span>Ledger#1812</span></span>"#,
+        pid,
+        "Ledger#1812"
+    ));
     // The uuid outside the link, even in markup only, is refused.
-    let leaked = cell(&link, "L", "Ledger#1812").replace(r#"class="user-cell""#, &format!(r#"class="user-cell" title="{pid}""#));
+    let leaked =
+        cell(&link, "L", "Ledger#1812").replace(r#"class="user-cell""#, &format!(r#"class="user-cell" title="{pid}""#));
     assert!(!user_cell_ok(&leaked, pid, "Ledger#1812"));
 }
 
@@ -88,5 +95,8 @@ fn proof_records_passing_names_so_the_sort_refuses_a_shared_id() {
     let err = super::expected_red::sort(&super::expected_red::ExpectedRed::new(), &p.names, &p.fail)
         .expect_err("one id under two names must be refused")
         .to_string();
-    assert!(err.contains("NT1m") && err.contains("create_guest") && err.contains("/notifications/list"), "{err}");
+    assert!(
+        err.contains("NT1m") && err.contains("create_guest") && err.contains("/notifications/list"),
+        "{err}"
+    );
 }

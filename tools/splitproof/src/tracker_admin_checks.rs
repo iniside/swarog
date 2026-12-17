@@ -28,7 +28,11 @@ pub(super) async fn assertions(
         bad_type_name: format!("badtype-{nonce}"),
     };
     if let Err(e) = checks(pool, p, front, admin, tag, &names).await {
-        p.check(&format!("[TA0{tag}] tracker admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[TA0{tag}] tracker admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     cleanup(pool, &names, tag).await;
     Ok(())
@@ -40,7 +44,10 @@ async fn cleanup(pool: &PgPool, names: &Names, tag: &str) {
         .execute(pool)
         .await;
     match res {
-        Ok(done) => println!("[splitproof] tracker admin pass{tag} cleanup: types {} removed", done.rows_affected()),
+        Ok(done) => println!(
+            "[splitproof] tracker admin pass{tag} cleanup: types {} removed",
+            done.rows_affected()
+        ),
         Err(e) => println!("[splitproof] tracker admin pass{tag} cleanup: types not removed: {e}"),
     }
 }
@@ -80,7 +87,8 @@ async fn checks(
     let has_rows = |html: &str, expected: &[&str]| {
         let (_, rows) = table(html);
         expected.iter().all(|want| {
-            rows.iter().any(|(_, cells)| cells.first().is_some_and(|c| text(c) == *want))
+            rows.iter()
+                .any(|(_, cells)| cells.first().is_some_and(|c| text(c) == *want))
         })
     };
     let types_ok = types_code == 200
@@ -115,7 +123,9 @@ async fn checks(
         ("position", "999"),
     ];
     let bad_res = patient(|| {
-        admin.post(format!("{front}/admin/_action/tracker/vocabulary.add.type")).form(&bad_form)
+        admin
+            .post(format!("{front}/admin/_action/tracker/vocabulary.add.type"))
+            .form(&bad_form)
     })
     .await?;
     let bad_code = bad_res.status().as_u16();
@@ -126,7 +136,9 @@ async fn checks(
         .await
         .context("count bad-csrf tracker.types row")?;
     p.check(
-        &format!("[TA2{tag}] POST /admin/_action/tracker/vocabulary.add.type with bad _csrf -> 403 and inserts nothing"),
+        &format!(
+            "[TA2{tag}] POST /admin/_action/tracker/vocabulary.add.type with bad _csrf -> 403 and inserts nothing"
+        ),
         bad_code == 403 && bad_body.contains("invalid csrf token") && bad_count == 0,
         format!("status={bad_code} count={bad_count} body={}", cut(&bad_body)),
     );
@@ -144,7 +156,10 @@ async fn checks(
         .into_iter()
         .find(|u| u.starts_with("/admin/_action/tracker/vocabulary.add.type"))
     else {
-        bail!("no tracker/vocabulary.add.type opener on vocabulary-types panel: {}", cut(&types_html));
+        bail!(
+            "no tracker/vocabulary.add.type opener on vocabulary-types panel: {}",
+            cut(&types_html)
+        );
     };
 
     let mark = audit_mark(pool).await?;
@@ -155,25 +170,23 @@ async fn checks(
         ("position", "999"),
     ];
     let added = post(admin, front, "vocabulary.add.type", &add_opened, &add_fields).await?;
-    let added_row: Option<(String, i16, bool, i32)> = sqlx::query_as(
-        "SELECT description, position, archived, version FROM tracker.types WHERE name = $1",
-    )
-    .bind(&names.type_name)
-    .fetch_optional(pool)
-    .await
-    .context("read added tracker.types row")?;
+    let added_row: Option<(String, i16, bool, i32)> =
+        sqlx::query_as("SELECT description, position, archived, version FROM tracker.types WHERE name = $1")
+            .bind(&names.type_name)
+            .fetch_optional(pool)
+            .await
+            .context("read added tracker.types row")?;
 
     let (_, after_add_html) = fetch(admin, &format!("{front}{types_url}")).await?;
     let archive_url = row_action_url(&after_add_html, "vocabulary.archive.type", &names.type_name)
         .with_context(|| format!("no vocabulary.archive.type action for {} in panel", names.type_name))?;
     let archive_opened = open(admin, front, &archive_url).await?;
     let archived = post(admin, front, "vocabulary.archive.type", &archive_opened, &[]).await?;
-    let archived_flag: Option<bool> =
-        sqlx::query_scalar("SELECT archived FROM tracker.types WHERE name = $1")
-            .bind(&names.type_name)
-            .fetch_optional(pool)
-            .await
-            .context("read archived tracker.types row")?;
+    let archived_flag: Option<bool> = sqlx::query_scalar("SELECT archived FROM tracker.types WHERE name = $1")
+        .bind(&names.type_name)
+        .fetch_optional(pool)
+        .await
+        .context("read archived tracker.types row")?;
 
     let (_, after_archive_html) = fetch(admin, &format!("{front}{types_url}")).await?;
     let delete_url = row_action_url(&after_archive_html, "vocabulary.delete.type", &names.type_name)
@@ -240,11 +253,24 @@ async fn post(
     o: &Opened,
     fields: &[(&str, &str)],
 ) -> Result<(u16, String)> {
-    let mut form = vec![("_csrf", o.csrf.as_str()), ("_form", o.form_id.as_str()), ("_return", PAGE)];
+    let mut form = vec![
+        ("_csrf", o.csrf.as_str()),
+        ("_form", o.form_id.as_str()),
+        ("_return", PAGE),
+    ];
     form.extend_from_slice(fields);
-    let r = patient(|| admin.post(format!("{front}/admin/_action/tracker/{action}")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/tracker/{action}"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));

@@ -29,8 +29,7 @@ struct FrontEnvelope<'a> {
 /// Serializes a front-originated domain outcome as the generated `{status, err}`
 /// envelope (see [`FrontEnvelope`]).
 pub(crate) fn front_envelope(status: Status, err: &str) -> Vec<u8> {
-    serde_json::to_vec(&FrontEnvelope { status, err })
-        .expect("front envelope serialization cannot fail")
+    serde_json::to_vec(&FrontEnvelope { status, err }).expect("front envelope serialization cannot fail")
 }
 
 /// Inserts the metrics route-pattern label into a response's extensions (a no-op when
@@ -57,8 +56,7 @@ fn nosniff(mut resp: Response) -> Response {
 /// Maps an operation [`Error`]'s domain [`Status`] onto its HTTP status and writes the
 /// message (mirrors Go's `writeOpError`/`httpStatus`).
 pub(crate) fn op_error_response(e: &Error) -> Response {
-    let code =
-        StatusCode::from_u16(e.status.http()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code = StatusCode::from_u16(e.status.http()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     error_response(code, &e.msg)
 }
 

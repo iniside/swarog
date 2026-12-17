@@ -84,7 +84,11 @@ pub(super) enum Topology {
 
 /// The eight actions a Lore token may carry, sorted: lorehub's catalog without `create-repo`.
 fn token_actions() -> Vec<String> {
-    ACTIONS.iter().filter(|a| **a != CREATE_REPO).map(|a| a.to_string()).collect()
+    ACTIONS
+        .iter()
+        .filter(|a| **a != CREATE_REPO)
+        .map(|a| a.to_string())
+        .collect()
 }
 
 fn sorted(mut actions: Vec<String>) -> Vec<String> {
@@ -112,10 +116,21 @@ pub(super) async fn forget_declaration(pool: &PgPool) -> Result<()> {
 
 /// `[LX1{tag}]`-`[LX3{tag}]` through `front` (gateway-svc in the split, the monolith in parity),
 /// and `[LX4]` in the split. A transport or setup error is ONE named failing check, `[LX0{tag}]`.
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client,
-    topology: Topology, tag: &str) {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    topology: Topology,
+    tag: &str,
+) {
     if let Err(e) = checks(ctx, pool, p, front, admin, &topology, tag).await {
-        p.check(&format!("[LX0{tag}] the Lore token exchange pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[LX0{tag}] the Lore token exchange pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
@@ -127,14 +142,26 @@ struct Subject {
     claims: Value,
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client,
-    topology: &Topology, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    topology: &Topology,
+    tag: &str,
+) -> Result<()> {
     // ---- [LX1] lorehub's readiness and the row its declaration wrote ------------------------
     let base = match topology {
         Topology::Split { .. } => format!("http://127.0.0.1:{}", ctx.http_port("lorehub-svc")),
         Topology::Monolith => front.to_string(),
     };
-    let rdy = ctx.http.get(format!("{base}/readyz")).send().await.context("GET lorehub /readyz")?;
+    let rdy = ctx
+        .http
+        .get(format!("{base}/readyz"))
+        .send()
+        .await
+        .context("GET lorehub /readyz")?;
     let status = rdy.status();
     let body = rdy.text().await.unwrap_or_default();
     let row: Option<(String, String, String, String, String, Vec<String>)> = sqlx::query_as(
@@ -145,14 +172,16 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     .fetch_optional(pool)
     .await
     .context("read lorehub's resource server")?;
-    let declared = row.as_ref().is_some_and(|(audience, template, id_template, wildcard, required, actions)| {
-        audience == PROOF_LORE_AUDIENCE
-            && template == PROOF_LORE_RESOURCE_TEMPLATE
-            && id_template == RESOURCE_ID_TEMPLATE
-            && wildcard == RESOURCE_WILDCARD
-            && required == REQUIRED_ACTION
-            && sorted(actions.clone()) == token_actions()
-    });
+    let declared = row
+        .as_ref()
+        .is_some_and(|(audience, template, id_template, wildcard, required, actions)| {
+            audience == PROOF_LORE_AUDIENCE
+                && template == PROOF_LORE_RESOURCE_TEMPLATE
+                && id_template == RESOURCE_ID_TEMPLATE
+                && wildcard == RESOURCE_WILDCARD
+                && required == REQUIRED_ACTION
+                && sorted(actions.clone()) == token_actions()
+        });
     p.check(
         &format!("[LX1{tag}] {base} /readyz 200 AND this boot's lorehub declared authz.resource_servers kind lorehub: audience {PROOF_LORE_AUDIENCE}, template {PROOF_LORE_RESOURCE_TEMPLATE}, {RESOURCE_ID_TEMPLATE}, wildcard {RESOURCE_WILDCARD}, required action {REQUIRED_ACTION}, the eight actions without {CREATE_REPO}"),
         status.is_success() && declared,
@@ -187,7 +216,12 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     }
     let token = login_access_token(ctx, front, &client_id, &email, &password, &nonce, SIGN_IN_CLIENT).await?;
     let claims = jwt_parts(&token).1;
-    let subject = Subject { client_id, user, token, claims };
+    let subject = Subject {
+        client_id,
+        user,
+        token,
+        claims,
+    };
 
     let (granted, ungranted) = (repository(&nonce, "granted"), repository(&nonce, "ungranted"));
     grant_creator(ctx, pool, topology, &subject.user, &granted).await?;
@@ -204,13 +238,24 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
 /// `[LX2]` and `[LX3]`: the exchange for the repository the user holds the creator role on, then
 /// for one it holds nothing on.
-async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, granted: &str, ungranted: &str,
-    tag: &str) -> Result<()> {
+async fn exchanges(
+    ctx: &Ctx,
+    p: &mut Proof,
+    front: &str,
+    subject: &Subject,
+    granted: &str,
+    ungranted: &str,
+    tag: &str,
+) -> Result<()> {
     let (code, body) = exchange(ctx, front, subject, granted).await?;
     let (header, claims) = jwt_parts(&s(&body, "access_token"));
     let want = json!([{ "resource_id": RESOURCE_ID_TEMPLATE.replace("{id}", granted), "permission": token_actions() }]);
     let resources = sorted_permissions(&claims["resources"]);
-    let (iat, exp, subject_exp) = (claims["iat"].as_i64(), claims["exp"].as_i64(), subject.claims["exp"].as_i64());
+    let (iat, exp, subject_exp) = (
+        claims["iat"].as_i64(),
+        claims["exp"].as_i64(),
+        subject.claims["exp"].as_i64(),
+    );
     let lifetime = matches!((iat, exp, subject_exp), (Some(iat), Some(exp), Some(cap)) if iat < exp && exp <= cap);
     let sid = s(&claims, "sid");
     p.check(
@@ -243,9 +288,15 @@ async fn exchanges(ctx: &Ctx, p: &mut Proof, front: &str, subject: &Subject, gra
 
     let (code, body) = exchange(ctx, front, subject, ungranted).await?;
     p.check(
-        &format!("[LX3{tag}] the exchange for a repository the user holds nothing on -> 400 access_denied and no token"),
+        &format!(
+            "[LX3{tag}] the exchange for a repository the user holds nothing on -> 400 access_denied and no token"
+        ),
         code == 400 && s(&body, "error") == "access_denied" && s(&body, "access_token").is_empty(),
-        format!("token={code} error={:?} token_minted={} repository={ungranted}", s(&body, "error"), !s(&body, "access_token").is_empty()),
+        format!(
+            "token={code} error={:?} token_minted={} repository={ungranted}",
+            s(&body, "error"),
+            !s(&body, "access_token").is_empty()
+        ),
     );
     Ok(())
 }
@@ -259,7 +310,13 @@ async fn exchange(ctx: &Ctx, front: &str, subject: &Subject, repository: &str) -
         ("subject_token_type", TOKEN_TYPE_ACCESS),
         ("resource", resource.as_str()),
     ];
-    post_form(ctx, &format!("{front}{TOKEN}"), &Auth::Public(&subject.client_id), &form).await
+    post_form(
+        ctx,
+        &format!("{front}{TOKEN}"),
+        &Auth::Public(&subject.client_id),
+        &form,
+    )
+    .await
 }
 
 /// Grants `user` lorehub's creator role on `repository`: over authz-svc's internal edge in the
@@ -284,9 +341,19 @@ async fn grant_creator(ctx: &Ctx, pool: &PgPool, topology: &Topology, user: &str
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
     )
     .map_err(|e| anyhow!("load dev CA: {e}"))?;
-    let client = edge::Client::dial(*authz_edge, &ca).await.map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
-    let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
-    let answer = call(&client, "authz.grantCreator", json!({"kind": KIND, "resource": repository, "principal": principal})).await;
+    let client = edge::Client::dial(*authz_edge, &ca)
+        .await
+        .map_err(|e| anyhow!("dial authz-svc edge: {e}"))?;
+    let principal = Principal {
+        kind: PrincipalKind::User,
+        id: user.to_string(),
+    };
+    let answer = call(
+        &client,
+        "authz.grantCreator",
+        json!({"kind": KIND, "resource": repository, "principal": principal}),
+    )
+    .await;
     client.close();
     let answer = answer?;
     if answer.0 != "Ok" {
@@ -313,7 +380,10 @@ async fn accounts_ready_before_authz(ctx: &Ctx, p: &mut Proof) -> Result<()> {
 
 /// A 32-hex repository id (Lore's 16-byte id) fresh to this pass.
 fn repository(nonce: &str, label: &str) -> String {
-    Sha256::digest(format!("lx-{nonce}-{label}").as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(format!("lx-{nonce}-{label}").as_bytes())[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `resources` with each grant's `permission` sorted, so the compare ignores the catalog order

@@ -23,7 +23,10 @@ pub(crate) const PURGE_SWEEP_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec 
 
 pub(crate) const PER_FIRE: i64 = 64;
 
-pub(crate) fn on_user_deleted<'a>(mut delivery: Delivery<'a>, e: accountsevents::UserDeleted) -> BoxFuture<'a, Result<(), BusError>> {
+pub(crate) fn on_user_deleted<'a>(
+    mut delivery: Delivery<'a>,
+    e: accountsevents::UserDeleted,
+) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         // Every user column is a uuid, so another id owns no row here.
         if !is_uuid(&e.user_id) {
@@ -34,7 +37,10 @@ pub(crate) fn on_user_deleted<'a>(mut delivery: Delivery<'a>, e: accountsevents:
     })
 }
 
-pub(crate) fn on_fired<'a>(mut delivery: Delivery<'a>, e: schedulerevents::Fired) -> BoxFuture<'a, Result<(), BusError>> {
+pub(crate) fn on_fired<'a>(
+    mut delivery: Delivery<'a>,
+    e: schedulerevents::Fired,
+) -> BoxFuture<'a, Result<(), BusError>> {
     Box::pin(async move {
         if e.name != schedulerevents::schedule_names::USER_PURGE {
             return Ok(());
@@ -54,5 +60,8 @@ pub(crate) async fn plant_tx(conn: &mut PgConnection, user_id: &str) -> Result<(
 
 /// Answers the rows the fire deleted or changed.
 pub(crate) async fn sweep_tx(conn: &mut PgConnection, per_fire: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT tracker.sweep_purged_users($1)").bind(per_fire).fetch_one(conn).await
+    sqlx::query_scalar("SELECT tracker.sweep_purged_users($1)")
+        .bind(per_fire)
+        .fetch_one(conn)
+        .await
 }

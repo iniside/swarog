@@ -153,7 +153,13 @@ impl Web {
         ] {
             env.add_template(name, source)?;
         }
-        Ok(Web { svc, env, cookie_secure, limiter, flows })
+        Ok(Web {
+            svc,
+            env,
+            cookie_secure,
+            limiter,
+            flows,
+        })
     }
 
     /// The per-IP sign-in limiter both form POSTs check first: `Some` is the 429 form.
@@ -162,15 +168,14 @@ impl Web {
             return None;
         }
         let mut resp = self.render_login(jar, StatusCode::TOO_MANY_REQUESTS, BUSY_ERROR, return_to);
-        resp.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         Some(resp)
     }
 
     fn render(&self, name: &str, status: StatusCode, view: impl Serialize) -> Response {
         match self.env.get_template(name).and_then(|t| t.render(view)) {
-            Ok(html) => {
-                (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
-            }
+            Ok(html) => (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response(),
             Err(e) => {
                 tracing::error!(err = %e, template = name, "accounts page render failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "render failed").into_response()
@@ -182,7 +187,10 @@ impl Web {
     /// well formed, so two open tabs share it, else a fresh one. Either way the cookie is
     /// set on the response, so its `Max-Age` runs from the form the browser now shows.
     fn render_login(&self, jar: &CookieJar, status: StatusCode, error: &str, return_to: &str) -> Response {
-        let existing = jar.get(LOGIN_CSRF_COOKIE).map(|c| c.value()).filter(|v| well_formed_token(v));
+        let existing = jar
+            .get(LOGIN_CSRF_COOKIE)
+            .map(|c| c.value())
+            .filter(|v| well_formed_token(v));
         let csrf = existing.map_or_else(crate::store::new_token, str::to_string);
         let view = LoginView {
             error,
@@ -192,7 +200,8 @@ impl Web {
             google: self.flows.google.is_some(),
         };
         let mut resp = self.render("login.html", status, view);
-        resp.headers_mut().append(header::SET_COOKIE, self.login_csrf_cookie(&csrf));
+        resp.headers_mut()
+            .append(header::SET_COOKIE, self.login_csrf_cookie(&csrf));
         resp
     }
 
@@ -274,10 +283,17 @@ pub(crate) fn hosted_browser_router(
 ) -> anyhow::Result<Router> {
     let mut app = Router::new();
     if let Some(epic) = &flows.epic {
-        app = app.merge(with_security_headers(epic_oauth::router(epic.clone(), svc.clone(), limiter.clone())));
+        app = app.merge(with_security_headers(epic_oauth::router(
+            epic.clone(),
+            svc.clone(),
+            limiter.clone(),
+        )));
     }
     if let Some(google) = &flows.google {
-        app = app.merge(with_security_headers(oauth_flow::browser_router(google.clone(), svc.clone())));
+        app = app.merge(with_security_headers(oauth_flow::browser_router(
+            google.clone(),
+            svc.clone(),
+        )));
     }
     let hosted = Web::new(svc, cookie_secure, limiter, flows)?;
     Ok(app.merge(router(Arc::new(hosted))))
@@ -290,7 +306,10 @@ pub(crate) fn router(web: Arc<Web>) -> Router {
         .route(LANDING, get(landing))
         .route(LOGIN, get(login_page).post(login_submit))
         .route(authorize::AUTHORIZE, get(authorize::authorize))
-        .route(token::TOKEN, post(token::token).layer(DefaultBodyLimit::max(token::MAX_TOKEN_BODY_BYTES)))
+        .route(
+            token::TOKEN,
+            post(token::token).layer(DefaultBodyLimit::max(token::MAX_TOKEN_BODY_BYTES)),
+        )
         .route(
             device::DEVICE_AUTHORIZATION,
             post(device::device_authorization).layer(DefaultBodyLimit::max(device::MAX_DEVICE_BODY_BYTES)),
@@ -298,14 +317,23 @@ pub(crate) fn router(web: Arc<Web>) -> Router {
         .route(device::DEVICE, get(device::device_page))
         .route(device::DEVICE_APPROVE, post(device::approve))
         .route(device::DEVICE_DENY, post(device::deny))
-        .route(revoke::REVOKE, post(revoke::revoke).layer(DefaultBodyLimit::max(revoke::MAX_REVOKE_BODY_BYTES)))
+        .route(
+            revoke::REVOKE,
+            post(revoke::revoke).layer(DefaultBodyLimit::max(revoke::MAX_REVOKE_BODY_BYTES)),
+        )
         .route("/accounts/oidc/epic", post(epic_start))
         .route("/accounts/oidc/google", post(google_start))
         .route("/accounts/oidc/logout", post(logout))
         .route("/accounts/oidc/assets/tokens.css", get(|| css(TOKENS_CSS)))
         .route("/accounts/oidc/assets/fonts.css", get(|| css(FONTS_CSS)))
-        .route("/accounts/oidc/assets/fonts/Inter-Regular.woff2", get(|| font(INTER_REGULAR)))
-        .route("/accounts/oidc/assets/fonts/Inter-Medium.woff2", get(|| font(INTER_MEDIUM)))
+        .route(
+            "/accounts/oidc/assets/fonts/Inter-Regular.woff2",
+            get(|| font(INTER_REGULAR)),
+        )
+        .route(
+            "/accounts/oidc/assets/fonts/Inter-Medium.woff2",
+            get(|| font(INTER_MEDIUM)),
+        )
         .route("/accounts/oidc/assets/fonts/Inter-Bold.woff2", get(|| font(INTER_BOLD)))
         .route("/accounts/oidc/assets/bundle.css", get(|| css(BUNDLE_CSS)))
         .layer(middleware::from_fn(security_headers))
@@ -322,9 +350,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
     let h = resp.headers_mut();
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
-        ),
+        HeaderValue::from_static("default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -395,7 +421,10 @@ async fn landing(State(web): State<Arc<Web>>, jar: CookieJar) -> Response {
         Ok(Some(user)) => web.render(
             "landing.html",
             StatusCode::OK,
-            LandingView { handle: &user.handle, csrf: &session.csrf_token },
+            LandingView {
+                handle: &user.handle,
+                csrf: &session.csrf_token,
+            },
         ),
         Ok(None) => see_other(LOGIN),
         Err(e) => {
@@ -406,11 +435,7 @@ async fn landing(State(web): State<Arc<Web>>, jar: CookieJar) -> Response {
 }
 
 /// `GET /accounts/oidc/login` — the form; an already signed-in browser goes straight on.
-async fn login_page(
-    State(web): State<Arc<Web>>,
-    jar: CookieJar,
-    Query(q): Query<LoginQuery>,
-) -> Response {
+async fn login_page(State(web): State<Arc<Web>>, jar: CookieJar, Query(q): Query<LoginQuery>) -> Response {
     let return_to = safe_return_to(q.return_to.as_deref());
     let error = if q.epic.as_deref() == Some("error") {
         EPIC_ERROR
@@ -459,7 +484,11 @@ async fn login_submit(
     };
     // A browser already signed in gets a new session; the one it held ends with the mint, not at expiry.
     let replaces = held_session_digest(&jar);
-    let minted = match web.svc.issue_password_browser_session(&verified, replaces.as_deref()).await {
+    let minted = match web
+        .svc
+        .issue_password_browser_session(&verified, replaces.as_deref())
+        .await
+    {
         Ok(minted) => minted,
         Err(e) if e.status == opsapi::Status::Unauthorized => {
             return web.render_login(&jar, StatusCode::UNAUTHORIZED, GENERIC_LOGIN_ERROR, return_to);
@@ -533,7 +562,10 @@ async fn oauth_start(
     // The callback path never receives this cookie, so the state carries the session it replaces.
     let replaces = held_session_digest(jar);
     let binding = oauth_flow::browser_binding(jar);
-    let intent = Intent::Browser { return_to: return_to.to_string(), replaces };
+    let intent = Intent::Browser {
+        return_to: return_to.to_string(),
+        replaces,
+    };
     let provider = flow.provider();
     let state = match flow.new_state(intent, binding.clone()).await {
         Ok(state) => state,
@@ -554,17 +586,16 @@ async fn oauth_start(
         }
     };
     let mut resp = (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response();
-    resp.headers_mut().append(header::SET_COOKIE, oauth_flow::binding_set_cookie(&binding, web.cookie_secure));
+    resp.headers_mut().append(
+        header::SET_COOKIE,
+        oauth_flow::binding_set_cookie(&binding, web.cookie_secure),
+    );
     resp
 }
 
 /// `POST /accounts/oidc/logout` — session and its CSRF token required; deletes the
 /// session and clears the cookie.
-async fn logout(
-    State(web): State<Arc<Web>>,
-    jar: CookieJar,
-    Form(form): Form<LogoutForm>,
-) -> Response {
+async fn logout(State(web): State<Arc<Web>>, jar: CookieJar, Form(form): Form<LogoutForm>) -> Response {
     let session = match web.signed_in(&jar).await {
         Ok(Some(session)) => session,
         Ok(None) => return (StatusCode::FORBIDDEN, "not signed in").into_response(),
@@ -579,6 +610,7 @@ async fn logout(
         return (StatusCode::INTERNAL_SERVER_ERROR, "logout failed").into_response();
     }
     let mut resp = see_other(LOGIN);
-    resp.headers_mut().append(header::SET_COOKIE, web.cookie(SESSION_COOKIE, "", "Lax", 0));
+    resp.headers_mut()
+        .append(header::SET_COOKIE, web.cookie(SESSION_COOKIE, "", "Lax", 0));
     resp
 }

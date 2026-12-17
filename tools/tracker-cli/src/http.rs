@@ -22,7 +22,10 @@ pub enum Method {
 }
 
 pub fn client() -> Result<reqwest::blocking::Client, Fail> {
-    reqwest::blocking::Client::builder().timeout(TIMEOUT).build().map_err(|err| Fail::failed(format!("http client: {err}")))
+    reqwest::blocking::Client::builder()
+        .timeout(TIMEOUT)
+        .build()
+        .map_err(|err| Fail::failed(format!("http client: {err}")))
 }
 
 /// The selected profile with its HTTP client.
@@ -37,7 +40,12 @@ impl Session {
     pub fn open(ctx: &Ctx) -> Result<Self, Fail> {
         let store = Store::open(ctx.env)?;
         let (name, profile) = config::select(ctx, &store)?;
-        Ok(Session { store, name, profile, http: client()? })
+        Ok(Session {
+            store,
+            name,
+            profile,
+            http: client()?,
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -54,7 +62,14 @@ impl Session {
 
     pub fn call(&self, route: &Route, path_args: &[(&str, &str)], body: Option<&Value>) -> Result<Value, Fail> {
         let bearer = auth::bearer(&self.store, &self.name, auth::Slot::Main, &self.profile, &self.http)?;
-        send(&self.http, &self.profile, route.method, &fill_path(route.path, path_args), &bearer, body)
+        send(
+            &self.http,
+            &self.profile,
+            route.method,
+            &fill_path(route.path, path_args),
+            &bearer,
+            body,
+        )
     }
 }
 
@@ -83,20 +98,33 @@ pub fn send(
         .send()
         .map_err(|err| Fail::failed(format!("no answer from {}: {err}", profile.gateway)))?;
     let status = response.status().as_u16();
-    let text = response.text().map_err(|err| Fail::Failed { status: Some(status), message: format!("unreadable answer: {err}") })?;
+    let text = response.text().map_err(|err| Fail::Failed {
+        status: Some(status),
+        message: format!("unreadable answer: {err}"),
+    })?;
     if !(200..300).contains(&status) {
         return Err(status_failure(status, &text));
     }
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(&text).map_err(|err| Fail::Failed { status: Some(status), message: format!("unreadable answer: {err}") })
+    serde_json::from_str(&text).map_err(|err| Fail::Failed {
+        status: Some(status),
+        message: format!("unreadable answer: {err}"),
+    })
 }
 
 pub fn status_failure(status: u16, body: &str) -> Fail {
     let message = body.trim_end();
-    let message = if message.is_empty() { format!("HTTP {status}") } else { message.to_string() };
-    Fail::Failed { status: Some(status), message }
+    let message = if message.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        message.to_string()
+    };
+    Fail::Failed {
+        status: Some(status),
+        message,
+    }
 }
 
 /// The `--json` failure document.

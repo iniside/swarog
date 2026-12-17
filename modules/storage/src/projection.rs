@@ -69,10 +69,7 @@ impl Service {
     ///
     /// Lock order is identical on both sides — advisory lock, then row locks — so a `put` and
     /// this sweep cannot deadlock; the sweep waits for a live `put`, never the reverse.
-    pub(crate) async fn sweep_purged_users(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<(), BusError> {
+    pub(crate) async fn sweep_purged_users(&self, conn: &mut PgConnection) -> Result<(), BusError> {
         let started = std::time::Instant::now();
         // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
         // `user_id::text` output column, which `purged_users_pending_idx` can serve as
@@ -98,13 +95,11 @@ impl Service {
                 .delete_owner_objects_tx(&mut *conn, user_id)
                 .await
                 .map_err(BusError::transport)?;
-            sqlx::query(
-                "UPDATE storage.purged_users SET swept_at = now() WHERE user_id = $1::uuid",
-            )
-            .bind(user_id)
-            .execute(&mut *conn)
-            .await
-            .map_err(BusError::transport)?;
+            sqlx::query("UPDATE storage.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(BusError::transport)?;
             swept += 1;
             // The budget is spent only at a user boundary — after the delete AND the stamp,
             // never between them, or the fire would commit a swept owner it never stamped and
@@ -128,11 +123,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;

@@ -12,8 +12,7 @@ use std::path::{Path, PathBuf};
 fn the_committed_catalog_is_fresh() {
     let rendered = render().expect("render the ops catalog");
     let path = workspace_root().join("opscatalog/src/generated.rs");
-    let committed = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let committed = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     assert!(
         rendered == committed,
         "opscatalog/src/generated.rs is stale against the live #[http] op surface: \
@@ -29,8 +28,8 @@ fn a_served_domain_dropped_from_the_hand_list_still_fails() {
     let all: Vec<&'static str> = rpc_modules().iter().map(|(label, _, _)| *label).collect();
     for dropped in &all {
         let kept: Vec<&'static str> = all.iter().copied().filter(|l| l != dropped).collect();
-        let error = self_check_rpc_list(&kept)
-            .expect_err("dropping a served domain's rpc module must fail the self-check");
+        let error =
+            self_check_rpc_list(&kept).expect_err("dropping a served domain's rpc module must fail the self-check");
         let message = format!("{error:#}");
         assert!(
             message.contains(&format!("MISSING from rpc_modules(): {dropped}")),
@@ -153,7 +152,12 @@ fn every_collected_row_has_a_2xx_success_status() {
     let rows = collect_rows().expect("collect the served ops");
     assert!(!rows.is_empty());
     for row in &rows {
-        assert!((200..300).contains(&row.success), "{} has success {}", row.method, row.success);
+        assert!(
+            (200..300).contains(&row.success),
+            "{} has success {}",
+            row.method,
+            row.success
+        );
     }
 }
 
@@ -172,6 +176,10 @@ fn every_collected_row_maps_each_path_wildcard_once() {
         wildcards.sort_unstable();
         mapped.sort_unstable();
         assert_eq!(mapped, wildcards, "{} {}", row.method, row.path);
-        assert!(row.path_args.windows(2).all(|pair| pair[0].0 < pair[1].0), "{} path_args unsorted", row.method);
+        assert!(
+            row.path_args.windows(2).all(|pair| pair[0].0 < pair[1].0),
+            "{} path_args unsorted",
+            row.method
+        );
     }
 }

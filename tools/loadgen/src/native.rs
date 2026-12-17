@@ -132,7 +132,10 @@ fn os_error(call: &str) -> io::Error {
 /// when the spawning thread exits, so spawn from a thread that outlives the child.
 pub fn spawn_pinned(command: Command, cpus: &CpuSet, group: &KillGroup) -> io::Result<Child> {
     if cpus.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "spawn_pinned: empty cpu set"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "spawn_pinned: empty cpu set",
+        ));
     }
     let mut child = imp::spawn_pinned(command, cpus, group)?;
     let pid = child.id();
@@ -184,7 +187,8 @@ mod imp {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::SystemInformation::{
-        GetLogicalProcessorInformationEx, RelationProcessorCore, GROUP_AFFINITY, SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+        GetLogicalProcessorInformationEx, RelationProcessorCore, GROUP_AFFINITY,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetProcessAffinityMask, GetProcessTimes, OpenProcess, OpenThread, ResumeThread,
@@ -274,7 +278,10 @@ mod imp {
             }
             offset += size;
         }
-        Err(io::Error::new(io::ErrorKind::NotFound, format!("{call}: no core in processor group 0 holds cpu {cpu}")))
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{call}: no core in processor group 0 holds cpu {cpu}"),
+        ))
     }
 
     /// Creates the child suspended, adds it to `group`, sets its mask, then resumes its only thread, so it runs
@@ -282,9 +289,14 @@ mod imp {
     pub(super) fn spawn_pinned(mut command: Command, cpus: &CpuSet, group: &KillGroup) -> io::Result<Child> {
         let mask = mask_of(cpus)?;
         command.creation_flags(CREATE_SUSPENDED);
-        let mut child = command.spawn().map_err(|err| named(&format!("spawn {:?}", command.get_program()), err))?;
+        let mut child = command
+            .spawn()
+            .map_err(|err| named(&format!("spawn {:?}", command.get_program()), err))?;
         let pid = child.id();
-        let started = group.add(&child).and_then(|()| pin(&child, mask, cpus)).and_then(|()| resume(pid));
+        let started = group
+            .add(&child)
+            .and_then(|()| pin(&child, mask, cpus))
+            .and_then(|()| resume(pid));
         if let Err(err) = started {
             let _ = child.kill();
             let _ = child.wait();
@@ -319,7 +331,10 @@ mod imp {
             more = unsafe { Thread32Next(snapshot.as_raw_handle() as HANDLE, &mut entry) } != 0;
         }
         let [tid] = threads[..] else {
-            return Err(io::Error::other(format!("pid {pid}: {} threads in the snapshot, 1 expected", threads.len())));
+            return Err(io::Error::other(format!(
+                "pid {pid}: {} threads in the snapshot, 1 expected",
+                threads.len()
+            )));
         };
         let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, tid) };
         if thread.is_null() {
@@ -341,10 +356,19 @@ mod imp {
     /// Kernel plus user CPU time the process has used so far.
     pub fn cpu_time(pid: u32) -> io::Result<Duration> {
         let process = open(pid)?;
-        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
         let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
         let ok = unsafe {
-            GetProcessTimes(process.as_raw_handle() as HANDLE, &mut created, &mut exited, &mut kernel, &mut user)
+            GetProcessTimes(
+                process.as_raw_handle() as HANDLE,
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
         };
         if ok == 0 {
             return Err(os_error(&format!("GetProcessTimes({pid})")));
@@ -420,19 +444,26 @@ mod imp {
         if unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) } != 0 {
             return Err(os_error("sched_getaffinity(0)"));
         }
-        Ok((0..MAX_CPUS).filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) }).collect())
+        Ok((0..MAX_CPUS)
+            .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) })
+            .collect())
     }
 
     /// The logical CPUs sharing `cpu`'s physical core, `cpu` included.
     pub fn core_siblings(cpu: usize) -> io::Result<CpuSet> {
-        read_list(&format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"))
+        read_list(&format!(
+            "/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+        ))
     }
 
     fn cpu_set_of(cpus: &CpuSet) -> io::Result<libc::cpu_set_t> {
         let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
         for cpu in cpus.iter() {
             if cpu >= MAX_CPUS {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("cpu {cpu} is past {}", MAX_CPUS - 1)));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("cpu {cpu} is past {}", MAX_CPUS - 1),
+                ));
             }
             unsafe { libc::CPU_SET(cpu, &mut set) };
         }
@@ -467,9 +498,12 @@ mod imp {
             });
         }
         let program = command.get_program().to_owned();
-        let mut child = command
-            .spawn()
-            .map_err(|err| named(&format!("spawn {program:?} (sched_setaffinity, setrlimit(RLIMIT_NOFILE), prctl in pre_exec)"), err))?;
+        let mut child = command.spawn().map_err(|err| {
+            named(
+                &format!("spawn {program:?} (sched_setaffinity, setrlimit(RLIMIT_NOFILE), prctl in pre_exec)"),
+                err,
+            )
+        })?;
         if let Err(err) = group.add(&child) {
             let _ = child.kill();
             let _ = child.wait();
@@ -484,7 +518,11 @@ mod imp {
         let mut shared: Option<CpuSet> = None;
         for entry in std::fs::read_dir(&dir).map_err(|err| named(&format!("read_dir {dir}"), err))? {
             let entry = entry.map_err(|err| named(&format!("read_dir {dir}"), err))?;
-            let Some(tid) = entry.file_name().to_str().and_then(|name| name.parse::<libc::pid_t>().ok()) else {
+            let Some(tid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<libc::pid_t>().ok())
+            else {
                 continue;
             };
             let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
@@ -495,11 +533,15 @@ mod imp {
                 }
                 return Err(named(&format!("sched_getaffinity({tid})"), err));
             }
-            let cpus: CpuSet = (0..MAX_CPUS).filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) }).collect();
+            let cpus: CpuSet = (0..MAX_CPUS)
+                .filter(|&cpu| unsafe { libc::CPU_ISSET(cpu, &set) })
+                .collect();
             match &shared {
                 None => shared = Some(cpus),
                 Some(first) if *first != cpus => {
-                    return Err(io::Error::other(format!("pid {pid}: thread {tid} affinity {cpus}, another thread {first}")));
+                    return Err(io::Error::other(format!(
+                        "pid {pid}: thread {tid} affinity {cpus}, another thread {first}"
+                    )));
                 }
                 Some(_) => {}
             }
@@ -528,7 +570,9 @@ mod imp {
 
     impl KillGroup {
         pub fn new() -> io::Result<KillGroup> {
-            Ok(KillGroup { pidfds: Mutex::new(Vec::new()) })
+            Ok(KillGroup {
+                pidfds: Mutex::new(Vec::new()),
+            })
         }
 
         fn add(&self, child: &Child) -> io::Result<()> {
@@ -572,7 +616,10 @@ mod imp {
     use std::time::Duration;
 
     fn unsupported() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "native loadgen runs on Windows and Linux only")
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "native loadgen runs on Windows and Linux only",
+        )
     }
 
     pub fn logical_cpus() -> io::Result<CpuSet> {
@@ -675,11 +722,20 @@ pub const NATIVE_ENV_SKIPPED: &[(&str, &str)] = &[
     ("ACME_CACHE_DIR", "read only under TLS_MODE=acme"),
     ("TLS_CERT_PATH", "TLS_MODE=off"),
     ("TLS_KEY_PATH", "TLS_MODE=off"),
-    ("CLIENT_TLS_CERT_PATH", "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
-    ("CLIENT_TLS_KEY_PATH", "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)"),
+    (
+        "CLIENT_TLS_CERT_PATH",
+        "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)",
+    ),
+    (
+        "CLIENT_TLS_KEY_PATH",
+        "the user front serves a certificate of the run CA (EDGE_CA_CERT/EDGE_CA_KEY)",
+    ),
     ("ACME_DOMAINS", "read only under TLS_MODE=acme"),
     ("ACME_CONTACT", "read only under TLS_MODE=acme"),
-    ("TRUSTED_PROXY_CIDRS", "no proxy: the generators dial the server on loopback"),
+    (
+        "TRUSTED_PROXY_CIDRS",
+        "no proxy: the generators dial the server on loopback",
+    ),
     ("ADMIN_DEPLOYMENT_NAME", "a portal label, unset in the dev profile"),
     ("LORE_AUDIENCE", "Lore integration, unset in the dev profile"),
     ("LORE_RESOURCE_TEMPLATE", "Lore integration, unset in the dev profile"),
@@ -704,7 +760,10 @@ pub struct ServerEnvInputs<'a> {
 pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)>, String> {
     for path in [inputs.ca_cert, inputs.ca_key] {
         if !path.is_absolute() {
-            return Err(format!("loadgen run: the server env needs an absolute CA path, got {}", path.display()));
+            return Err(format!(
+                "loadgen run: the server env needs an absolute CA path, got {}",
+                path.display()
+            ));
         }
     }
     let port = inputs.http_port;
@@ -718,7 +777,12 @@ pub fn server_env(inputs: &ServerEnvInputs) -> Result<Vec<(&'static str, String)
         ("EDGE_CA_KEY", inputs.ca_key.display().to_string()),
         ("ACCOUNTS_OIDC_ISSUER", format!("http://localhost:{port}/accounts/oidc")),
     ];
-    env.extend(DEV_PROFILE.iter().chain(LOAD_PROFILE.iter()).map(|(key, value)| (*key, value.to_string())));
+    env.extend(
+        DEV_PROFILE
+            .iter()
+            .chain(LOAD_PROFILE.iter())
+            .map(|(key, value)| (*key, value.to_string())),
+    );
     Ok(env)
 }
 
@@ -773,7 +837,11 @@ impl PgConn {
             None => (rest, None),
         };
         let mut sslmode = None;
-        for pair in query.into_iter().flat_map(|query| query.split('&')).filter(|pair| !pair.is_empty()) {
+        for pair in query
+            .into_iter()
+            .flat_map(|query| query.split('&'))
+            .filter(|pair| !pair.is_empty())
+        {
             match pair.split_once('=') {
                 Some(("sslmode", value)) if !value.is_empty() => sslmode = Some(value.to_string()),
                 _ => return Err(bad("may carry only the sslmode parameter")),
@@ -782,10 +850,14 @@ impl PgConn {
         let (auth, address) = rest.rsplit_once('@').ok_or_else(|| bad("names no role (user@host)"))?;
         let (address, database) = address.split_once('/').unwrap_or((address, ""));
         if !database.is_empty() {
-            return Err(bad(&format!("names a database; give the base only, the run uses {MAINTENANCE_DATABASE} and {NATIVE_DATABASE}")));
+            return Err(bad(&format!(
+                "names a database; give the base only, the run uses {MAINTENANCE_DATABASE} and {NATIVE_DATABASE}"
+            )));
         }
         let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
-            let (host, after) = bracketed.split_once(']').ok_or_else(|| bad("has an unclosed [ in its host"))?;
+            let (host, after) = bracketed
+                .split_once(']')
+                .ok_or_else(|| bad("has an unclosed [ in its host"))?;
             (host, after.strip_prefix(':'))
         } else {
             match address.split_once(':') {
@@ -809,10 +881,18 @@ impl PgConn {
             return Err(bad("names no role (user@host)"));
         }
         let password = match password {
-            Some(password) => Some(percent_decode(password).ok_or_else(|| bad("has a malformed %-escape in its password"))?),
+            Some(password) => {
+                Some(percent_decode(password).ok_or_else(|| bad("has a malformed %-escape in its password"))?)
+            }
             None => None,
         };
-        Ok(PgConn { host: host.to_string(), port, user, password, sslmode })
+        Ok(PgConn {
+            host: host.to_string(),
+            port,
+            user,
+            password,
+            sslmode,
+        })
     }
 
     /// The server's `DATABASE_URL`: this connection on `loadgen_native` with
@@ -829,8 +909,15 @@ impl PgConn {
             auth.push(':');
             auth.push_str(&percent_encode(password));
         }
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        Ok(format!("postgres://{auth}@{host}:{}/{NATIVE_DATABASE}?sslmode={SSLMODE}", self.port))
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        Ok(format!(
+            "postgres://{auth}@{host}:{}/{NATIVE_DATABASE}?sslmode={SSLMODE}",
+            self.port
+        ))
     }
 }
 
@@ -864,10 +951,18 @@ fn percent_encode(text: &str) -> String {
 /// `C:/Program Files/PostgreSQL/<ver>/bin/psql.exe`.
 pub fn find_psql(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
-        return if path.is_file() { Ok(path.to_path_buf()) } else { Err(format!("loadgen run: --psql {}: no such file", path.display())) };
+        return if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            Err(format!("loadgen run: --psql {}: no such file", path.display()))
+        };
     }
     let name = format!("psql{}", std::env::consts::EXE_SUFFIX);
-    let on_path = std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(&name)).find(|candidate| candidate.is_file()));
+    let on_path = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(&name))
+            .find(|candidate| candidate.is_file())
+    });
     if let Some(found) = on_path {
         return Ok(found);
     }
@@ -888,7 +983,12 @@ fn newest_installed_psql(root: &Path) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|entry| {
-            let version: Vec<u64> = entry.file_name().to_str()?.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+            let version: Vec<u64> = entry
+                .file_name()
+                .to_str()?
+                .split('.')
+                .map(|part| part.parse().ok())
+                .collect::<Option<_>>()?;
             let psql = entry.path().join("bin").join("psql.exe");
             psql.is_file().then_some((version, psql))
         })
@@ -907,18 +1007,41 @@ pub struct Psql {
 impl Psql {
     /// The admin connection: the preflight and DROP/CREATE DATABASE.
     pub fn admin(program: &Path, conn: &PgConn) -> Psql {
-        Psql { program: program.to_path_buf(), conn: conn.clone(), database: MAINTENANCE_DATABASE }
+        Psql {
+            program: program.to_path_buf(),
+            conn: conn.clone(),
+            database: MAINTENANCE_DATABASE,
+        }
     }
 
     /// The connection to the run database: snapshots, wait samples, EXPLAIN.
     pub fn native(program: &Path, conn: &PgConn) -> Psql {
-        Psql { program: program.to_path_buf(), conn: conn.clone(), database: NATIVE_DATABASE }
+        Psql {
+            program: program.to_path_buf(),
+            conn: conn.clone(),
+            database: NATIVE_DATABASE,
+        }
     }
 
     /// `-X` skips psqlrc and `-w` never prompts, so a call cannot wait on stdin.
     pub fn args(&self, sql: &str) -> Vec<String> {
         let port = self.conn.port.to_string();
-        let fixed: [&str; 14] = ["-X", "-w", "-h", &self.conn.host, "-p", &port, "-U", &self.conn.user, "-d", self.database, "-v", "ON_ERROR_STOP=1", "-At", "-c"];
+        let fixed: [&str; 14] = [
+            "-X",
+            "-w",
+            "-h",
+            &self.conn.host,
+            "-p",
+            &port,
+            "-U",
+            &self.conn.user,
+            "-d",
+            self.database,
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-At",
+            "-c",
+        ];
         let mut args: Vec<String> = fixed.iter().map(|arg| arg.to_string()).collect();
         args.push(sql.to_string());
         args
@@ -952,14 +1075,21 @@ impl Psql {
     }
 
     fn run(&self, read_only: bool, sql: &str) -> Result<String, String> {
-        let output = self
-            .command(read_only, sql)
-            .output()
-            .map_err(|err| format!("loadgen run: start psql {} (pass --psql <path>): {err}", self.program.display()))?;
+        let output = self.command(read_only, sql).output().map_err(|err| {
+            format!(
+                "loadgen run: start psql {} (pass --psql <path>): {err}",
+                self.program.display()
+            )
+        })?;
         if output.status.success() {
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         } else {
-            Err(format!("loadgen run: psql -d {} exited with {}: {}", self.database, output.status, String::from_utf8_lossy(&output.stderr).trim()))
+            Err(format!(
+                "loadgen run: psql -d {} exited with {}: {}",
+                self.database,
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
         }
     }
 }
@@ -979,7 +1109,8 @@ pub struct Privileges {
 
 impl Privileges {
     pub fn parse(text: &str) -> Result<Privileges, String> {
-        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the Postgres privilege answer is not the expected JSON: {err}"))
+        serde_json::from_str(text.trim())
+            .map_err(|err| format!("loadgen run: the Postgres privilege answer is not the expected JSON: {err}"))
     }
 
     pub fn check(&self, role: &str) -> Result<(), String> {
@@ -1027,7 +1158,8 @@ pub struct PgSettings {
 
 impl PgSettings {
     pub fn parse(text: &str) -> Result<PgSettings, String> {
-        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the Postgres preflight answer is not the expected JSON: {err}"))
+        serde_json::from_str(text.trim())
+            .map_err(|err| format!("loadgen run: the Postgres preflight answer is not the expected JSON: {err}"))
     }
 
     /// Sessions left for this run: ordinary-role slots minus every other live client session.
@@ -1083,7 +1215,14 @@ impl PgSettings {
                 self.pg_stat_statements_track.as_deref().unwrap_or("unset"),
             ));
         }
-        if problems.is_empty() { Ok(()) } else { Err(format!("loadgen run: the Postgres preflight failed:\n{}", problems.join("\n"))) }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "loadgen run: the Postgres preflight failed:\n{}",
+                problems.join("\n")
+            ))
+        }
     }
 }
 
@@ -1100,7 +1239,8 @@ pub struct DatabaseCheck {
 
 impl DatabaseCheck {
     pub fn parse(text: &str) -> Result<DatabaseCheck, String> {
-        serde_json::from_str(text.trim()).map_err(|err| format!("loadgen run: the {NATIVE_DATABASE} check answer is not the expected JSON: {err}"))
+        serde_json::from_str(text.trim())
+            .map_err(|err| format!("loadgen run: the {NATIVE_DATABASE} check answer is not the expected JSON: {err}"))
     }
 
     pub fn check(&self, role: &str) -> Result<(), String> {
@@ -1187,9 +1327,23 @@ pub struct GeneratorLoad {
 }
 
 fn drive_args(target: &DriveTarget) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec!["drive".into(), "--http-base".into(), format!("http://127.0.0.1:{}", target.http_port).into()];
-    args.extend(["--quic-addr".into(), NATIVE_QUIC_ADDR.into(), "--ca".into(), target.ca.clone().into_os_string()]);
-    args.extend(["--fronts".into(), target.fronts.clone().into(), "--api-key".into(), target.api_key.clone().into()]);
+    let mut args: Vec<OsString> = vec![
+        "drive".into(),
+        "--http-base".into(),
+        format!("http://127.0.0.1:{}", target.http_port).into(),
+    ];
+    args.extend([
+        "--quic-addr".into(),
+        NATIVE_QUIC_ADDR.into(),
+        "--ca".into(),
+        target.ca.clone().into_os_string(),
+    ]);
+    args.extend([
+        "--fronts".into(),
+        target.fronts.clone().into(),
+        "--api-key".into(),
+        target.api_key.clone().into(),
+    ]);
     args
 }
 
@@ -1213,7 +1367,12 @@ pub fn generator_command(program: &Path, target: &DriveTarget, load: GeneratorLo
 /// The smoke generator: the drive flags plus `--smoke`, with no party hold (`drive` refuses `--smoke` with one).
 pub fn smoke_command(program: &Path, target: &DriveTarget, out_dir: &Path) -> Command {
     let mut command = Command::new(program);
-    command.args(drive_args(target)).arg("--smoke").arg("--out-dir").arg(out_dir).stdin(Stdio::null());
+    command
+        .args(drive_args(target))
+        .arg("--smoke")
+        .arg("--out-dir")
+        .arg(out_dir)
+        .stdin(Stdio::null());
     set_child_env(&mut command, &[("LOADGEN_PARTY_HOLD_SECS", "0".to_string())]);
     command
 }
@@ -1262,7 +1421,11 @@ pub struct Fleet {
 impl Fleet {
     pub fn new() -> Result<Fleet, String> {
         let group = KillGroup::new().map_err(|err| format!("loadgen run: kill group: {err}"))?;
-        Ok(Fleet { group, members: Vec::new(), _one_thread: PhantomData })
+        Ok(Fleet {
+            group,
+            members: Vec::new(),
+            _one_thread: PhantomData,
+        })
     }
 
     /// Spawns `command` pinned to `cpus` with `TOKIO_WORKER_THREADS` set to the set's size: on Windows the pinned
@@ -1271,10 +1434,21 @@ impl Fleet {
         let worker_threads = cpus.len();
         command.env("TOKIO_WORKER_THREADS", worker_threads.to_string());
         let program = command.get_program().to_string_lossy().into_owned();
-        let child = spawn_pinned(command, cpus, &self.group)
-            .map_err(|err| format!("loadgen run: spawn {} {name} ({program}) on cpus {cpus}: {err}", role.as_str()))?;
+        let child = spawn_pinned(command, cpus, &self.group).map_err(|err| {
+            format!(
+                "loadgen run: spawn {} {name} ({program}) on cpus {cpus}: {err}",
+                role.as_str()
+            )
+        })?;
         let pid = child.id();
-        self.members.push(Member { role, name: name.to_string(), child, status: None, killed: false, last_cpu: None });
+        self.members.push(Member {
+            role,
+            name: name.to_string(),
+            child,
+            status: None,
+            killed: false,
+            last_cpu: None,
+        });
         Ok(Spawned { pid, worker_threads })
     }
 
@@ -1298,7 +1472,10 @@ impl Fleet {
         if let Some(status) = member.status {
             return Ok(status);
         }
-        let status = member.child.wait().map_err(|err| format!("loadgen run: wait for {} {}: {err}", member.role.as_str(), member.name))?;
+        let status = member
+            .child
+            .wait()
+            .map_err(|err| format!("loadgen run: wait for {} {}: {err}", member.role.as_str(), member.name))?;
         member.status = Some(status);
         Ok(status)
     }
@@ -1309,7 +1486,12 @@ impl Fleet {
     /// Unix). The server is reaped every pass after the generators, so a server that exits in the pass that sees the
     /// last generator end is still returned: the generators still running are killed and the drive returns its exit
     /// status so the caller can abort the run. A fleet without a server is an error before the first pass.
-    pub fn drive(&mut self, timing: DriveTiming, stats: &mut dyn Write, tick: impl FnMut(Duration)) -> Result<DriveOutcome, String> {
+    pub fn drive(
+        &mut self,
+        timing: DriveTiming,
+        stats: &mut dyn Write,
+        tick: impl FnMut(Duration),
+    ) -> Result<DriveOutcome, String> {
         let deadline = Instant::now() + timing.duration + timing.drain_grace;
         self.drive_until(timing, stats, tick, |now, _| now >= deadline)
     }
@@ -1352,25 +1534,40 @@ impl Fleet {
                 }
             };
             if let Some(status) = server_exit {
-                eprintln!("loadgen run: the server exited ({status}) during the drive; killing {running} running generators");
+                eprintln!(
+                    "loadgen run: the server exited ({status}) during the drive; killing {running} running generators"
+                );
                 self.kill_generators();
-                return Ok(DriveOutcome { generators: self.generator_exits(), server_exit: Some(status) });
+                return Ok(DriveOutcome {
+                    generators: self.generator_exits(),
+                    server_exit: Some(status),
+                });
             }
             if running == 0 {
                 break;
             }
             if past_grace(Instant::now(), running) {
-                eprintln!("loadgen run: {running} generators still run {}s past --duration-secs; killing them", timing.drain_grace.as_secs());
+                eprintln!(
+                    "loadgen run: {running} generators still run {}s past --duration-secs; killing them",
+                    timing.drain_grace.as_secs()
+                );
                 self.kill_generators();
                 break;
             }
             std::thread::sleep(timing.sample_every.saturating_sub(tick_start.elapsed()));
         }
-        Ok(DriveOutcome { generators: self.generator_exits(), server_exit: None })
+        Ok(DriveOutcome {
+            generators: self.generator_exits(),
+            server_exit: None,
+        })
     }
 
     fn kill_generators(&mut self) {
-        for member in self.members.iter_mut().filter(|member| member.role == Role::Generator && member.status.is_none()) {
+        for member in self
+            .members
+            .iter_mut()
+            .filter(|member| member.role == Role::Generator && member.status.is_none())
+        {
             kill(member);
         }
     }
@@ -1385,7 +1582,11 @@ impl Fleet {
                     (false, Some(status)) => ("exited", status.code().map(i64::from)),
                     (false, None) => (NOT_OBSERVED, None),
                 };
-                GenExit { name: member.name.clone(), state: state.to_string(), exit_code }
+                GenExit {
+                    name: member.name.clone(),
+                    state: state.to_string(),
+                    exit_code,
+                }
             })
             .collect()
     }

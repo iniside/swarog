@@ -86,9 +86,9 @@ pub(crate) fn parse_lock(text: &str) -> Lock {
 
 /// Whether `name` is a [`RUNTIME`] crate or one of its `<name>-…` family.
 fn is_runtime(name: &str) -> bool {
-    RUNTIME.iter().any(|rt| {
-        name == *rt || name.strip_prefix(rt).is_some_and(|rest| rest.starts_with('-'))
-    })
+    RUNTIME
+        .iter()
+        .any(|rt| name == *rt || name.strip_prefix(rt).is_some_and(|rest| rest.starts_with('-')))
 }
 
 /// The path from `start` (first) to the nearest [`is_runtime`] crate the locked graph reaches
@@ -170,11 +170,7 @@ fn isolation(kind: &Kind) -> Option<&'static Isolation> {
 /// dependency it does not list, is a violation rather than a silent pass. A workspace missing
 /// an isolated member fails too, so a moved or renamed member cannot leave this rule checking
 /// nothing.
-pub(crate) fn isolation_violations(
-    ws: &str,
-    packages: &[serde_json::Value],
-    lock: Option<&Lock>,
-) -> Vec<String> {
+pub(crate) fn isolation_violations(ws: &str, packages: &[serde_json::Value], lock: Option<&Lock>) -> Vec<String> {
     let kinds: HashMap<&str, Kind> = packages
         .iter()
         .map(|pkg| {
@@ -203,8 +199,11 @@ pub(crate) fn isolation_violations(
         seen.extend(own.map(|iso| iso.manifest));
         // The isolated members this crate is on the `allowed` list of: held at its normal and
         // build edges.
-        let carriers: Vec<&Isolation> =
-            ISOLATED.iter().copied().filter(|iso| iso.allowed.contains(&name)).collect();
+        let carriers: Vec<&Isolation> = ISOLATED
+            .iter()
+            .copied()
+            .filter(|iso| iso.allowed.contains(&name))
+            .collect();
         for dep in pkg["dependencies"].as_array().into_iter().flatten() {
             let dep_name = dep["name"].as_str().unwrap_or_default();
             let edge = dep["kind"].as_str().unwrap_or("normal");

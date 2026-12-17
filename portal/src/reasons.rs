@@ -15,6 +15,7 @@ pub(crate) const MALFORMED_DESCRIPTION: &str = "lorehub: malformed repository de
 /// `lorehub.create`, Forbidden: the caller's global role on lorehub lacks `create-repo`.
 pub(crate) const MAY_NOT_REGISTER: &str = "lorehub: may not register a repository";
 /// `lorehub.create` and `lorehub.setVisibility`, Invalid: lorehub has no anonymous client.
+#[rustfmt::skip]
 pub(crate) const PUBLIC_NOT_CONFIGURED: &str = "Anonymous browsing is not configured: LOREHUB_PUBLIC_CLIENT_ID is unset \
      on the lorehub module, so every repository stays private.";
 /// `lorehub.delete`, Invalid: `confirm_name` is not the repository's name.
@@ -46,6 +47,7 @@ pub(crate) const VISIBILITY_CHANGED: &str = "This repository's visibility change
 /// `lorehub.setVisibility`, Invalid: the visibility asked for is the one the page showed.
 pub(crate) const VISIBILITY_UNCHANGED: &str = "lorehub: the visibility asked for is the one shown";
 /// `lorehub.setVisibility`, Invalid: making public while lorehub's `public-viewer` role is missing.
+#[rustfmt::skip]
 pub(crate) const PUBLIC_ROLE_MISSING: &str = "Make public is refused: lorehub's public-viewer role is missing (deleted \
      on the Access control page). Lorehub declares it again when the lorehub module next starts.";
 /// `lorehub.setVisibility`, Invalid: making public while lorehub's `public-viewer` role holds more than

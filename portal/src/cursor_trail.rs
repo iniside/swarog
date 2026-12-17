@@ -15,7 +15,11 @@ fn bounded(trail: &[String]) -> &[String] {
 
 /// `trail` as the query carries it: its last [`MAX_TRAIL`] cursors, each with `%` and `,` escaped, joined by `,`.
 pub(crate) fn trail_text(trail: &[String]) -> String {
-    bounded(trail).iter().map(|cursor| cursor.replace('%', "%25").replace(',', "%2C")).collect::<Vec<_>>().join(",")
+    bounded(trail)
+        .iter()
+        .map(|cursor| cursor.replace('%', "%25").replace(',', "%2C"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The cursors [`trail_text`] carries, the last [`MAX_TRAIL`] of a longer (typed) one; none for an empty text.
@@ -23,6 +27,9 @@ pub(crate) fn trail_of(text: &str) -> Vec<String> {
     if text.is_empty() {
         return Vec::new();
     }
-    let trail: Vec<String> = text.split(',').map(|cursor| cursor.replace("%2C", ",").replace("%25", "%")).collect();
+    let trail: Vec<String> = text
+        .split(',')
+        .map(|cursor| cursor.replace("%2C", ",").replace("%25", "%"))
+        .collect();
     bounded(&trail).to_vec()
 }

@@ -16,17 +16,22 @@ use super::support::*;
 #[tokio::test]
 async fn pool_distributes_round_robin_across_two_instances() {
     let recorder = Recorder::default();
-    let pool = Pool::with_factory(
-        list_of(&["A", "B"]),
-        fake_factory(recorder.clone(), Default::default()),
-    );
+    let pool = Pool::with_factory(list_of(&["A", "B"]), fake_factory(recorder.clone(), Default::default()));
 
     for _ in 0..6 {
         pool.call("m", None, b"{}", RetryMode::Never).await.unwrap();
     }
 
-    assert!(recorder.hits("A") > 0, "A must receive traffic (A={})", recorder.hits("A"));
-    assert!(recorder.hits("B") > 0, "B must receive traffic (B={})", recorder.hits("B"));
+    assert!(
+        recorder.hits("A") > 0,
+        "A must receive traffic (A={})",
+        recorder.hits("A")
+    );
+    assert!(
+        recorder.hits("B") > 0,
+        "B must receive traffic (B={})",
+        recorder.hits("B")
+    );
     assert_eq!(
         recorder.hits("A") + recorder.hits("B"),
         6,
@@ -63,10 +68,7 @@ async fn pool_empty_list_returns_unavailable_not_panic() {
     let recorder = Recorder::default();
     let pool = Pool::with_factory(list_of(&[]), fake_factory(recorder, Default::default()));
 
-    let err = pool
-        .call("m", None, b"{}", RetryMode::Never)
-        .await
-        .unwrap_err();
+    let err = pool.call("m", None, b"{}", RetryMode::Never).await.unwrap_err();
     assert_eq!(err.status, opsapi::Status::Unavailable);
     assert!(pool.readyz().is_err(), "an empty pool is not ready");
 }
@@ -83,10 +85,7 @@ async fn pool_all_down_reports_not_ready() {
 
     // A refresh populates the (all-dead) set; the call selects None on a POPULATED set
     // (the `select`→None branch, distinct from the n==0 empty-list branch) → Unavailable.
-    let err = pool
-        .call("m", None, b"{}", RetryMode::Never)
-        .await
-        .unwrap_err();
+    let err = pool.call("m", None, b"{}", RetryMode::Never).await.unwrap_err();
     assert_eq!(
         err.status,
         opsapi::Status::Unavailable,
@@ -128,10 +127,7 @@ async fn pool_slow_resolve_does_not_clobber_newer_set() {
         })
     });
 
-    let pool = Arc::new(Pool::with_factory(
-        list,
-        fake_factory(recorder, Default::default()),
-    ));
+    let pool = Arc::new(Pool::with_factory(list, fake_factory(recorder, Default::default())));
 
     // t1 claims generation 1, then parks inside its (slow) resolve.
     let p1 = pool.clone();
@@ -190,9 +186,7 @@ async fn pool_teardown_is_detached_off_the_request_path() {
         });
         let health = Arc::new(InstanceHealth::seed());
         *health.verdict.lock().unwrap() = Ok(());
-        health
-            .last_probe_at
-            .store(coarse_now_secs().max(1), Ordering::SeqCst);
+        health.last_probe_at.store(coarse_now_secs().max(1), Ordering::SeqCst);
         let close: InstanceCloser = Arc::new(|| {
             Box::pin(async {
                 // Far longer than the test's promptness bound; the detached task is
@@ -216,10 +210,7 @@ async fn pool_teardown_is_detached_off_the_request_path() {
 
     // The triggering call: refresh resolves [] → removes A,B,C (slow closes) → detached.
     let started = std::time::Instant::now();
-    let err = pool
-        .call("m", None, b"{}", RetryMode::Never)
-        .await
-        .unwrap_err();
+    let err = pool.call("m", None, b"{}", RetryMode::Never).await.unwrap_err();
     let elapsed = started.elapsed();
 
     assert_eq!(err.status, opsapi::Status::Unavailable, "scaled to zero → Unavailable");
@@ -238,12 +229,7 @@ fn pool_reconcile_adds_and_drops_and_keeps_instances() {
     let pool = Pool::with_factory(list_of(&[]), fake_factory(recorder.clone(), Default::default()));
 
     fn addrs(pool: &Pool) -> Vec<String> {
-        pool.instances
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|i| i.addr.clone())
-            .collect()
+        pool.instances.lock().unwrap().iter().map(|i| i.addr.clone()).collect()
     }
 
     let _ = pool.reconcile_for_test(vec!["A".into(), "B".into()]);
@@ -261,7 +247,11 @@ fn pool_reconcile_adds_and_drops_and_keeps_instances() {
     // [A] -> [A,C]: C is added, A is kept (not rebuilt).
     let _ = pool.reconcile_for_test(vec!["A".into(), "C".into()]);
     assert_eq!(addrs(&pool), vec!["A".to_string(), "C".to_string()]);
-    assert_eq!(recorder.builds("A"), 1, "kept instance A must not be rebuilt on refresh");
+    assert_eq!(
+        recorder.builds("A"),
+        1,
+        "kept instance A must not be rebuilt on refresh"
+    );
     assert_eq!(recorder.builds("B"), 1);
     assert_eq!(recorder.builds("C"), 1);
 }
@@ -276,24 +266,36 @@ fn instance_health_selectable_and_healthy_branches() {
 
     let pending = InstanceHealth::seed();
     assert!(!pending.healthy(now), "never-probed is not healthy (fail-closed)");
-    assert!(pending.is_selectable(now), "never-probed is selectable (optimistic cold start)");
+    assert!(
+        pending.is_selectable(now),
+        "never-probed is selectable (optimistic cold start)"
+    );
 
     let ok = InstanceHealth::seed();
     *ok.verdict.lock().unwrap() = Ok(());
     ok.last_probe_at.store(now, Ordering::SeqCst);
-    assert!(ok.healthy(now) && ok.is_selectable(now), "fresh Ok is healthy + selectable");
+    assert!(
+        ok.healthy(now) && ok.is_selectable(now),
+        "fresh Ok is healthy + selectable"
+    );
 
     let dead = InstanceHealth::seed();
     *dead.verdict.lock().unwrap() = Err("down".into());
     dead.last_probe_at.store(now, Ordering::SeqCst);
-    assert!(!dead.healthy(now) && !dead.is_selectable(now), "a fresh corpse is neither");
+    assert!(
+        !dead.healthy(now) && !dead.is_selectable(now),
+        "a fresh corpse is neither"
+    );
 
     let stale = InstanceHealth::seed();
     *stale.verdict.lock().unwrap() = Ok(());
     stale.last_probe_at.store(now, Ordering::SeqCst);
     let later = now + PROBE_STALL_MAX.as_secs() + 1;
     assert!(!stale.healthy(later), "stale Ok flips to not-healthy");
-    assert!(!stale.is_selectable(later), "a stale-Ok instance is skipped by selection");
+    assert!(
+        !stale.is_selectable(later),
+        "a stale-Ok instance is skipped by selection"
+    );
 }
 
 // ---- C2: a POOLED stub wires a `Pool` capability caller + full-set PEER_SLOT ----
@@ -321,7 +323,10 @@ fn pooled_stub_contributes_full_instance_set_to_peer_slot() {
     );
     stub.init(&ctx).unwrap();
     let peers: Vec<opsapi::PeerAddr> = ctx.contributions(opsapi::PEER_SLOT);
-    let found = peers.iter().find(|p| p.provider == "fake").expect("PEER_SLOT contribution");
+    let found = peers
+        .iter()
+        .find(|p| p.provider == "fake")
+        .expect("PEER_SLOT contribution");
     assert_eq!(
         found.addrs,
         vec!["127.0.0.1:9000".to_string(), "127.0.0.1:9100".to_string()],
@@ -351,8 +356,15 @@ fn pooled_stub_runs_every_factory_over_the_pool_caller() {
         factories,
     );
     stub.register(&ctx).unwrap();
-    assert_eq!(hits.load(Ordering::SeqCst), 1, "register must run the factory for a pooled stub");
-    assert!(captured.lock().unwrap().is_some(), "the factory was handed the pool caller");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "register must run the factory for a pooled stub"
+    );
+    assert!(
+        captured.lock().unwrap().is_some(),
+        "the factory was handed the pool caller"
+    );
 }
 
 /// A pooled stub's `/readyz` is `Pool::readyz` (some-down-vs-all-down over the per-instance
@@ -373,7 +385,10 @@ async fn pooled_stub_readyz_is_pool_readyz_and_cold_start_down() {
         .into_iter()
         .find(|c| c.name() == "stub:fake")
         .expect("a pooled stub must contribute a `stub:fake` readiness check");
-    let err = check.run().await.expect_err("cold-start pool (no instances resolved) is down");
+    let err = check
+        .run()
+        .await
+        .expect_err("cold-start pool (no instances resolved) is down");
     assert!(err.contains("no resolved instances"), "cold-start down verdict: {err}");
 }
 
@@ -409,8 +424,16 @@ async fn mutation_never_cross_retries_on_connection_death() {
         .await
         .expect_err("a mutation onto a dying instance returns the error");
 
-    assert_eq!(err.status, opsapi::Status::Unavailable, "the connection-death error is returned verbatim");
-    assert_eq!(recorder.hits("dead"), 1, "the selected instance was invoked exactly once");
+    assert_eq!(
+        err.status,
+        opsapi::Status::Unavailable,
+        "the connection-death error is returned verbatim"
+    );
+    assert_eq!(
+        recorder.hits("dead"),
+        1,
+        "the selected instance was invoked exactly once"
+    );
     assert_eq!(
         recorder.hits("live"),
         0,
@@ -435,7 +458,10 @@ async fn retry_safe_read_fails_over_to_a_different_instance() {
         .await
         .expect("a retry-safe read fails over to a healthy instance");
 
-    assert_eq!(out, b"live", "the retry landed on the DIFFERENT (cursor-advanced) instance");
+    assert_eq!(
+        out, b"live",
+        "the retry landed on the DIFFERENT (cursor-advanced) instance"
+    );
     assert_eq!(recorder.hits("dead"), 1, "the dead instance was tried once");
     assert_eq!(recorder.hits("live"), 1, "the failover reached a different instance");
 }
@@ -457,7 +483,11 @@ async fn application_error_is_not_cross_retried_even_retry_safe() {
         .await
         .expect_err("a definitive peer answer is an error the op RAN into, returned verbatim");
 
-    assert_eq!(err.status, opsapi::Status::NotFound, "the application answer is returned verbatim");
+    assert_eq!(
+        err.status,
+        opsapi::Status::NotFound,
+        "the application answer is returned verbatim"
+    );
     assert_eq!(recorder.hits("ans"), 1, "the answering instance was invoked once");
     assert_eq!(
         recorder.hits("live"),
@@ -487,7 +517,11 @@ async fn retry_safe_failover_is_bounded_to_one_cross_instance_attempt() {
 
     assert_eq!(err.status, opsapi::Status::Unavailable);
     assert_eq!(recorder.hits("d1"), 1, "the first instance is tried exactly once");
-    assert_eq!(recorder.hits("d2"), 1, "the failover instance is tried exactly once (no loop)");
+    assert_eq!(
+        recorder.hits("d2"),
+        1,
+        "the failover instance is tried exactly once (no loop)"
+    );
     assert_eq!(
         recorder.hits("d1") + recorder.hits("d2"),
         2,
@@ -549,7 +583,11 @@ async fn composed_retry_safe_op_runs_a_initial_plus_replay_then_b_initial_plus_r
         vec!["A#1", "A#2", "B#1", "B#2"],
         "exact composed sequence: A initial + A replay, then B initial + B replay"
     );
-    assert_eq!(book.seq().len(), 4, "the documented composed worst case is 4 wire executions");
+    assert_eq!(
+        book.seq().len(),
+        4,
+        "the documented composed worst case is 4 wire executions"
+    );
 
     let a = book.instance("A");
     assert_eq!(a.execs(), 2, "A: initial + its own single replay, never a third");
@@ -564,7 +602,11 @@ async fn composed_retry_safe_op_runs_a_initial_plus_replay_then_b_initial_plus_r
         "B redialed itself — the failover call retains `Reconnecting`'s self-heal (a cap \
          to RetryMode::Never here would make this 1 and fail the call)"
     );
-    assert_eq!(b.closes(), 1, "only B's first (dead) conn was reset; the healed one stays cached");
+    assert_eq!(
+        b.closes(),
+        1,
+        "only B's first (dead) conn was reset; the healed one stays cached"
+    );
 }
 
 /// The WHETHER-gate (`Pool::call`, `retry_mode != OnceAfterReconnect` checked FIRST): a
@@ -590,12 +632,24 @@ async fn composed_mutation_executes_exactly_once_and_never_reaches_failover() {
         .expect_err("a mutation onto a dying instance returns the error verbatim");
 
     assert_eq!(err.status, opsapi::Status::Unavailable);
-    assert_eq!(book.seq(), vec!["A#1"], "exactly one wire execution, on the selected instance");
+    assert_eq!(
+        book.seq(),
+        vec!["A#1"],
+        "exactly one wire execution, on the selected instance"
+    );
 
     let a = book.instance("A");
     assert_eq!(a.execs(), 1, "a mutation is never replayed on its own connection");
-    assert_eq!(a.dials(), 1, "no redial for the aborted call (the NEXT request redials)");
-    assert_eq!(a.closes(), 1, "the dead conn is still reset — reset precedes the RetryMode gate");
+    assert_eq!(
+        a.dials(),
+        1,
+        "no redial for the aborted call (the NEXT request redials)"
+    );
+    assert_eq!(
+        a.closes(),
+        1,
+        "the dead conn is still reset — reset precedes the RetryMode gate"
+    );
 
     let b = book.instance("B");
     assert_eq!(b.execs(), 0, "the failover instance ran NOTHING for a mutation");
@@ -653,11 +707,19 @@ async fn composed_retry_safe_invalid_request_answers_once_and_never_reaches_fail
 
     let a = book.instance("A");
     assert_eq!(a.execs(), 1, "A answered once and is not re-asked the same question");
-    assert_eq!(a.dials(), 1, "no redial — a peer answer proves the connection is healthy");
+    assert_eq!(
+        a.dials(),
+        1,
+        "no redial — a peer answer proves the connection is healthy"
+    );
     assert_eq!(a.closes(), 0, "a healthy connection that answered must NOT be reset");
 
     let b = book.instance("B");
-    assert_eq!(b.execs(), 0, "the failover instance ran NOTHING for a definitive answer");
+    assert_eq!(
+        b.execs(),
+        0,
+        "the failover instance ran NOTHING for a definitive answer"
+    );
     assert_eq!(
         b.dials(),
         0,

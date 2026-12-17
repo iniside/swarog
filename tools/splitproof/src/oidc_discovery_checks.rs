@@ -38,11 +38,11 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
-use sqlx::PgPool;
 use splitproof::Running;
+use sqlx::PgPool;
 
 use crate::{ensure_no_stale_listener, Ctx, Proof};
 
@@ -72,7 +72,11 @@ pub(super) async fn split(ctx: &Ctx, pool: &PgPool, fleet: &mut Vec<Running>, p:
         }
     };
     if let Err(e) = restart_keeps_kid(ctx, pool, fleet, p, &kid).await {
-        p.check("[SK4] accounts-svc restart keeps the signing key", false, format!("{e:#}"));
+        p.check(
+            "[SK4] accounts-svc restart keeps the signing key",
+            false,
+            format!("{e:#}"),
+        );
     }
 }
 
@@ -95,8 +99,16 @@ async fn served_key(
     tag: &str,
 ) -> Result<Option<String>> {
     let (code, doc) = get_json(ctx, &format!("{front}{DISCOVERY}")).await?;
-    let served_issuer = doc.get("issuer").and_then(Value::as_str).unwrap_or_default().to_string();
-    let jwks_uri = doc.get("jwks_uri").and_then(Value::as_str).unwrap_or_default().to_string();
+    let served_issuer = doc
+        .get("issuer")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let jwks_uri = doc
+        .get("jwks_uri")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let want_uri = format!("{issuer}/jwks");
     p.check(
         &format!("[SK1{tag}] GET {front}{DISCOVERY} -> 200, issuer {issuer}, jwks_uri {want_uri}"),
@@ -149,11 +161,20 @@ fn d10_fields(issuer: &str) -> Vec<(&'static str, Value)> {
         ("authorization_endpoint", json!(format!("{issuer}/authorize"))),
         ("token_endpoint", json!(format!("{issuer}/token"))),
         ("revocation_endpoint", json!(format!("{issuer}/revoke"))),
-        ("device_authorization_endpoint", json!(format!("{issuer}/device_authorization"))),
+        (
+            "device_authorization_endpoint",
+            json!(format!("{issuer}/device_authorization")),
+        ),
         ("response_types_supported", json!(["code"])),
         (
             "grant_types_supported",
-            json!([AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE, CLIENT_CREDENTIALS]),
+            json!([
+                AUTHORIZATION_CODE,
+                REFRESH_TOKEN,
+                DEVICE_CODE,
+                TOKEN_EXCHANGE,
+                CLIENT_CREDENTIALS
+            ]),
         ),
         ("code_challenge_methods_supported", json!(["S256"])),
         ("token_endpoint_auth_methods_supported", auth_methods.clone()),
@@ -166,13 +187,7 @@ fn d10_fields(issuer: &str) -> Vec<(&'static str, Value)> {
 
 /// [SK4]: kill accounts-svc, respawn it from its canonical spec, and read the JWKS at the pinned split
 /// issuer, which is gateway-svc's front.
-async fn restart_keeps_kid(
-    ctx: &Ctx,
-    pool: &PgPool,
-    fleet: &mut Vec<Running>,
-    p: &mut Proof,
-    kid: &str,
-) -> Result<()> {
+async fn restart_keeps_kid(ctx: &Ctx, pool: &PgPool, fleet: &mut Vec<Running>, p: &mut Proof, kid: &str) -> Result<()> {
     let idx = fleet
         .iter()
         .position(|running| running.name == "accounts-svc")
@@ -213,10 +228,18 @@ fn one_stored_key(keys: &[Value], stored: &[StoredKey]) -> (bool, String, String
     let member = |key: &Value, name: &str| key.get(name).and_then(Value::as_str).unwrap_or_default().to_string();
     let key = keys.first().cloned().unwrap_or(Value::Null);
     let kid = member(&key, "kid");
-    let (kty, crv, alg, use_) = (member(&key, "kty"), member(&key, "crv"), member(&key, "alg"), member(&key, "use"));
+    let (kty, crv, alg, use_) = (
+        member(&key, "kty"),
+        member(&key, "crv"),
+        member(&key, "alg"),
+        member(&key, "use"),
+    );
     let coords = !member(&key, "x").is_empty() && !member(&key, "y").is_empty();
     let private = private_members(&key);
-    let rows: Vec<(&str, &str)> = stored.iter().map(|row| (row.kid.as_str(), row.status.as_str())).collect();
+    let rows: Vec<(&str, &str)> = stored
+        .iter()
+        .map(|row| (row.kid.as_str(), row.status.as_str()))
+        .collect();
     let stored_private: Vec<(&str, Vec<&str>)> = stored
         .iter()
         .map(|row| (row.kid.as_str(), private_members(&row.public_jwk)))
@@ -239,7 +262,11 @@ fn one_stored_key(keys: &[Value], stored: &[StoredKey]) -> (bool, String, String
 
 /// The members of `jwk` that only a private key fills.
 fn private_members(jwk: &Value) -> Vec<&'static str> {
-    PRIVATE_MEMBERS.iter().copied().filter(|name| jwk.get(*name).is_some()).collect()
+    PRIVATE_MEMBERS
+        .iter()
+        .copied()
+        .filter(|name| jwk.get(*name).is_some())
+        .collect()
 }
 
 /// One `active` or `retiring` row of `accounts.signing_keys`.
@@ -261,7 +288,11 @@ async fn stored_keys(pool: &PgPool) -> Result<Vec<StoredKey>> {
     rows.into_iter()
         .map(|(kid, status, jwk)| {
             let public_jwk = serde_json::from_str(&jwk).with_context(|| format!("parse the public_jwk of {kid}"))?;
-            Ok(StoredKey { kid, status, public_jwk })
+            Ok(StoredKey {
+                kid,
+                status,
+                public_jwk,
+            })
         })
         .collect()
 }

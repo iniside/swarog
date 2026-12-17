@@ -4,17 +4,13 @@
 //! and `mmr` reads the projection back. Live tests SKIP cleanly when the local DB is
 //! unreachable.
 
-
 use super::*;
 
 /// The rating schema on top of the shared pool.
 async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
     let ctx = Context::with_db(pool.clone());
-    Rating::new()
-        .migrate(&ctx)
-        .await
-        .expect("migrate rating schema");
+    Rating::new().migrate(&ctx).await.expect("migrate rating schema");
     Some(pool)
 }
 

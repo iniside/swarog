@@ -112,8 +112,7 @@ impl App {
                 .with_context(|| format!("register {:?}", m.name()))?;
         }
         for m in &self.modules {
-            m.init(&self.ctx)
-                .with_context(|| format!("init {:?}", m.name()))?;
+            m.init(&self.ctx).with_context(|| format!("init {:?}", m.name()))?;
             tracing::info!(module = m.name(), "module ready");
         }
         Ok(())
@@ -129,8 +128,7 @@ impl App {
     /// concurrently updated"). A DB-less process has no DDL to
     /// run and loops unlocked.
     pub async fn migrate(&self) -> anyhow::Result<()> {
-        self.migrate_with_lock_timeout(MODULE_MIGRATE_LOCK_TIMEOUT)
-            .await
+        self.migrate_with_lock_timeout(MODULE_MIGRATE_LOCK_TIMEOUT).await
     }
 
     /// [`App::migrate`]'s body, parameterized on the `lock_timeout` GUC value so
@@ -247,10 +245,7 @@ impl App {
                 );
                 for started in self.modules[..i].iter().rev() {
                     match tokio::time::timeout(self.stop_grace, started.stop(&self.ctx)).await {
-                        Ok(Ok(())) => tracing::info!(
-                            module = started.name(),
-                            "module stopped (start unwind)"
-                        ),
+                        Ok(Ok(())) => tracing::info!(module = started.name(), "module stopped (start unwind)"),
                         Ok(Err(stop_err)) => tracing::error!(
                             module = started.name(),
                             %stop_err,

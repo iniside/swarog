@@ -22,7 +22,10 @@ pub(crate) const USER_DELETED_SUB: bus::SubscriptionSpec = bus::SubscriptionSpec
 impl LorehubUser {
     pub(crate) async fn pin_for(&self, caller: Principal, repository: String) -> Result<(), Error> {
         let id = from_hex(&repository).ok_or_else(|| Error::invalid(MALFORMED_ID))?;
-        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository)).await?;
+        let held = self
+            .query
+            .actions(caller.clone(), KIND.to_string(), Some(repository))
+            .await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
@@ -60,9 +63,16 @@ impl LorehubUser {
         let repositories = pins
             .into_iter()
             .filter(|id| readable.as_ref().is_none_or(|ids| ids.contains(id)))
-            .map(|id| Listed { id, permissions: Vec::new() })
+            .map(|id| Listed {
+                id,
+                permissions: Vec::new(),
+            })
             .collect();
-        self.rows(Page { repositories, next: None }).await
+        self.rows(Page {
+            repositories,
+            next: None,
+        })
+        .await
     }
 
     async fn pin_row(&self, user: &str, id: &RepositoryId, unreadable: &[RepositoryId]) -> Result<String, Error> {
@@ -112,6 +122,9 @@ impl LorehubUser {
 
 /// Deletes `user`'s pins and plants its tombstone on the delivery connection.
 pub(crate) async fn purge_user_tx(conn: &mut PgConnection, user: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT lorehub.purge_pins($1)").bind(user).execute(conn).await?;
+    sqlx::query("SELECT lorehub.purge_pins($1)")
+        .bind(user)
+        .execute(conn)
+        .await?;
     Ok(())
 }

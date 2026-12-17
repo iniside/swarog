@@ -11,15 +11,15 @@ mod store;
 mod sweep;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod service_tests;
+mod purge_tests;
 #[cfg(test)]
 mod race_tests;
 #[cfg(test)]
+mod service_tests;
+#[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]
-mod purge_tests;
+mod tests;
 
 pub use service::Service;
 
@@ -283,9 +283,7 @@ impl Module for Party {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("party requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("party requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(

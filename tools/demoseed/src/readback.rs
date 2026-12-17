@@ -106,7 +106,9 @@ impl Deadline {
 /// The unread row `markRead` takes: the oldest by `(created_at, id)`, so the choice does not
 /// depend on the order the page lists rows in.
 pub(crate) fn first_unread(rows: &[NotificationRow]) -> Option<&NotificationRow> {
-    rows.iter().filter(|row| row.read_at.is_empty()).min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
+    rows.iter()
+        .filter(|row| row.read_at.is_empty())
+        .min_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)))
 }
 
 /// Every row of a `{items, next_cursor}` list op, `body` carrying the op's other keys. `None`
@@ -139,14 +141,25 @@ pub(crate) async fn all_pages<T: DeserializeOwned>(
 /// Polls each character's inventory until its starter item shows. Only the `character.created`
 /// starter grant writes a character's inventory, and its item is configurable
 /// (`inventory/starter_item`), so any holding is the starter item.
-pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characters: &[crate::CharacterRow], timeout: Duration) {
+pub(crate) async fn starter_items(
+    gateway: &Gateway,
+    session: &Session,
+    characters: &[crate::CharacterRow],
+    timeout: Duration,
+) {
     let caller = Caller::User(&session.token);
     for character in characters {
         let id = [("character_id", character.id.as_str())];
         let deadline = Deadline::after(timeout);
         loop {
             let held = gateway
-                .call(ops::INVENTORY_LIST_CHARACTER, &id, caller, None, expect::INVENTORY_LIST_CHARACTER)
+                .call(
+                    ops::INVENTORY_LIST_CHARACTER,
+                    &id,
+                    caller,
+                    None,
+                    expect::INVENTORY_LIST_CHARACTER,
+                )
                 .await
                 .ok()
                 .and_then(|(_, body)| gateway.typed::<Vec<HoldingRow>>(ops::INVENTORY_LIST_CHARACTER, body));
@@ -157,7 +170,10 @@ pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characte
             if !deadline.wait().await {
                 gateway.timed_out(
                     ops::INVENTORY_LIST_CHARACTER,
-                    format!("the starter item of character {} ({}) after {timeout:?}", character.name, character.id),
+                    format!(
+                        "the starter item of character {} ({}) after {timeout:?}",
+                        character.name, character.id
+                    ),
                 );
                 break;
             }
@@ -170,13 +186,22 @@ pub(crate) async fn starter_items(gateway: &Gateway, session: &Session, characte
 pub(crate) async fn wallet(gateway: &Gateway, session: &Session) {
     let caller = Caller::User(&session.token);
     let currencies = gateway
-        .call(ops::WALLET_LIST_CURRENCIES, &[], caller, None, expect::WALLET_LIST_CURRENCIES)
+        .call(
+            ops::WALLET_LIST_CURRENCIES,
+            &[],
+            caller,
+            None,
+            expect::WALLET_LIST_CURRENCIES,
+        )
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<Vec<CurrencyRow>>(ops::WALLET_LIST_CURRENCIES, body));
     if let Some(currencies) = currencies {
-        let missing: Vec<&str> =
-            DEV_CURRENCIES.iter().copied().filter(|code| !currencies.iter().any(|c| c.code == *code)).collect();
+        let missing: Vec<&str> = DEV_CURRENCIES
+            .iter()
+            .copied()
+            .filter(|code| !currencies.iter().any(|c| c.code == *code))
+            .collect();
         if !missing.is_empty() {
             gateway.shape_error(
                 ops::WALLET_LIST_CURRENCIES,
@@ -184,8 +209,10 @@ pub(crate) async fn wallet(gateway: &Gateway, session: &Session) {
             );
         }
     }
-    if let Some((_, body)) =
-        gateway.call(ops::WALLET_MY_BALANCES, &[], caller, None, expect::WALLET_MY_BALANCES).await.ok()
+    if let Some((_, body)) = gateway
+        .call(ops::WALLET_MY_BALANCES, &[], caller, None, expect::WALLET_MY_BALANCES)
+        .await
+        .ok()
     {
         gateway.typed::<Vec<BalanceRow>>(ops::WALLET_MY_BALANCES, body);
     }
@@ -198,7 +225,13 @@ pub(crate) async fn own_saves(gateway: &Gateway, user: &crate::UserPlan, session
     let save = &user.save;
     let params = [("collection", save.collection.as_str()), ("key", save.key.as_str())];
     let read = gateway
-        .call(ops::STORAGE_GET, &params, caller, Some(&json!({"owner_id": ""})), expect::STORAGE_GET)
+        .call(
+            ops::STORAGE_GET,
+            &params,
+            caller,
+            Some(&json!({"owner_id": ""})),
+            expect::STORAGE_GET,
+        )
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<StoredObject>(ops::STORAGE_GET, body));
@@ -206,18 +239,25 @@ pub(crate) async fn own_saves(gateway: &Gateway, user: &crate::UserPlan, session
         if read.owner_id != session.user_id || read.key != save.key {
             gateway.shape_error(
                 ops::STORAGE_GET,
-                format!("own read of {}/{} answered owner {} key {}", save.collection, save.key, read.owner_id, read.key),
+                format!(
+                    "own read of {}/{} answered owner {} key {}",
+                    save.collection, save.key, read.owner_id, read.key
+                ),
             );
         }
     }
     let body = json!({"collection": save.collection});
-    let Some(listed) = all_pages::<ObjectSummary>(gateway, ops::STORAGE_LIST, &[], caller, body, expect::STORAGE_LIST).await
+    let Some(listed) =
+        all_pages::<ObjectSummary>(gateway, ops::STORAGE_LIST, &[], caller, body, expect::STORAGE_LIST).await
     else {
         return;
     };
     for planned in [&user.save, &user.public_save] {
         if planned.collection == save.collection && !listed.iter().any(|o| o.key == planned.key) {
-            gateway.shape_error(ops::STORAGE_LIST, format!("collection {} does not list key {}", save.collection, planned.key));
+            gateway.shape_error(
+                ops::STORAGE_LIST,
+                format!("collection {} does not list key {}", save.collection, planned.key),
+            );
         }
     }
 }
@@ -227,7 +267,13 @@ pub(crate) async fn public_save(gateway: &Gateway, save: &SavePlan, owner: &Sess
     let params = [("collection", save.collection.as_str()), ("key", save.key.as_str())];
     let body = json!({"owner_id": owner.user_id});
     let read = gateway
-        .call(ops::STORAGE_GET, &params, Caller::User(&reader.token), Some(&body), expect::STORAGE_GET)
+        .call(
+            ops::STORAGE_GET,
+            &params,
+            Caller::User(&reader.token),
+            Some(&body),
+            expect::STORAGE_GET,
+        )
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<StoredObject>(ops::STORAGE_GET, body));
@@ -235,7 +281,10 @@ pub(crate) async fn public_save(gateway: &Gateway, save: &SavePlan, owner: &Sess
         if read.owner_id != owner.user_id || read.acl != save.acl {
             gateway.shape_error(
                 ops::STORAGE_GET,
-                format!("public read answered owner {} acl {}, want {} {}", read.owner_id, read.acl, owner.user_id, save.acl),
+                format!(
+                    "public read answered owner {} acl {}, want {} {}",
+                    read.owner_id, read.acl, owner.user_id, save.acl
+                ),
             );
         }
     }
@@ -244,7 +293,13 @@ pub(crate) async fn public_save(gateway: &Gateway, save: &SavePlan, owner: &Sess
 /// One `topScores` read; `None` when it failed (recorded).
 async fn top_scores(gateway: &Gateway) -> Option<Vec<ScoreRow>> {
     gateway
-        .call(ops::LEADERBOARD_TOP_SCORES, &[], Caller::Anonymous, None, expect::LEADERBOARD_TOP_SCORES)
+        .call(
+            ops::LEADERBOARD_TOP_SCORES,
+            &[],
+            Caller::Anonymous,
+            None,
+            expect::LEADERBOARD_TOP_SCORES,
+        )
         .await
         .ok()
         .and_then(|(_, body)| gateway.typed::<Vec<ScoreRow>>(ops::LEADERBOARD_TOP_SCORES, body))
@@ -260,12 +315,17 @@ pub(crate) async fn leaderboard_shape(gateway: &Gateway) {
 pub(crate) async fn leaderboard(gateway: &Gateway, player_id: &str, timeout: Duration) {
     let deadline = Deadline::after(timeout);
     loop {
-        let Some(scores) = top_scores(gateway).await else { return };
+        let Some(scores) = top_scores(gateway).await else {
+            return;
+        };
         if scores.iter().any(|score| score.player == player_id) {
             return;
         }
         if !deadline.wait().await {
-            gateway.timed_out(ops::LEADERBOARD_TOP_SCORES, format!("the top planned winner {player_id} after {timeout:?}"));
+            gateway.timed_out(
+                ops::LEADERBOARD_TOP_SCORES,
+                format!("the top planned winner {player_id} after {timeout:?}"),
+            );
             return;
         }
     }
@@ -275,45 +335,92 @@ pub(crate) async fn leaderboard(gateway: &Gateway, player_id: &str, timeout: Dur
 /// (recorded) or the list failed.
 pub(crate) async fn incoming_request(gateway: &Gateway, target: &Session, edge_id: &str) -> Option<()> {
     let caller = Caller::User(&target.token);
-    let rows = all_pages::<FriendRow>(gateway, ops::FRIENDS_PENDING, &[], caller, json!({}), expect::FRIENDS_PENDING).await?;
-    if rows.iter().any(|row| row.edge_id == edge_id && row.direction == DIRECTION_INCOMING) {
+    let rows = all_pages::<FriendRow>(
+        gateway,
+        ops::FRIENDS_PENDING,
+        &[],
+        caller,
+        json!({}),
+        expect::FRIENDS_PENDING,
+    )
+    .await?;
+    if rows
+        .iter()
+        .any(|row| row.edge_id == edge_id && row.direction == DIRECTION_INCOMING)
+    {
         return Some(());
     }
-    gateway.shape_error(ops::FRIENDS_PENDING, format!("{} has no incoming request {edge_id}", target.handle));
+    gateway.shape_error(
+        ops::FRIENDS_PENDING,
+        format!("{} has no incoming request {edge_id}", target.handle),
+    );
     None
 }
 
 /// `viewer`'s friend list must show `friend`.
 pub(crate) async fn friend_listed(gateway: &Gateway, viewer: &Session, friend: &Session) {
     let caller = Caller::User(&viewer.token);
-    let Some(rows) = all_pages::<FriendRow>(gateway, ops::FRIENDS_LIST, &[], caller, json!({}), expect::FRIENDS_LIST).await
+    let Some(rows) =
+        all_pages::<FriendRow>(gateway, ops::FRIENDS_LIST, &[], caller, json!({}), expect::FRIENDS_LIST).await
     else {
         return;
     };
     if !rows.iter().any(|row| row.user_id == friend.user_id) {
-        gateway.shape_error(ops::FRIENDS_LIST, format!("{} does not list friend {}", viewer.handle, friend.handle));
+        gateway.shape_error(
+            ops::FRIENDS_LIST,
+            format!("{} does not list friend {}", viewer.handle, friend.handle),
+        );
     }
 }
 
 /// As the owner: the member list must show `joined` and the pending list `requested` as
 /// join requests.
-pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Session, joined: &[&Session], requested: &[&Session]) {
+pub(crate) async fn group_rows(
+    gateway: &Gateway,
+    group_id: &str,
+    owner: &Session,
+    joined: &[&Session],
+    requested: &[&Session],
+) {
     let (caller, id) = (Caller::User(&owner.token), [("group_id", group_id)]);
-    if let Some(rows) =
-        all_pages::<MemberRow>(gateway, ops::GROUPS_MEMBERS, &id, caller, json!({}), expect::GROUPS_MEMBERS).await
+    if let Some(rows) = all_pages::<MemberRow>(
+        gateway,
+        ops::GROUPS_MEMBERS,
+        &id,
+        caller,
+        json!({}),
+        expect::GROUPS_MEMBERS,
+    )
+    .await
     {
         for member in joined {
             if !rows.iter().any(|row| row.user_id == member.user_id) {
-                gateway.shape_error(ops::GROUPS_MEMBERS, format!("group {group_id} does not list member {}", member.handle));
+                gateway.shape_error(
+                    ops::GROUPS_MEMBERS,
+                    format!("group {group_id} does not list member {}", member.handle),
+                );
             }
         }
     }
-    if let Some(rows) =
-        all_pages::<MemberRow>(gateway, ops::GROUPS_PENDING, &id, caller, json!({}), expect::GROUPS_PENDING).await
+    if let Some(rows) = all_pages::<MemberRow>(
+        gateway,
+        ops::GROUPS_PENDING,
+        &id,
+        caller,
+        json!({}),
+        expect::GROUPS_PENDING,
+    )
+    .await
     {
         for asker in requested {
-            if !rows.iter().any(|row| row.user_id == asker.user_id && row.state == STATE_REQUESTED) {
-                gateway.shape_error(ops::GROUPS_PENDING, format!("group {group_id} does not list the request of {}", asker.handle));
+            if !rows
+                .iter()
+                .any(|row| row.user_id == asker.user_id && row.state == STATE_REQUESTED)
+            {
+                gateway.shape_error(
+                    ops::GROUPS_PENDING,
+                    format!("group {group_id} does not list the request of {}", asker.handle),
+                );
             }
         }
     }
@@ -324,9 +431,15 @@ pub(crate) async fn group_rows(gateway: &Gateway, group_id: &str, owner: &Sessio
 /// failed (recorded).
 pub(crate) async fn accepted_rows(gateway: &Gateway, session: &Session) -> Option<usize> {
     let caller = Caller::User(&session.token);
-    let rows =
-        all_pages::<NotificationRow>(gateway, ops::NOTIFICATIONS_LIST, &[], caller, json!({}), expect::NOTIFICATIONS_LIST)
-            .await?;
+    let rows = all_pages::<NotificationRow>(
+        gateway,
+        ops::NOTIFICATIONS_LIST,
+        &[],
+        caller,
+        json!({}),
+        expect::NOTIFICATIONS_LIST,
+    )
+    .await?;
     Some(rows.iter().filter(|row| row.kind == KIND_FRIEND_ACCEPTED).count())
 }
 
@@ -344,9 +457,15 @@ pub(crate) async fn inbox(gateway: &Gateway, session: &Session, baseline: usize,
     let deadline = Deadline::after(timeout);
     let owed = baseline + fresh;
     let rows = loop {
-        let Some(rows) =
-            all_pages::<NotificationRow>(gateway, ops::NOTIFICATIONS_LIST, &[], caller, json!({}), expect::NOTIFICATIONS_LIST)
-                .await
+        let Some(rows) = all_pages::<NotificationRow>(
+            gateway,
+            ops::NOTIFICATIONS_LIST,
+            &[],
+            caller,
+            json!({}),
+            expect::NOTIFICATIONS_LIST,
+        )
+        .await
         else {
             return;
         };
@@ -366,6 +485,14 @@ pub(crate) async fn inbox(gateway: &Gateway, session: &Session, baseline: usize,
     };
     if let Some(row) = first_unread(&rows) {
         let id = [("notification_id", row.id.as_str())];
-        gateway.call(ops::NOTIFICATIONS_MARK_READ, &id, caller, None, expect::NOTIFICATIONS_MARK_READ).await;
+        gateway
+            .call(
+                ops::NOTIFICATIONS_MARK_READ,
+                &id,
+                caller,
+                None,
+                expect::NOTIFICATIONS_MARK_READ,
+            )
+            .await;
     }
 }

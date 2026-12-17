@@ -6,8 +6,7 @@ use sqlx::postgres::PgPoolOptions;
 
 use crate::TlsFronts;
 
-pub(crate) const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub(crate) const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 pub(crate) const DEFAULT_LISTEN_ADDR: &str = ":8080";
 const DEFAULT_EDGE_ADDR: &str = ":9000";
 const DEFAULT_CLIENT_EDGE_ADDR: &str = ":9100";
@@ -185,8 +184,7 @@ impl Config {
         // client-rate knobs below) so this addition doesn't ripple through every
         // `from_values` test call site. Garbage falls back; an explicit sub-floor
         // value is kept for `run` to reject loudly (see [`resolve_pool_max`]).
-        cfg.db_pool_max =
-            resolve_pool_max(std::env::var("DATABASE_POOL_MAX_CONNECTIONS").ok().as_deref());
+        cfg.db_pool_max = resolve_pool_max(std::env::var("DATABASE_POOL_MAX_CONNECTIONS").ok().as_deref());
         cfg.pipe = resolve_pipe(|key| std::env::var(key).ok());
         // `Allow` policy makes `env_rate_pair` infallible by construction (it only ever
         // bails under `Reject`), so unwrapping here is safe and keeps `from_env`
@@ -356,9 +354,7 @@ pub(crate) fn resolve_pipe(var: impl Fn(&str) -> Option<String>) -> pgpipe::Conf
             .and_then(|v| v.parse().ok())
             .unwrap_or(default)
     }
-    let millis = |key: &str, default: u64| {
-        std::time::Duration::from_millis(knob(var(key), default))
-    };
+    let millis = |key: &str, default: u64| std::time::Duration::from_millis(knob(var(key), default));
     pgpipe::Config {
         clients: knob(var("PGPIPE_CLIENTS"), DEFAULT_PIPE_CLIENTS),
         tx_connections: knob(var("PGPIPE_TX_CONNECTIONS"), DEFAULT_PIPE_TX_CONNECTIONS),
@@ -407,16 +403,11 @@ pub(crate) fn validate_pool_max(db_pool_max: u32) -> anyhow::Result<()> {
 /// Parses one optional rate without applying a surface-specific fallback. Unset and
 /// blank values are absent; malformed, non-finite, negative, and policy-rejected zero
 /// values are invalid.
-pub(crate) fn parse_rate(
-    value: Option<&str>,
-    zero_policy: RateZeroPolicy,
-) -> Result<Option<f64>, RateParseError> {
+pub(crate) fn parse_rate(value: Option<&str>, zero_policy: RateZeroPolicy) -> Result<Option<f64>, RateParseError> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let rate = value
-        .parse::<f64>()
-        .map_err(|_| RateParseError::Malformed)?;
+    let rate = value.parse::<f64>().map_err(|_| RateParseError::Malformed)?;
     if !rate.is_finite() {
         return Err(RateParseError::NonFinite);
     }
@@ -433,10 +424,7 @@ pub(crate) fn parse_rate(
 /// invalid reason for a value-less warning at the env boundary.
 pub(crate) fn resolve_rate(value: Option<&str>, default: f64, zero_policy: RateZeroPolicy) -> ResolvedRate {
     match parse_rate(value, zero_policy) {
-        Ok(Some(value)) => ResolvedRate {
-            value,
-            invalid: None,
-        },
+        Ok(Some(value)) => ResolvedRate { value, invalid: None },
         Ok(None) => ResolvedRate {
             value: default,
             invalid: None,

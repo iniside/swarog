@@ -20,7 +20,16 @@ async fn ordered_teardown_skips_module_stop_when_modules_never_started() {
     // No listeners, no planes, modules never started (`app` omitted) — e.g. a
     // migrate failure or an `App::start` Err: bus close still runs, module stop
     // does NOT.
-    ordered_teardown(None, None, std::time::Duration::from_millis(100), &mut None, &mut None, &ctx, None).await;
+    ordered_teardown(
+        None,
+        None,
+        std::time::Duration::from_millis(100),
+        &mut None,
+        &mut None,
+        &ctx,
+        None,
+    )
+    .await;
     assert!(log.lock().unwrap().is_empty(), "stop must not run: {log:?}");
 }
 
@@ -34,7 +43,16 @@ async fn ordered_teardown_stops_modules_after_a_successful_start() {
     let ctx = app.context().clone();
 
     // Modules started → `app` is passed → `App::stop` runs (last, after bus close).
-    ordered_teardown(None, None, std::time::Duration::from_millis(100), &mut None, &mut None, &ctx, Some(&app)).await;
+    ordered_teardown(
+        None,
+        None,
+        std::time::Duration::from_millis(100),
+        &mut None,
+        &mut None,
+        &ctx,
+        Some(&app),
+    )
+    .await;
     assert_eq!(*log.lock().unwrap(), vec!["stop:stoprec"]);
 }
 
@@ -59,8 +77,7 @@ async fn finalization_panics_before_module_start_on_route_collision() {
     use std::sync::atomic::Ordering;
 
     let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
-        .without_db();
+    let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None).without_db();
 
     // The panic is EXPECTED — silence the default hook's stderr noise for this test.
     let prev = std::panic::take_hook();
@@ -110,4 +127,3 @@ fn normalize_addr_passes_host_port_through_and_prefixes_bare_port() {
         "normalized host:port must be a bindable SocketAddr, got {bind:?}"
     );
 }
-

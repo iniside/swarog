@@ -12,7 +12,10 @@ fn dispatch_with(prefixes: &[String]) -> Dispatch {
     Dispatch {
         handlers: HashMap::new(),
         id_handlers: HashMap::new(),
-        prefixes: prefixes.iter().map(|p| (p.clone(), tagged_forward(p.clone()))).collect(),
+        prefixes: prefixes
+            .iter()
+            .map(|p| (p.clone(), tagged_forward(p.clone())))
+            .collect(),
     }
 }
 
@@ -26,9 +29,7 @@ fn methods_reports_exact_and_identity_registrations() {
     srv.handle("b.exact", echo_handler());
     srv.handle(
         "a.exact",
-        Arc::new(|_payload: Vec<u8>| {
-            Box::pin(async { Ok(Vec::new()) }) as BoxFuture<'static, HandlerResult>
-        }),
+        Arc::new(|_payload: Vec<u8>| Box::pin(async { Ok(Vec::new()) }) as BoxFuture<'static, HandlerResult>),
     );
     srv.handle_identity(
         "c.identity",
@@ -211,8 +212,7 @@ async fn undrained_response_is_reaped_after_grace() {
 
     // A raw quinn client (the frame-layer `Client` always drains responses): live
     // keepalive + a 1 KiB stream receive window, and it NEVER reads the response.
-    let qcc =
-        quinn::crypto::rustls::QuicClientConfig::try_from(ca.client_tls().unwrap()).unwrap();
+    let qcc = quinn::crypto::rustls::QuicClientConfig::try_from(ca.client_tls().unwrap()).unwrap();
     let mut endpoint = quinn::Endpoint::client(crate::tls::client_bind_addr(addr)).unwrap();
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(Duration::from_millis(500)));
@@ -237,7 +237,10 @@ async fn undrained_response_is_reaped_after_grace() {
     wait_in_flight(&running.shutdown, 2).await;
     // ...and the grace reaps it while the connection stays alive.
     wait_in_flight(&running.shutdown, 1).await;
-    assert!(conn.close_reason().is_none(), "the connection itself must survive the stream reap");
+    assert!(
+        conn.close_reason().is_none(),
+        "the connection itself must survive the stream reap"
+    );
 
     conn.close(0u32.into(), b"bye");
     running.close();

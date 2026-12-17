@@ -22,7 +22,11 @@ pub fn conformance_report_id_rejected(len: usize) -> bool {
         .expect("current-thread runtime");
     let svc = {
         let _guard = rt.enter();
-        Service { pool: dead_pool(), bus: Arc::new(bus::Bus::new()), rating: OnceLock::new() }
+        Service {
+            pool: dead_pool(),
+            bus: Arc::new(bus::Bus::new()),
+            rating: OnceLock::new(),
+        }
     };
     let outcome = rt.block_on(svc.report("a".repeat(len), "winner".to_string(), "loser".to_string()));
     matches!(outcome, Err(error) if error.status == opsapi::Status::Invalid)

@@ -41,14 +41,13 @@ use mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 pub(crate) use view::PageParams;
 use view::{
     area_options, build_link_groups, claim_view, format_ago, format_history_entry, format_utc, live_vocab_names,
-    section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView, QueryState, StepLogRow,
+    section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView,
+    QueryState, StepLogRow,
 };
 
-pub(crate) const TEMPLATES: [(&str, &str); 1] =
-    [("tracker-item.html", include_str!("templates/tracker-item.html"))];
+pub(crate) const TEMPLATES: [(&str, &str); 1] = [("tracker-item.html", include_str!("templates/tracker-item.html"))];
 
-pub(crate) const LINK_ADD_KINDS: [&str; 5] =
-    ["blocks", "duplicates", "mentions", "discovered-from", "originates-from"];
+pub(crate) const LINK_ADD_KINDS: [&str; 5] = ["blocks", "duplicates", "mentions", "discovered-from", "originates-from"];
 pub(crate) const LINK_TO_KINDS: [&str; 4] = ["item", "lore-revision", "lore-review", "git-commit"];
 
 /// Public item detail read route, mounted unconditionally with `optional_session` + `anonymous_limiter`.
@@ -96,15 +95,27 @@ impl Located {
     /// must name one of the project's items. Answers the page a failure shows.
     pub(crate) async fn find(portal: &Portal, session: Option<&Session>, path: ItemPath) -> Result<Self, Response> {
         match path {
-            ItemPath { key: Some(key), item: Some(item), .. } => Ok(Self { key, item, repo: None }),
-            ItemPath { id: Some(id), n: Some(n), .. } => {
+            ItemPath {
+                key: Some(key),
+                item: Some(item),
+                ..
+            } => Ok(Self { key, item, repo: None }),
+            ItemPath {
+                id: Some(id),
+                n: Some(n),
+                ..
+            } => {
                 let repo = InRepository::open(portal, session, &id).await?;
                 let key = repo.project.key.clone();
                 let item = format!("{key}-{n}");
                 if item_project_key(&item) != Some(key.as_str()) {
                     return Err(project_not_found(portal, signed_in(portal, session).await));
                 }
-                Ok(Self { key, item, repo: Some(repo) })
+                Ok(Self {
+                    key,
+                    item,
+                    repo: Some(repo),
+                })
             }
             _ => Err(project_not_found(portal, signed_in(portal, session).await)),
         }
@@ -112,7 +123,11 @@ impl Located {
 
     /// The link to item `item_key` from this page's base ([`item_link`]).
     pub(crate) fn href(&self, item_key: &str) -> String {
-        item_link(&self.key, self.repo.as_ref().map(|repo| repo.view.href.as_str()), item_key)
+        item_link(
+            &self.key,
+            self.repo.as_ref().map(|repo| repo.view.href.as_str()),
+            item_key,
+        )
     }
 }
 
@@ -181,7 +196,12 @@ async fn read_history(tracker: &Tracker<'_>, item: &str, cursor: &str) -> Option
 /// The step log page at `cursor`. The op answers signed-in callers only, so a visitor reads nothing (no request, the
 /// panel stays hidden). A failed or late read is none and marks the page partial ([`read_budget::within`]): the
 /// stale banner shows, so a panel left out is never taken for "no events".
-async fn read_step_log(tracker: &Tracker<'_>, signed_in: bool, item: &str, cursor: &str) -> Option<ReadPage<StepEventPage>> {
+async fn read_step_log(
+    tracker: &Tracker<'_>,
+    signed_in: bool,
+    item: &str,
+    cursor: &str,
+) -> Option<ReadPage<StepEventPage>> {
     if !signed_in {
         return None;
     }
@@ -346,7 +366,11 @@ pub(crate) async fn render_item_with_forms(
             (detail.comments.clone(), String::new())
         }
         Some(ReadPage::NotFound) | None => {
-            let next = if detail.more_comments { detail.next_comments.clone() } else { String::new() };
+            let next = if detail.more_comments {
+                detail.next_comments.clone()
+            } else {
+                String::new()
+            };
             (detail.comments.clone(), next)
         }
     };
@@ -358,7 +382,11 @@ pub(crate) async fn render_item_with_forms(
             (detail.links.clone(), String::new())
         }
         Some(ReadPage::NotFound) | None => {
-            let next = if detail.more_links { detail.next_links.clone() } else { String::new() };
+            let next = if detail.more_links {
+                detail.next_links.clone()
+            } else {
+                String::new()
+            };
             (detail.links.clone(), next)
         }
     };
@@ -437,8 +465,14 @@ pub(crate) async fn render_item_with_forms(
     let priorities = select_options(live_vocab_names(&vocabulary.priorities), &edit_form.priority);
     let area_opts = area_options(&areas, &edit_form.area);
     let states = select_options(STATES.iter().map(|s| (*s).to_string()).collect(), &state_form.state);
-    let link_kinds = select_options(LINK_ADD_KINDS.iter().map(|s| (*s).to_string()).collect(), &link_form.kind);
-    let link_to_kinds = select_options(LINK_TO_KINDS.iter().map(|s| (*s).to_string()).collect(), &link_form.to_kind);
+    let link_kinds = select_options(
+        LINK_ADD_KINDS.iter().map(|s| (*s).to_string()).collect(),
+        &link_form.kind,
+    );
+    let link_to_kinds = select_options(
+        LINK_TO_KINDS.iter().map(|s| (*s).to_string()).collect(),
+        &link_form.to_kind,
+    );
     let live_flags = live_vocab_names(&vocabulary.flags).join(", ");
 
     let history_pager = section_pager(

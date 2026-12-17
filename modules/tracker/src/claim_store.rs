@@ -46,7 +46,13 @@ pub(crate) async fn claim(
 }
 
 /// Moves the lease `token`'s end in `tracker.renew_claim`'s one transaction.
-pub(crate) async fn renew(pipe: &Pipe, target: &Target<'_>, actor: &str, token: &str, ttl_secs: i64) -> Result<Written, Error> {
+pub(crate) async fn renew(
+    pipe: &Pipe,
+    target: &Target<'_>,
+    actor: &str,
+    token: &str,
+    ttl_secs: i64,
+) -> Result<Written, Error> {
     let sql = "SELECT * FROM tracker.renew_claim($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5)";
     let row = pipe
         .query_one(
@@ -96,7 +102,12 @@ fn written_after(row: &pgpipe::tokio_postgres::Row, target: &Target<'_>) -> Writ
     if status != "ok" {
         return written(row, target.key, target.project);
     }
-    Written::Item(Box::new(ItemRow::from_row(row, 3, target.key.to_string(), target.project.to_string())))
+    Written::Item(Box::new(ItemRow::from_row(
+        row,
+        3,
+        target.key.to_string(),
+        target.project.to_string(),
+    )))
 }
 
 /// The items of `project` a claim may take, by their priority's position (none last) then `n`, at
@@ -107,7 +118,9 @@ pub(crate) async fn ready(pipe: &Pipe, project: &ProjectRow, limit: i64) -> Resu
                WHERE i.project_id = $1::uuid AND (i.state = 'open' OR (i.state = 'in-progress' \
                      AND NOT tracker.lease_live(i.claim_token, i.claim_expires_at))) \
                ORDER BY pr.position NULLS LAST, i.n LIMIT $2";
-    let rows = pipe.query(sql, &[(&project.id, Type::TEXT), (&limit, Type::INT8)]).await?;
+    let rows = pipe
+        .query(sql, &[(&project.id, Type::TEXT), (&limit, Type::INT8)])
+        .await?;
     Ok(rows
         .iter()
         .map(|row| {

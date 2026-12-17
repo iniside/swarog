@@ -84,8 +84,11 @@ pub fn file_findings(rel_path: &str, contents: &str) -> Vec<Finding> {
         };
         let is_comment = line.trim_start().starts_with("//");
         if !is_comment && line.contains(OPT_OUT_MARKER) {
-            push("a second spelling of the skip opt-out — `testdb::SKIP_ENV` is the only \
-                  one".to_string());
+            push(
+                "a second spelling of the skip opt-out — `testdb::SKIP_ENV` is the only \
+                  one"
+                .to_string(),
+            );
         }
         if !is_test_file(&normalized) || is_comment {
             continue;
@@ -130,11 +133,7 @@ fn printed_literal(line: &str) -> Option<&str> {
 
 /// The per-crate rules. `dev_deps_testdb` and the file set come from the crate itself, so
 /// one crate reverting fails on its own rather than hiding behind the other twenty.
-pub fn crate_findings(
-    crate_dir: &str,
-    dev_deps_testdb: bool,
-    test_files: &[(String, String)],
-) -> Vec<Finding> {
+pub fn crate_findings(crate_dir: &str, dev_deps_testdb: bool, test_files: &[(String, String)]) -> Vec<Finding> {
     let normalized = crate_dir.replace('\\', "/");
     if normalized.starts_with(SELF_DIR) {
         return Vec::new();
@@ -144,15 +143,12 @@ pub fn crate_findings(
         .iter()
         .filter(|(_, body)| {
             body.lines().any(|line| {
-                !line.trim_start().starts_with("//")
-                    && EAGER_CONNECT.iter().any(|marker| line.contains(marker))
+                !line.trim_start().starts_with("//") && EAGER_CONNECT.iter().any(|marker| line.contains(marker))
             })
         })
         .map(|(path, _)| path.as_str())
         .collect();
-    let routes = test_files
-        .iter()
-        .any(|(_, body)| body.contains(AUTHORITY_CALL));
+    let routes = test_files.iter().any(|(_, body)| body.contains(AUTHORITY_CALL));
 
     if !connects.is_empty() && !dev_deps_testdb {
         findings.push(Finding {
@@ -232,11 +228,7 @@ pub fn workspace_findings(root: &Path) -> Vec<Finding> {
                 }),
             }
         }
-        findings.extend(crate_findings(
-            &rel_dir,
-            dev_deps_testdb(&manifest_text),
-            &test_files,
-        ));
+        findings.extend(crate_findings(&rel_dir, dev_deps_testdb(&manifest_text), &test_files));
     }
     findings
 }
@@ -293,9 +285,7 @@ fn rust_sources(dir: &Path) -> Vec<PathBuf> {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            let skip = path
-                .file_name()
-                .is_some_and(|n| n == "target" || n == "fixtures");
+            let skip = path.file_name().is_some_and(|n| n == "target" || n == "fixtures");
             // A nested crate's sources belong to that crate's own pass.
             if skip || path.join("Cargo.toml").is_file() {
                 continue;

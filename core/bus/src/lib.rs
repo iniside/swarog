@@ -212,11 +212,9 @@ impl Bus {
             .lock()
             .unwrap()
             .push((et.topic().to_string(), et.contract().version));
-        self.subscribe(et.topic().to_string(), move |e| {
-            match e.data.downcast_ref::<T>() {
-                Some(v) => handler(v.clone()),
-                None => tracing::error!(topic = %e.topic, "bus: event payload type mismatch"),
-            }
+        self.subscribe(et.topic().to_string(), move |e| match e.data.downcast_ref::<T>() {
+            Some(v) => handler(v.clone()),
+            None => tracing::error!(topic = %e.topic, "bus: event payload type mismatch"),
         });
     }
 
@@ -318,12 +316,7 @@ impl Bus {
     /// store is a different engine (BLOCKER-1 rationale for the erased shape:
     /// a generic `Bus<Tx>` would infect `Context`, every stored handler, and the
     /// object-safe `dyn Transport`).
-    pub async fn emit_tx<T: Serialize>(
-        &self,
-        tx: AnyTx<'_>,
-        et: &EventType<T>,
-        v: &T,
-    ) -> Result<(), Error> {
+    pub async fn emit_tx<T: Serialize>(&self, tx: AnyTx<'_>, et: &EventType<T>, v: &T) -> Result<(), Error> {
         let transport = self.require_transport()?;
         let payload = encode(v)?;
         transport.enqueue_tx(tx, et.contract(), &payload).await
@@ -359,23 +352,14 @@ impl Bus {
     pub fn on_tx<T, F>(&self, spec: SubscriptionSpec, et: &EventType<T>, handler: F)
     where
         T: DeserializeOwned + Send + 'static,
-        F: for<'a> Fn(Delivery<'a>, T) -> BoxFuture<'a, Result<(), Error>>
-            + Send
-            + Sync
-            + 'static,
+        F: for<'a> Fn(Delivery<'a>, T) -> BoxFuture<'a, Result<(), Error>> + Send + Sync + 'static,
     {
         let wrapped: Arc<dyn TxHandler> = Arc::new(TypedAdapter {
             handler,
             _marker: PhantomData::<fn() -> T>,
         });
         let contract = *et.contract();
-        self.subscribe_durable(
-            spec,
-            et.topic(),
-            contract.version,
-            Some(contract.history),
-            wrapped,
-        );
+        self.subscribe_durable(spec, et.topic(), contract.version, Some(contract.history), wrapped);
     }
 
     /// The untyped raw-bytes durable subscribe: registers a [`TxHandler`] that is
@@ -453,12 +437,10 @@ impl<'a> AnyTx<'a> {
     /// (`mut delivery` / `mut tx`) to downcast.
     pub fn downcast<T: Any>(&mut self) -> Result<&mut T, Error> {
         let got = self.1;
-        self.0
-            .downcast_mut::<T>()
-            .ok_or(Error::TxEngineMismatch {
-                expected: std::any::type_name::<T>(),
-                got,
-            })
+        self.0.downcast_mut::<T>().ok_or(Error::TxEngineMismatch {
+            expected: std::any::type_name::<T>(),
+            got,
+        })
     }
 }
 
@@ -508,10 +490,7 @@ pub enum Error {
         "bus: transactional-context engine mismatch: expected `{expected}`, got `{got}` — \
          the caller's store engine does not match the downcaster's"
     )]
-    TxEngineMismatch {
-        expected: &'static str,
-        got: &'static str,
-    },
+    TxEngineMismatch { expected: &'static str, got: &'static str },
 }
 
 impl Error {
@@ -535,12 +514,7 @@ pub trait Transport: Send + Sync {
     /// connection type; a caller whose store is a different engine gets
     /// [`Error::TxEngineMismatch`]. `async` because it is a DB write (Go's is
     /// sync `sql`).
-    async fn enqueue_tx(
-        &self,
-        tx: AnyTx<'_>,
-        contract: &EventContract,
-        payload: &[u8],
-    ) -> Result<(), Error>;
+    async fn enqueue_tx(&self, tx: AnyTx<'_>, contract: &EventContract, payload: &[u8]) -> Result<(), Error>;
 
     /// Registers a durable handler for `topic` at exactly `version`. `spec` is the
     /// consumer-owned subscription descriptor — `spec.id` the stable checkpoint
@@ -593,8 +567,7 @@ pub trait Transport: Send + Sync {
 /// cancellation token can be added later as a plain `&CancellationToken` param
 /// with no dependency inversion; it is omitted here as unused by the sketch.
 pub trait TxHandler: Send + Sync {
-    fn call<'a>(&'a self, delivery: Delivery<'a>, payload: Vec<u8>)
-        -> BoxFuture<'a, Result<(), Error>>;
+    fn call<'a>(&'a self, delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), Error>>;
 }
 
 /// Adapts a typed [`Bus::on_tx`] closure into a raw [`TxHandler`]: it owns the
@@ -611,11 +584,7 @@ where
     T: DeserializeOwned + Send + 'static,
     F: for<'a> Fn(Delivery<'a>, T) -> BoxFuture<'a, Result<(), Error>> + Send + Sync,
 {
-    fn call<'a>(
-        &'a self,
-        delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), Error>> {
+    fn call<'a>(&'a self, delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             let v: T = decode(&payload)?;
             (self.handler)(delivery, v).await

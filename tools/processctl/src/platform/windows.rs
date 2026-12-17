@@ -8,34 +8,30 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DuplicateHandle, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE,
-    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, DuplicateHandle, FILETIME, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    CreateFileW, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Console::{
     GenerateConsoleCtrlEvent, GetStdHandle, CTRL_BREAK_EVENT, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-    TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
-    GetProcessTimes, InitializeProcThreadAttributeList, QueryFullProcessImageNameW, ResumeThread,
-    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP,
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess, GetProcessTimes,
+    InitializeProcThreadAttributeList, QueryFullProcessImageNameW, ResumeThread, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
-use crate::process::{
-    OutputDestination, ProcessError, ProcessGroupPolicy, ProcessIdentity, SpawnSpec, StartMarker,
-};
+use crate::process::{OutputDestination, ProcessError, ProcessGroupPolicy, ProcessIdentity, SpawnSpec, StartMarker};
 
 pub(crate) struct PlatformChild {
     process: OwnedHandle,
@@ -141,16 +137,14 @@ pub(crate) fn spawn(
             source,
         })?),
     };
-    let stdout =
-        open_output(&spec.stdout, STD_OUTPUT_HANDLE).map_err(|source| ProcessError::Io {
-            operation: "open child stdout",
-            source,
-        })?;
-    let stderr =
-        open_output(&spec.stderr, STD_ERROR_HANDLE).map_err(|source| ProcessError::Io {
-            operation: "open child stderr",
-            source,
-        })?;
+    let stdout = open_output(&spec.stdout, STD_OUTPUT_HANDLE).map_err(|source| ProcessError::Io {
+        operation: "open child stdout",
+        source,
+    })?;
+    let stderr = open_output(&spec.stderr, STD_ERROR_HANDLE).map_err(|source| ProcessError::Io {
+        operation: "open child stderr",
+        source,
+    })?;
     let mut inherited = [stdin.handle(), stdout.0, stderr.0];
     let mut attributes = AttributeList::new(&mut inherited).map_err(|source| ProcessError::Io {
         operation: "create child handle allow-list",
@@ -177,10 +171,7 @@ pub(crate) fn spawn(
             std::ptr::null(),
             std::ptr::null(),
             1,
-            CREATE_SUSPENDED
-                | CREATE_NEW_PROCESS_GROUP
-                | CREATE_UNICODE_ENVIRONMENT
-                | EXTENDED_STARTUPINFO_PRESENT,
+            CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
             environment.as_ptr().cast(),
             cwd.as_ptr(),
             (&raw const startup.StartupInfo),
@@ -489,8 +480,7 @@ pub(super) fn environment_block(
     for (key, value) in environment {
         let key: Vec<u16> = key.encode_wide().collect();
         let value: Vec<u16> = value.encode_wide().collect();
-        if key.is_empty() || key.contains(&(b'=' as u16)) || key.contains(&0) || value.contains(&0)
-        {
+        if key.is_empty() || key.contains(&(b'=' as u16)) || key.contains(&0) || value.contains(&0) {
             return Err(invalid_spec("invalid process environment entry"));
         }
         entries.push((key, value));

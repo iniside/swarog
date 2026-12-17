@@ -4,6 +4,7 @@
 //! `membership.promote` makes a member row an admin (`writes` is true).
 
 use async_trait::async_trait;
+use bus::AnyTx;
 use controlplane::order;
 use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
@@ -11,7 +12,6 @@ use controlplane::{
     PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchHit, SearchQuery, Then,
     DEFAULT_PANEL_DEADLINE_MS,
 };
-use bus::AnyTx;
 use groupsapi::{ROLE_ADMIN, ROLE_MEMBER, STATE_MEMBER};
 use opsapi::Error;
 use std::sync::Arc;
@@ -111,10 +111,13 @@ impl GroupsAdmin {
         let name = {
             let mut conn = self.svc.store.pool.acquire().await.map_err(internal)?;
             let row = self.svc.store.group_name_tx(&mut conn, group).await.map_err(internal)?;
-            row.ok_or_else(|| Error::not_found(format!("{MODULE}: no group {group}")))?.0
+            row.ok_or_else(|| Error::not_found(format!("{MODULE}: no group {group}")))?
+                .0
         };
         let user = self.user_label(user).await;
-        Ok(Then::Confirm(promote_spec(format!("Promote {user} to admin of {name}?"))))
+        Ok(Then::Confirm(promote_spec(format!(
+            "Promote {user} to admin of {name}?"
+        ))))
     }
 
     /// Makes the user's member row in the group an admin row, in one transaction under
@@ -128,8 +131,7 @@ impl GroupsAdmin {
         let Some((name, group_id)) = store.group_name_tx(&mut tx, group).await.map_err(internal)? else {
             return Err(Error::not_found(format!("{MODULE}: no group {group}")));
         };
-        let Some((state, role, user_id)) =
-            store.membership_tx(&mut tx, &group_id, user).await.map_err(internal)?
+        let Some((state, role, user_id)) = store.membership_tx(&mut tx, &group_id, user).await.map_err(internal)?
         else {
             return Err(Error::invalid(format!("{MODULE}: {user} holds no row in {name}")));
         };
@@ -141,7 +143,9 @@ impl GroupsAdmin {
         if role == ROLE_ADMIN {
             tx.rollback().await.map_err(internal)?;
             let user = self.user_label(&user_id).await;
-            return Ok(InvokeOutcome::NoOp { message: format!("{user} was already an admin of {name}") });
+            return Ok(InvokeOutcome::NoOp {
+                message: format!("{user} was already an admin of {name}"),
+            });
         }
         // A role change: the predicate's state is written back unchanged, with the role in
         // the same statement (`memberships_role_check`).
@@ -150,7 +154,9 @@ impl GroupsAdmin {
             .await
             .map_err(internal)?;
         if updated.is_none() {
-            return Err(Error::conflict(format!("{MODULE}: {user}'s row in {name} changed; refresh")));
+            return Err(Error::conflict(format!(
+                "{MODULE}: {user}'s row in {name} changed; refresh"
+            )));
         }
         self.svc
             .bus
@@ -169,7 +175,11 @@ impl GroupsAdmin {
             .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         let user = self.user_label(&user_id).await;
-        Ok(InvokeOutcome::Ok { message: format!("{user} is now an admin of {name}"), reveal: None, redirect: None })
+        Ok(InvokeOutcome::Ok {
+            message: format!("{user} is now an admin of {name}"),
+            reveal: None,
+            redirect: None,
+        })
     }
 }
 
@@ -244,7 +254,10 @@ pub(crate) fn count_cell(n: i64) -> Cell {
 /// The Group cell: the group's name, linked to the group's entity page.
 pub(crate) fn group_cell(group_id: &str, name: &str) -> Cell {
     Cell {
-        link: Some(Link::Entity(EntityRef { kind: GROUP_KIND.to_string(), id: group_id.to_string() })),
+        link: Some(Link::Entity(EntityRef {
+            kind: GROUP_KIND.to_string(),
+            id: group_id.to_string(),
+        })),
         ..text(CellKind::Text, name)
     }
 }
@@ -260,7 +273,11 @@ pub(crate) fn role_cell(state: &str, role: &str) -> Cell {
 /// Only a member row whose role is member lists the promote.
 fn membership_row(m: &AdminMembershipRow) -> Row {
     let promotable = m.state == STATE_MEMBER && m.role == ROLE_MEMBER;
-    let actions = if promotable { vec![PROMOTE.to_string()] } else { Vec::new() };
+    let actions = if promotable {
+        vec![PROMOTE.to_string()]
+    } else {
+        Vec::new()
+    };
     Row {
         entity: None,
         cells: vec![
@@ -308,7 +325,11 @@ pub(crate) fn groups_body(rows: &[AdminMembershipRow], total: i64, next_cursor: 
 /// and pending counts as labels.
 pub(crate) fn group_header(g: &AdminGroupRow) -> EntityHeader {
     let day = g.created_at.get(..10).unwrap_or(&g.created_at);
-    let members = if g.members == 1 { "1 member".to_string() } else { format!("{} members", g.members) };
+    let members = if g.members == 1 {
+        "1 member".to_string()
+    } else {
+        format!("{} members", g.members)
+    };
     EntityHeader {
         title: g.name.clone(),
         crumb: None,
@@ -324,7 +345,12 @@ pub(crate) fn group_header(g: &AdminGroupRow) -> EntityHeader {
 
 /// The "Groups purges pending" attention item over groups' purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Groups purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Groups purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn contribution(id: &str, point: Point, order: i32, title: &str) -> ContributionDecl {

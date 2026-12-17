@@ -126,12 +126,7 @@ impl IpLimiter {
         Self::with_capacity(name, rate, burst, DEFAULT_MAX_VISITORS)
     }
 
-    fn with_capacity(
-        name: &'static str,
-        rate: f64,
-        burst: u32,
-        max_visitors: usize,
-    ) -> Arc<IpLimiter> {
+    fn with_capacity(name: &'static str, rate: f64, burst: u32, max_visitors: usize) -> Arc<IpLimiter> {
         Arc::new(IpLimiter {
             saturated: table_saturated_total().with_label_values(&[name]),
             visitors: Mutex::new(HashMap::new()),
@@ -143,12 +138,7 @@ impl IpLimiter {
 
     /// Test-only constructor with a tiny deterministic visitor ceiling.
     #[cfg(test)]
-    pub(crate) fn with_max_visitors(
-        name: &'static str,
-        rate: f64,
-        burst: u32,
-        max_visitors: usize,
-    ) -> Arc<IpLimiter> {
+    pub(crate) fn with_max_visitors(name: &'static str, rate: f64, burst: u32, max_visitors: usize) -> Arc<IpLimiter> {
         Self::with_capacity(name, rate, burst, max_visitors)
     }
 

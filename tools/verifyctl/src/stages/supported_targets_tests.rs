@@ -135,10 +135,8 @@ fn rust_toolchain_targets_equal_supported_targets() {
     // in the toml but not here would auto-install yet go unchecked, and one here
     // but not the toml would fail to provision on a fresh box. This pins them
     // equal so neither can move without the other.
-    let toml_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../rust-toolchain.toml");
-    let text = std::fs::read_to_string(&toml_path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", toml_path.display()));
+    let toml_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    let text = std::fs::read_to_string(&toml_path).unwrap_or_else(|e| panic!("read {}: {e}", toml_path.display()));
     let parsed: toml::Table = toml::from_str(&text).expect("rust-toolchain.toml is valid TOML");
     let targets: Vec<&str> = parsed["toolchain"]["targets"]
         .as_array()

@@ -388,15 +388,15 @@ impl ResolvedAddrs {
                 AddrClass::Edge => wiring.with_peer_set(spec.provider, addrs.to_vec()),
                 AddrClass::Passthrough { prefixes } => {
                     let origin = addrs.first().cloned().unwrap_or_default();
-                    prefixes.iter().fold(wiring, |acc, prefix| {
-                        acc.with_passthrough(prefix, origin.clone())
-                    })
+                    prefixes
+                        .iter()
+                        .fold(wiring, |acc, prefix| acc.with_passthrough(prefix, origin.clone()))
                 }
                 AddrClass::GrpcPassthrough { prefixes } => {
                     let origin = addrs.first().cloned().unwrap_or_default();
-                    prefixes.iter().fold(wiring, |acc, prefix| {
-                        acc.with_grpc_passthrough(prefix, origin.clone())
-                    })
+                    prefixes
+                        .iter()
+                        .fold(wiring, |acc, prefix| acc.with_grpc_passthrough(prefix, origin.clone()))
                 }
             };
         }
@@ -412,11 +412,7 @@ impl ResolvedAddrs {
 /// `ask_agent` closure is never called — not "usually not": the standalone arm
 /// has no await in it at all, which `env_mode_asks_no_agent` pins with a
 /// resolver that panics if touched.
-pub(crate) async fn gateway_addrs<L, F, Fut>(
-    source: &AddrSource,
-    env_lookup: L,
-    ask_agent: F,
-) -> Result<ResolvedAddrs>
+pub(crate) async fn gateway_addrs<L, F, Fut>(source: &AddrSource, env_lookup: L, ask_agent: F) -> Result<ResolvedAddrs>
 where
     L: Fn(&'static str) -> Option<String>,
     F: Fn(&'static str, AddrKind) -> Fut,
@@ -426,9 +422,7 @@ where
     for spec in ADDR_SPECS {
         let addrs = match source {
             AddrSource::Env => env_addrs(spec, env_lookup(spec.env_key)),
-            AddrSource::Agent(_) => {
-                managed_addrs(spec, ask_agent(spec.provider, spec.class.kind()).await)?
-            }
+            AddrSource::Agent(_) => managed_addrs(spec, ask_agent(spec.provider, spec.class.kind()).await)?,
         };
         pairs.push((spec.env_key, addrs));
     }
@@ -481,7 +475,11 @@ fn managed_addrs(spec: &AddrSpec, answer: WireAnswer) -> Result<Vec<String>> {
             }
         },
         // The ONE code the per-class policy branches on: a fact about the fleet.
-        Err(ResolveError::Refused { code: ErrorCode::UnknownPeer, status, message }) => {
+        Err(ResolveError::Refused {
+            code: ErrorCode::UnknownPeer,
+            status,
+            message,
+        }) => {
             match spec.class {
                 AddrClass::Edge => bail!(
                     "the agent answered unknown_peer for edge peer {:?} ({}): this topology \
@@ -498,8 +496,7 @@ fn managed_addrs(spec: &AddrSpec, answer: WireAnswer) -> Result<Vec<String>> {
                 // a thing in this topology — which is the same fact an unset env var
                 // states.
                 // A ZERO-element set is that blank origin.
-                AddrClass::Passthrough { prefixes }
-                | AddrClass::GrpcPassthrough { prefixes } => {
+                AddrClass::Passthrough { prefixes } | AddrClass::GrpcPassthrough { prefixes } => {
                     tracing::warn!(
                         ?prefixes,
                         provider = spec.provider,
@@ -550,10 +547,7 @@ fn managed_addrs(spec: &AddrSpec, answer: WireAnswer) -> Result<Vec<String>> {
 /// dormant on M1's fleet (the agent never emits `[]`); when liveness-tracked `resolve`
 /// (`200 {addrs:[]}`) lands in M2, the `[]` case needs revisiting so a transient "nothing
 /// live right now" does not tear down a working pool.
-pub(crate) fn edge_list_resolver(
-    agent_url: &str,
-    provider: &'static str,
-) -> remote::PeerListResolver {
+pub(crate) fn edge_list_resolver(agent_url: &str, provider: &'static str) -> remote::PeerListResolver {
     let agent_url = agent_url.to_string();
     std::sync::Arc::new(move || {
         let agent_url = agent_url.clone();
@@ -566,9 +560,7 @@ pub(crate) fn edge_list_resolver(
             }
         };
         let boxed: std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = std::result::Result<Vec<String>, String>> + Send,
-            >,
+            Box<dyn std::future::Future<Output = std::result::Result<Vec<String>, String>> + Send>,
         > = Box::pin(fut);
         boxed
     })

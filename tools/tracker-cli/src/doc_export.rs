@@ -36,11 +36,26 @@ pub fn export(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     let file = args.require("out")?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
-    let answer = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": slug }))?;
+    let answer = projects::call(
+        &session,
+        &project,
+        route("tracker.getDocument"),
+        &json!({ "slug": slug }),
+    )?;
     let document = &answer["document"];
-    let body = document["body"].as_str().ok_or_else(|| Fail::failed(format!("document {slug} in {project} has no body")))?;
+    let body = document["body"]
+        .as_str()
+        .ok_or_else(|| Fail::failed(format!("document {slug} in {project} has no body")))?;
     write_atomic(Path::new(file), "export", body).map_err(Fail::failed)?;
     let version = document["version"].as_i64().unwrap_or_default();
-    let text = format!("{file}: exported {} from {project} (version {version})", text_of(document, "slug"));
-    emit(ctx, out, &text, &json!({ "file": file, "slug": slug, "version": version }))
+    let text = format!(
+        "{file}: exported {} from {project} (version {version})",
+        text_of(document, "slug")
+    );
+    emit(
+        ctx,
+        out,
+        &text,
+        &json!({ "file": file, "slug": slug, "version": version }),
+    )
 }

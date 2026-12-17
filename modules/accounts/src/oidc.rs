@@ -134,11 +134,7 @@ impl OidcVerifier {
     /// configured set, so an empty set rejects every token: the provider would be
     /// enabled and unable to verify anything. That is a startup failure, not a
     /// login-time mystery.
-    pub fn new(
-        jwks_url: &str,
-        issuer: IssuerMatch,
-        audiences: Vec<String>,
-    ) -> anyhow::Result<OidcVerifier> {
+    pub fn new(jwks_url: &str, issuer: IssuerMatch, audiences: Vec<String>) -> anyhow::Result<OidcVerifier> {
         if audiences.is_empty() {
             anyhow::bail!("OIDC verifier for {jwks_url}: no audiences configured");
         }
@@ -184,9 +180,7 @@ impl OidcVerifier {
             if last.elapsed() < MIN_REFRESH_INTERVAL {
                 return match self.keys.read().await.as_ref() {
                     Some((set, _)) => find_key(set, kid).cloned().ok_or_else(|| {
-                        VerifyError::Rejected(anyhow::anyhow!(
-                            "no JWKS key for kid {kid:?} (refresh cooldown)"
-                        ))
+                        VerifyError::Rejected(anyhow::anyhow!("no JWKS key for kid {kid:?} (refresh cooldown)"))
                     }),
                     None => Err(VerifyError::Infra(anyhow::anyhow!(
                         "JWKS never fetched and refresh is cooling down"
@@ -211,9 +205,7 @@ impl OidcVerifier {
         let set = fetched.map_err(VerifyError::Infra)?;
         let found = find_key(&set, kid).cloned();
         *self.keys.write().await = Some((set, Instant::now()));
-        found.ok_or_else(|| {
-            VerifyError::Rejected(anyhow::anyhow!("no JWKS key for kid {kid:?} after fresh fetch"))
-        })
+        found.ok_or_else(|| VerifyError::Rejected(anyhow::anyhow!("no JWKS key for kid {kid:?} after fresh fetch")))
     }
 
     /// A cached key for `kid`, but ONLY if the cached set is younger than

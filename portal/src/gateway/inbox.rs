@@ -61,7 +61,12 @@ impl Gateway {
 
 impl Inbox<'_> {
     /// The page after `cursor` (empty: the first) of the caller's notifications `filter` keeps (`notifications.list`).
-    pub(crate) async fn list(&self, filter: &InboxFilter<'_>, cursor: &str, limit: i64) -> Result<NotificationPage, OpError> {
+    pub(crate) async fn list(
+        &self,
+        filter: &InboxFilter<'_>,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<NotificationPage, OpError> {
         let body = serde_json::json!({
             "cursor": cursor,
             "limit": limit,
@@ -75,13 +80,19 @@ impl Inbox<'_> {
     /// Stamps notification `id` read (`notifications.markRead`); another user's row is NotFound.
     pub(crate) async fn mark_read(&self, id: &str) -> Result<(), OpError> {
         let path = format!("notifications/{}/read", encode_segment(id)?);
-        self.gateway.send(&path, Some(self.bearer), &serde_json::json!({})).await.map(drop)
+        self.gateway
+            .send(&path, Some(self.bearer), &serde_json::json!({}))
+            .await
+            .map(drop)
     }
 
     /// Stamps read every unread row of the caller at or below `up_to` (the `newest` of the first page listed) that
     /// `filter`'s repository and kind keep (`notifications.markAllRead`). An empty `up_to` is Invalid.
     pub(crate) async fn mark_all_read(&self, up_to: &str, filter: &InboxFilter<'_>) -> Result<(), OpError> {
         let body = serde_json::json!({ "up_to": up_to, "repository": filter.repository, "kind": filter.kind });
-        self.gateway.send("notifications/read", Some(self.bearer), &body).await.map(drop)
+        self.gateway
+            .send("notifications/read", Some(self.bearer), &body)
+            .await
+            .map(drop)
     }
 }

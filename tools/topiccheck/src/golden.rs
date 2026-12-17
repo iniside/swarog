@@ -391,7 +391,10 @@ fn event_samples_by_crate() -> Vec<CrateSamples> {
 }
 
 fn event_samples() -> Vec<TopicSample> {
-    event_samples_by_crate().into_iter().flat_map(|(_, samples)| samples).collect()
+    event_samples_by_crate()
+        .into_iter()
+        .flat_map(|(_, samples)| samples)
+        .collect()
 }
 
 /// Text-scan tripwire input (a comment-filtered line scan, NO lexer): every field
@@ -409,7 +412,9 @@ fn scan_option_fields(text: &str) -> BTreeSet<String> {
             continue;
         }
         let Some(rest) = t.strip_prefix("pub ") else { continue };
-        let Some((name, ty)) = rest.split_once(':') else { continue };
+        let Some((name, ty)) = rest.split_once(':') else {
+            continue;
+        };
         let name = name.trim();
         if ty.trim_start().starts_with("Option<")
             && !name.is_empty()
@@ -583,10 +588,7 @@ fn self_check_event_samples() -> anyhow::Result<()> {
 /// The pure set-difference core of [`self_check_event_samples`], factored out so a test
 /// can execute the MISSING/STALE branches on a fixture (proving the failing branch, not
 /// merely asserting its absence on the real crate).
-fn event_sample_drift(
-    defined: &BTreeSet<(String, u32)>,
-    sampled: &BTreeSet<(String, u32)>,
-) -> Vec<String> {
+fn event_sample_drift(defined: &BTreeSet<(String, u32)>, sampled: &BTreeSet<(String, u32)>) -> Vec<String> {
     let mut drift = Vec::new();
     for (t, v) in defined.difference(sampled) {
         drift.push(format!(
@@ -647,7 +649,9 @@ fn rpc_modules_from_fs() -> anyhow::Result<BTreeSet<String>> {
         let crate_name = std::fs::read_to_string(&cargo)?
             .lines()
             .find_map(|l| {
-                l.strip_prefix("name = \"").and_then(|r| r.strip_suffix('"')).map(String::from)
+                l.strip_prefix("name = \"")
+                    .and_then(|r| r.strip_suffix('"'))
+                    .map(String::from)
             })
             .ok_or_else(|| anyhow::anyhow!("no `name = \"..\"` in {}", cargo.display()))?
             .replace('-', "_");
@@ -661,9 +665,8 @@ fn rpc_modules_from_fs() -> anyhow::Result<BTreeSet<String>> {
                 // The trait item follows the attribute (possibly after more attributes).
                 let trait_name = lines[i + 1..].iter().find_map(|l| {
                     let t = l.trim_start();
-                    t.strip_prefix("pub trait ").map(|r| {
-                        r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string()
-                    })
+                    t.strip_prefix("pub trait ")
+                        .map(|r| r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string())
                 });
                 match trait_name {
                     Some(t) if !t.is_empty() => {
@@ -865,9 +868,7 @@ pub fn run(bless_flag: bool) -> anyhow::Result<()> {
     }
     let findings = check()?;
     if findings.is_empty() {
-        println!(
-            "contract-golden: OK -- live define()/operations() values match {GOLDEN_REL}"
-        );
+        println!("contract-golden: OK -- live define()/operations() values match {GOLDEN_REL}");
         Ok(())
     } else {
         eprintln!("contract-golden: FAIL -- live contract values differ from {GOLDEN_REL}:");

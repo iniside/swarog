@@ -36,19 +36,31 @@ impl Names {
     /// (`RepositoryGet` through [`Repo::record`]) as `session`'s user, all under one [`COUNT_BUDGET`] deadline. A
     /// repository the user may not read is an answer and stays [`UNKNOWN_REPOSITORY`]; a read that fails or runs past
     /// the deadline leaves its name out and marks the page partial.
-    pub(crate) async fn complete<'i>(&mut self, portal: &Portal, session: &Session, ids: impl IntoIterator<Item = &'i str>) {
+    pub(crate) async fn complete<'i>(
+        &mut self,
+        portal: &Portal,
+        session: &Session,
+        ids: impl IntoIterator<Item = &'i str>,
+    ) {
         if !self.more {
             return;
         }
-        let missing: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty() && !self.by_id.contains_key(*id)).collect();
+        let missing: BTreeSet<&str> = ids
+            .into_iter()
+            .filter(|id| !id.is_empty() && !self.by_id.contains_key(*id))
+            .collect();
         let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
         // Collected first: a lazy iterator held across the awaits would make the handler not Send.
         let reads: Vec<_> = missing
             .into_iter()
-            .filter_map(|id| RepositoryId::parse(id).map(|parsed| name_by_id(portal, session, id.to_string(), parsed, deadline)))
+            .filter_map(|id| {
+                RepositoryId::parse(id).map(|parsed| name_by_id(portal, session, id.to_string(), parsed, deadline))
+            })
             .collect();
-        let named: Vec<(String, Option<String>)> = stream::iter(reads).buffer_unordered(NAME_READS_AT_ONCE).collect().await;
-        self.by_id.extend(named.into_iter().filter_map(|(id, name)| name.map(|name| (id, name))));
+        let named: Vec<(String, Option<String>)> =
+            stream::iter(reads).buffer_unordered(NAME_READS_AT_ONCE).collect().await;
+        self.by_id
+            .extend(named.into_iter().filter_map(|(id, name)| name.map(|name| (id, name))));
     }
 }
 
@@ -63,7 +75,11 @@ async fn name_by_id(
 ) -> (String, Option<String>) {
     let what = format!("the name of repository {id}");
     let named = async {
-        match Repo::open(portal, Some(session), parsed, Instant::now()).await?.record().await {
+        match Repo::open(portal, Some(session), parsed, Instant::now())
+            .await?
+            .record()
+            .await
+        {
             Ok(listed) => Ok(Some(listed.name)),
             Err(BrowseError::NotFound) => Ok(None),
             Err(error) => Err(error),
@@ -80,7 +96,11 @@ pub(crate) fn readable(read: Result<(HashMap<String, String>, bool), OpError>, w
     match read {
         Ok((by_id, more)) => {
             let count = by_id.len();
-            let noun = if count == 1 && !more { "repository" } else { "repositories" };
+            let noun = if count == 1 && !more {
+                "repository"
+            } else {
+                "repositories"
+            };
             let readable = format!("{count}{} {noun}", if more { "+" } else { "" });
             (Names { by_id, more }, Some(readable))
         }
@@ -103,7 +123,11 @@ pub(crate) fn lock_repository(lock: &Lock) -> String {
 
 /// `name`, else [`UNKNOWN_REPOSITORY`] when it is empty.
 pub(crate) fn shown(name: &str) -> String {
-    if name.is_empty() { UNKNOWN_REPOSITORY.to_string() } else { name.to_string() }
+    if name.is_empty() {
+        UNKNOWN_REPOSITORY.to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -115,7 +139,10 @@ mod tests {
     #[test]
     fn a_repository_with_no_name_read_shows_the_placeholder_never_its_id() {
         let id = "0123456789abcdef0123456789abcdef";
-        let names = HashMap::from([(id.to_string(), "game".to_string()), ("ffffffffffffffffffffffffffffffff".to_string(), String::new())]);
+        let names = HashMap::from([
+            (id.to_string(), "game".to_string()),
+            ("ffffffffffffffffffffffffffffffff".to_string(), String::new()),
+        ]);
         assert_eq!(name_of(&names, id), "game");
         assert_eq!(name_of(&HashMap::new(), id), UNKNOWN_REPOSITORY);
         assert_eq!(name_of(&names, "ffffffffffffffffffffffffffffffff"), UNKNOWN_REPOSITORY);

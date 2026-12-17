@@ -78,7 +78,11 @@ pub(crate) struct Budget {
 impl Budget {
     /// [`MAX_WALK`], [`MAX_CALLS`] and [`WALK_DEADLINE`] from now.
     pub(crate) fn per_request() -> Budget {
-        Budget { revisions: MAX_WALK, calls: MAX_CALLS, deadline: Instant::now() + WALK_DEADLINE }
+        Budget {
+            revisions: MAX_WALK,
+            calls: MAX_CALLS,
+            deadline: Instant::now() + WALK_DEADLINE,
+        }
     }
 }
 
@@ -94,7 +98,10 @@ pub(crate) fn parents(signature: &Signature, state: &[u8]) -> Result<[Signature;
         return Err(refuse(format!("its state magic is {:#010x}, not Lore's", word(0))));
     }
     if !STATE_FORMATS.contains(&word(4)) {
-        return Err(refuse(format!("its state format {} is not one this walk reads", word(4))));
+        return Err(refuse(format!(
+            "its state format {} is not one this walk reads",
+            word(4)
+        )));
     }
     if blake3::hash(state).as_bytes() != signature {
         return Err(refuse("its state does not hash to its signature".into()));
@@ -225,7 +232,12 @@ pub(crate) async fn first_parent_line(
         }
         match pages.parents(&next).await {
             Ok(Some([first, _])) => {
-                line.push(pages.revisions.remove(&next).expect("a revision whose parents checked out is kept"));
+                line.push(
+                    pages
+                        .revisions
+                        .remove(&next)
+                        .expect("a revision whose parents checked out is kept"),
+                );
                 next = first;
             }
             Ok(None) => break true,
@@ -241,12 +253,7 @@ pub(crate) async fn first_parent_line(
 }
 
 /// Marks `revision` if it is a candidate; [`NONE`] is never one.
-fn mark(
-    reached: &mut [Option<Signature>],
-    candidates: &[Signature],
-    revision: Signature,
-    merge_revision: Signature,
-) {
+fn mark(reached: &mut [Option<Signature>], candidates: &[Signature], revision: Signature, merge_revision: Signature) {
     for (reached, candidate) in reached.iter_mut().zip(candidates) {
         if *candidate != NONE && *candidate == revision && reached.is_none() {
             *reached = Some(merge_revision);
@@ -299,11 +306,13 @@ impl<'a> Pages<'a> {
             let Ok(page) = tokio::time::timeout_at(self.budget.deadline, read).await else {
                 return Err(Error::unavailable("lorehub: the ancestry walk ran past its deadline"));
             };
-            let page = page
-                .map_err(|e| Error::unavailable(format!("{e:#}")))?
-                .ok_or_else(|| Error::internal(format!("lorehub: loreserver knows no revision {}", to_hex(signature))))?;
+            let page = page.map_err(|e| Error::unavailable(format!("{e:#}")))?.ok_or_else(|| {
+                Error::internal(format!("lorehub: loreserver knows no revision {}", to_hex(signature)))
+            })?;
             for revision in page {
-                let Ok(listed) = Signature::try_from(revision.signature.as_slice()) else { continue };
+                let Ok(listed) = Signature::try_from(revision.signature.as_slice()) else {
+                    continue;
+                };
                 if !self.verified.contains_key(&listed) {
                     self.states.entry(listed).or_insert(revision);
                 }

@@ -3,8 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::state::StateFailurePoint;
 use crate::{
-    FleetState, FleetStatus, ManagedProcess, ManagedStatus, ProcessIdentity, StartMarker,
-    StateStore, STATE_VERSION,
+    FleetState, FleetStatus, ManagedProcess, ManagedStatus, ProcessIdentity, StartMarker, StateStore, STATE_VERSION,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -36,13 +35,7 @@ fn state_round_trip_is_versioned_and_contains_only_the_allowlisted_shape() {
 fn invalid_or_secret_shaped_identifiers_are_rejected() {
     assert!(FleetState::new("postgres://secret", "split").is_err());
     assert!(FleetState::new("run-1", "split with password").is_err());
-    assert!(ManagedProcess::new(
-        "bad/label",
-        identity(1),
-        PathBuf::from("out"),
-        PathBuf::from("err")
-    )
-    .is_err());
+    assert!(ManagedProcess::new("bad/label", identity(1), PathBuf::from("out"), PathBuf::from("err")).is_err());
 }
 
 #[test]
@@ -88,16 +81,11 @@ fn unknown_fields_and_oversized_state_are_rejected() {
     assert!(StateStore::new(&path).load().is_err());
 
     let mut exited = serde_json::to_value(sample_state("run-1", FleetStatus::Running)).unwrap();
-    exited["processes"][0]["status"] =
-        serde_json::json!({"state": "exited", "code": 0, "unexpected": true});
+    exited["processes"][0]["status"] = serde_json::json!({"state": "exited", "code": 0, "unexpected": true});
     std::fs::write(&path, serde_json::to_vec(&exited).unwrap()).unwrap();
     assert!(StateStore::new(&path).load().is_err());
 
-    std::fs::write(
-        &path,
-        vec![b' '; crate::state::MAX_STATE_BYTES as usize + 1],
-    )
-    .unwrap();
+    std::fs::write(&path, vec![b' '; crate::state::MAX_STATE_BYTES as usize + 1]).unwrap();
     assert!(StateStore::new(path).load().is_err());
 }
 
@@ -119,10 +107,7 @@ fn every_injected_atomic_write_failure_leaves_a_complete_old_or_new_state() {
     ] {
         StateStore::new(&path).write_atomic(&old).unwrap();
         let failing = StateStore::failing(&path, point);
-        assert!(
-            failing.write_atomic(&new).is_err(),
-            "{point:?} did not fail"
-        );
+        assert!(failing.write_atomic(&new).is_err(), "{point:?} did not fail");
         let recovered = StateStore::new(&path).load().unwrap().unwrap();
         if point == StateFailurePoint::SyncParent {
             assert_eq!(recovered, new);
@@ -151,9 +136,7 @@ fn initial_write_failure_never_exposes_partial_state() {
         let dir = test_dir(&format!("initial-{point:?}"));
         let path = dir.join("fleet.json");
         let state = sample_state("new-run", FleetStatus::Starting);
-        assert!(StateStore::failing(&path, point)
-            .write_atomic(&state)
-            .is_err());
+        assert!(StateStore::failing(&path, point).write_atomic(&state).is_err());
         if point == StateFailurePoint::SyncParent {
             assert_eq!(StateStore::new(&path).load().unwrap(), Some(state));
         } else {
@@ -181,11 +164,7 @@ fn state_file_is_owner_read_write_only() {
         .write_atomic(&sample_state("run-1", FleetStatus::Running))
         .unwrap();
     assert_eq!(
-        std::fs::metadata(store.path())
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
+        std::fs::metadata(store.path()).unwrap().permissions().mode() & 0o777,
         0o600
     );
 }
@@ -208,8 +187,7 @@ fn state_load_and_replace_reject_symlinks_directories_and_insecure_modes() {
         .write_atomic(&sample_state("replacement", FleetStatus::Running))
         .is_err());
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&target).unwrap()).unwrap()
-            ["run_id"],
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&target).unwrap()).unwrap()["run_id"],
         "target"
     );
 
@@ -255,10 +233,7 @@ fn state_load_and_replace_reject_reparse_directories_and_insecure_acl() {
         assert!(store
             .write_atomic(&sample_state("replacement", FleetStatus::Running))
             .is_err());
-        assert_eq!(
-            StateStore::new(target).load().unwrap().unwrap().run_id(),
-            "target"
-        );
+        assert_eq!(StateStore::new(target).load().unwrap().unwrap().run_id(), "target");
     }
 }
 
@@ -270,9 +245,8 @@ fn state_file_has_protected_current_owner_full_control_dacl() {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
-        AclSizeInformation, GetAce, GetAclInformation, GetSecurityDescriptorControl,
-        ACCESS_ALLOWED_ACE, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
-        OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED,
+        AclSizeInformation, GetAce, GetAclInformation, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE,
+        ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, SE_DACL_PROTECTED,
     };
     use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 

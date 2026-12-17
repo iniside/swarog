@@ -17,5 +17,8 @@ async fn run_serves_cp_manifests_of_the_contributed_provider() {
 #[tokio::test(flavor = "multi_thread")]
 async fn run_serves_empty_cp_manifests_without_a_provider() {
     let manifests = manifests_served_by_run(Vec::new()).await;
-    assert!(manifests.is_empty(), "no provider contributed, so no manifest: {manifests:?}");
+    assert!(
+        manifests.is_empty(),
+        "no provider contributed, so no manifest: {manifests:?}"
+    );
 }

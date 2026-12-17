@@ -59,9 +59,7 @@ pub fn wipe_database_blocking(database_url: &str) -> Result<String, WipeError> {
 /// The wipe itself, on a connection the caller owns, so a test can run it inside a
 /// transaction it rolls back.
 pub async fn wipe_schemas(connection: &mut sqlx::PgConnection) -> Result<(), WipeError> {
-    let schemas: Vec<(String,)> = sqlx::query_as(WIPE_SCHEMAS_SQL)
-        .fetch_all(&mut *connection)
-        .await?;
+    let schemas: Vec<(String,)> = sqlx::query_as(WIPE_SCHEMAS_SQL).fetch_all(&mut *connection).await?;
     for (schema,) in &schemas {
         sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
             .execute(&mut *connection)

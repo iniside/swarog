@@ -62,9 +62,15 @@ pub(crate) struct TokenCache {
 
 enum State {
     Empty,
-    Cached { token: Secret, renew_at: Instant },
+    Cached {
+        token: Secret,
+        renew_at: Instant,
+    },
     /// The mint refused the bridge's setup; it is not asked again before `until`.
-    Refused { reason: String, until: Instant },
+    Refused {
+        reason: String,
+        until: Instant,
+    },
 }
 
 impl TokenCache {
@@ -92,13 +98,20 @@ impl TokenCache {
         }
         let minted = self
             .mint
-            .mint_service_token(self.client_id.clone(), self.client_secret.expose().to_owned(), self.audience.clone())
+            .mint_service_token(
+                self.client_id.clone(),
+                self.client_secret.expose().to_owned(),
+                self.audience.clone(),
+            )
             .await;
         match minted {
             Ok(minted) => {
                 let life = Duration::from_secs(u64::try_from(minted.expires_in_secs).unwrap_or(0));
                 let token = Secret::new(minted.token);
-                *state = State::Cached { token: token.clone(), renew_at: now + reuse_for(life) };
+                *state = State::Cached {
+                    token: token.clone(),
+                    renew_at: now + reuse_for(life),
+                };
                 Ok(token)
             }
             Err(e) if matches!(e.status, Status::Forbidden | Status::Unauthorized) => {
@@ -108,10 +121,16 @@ impl TokenCache {
                         self.client_id, self.audience
                     )
                 } else {
-                    format!("lorehub bridge: accounts refused client {}: check {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}", self.client_id)
+                    format!(
+                        "lorehub bridge: accounts refused client {}: check {CLIENT_ID_VAR} and {CLIENT_SECRET_VAR}",
+                        self.client_id
+                    )
                 };
                 tracing::error!("{reason}");
-                *state = State::Refused { reason: reason.clone(), until: now + self.setup_retry };
+                *state = State::Refused {
+                    reason: reason.clone(),
+                    until: now + self.setup_retry,
+                };
                 Err(SetupError(reason).into())
             }
             Err(e) => Err(anyhow::anyhow!("lorehub bridge: minting the service token failed: {e}")),
@@ -129,7 +148,10 @@ impl TokenCache {
                 self.client_id, self.audience
             );
             tracing::error!("{reason}");
-            *state = State::Refused { reason, until: Instant::now() + self.setup_retry };
+            *state = State::Refused {
+                reason,
+                until: Instant::now() + self.setup_retry,
+            };
         }
     }
 
@@ -146,6 +168,10 @@ impl TokenCache {
 /// that is no more than twice the margin, and never less than [`MIN_REUSE`], so a short-lived token
 /// is not minted again on every call.
 fn reuse_for(life: Duration) -> Duration {
-    let reuse = if life > 2 * RENEW_MARGIN { life - RENEW_MARGIN } else { life / 2 };
+    let reuse = if life > 2 * RENEW_MARGIN {
+        life - RENEW_MARGIN
+    } else {
+        life / 2
+    };
     reuse.max(MIN_REUSE)
 }

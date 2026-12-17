@@ -9,8 +9,8 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::auth::now_secs;
 use crate::claims::{items, rfc3339_secs};
-use crate::http::Session;
 use crate::git::is_copy;
+use crate::http::Session;
 use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::routes::route;
@@ -57,7 +57,11 @@ impl Branches for LoreBranches<'_> {
     }
 
     fn message(&self, revision: &str) -> Result<String, Fail> {
-        let steps = LoreSteps { runner: self.runner, program: lore::program(self.ctx), token: lore::token(self.ctx)? };
+        let steps = LoreSteps {
+            runner: self.runner,
+            program: lore::program(self.ctx),
+            token: lore::token(self.ctx)?,
+        };
         Ok(crate::step_finish::revision_info(&steps, revision)?.message)
     }
 }
@@ -114,7 +118,11 @@ impl StepState {
             StepState::ChangesRequested => "comments",
             StepState::MergeAllowed | StepState::Merged | StepState::NotCopied => "finish",
             // A closed request ends the step for the agent: a person closed it, the owner decides.
-            StepState::ClaimedByOther | StepState::Closed | StepState::WaitingForReview | StepState::Done | StepState::TaskClosed => return None,
+            StepState::ClaimedByOther
+            | StepState::Closed
+            | StepState::WaitingForReview
+            | StepState::Done
+            | StepState::TaskClosed => return None,
         };
         Some(format!("tracker step {verb} {key}"))
     }
@@ -136,18 +144,25 @@ impl Step {
 
     /// One line on the state, naming the merge request by its number.
     pub fn message(&self) -> String {
-        let number = self.view.as_ref().map_or(0, |view| view["merge_request"]["number"].as_i64().unwrap_or(0));
+        let number = self
+            .view
+            .as_ref()
+            .map_or(0, |view| view["merge_request"]["number"].as_i64().unwrap_or(0));
         let what = match self.state {
             StepState::Unclaimed => "open and unclaimed".to_string(),
             StepState::ClaimedByOther => format!("claimed by {}", text(&self.item, "claimed_by")),
             StepState::InProgress => "in progress, no merge request".to_string(),
             StepState::Draft => format!("merge request !{number} is a draft"),
-            StepState::Closed => format!("merge request !{number} was closed by a person: report to the owner, do not reopen or resubmit"),
+            StepState::Closed => format!(
+                "merge request !{number} was closed by a person: report to the owner, do not reopen or resubmit"
+            ),
             StepState::WaitingForReview => format!("merge request !{number} has no verdict at its head"),
             StepState::ChangesRequested => format!("changes requested on merge request !{number}"),
             StepState::MergeAllowed => format!("merge request !{number} may merge"),
             StepState::Merged => format!("merge request !{number} is merged, the task is not done yet"),
-            StepState::NotCopied => format!("merge request !{number} is merged, no git commit carries its merge message"),
+            StepState::NotCopied => {
+                format!("merge request !{number} is merged, no git commit carries its merge message")
+            }
             StepState::Done => "done".to_string(),
             StepState::TaskClosed => format!("the task is {}", text(&self.item, "state")),
         };
@@ -157,7 +172,12 @@ impl Step {
     /// The state as a failure carrying its code, state and next command; none for a state without a code.
     pub fn refusal(&self) -> Option<Fail> {
         let code = self.state.code();
-        (code != 0).then(|| Fail::Step { code, state: self.state.name().to_string(), next: self.next(), message: self.message() })
+        (code != 0).then(|| Fail::Step {
+            code,
+            state: self.state.name().to_string(),
+            next: self.next(),
+            message: self.message(),
+        })
     }
 }
 
@@ -178,7 +198,11 @@ fn item_key(detail: &Value, asked: &str) -> String {
 }
 
 fn review_page(session: &Session, id: &str, cursor: &str, limit: i64) -> Result<Value, Fail> {
-    session.call(route("review.get"), &[("id", id)], Some(&json!({ "cursor": cursor, "limit": limit })))
+    session.call(
+        route("review.get"),
+        &[("id", id)],
+        Some(&json!({ "cursor": cursor, "limit": limit })),
+    )
 }
 
 /// Whether `description` holds the line `Closes <key>`.
@@ -192,10 +216,18 @@ pub(crate) fn closes(description: &str, key: &str) -> bool {
 /// newest first and the step's request is the one whose source branch is `swg-<n>` (the key
 /// lowercased, the branch `step start` creates); failing that, the newest whose description holds
 /// `Closes <key>`.
-fn merge_request(session: &Session, detail: &Value, key: &str, branches: &dyn Branches, limit: i64) -> Result<Option<Value>, Fail> {
+fn merge_request(
+    session: &Session,
+    detail: &Value,
+    key: &str,
+    branches: &dyn Branches,
+    limit: i64,
+) -> Result<Option<Value>, Fail> {
     let links = detail["links"].as_array().into_iter().flatten();
-    let ids: Vec<String> =
-        links.filter(|link| text(link, "kind") == "implemented-by" && text(link, "to_kind") == "lore-review").map(|link| text(link, "to")).collect();
+    let ids: Vec<String> = links
+        .filter(|link| text(link, "kind") == "implemented-by" && text(link, "to_kind") == "lore-review")
+        .map(|link| text(link, "to"))
+        .collect();
     let mut branch: Option<Option<String>> = None;
     let mut closing = None;
     for id in ids.iter().rev() {
@@ -204,7 +236,10 @@ fn merge_request(session: &Session, detail: &Value, key: &str, branches: &dyn Br
             Some(branch) => branch,
             None => branch.insert(branches.id(&key.to_ascii_lowercase())?),
         };
-        if branch.as_deref().is_some_and(|branch| text(&view["merge_request"], "source_branch") == branch) {
+        if branch
+            .as_deref()
+            .is_some_and(|branch| text(&view["merge_request"], "source_branch") == branch)
+        {
             return Ok(Some(view));
         }
         if closing.is_none() && closes(&text(&view["merge_request"], "description"), key) {
@@ -221,7 +256,9 @@ fn claimed_by_other(session: &Session, item: &Value) -> Result<bool, Fail> {
     }
     let mine = my_claims(session)?;
     let key = text(item, "key");
-    Ok(!items(&mine).iter().any(|claim| text(claim, "key").eq_ignore_ascii_case(&key)))
+    Ok(!items(&mine)
+        .iter()
+        .any(|claim| text(claim, "key").eq_ignore_ascii_case(&key)))
 }
 
 /// The task's step state.
@@ -238,7 +275,9 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
     } else if merged && task_state != "done" {
         StepState::Merged
     } else if merged {
-        let revision = merge_request.map(|merge_request| text(merge_request, "merge_revision")).filter(|revision| !revision.is_empty());
+        let revision = merge_request
+            .map(|merge_request| text(merge_request, "merge_revision"))
+            .filter(|revision| !revision.is_empty());
         let copied = match revision {
             Some(revision) => {
                 let merge = branches.message(&revision)?;
@@ -246,7 +285,11 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
             }
             None => false,
         };
-        if copied { StepState::Done } else { StepState::NotCopied }
+        if copied {
+            StepState::Done
+        } else {
+            StepState::NotCopied
+        }
     } else if task_state == "done" {
         StepState::Done
     } else if claimed_by_other(session, &item)? {
@@ -259,7 +302,9 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
             StepState::Draft
         } else if view["merge_allowed"].as_bool().unwrap_or(false) {
             StepState::MergeAllowed
-        } else if reviewers.iter().any(|reviewer| text(reviewer, "state") == "changes_requested" && reviewer["current"].as_bool().unwrap_or(false)) {
+        } else if reviewers.iter().any(|reviewer| {
+            text(reviewer, "state") == "changes_requested" && reviewer["current"].as_bool().unwrap_or(false)
+        }) {
             StepState::ChangesRequested
         } else {
             StepState::WaitingForReview
@@ -273,7 +318,14 @@ pub fn compute(session: &Session, key: &str, git: &dyn GitLog, branches: &dyn Br
 }
 
 /// `tracker step status <item>`: the state and the one next command; a state with a code exits with it.
-pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, git: &dyn GitLog, branches: &dyn Branches) -> Result<(), Fail> {
+pub fn status(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    git: &dyn GitLog,
+    branches: &dyn Branches,
+) -> Result<(), Fail> {
     args.only(&[])?;
     let key = args::one_word(rest, "an item key")?;
     let session = Session::open(ctx)?;
@@ -282,8 +334,17 @@ pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, git: &
         return Err(refusal);
     }
     let next = step.next();
-    let merge_request = step.view.as_ref().map(|view| view["merge_request"]["id"].clone()).unwrap_or(Value::Null);
-    let rendered = format!("{}\nstate  {}\nnext  {}", step.message(), step.state.name(), next.as_deref().unwrap_or("none"));
+    let merge_request = step
+        .view
+        .as_ref()
+        .map(|view| view["merge_request"]["id"].clone())
+        .unwrap_or(Value::Null);
+    let rendered = format!(
+        "{}\nstate  {}\nnext  {}",
+        step.message(),
+        step.state.name(),
+        next.as_deref().unwrap_or("none")
+    );
     let document = json!({
         "task": step.key,
         "task_state": text(&step.item, "state"),
@@ -307,31 +368,64 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let key = item_key(&detail, key);
     let plan = &detail["plan_step"];
     if !plan.is_object() || text(plan, "document").is_empty() {
-        return Err(Fail::usage(format!("{key} is not a plan step's task: use `tracker show {key}`")));
+        return Err(Fail::usage(format!(
+            "{key} is not a plan step's task: use `tracker show {key}`"
+        )));
     }
     let item = &detail["item"];
     let area_id = text(item, "area");
     let (area_name, patterns) = if area_id.is_empty() {
         (String::new(), Vec::new())
     } else {
-        let answer = session.call(route("tracker.stepScope"), &[("id", &text(item, "project"))], Some(&json!({})))?;
-        let held = answer["areas"].as_array().into_iter().flatten().find(|held| text(held, "area") == area_id);
-        let name = held.map(|held| text(held, "name")).filter(|name| !name.is_empty()).unwrap_or_else(|| area_id.clone());
+        let answer = session.call(
+            route("tracker.stepScope"),
+            &[("id", &text(item, "project"))],
+            Some(&json!({})),
+        )?;
+        let held = answer["areas"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|held| text(held, "area") == area_id);
+        let name = held
+            .map(|held| text(held, "name"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| area_id.clone());
         let patterns: Vec<String> = held
             .and_then(|held| held["patterns"].as_array())
             .map(|patterns| patterns.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default();
         (name, patterns)
     };
-    let tags: Vec<&str> = plan["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let tags: Vec<&str> = plan["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let version = plan["version"].as_i64().unwrap_or(0);
     let (title, body, state) = (text(item, "title"), text(item, "body"), text(item, "state"));
-    let area_line = if area_id.is_empty() { "-".to_string() } else { format!("{area_name}: {}", if patterns.is_empty() { "no paths".to_string() } else { patterns.join(", ") }) };
+    let area_line = if area_id.is_empty() {
+        "-".to_string()
+    } else {
+        format!(
+            "{area_name}: {}",
+            if patterns.is_empty() {
+                "no paths".to_string()
+            } else {
+                patterns.join(", ")
+            }
+        )
+    };
     let rendered = format!(
         "{key}  {title}\nplan  {} v{version}  step {}\ntags  {}\narea  {area_line}\nstate  {state}\n\n{body}",
         text(plan, "document"),
         text(plan, "step_id"),
-        if tags.is_empty() { "-".to_string() } else { tags.join(", ") },
+        if tags.is_empty() {
+            "-".to_string()
+        } else {
+            tags.join(", ")
+        },
     );
     let document = json!({
         "task": key,
@@ -348,7 +442,13 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
 }
 
 /// `tracker step comments <item>`: the open threads of the task's merge request, every comment page read.
-pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, branches: &dyn Branches) -> Result<(), Fail> {
+pub fn comments(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    branches: &dyn Branches,
+) -> Result<(), Fail> {
     args.only(&[])?;
     let key = args::one_word(rest, "an item key")?;
     let session = Session::open(ctx)?;
@@ -362,7 +462,12 @@ pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, bran
     let mut cursor = String::new();
     loop {
         let open = page["comments"].as_array().into_iter().flatten();
-        threads.extend(open.filter(|comment| text(comment, "thread_root").is_empty() && comment["resolved"].as_i64().unwrap_or(0) == 0).cloned());
+        threads.extend(
+            open.filter(|comment| {
+                text(comment, "thread_root").is_empty() && comment["resolved"].as_i64().unwrap_or(0) == 0
+            })
+            .cloned(),
+        );
         let next = text(&page, "next_cursor");
         if next.is_empty() || next == cursor {
             break;
@@ -371,8 +476,17 @@ pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, bran
         page = review_page(&session, &id, &cursor, PAGE_LIMIT)?;
     }
     let lines: Vec<String> = threads.iter().map(thread_line).collect();
-    let rendered = if lines.is_empty() { "no open threads".to_string() } else { lines.join("\n") };
-    emit(ctx, out, &rendered, &json!({ "task": key, "merge_request": id, "threads": threads }))
+    let rendered = if lines.is_empty() {
+        "no open threads".to_string()
+    } else {
+        lines.join("\n")
+    };
+    emit(
+        ctx,
+        out,
+        &rendered,
+        &json!({ "task": key, "merge_request": id, "threads": threads }),
+    )
 }
 
 fn thread_line(comment: &Value) -> String {
@@ -383,7 +497,11 @@ fn thread_line(comment: &Value) -> String {
         (file, line) => format!("{file}:{line}"),
     };
     let body = text(comment, "body").split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("{} · {place} · {} · {body}", text(comment, "id"), text(comment, "author_handle"))
+    format!(
+        "{} · {place} · {} · {body}",
+        text(comment, "id"),
+        text(comment, "author_handle")
+    )
 }
 
 #[cfg(test)]

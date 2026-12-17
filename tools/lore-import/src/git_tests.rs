@@ -22,7 +22,11 @@ pub(crate) fn raw(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str], st
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     let out = child.wait_with_output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
@@ -36,7 +40,12 @@ impl Repo {
     }
 
     pub(crate) fn blob(&self, bytes: &[u8]) -> String {
-        raw(self.dir.path(), &[], &["hash-object", "-w", "--no-filters", "--stdin"], bytes)
+        raw(
+            self.dir.path(),
+            &[],
+            &["hash-object", "-w", "--no-filters", "--stdin"],
+            bytes,
+        )
     }
 
     /// A commit whose whole tree is `files` (path, mode, content), on `refname` if given.
@@ -54,7 +63,12 @@ impl Repo {
         raw(self.dir.path(), &env, &["read-tree", "--empty"], b"");
         for (path, mode, content) in files {
             let info = format!("{mode},{},{path}", self.blob(content));
-            raw(self.dir.path(), &env, &["update-index", "--add", "--cacheinfo", &info], b"");
+            raw(
+                self.dir.path(),
+                &env,
+                &["update-index", "--add", "--cacheinfo", &info],
+                b"",
+            );
         }
         let tree = raw(self.dir.path(), &env, &["write-tree"], b"");
         let cenv = [
@@ -85,7 +99,13 @@ pub(crate) const DATE: &str = "2024-03-05T10:20:30+02:00";
 fn message_and_date_round_trip_byte_for_byte() {
     let r = Repo::new();
     let msg = "feat: zażółć gęślą jaźń \u{1F600}\n\nbody line\n\n";
-    let c1 = r.commit(&[], msg.as_bytes(), DATE, &[("a.txt", "100644", b"x\n")], Some("refs/heads/master"));
+    let c1 = r.commit(
+        &[],
+        msg.as_bytes(),
+        DATE,
+        &[("a.txt", "100644", b"x\n")],
+        Some("refs/heads/master"),
+    );
     let c2 = r.commit(&[&c1], b"second\n", DATE, &[("a.txt", "100644", b"y\n")], None);
     let got = r.git.commit(&c1).unwrap();
     assert_eq!(got.message, msg);
@@ -103,7 +123,10 @@ fn first_parent_skips_side_branch_and_includes_merge() {
     let s = r.commit(&[&c1], b"side\n", DATE, &f(b"s"), None);
     let m = r.commit(&[&c2, &s], b"merge\n", DATE, &f(b"m"), Some("refs/heads/master"));
     assert_eq!(r.git.resolve("master").unwrap(), m);
-    assert_eq!(r.git.first_parent(None, &m).unwrap(), vec![c1.clone(), c2.clone(), m.clone()]);
+    assert_eq!(
+        r.git.first_parent(None, &m).unwrap(),
+        vec![c1.clone(), c2.clone(), m.clone()]
+    );
     assert_eq!(r.git.first_parent(Some(&c1), &m).unwrap(), vec![c2.clone(), m.clone()]);
     assert!(r.git.is_ancestor(&c1, &m).unwrap());
     assert!(r.git.is_ancestor(&s, &m).unwrap());
@@ -118,19 +141,40 @@ fn root_commit_changes_are_writes() {
     let blob = Sha::test(&r.blob(b"x\n"));
     assert_eq!(
         r.git.changes(None, &c1).unwrap(),
-        vec![Change::Write { path: "d/é.txt".into(), blob }]
+        vec![Change::Write {
+            path: "d/é.txt".into(),
+            blob
+        }]
     );
 }
 
 #[test]
 fn rename_is_delete_plus_write() {
     let r = Repo::new();
-    let c1 = r.commit(&[], b"c1\n", DATE, &[("old.txt", "100644", b"same\n"), ("k.txt", "100644", b"k")], None);
-    let c2 = r.commit(&[&c1], b"c2\n", DATE, &[("new.txt", "100644", b"same\n"), ("k.txt", "100644", b"k")], None);
+    let c1 = r.commit(
+        &[],
+        b"c1\n",
+        DATE,
+        &[("old.txt", "100644", b"same\n"), ("k.txt", "100644", b"k")],
+        None,
+    );
+    let c2 = r.commit(
+        &[&c1],
+        b"c2\n",
+        DATE,
+        &[("new.txt", "100644", b"same\n"), ("k.txt", "100644", b"k")],
+        None,
+    );
     let blob = Sha::test(&r.blob(b"same\n"));
     assert_eq!(
         r.git.changes(Some(&c1), &c2).unwrap(),
-        vec![Change::Delete { path: "old.txt".into() }, Change::Write { path: "new.txt".into(), blob }]
+        vec![
+            Change::Delete { path: "old.txt".into() },
+            Change::Write {
+                path: "new.txt".into(),
+                blob
+            }
+        ]
     );
 }
 
@@ -141,7 +185,12 @@ fn case_only_rename_lists_the_delete_first() {
     let c2 = r.commit(&[&c1], b"c2\n", DATE, &[("README.md", "100644", b"r")], None);
     let ch = r.git.changes(Some(&c1), &c2).unwrap();
     assert_eq!(ch.len(), 2);
-    assert_eq!(ch[0], Change::Delete { path: "readme.md".into() });
+    assert_eq!(
+        ch[0],
+        Change::Delete {
+            path: "readme.md".into()
+        }
+    );
     assert!(matches!(&ch[1], Change::Write { path, .. } if path == "README.md"));
 }
 
@@ -156,7 +205,13 @@ fn symlink_is_refused_naming_sha_and_path() {
 #[test]
 fn blob_bytes_stay_lf() {
     let r = Repo::new();
-    let c1 = r.commit(&[], b"c1\n", DATE, &[("a.txt", "100644", b"a\nb\n"), ("b.txt", "100644", b"c\r\nd\r\n")], None);
+    let c1 = r.commit(
+        &[],
+        b"c1\n",
+        DATE,
+        &[("a.txt", "100644", b"a\nb\n"), ("b.txt", "100644", b"c\r\nd\r\n")],
+        None,
+    );
     let mut blobs = Blobs::open(&r.git).unwrap();
     let mut got = Vec::new();
     for ch in r.git.changes(None, &c1).unwrap() {
@@ -178,7 +233,12 @@ fn raw_commit(r: &Repo, header_extra: &str, message: &[u8]) -> Sha {
     )
     .into_bytes();
     body.extend_from_slice(message);
-    let sha = raw(r.dir.path(), &[], &["hash-object", "-t", "commit", "-w", "--literally", "--stdin"], &body);
+    let sha = raw(
+        r.dir.path(),
+        &[],
+        &["hash-object", "-t", "commit", "-w", "--literally", "--stdin"],
+        &body,
+    );
     Sha::test(&sha)
 }
 
@@ -198,9 +258,25 @@ fn author_date_comes_from_the_object_not_from_user_config() {
     let r = Repo::new();
     // A signature-printing config would put gpg lines before `git show` output.
     raw(r.dir.path(), &[], &["config", "log.showSignature", "true"], b"");
-    for date in ["2024-03-05T10:20:30-03:30", "1999-12-31T23:59:59+00:00", "2024-02-29T00:00:00+14:00"] {
+    for date in [
+        "2024-03-05T10:20:30-03:30",
+        "1999-12-31T23:59:59+00:00",
+        "2024-02-29T00:00:00+14:00",
+    ] {
         let c = r.commit(&[], b"m\n", date, &[("a", "100644", b"x")], None);
-        let want = raw(r.dir.path(), &[], &["-c", "log.showSignature=false", "show", "-s", "--format=%aI", c.as_str()], b"");
+        let want = raw(
+            r.dir.path(),
+            &[],
+            &[
+                "-c",
+                "log.showSignature=false",
+                "show",
+                "-s",
+                "--format=%aI",
+                c.as_str(),
+            ],
+            b"",
+        );
         assert_eq!(r.git.commit(&c).unwrap().author_date, want);
         assert!(want == date || want.ends_with('Z'), "{want} vs {date}");
     }

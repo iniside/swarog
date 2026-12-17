@@ -266,11 +266,7 @@ struct ErrorEnvelope {
 /// `core/*` never reads env, so `ORCHESTRATOR_URL` is read by
 /// `cmd/gateway-svc`'s main and threaded in — the same way `peer_addr` reaches
 /// [`crate::Stub::new`].
-pub async fn resolve_peer(
-    orchestrator_url: &str,
-    provider: &str,
-    kind: AddrKind,
-) -> Result<Vec<String>, ResolveError> {
+pub async fn resolve_peer(orchestrator_url: &str, provider: &str, kind: AddrKind) -> Result<Vec<String>, ResolveError> {
     resolve_peer_within(orchestrator_url, provider, kind, RESOLVE_TIMEOUT).await
 }
 
@@ -332,9 +328,8 @@ async fn resolve_peer_within(
     let status = response.status().as_u16();
     let body = read_capped(&mut response, &endpoint).await?;
     if (200..300).contains(&status) {
-        let answer: ResolveResponse = serde_json::from_slice(&body).map_err(|error| {
-            ResolveError::Malformed(format!("{status} body is not {{\"addrs\":[…]}}: {error}"))
-        })?;
+        let answer: ResolveResponse = serde_json::from_slice(&body)
+            .map_err(|error| ResolveError::Malformed(format!("{status} body is not {{\"addrs\":[…]}}: {error}")))?;
         // Possibly empty, and handed back as-is. See the module doc.
         return Ok(answer.addrs);
     }
@@ -346,7 +341,11 @@ async fn resolve_peer_within(
             "{status} body is not {{\"code\":…,\"error\":…}} with a known code: {error}"
         ))
     })?;
-    Err(ResolveError::Refused { status, code: envelope.code, message: envelope.error })
+    Err(ResolveError::Refused {
+        status,
+        code: envelope.code,
+        message: envelope.error,
+    })
 }
 
 /// Reads the answer chunk-by-chunk, refusing at [`MAX_ANSWER_BYTES`] BEFORE the
@@ -356,10 +355,7 @@ async fn resolve_peer_within(
 /// A cap breach is [`ResolveError::Malformed`], not `Unreachable`: the peer did
 /// answer, and what it answered is not this contract (both bodies in it are one
 /// short name and a tiny list).
-async fn read_capped(
-    response: &mut reqwest::Response,
-    endpoint: &str,
-) -> Result<Vec<u8>, ResolveError> {
+async fn read_capped(response: &mut reqwest::Response, endpoint: &str) -> Result<Vec<u8>, ResolveError> {
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = response
         .chunk()

@@ -17,8 +17,16 @@ fn caller(base: &str) -> TempDir {
     stored.project = Some("TRK".into());
     stored.projects.insert("TRK".into(), PROJECT_ID.into());
     store.save_profile("me", &stored).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
@@ -30,7 +38,10 @@ fn show_renders_steps_claims_and_commits() {
     let (code, out, err) = run(&dir.env(), &["doc", "show", "demo"]);
     assert_eq!(code, 0, "{err}");
     let seen = seen.recv().unwrap();
-    assert_eq!(seen.line, format!("POST /tracker/projects/{PROJECT_ID}/documents/get HTTP/1.1"));
+    assert_eq!(
+        seen.line,
+        format!("POST /tracker/projects/{PROJECT_ID}/documents/get HTTP/1.1")
+    );
     assert_eq!(
         out.trim_end(),
         "demo  draft  v3  Demo\n  1  TRK-7  open  1: a  claimed for ann#0001\n  2  TRK-8  done  2: b\ncommits:\n  abcdef012345  t1  m  feat  TRK-7  did it\n  more: tracker commits --plan demo"
@@ -41,11 +52,20 @@ fn show_renders_steps_claims_and_commits() {
 fn list_pages_with_a_more_line() {
     let (base, seen) = stub(vec![(200, LIST)]);
     let dir = caller(&base);
-    let (code, out, err) = run(&dir.env(), &["doc", "list", "--type", "plan", "--query", "de mo", "--limit", "5"]);
+    let (code, out, err) = run(
+        &dir.env(),
+        &["doc", "list", "--type", "plan", "--query", "de mo", "--limit", "5"],
+    );
     assert_eq!(code, 0, "{err}");
     let seen = seen.recv().unwrap();
-    assert_eq!(seen.line, format!("POST /tracker/projects/{PROJECT_ID}/documents/list HTTP/1.1"));
-    assert_eq!(serde_json::from_str::<Value>(&seen.body).unwrap(), json!({ "doc_type": "plan", "query": "de mo", "cursor": "", "limit": 5 }));
+    assert_eq!(
+        seen.line,
+        format!("POST /tracker/projects/{PROJECT_ID}/documents/list HTTP/1.1")
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen.body).unwrap(),
+        json!({ "doc_type": "plan", "query": "de mo", "cursor": "", "limit": 5 })
+    );
     assert_eq!(
         out.trim_end(),
         "demo  plan  draft  v3  t2  Demo\nmore: tracker doc list --type plan --query 'de mo' --limit 5 --cursor c2"
@@ -59,32 +79,55 @@ fn history_and_decide_call_their_routes() {
     let (code, out, err) = run(&dir.env(), &["doc", "history", "demo"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim_end(), "v3  t3  u1  m  Demo");
-    assert_eq!(seen.recv().unwrap().line, format!("POST /tracker/projects/{PROJECT_ID}/documents/revisions HTTP/1.1"));
+    assert_eq!(
+        seen.recv().unwrap().line,
+        format!("POST /tracker/projects/{PROJECT_ID}/documents/revisions HTTP/1.1")
+    );
     let (code, out, err) = run(&dir.env(), &["doc", "decide", "demo", "--what", "go", "--quote", "q"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim_end(), "recorded a decision on document demo: go");
     let seen = seen.recv().unwrap();
-    assert_eq!(seen.line, format!("POST /tracker/projects/{PROJECT_ID}/documents/decision HTTP/1.1"));
+    assert_eq!(
+        seen.line,
+        format!("POST /tracker/projects/{PROJECT_ID}/documents/decision HTTP/1.1")
+    );
     assert_eq!(serde_json::from_str::<Value>(&seen.body).unwrap()["slug"], "demo");
 }
 
 #[test]
 fn status_sends_slug_status_and_from_and_reads_the_current_one_without_it() {
-    let (base, seen) = stub(vec![(200, "{}"), (200, r#"{"document":{"slug":"demo","status":"draft"}}"#), (200, "{}")]);
+    let (base, seen) = stub(vec![
+        (200, "{}"),
+        (200, r#"{"document":{"slug":"demo","status":"draft"}}"#),
+        (200, "{}"),
+    ]);
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), &["doc", "status", "demo", "in progress", "--from", "draft"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim_end(), "document demo: draft -> in progress");
     let seen_one = seen.recv().unwrap();
-    assert_eq!(seen_one.line, format!("POST /tracker/projects/{PROJECT_ID}/documents/status HTTP/1.1"));
+    assert_eq!(
+        seen_one.line,
+        format!("POST /tracker/projects/{PROJECT_ID}/documents/status HTTP/1.1")
+    );
     let body: Value = serde_json::from_str(&seen_one.body).unwrap();
-    assert_eq!((body["slug"].as_str(), body["from_status"].as_str(), body["status"].as_str()), (Some("demo"), Some("draft"), Some("in progress")));
+    assert_eq!(
+        (
+            body["slug"].as_str(),
+            body["from_status"].as_str(),
+            body["status"].as_str()
+        ),
+        (Some("demo"), Some("draft"), Some("in progress"))
+    );
     let (code, _, err) = run(&dir.env(), &["doc", "status", "demo", "done"]);
     assert_eq!(code, 0, "{err}");
     assert!(seen.recv().unwrap().line.ends_with("/documents/get HTTP/1.1"));
     let body: Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
     assert_eq!(body["from_status"], "draft");
-    assert_eq!(run(&dir.env(), &["doc", "status", "demo", "finished"]).0, crate::EXIT_USAGE);
+    assert_eq!(
+        run(&dir.env(), &["doc", "status", "demo", "finished"]).0,
+        crate::EXIT_USAGE
+    );
 }
 
 #[test]

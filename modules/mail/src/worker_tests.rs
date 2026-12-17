@@ -10,16 +10,14 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 
 use crate::providers::{Outgoing, SendError, Sender};
-use crate::store::{
-    Disposition, Store, STATE_CANCELLED, STATE_PARKED, STATE_PENDING, STATE_SENT,
-};
+use crate::store::{Disposition, Store, STATE_CANCELLED, STATE_PARKED, STATE_PENDING, STATE_SENT};
 use crate::tests::{
-    cleanup, enqueue, expire_lease, id_of, mail_of, quarantine_foreign_pending, row_of, test_pool, unique_key,
-    wired, DB_LOCK, DEFAULT_DSN,
+    cleanup, enqueue, expire_lease, id_of, mail_of, quarantine_foreign_pending, row_of, test_pool, unique_key, wired,
+    DB_LOCK, DEFAULT_DSN,
 };
 use crate::worker::{
-    backoff_secs, bounded_tx, claim_lease, disposition, drain_pass, pass_budget, send_cas_misses,
-    stall_max, stalled_from, write_budget, Drain, Liveness, ACQUIRE_DEADLINE, BACKOFF_MAX_SECS,
+    backoff_secs, bounded_tx, claim_lease, disposition, drain_pass, pass_budget, send_cas_misses, stall_max,
+    stalled_from, write_budget, Drain, Liveness, ACQUIRE_DEADLINE, BACKOFF_MAX_SECS,
 };
 
 /// A [`Sender`] that COUNTS its calls and answers what the test told it to. "Did the send
@@ -258,8 +256,7 @@ fn the_disposition_is_total_over_the_send_taxonomy() {
     ));
     // The relay's answer rides into a bounded column.
     let long = "x".repeat(crate::store::LAST_ERROR_MAX_BYTES * 2);
-    let Disposition::Parked { last_error } =
-        disposition(Err(SendError::Rejected(anyhow::anyhow!("{long}"))), 1, 20)
+    let Disposition::Parked { last_error } = disposition(Err(SendError::Rejected(anyhow::anyhow!("{long}"))), 1, 20)
     else {
         panic!("a rejection parks")
     };
@@ -273,9 +270,15 @@ fn the_stall_predicate_answers_only_for_a_seeded_running_loop() {
     let max = Duration::from_secs(60);
     assert!(!stalled_from(0, 10_000, false, max), "never seeded is not a stall");
     assert!(!stalled_from(100, 1_000, true, max), "a controlled stop is not a stall");
-    assert!(!stalled_from(100, 160, false, max), "exactly at the threshold is not yet stale");
+    assert!(
+        !stalled_from(100, 160, false, max),
+        "exactly at the threshold is not yet stale"
+    );
     assert!(stalled_from(100, 161, false, max), "one second past it IS a stall");
-    assert!(!stalled_from(100, 50, false, max), "a clock that went backwards is not a stall");
+    assert!(
+        !stalled_from(100, 50, false, max),
+        "a clock that went backwards is not a stall"
+    );
 }
 
 /// The check reports the loop's death regardless of the stamp — a loop that exited leaves a
@@ -469,7 +472,10 @@ async fn a_status_write_from_a_superseded_attempt_matches_no_row_and_is_counted(
     assert_eq!(matched, 0, "the superseded attempt's write must match NO row");
     let (state, body, _, _, _) = row_of(&pool, &key).await;
     assert_eq!(state, STATE_PENDING, "the in-flight attempt still owns the row");
-    assert_eq!(body, "hello", "a message still in flight must not have its body blanked");
+    assert_eq!(
+        body, "hello",
+        "a message still in flight must not have its body blanked"
+    );
 
     // The positive control on the SAME row: the CURRENT attempt's write DOES land, so the
     // zero above is not "finish_tx never matches".
@@ -512,7 +518,10 @@ async fn a_cancel_landing_mid_send_survives_the_pass_status_write_and_is_counted
 
     assert_eq!(calls.load(Ordering::SeqCst), 1, "the row WAS claimed and attempted");
     let (state, body, _, _, _) = row_of(&pool, &key).await;
-    assert_eq!(state, STATE_CANCELLED, "the cancel must not be overwritten back to sent");
+    assert_eq!(
+        state, STATE_CANCELLED,
+        "the cancel must not be overwritten back to sent"
+    );
     assert_eq!(body, "hello", "a cancelled body must survive for a durable replay");
     assert_eq!(
         send_cas_misses().get(),
@@ -556,7 +565,10 @@ async fn a_requeue_landing_mid_send_survives_the_pass_status_write_and_is_counte
         "the fresh claim rewrote `attempts` to exactly what the superseded attempt holds — \
          a CAS on it would match, which is why the leg is `generation`"
     );
-    assert_eq!(generation, 3, "claim, requeue and re-claim each bumped the monotone leg");
+    assert_eq!(
+        generation, 3,
+        "claim, requeue and re-claim each bumped the monotone leg"
+    );
     assert_eq!(body, "hello", "a message queued for a fresh delivery keeps its body");
     assert_eq!(send_cas_misses().get(), before + 1);
 }
@@ -586,18 +598,20 @@ async fn a_successful_pass_delivers_the_row_and_blanks_its_body() {
     let (sender, calls) = faking(Verdict::Ok);
     one_pass(&drain_with(&pool, sender, 20)).await;
 
-    assert!(calls.load(Ordering::SeqCst) >= 1, "the provider must actually be called");
+    assert!(
+        calls.load(Ordering::SeqCst) >= 1,
+        "the provider must actually be called"
+    );
     let (state, body, attempts, _, last_error) = row_of(&pool, &key).await;
     assert_eq!(state, STATE_SENT);
     assert_eq!(body, "");
     assert_eq!(attempts, 1);
     assert_eq!(last_error, "");
-    let (provider,): (Option<String>,) =
-        sqlx::query_as("SELECT provider FROM mail.outbox WHERE idempotency_key = $1")
-            .bind(&key)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (provider,): (Option<String>,) = sqlx::query_as("SELECT provider FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(&key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(provider.as_deref(), Some("fake"));
 }
 
@@ -621,7 +635,10 @@ async fn a_rejected_send_parks_the_row_on_its_first_attempt() {
     let (state, body, attempts, _, last_error) = row_of(&pool, &key).await;
     assert_eq!(state, STATE_PARKED, "a permanent refusal never retries");
     assert_eq!(attempts, 1, "with MAIL_MAX_ATTEMPTS at 20, the ceiling did not park it");
-    assert_eq!(body, "hello", "the message still has to be sent once an operator fixes it");
+    assert_eq!(
+        body, "hello",
+        "the message still has to be sent once an operator fixes it"
+    );
     assert!(last_error.contains("550 no such user"), "got {last_error:?}");
 
     // A parked row is out of the drain's reach: a second pass must not touch it.
@@ -656,13 +673,12 @@ async fn an_infrastructure_failure_backs_off_and_parks_only_at_the_attempt_ceili
         assert!(last_error.contains("connection refused"), "got {last_error:?}");
         assert_eq!(calls.load(Ordering::SeqCst) as i32, attempt);
         // The backoff is real: the row is NOT due again until it elapses.
-        let (due_later,): (bool,) = sqlx::query_as(
-            "SELECT next_attempt_at > now() FROM mail.outbox WHERE idempotency_key = $1",
-        )
-        .bind(&key)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let (due_later,): (bool,) =
+            sqlx::query_as("SELECT next_attempt_at > now() FROM mail.outbox WHERE idempotency_key = $1")
+                .bind(&key)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert!(due_later, "attempt {attempt} must push the row out by its backoff");
         expire_lease(&pool, &key).await;
     }
@@ -821,7 +837,10 @@ async fn a_drain_that_errors_every_pass_goes_stale_while_the_loop_is_still_alive
         reason.contains("no healthy mail drain pass"),
         "the STALL must be what flips readiness, not the loop dying: got {reason:?}"
     );
-    assert!(!task.is_finished(), "the loop is alive — `dead` alone would keep /readyz green");
+    assert!(
+        !task.is_finished(),
+        "the loop is alive — `dead` alone would keep /readyz green"
+    );
     task.abort();
 }
 
@@ -928,7 +947,11 @@ async fn a_loop_that_ignores_the_stop_signal_is_aborted_and_awaited() {
         std::future::pending::<()>().await;
     });
     tokio::task::yield_now().await;
-    assert_eq!(dropped.load(Ordering::SeqCst), 0, "the task holds its state while it runs");
+    assert_eq!(
+        dropped.load(Ordering::SeqCst),
+        0,
+        "the task holds its state while it runs"
+    );
 
     crate::worker::stop_tasks(Some(stop_tx), vec![task]).await;
 

@@ -34,7 +34,14 @@ fn repo_view() -> RepoView {
         last_push_handle: None,
         locks: None,
     };
-    RepoView::new(&listed, &Listing { entries: vec![Branch::default(); 2], cut: false }, "lore.example")
+    RepoView::new(
+        &listed,
+        &Listing {
+            entries: vec![Branch::default(); 2],
+            cut: false,
+        },
+        "lore.example",
+    )
 }
 
 fn docs_page(chrome: ProjectChrome, user: Option<User>) -> String {
@@ -54,7 +61,11 @@ fn docs_page(chrome: ProjectChrome, user: Option<User>) -> String {
         "prev": null,
         "next": null,
     });
-    Views::new(None).unwrap().render("tracker-docs.html", &model).unwrap().replace("&#x2f;", "/")
+    Views::new(None)
+        .unwrap()
+        .render("tracker-docs.html", &model)
+        .unwrap()
+        .replace("&#x2f;", "/")
 }
 
 #[test]
@@ -126,30 +137,72 @@ fn project_base_is_the_repository_or_the_project() {
 fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_head() {
     let r = format!("/r/{}", HEX);
     let user = Some(User::new("aiko", "csrf-token"));
-    let html = docs_page(ProjectChrome::in_repository(&project(&["read", "write", "admin"]), true, repo_view()), user);
+    let html = docs_page(
+        ProjectChrome::in_repository(&project(&["read", "write", "admin"]), true, repo_view()),
+        user,
+    );
     assert!(html.contains(r#"<span class="mono">ashfall-game</span>"#), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}">Files</a>"#)), "{html}");
-    assert!(html.contains(r#"<h2 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span>"#), "{html}");
-    assert!(html.contains(&format!(r#"<a class="btn primary" href="{r}/issues/new">New item</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab on" href="{r}/docs">Docs</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker">Settings</a>"#)), "{html}");
+    assert!(
+        html.contains(&format!(r#"<a class="tab" href="{r}">Files</a>"#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<h2 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"<a class="btn primary" href="{r}/issues/new">New item</a>"#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"<a class="tab on" href="{r}/docs">Docs</a>"#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker">Settings</a>"#)),
+        "{html}"
+    );
     assert!(html.contains(&format!(r#"<a href="/repositories">Repositories</a><span class="sep">/</span><a class="mono" href="{r}">ashfall-game</a><span class="sep">/</span><span class="cur">Docs</span>"#)), "{html}");
-    assert!(html.contains(".doc-title {") && html.contains(".key {") && html.contains(".clone {"), "{html}");
-    assert!(!html.contains("/t/ASH") && !html.contains("You are not signed in"), "{html}");
+    assert!(
+        html.contains(".doc-title {") && html.contains(".key {") && html.contains(".clone {"),
+        "{html}"
+    );
+    assert!(
+        !html.contains("/t/ASH") && !html.contains("You are not signed in"),
+        "{html}"
+    );
 }
 
 #[test]
 fn anonymous_tracker_page_under_the_repository_shows_the_public_projects_banner() {
-    let html = docs_page(ProjectChrome::in_repository(&project(&["read"]), false, repo_view()), None);
-    assert!(html.contains("You are not signed in. You see public projects only and cannot write."), "{html}");
-    assert!(!html.contains("New item") && !html.contains("/settings/tracker"), "{html}");
+    let html = docs_page(
+        ProjectChrome::in_repository(&project(&["read"]), false, repo_view()),
+        None,
+    );
+    assert!(
+        html.contains("You are not signed in. You see public projects only and cannot write."),
+        "{html}"
+    );
+    assert!(
+        !html.contains("New item") && !html.contains("/settings/tracker"),
+        "{html}"
+    );
 }
 
 #[test]
 fn tracker_page_under_the_project_keeps_the_tracker_layout() {
-    let html = docs_page(ProjectChrome::of(&project(&["read"]), true), Some(User::new("aiko", "csrf-token")));
+    let html = docs_page(
+        ProjectChrome::of(&project(&["read"]), true),
+        Some(User::new("aiko", "csrf-token")),
+    );
     assert!(html.contains(r#"<a href="/tracker">Tracker</a>"#), "{html}");
-    assert!(html.contains(r#"<a class="tab on" href="/t/ASH/docs">Docs</a>"#), "{html}");
+    assert!(
+        html.contains(r#"<a class="tab on" href="/t/ASH/docs">Docs</a>"#),
+        "{html}"
+    );
     assert!(!html.contains("ashfall-game"), "{html}");
 }

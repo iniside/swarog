@@ -24,7 +24,7 @@ use axum_extra::extract::CookieJar;
 use sqlx::PgPool;
 
 use crate::oauth_flow::{
-    self, browser_binding, binding_set_cookie, ClientConfig, HookIntent, Intent, OAuthFlow, Outcome, ProviderSpec,
+    self, binding_set_cookie, browser_binding, ClientConfig, HookIntent, Intent, OAuthFlow, Outcome, ProviderSpec,
 };
 use crate::oidc::OidcVerifier;
 use crate::providers::{EpicOAuthConfig, EPIC};
@@ -141,8 +141,7 @@ async fn handle_start(
             // leaves no redeemable state behind.
             Err(err) => {
                 tracing::error!("epic start: access token verification failed: {err:#}");
-                return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again")
-                    .into_response();
+                return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again").into_response();
             }
         }
     }
@@ -153,12 +152,13 @@ async fn handle_start(
                 return invalid_client();
             }
             match svc.store.client(client_id).await {
-                Ok(Some(_)) => Intent::Login { client_id: client_id.to_string() },
+                Ok(Some(_)) => Intent::Login {
+                    client_id: client_id.to_string(),
+                },
                 Ok(None) => return invalid_client(),
                 Err(err) => {
                     tracing::error!(%err, "epic start: client lookup failed");
-                    return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again")
-                        .into_response();
+                    return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again").into_response();
                 }
             }
         }
@@ -171,8 +171,7 @@ async fn handle_start(
         // authorize redirect, so the browser never leaves with an un-redeemable state.
         Err(err) => {
             tracing::error!(%err, "epic start: state persistence failed");
-            return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again")
-                .into_response();
+            return (StatusCode::SERVICE_UNAVAILABLE, "internal error, try again").into_response();
         }
     };
     let mut response = match oauth.authorize_url_for(&state) {
@@ -245,7 +244,14 @@ async fn complete(svc: &Service, outcome: Outcome) -> Response {
 /// A client deleted since the start fails the mint.
 async fn login(svc: &Service, subject: &str, client_id: &str) -> Response {
     let session = match svc
-        .external_login(SPEC.name, subject, &SPEC.display_name(subject), None, client_id, "federated")
+        .external_login(
+            SPEC.name,
+            subject,
+            &SPEC.display_name(subject),
+            None,
+            client_id,
+            "federated",
+        )
         .await
     {
         Ok((session, _created)) => session,
@@ -254,11 +260,7 @@ async fn login(svc: &Service, subject: &str, client_id: &str) -> Response {
             return Redirect::to("/?epic=error").into_response();
         }
     };
-    Redirect::to(&format!(
-        "/#token={}&refresh={}",
-        session.token, session.refresh_token
-    ))
-    .into_response()
+    Redirect::to(&format!("/#token={}&refresh={}", session.token, session.refresh_token)).into_response()
 }
 
 fn invalid_client() -> Response {

@@ -19,32 +19,55 @@ struct Served {
 #[async_trait]
 impl AgentAccounts for Served {
     async fn create_agent(&self, identity: Identity, display_name: String) -> Result<AgentSummary, Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(display_name)));
+        self.seen
+            .lock()
+            .unwrap()
+            .push((identity.user_id().map(str::to_owned), Some(display_name)));
         self.answer.clone()
     }
 
     async fn list_agents(&self, identity: Identity) -> Result<Vec<AgentSummary>, Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), None));
+        self.seen
+            .lock()
+            .unwrap()
+            .push((identity.user_id().map(str::to_owned), None));
         self.answer.clone().map(|a| vec![a])
     }
 
     async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("disable {agent_id}"))));
+        self.seen.lock().unwrap().push((
+            identity.user_id().map(str::to_owned),
+            Some(format!("disable {agent_id}")),
+        ));
         self.answer.clone()
     }
 
     async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("enable {agent_id}"))));
+        self.seen.lock().unwrap().push((
+            identity.user_id().map(str::to_owned),
+            Some(format!("enable {agent_id}")),
+        ));
         self.answer.clone()
     }
 
     async fn delete_agent(&self, identity: Identity, agent_id: String) -> Result<(), Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("delete {agent_id}"))));
+        self.seen.lock().unwrap().push((
+            identity.user_id().map(str::to_owned),
+            Some(format!("delete {agent_id}")),
+        ));
         self.answer.clone().map(|_| ())
     }
 
-    async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error> {
-        self.seen.lock().unwrap().push((identity.user_id().map(str::to_owned), Some(format!("issue {agent_id} {client_id}"))));
+    async fn issue_agent_session(
+        &self,
+        identity: Identity,
+        agent_id: String,
+        client_id: String,
+    ) -> Result<Session, Error> {
+        self.seen.lock().unwrap().push((
+            identity.user_id().map(str::to_owned),
+            Some(format!("issue {agent_id} {client_id}")),
+        ));
         self.answer.clone().map(|a| Session {
             user_id: a.id,
             token: "at".into(),
@@ -55,7 +78,10 @@ impl AgentAccounts for Served {
 }
 
 fn served(answer: Result<AgentSummary, Error>) -> Arc<Served> {
-    Arc::new(Served { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Served {
+        seen: Mutex::new(Vec::new()),
+        answer,
+    })
 }
 
 fn summary() -> AgentSummary {
@@ -104,7 +130,10 @@ async fn create_and_list_round_trip_over_the_edge_with_the_caller() {
     let seen = peer.seen.lock().unwrap().clone();
     assert_eq!(
         seen,
-        vec![(Some(PARENT.to_string()), Some("Bot".to_string())), (Some(PARENT.to_string()), None)],
+        vec![
+            (Some(PARENT.to_string()), Some("Bot".to_string())),
+            (Some(PARENT.to_string()), None)
+        ],
         "the peer receives the caller and the display name as sent"
     );
 }
@@ -117,7 +146,9 @@ async fn disable_enable_issue_and_delete_carry_the_agent_and_client_over_the_edg
 
     let disabled = agents.disable_agent(Identity::user(PARENT), agent.clone()).await;
     let enabled = agents.enable_agent(Identity::user(PARENT), agent.clone()).await;
-    let issued = agents.issue_agent_session(Identity::user(PARENT), agent.clone(), "dev-game".into()).await;
+    let issued = agents
+        .issue_agent_session(Identity::user(PARENT), agent.clone(), "dev-game".into())
+        .await;
     let deleted = agents.delete_agent(Identity::user(PARENT), agent.clone()).await;
     running.close();
 
@@ -126,7 +157,12 @@ async fn disable_enable_issue_and_delete_carry_the_agent_and_client_over_the_edg
     deleted.unwrap();
     let issued = issued.unwrap();
     assert_eq!(
-        (issued.user_id.as_str(), issued.token.as_str(), issued.refresh_token.as_str(), issued.access_expires_in_secs),
+        (
+            issued.user_id.as_str(),
+            issued.token.as_str(),
+            issued.refresh_token.as_str(),
+            issued.access_expires_in_secs
+        ),
         (agent.as_str(), "at", "rt", 900)
     );
     let seen = peer.seen.lock().unwrap().clone();
@@ -145,11 +181,22 @@ async fn disable_enable_issue_and_delete_carry_the_agent_and_client_over_the_edg
 
 #[tokio::test]
 async fn an_agent_accounts_error_comes_back_with_its_status() {
-    for status in [Status::Forbidden, Status::Unauthorized, Status::Conflict, Status::Invalid] {
-        let error = Error { status, msg: "refused".into() };
+    for status in [
+        Status::Forbidden,
+        Status::Unauthorized,
+        Status::Conflict,
+        Status::Invalid,
+    ] {
+        let error = Error {
+            status,
+            msg: "refused".into(),
+        };
         let (agents, _ctx, running) = over_edge(served(Err(error))).await;
 
-        let err = agents.create_agent(Identity::user(PARENT), "Bot".into()).await.unwrap_err();
+        let err = agents
+            .create_agent(Identity::user(PARENT), "Bot".into())
+            .await
+            .unwrap_err();
         running.close();
         assert_eq!((err.status, err.msg.as_str()), (status, "refused"));
     }
@@ -170,12 +217,36 @@ async fn remote_factories_routes_every_op_under_accounts_agents() {
     assert_eq!(
         agent_ops,
         vec![
-            (accountsapi::agent_accounts_rpc::METHOD_CREATE_AGENT.to_string(), "POST".to_string(), "/accounts/agents".to_string()),
-            (accountsapi::agent_accounts_rpc::METHOD_DELETE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/delete".to_string()),
-            (accountsapi::agent_accounts_rpc::METHOD_DISABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/disable".to_string()),
-            (accountsapi::agent_accounts_rpc::METHOD_ENABLE_AGENT.to_string(), "POST".to_string(), "/accounts/agents/enable".to_string()),
-            (accountsapi::agent_accounts_rpc::METHOD_ISSUE_AGENT_SESSION.to_string(), "POST".to_string(), "/accounts/agents/session".to_string()),
-            (accountsapi::agent_accounts_rpc::METHOD_LIST_AGENTS.to_string(), "GET".to_string(), "/accounts/agents".to_string()),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_CREATE_AGENT.to_string(),
+                "POST".to_string(),
+                "/accounts/agents".to_string()
+            ),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_DELETE_AGENT.to_string(),
+                "POST".to_string(),
+                "/accounts/agents/delete".to_string()
+            ),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_DISABLE_AGENT.to_string(),
+                "POST".to_string(),
+                "/accounts/agents/disable".to_string()
+            ),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_ENABLE_AGENT.to_string(),
+                "POST".to_string(),
+                "/accounts/agents/enable".to_string()
+            ),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_ISSUE_AGENT_SESSION.to_string(),
+                "POST".to_string(),
+                "/accounts/agents/session".to_string()
+            ),
+            (
+                accountsapi::agent_accounts_rpc::METHOD_LIST_AGENTS.to_string(),
+                "GET".to_string(),
+                "/accounts/agents".to_string()
+            ),
         ]
     );
 }

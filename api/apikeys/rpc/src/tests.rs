@@ -52,10 +52,7 @@ fn assert_keys_provided_and_routeless(ctx: &Context, path: &str) {
         "{path}: Keys is wire-only — no route Operations may be contributed"
     );
     let bindings: Vec<opsapi::OpBinding> = ctx.contributions(opsapi::BINDING_SLOT);
-    assert!(
-        bindings.is_empty(),
-        "{path}: no OpBindings for a wire-only capability"
-    );
+    assert!(bindings.is_empty(), "{path}: no OpBindings for a wire-only capability");
 }
 
 #[test]

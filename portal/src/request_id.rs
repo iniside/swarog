@@ -82,14 +82,27 @@ pub(crate) struct Field {
 pub(crate) fn retry_form(target: &str) -> RetryForm {
     let (action, query) = target.split_once('?').unwrap_or((target, ""));
     let fields = url::form_urlencoded::parse(query.as_bytes())
-        .map(|(name, value)| Field { name: name.into_owned(), value: value.into_owned() })
+        .map(|(name, value)| Field {
+            name: name.into_owned(),
+            value: value.into_owned(),
+        })
         .collect();
-    RetryForm { action: action.to_string(), fields }
+    RetryForm {
+        action: action.to_string(),
+        fields,
+    }
 }
 
 /// The page this task serves when [`left_out`] marked it partial; none when every read made it.
 pub(crate) fn partial_retry() -> Option<Partial> {
-    REQUEST.try_with(|tag| tag.partial.load(Ordering::Relaxed).then(|| Partial { retry: tag.retry.as_deref().map(retry_form) })).ok().flatten()
+    REQUEST
+        .try_with(|tag| {
+            tag.partial.load(Ordering::Relaxed).then(|| Partial {
+                retry: tag.retry.as_deref().map(retry_form),
+            })
+        })
+        .ok()
+        .flatten()
 }
 
 /// The page a Retry link reloads for a request of `method` to `uri`: its path and query through [`safe_return_to`],
@@ -106,11 +119,17 @@ fn retry_target(method: &Method, uri: &Uri) -> Option<String> {
         .split('&')
         .filter(|pair| {
             let key = pair.split_once('=').map_or(*pair, |(key, _)| key);
-            let key: String = url::form_urlencoded::parse(key.as_bytes()).map(|(key, _)| key.into_owned()).collect();
+            let key: String = url::form_urlencoded::parse(key.as_bytes())
+                .map(|(key, _)| key.into_owned())
+                .collect();
             !pair.is_empty() && key != RELEASE && key != LOCK
         })
         .collect();
-    let target = if kept.is_empty() { path.to_string() } else { format!("{path}?{}", kept.join("&")) };
+    let target = if kept.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    };
     Some(safe_return_to(Some(&target)))
 }
 
@@ -120,9 +139,16 @@ pub(crate) async fn tag(mut request: Request, next: Next) -> Response {
     let id = fresh_id();
     let retry = retry_target(request.method(), request.uri());
     let span = tracing::info_span!("request", id = %format!("req:{id}"));
-    let tag = RequestTag { id: id.clone(), retry, partial: Arc::default() };
+    let tag = RequestTag {
+        id: id.clone(),
+        retry,
+        partial: Arc::default(),
+    };
     let mut response = REQUEST.scope(tag, next.run(request).instrument(span)).await;
-    response.headers_mut().insert(REQUEST_ID, HeaderValue::from_str(&id).expect("hex digits are header-safe"));
+    response.headers_mut().insert(
+        REQUEST_ID,
+        HeaderValue::from_str(&id).expect("hex digits are header-safe"),
+    );
     response
 }
 
@@ -131,15 +157,29 @@ mod tests {
     use super::{retry_form, Field, RetryForm};
 
     fn field(name: &str, value: &str) -> Field {
-        Field { name: name.to_string(), value: value.to_string() }
+        Field {
+            name: name.to_string(),
+            value: value.to_string(),
+        }
     }
 
     #[test]
     fn a_retry_form_posts_nothing_and_carries_each_query_pair_decoded() {
-        assert_eq!(retry_form("/locks"), RetryForm { action: "/locks".to_string(), fields: Vec::new() });
+        assert_eq!(
+            retry_form("/locks"),
+            RetryForm {
+                action: "/locks".to_string(),
+                fields: Vec::new()
+            }
+        );
         let form = retry_form("/r/abc/blob?path=Content%2FMy%20Map.umap&branch=feature%2Fx&q=a+b&flag");
         assert_eq!(form.action, "/r/abc/blob");
-        let expected = [field("path", "Content/My Map.umap"), field("branch", "feature/x"), field("q", "a b"), field("flag", "")];
+        let expected = [
+            field("path", "Content/My Map.umap"),
+            field("branch", "feature/x"),
+            field("q", "a b"),
+            field("flag", ""),
+        ];
         assert_eq!(form.fields, expected);
     }
 }

@@ -56,7 +56,10 @@ pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles,
              GROUP BY b.n ORDER BY b.n DESC \
            ) AS spark"
     );
-    let row = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(topic).fetch_one(&mut *conn).await?;
+    let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(topic)
+        .fetch_one(&mut *conn)
+        .await?;
     Ok(Tiles {
         repositories: row.try_get("repositories")?,
         created_this_month: row.try_get("created")?,
@@ -69,7 +72,9 @@ pub(crate) async fn tiles(conn: &mut PgConnection, topic: &str) -> Result<Tiles,
 
 /// The granted repositories; the nav counter. No index on `granted`: an exact `count(*)`.
 pub(crate) async fn granted_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM lorehub.repositories WHERE granted").fetch_one(&mut *conn).await
+    sqlx::query_scalar("SELECT count(*) FROM lorehub.repositories WHERE granted")
+        .fetch_one(&mut *conn)
+        .await
 }
 
 /// Which repositories the table keeps by their lock count.
@@ -354,7 +359,11 @@ pub(crate) async fn selected_branch(
 }
 
 /// The ids of the branches of repository `id` named `name`, in id order.
-pub(crate) async fn branch_ids(conn: &mut PgConnection, id: &RepositoryId, name: &str) -> Result<Vec<Vec<u8>>, sqlx::Error> {
+pub(crate) async fn branch_ids(
+    conn: &mut PgConnection,
+    id: &RepositoryId,
+    name: &str,
+) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar("SELECT branch FROM lorehub.branch_heads WHERE repository = $1 AND name = $2 ORDER BY branch")
         .bind(&id[..])
         .bind(name)
@@ -400,13 +409,18 @@ pub(crate) async fn search(conn: &mut PgConnection, text: &str, limit: i64) -> R
 }
 
 /// The names of the granted repositories among `ids`; an id naming none is left out.
-pub(crate) async fn names(conn: &mut PgConnection, ids: &[RepositoryId]) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
+pub(crate) async fn names(
+    conn: &mut PgConnection,
+    ids: &[RepositoryId],
+) -> Result<Vec<(RepositoryId, String)>, sqlx::Error> {
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_vec()).collect();
     let rows = sqlx::query("SELECT id, name FROM lorehub.repositories WHERE granted AND id = ANY($1)")
         .bind(&ids)
         .fetch_all(&mut *conn)
         .await?;
-    rows.iter().map(|row| Ok((repository_id(row.try_get("id")?)?, row.try_get("name")?))).collect()
+    rows.iter()
+        .map(|row| Ok((repository_id(row.try_get("id")?)?, row.try_get("name")?)))
+        .collect()
 }
 
 /// Which locks of granted repositories a Locks table or its count covers.
@@ -459,7 +473,8 @@ pub(crate) struct LockRow {
     pub(crate) stale: bool,
 }
 
-const LOCK_COLUMNS: &str = "l.repository, r.name AS repo_name, l.branch, l.hash, l.path, l.owner, b.name AS branch_name, \
+const LOCK_COLUMNS: &str =
+    "l.repository, r.name AS repo_name, l.branch, l.hash, l.path, l.owner, b.name AS branch_name, \
      (EXTRACT(EPOCH FROM l.locked_at) * 1000000)::bigint AS locked_us, \
      EXTRACT(EPOCH FROM now() - l.locked_at)::bigint AS held_s, \
      to_char(l.locked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS locked_at";
@@ -547,11 +562,10 @@ pub(crate) async fn locks(
 
 /// The locks in `scope`, an exact `count(*)` as `locks` scans.
 pub(crate) async fn lock_count(conn: &mut PgConnection, scope: &LockScope<'_>) -> Result<i64, sqlx::Error> {
-    let sql = format!(
-        "SELECT count(*) {LOCK_FROM} WHERE {}",
-        scope_sql()
-    );
-    let row = bind_scope(sqlx::query(sqlx::AssertSqlSafe(sql)), scope).fetch_one(&mut *conn).await?;
+    let sql = format!("SELECT count(*) {LOCK_FROM} WHERE {}", scope_sql());
+    let row = bind_scope(sqlx::query(sqlx::AssertSqlSafe(sql)), scope)
+        .fetch_one(&mut *conn)
+        .await?;
     row.try_get(0)
 }
 
@@ -600,7 +614,9 @@ pub(crate) async fn locks_by_key(
 /// The distinct names of the granted repositories in name order, the Locks page's repository
 /// filter options.
 pub(crate) async fn granted_names(conn: &mut PgConnection) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT DISTINCT name FROM lorehub.repositories WHERE granted ORDER BY name").fetch_all(&mut *conn).await
+    sqlx::query_scalar("SELECT DISTINCT name FROM lorehub.repositories WHERE granted ORDER BY name")
+        .fetch_all(&mut *conn)
+        .await
 }
 
 /// The Events timeline's type filter.
@@ -760,7 +776,8 @@ pub(crate) async fn event_counts(conn: &mut PgConnection) -> Result<EventCounts,
 }
 
 fn repository_id(raw: Vec<u8>) -> Result<RepositoryId, sqlx::Error> {
-    raw.try_into().map_err(|_| sqlx::Error::Decode("lorehub.repositories.id is not 16 bytes".into()))
+    raw.try_into()
+        .map_err(|_| sqlx::Error::Decode("lorehub.repositories.id is not 16 bytes".into()))
 }
 
 /// An `ILIKE` pattern matching names that contain `text` literally: each backslash, `%` and `_`

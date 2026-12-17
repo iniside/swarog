@@ -63,8 +63,13 @@ pub(crate) enum ValueType {
 }
 
 impl ValueType {
-    pub(crate) const ALL: [ValueType; 5] =
-        [ValueType::Bool, ValueType::Int, ValueType::Float, ValueType::String, ValueType::Json];
+    pub(crate) const ALL: [ValueType; 5] = [
+        ValueType::Bool,
+        ValueType::Int,
+        ValueType::Float,
+        ValueType::String,
+        ValueType::Json,
+    ];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -139,15 +144,19 @@ impl ConfigAdmin {
     async fn keys(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if needle.is_some_and(|n| n.len() > MAX_NEEDLE_BYTES) {
-            return Err(Error::invalid(format!("{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes"
+            )));
         }
         let filter = match req.params.get(PARAM_TYPE).map(String::as_str).filter(|s| !s.is_empty()) {
             None => None,
-            Some(name) => Some(
-                ValueType::parse(name).ok_or_else(|| Error::invalid(format!("{MODULE}: unknown type {name:?}")))?,
-            ),
+            Some(name) => {
+                Some(ValueType::parse(name).ok_or_else(|| Error::invalid(format!("{MODULE}: unknown type {name:?}")))?)
+            }
         };
-        let page = store::keys(&self.pool, needle, MAX_READ as i64 + 1).await.map_err(internal)?;
+        let page = store::keys(&self.pool, needle, MAX_READ as i64 + 1)
+            .await
+            .map_err(internal)?;
         let selected = match pick(&req.params) {
             Pick::First => page.first.clone(),
             Pick::Key(ns, key) => Some(format!("{ns}.{key}")),
@@ -167,10 +176,14 @@ impl ConfigAdmin {
             .expected_revision
             .and_then(|r| i64::try_from(r).ok())
             .ok_or_else(|| Error::invalid(format!("{MODULE}: saving a value needs the form's revision")))?;
-        let current =
-            store::selected(&self.pool, Some((ns, key))).await.map_err(internal)?.ok_or_else(|| gone(ns, key))?;
+        let current = store::selected(&self.pool, Some((ns, key)))
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| gone(ns, key))?;
         if current.row.revision != expected {
-            return Ok(InvokeOutcome::Conflict { current_revision: current.row.revision.max(0) as u64 });
+            return Ok(InvokeOutcome::Conflict {
+                current_revision: current.row.revision.max(0) as u64,
+            });
         }
         let Some(raw) = req.input.get(FIELD_VALUE) else {
             return Ok(field_error(FIELD_VALUE, "required".to_string()));
@@ -185,7 +198,9 @@ impl ConfigAdmin {
     /// Inserts a new key; an existing key is the key field's error and is left as it is.
     async fn create(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let mut errors = BTreeMap::new();
-        let id = posted_key(&req.input).map_err(|msg| errors.insert(FIELD_KEY.to_string(), msg)).ok();
+        let id = posted_key(&req.input)
+            .map_err(|msg| errors.insert(FIELD_KEY.to_string(), msg))
+            .ok();
         let picked = req.input.get(FIELD_TYPE).map(String::as_str).unwrap_or_default();
         let value = match (ValueType::parse(picked), req.input.get(FIELD_VALUE)) {
             (None, _) => {
@@ -196,15 +211,22 @@ impl ConfigAdmin {
                 errors.insert(FIELD_VALUE.to_string(), "required".to_string());
                 None
             }
-            (Some(t), Some(raw)) => {
-                stored_value(t, raw).map_err(|msg| errors.insert(FIELD_VALUE.to_string(), msg)).ok()
-            }
+            (Some(t), Some(raw)) => stored_value(t, raw)
+                .map_err(|msg| errors.insert(FIELD_VALUE.to_string(), msg))
+                .ok(),
         };
         let (Some((ns, key)), Some(value)) = (id, value) else {
             return Ok(InvokeOutcome::FieldErrors(errors));
         };
-        if store::create(&self.pool, ns, key, &value, &req.operator).await.map_err(internal)? {
-            Ok(InvokeOutcome::Ok { message: format!("Key {ns}.{key} created"), reveal: None, redirect: None })
+        if store::create(&self.pool, ns, key, &value, &req.operator)
+            .await
+            .map_err(internal)?
+        {
+            Ok(InvokeOutcome::Ok {
+                message: format!("Key {ns}.{key} created"),
+                reveal: None,
+                redirect: None,
+            })
         } else {
             Ok(field_error(FIELD_KEY, "already exists".to_string()))
         }
@@ -231,15 +253,23 @@ async fn swap(
     expected: i64,
     by: &str,
 ) -> Result<InvokeOutcome, Error> {
-    match store::update(pool, ns, key, value, expected, by).await.map_err(internal)? {
+    match store::update(pool, ns, key, value, expected, by)
+        .await
+        .map_err(internal)?
+    {
         Some(revision) => Ok(InvokeOutcome::Ok {
             message: format!("Saved {ns}.{key} at rev {revision}"),
             reveal: None,
             redirect: None,
         }),
         None => {
-            let now = store::selected(pool, Some((ns, key))).await.map_err(internal)?.ok_or_else(|| gone(ns, key))?;
-            Ok(InvokeOutcome::Conflict { current_revision: now.row.revision.max(0) as u64 })
+            let now = store::selected(pool, Some((ns, key)))
+                .await
+                .map_err(internal)?
+                .ok_or_else(|| gone(ns, key))?;
+            Ok(InvokeOutcome::Conflict {
+                current_revision: now.row.revision.max(0) as u64,
+            })
         }
     }
 }
@@ -284,7 +314,16 @@ fn internal<E: std::fmt::Display>(e: E) -> Error {
 }
 
 fn cell(kind: CellKind, value: impl Into<String>) -> Cell {
-    Cell { kind, value: value.into(), tone: None, link: None, bar: None, more: Vec::new(), row: false, label: None }
+    Cell {
+        kind,
+        value: value.into(),
+        tone: None,
+        link: None,
+        bar: None,
+        more: Vec::new(),
+        row: false,
+        label: None,
+    }
 }
 
 fn column(key: &str, label: &str, kind: CellKind) -> Column {
@@ -315,7 +354,11 @@ fn key_link(display: &str, filter: Option<ValueType>, needle: Option<&str>) -> L
     if let Some(filter) = filter {
         params.insert(PARAM_TYPE.to_string(), filter.name().to_string());
     }
-    Link::Page { module: MODULE.to_string(), page: PAGE.to_string(), params }
+    Link::Page {
+        module: MODULE.to_string(),
+        page: PAGE.to_string(),
+        params,
+    }
 }
 
 fn key_row(row: &KeyRow, kind: ValueType, link: Link, selected: bool) -> Row {
@@ -328,7 +371,10 @@ fn key_row(row: &KeyRow, kind: ValueType, link: Link, selected: bool) -> Row {
     Row {
         entity: None,
         cells: vec![
-            Cell { link: Some(link), ..cell(CellKind::Mono, display.as_str()) },
+            Cell {
+                link: Some(link),
+                ..cell(CellKind::Mono, display.as_str())
+            },
             cell(CellKind::Ref, kind.name()),
             value,
             cell(CellKind::Number, row.revision.to_string()),
@@ -372,12 +418,22 @@ pub(crate) fn keys_body(
         columns: vec![
             column("key", "Key", CellKind::Mono),
             column("type", "Type", CellKind::Ref),
-            Column { wrap: true, ..column("value", "Value", CellKind::Mono) },
-            Column { align: Align::Right, ..column("rev", "Rev", CellKind::Number) },
+            Column {
+                wrap: true,
+                ..column("value", "Value", CellKind::Mono)
+            },
+            Column {
+                align: Align::Right,
+                ..column("rev", "Rev", CellKind::Number)
+            },
             column("updated", "Updated", CellKind::Dim),
         ],
         rows,
-        page: PageInfo { next_cursor: None, size: MAX_ROWS as u32, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: MAX_ROWS as u32,
+            total: None,
+        },
         filters: vec![FilterDef {
             key: PARAM_TYPE.to_string(),
             label: "Type".to_string(),
@@ -393,13 +449,18 @@ pub(crate) fn keys_body(
     if matched.len() > MAX_ROWS {
         body.foot = Some(format!("first {MAX_ROWS} keys; narrow with a key prefix"));
     } else if page.rows.len() > MAX_READ && filter.is_some() {
-        body.foot = Some(format!("the type filter reads the first {MAX_READ} keys; narrow with a key prefix"));
+        body.foot = Some(format!(
+            "the type filter reads the first {MAX_READ} keys; narrow with a key prefix"
+        ));
     }
     body
 }
 
 fn no_key() -> PanelBody {
-    PanelBody::new(Primitive::Empty { title: NO_KEY.to_string(), detail: String::new() })
+    PanelBody::new(Primitive::Empty {
+        title: NO_KEY.to_string(),
+        detail: String::new(),
+    })
 }
 
 /// The Edit body: the selected key's value under its type's field, at its revision.
@@ -500,9 +561,16 @@ pub(crate) fn create_form() -> FormSpec {
             },
             Field {
                 default: Some(ValueType::String.name().to_string()),
-                ..field(FIELD_TYPE, "Type", FieldKind::Enum(ValueType::ALL.iter().map(|t| t.name().to_string()).collect()))
+                ..field(
+                    FIELD_TYPE,
+                    "Type",
+                    FieldKind::Enum(ValueType::ALL.iter().map(|t| t.name().to_string()).collect()),
+                )
             },
-            Field { mono: true, ..field(FIELD_VALUE, "Value", FieldKind::Text) },
+            Field {
+                mono: true,
+                ..field(FIELD_VALUE, "Value", FieldKind::Text)
+            },
         ],
         hidden: BTreeMap::new(),
         submit_label: "Create key".to_string(),
@@ -587,7 +655,14 @@ pub(crate) fn manifest() -> Manifest {
                 Emphasis::Primary,
                 Then::Form(create_form()),
             ),
-            action(SAVE, ActionPoint::PanelForm(EDIT.to_string()), "Save revision", "", Emphasis::Default, Then::Invoke),
+            action(
+                SAVE,
+                ActionPoint::PanelForm(EDIT.to_string()),
+                "Save revision",
+                "",
+                Emphasis::Default,
+                Then::Invoke,
+            ),
         ],
         search: Vec::new(),
         writes: true,

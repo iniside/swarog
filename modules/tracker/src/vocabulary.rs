@@ -8,7 +8,12 @@ use crate::service::{internal, Projects};
 use crate::vocabulary_store::{self, Kind, ValueRow};
 
 fn value(row: ValueRow) -> VocabularyValue {
-    VocabularyValue { name: row.name, description: row.description, position: row.position, archived: row.archived }
+    VocabularyValue {
+        name: row.name,
+        description: row.description,
+        position: row.position,
+        archived: row.archived,
+    }
 }
 
 impl Projects {
@@ -25,6 +30,11 @@ impl Projects {
         };
         let (types, flags, priorities, doc_types) =
             tokio::try_join!(read(Kind::Type), read(Kind::Flag), read(Kind::Priority), read_doc_types)?;
-        Ok(Vocabulary { types, flags, priorities, doc_types })
+        Ok(Vocabulary {
+            types,
+            flags,
+            priorities,
+            doc_types,
+        })
     }
 }

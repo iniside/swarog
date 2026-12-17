@@ -15,10 +15,7 @@ type SessionRow = (
 );
 
 impl Store {
-    pub async fn list_sessions(
-        &self,
-        user_id: &str,
-    ) -> Result<Vec<accountsapi::SessionSummary>, sqlx::Error> {
+    pub async fn list_sessions(&self, user_id: &str) -> Result<Vec<accountsapi::SessionSummary>, sqlx::Error> {
         if !is_canonical_uuid(user_id) {
             return Ok(Vec::new());
         }
@@ -71,13 +68,11 @@ impl Store {
         user_id: &str,
         family_id: &str,
     ) -> Result<bool, sqlx::Error> {
-        let deleted = sqlx::query(
-            "DELETE FROM accounts.token_families WHERE id = $1::uuid AND user_id = $2::uuid",
-        )
-        .bind(family_id)
-        .bind(user_id)
-        .execute(&mut *conn)
-        .await?;
+        let deleted = sqlx::query("DELETE FROM accounts.token_families WHERE id = $1::uuid AND user_id = $2::uuid")
+            .bind(family_id)
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
         if deleted.rows_affected() == 0 {
             return Ok(false);
         }

@@ -4,8 +4,7 @@ use opsapi::Status;
 mod purge;
 
 /// Fallback DSN for the lazy-pool unit tests (the live tests read `DATABASE_URL`).
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// A minimal `configapi::Config` returning a fixed `characters/max_per_user` and
 /// default-passthrough for every other key — enough to drive `create`'s cap gate.
@@ -104,10 +103,7 @@ async fn create_rejects_over_cap_name_and_class_before_db() {
 #[tokio::test]
 async fn list_and_delete_require_identity() {
     let svc = lazy_service();
-    assert_eq!(
-        svc.list(Identity::none()).await.unwrap_err().status,
-        Status::Invalid
-    );
+    assert_eq!(svc.list(Identity::none()).await.unwrap_err().status, Status::Invalid);
     assert_eq!(
         svc.delete(Identity::none(), "whatever".into())
             .await
@@ -204,12 +200,11 @@ async fn char_count(pool: &PgPool, id: &str) -> i64 {
 }
 
 async fn char_count_by_user(pool: &PgPool, user_id: &str) -> i64 {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM characters.characters WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
@@ -281,7 +276,11 @@ async fn create_rolls_back_domain_row_when_durable_append_fails() {
         .create(Identity::user(&pid), "Somebody".into(), String::new())
         .await
         .expect_err("emit_tx append failed, so create must return Err");
-    assert_eq!(e.status, Status::Internal, "a durable-append failure surfaces as Internal");
+    assert_eq!(
+        e.status,
+        Status::Internal,
+        "a durable-append failure surfaces as Internal"
+    );
 
     assert_eq!(
         char_count_by_user(&pool, &pid).await,
@@ -315,7 +314,11 @@ async fn create_enforces_per_user_cap() {
         .create(Identity::user(&pid), "Overflow".into(), String::new())
         .await
         .unwrap_err();
-    assert_eq!(e.status, Status::Conflict, "creating past the cap must be a 409 Conflict");
+    assert_eq!(
+        e.status,
+        Status::Conflict,
+        "creating past the cap must be a 409 Conflict"
+    );
     assert_eq!(
         char_count_by_user(&pool, &pid).await,
         3,
@@ -345,7 +348,11 @@ async fn create_with_zero_cap_rejects_first() {
         .create(Identity::user(&pid), "Nobody".into(), String::new())
         .await
         .unwrap_err();
-    assert_eq!(e.status, Status::Conflict, "cap=0 must freeze creation — the first create is a 409");
+    assert_eq!(
+        e.status,
+        Status::Conflict,
+        "cap=0 must freeze creation — the first create is a 409"
+    );
     assert_eq!(
         char_count_by_user(&pool, &pid).await,
         0,
@@ -415,18 +422,13 @@ async fn delete_emits_event_owned_and_is_notfound_unowned() {
         .unwrap();
 
     // Unowned delete: NotFound, no character.deleted event, row survives.
-    let e = svc
-        .delete(Identity::user(&other), c.id.clone())
-        .await
-        .unwrap_err();
+    let e = svc.delete(Identity::user(&other), c.id.clone()).await.unwrap_err();
     assert_eq!(e.status, Status::NotFound);
     assert_eq!(event_count(&pool, "character.deleted", &c.id).await, 0);
     assert_eq!(char_count(&pool, &c.id).await, 1);
 
     // Owned delete: succeeds, emits the event, row gone.
-    svc.delete(Identity::user(&owner), c.id.clone())
-        .await
-        .unwrap();
+    svc.delete(Identity::user(&owner), c.id.clone()).await.unwrap();
     assert_eq!(event_count(&pool, "character.deleted", &c.id).await, 1);
     assert_eq!(char_count(&pool, &c.id).await, 0);
 

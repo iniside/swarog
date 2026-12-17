@@ -4,8 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 use controlplane::{
-    Banner, ContributionDecl, Manifest, PanelBody, PanelQuery, Point, Primitive, TimeRange,
-    DEFAULT_PANEL_DEADLINE_MS,
+    Banner, ContributionDecl, Manifest, PanelBody, PanelQuery, Point, Primitive, TimeRange, DEFAULT_PANEL_DEADLINE_MS,
 };
 
 use super::labels;
@@ -112,11 +111,17 @@ pub(crate) const QUERY_RANGE: &str = "range";
 /// The range a dashboard request without `range` asks for.
 pub(crate) const DEFAULT_RANGE: TimeRange = TimeRange::H24;
 /// Every range in switch order, with its query value and label.
-pub(crate) const RANGES: [(TimeRange, &str, &str); 3] =
-    [(TimeRange::H1, "1h", "1 h"), (TimeRange::H24, "24h", "24 h"), (TimeRange::D7, "7d", "7 d")];
+pub(crate) const RANGES: [(TimeRange, &str, &str); 3] = [
+    (TimeRange::H1, "1h", "1 h"),
+    (TimeRange::H24, "24h", "24 h"),
+    (TimeRange::D7, "7d", "7 d"),
+];
 
 pub(crate) fn range_key(range: TimeRange) -> &'static str {
-    RANGES.iter().find(|(r, _, _)| *r == range).map_or("", |(_, key, _)| key)
+    RANGES
+        .iter()
+        .find(|(r, _, _)| *r == range)
+        .map_or("", |(_, key, _)| key)
 }
 
 /// A request's range: absent is [`DEFAULT_RANGE`], an unknown value is `Err` (a 400).
@@ -159,8 +164,11 @@ impl PanelCache {
                 *expires > now || now.saturating_duration_since(*fetched) <= LAST_VALUE_MAX_AGE
             });
             if self.entries.len() >= PANEL_CACHE_CAP {
-                if let Some(oldest) =
-                    self.entries.iter().min_by_key(|(_, (_, _, expires))| *expires).map(|(k, _)| k.clone())
+                if let Some(oldest) = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, (_, _, expires))| *expires)
+                    .map(|(k, _)| k.clone())
                 {
                     self.entries.remove(&oldest);
                 }
@@ -201,7 +209,11 @@ fn cache_key(req: &PanelQuery) -> String {
 }
 
 pub(crate) fn deadline(decl: &ContributionDecl) -> Duration {
-    let ms = if decl.deadline_ms == 0 { DEFAULT_PANEL_DEADLINE_MS } else { decl.deadline_ms };
+    let ms = if decl.deadline_ms == 0 {
+        DEFAULT_PANEL_DEADLINE_MS
+    } else {
+        decl.deadline_ms
+    };
     Duration::from_millis(u64::from(ms))
 }
 
@@ -254,7 +266,10 @@ fn refusal(manifest: &Manifest, decl: &ContributionDecl, body: &Primitive) -> Op
     };
     let declared = declared_params(manifest, decl);
     if let Some(filter) = filters.iter().find(|f| !declared.contains(f.key.as_str())) {
-        return Some(format!("filter {:?} is not a param its page or tab declares", filter.key));
+        return Some(format!(
+            "filter {:?} is not a param its page or tab declares",
+            filter.key
+        ));
     }
     labels::body_error(body)
 }
@@ -298,11 +313,11 @@ pub(crate) async fn resolve(
                     return view;
                 }
                 if let Some(ttl) = decl.cache_ttl_s {
-                    engine
-                        .panel_cache
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .put(key, body.clone(), Duration::from_secs(u64::from(ttl)));
+                    engine.panel_cache.lock().unwrap_or_else(|e| e.into_inner()).put(
+                        key,
+                        body.clone(),
+                        Duration::from_secs(u64::from(ttl)),
+                    );
                 }
                 view.state = if is_readonly(manifest, decl, &body.primitive) {
                     PanelState::Readonly
@@ -320,9 +335,13 @@ pub(crate) async fn resolve(
         Ok(Err(error)) => error.to_string(),
         Err(_) => format!("deadline of {}ms elapsed", deadline(decl).as_millis()),
     };
-    let cached = decl
-        .cache_ttl_s
-        .and_then(|_| engine.panel_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key, Instant::now()));
+    let cached = decl.cache_ttl_s.and_then(|_| {
+        engine
+            .panel_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key, Instant::now())
+    });
     view.error = Some(failure);
     match cached {
         Some(Cached::Fresh(body, age)) => {

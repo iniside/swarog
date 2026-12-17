@@ -49,11 +49,21 @@ async fn same_display_name_mints_distinct_handles_that_resolve_back() {
     let name = format!("Dup-{}", suffix());
 
     let a = svc
-        .register(format!("a-{}@test.local", suffix()), "pw".into(), name.clone(), test_client())
+        .register(
+            format!("a-{}@test.local", suffix()),
+            "pw".into(),
+            name.clone(),
+            test_client(),
+        )
         .await
         .unwrap();
     let b = svc
-        .register(format!("b-{}@test.local", suffix()), "pw".into(), name.clone(), test_client())
+        .register(
+            format!("b-{}@test.local", suffix()),
+            "pw".into(),
+            name.clone(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -89,17 +99,19 @@ async fn users_by_id_omits_unknown_ids() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
-        .register(format!("known-{}@test.local", suffix()), "pw".into(), "Known".into(), test_client())
+        .register(
+            format!("known-{}@test.local", suffix()),
+            "pw".into(),
+            "Known".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let unknown = random_uuid();
 
     let user_id = p.user_id.clone();
     with_cleanup(&pool, vec![p.user_id.clone()], async move {
-        let got = svc
-            .users_by_id(vec![user_id.clone(), unknown])
-            .await
-            .unwrap();
+        let got = svc.users_by_id(vec![user_id.clone(), unknown]).await.unwrap();
         assert_eq!(got.len(), 1, "the unknown id must be omitted, not erroring the batch");
         assert_eq!(got[0].user_id, user_id);
     })
@@ -118,7 +130,12 @@ async fn malformed_id_in_batch_does_not_poison_the_valid_ones() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
-        .register(format!("valid-{}@test.local", suffix()), "pw".into(), "Valid".into(), test_client())
+        .register(
+            format!("valid-{}@test.local", suffix()),
+            "pw".into(),
+            "Valid".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -139,16 +156,15 @@ async fn malformed_id_in_batch_does_not_poison_the_valid_ones() {
 async fn users_by_id_over_max_lookup_ids_is_invalid() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS + 1)
-        .map(|_| random_uuid())
-        .collect();
+    let ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS + 1).map(|_| random_uuid()).collect();
     let e = svc.users_by_id(ids).await.unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
 
-    let ok_ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS)
-        .map(|_| random_uuid())
-        .collect();
-    assert!(svc.users_by_id(ok_ids).await.is_ok(), "exactly the cap must still be accepted");
+    let ok_ids: Vec<String> = (0..accountsapi::MAX_LOOKUP_IDS).map(|_| random_uuid()).collect();
+    assert!(
+        svc.users_by_id(ok_ids).await.is_ok(),
+        "exactly the cap must still be accepted"
+    );
 }
 
 /// `MAX_HANDLE_BYTES` is bracketed the same way the lookup cap is: exactly the cap is
@@ -188,7 +204,12 @@ async fn register_display_name_is_bracketed_at_the_shared_byte_cap() {
     let at_cap = "é".repeat(accountsapi::MAX_DISPLAY_NAME_BYTES / 2);
     assert_eq!(at_cap.len(), accountsapi::MAX_DISPLAY_NAME_BYTES);
     let ok = svc
-        .register(format!("cap-ok-{}@test.local", suffix()), "pw".into(), at_cap, test_client())
+        .register(
+            format!("cap-ok-{}@test.local", suffix()),
+            "pw".into(),
+            at_cap,
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -196,7 +217,12 @@ async fn register_display_name_is_bracketed_at_the_shared_byte_cap() {
         let over_cap = format!("{}a", "é".repeat(accountsapi::MAX_DISPLAY_NAME_BYTES / 2));
         assert_eq!(over_cap.len(), accountsapi::MAX_DISPLAY_NAME_BYTES + 1);
         let e = svc
-            .register(format!("cap-over-{}@test.local", suffix()), "pw".into(), over_cap, test_client())
+            .register(
+                format!("cap-over-{}@test.local", suffix()),
+                "pw".into(),
+                over_cap,
+                test_client(),
+            )
             .await
             .unwrap_err();
         assert_eq!(e.status, opsapi::Status::Invalid);
@@ -261,7 +287,12 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
-        .register(format!("sess-{}@test.local", suffix()), "pw".into(), "Sessioned".into(), test_client())
+        .register(
+            format!("sess-{}@test.local", suffix()),
+            "pw".into(),
+            "Sessioned".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -270,7 +301,10 @@ async fn online_until_reflects_live_session_and_is_empty_when_expired() {
         // p's token was minted by register() itself and is still live.
         let live = svc.users_by_id(vec![user_id.clone()]).await.unwrap();
         assert_eq!(live.len(), 1);
-        assert!(!live[0].online_until.is_empty(), "a freshly minted session must be live");
+        assert!(
+            !live[0].online_until.is_empty(),
+            "a freshly minted session must be live"
+        );
 
         // Move the family's access expiry an hour into the past.
         sqlx::query(
@@ -301,7 +335,12 @@ async fn me_handle_round_trips_through_find_by_handle() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
-        .register(format!("me-{}@test.local", suffix()), "pw".into(), "Rounder".into(), test_client())
+        .register(
+            format!("me-{}@test.local", suffix()),
+            "pw".into(),
+            "Rounder".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -329,7 +368,12 @@ async fn user_summary_succeeds_with_no_session_row() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let p = svc
-        .register(format!("nosess-{}@test.local", suffix()), "pw".into(), "Sessionless".into(), test_client())
+        .register(
+            format!("nosess-{}@test.local", suffix()),
+            "pw".into(),
+            "Sessionless".into(),
+            test_client(),
+        )
         .await
         .unwrap();
 
@@ -344,7 +388,10 @@ async fn user_summary_succeeds_with_no_session_row() {
             .unwrap();
 
         let summary = svc.store.user_summary(&user_id).await.unwrap();
-        assert!(summary.is_some(), "an inner join would drop the sessionless user entirely");
+        assert!(
+            summary.is_some(),
+            "an inner join would drop the sessionless user entirely"
+        );
         let summary = summary.unwrap();
         assert_eq!(summary.user_id, user_id);
         assert!(summary.online_until.is_empty());

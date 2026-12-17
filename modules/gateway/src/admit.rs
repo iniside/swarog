@@ -75,9 +75,7 @@ impl AdmissionDenial {
     pub(crate) fn status(&self) -> Status {
         match self {
             AdmissionDenial::Key(k) => k.status(),
-            AdmissionDenial::MissingBearer | AdmissionDenial::InvalidSession => {
-                Status::Unauthorized
-            }
+            AdmissionDenial::MissingBearer | AdmissionDenial::InvalidSession => Status::Unauthorized,
             AdmissionDenial::SessionUnavailable | AdmissionDenial::Timeout => Status::Unavailable,
         }
     }
@@ -88,9 +86,7 @@ impl AdmissionDenial {
             AdmissionDenial::Key(k) => k.message(),
             AdmissionDenial::MissingBearer | AdmissionDenial::InvalidSession => "unauthorized",
             AdmissionDenial::SessionUnavailable => "session verification unavailable",
-            AdmissionDenial::Timeout => {
-                "credential admission timed out (CREDENTIAL_ADMISSION_TIMEOUT_MS)"
-            }
+            AdmissionDenial::Timeout => "credential admission timed out (CREDENTIAL_ADMISSION_TIMEOUT_MS)",
         }
     }
 }
@@ -111,7 +107,6 @@ pub(crate) fn api_key_header(headers: &HeaderMap) -> Option<String> {
 /// mapped to its HTTP code (401/403/503) with the plane-independent message — the same
 /// codes and bodies the pre-admit split paths (key check + `authenticate`) produced.
 pub(crate) fn admission_denial_response(denial: &AdmissionDenial) -> Response {
-    let code = StatusCode::from_u16(denial.status().http())
-        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code = StatusCode::from_u16(denial.status().http()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     error_response(code, denial.message())
 }

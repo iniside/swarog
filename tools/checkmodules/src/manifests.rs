@@ -6,19 +6,13 @@ use lifecycle::{App, Context};
 
 use crate::DeploymentProfile;
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 struct NoopTransport;
 
 #[async_trait::async_trait]
 impl Transport for NoopTransport {
-    async fn enqueue_tx(
-        &self,
-        _tx: AnyTx<'_>,
-        _contract: &EventContract,
-        _payload: &[u8],
-    ) -> Result<(), Error> {
+    async fn enqueue_tx(&self, _tx: AnyTx<'_>, _contract: &EventContract, _payload: &[u8]) -> Result<(), Error> {
         Ok(())
     }
 
@@ -60,14 +54,14 @@ pub fn control_planes(profile: &DeploymentProfile) -> anyhow::Result<Vec<Process
             let pool = sqlx::postgres::PgPool::connect_lazy(&dsn)
                 .map_err(|e| anyhow::anyhow!("{process}: build lazy pool: {e}"))?;
             let ctx = Arc::new(
-                Context::with_db_and_transport(pool, Arc::new(NoopTransport))
-                    .with_pipe(pgpipe::Pipe::unreachable()),
+                Context::with_db_and_transport(pool, Arc::new(NoopTransport)).with_pipe(pgpipe::Pipe::unreachable()),
             );
             let mut app = App::new(ctx.clone());
             for m in modules {
                 app.add(m);
             }
-            app.build().map_err(|e| anyhow::anyhow!("{process}: lifecycle build failed: {e:#}"))?;
+            app.build()
+                .map_err(|e| anyhow::anyhow!("{process}: lifecycle build failed: {e:#}"))?;
             out.push(ProcessControlPlane {
                 process,
                 manifests: ctx

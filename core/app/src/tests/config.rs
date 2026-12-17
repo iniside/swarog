@@ -15,18 +15,8 @@ fn rate_parser_table() {
     let cases = [
         ("unset", None, RateZeroPolicy::Allow, Ok(None)),
         ("blank", Some("  "), RateZeroPolicy::Reject, Ok(None)),
-        (
-            "positive",
-            Some(" 7.5 "),
-            RateZeroPolicy::Allow,
-            Ok(Some(7.5)),
-        ),
-        (
-            "zero allowed",
-            Some("0"),
-            RateZeroPolicy::Allow,
-            Ok(Some(0.0)),
-        ),
+        ("positive", Some(" 7.5 "), RateZeroPolicy::Allow, Ok(Some(7.5))),
+        ("zero allowed", Some("0"), RateZeroPolicy::Allow, Ok(Some(0.0))),
         (
             "zero rejected",
             Some("0"),
@@ -146,21 +136,14 @@ fn rate_resolver_applies_surface_fallbacks_and_zero_policy() {
     ];
 
     for (name, value, default, zero_policy, expected) in cases {
-        assert_eq!(
-            resolve_rate(value, default, zero_policy),
-            expected,
-            "{name}"
-        );
+        assert_eq!(resolve_rate(value, default, zero_policy), expected, "{name}");
     }
 }
 
 #[test]
 fn normalize_mailto_avoids_double_prefix() {
     assert_eq!(normalize_mailto("you@example.com"), "mailto:you@example.com");
-    assert_eq!(
-        normalize_mailto("mailto:you@example.com"),
-        "mailto:you@example.com"
-    );
+    assert_eq!(normalize_mailto("mailto:you@example.com"), "mailto:you@example.com");
 }
 
 #[test]
@@ -275,10 +258,7 @@ fn config_defaults_when_env_blank() {
     assert_eq!(cfg.client_edge_addr, ":9100");
     assert_eq!(cfg.edge_drain_grace, std::time::Duration::from_millis(5000));
     assert_eq!(cfg.http_drain_grace, std::time::Duration::from_millis(5000));
-    assert_eq!(
-        cfg.module_stop_grace,
-        std::time::Duration::from_millis(5000)
-    );
+    assert_eq!(cfg.module_stop_grace, std::time::Duration::from_millis(5000));
 }
 
 #[test]
@@ -302,10 +282,7 @@ fn config_overrides_from_env() {
     assert_eq!(cfg.client_edge_addr, ":9101");
     assert_eq!(cfg.edge_drain_grace, std::time::Duration::from_millis(250));
     assert_eq!(cfg.http_drain_grace, std::time::Duration::from_millis(750));
-    assert_eq!(
-        cfg.module_stop_grace,
-        std::time::Duration::from_millis(1200)
-    );
+    assert_eq!(cfg.module_stop_grace, std::time::Duration::from_millis(1200));
 }
 
 #[test]
@@ -327,53 +304,48 @@ fn config_drain_grace_defaults_when_unset_or_unparseable() {
     );
     assert_eq!(cfg.edge_drain_grace, std::time::Duration::from_millis(5000));
     assert_eq!(cfg.http_drain_grace, std::time::Duration::from_millis(5000));
-    assert_eq!(
-        cfg.module_stop_grace,
-        std::time::Duration::from_millis(5000)
-    );
+    assert_eq!(cfg.module_stop_grace, std::time::Duration::from_millis(5000));
 }
 
 #[test]
 fn config_http_request_timeout_default_override_and_zero_disables() {
     // Default ON at 30s when the env var is unset/blank/unparseable (grace-knob shape).
     let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None);
-    assert_eq!(
-        cfg.http_request_timeout,
-        Some(std::time::Duration::from_millis(30000))
-    );
+    assert_eq!(cfg.http_request_timeout, Some(std::time::Duration::from_millis(30000)));
     let cfg = Config::from_values(
-        None, None, None, None, None, None, None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
         Some("not-a-number".into()),
-        None, None,
+        None,
+        None,
     );
-    assert_eq!(
-        cfg.http_request_timeout,
-        Some(std::time::Duration::from_millis(30000))
-    );
+    assert_eq!(cfg.http_request_timeout, Some(std::time::Duration::from_millis(30000)));
     // Explicit positive value overrides.
     let cfg = Config::from_values(
-        None, None, None, None, None, None, None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
         Some("1500".into()),
-        None, None,
+        None,
+        None,
     );
-    assert_eq!(
-        cfg.http_request_timeout,
-        Some(std::time::Duration::from_millis(1500))
-    );
+    assert_eq!(cfg.http_request_timeout, Some(std::time::Duration::from_millis(1500)));
     // Explicit `0` disables the layer entirely.
-    let cfg = Config::from_values(
-        None, None, None, None, None, None, None,
-        Some("0".into()),
-        None, None,
-    );
+    let cfg = Config::from_values(None, None, None, None, None, None, None, Some("0".into()), None, None);
     assert_eq!(cfg.http_request_timeout, None);
     // The builder mirrors the env: a zero Duration also disables.
     let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
         .with_request_timeout_default(std::time::Duration::from_secs(5));
-    assert_eq!(
-        cfg.http_request_timeout,
-        Some(std::time::Duration::from_secs(5))
-    );
+    assert_eq!(cfg.http_request_timeout, Some(std::time::Duration::from_secs(5)));
     let cfg = Config::from_values(None, None, None, None, None, None, None, None, None, None)
         .with_request_timeout_default(std::time::Duration::ZERO);
     assert_eq!(cfg.http_request_timeout, None);
@@ -381,8 +353,18 @@ fn config_http_request_timeout_default_override_and_zero_disables() {
 
 #[test]
 fn config_accepts_colon_port_form() {
-    let cfg =
-        Config::from_values(None, Some(":8081".into()), None, None, None, None, None, None, None, None);
+    let cfg = Config::from_values(
+        None,
+        Some(":8081".into()),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
     assert_eq!(cfg.listen_addr, ":8081");
 }
 

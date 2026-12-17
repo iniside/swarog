@@ -68,7 +68,10 @@ async fn revision_title(portal: &Portal, session: Option<&Session>, value: &str)
         let repo = Repo::open(portal, session, id, Instant::now()).await?;
         repo.revision(RevisionRef::Signature(bytes)).await
     };
-    let revision = quietly("a linked revision", read, |error| matches!(error, BrowseError::NotFound)).await?;
+    let revision = quietly("a linked revision", read, |error| {
+        matches!(error, BrowseError::NotFound)
+    })
+    .await?;
     let subject = first_line(&revision.commit_message).trim();
     if subject.is_empty() {
         return None;
@@ -84,7 +87,8 @@ async fn review_title(portal: &Portal, bearer: Option<&str>, id: &str) -> Option
         return None;
     }
     let review = portal.gateway.review(bearer);
-    let unreadable = |error: &OpError| matches!(error, OpError::NotFound | OpError::Forbidden(_) | OpError::Unauthorized);
+    let unreadable =
+        |error: &OpError| matches!(error, OpError::NotFound | OpError::Forbidden(_) | OpError::Unauthorized);
     let view = quietly("a linked merge request", review.get(id, "", 1), unreadable).await?;
     let mr = view.merge_request;
     let repository = RepositoryId::parse(&mr.repository.to_ascii_lowercase())?;

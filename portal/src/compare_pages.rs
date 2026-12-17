@@ -21,16 +21,16 @@ use tonic::codegen::Bytes;
 use crate::branch_names::picker_names;
 use crate::browse_pages::{failed, now_ms, open_counting, page, signed_in, COUNT_BUDGET};
 use crate::history_pages::READS_TIME;
+use crate::lock_rows::{changed, held_within};
 use crate::lore::browse::{BrowseError, Repo};
 use crate::lore::history::{Count, HistoryQuery, HISTORY_PAGE};
-use crate::lock_rows::{changed, held_within};
 use crate::lore::{BranchQuery, RepositoryId};
 use crate::merge_box::{merge_diff, Mergeability, Mergeable, Unknown};
 use crate::merge_request_files::{build, compare_from, Built, Shown};
 use crate::merge_request_pages::query_value;
 use crate::merge_request_revisions::{authors, fork_of, rows, source_history, Row};
-use crate::read_budget;
 use crate::pages_history::{binary_view, BinaryView, Diffs, FileDiff, FileRow, DIFF_CAP_LABEL, MAX_DIFFS};
+use crate::read_budget;
 use crate::session::Session;
 use crate::views::{Accounts, User};
 use crate::Portal;
@@ -147,10 +147,20 @@ async fn view(
         Ok(opened) => opened,
         Err(error) => return failed(&portal, Some(&session), &error).await,
     };
-    let base = if base.is_empty() { opened.default_branch.name.clone() } else { base };
+    let base = if base.is_empty() {
+        opened.default_branch.name.clone()
+    } else {
+        base
+    };
     let view = opened.view(&portal);
     let repo_href = view.href;
-    let href = |base: &str, head: &str| format!("{repo_href}/compare?base={}&head={}", query_value(base), query_value(head));
+    let href = |base: &str, head: &str| {
+        format!(
+            "{repo_href}/compare?base={}&head={}",
+            query_value(base),
+            query_value(head)
+        )
+    };
     let names = picker_names(&opened.default_branch, &opened.branches.entries);
     let mut model = ComparePage {
         title: format!("Compare · {}", view.name),
@@ -158,7 +168,11 @@ async fn view(
         names_cut: opened.branches.cut,
         user: signed_in(&portal, Some(&session)).await,
         repo_name: view.name,
-        swap: if head.is_empty() { String::new() } else { href(&head, &base) },
+        swap: if head.is_empty() {
+            String::new()
+        } else {
+            href(&head, &base)
+        },
         max_diffs: MAX_DIFFS,
         cap: DIFF_CAP_LABEL,
         ..ComparePage::default()
@@ -169,16 +183,19 @@ async fn view(
         model.base_notice = match (listed, opened.branches.cut) {
             (true, _) => "",
             (false, false) => "missing",
-            (false, true) => {
-                resolved(opened.repo.branch(BranchQuery::Name(base.clone())).await, &base).err().unwrap_or("")
-            }
+            (false, true) => resolved(opened.repo.branch(BranchQuery::Name(base.clone())).await, &base)
+                .err()
+                .unwrap_or(""),
         };
         // A base that is not there or could not be read has nothing to pick against or to be the same as: the page
         // shows only its notice.
         let found = model.base_notice.is_empty();
         if found && head.is_empty() {
             let branches = opened.branches.entries.iter().filter(|branch| branch.name != base);
-            let picks = branches.map(|branch| Pick { name: branch.name.clone(), href: href(&base, &branch.name) });
+            let picks = branches.map(|branch| Pick {
+                name: branch.name.clone(),
+                href: href(&base, &branch.name),
+            });
             model.picker = Some(picks.collect());
             model.picker_cut = opened.branches.cut;
         } else if found {
@@ -186,14 +203,24 @@ async fn view(
         }
     } else {
         let repo = &opened.repo;
-        let (base_read, head_read) =
-            tokio::join!(repo.branch(BranchQuery::Name(base.clone())), repo.branch(BranchQuery::Name(head.clone())));
+        let (base_read, head_read) = tokio::join!(
+            repo.branch(BranchQuery::Name(base.clone())),
+            repo.branch(BranchQuery::Name(head.clone()))
+        );
         match (resolved(base_read, &base), resolved(head_read, &head)) {
             (Ok(target), Ok(source)) => {
-                model.create = format!("{repo_href}/mr/new?base={}&head={}", query_value(&base), query_value(&head));
+                model.create = format!(
+                    "{repo_href}/mr/new?base={}&head={}",
+                    query_value(&base),
+                    query_value(&head)
+                );
                 let accounts = opened.accounts(&portal, Some(&session)).await;
                 let repository = RepositoryId::parse(&id);
-                let locks = Locks { portal: &portal, session: &session, repository: repository.as_ref() };
+                let locks = Locks {
+                    portal: &portal,
+                    session: &session,
+                    repository: repository.as_ref(),
+                };
                 model = compared(repo, &accounts, &target, &source, &repo_href, locks, model).await;
             }
             (target, source) => {
@@ -202,7 +229,12 @@ async fn view(
             }
         }
     }
-    let model = ComparePage { base, head, repo_href, ..model };
+    let model = ComparePage {
+        base,
+        head,
+        repo_href,
+        ..model
+    };
     page(&portal, "compare.html", &model)
 }
 
@@ -244,43 +276,104 @@ async fn compared(
     let (mergeability, changed) = match merged {
         Ok(diff) => (Mergeability::of(&diff), changed(&diff)),
         Err(error) => {
-            read_budget::failed(&format!("the mergeability of {:?} into {:?}", source.name, target.name), &error);
+            read_budget::failed(
+                &format!("the mergeability of {:?} into {:?}", source.name, target.name),
+                &error,
+            );
             (Mergeability::Unknown(Unknown::Failed), None)
         }
     };
     let model = ComparePage {
         compared: true,
         fork_unknown: !forked,
-        merge: Some(Merge { target: target.name.clone(), mergeable: Mergeable::from(mergeability) }),
+        merge: Some(Merge {
+            target: target.name.clone(),
+            mergeable: Mergeable::from(mergeability),
+        }),
         locked: held.and_then(|held| held.on(changed.as_ref()).badge()),
         ..model
     };
     let model = match history {
         Ok(history) => {
-            let revisions = Count { revisions: history.revisions.len(), more: history.more }.label();
+            let revisions = Count {
+                revisions: history.revisions.len(),
+                more: history.more,
+            }
+            .label();
             let names = authors(accounts, &history).await;
-            let distinct = history.revisions.iter().map(|revision| revision.created_by.as_str()).collect::<HashSet<_>>();
-            let contributors = Some(Count { revisions: distinct.len(), more: history.more }.label());
+            let distinct = history
+                .revisions
+                .iter()
+                .map(|revision| revision.created_by.as_str())
+                .collect::<HashSet<_>>();
+            let contributors = Some(
+                Count {
+                    revisions: distinct.len(),
+                    more: history.more,
+                }
+                .label(),
+            );
             // Ahead is the Revisions panel's count; the strip shows it only beside a behind count.
             let ahead = behind.is_some().then(|| revisions.clone());
             let behind = behind.map(|behind| behind.label());
             let rows = rows(&history, repo_href, &names, now_ms());
-            ComparePage { rows, revisions, contributors, ahead, behind, ..model }
+            ComparePage {
+                rows,
+                revisions,
+                contributors,
+                ahead,
+                behind,
+                ..model
+            }
         }
         Err(error) => {
             read_budget::failed(&format!("the revisions of {:?}", source.name), &error);
-            ComparePage { history_failed: true, ..model }
+            ComparePage {
+                history_failed: true,
+                ..model
+            }
         }
     };
     match files {
-        Ok(Shown { built: Built { diffs: Diffs { diffs, files, added, removed, binary }, count, .. }, late, cut, .. }) => {
+        Ok(Shown {
+            built:
+                Built {
+                    diffs:
+                        Diffs {
+                            diffs,
+                            files,
+                            added,
+                            removed,
+                            binary,
+                        },
+                    count,
+                    ..
+                },
+            late,
+            cut,
+            ..
+        }) => {
             let undiffed = count.saturating_sub(diffs.len());
             let binary = binary_view(binary);
-            ComparePage { count, added, removed, files, sections: diffs, undiffed, late, cut, binary, ..model }
+            ComparePage {
+                count,
+                added,
+                removed,
+                files,
+                sections: diffs,
+                undiffed,
+                late,
+                cut,
+                binary,
+                ..model
+            }
         }
         Err(error) => {
             read_budget::failed(&format!("the diff of {:?} from {:?}", source.name, target.name), &error);
-            ComparePage { files_failed: true, ..model }
+            ComparePage {
+                files_failed: true,
+                ..model
+            }
         }
     }
 }
@@ -290,10 +383,18 @@ async fn compared(
 /// ahead and behind out, and the page is marked partial; no fork point is an answer, not a miss.
 async fn behind_within(repo: &Repo<'_>, target: &Branch, fork: Option<Bytes>) -> Option<Count> {
     let fork = fork?;
-    let query = HistoryQuery { source: Some(target.latest.clone()), target: Some(fork), limit: HISTORY_PAGE, ..Default::default() };
+    let query = HistoryQuery {
+        source: Some(target.latest.clone()),
+        target: Some(fork),
+        limit: HISTORY_PAGE,
+        ..Default::default()
+    };
     let what = format!("how far {:?} moved since the fork", target.name);
     let history = read_budget::within(COUNT_BUDGET, &what, repo.history(query)).await?;
-    Some(Count { revisions: history.revisions.len(), more: history.more })
+    Some(Count {
+        revisions: history.revisions.len(),
+        more: history.more,
+    })
 }
 
 #[cfg(test)]

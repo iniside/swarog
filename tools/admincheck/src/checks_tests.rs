@@ -5,7 +5,7 @@
 //! each misplaced case asserts the WHOLE finding list equals the one head-action line.
 
 use controlplane::{
-    ActionDecl, ActionPoint, ContributionDecl, EntityKindDecl, Emphasis, Field, FieldKind, FormMode, FormSpec, Layout,
+    ActionDecl, ActionPoint, ContributionDecl, Emphasis, EntityKindDecl, Field, FieldKind, FormMode, FormSpec, Layout,
     Manifest, NavEntry, NavSection, PageDecl, Point, Role, SearchDecl, Then,
 };
 
@@ -77,7 +77,10 @@ fn manifest(point: ActionPoint) -> Manifest {
 
 #[test]
 fn a_page_head_action_of_this_page_is_clean() {
-    assert_eq!(findings(&[manifest(ActionPoint::PageHead(PAGE.into()))]), Vec::<String>::new());
+    assert_eq!(
+        findings(&[manifest(ActionPoint::PageHead(PAGE.into()))]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -87,7 +90,10 @@ fn a_page_head_action_at_any_other_point_is_refused() {
         (ActionPoint::PanelTool("queue".into()), r#"PanelTool("queue")"#),
         (ActionPoint::PanelForm("queue".into()), r#"PanelForm("queue")"#),
         (ActionPoint::RowAction("message".into()), r#"RowAction("message")"#),
-        (ActionPoint::HeaderAction("message".into()), r#"HeaderAction("message")"#),
+        (
+            ActionPoint::HeaderAction("message".into()),
+            r#"HeaderAction("message")"#,
+        ),
         (ActionPoint::PageHead("other-page".into()), r#"PageHead("other-page")"#),
     ];
     for (point, shown) in cases {
@@ -131,7 +137,8 @@ fn readonly_queue(wipe: impl FnOnce(ActionDecl) -> ActionDecl) -> Manifest {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
     m.writes = true;
     m.contributions[0].readonly = Some("Read-only: the queue is inspected here.".into());
-    m.actions.push(wipe(action("wipe", ActionPoint::PanelTool("queue".into()))));
+    m.actions
+        .push(wipe(action("wipe", ActionPoint::PanelTool("queue".into()))));
     m
 }
 
@@ -139,25 +146,39 @@ fn readonly_queue(wipe: impl FnOnce(ActionDecl) -> ActionDecl) -> Manifest {
 fn an_implemented_write_on_a_readonly_contribution_is_refused() {
     assert_eq!(
         findings(&[readonly_queue(|a| a)]),
-        vec![r#"mail: implemented action "wipe" writes from contribution "queue", which declares readonly"#.to_string()]
+        vec![
+            r#"mail: implemented action "wipe" writes from contribution "queue", which declares readonly"#.to_string()
+        ]
     );
 }
 
 #[test]
 fn a_readonly_contribution_may_carry_an_unimplemented_action_or_a_link() {
-    assert_eq!(findings(&[readonly_queue(|a| ActionDecl { implemented: false, ..a })]), Vec::<String>::new());
+    assert_eq!(
+        findings(&[readonly_queue(|a| ActionDecl {
+            implemented: false,
+            ..a
+        })]),
+        Vec::<String>::new()
+    );
     let link = Then::Link(controlplane::Link::Page {
         module: "mail".into(),
         page: PAGE.into(),
         params: Default::default(),
     });
-    assert_eq!(findings(&[readonly_queue(|a| ActionDecl { then: link, ..a })]), Vec::<String>::new());
+    assert_eq!(
+        findings(&[readonly_queue(|a| ActionDecl { then: link, ..a })]),
+        Vec::<String>::new()
+    );
 }
 
 /// The clean fixture with a `dl` action built by `dl` from an icon-only `TableRow` on `queue`.
 fn icon_only_row(dl: impl FnOnce(ActionDecl) -> ActionDecl) -> Manifest {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    let row = ActionDecl { icon_only: true, ..action("dl", ActionPoint::TableRow("queue".into())) };
+    let row = ActionDecl {
+        icon_only: true,
+        ..action("dl", ActionPoint::TableRow("queue".into()))
+    };
     m.actions.push(dl(row));
     m
 }
@@ -166,10 +187,16 @@ fn icon_only_row(dl: impl FnOnce(ActionDecl) -> ActionDecl) -> Manifest {
 fn icon_only_needs_a_table_row_with_an_icon() {
     assert_eq!(findings(&[icon_only_row(|a| a)]), Vec::<String>::new());
     assert_eq!(
-        findings(&[icon_only_row(|a| ActionDecl { icon: String::new(), ..a })]),
+        findings(&[icon_only_row(|a| ActionDecl {
+            icon: String::new(),
+            ..a
+        })]),
         vec![r#"mail: action "dl" sets icon_only but has no icon"#.to_string()]
     );
-    let tool = |a| ActionDecl { point: ActionPoint::PanelTool("queue".into()), ..a };
+    let tool = |a| ActionDecl {
+        point: ActionPoint::PanelTool("queue".into()),
+        ..a
+    };
     assert_eq!(
         findings(&[icon_only_row(tool)]),
         vec![r#"mail: action "dl" sets icon_only but is not a TableRow"#.to_string()]
@@ -189,18 +216,48 @@ fn an_id_in_the_tiles_and_in_a_nested_row_is_refused() {
 fn a_tab_count_or_tile_must_name_a_declared_tab_of_its_kind() {
     let tab = |id: &str| {
         let (kind, tab, tab_label) = ("message".into(), id.into(), id.into());
-        Point::EntityTab { kind, tab, tab_label, columns: 1, params: Vec::new() }
+        Point::EntityTab {
+            kind,
+            tab,
+            tab_label,
+            columns: 1,
+            params: Vec::new(),
+        }
     };
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
     m.contributions.extend([
         contribution("body", tab("body")),
-        contribution("body-count", Point::EntityTabCount { kind: "message".into(), tab: "body".into() }),
-        contribution("body-tile", Point::EntityTabTile { kind: "message".into(), tab: "body".into() }),
+        contribution(
+            "body-count",
+            Point::EntityTabCount {
+                kind: "message".into(),
+                tab: "body".into(),
+            },
+        ),
+        contribution(
+            "body-tile",
+            Point::EntityTabTile {
+                kind: "message".into(),
+                tab: "body".into(),
+            },
+        ),
     ]);
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.contributions.extend([
-        contribution("ghost-count", Point::EntityTabCount { kind: "message".into(), tab: "ghost".into() }),
-        contribution("other-tile", Point::EntityTabTile { kind: "player".into(), tab: "body".into() }),
+        contribution(
+            "ghost-count",
+            Point::EntityTabCount {
+                kind: "message".into(),
+                tab: "ghost".into(),
+            },
+        ),
+        contribution(
+            "other-tile",
+            Point::EntityTabTile {
+                kind: "player".into(),
+                tab: "body".into(),
+            },
+        ),
     ]);
     let other = r#"mail: contribution "other-tile" targets entity kind "player", which no manifest declares"#;
     let none = "which no EntityTab declares";
@@ -220,7 +277,11 @@ fn label(id: &str, kind: &str) -> ContributionDecl {
 
 /// A manifest of module `post` declaring no kind and contributing `contributions`.
 fn post(contributions: Vec<ContributionDecl>) -> Manifest {
-    Manifest { module: "post".into(), contributions, ..Manifest::default() }
+    Manifest {
+        module: "post".into(),
+        contributions,
+        ..Manifest::default()
+    }
 }
 
 #[test]
@@ -246,18 +307,28 @@ fn a_label_from_a_module_not_owning_the_kind_is_refused_once() {
     let undeclared = "which this module's manifest does not declare";
     assert_eq!(
         findings(&[owner.clone(), post(vec![label("post-label", "message")])]),
-        vec![format!(r#"post: EntityLabel "post-label" labels entity kind "message", {undeclared}"#)]
+        vec![format!(
+            r#"post: EntityLabel "post-label" labels entity kind "message", {undeclared}"#
+        )]
     );
     assert_eq!(
-        findings(&[owner, post(vec![label("post-a", "message"), label("post-b", "message")])]),
-        vec![format!(r#"post: EntityLabel "post-a, post-b" labels entity kind "message", {undeclared}"#)]
+        findings(&[
+            owner,
+            post(vec![label("post-a", "message"), label("post-b", "message")])
+        ]),
+        vec![format!(
+            r#"post: EntityLabel "post-a, post-b" labels entity kind "message", {undeclared}"#
+        )]
     );
 }
 
 #[test]
 fn a_label_of_a_kind_no_manifest_declares_is_only_entity_kinds_finding() {
     assert_eq!(
-        findings(&[manifest(ActionPoint::PageHead(PAGE.into())), post(vec![label("post-label", "player")])]),
+        findings(&[
+            manifest(ActionPoint::PageHead(PAGE.into())),
+            post(vec![label("post-label", "player")])
+        ]),
         vec![r#"post: contribution "post-label" targets entity kind "player", which no manifest declares"#.to_string()]
     );
 }
@@ -265,7 +336,8 @@ fn a_label_of_a_kind_no_manifest_declares_is_only_entity_kinds_finding() {
 #[test]
 fn two_labels_of_its_kind_in_the_owner_manifest_are_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    m.contributions.extend([label("label-a", "message"), label("label-b", "message")]);
+    m.contributions
+        .extend([label("label-a", "message"), label("label-b", "message")]);
     assert_eq!(
         findings(&[m]),
         vec![r#"mail: more than one EntityLabel of entity kind "message": label-a, label-b"#.to_string()]
@@ -273,7 +345,12 @@ fn two_labels_of_its_kind_in_the_owner_manifest_are_refused() {
 }
 
 fn mode(id: &str, action: &str) -> FormMode {
-    FormMode { id: id.into(), label: id.into(), action: action.into(), submit_label: id.into() }
+    FormMode {
+        id: id.into(),
+        label: id.into(),
+        action: action.into(),
+        submit_label: id.into(),
+    }
 }
 
 /// The clean head-action fixture plus `adjust`, a `PanelTool("queue")` form whose modes are
@@ -293,7 +370,10 @@ fn moded(modes: Vec<FormMode>) -> Manifest {
         reason_hint: None,
     };
     let tool = ActionPoint::PanelTool("queue".into());
-    m.actions.push(ActionDecl { then: Then::Form(spec), ..action("adjust", tool.clone()) });
+    m.actions.push(ActionDecl {
+        then: Then::Form(spec),
+        ..action("adjust", tool.clone())
+    });
     m.actions.push(action("credit", tool.clone()));
     m.actions.push(action("debit", tool));
     m
@@ -301,11 +381,18 @@ fn moded(modes: Vec<FormMode>) -> Manifest {
 
 #[test]
 fn a_forms_modes_at_its_point_and_a_contributions_several_panel_forms_are_clean() {
-    assert_eq!(findings(&[moded(vec![mode("credit", "credit"), mode("debit", "debit")])]), Vec::<String>::new());
+    assert_eq!(
+        findings(&[moded(vec![mode("credit", "credit"), mode("debit", "debit")])]),
+        Vec::<String>::new()
+    );
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
     m.actions.push(action("grant", ActionPoint::PanelForm("queue".into())));
     m.actions.push(action("revoke", ActionPoint::PanelForm("queue".into())));
-    assert_eq!(findings(&[m]), Vec::<String>::new(), "a panel form's modes sit at one PanelForm point");
+    assert_eq!(
+        findings(&[m]),
+        Vec::<String>::new(),
+        "a panel form's modes sit at one PanelForm point"
+    );
 }
 
 #[test]
@@ -327,7 +414,10 @@ fn a_mode_naming_a_missing_misplaced_or_non_invoke_action_or_a_repeated_id_is_re
     assert!(refused.contains(&format!("{prefix}{line}")), "{refused:?}");
 
     let twice = moded(vec![mode("credit", "credit"), mode("credit", "debit")]);
-    assert_eq!(findings(&[twice]), vec![format!(r#"{prefix}mode id "credit" is repeated"#)]);
+    assert_eq!(
+        findings(&[twice]),
+        vec![format!(r#"{prefix}mode id "credit" is repeated"#)]
+    );
 }
 
 /// A request id field the portal fills is clean with no default and refused with one.
@@ -336,7 +426,9 @@ fn a_request_id_field_with_a_default_is_refused() {
     let with = |default: Option<&str>| {
         let mut m = moded(Vec::new());
         let adjust = m.actions.iter_mut().find(|a| a.id == "adjust").unwrap();
-        let Then::Form(spec) = &mut adjust.then else { unreachable!() };
+        let Then::Form(spec) = &mut adjust.then else {
+            unreachable!()
+        };
         spec.fields.push(Field {
             key: "rid".into(),
             label: "Request id".into(),
@@ -351,7 +443,8 @@ fn a_request_id_field_with_a_default_is_refused() {
         m
     };
     assert_eq!(findings(&[with(None)]), Vec::<String>::new());
-    let line = r#"mail: action "adjust" form: field "rid" is a request id, which the portal fills, and declares a default"#;
+    let line =
+        r#"mail: action "adjust" form: field "rid" is a request id, which the portal fills, and declares a default"#;
     assert_eq!(findings(&[with(Some("grant-7c1e0a"))]), vec![line.to_string()]);
 }
 
@@ -359,7 +452,9 @@ fn a_request_id_field_with_a_default_is_refused() {
 fn fielded(fields: Vec<Field>, hidden: &[(&str, &str)]) -> Manifest {
     let mut m = moded(Vec::new());
     let adjust = m.actions.iter_mut().find(|a| a.id == "adjust").unwrap();
-    let Then::Form(spec) = &mut adjust.then else { unreachable!() };
+    let Then::Form(spec) = &mut adjust.then else {
+        unreachable!()
+    };
     spec.fields = fields;
     spec.hidden = hidden.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     m
@@ -393,7 +488,10 @@ fn a_reserved_or_hidden_field_key_is_refused() {
         assert_eq!(findings(&[refused]), vec![line], "{key}");
     }
 
-    let hidden = fielded(vec![field("currency", FieldKind::String, None)], &[("currency", "gold")]);
+    let hidden = fielded(
+        vec![field("currency", FieldKind::String, None)],
+        &[("currency", "gold")],
+    );
     let line = format!(r#"{prefix}field key "currency" is also a hidden key"#);
     assert_eq!(findings(&[hidden]), vec![line]);
 }
@@ -422,12 +520,20 @@ fn prepared(p: impl FnOnce(ActionDecl) -> ActionDecl) -> Manifest {
         confirm_label: "Wipe".into(),
     };
     let tool = action("p", ActionPoint::PanelTool("queue".into()));
-    m.actions.push(p(ActionDecl { then: Then::Confirm(confirm), prepare: true, ..tool }));
+    m.actions.push(p(ActionDecl {
+        then: Then::Confirm(confirm),
+        prepare: true,
+        ..tool
+    }));
     m
 }
 
 fn outbox_link() -> Then {
-    Then::Link(controlplane::Link::Page { module: "mail".into(), page: PAGE.into(), params: Default::default() })
+    Then::Link(controlplane::Link::Page {
+        module: "mail".into(),
+        page: PAGE.into(),
+        params: Default::default(),
+    })
 }
 
 #[test]
@@ -438,7 +544,10 @@ fn a_prepared_confirm_on_a_panel_tool_is_clean() {
 #[test]
 fn prepare_on_then_invoke_is_refused() {
     assert_eq!(
-        findings(&[prepared(|a| ActionDecl { then: Then::Invoke, ..a })]),
+        findings(&[prepared(|a| ActionDecl {
+            then: Then::Invoke,
+            ..a
+        })]),
         vec![r#"mail: action "p" sets prepare but is not Then::Confirm or Then::Form"#.to_string()]
     );
 }
@@ -446,7 +555,10 @@ fn prepare_on_then_invoke_is_refused() {
 #[test]
 fn prepare_on_then_link_is_refused() {
     assert_eq!(
-        findings(&[prepared(|a| ActionDecl { then: outbox_link(), ..a })]),
+        findings(&[prepared(|a| ActionDecl {
+            then: outbox_link(),
+            ..a
+        })]),
         vec![r#"mail: action "p" sets prepare but is not Then::Confirm or Then::Form"#.to_string()]
     );
 }
@@ -455,7 +567,11 @@ fn prepare_on_then_link_is_refused() {
 /// form gives the point finding alone.
 #[test]
 fn prepare_on_a_panel_form_action_is_refused() {
-    let panel_form = |a| ActionDecl { point: ActionPoint::PanelForm("queue".into()), then: Then::Invoke, ..a };
+    let panel_form = |a| ActionDecl {
+        point: ActionPoint::PanelForm("queue".into()),
+        then: Then::Invoke,
+        ..a
+    };
     assert_eq!(
         findings(&[prepared(panel_form)]),
         vec![
@@ -468,8 +584,14 @@ fn prepare_on_a_panel_form_action_is_refused() {
 #[test]
 fn a_panel_form_action_that_is_not_then_invoke_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    m.actions.push(ActionDecl { then: outbox_link(), ..action("open", ActionPoint::PanelForm("queue".into())) });
-    assert_eq!(findings(&[m]), vec![r#"mail: PanelForm action "open" is not Then::Invoke"#.to_string()]);
+    m.actions.push(ActionDecl {
+        then: outbox_link(),
+        ..action("open", ActionPoint::PanelForm("queue".into()))
+    });
+    assert_eq!(
+        findings(&[m]),
+        vec![r#"mail: PanelForm action "open" is not Then::Invoke"#.to_string()]
+    );
 }
 
 #[test]
@@ -499,7 +621,9 @@ fn a_tiles_id_on_this_page_is_clean() {
 fn a_tiles_id_whose_contribution_is_a_dashboard_tile_is_refused() {
     assert_eq!(
         findings(&[tiled(Point::DashboardTile)]),
-        vec![r#"mail: page "outbox" lays out "kpi", which is not a contribution with Point::Page("outbox")"#.to_string()]
+        vec![
+            r#"mail: page "outbox" lays out "kpi", which is not a contribution with Point::Page("outbox")"#.to_string()
+        ]
     );
 }
 
@@ -527,25 +651,41 @@ fn a_second_primary_head_action_is_refused() {
 fn a_trailing_icon_off_a_link_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
     let audit = action("audit", ActionPoint::PanelTool("queue".into()));
-    m.actions.push(ActionDecl { then: outbox_link(), trailing_icon: true, ..audit });
+    m.actions.push(ActionDecl {
+        then: outbox_link(),
+        trailing_icon: true,
+        ..audit
+    });
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.actions[1].then = Then::Invoke;
-    assert_eq!(findings(&[m]), vec![r#"mail: action "audit" sets trailing_icon but is not Then::Link"#.to_string()]);
+    assert_eq!(
+        findings(&[m]),
+        vec![r#"mail: action "audit" sets trailing_icon but is not Then::Link"#.to_string()]
+    );
 }
 
 #[test]
 fn a_copy_off_a_panel_tool_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    m.actions.push(ActionDecl { then: Then::Copy, ..action("copy", ActionPoint::PanelTool("queue".into())) });
+    m.actions.push(ActionDecl {
+        then: Then::Copy,
+        ..action("copy", ActionPoint::PanelTool("queue".into()))
+    });
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.actions[1].point = ActionPoint::PageHead(PAGE.into());
-    assert_eq!(findings(&[m]), vec![r#"mail: action "copy" is Then::Copy but not a PanelTool"#.to_string()]);
+    assert_eq!(
+        findings(&[m]),
+        vec![r#"mail: action "copy" is Then::Copy but not a PanelTool"#.to_string()]
+    );
 }
 
 #[test]
 fn a_copy_shown_on_an_empty_panel_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    m.actions.push(ActionDecl { then: Then::Copy, ..action("copy", ActionPoint::PanelTool("queue".into())) });
+    m.actions.push(ActionDecl {
+        then: Then::Copy,
+        ..action("copy", ActionPoint::PanelTool("queue".into()))
+    });
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.actions[1].when_empty = true;
     let refused = r#"mail: action "copy" is Then::Copy but sets when_empty, and an empty panel has no code block"#;
@@ -555,23 +695,37 @@ fn a_copy_shown_on_an_empty_panel_is_refused() {
 #[test]
 fn when_empty_off_a_panel_tool_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
-    m.actions.push(ActionDecl { when_empty: true, ..action("compose", ActionPoint::PanelTool("queue".into())) });
+    m.actions.push(ActionDecl {
+        when_empty: true,
+        ..action("compose", ActionPoint::PanelTool("queue".into()))
+    });
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.actions[1].point = ActionPoint::QueueRow("queue".into());
-    assert_eq!(findings(&[m]), vec![r#"mail: action "compose" sets when_empty but is not a PanelTool"#.to_string()]);
+    assert_eq!(
+        findings(&[m]),
+        vec![r#"mail: action "compose" sets when_empty but is not a PanelTool"#.to_string()]
+    );
 }
 
 #[test]
 fn a_module_declared_by_two_providers_is_refused() {
     let m = manifest(ActionPoint::PageHead(PAGE.into()));
-    assert_eq!(findings(&[m.clone(), m]), vec!["mail: two providers declare this module".to_string()]);
+    assert_eq!(
+        findings(&[m.clone(), m]),
+        vec!["mail: two providers declare this module".to_string()]
+    );
 }
 
 /// Each of the six id lists of a manifest refuses a repeat, one finding per list, in order.
 #[test]
 fn a_repeated_id_in_any_id_list_is_refused() {
     let mut m = navigated();
-    let search = SearchDecl { kind: "message".into(), label: "Messages".into(), icon: "mail".into(), deadline_ms: 800 };
+    let search = SearchDecl {
+        kind: "message".into(),
+        label: "Messages".into(),
+        icon: "mail".into(),
+        deadline_ms: 800,
+    };
     m.search.push(search);
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.contributions.push(m.contributions[0].clone());
@@ -609,15 +763,22 @@ fn an_action_targeting_an_undeclared_entity_kind_is_refused() {
 fn an_id_longer_than_the_limit_is_refused() {
     let mut m = manifest(ActionPoint::PageHead(PAGE.into()));
     let at_limit = "a".repeat(super::MAX_ID_BYTES);
-    m.actions.push(action(&at_limit, ActionPoint::PanelTool("queue".into())));
+    m.actions
+        .push(action(&at_limit, ActionPoint::PanelTool("queue".into())));
     m.contributions.push(contribution(&at_limit, Point::DashboardTile));
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     let over = format!("{at_limit}b");
     let mut action_over = m.clone();
     action_over.actions[1].id = over.clone();
-    assert_eq!(findings(&[action_over]), vec![format!(r#"mail: action id "{over}" is longer than 64 bytes"#)]);
+    assert_eq!(
+        findings(&[action_over]),
+        vec![format!(r#"mail: action id "{over}" is longer than 64 bytes"#)]
+    );
     m.contributions[1].id = over.clone();
-    assert_eq!(findings(&[m]), vec![format!(r#"mail: contribution id "{over}" is longer than 64 bytes"#)]);
+    assert_eq!(
+        findings(&[m]),
+        vec![format!(r#"mail: contribution id "{over}" is longer than 64 bytes"#)]
+    );
 }
 
 /// The clean fixture with nav entry `outbox` in section `platform` opening page `outbox`,
@@ -668,7 +829,11 @@ fn a_nav_entry_in_an_unknown_section_is_refused() {
         findings(&[m.clone()]),
         vec![r#"mail: nav entry "outbox" names section "ops", which is neither fixed nor declared"#.to_string()]
     );
-    m.sections.push(NavSection { id: "ops".into(), label: "Ops".into(), order: 50 });
+    m.sections.push(NavSection {
+        id: "ops".into(),
+        label: "Ops".into(),
+        order: 50,
+    });
     assert_eq!(findings(&[m]), Vec::<String>::new(), "a declared section is known");
 }
 
@@ -677,7 +842,11 @@ fn a_nav_entry_in_an_unknown_section_is_refused() {
 #[test]
 fn a_section_declared_unlike_its_winner_is_refused() {
     let mut m = navigated();
-    m.sections.push(NavSection { id: "platform".into(), label: "Platform".into(), order: 40 });
+    m.sections.push(NavSection {
+        id: "platform".into(),
+        label: "Platform".into(),
+        order: 40,
+    });
     assert_eq!(findings(&[m.clone()]), Vec::<String>::new());
     m.sections[0].label = "Ops".into();
     let line = r#"mail: section "platform" is declared as ("Ops", 40) but controlplane::SECTIONS declares it as ("Platform", 40)"#;
@@ -689,7 +858,11 @@ fn a_section_declared_unlike_its_winner_is_refused() {
 /// not.
 #[test]
 fn a_section_declared_unlike_another_modules_winner_is_refused() {
-    let ops = |label: &str| NavSection { id: "ops".into(), label: label.into(), order: 50 };
+    let ops = |label: &str| NavSection {
+        id: "ops".into(),
+        label: label.into(),
+        order: 50,
+    };
     let mut bank = provider("bank");
     bank.sections.push(ops("Ops"));
     let mut mail = navigated();
@@ -702,7 +875,10 @@ fn a_section_declared_unlike_another_modules_winner_is_refused() {
 
 /// A provider manifest for `module`; `peer_findings` reads only the module name.
 fn provider(module: &str) -> Manifest {
-    Manifest { module: module.into(), ..Manifest::default() }
+    Manifest {
+        module: module.into(),
+        ..Manifest::default()
+    }
 }
 
 fn process(process: &'static str, modules: &[&str], dialled: &[&str]) -> ProcessControlPlane {
@@ -732,7 +908,10 @@ fn monolith(extra: &[&str]) -> Vec<Manifest> {
 
 #[test]
 fn a_dialled_peer_whose_svc_hosts_a_provider_is_clean() {
-    assert_eq!(peer_findings(&monolith(&[]), &clean_split(&["mail"])), Vec::<String>::new());
+    assert_eq!(
+        peer_findings(&monolith(&[]), &clean_split(&["mail"])),
+        Vec::<String>::new()
+    );
 }
 
 /// The once-silent branch: a dialled peer's process exists but hosts no provider.

@@ -100,10 +100,7 @@ CREATE TABLE IF NOT EXISTS wallet.purged_users (
 );"#;
 
 /// `(code, display_name, kind, decimals)`.
-const DEV_SEED_CURRENCIES: &[(&str, &str, &str, i32)] = &[
-    ("gold", "Gold", "soft", 0),
-    ("gems", "Gems", "hard", 0),
-];
+const DEV_SEED_CURRENCIES: &[(&str, &str, &str, i32)] = &[("gold", "Gold", "soft", 0), ("gems", "Gems", "hard", 0)];
 
 pub(crate) fn internal<E: std::fmt::Display>(e: E) -> opsapi::Error {
     opsapi::Error::internal(e.to_string())
@@ -185,11 +182,7 @@ impl Module for WalletModule {
             .db()
             .ok_or_else(|| anyhow::anyhow!("wallet requires a DB pool"))?
             .clone();
-        let svc = Arc::new(Service::new(
-            pool,
-            ctx.bus().clone(),
-            dev_seed_explicitly_on(),
-        ));
+        let svc = Arc::new(Service::new(pool, ctx.bus().clone(), dev_seed_explicitly_on()));
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("wallet.register ran twice"))?;
@@ -202,9 +195,7 @@ impl Module for WalletModule {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("wallet requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("wallet requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -230,14 +221,7 @@ impl Module for WalletModule {
             let mut conn = pool.acquire().await?;
             for (code, display_name, kind, decimals) in DEV_SEED_CURRENCIES {
                 svc.store
-                    .write_currency_tx(
-                        &mut conn,
-                        code,
-                        display_name,
-                        kind,
-                        *decimals,
-                        OnConflict::Skip,
-                    )
+                    .write_currency_tx(&mut conn, code, display_name, kind, *decimals, OnConflict::Skip)
                     .await?;
             }
         }
@@ -340,14 +324,9 @@ impl Module for WalletModule {
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            svc: svc.clone(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: svc.clone() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
         for op in walletapi::user_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
@@ -369,10 +348,7 @@ impl Module for WalletModule {
         // a future `#[http]` op on either contract flows through with no edit here.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
-            opsapi::DescribeManifest::concat([
-                walletrpc::user_rpc::describe(),
-                walletrpc::wallet_rpc::describe(),
-            ]),
+            opsapi::DescribeManifest::concat([walletrpc::user_rpc::describe(), walletrpc::wallet_rpc::describe()]),
         );
 
         // The control-plane provider (the user's Wallet tab, its tiles and the summary

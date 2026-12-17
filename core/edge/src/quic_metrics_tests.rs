@@ -51,14 +51,23 @@ fn collectors_render_every_series_for_every_role() {
             "edge_quic_congestion_events_total",
             "edge_quic_udp_send_ios_total",
         ] {
-            assert!(value(&text, name, &[("role", role)]).is_some(), "missing {name} {role} in:\n{text}");
+            assert!(
+                value(&text, name, &[("role", role)]).is_some(),
+                "missing {name} {role} in:\n{text}"
+            );
         }
         for dir in ["tx", "rx"] {
             let labels = [("role", role), ("dir", dir)];
-            assert!(value(&text, "edge_quic_udp_datagrams_total", &labels).is_some(), "{role} {dir}: {text}");
+            assert!(
+                value(&text, "edge_quic_udp_datagrams_total", &labels).is_some(),
+                "{role} {dir}: {text}"
+            );
             for (frame, _) in FRAMES {
                 let labels = [("role", role), ("dir", dir), ("frame", frame)];
-                assert!(value(&text, "edge_quic_frames_total", &labels).is_some(), "{frame} {role} {dir}: {text}");
+                assert!(
+                    value(&text, "edge_quic_frames_total", &labels).is_some(),
+                    "{frame} {role} {dir}: {text}"
+                );
             }
         }
     }
@@ -83,15 +92,21 @@ fn frames_table_covers_every_quinn_frame_stats_field() {
         .strip_prefix("FrameStats { ")
         .and_then(|s| s.strip_suffix(" }"))
         .unwrap_or_else(|| panic!("unexpected FrameStats Debug shape: {debug}"));
-    let quinn_frames: Vec<String> =
-        inner.split(", ").map(|f| f.split(':').next().unwrap().to_lowercase()).collect();
+    let quinn_frames: Vec<String> = inner
+        .split(", ")
+        .map(|f| f.split(':').next().unwrap().to_lowercase())
+        .collect();
     for frame in &quinn_frames {
         assert!(
             FRAMES.iter().any(|(label, _)| label == frame),
             "quinn FrameStats field {frame} has no FRAMES entry, so it is not exported: {debug}"
         );
     }
-    assert_eq!(quinn_frames.len(), FRAMES.len(), "FRAMES has entries quinn's FrameStats lacks: {debug}");
+    assert_eq!(
+        quinn_frames.len(),
+        FRAMES.len(),
+        "FRAMES has entries quinn's FrameStats lacks: {debug}"
+    );
 }
 
 /// A private ledger's scrape: every per-connection series of role `edge`.
@@ -104,7 +119,12 @@ fn datagrams(text: &str, dir: &str) -> u64 {
 }
 
 fn frames(text: &str, dir: &str, frame: &str) -> u64 {
-    value(text, "edge_quic_frames_total", &[("role", "edge"), ("dir", dir), ("frame", frame)]).unwrap()
+    value(
+        text,
+        "edge_quic_frames_total",
+        &[("role", "edge"), ("dir", dir), ("frame", frame)],
+    )
+    .unwrap()
 }
 
 // A ledger of this test's own (no process-global delta another test could move) over a
@@ -124,18 +144,31 @@ async fn a_live_connection_counts_at_scrape_and_its_end_freezes_it_once() {
 
     let end = ConnEnd::on(ledger, client.connection());
     let opened = sent();
-    assert!(opened >= 1, "the handshake's datagrams must show while the connection is live");
+    assert!(
+        opened >= 1,
+        "the handshake's datagrams must show while the connection is live"
+    );
     client.call_raw("echo", br#"{}"#).await.unwrap();
     let live = sent();
-    assert!(live > opened, "a scrape must read the live connection's current stats ({live} vs {opened})");
+    assert!(
+        live > opened,
+        "a scrape must read the live connection's current stats ({live} vs {opened})"
+    );
 
     let id = end.id();
     drop(end);
     assert!(!ledger.is_live(id), "the ended connection must leave the live set");
     let ended = scrape(ledger);
-    assert!(datagrams(&ended, "tx") >= live, "the ended totals must keep the connection's stats");
+    assert!(
+        datagrams(&ended, "tx") >= live,
+        "the ended totals must keep the connection's stats"
+    );
     client.call_raw("echo", br#"{}"#).await.unwrap();
-    assert_eq!(scrape(ledger), ended, "an ended connection is frozen at its end, counted once");
+    assert_eq!(
+        scrape(ledger),
+        ended,
+        "an ended connection is frozen at its end, counted once"
+    );
     running.close();
 }
 
@@ -150,10 +183,14 @@ async fn client_plane_calls_count_datagrams_and_stream_frames_both_ways() {
     let ledger: &'static Ledger = Box::leak(Box::new(Ledger::new()));
     let ca = DevCA::generate().unwrap();
     let srv = ClientPlaneServer::new();
-    srv.set_handler(Arc::new(|_method, _token, _key, payload| Box::pin(async move { Ok(payload) })));
+    srv.set_handler(Arc::new(|_method, _token, _key, payload| {
+        Box::pin(async move { Ok(payload) })
+    }));
     let loopback: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let running = srv.listen(loopback, ca.server_tls_public().unwrap()).unwrap();
-    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
 
     let end = ConnEnd::on(ledger, client.connection());
     let before = scrape(ledger);
@@ -163,23 +200,38 @@ async fn client_plane_calls_count_datagrams_and_stream_frames_both_ways() {
     let after = scrape(ledger);
     for dir in ["tx", "rx"] {
         let (b, a) = (datagrams(&before, dir), datagrams(&after, dir));
-        assert!(a >= b + CALLS, "{dir} datagrams grew by less than {CALLS} calls ({b} -> {a})");
+        assert!(
+            a >= b + CALLS,
+            "{dir} datagrams grew by less than {CALLS} calls ({b} -> {a})"
+        );
         let (b, a) = (frames(&before, dir, "stream"), frames(&after, dir, "stream"));
-        assert!(a >= b + CALLS, "{dir} stream frames grew by less than {CALLS} calls ({b} -> {a})");
+        assert!(
+            a >= b + CALLS,
+            "{dir} stream frames grew by less than {CALLS} calls ({b} -> {a})"
+        );
     }
 
     drop(end);
     let ended = scrape(ledger);
     for dir in ["tx", "rx"] {
-        assert!(datagrams(&ended, dir) >= datagrams(&after, dir), "{dir} datagrams dropped at the end");
-        assert!(frames(&ended, dir, "stream") >= frames(&after, dir, "stream"), "{dir} stream frames dropped");
+        assert!(
+            datagrams(&ended, dir) >= datagrams(&after, dir),
+            "{dir} datagrams dropped at the end"
+        );
+        assert!(
+            frames(&ended, dir, "stream") >= frames(&after, dir, "stream"),
+            "{dir} stream frames dropped"
+        );
     }
     client.close();
     running.shutdown(std::time::Duration::from_secs(30)).await;
 }
 
 fn boxed(counters: Vec<NetnsUdpCounter>) -> Vec<Box<dyn Collector>> {
-    counters.into_iter().map(|c| Box::new(c) as Box<dyn Collector>).collect()
+    counters
+        .into_iter()
+        .map(|c| Box::new(c) as Box<dyn Collector>)
+        .collect()
 }
 
 #[test]

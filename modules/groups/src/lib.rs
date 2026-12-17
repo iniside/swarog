@@ -24,17 +24,17 @@ mod store;
 pub use service::Service;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod admin_tests;
+#[cfg(test)]
+mod projection_tests;
+#[cfg(test)]
+mod purge_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
-mod projection_tests;
-#[cfg(test)]
-mod purge_tests;
+mod tests;
 
 use std::sync::{Arc, OnceLock};
 
@@ -101,9 +101,7 @@ impl Default for Groups {
 
 impl Groups {
     pub fn new() -> Groups {
-        Groups {
-            svc: OnceLock::new(),
-        }
+        Groups { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -146,9 +144,7 @@ impl Module for Groups {
     }
 
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("groups requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("groups requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
             .index(
@@ -192,21 +188,14 @@ impl Module for Groups {
         ctx.bus().on_tx(
             projection::USER_DELETED_SUB,
             &accountsevents::USER_DELETED,
-            move |delivery, e: accountsevents::UserDeleted| {
-                projection::on_user_deleted(purger.clone(), delivery, e)
-            },
+            move |delivery, e: accountsevents::UserDeleted| projection::on_user_deleted(purger.clone(), delivery, e),
         );
 
         // The drain of what that tombstone records, on its OWN subscription: a raw sink on
         // `scheduler.fired` guarding on the shared `user-purge` name.
-        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler {
-            svc: self.svc(),
-        });
-        ctx.bus().on_tx_raw(
-            projection::PURGE_SWEEP_SUB,
-            schedulerevents::FIRED.topic(),
-            sweeper,
-        );
+        let sweeper: Arc<dyn bus::TxHandler> = Arc::new(projection::PurgeSweepHandler { svc: self.svc() });
+        ctx.bus()
+            .on_tx_raw(projection::PURGE_SWEEP_SUB, schedulerevents::FIRED.topic(), sweeper);
 
         // Phase 2: in the split a `remote::Stub` swaps an edge-backed client under the
         // SAME key, so this line is topology-blind.
@@ -241,10 +230,7 @@ impl Module for Groups {
         // so a future `#[http]` op on either contract flows through with no edit here.
         ctx.contribute(
             opsapi::DESCRIBE_SLOT,
-            opsapi::DescribeManifest::concat([
-                groupsrpc::user_rpc::describe(),
-                groupsrpc::membership_rpc::describe(),
-            ]),
+            opsapi::DescribeManifest::concat([groupsrpc::user_rpc::describe(), groupsrpc::membership_rpc::describe()]),
         );
         Ok(())
     }

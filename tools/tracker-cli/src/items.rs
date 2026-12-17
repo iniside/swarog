@@ -26,7 +26,9 @@ pub(crate) fn on_behalf_of(ctx: &Ctx, args: &Args, session: &Session) -> Result<
         Some(user) => Some(user.to_string()),
         None => ctx.env.get("TRACKER_ON_BEHALF_OF").map(str::to_string),
     };
-    Ok(named.or_else(|| session.profile().on_behalf_of.clone()).unwrap_or_default())
+    Ok(named
+        .or_else(|| session.profile().on_behalf_of.clone())
+        .unwrap_or_default())
 }
 
 pub(crate) fn model(ctx: &Ctx, args: &Args) -> Result<String, Fail> {
@@ -44,10 +46,14 @@ pub(crate) fn body(args: &Args) -> Result<Option<String>, Fail> {
         (Some(text), None) => Ok(Some(text.to_string())),
         (None, Some("-")) => {
             let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text).map_err(|err| Fail::failed(format!("stdin: {err}")))?;
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|err| Fail::failed(format!("stdin: {err}")))?;
             Ok(Some(text))
         }
-        (None, Some(path)) => std::fs::read_to_string(path).map(Some).map_err(|err| Fail::failed(format!("{path}: {err}"))),
+        (None, Some(path)) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|err| Fail::failed(format!("{path}: {err}"))),
         (None, None) => Ok(None),
     }
 }
@@ -69,14 +75,24 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
         let current = claims::current(ctx, args, session.store(), session.name())?;
         return match current.token {
             Some(token) => Ok(token),
-            None if flag => Err(Fail::usage(format!("--claim {}: no claim file of profile `{}` holds its token", current.key, session.name()))),
+            None if flag => Err(Fail::usage(format!(
+                "--claim {}: no claim file of profile `{}` holds its token",
+                current.key,
+                session.name()
+            ))),
             None => Ok(String::new()),
         };
     }
-    let Some(key) = session::key(ctx.env) else { return Ok(String::new()) };
+    let Some(key) = session::key(ctx.env) else {
+        return Ok(String::new());
+    };
     let path = session.store().claim_path(session.name(), &key.stem());
     let now = now_secs();
-    let live: Vec<claims::Held> = claims::load(&path)?.claims.into_iter().filter(|held| held.expires_at > now).collect();
+    let live: Vec<claims::Held> = claims::load(&path)?
+        .claims
+        .into_iter()
+        .filter(|held| held.expires_at > now)
+        .collect();
     Ok(match live.as_slice() {
         [one] => one.token.clone(),
         _ => String::new(),
@@ -86,7 +102,13 @@ fn claim_token(ctx: &Ctx, args: &Args, session: &Session) -> Result<String, Fail
 /// Whether `value` is a uuid, the shape an area id has.
 fn is_uuid(value: &str) -> bool {
     value.len() == 36
-        && value.bytes().enumerate().all(|(n, b)| if matches!(n, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+        && value.bytes().enumerate().all(|(n, b)| {
+            if matches!(n, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// `--area` as the id the item ops take: empty stays empty, a uuid is passed through, any other value is the
@@ -96,19 +118,43 @@ fn area_id(session: &Session, project: &str, area: &str) -> Result<String, Fail>
         return Ok(area.to_string());
     }
     let answer = projects::call(session, project, route("tracker.areas"), &json!({}))?;
-    let live: Vec<&Value> = answer["areas"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(|a| a["archived"] != true).collect();
+    let live: Vec<&Value> = answer["areas"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|a| a["archived"] != true)
+        .collect();
     if let Some(found) = live.iter().find(|a| a["name"].as_str() == Some(area)) {
         return Ok(text_of(found, "id"));
     }
     let names: Vec<&str> = live.iter().filter_map(|a| a["name"].as_str()).collect();
-    let known = if names.is_empty() { "none".to_string() } else { names.join(", ") };
-    Err(Fail::usage(format!("--area {area}: no live area of {project} has that name (live areas: {known})")))
+    let known = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    Err(Fail::usage(format!(
+        "--area {area}: no live area of {project} has that name (live areas: {known})"
+    )))
 }
 
 pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[
-        "project", "type", "priority", "flag", "area", "owner", "delegate", "distinct-because", "body", "body-file", "claim",
-        "no-claim", "on-behalf-of", "model",
+        "project",
+        "type",
+        "priority",
+        "flag",
+        "area",
+        "owner",
+        "delegate",
+        "distinct-because",
+        "body",
+        "body-file",
+        "claim",
+        "no-claim",
+        "on-behalf-of",
+        "model",
     ])?;
     let title = args::one_word(rest, "the item's title")?;
     let item_type = args.require("type")?;
@@ -132,21 +178,41 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     });
     let answer = projects::call(&session, &project, route("tracker.createItem"), &request)?;
     if answer["created"].is_null() {
-        let mut lines = vec![format!("nothing created: {project} has open items that may duplicate it (retry with --distinct-because <why>):")];
+        let mut lines = vec![format!(
+            "nothing created: {project} has open items that may duplicate it (retry with --distinct-because <why>):"
+        )];
         for candidate in answer["candidates"].as_array().map(Vec::as_slice).unwrap_or_default() {
             let score = candidate["score"].as_f64().unwrap_or_default();
-            lines.push(format!("  {}  {}  {}  ({score:.2})", text_of(candidate, "key"), text_of(candidate, "state"), text_of(candidate, "title")));
+            lines.push(format!(
+                "  {}  {}  {}  ({score:.2})",
+                text_of(candidate, "key"),
+                text_of(candidate, "state"),
+                text_of(candidate, "title")
+            ));
         }
-        return Err(Fail::Duplicates { text: lines.join("\n"), json: answer });
+        return Err(Fail::Duplicates {
+            text: lines.join("\n"),
+            json: answer,
+        });
     }
     let item = &answer["created"];
-    emit(ctx, out, &format!("created {}  {}", text_of(item, "key"), text_of(item, "title")), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("created {}  {}", text_of(item, "key"), text_of(item, "title")),
+        &answer,
+    )
 }
 
 fn render(detail: &Value) -> String {
     let item = &detail["item"];
     let mut lines = vec![summary(item)];
-    for (label, name) in [("type", "item_type"), ("owner", "owner"), ("delegate", "delegate"), ("area", "area")] {
+    for (label, name) in [
+        ("type", "item_type"),
+        ("owner", "owner"),
+        ("delegate", "delegate"),
+        ("area", "area"),
+    ] {
         if !text_of(item, name).is_empty() {
             lines.push(format!("{label}: {}", text_of(item, name)));
         }
@@ -178,7 +244,10 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     args::no_words(rest)?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
-    let fields: Vec<&str> = args.value("fields")?.map(|fields| fields.split(',').filter(|f| !f.is_empty()).collect()).unwrap_or_default();
+    let fields: Vec<&str> = args
+        .value("fields")?
+        .map(|fields| fields.split(',').filter(|f| !f.is_empty()).collect())
+        .unwrap_or_default();
     let mut again = String::from("tracker list");
     for name in ["project", "query", "fields", "limit"] {
         if let Some(value) = args.value(name)? {
@@ -204,8 +273,15 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
 
 /// `value` as one POSIX shell word: as it is when it needs no quoting, else single-quoted.
 pub(crate) fn shell_word(value: &str) -> String {
-    let plain = !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.,:/#@=+%".contains(&b));
-    if plain { value.to_string() } else { format!("'{}'", value.replace('\'', "'\\''")) }
+    let plain = !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.,:/#@=+%".contains(&b));
+    if plain {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
 }
 
 pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
@@ -213,7 +289,8 @@ pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     let key = args::one_word(rest, "an item key")?;
     let text = body(args)?.ok_or_else(|| Fail::usage("the comment needs --body or --body-file"))?;
     let session = Session::open(ctx)?;
-    let request = json!({ "body": text, "on_behalf_of": on_behalf_of(ctx, args, &session)?, "model": model(ctx, args)? });
+    let request =
+        json!({ "body": text, "on_behalf_of": on_behalf_of(ctx, args, &session)?, "model": model(ctx, args)? });
     let answer = session.call(route("tracker.comment"), &[("key", key)], Some(&request))?;
     emit(ctx, out, &format!("commented on {key}"), &answer)
 }
@@ -236,7 +313,16 @@ pub fn decide(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
 }
 
 pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["expected-version", "current", "subject", "what", "quote", "by", "on-behalf-of", "model"])?;
+    args.only(&[
+        "expected-version",
+        "current",
+        "subject",
+        "what",
+        "quote",
+        "by",
+        "on-behalf-of",
+        "model",
+    ])?;
     let (key, state) = match rest {
         [key, state] => (*key, *state),
         [] | [_] => return Err(Fail::usage("expected an item key and a state")),
@@ -260,7 +346,16 @@ pub fn state(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     if text_of(&answer, "state") != IN_PROGRESS {
         claims::forget(session.store(), session.name(), key)?;
     }
-    emit(ctx, out, &format!("{key} is now {}  (version {})", text_of(&answer, "state"), answer["version"]), &answer)
+    emit(
+        ctx,
+        out,
+        &format!(
+            "{key} is now {}  (version {})",
+            text_of(&answer, "state"),
+            answer["version"]
+        ),
+        &answer,
+    )
 }
 
 /// `--expected-version`, or `None` for `--current`; exactly one must be given.
@@ -278,22 +373,40 @@ fn version(session: &Session, key: &str, given: Option<i64>) -> Result<i64, Fail
         return Ok(version);
     }
     let detail = session.call(route("tracker.getItem"), &[("key", key)], Some(&json!({})))?;
-    detail["item"]["version"].as_i64().ok_or_else(|| Fail::failed(format!("unreadable item answer for {key}: no version")))
+    detail["item"]["version"]
+        .as_i64()
+        .ok_or_else(|| Fail::failed(format!("unreadable item answer for {key}: no version")))
 }
 
 /// Sends only the fields given: an empty one is unchanged. Repeated `--flag`s are the item's whole
 /// new set; flags are cleared only by `--clear flags`, as the op does.
 pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&[
-        "expected-version", "current", "title", "body", "body-file", "type", "priority", "flag", "area", "owner", "delegate",
-        "clear", "on-behalf-of", "model",
+        "expected-version",
+        "current",
+        "title",
+        "body",
+        "body-file",
+        "type",
+        "priority",
+        "flag",
+        "area",
+        "owner",
+        "delegate",
+        "clear",
+        "on-behalf-of",
+        "model",
     ])?;
     let key = args::one_word(rest, "an item key")?;
     let given = expected_version(args)?;
     let text = body(args)?.unwrap_or_default();
     let session = Session::open(ctx)?;
     // An item key is `<PROJECT>-<n>`; its project names the areas a `--area` name is looked up in.
-    let area = area_id(&session, key.rsplit_once('-').map_or(key, |(project, _)| project), args.value("area")?.unwrap_or_default())?;
+    let area = area_id(
+        &session,
+        key.rsplit_once('-').map_or(key, |(project, _)| project),
+        args.value("area")?.unwrap_or_default(),
+    )?;
     let version = version(&session, key, given)?;
     let request = json!({
         "expected_version": version,
@@ -310,7 +423,12 @@ pub fn set_fields(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) ->
         "model": model(ctx, args)?,
     });
     let answer = session.call(route("tracker.setFields"), &[("key", key)], Some(&request))?;
-    emit(ctx, out, &format!("{key} fields set  (version {})", answer["version"]), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("{key} fields set  (version {})", answer["version"]),
+        &answer,
+    )
 }
 
 /// The four words `link` and `unlink` take.
@@ -378,7 +496,15 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     let decisions = answer["decisions"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut lines: Vec<String> = decisions
         .iter()
-        .map(|d| format!("{}  {}  {}: {}", text_of(d, "decided_at"), decision_subject(d), text_of(d, "decided_by"), text_of(d, "what")))
+        .map(|d| {
+            format!(
+                "{}  {}  {}: {}",
+                text_of(d, "decided_at"),
+                decision_subject(d),
+                text_of(d, "decided_by"),
+                text_of(d, "what")
+            )
+        })
         .collect();
     if lines.is_empty() {
         lines.push(format!("no decisions in {project}"));
@@ -392,7 +518,11 @@ pub fn decisions(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
 /// The item key a decision is on, else the slug of the document it is on.
 fn decision_subject(decision: &Value) -> String {
     let item = text_of(decision, "item");
-    if item.is_empty() { text_of(decision, "document") } else { item }
+    if item.is_empty() {
+        text_of(decision, "document")
+    } else {
+        item
+    }
 }
 
 #[cfg(test)]

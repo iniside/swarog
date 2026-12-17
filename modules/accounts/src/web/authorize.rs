@@ -55,7 +55,9 @@ impl AuthRequest {
     fn parse(query: &str) -> AuthRequest {
         let mut req = AuthRequest::default();
         for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            let Some(i) = PARAMS.iter().position(|p| *p == name) else { continue };
+            let Some(i) = PARAMS.iter().position(|p| *p == name) else {
+                continue;
+            };
             if value.is_empty() {
                 continue;
             }
@@ -129,13 +131,23 @@ fn check<'a>(req: &'a AuthRequest, client: &ClientRow) -> Result<Checked<'a>, &'
     if nonce.is_some_and(|n| n.len() > MAX_NONCE_BYTES) {
         return Err(INVALID_REQUEST);
     }
-    let requested: Vec<String> =
-        req.single("scope").unwrap_or_default().split(' ').filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let requested: Vec<String> = req
+        .single("scope")
+        .unwrap_or_default()
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     if requested.iter().any(|s| !client.scopes.contains(s)) {
         return Err(INVALID_SCOPE);
     }
     let prompt_none = req.single("prompt").is_some_and(|p| p.split(' ').any(|v| v == "none"));
-    Ok(Checked { code_challenge, scope: canonical_scopes(&requested).join(" "), nonce, prompt_none })
+    Ok(Checked {
+        code_challenge,
+        scope: canonical_scopes(&requested).join(" "),
+        nonce,
+        prompt_none,
+    })
 }
 
 /// Percent-encodes every byte but the RFC 3986 unreserved ones.
@@ -241,7 +253,13 @@ pub(crate) async fn authorize(
 
 /// No live session: `login_required` for `prompt=none`, else the hosted login returning to
 /// this request.
-fn signed_out(web: &Web, req: &AuthRequest, checked: &Checked<'_>, redirect_uri: &str, state: Option<&str>) -> Response {
+fn signed_out(
+    web: &Web,
+    req: &AuthRequest,
+    checked: &Checked<'_>,
+    redirect_uri: &str,
+    state: Option<&str>,
+) -> Response {
     if checked.prompt_none {
         return redirect_back(web, redirect_uri, &[("error", Some(LOGIN_REQUIRED)), ("state", state)]);
     }

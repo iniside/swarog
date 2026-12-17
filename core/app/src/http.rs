@@ -106,8 +106,7 @@ pub(crate) async fn readyz_response(
     bound: std::time::Duration,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let mut failures: std::collections::BTreeMap<String, &'static str> =
-        std::collections::BTreeMap::new();
+    let mut failures: std::collections::BTreeMap<String, &'static str> = std::collections::BTreeMap::new();
     if let Some(pool) = pool {
         match tokio::time::timeout(bound, sqlx::query("SELECT 1").execute(pool)).await {
             Ok(Ok(_)) => {}

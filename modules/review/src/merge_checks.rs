@@ -58,7 +58,10 @@ pub(crate) fn on_branch_pushed<'a>(
         let conn = delivery.tx.downcast::<PgConnection>()?;
         let pusher = e.pushed_by.as_deref();
         if let Some(pusher) = pusher.filter(|_| e.first_push) {
-            svc.store.queue_auto_open_tx(conn, &e.repository, &e.branch, pusher).await.map_err(BusError::transport)?;
+            svc.store
+                .queue_auto_open_tx(conn, &e.repository, &e.branch, pusher)
+                .await
+                .map_err(BusError::transport)?;
         }
         svc.store
             .track_push_tx(conn, &e.repository, &e.branch, &e.previous_head, &e.head, pusher)
@@ -112,12 +115,20 @@ pub(crate) async fn run_pass(svc: &Service, stop: &watch::Receiver<bool>) -> Res
 
 /// Pushes the claim's lease out after a lorehub call; false once another claim took the row.
 async fn renew(svc: &Service, check: &MergeCheck) -> Result<bool, Error> {
-    svc.store.delay_merge_check(&check.id, &check.claim, LEASE).await.map_err(internal)
+    svc.store
+        .delay_merge_check(&check.id, &check.claim, LEASE)
+        .await
+        .map_err(internal)
 }
 
 /// Deletes the claimed row: `outcome`, or [`Outcome::Lost`] when another claim took it.
 async fn finish(svc: &Service, check: &MergeCheck, outcome: Outcome) -> Result<Outcome, Error> {
-    if svc.store.delete_merge_check(&svc.store.pool, &check.id, &check.claim).await.map_err(internal)? {
+    if svc
+        .store
+        .delete_merge_check(&svc.store.pool, &check.id, &check.claim)
+        .await
+        .map_err(internal)?
+    {
         Ok(outcome)
     } else {
         Ok(Outcome::Lost)
@@ -148,7 +159,9 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
     let Some(merge_request) = svc.store.merge_request(id).await.map_err(internal)? else {
         return finish(svc, check, Outcome::Rechecked { moved: false }).await;
     };
-    let asked = svc.revisions().branch_head(check.repository.clone(), merge_request.source_branch.clone());
+    let asked = svc
+        .revisions()
+        .branch_head(check.repository.clone(), merge_request.source_branch.clone());
     let head = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
         Ok(Ok(branch)) => Some(branch.head),
         // A source with no revision, or deleted, keeps the head the merge request holds.
@@ -164,12 +177,24 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
         return Ok(Outcome::Lost);
     }
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
-    svc.store.lock_repository_tx(&mut tx, &check.repository).await.map_err(internal)?;
+    svc.store
+        .lock_repository_tx(&mut tx, &check.repository)
+        .await
+        .map_err(internal)?;
     let mut moved = false;
-    if !svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
+    if !svc
+        .store
+        .repository_purged_tx(&mut tx, &check.repository)
+        .await
+        .map_err(internal)?
+    {
         let state = svc.store.lock_state_tx(&mut tx, id).await.map_err(internal)?;
         if let Some(head) = head.as_deref() {
-            moved = svc.store.recheck_source_tx(&mut tx, id, expected, head).await.map_err(internal)?;
+            moved = svc
+                .store
+                .recheck_source_tx(&mut tx, id, expected, head)
+                .await
+                .map_err(internal)?;
         }
         if state.as_deref() == Some(STATE_OPEN) {
             let (target, base) = (&merge_request.target_branch, &merge_request.base_head);
@@ -179,7 +204,12 @@ async fn recheck_source(svc: &Service, check: &MergeCheck, id: &str, expected: i
                 .map_err(internal)?;
         }
     }
-    if !svc.store.delete_merge_check(&mut *tx, &check.id, &check.claim).await.map_err(internal)? {
+    if !svc
+        .store
+        .delete_merge_check(&mut *tx, &check.id, &check.claim)
+        .await
+        .map_err(internal)?
+    {
         return Ok(Outcome::Lost);
     }
     tx.commit().await.map_err(internal)?;
@@ -194,7 +224,15 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
             Ok(Ok(branch)) => branch.head,
             // A target with no revision yet, or deleted, holds no merge.
             Ok(Err(e)) if no_branch_head(&e) => {
-                return finish(svc, check, Outcome::Done { merged: 0, truncated: false }).await;
+                return finish(
+                    svc,
+                    check,
+                    Outcome::Done {
+                        merged: 0,
+                        truncated: false,
+                    },
+                )
+                .await;
             }
             Ok(Err(e)) if e.status == Status::Invalid => {
                 dropped_as_invalid(check, &e);
@@ -218,7 +256,12 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
     let mut merged_by_handle: Option<String> = None;
     let mut into_default: Option<bool> = None;
     for chunk in candidates.chunks(MAX_CANDIDATES) {
-        let asked = lore.merged_heads(check.repository.clone(), head.clone(), check.previous_head.clone(), chunk.to_vec());
+        let asked = lore.merged_heads(
+            check.repository.clone(),
+            head.clone(),
+            check.previous_head.clone(),
+            chunk.to_vec(),
+        );
         let answer = match tokio::time::timeout(CALL_TIMEOUT, asked).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(e)) if e.status == Status::Invalid => {
@@ -266,7 +309,16 @@ async fn check_one(svc: &Service, check: &MergeCheck) -> Result<Outcome, Error> 
                 into
             }
         };
-        merged += mark_merged(svc, check, &head, &answer.merged, &answer.matches, &handle, into_default_branch).await?;
+        merged += mark_merged(
+            svc,
+            check,
+            &head,
+            &answer.merged,
+            &answer.matches,
+            &handle,
+            into_default_branch,
+        )
+        .await?;
     }
     finish(svc, check, Outcome::Done { merged, truncated }).await
 }
@@ -282,7 +334,12 @@ async fn retry(svc: &Service, check: &MergeCheck, e: Error) -> Result<Outcome, E
         error = %e.msg,
         "review: a merge check failed at lorehub"
     );
-    if svc.store.delay_merge_check(&check.id, &check.claim, delay).await.map_err(internal)? {
+    if svc
+        .store
+        .delay_merge_check(&check.id, &check.claim, delay)
+        .await
+        .map_err(internal)?
+    {
         Ok(Outcome::Retry)
     } else {
         Ok(Outcome::Lost)
@@ -320,13 +377,28 @@ async fn mark_merged(
         .collect();
     let mut tx = svc.store.pool.begin().await.map_err(internal)?;
     let (merged_by_id, merged_by_handle) = match check.pushed_by.as_deref() {
-        Some(pusher) if svc.store.lock_users_tx(&mut tx, &[pusher]).await.map_err(internal)?.is_empty() => {
+        Some(pusher)
+            if svc
+                .store
+                .lock_users_tx(&mut tx, &[pusher])
+                .await
+                .map_err(internal)?
+                .is_empty() =>
+        {
             (Some(pusher.to_string()), merged_by_handle.to_string())
         }
         _ => (None, String::new()),
     };
-    svc.store.lock_repository_tx(&mut tx, &check.repository).await.map_err(internal)?;
-    if svc.store.repository_purged_tx(&mut tx, &check.repository).await.map_err(internal)? {
+    svc.store
+        .lock_repository_tx(&mut tx, &check.repository)
+        .await
+        .map_err(internal)?;
+    if svc
+        .store
+        .repository_purged_tx(&mut tx, &check.repository)
+        .await
+        .map_err(internal)?
+    {
         return Ok(0);
     }
     let marked = svc

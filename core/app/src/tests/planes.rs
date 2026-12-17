@@ -40,8 +40,7 @@ async fn durable_delivery_starts_only_after_invalidation_first_refresh() {
     let refreshes = Arc::new(AtomicU32::new(0));
     let at_delivery = Arc::new(AtomicI32::new(-1));
 
-    let mut cfg =
-        Config::from_values(Some(dsn.clone()), None, None, None, None, None, None, None, None, None);
+    let mut cfg = Config::from_values(Some(dsn.clone()), None, None, None, None, None, None, None, None, None);
     cfg.listen_addr = format!("127.0.0.1:{}", free_port());
 
     let probe = OrderProbe {
@@ -117,4 +116,3 @@ fn retention_readiness_message_preserves_plane_threshold_precision() {
         "asyncevents retention sweep has not succeeded in >1.5s"
     );
 }
-

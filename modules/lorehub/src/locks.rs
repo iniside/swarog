@@ -11,12 +11,12 @@ use crate::admin::{lock_cursor_of, parse_lock_cursor};
 use crate::admin_reads::{self, LockAfter, LockRow, LockScope};
 use crate::catalog::KIND;
 use crate::client::NO_LORESERVER;
-use crate::user::{LorehubUser, MALFORMED_BRANCH};
 use crate::service::{
     from_hex, holds, internal, to_hex, MALFORMED_CURSOR, MALFORMED_ID, MAX_PAGE_LIMIT, READ, UNKNOWN_REPOSITORY,
     ZERO_LIMIT,
 };
 use crate::store::{RepositoryId, Store};
+use crate::user::{LorehubUser, MALFORMED_BRANCH};
 
 /// A lock page's cursor: over [`MAX_CURSOR_BYTES`] or not a Locks table cursor is Invalid, an empty
 /// one starts at the first page.
@@ -27,7 +27,9 @@ fn lock_after(cursor: &str) -> Result<Option<LockAfter>, Error> {
     if cursor.len() > MAX_CURSOR_BYTES {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
-    parse_lock_cursor(cursor).map(Some).map_err(|_| Error::invalid(MALFORMED_CURSOR))
+    parse_lock_cursor(cursor)
+        .map(Some)
+        .map_err(|_| Error::invalid(MALFORMED_CURSOR))
 }
 
 /// `limit` 0 is Invalid, over [`MAX_PAGE_LIMIT`] is clamped.
@@ -40,7 +42,10 @@ fn page_limit(limit: u32) -> Result<i64, Error> {
 
 /// The anonymous client `public_client` names, as an authz principal.
 pub(crate) fn anonymous(public_client: Option<&String>) -> Option<Principal> {
-    public_client.map(|id| Principal { kind: PrincipalKind::Client, id: id.clone() })
+    public_client.map(|id| Principal {
+        kind: PrincipalKind::Client,
+        id: id.clone(),
+    })
 }
 
 /// Whether `caller` holds `read` on the granted repository `id` (`repository` in hex): `false` for no
@@ -55,7 +60,12 @@ pub(crate) async fn reads_granted(
     let Some(caller) = caller else {
         return Ok(false);
     };
-    if !store.registration(id).await.map_err(internal)?.is_some_and(|r| r.granted) {
+    if !store
+        .registration(id)
+        .await
+        .map_err(internal)?
+        .is_some_and(|r| r.granted)
+    {
         return Ok(false);
     }
     let held = query.actions(caller, KIND.to_string(), Some(repository)).await?;
@@ -124,7 +134,13 @@ impl LorehubUser {
         loop {
             let page = self
                 .query
-                .resources_for(principal.clone(), KIND.into(), READ.into(), cursor.clone(), authzapi::MAX_PAGE_LIMIT)
+                .resources_for(
+                    principal.clone(),
+                    KIND.into(),
+                    READ.into(),
+                    cursor.clone(),
+                    authzapi::MAX_PAGE_LIMIT,
+                )
                 .await?;
             match page {
                 Resources::All => return Ok(None),
@@ -132,7 +148,9 @@ impl LorehubUser {
                     repositories.extend(resources.iter().filter_map(|resource| from_hex(resource)));
                     match next {
                         Some(next) if cursor.as_ref() == Some(&next) => {
-                            return Err(Error::unavailable("lorehub: an authz resources page repeated its cursor"));
+                            return Err(Error::unavailable(
+                                "lorehub: an authz resources page repeated its cursor",
+                            ));
                         }
                         Some(next) => cursor = Some(next),
                         None => return Ok(Some(repositories)),
@@ -145,7 +163,9 @@ impl LorehubUser {
     /// Up to `limit` locks of `scope` after `after`, each owner's handle from one accounts lookup.
     async fn lock_page(&self, scope: &LockScope<'_>, after: Option<&LockAfter>, limit: i64) -> Result<LockPage, Error> {
         let mut conn = self.store.pool.acquire().await.map_err(internal)?;
-        let mut rows = admin_reads::locks(&mut conn, scope, after, limit + 1).await.map_err(internal)?;
+        let mut rows = admin_reads::locks(&mut conn, scope, after, limit + 1)
+            .await
+            .map_err(internal)?;
         drop(conn);
         let next = if rows.len() as i64 > limit {
             rows.truncate(limit as usize);

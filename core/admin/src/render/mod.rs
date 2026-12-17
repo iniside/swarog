@@ -32,7 +32,10 @@ pub(crate) mod seen {
             if let Some(record) = record {
                 record
                     .entry(E::NAME)
-                    .or_insert_with(|| Converted { declared: E::VARIANTS, converted: BTreeSet::new() })
+                    .or_insert_with(|| Converted {
+                        declared: E::VARIANTS,
+                        converted: BTreeSet::new(),
+                    })
                     .converted
                     .insert(value.variant());
             }
@@ -63,7 +66,9 @@ pub(crate) mod seen {
 
         super::mode_of(&Point::NavCounter, false);
         let ((), record) = collect(|| {
-            std::thread::spawn(|| super::emphasis_name(Emphasis::Ghost)).join().expect("thread");
+            std::thread::spawn(|| super::emphasis_name(Emphasis::Ghost))
+                .join()
+                .expect("thread");
             super::mode_of(&Point::DashboardTile, false);
             super::tone(Tone::Warn);
             crate::role_name(controlplane::Role::Viewer);
@@ -177,29 +182,29 @@ pub(crate) mod refused {
     pub(crate) fn record(_: &str) {}
 }
 
-mod url;
-mod style;
-mod cell;
 mod action;
-mod shell;
+mod cell;
+mod form;
+mod modal;
 mod panel;
+mod queue;
+mod shell;
+mod style;
 mod table;
 mod tiles;
-mod form;
-mod queue;
-mod modal;
+mod url;
 
-pub(crate) use self::url::*;
-pub(crate) use self::style::*;
-pub(crate) use self::cell::*;
 pub(crate) use self::action::*;
-pub(crate) use self::shell::*;
+pub(crate) use self::cell::*;
+pub(crate) use self::form::*;
+pub(crate) use self::modal::*;
 pub(crate) use self::panel::*;
+pub(crate) use self::queue::*;
+pub(crate) use self::shell::*;
+pub(crate) use self::style::*;
 pub(crate) use self::table::*;
 pub(crate) use self::tiles::*;
-pub(crate) use self::form::*;
-pub(crate) use self::queue::*;
-pub(crate) use self::modal::*;
+pub(crate) use self::url::*;
 
 const SHELL: &str = include_str!("../templates/shell.html.tmpl");
 const PRIMITIVES: &str = include_str!("../templates/primitives.html.tmpl");
@@ -226,8 +231,16 @@ pub(crate) fn page<S: Serialize>(env: &Environment<'_>, template: &str, view: &S
 }
 
 /// A full screen: the shell with `screen` naming the screen and `v` its view.
-pub(crate) fn screen_page<S: Serialize>(env: &Environment<'_>, screen: &str, view: &S) -> Result<String, minijinja::Error> {
-    page(env, "shell.html", &minijinja::context! { screen => screen, v => Value::from_serialize(view) })
+pub(crate) fn screen_page<S: Serialize>(
+    env: &Environment<'_>,
+    screen: &str,
+    view: &S,
+) -> Result<String, minijinja::Error> {
+    page(
+        env,
+        "shell.html",
+        &minijinja::context! { screen => screen, v => Value::from_serialize(view) },
+    )
 }
 
 pub(crate) fn fragment<S: Serialize>(

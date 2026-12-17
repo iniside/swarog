@@ -28,7 +28,11 @@ fn render(detail: &Value) -> String {
     let change = &document["status_change"];
     if change.is_object() {
         let behalf = text_of(change, "on_behalf_of");
-        let behalf = if behalf.is_empty() { String::new() } else { format!(" for {behalf}") };
+        let behalf = if behalf.is_empty() {
+            String::new()
+        } else {
+            format!(" for {behalf}")
+        };
         lines.push(format!(
             "  status changed {} -> {} at {} by {}{behalf}",
             text_of(change, "from_status"),
@@ -42,14 +46,23 @@ fn render(detail: &Value) -> String {
             Some(who) => format!("  claimed for {who}"),
             None => String::new(),
         };
-        lines.push(format!("  {}  {}  {}  {}{claim}", text_of(step, "id"), text_of(step, "key"), text_of(step, "state"), text_of(step, "title")));
+        lines.push(format!(
+            "  {}  {}  {}  {}{claim}",
+            text_of(step, "id"),
+            text_of(step, "key"),
+            text_of(step, "state"),
+            text_of(step, "title")
+        ));
     }
     let commits = array(&detail["commits"]);
     if !commits.is_empty() {
         lines.push("commits:".to_string());
         lines.extend(commits.iter().map(|commit| format!("  {}", row(commit))));
         if detail["more_commits"].as_bool().unwrap_or(false) {
-            lines.push(format!("  more: tracker commits --plan {}", shell_word(&text_of(document, "slug"))));
+            lines.push(format!(
+                "  more: tracker commits --plan {}",
+                shell_word(&text_of(document, "slug"))
+            ));
         }
     }
     lines.join("\n")
@@ -60,7 +73,12 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let slug = args::one_word(rest, "a document slug")?;
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
-    let answer = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": slug }))?;
+    let answer = projects::call(
+        &session,
+        &project,
+        route("tracker.getDocument"),
+        &json!({ "slug": slug }),
+    )?;
     emit(ctx, out, &render(&answer), &answer)
 }
 
@@ -124,8 +142,19 @@ pub fn history(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         .iter()
         .map(|r| {
             let behalf = text_of(r, "on_behalf_of");
-            let behalf = if behalf.is_empty() { String::new() } else { format!(" for {behalf}") };
-            format!("v{}  {}  {}{behalf}  {}  {}", r["version"], text_of(r, "at"), text_of(r, "author"), text_of(r, "model"), text_of(r, "title"))
+            let behalf = if behalf.is_empty() {
+                String::new()
+            } else {
+                format!(" for {behalf}")
+            };
+            format!(
+                "v{}  {}  {}{behalf}  {}  {}",
+                r["version"],
+                text_of(r, "at"),
+                text_of(r, "author"),
+                text_of(r, "model"),
+                text_of(r, "title")
+            )
         })
         .collect();
     if lines.is_empty() {
@@ -157,7 +186,12 @@ pub fn decide(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         "model": model(ctx, args)?,
     });
     let answer = projects::call(&session, &project, route("tracker.documentDecision"), &request)?;
-    emit(ctx, out, &format!("recorded a decision on document {slug}: {what}"), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("recorded a decision on document {slug}: {what}"),
+        &answer,
+    )
 }
 
 /// `tracker doc status <slug> <status> [--from <status>]`: sets the document's status. Without `--from` the current
@@ -168,14 +202,22 @@ pub fn status(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
         return Err(Fail::usage("doc status takes a document slug and the new status"));
     };
     if !crate::plan::DOC_STATUSES.contains(new) {
-        return Err(Fail::usage(format!("status `{new}` is not one of: {}", crate::plan::DOC_STATUSES.join(", "))));
+        return Err(Fail::usage(format!(
+            "status `{new}` is not one of: {}",
+            crate::plan::DOC_STATUSES.join(", ")
+        )));
     }
     let session = Session::open(ctx)?;
     let project = projects::key(args, &session)?;
     let from = match args.value("from")? {
         Some(from) => from.to_string(),
         None => {
-            let current = projects::call(&session, &project, route("tracker.getDocument"), &json!({ "slug": slug }))?;
+            let current = projects::call(
+                &session,
+                &project,
+                route("tracker.getDocument"),
+                &json!({ "slug": slug }),
+            )?;
             text_of(&current["document"], "status")
         }
     };

@@ -33,7 +33,6 @@ const REFERENCE_SIZE: usize = 40;
 /// Room for an answer's address and fragment beside its payload.
 const ANSWER_OVERHEAD: usize = 4096;
 
-
 /// A file's content as the portal can show it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Content {
@@ -79,7 +78,10 @@ impl Lore {
             // The receiver lives in the request until the call ends, so this send cannot fail.
             let _ = send.send(address.clone());
             let mut answers = client.get(request).await?.into_inner();
-            let answer = answers.message().await?.ok_or_else(|| corrupt("the stream ended before the root"))?;
+            let answer = answers
+                .message()
+                .await?
+                .ok_or_else(|| corrupt("the stream ended before the root"))?;
             if answer.address.as_ref().map(|a| &a.hash) != Some(&address.hash) {
                 return Err(corrupt("the first answer is not the root"));
             }
@@ -107,10 +109,15 @@ impl Lore {
                 content: vec![0; size as usize],
                 read: payload.len() as u64,
             };
-            let end = base.checked_add(size).ok_or_else(|| corrupt("the content window overflows"))?;
+            let end = base
+                .checked_add(size)
+                .ok_or_else(|| corrupt("the content window overflows"))?;
             walk.list(&references, base..end, 1)?;
             while !walk.pending.is_empty() {
-                let answer = answers.message().await?.ok_or_else(|| corrupt("the stream ended early"))?;
+                let answer = answers
+                    .message()
+                    .await?
+                    .ok_or_else(|| corrupt("the stream ended early"))?;
                 let hash = answer.address.as_ref().map(|a| a.hash.clone()).unwrap_or_default();
                 let context_matches = answer.address.as_ref().is_some_and(|a| a.context == walk.context);
                 let wanted = match walk.pending.remove(&hash) {
@@ -147,18 +154,26 @@ impl Walk {
             let end = references.get(i + 1).map_or(window.end, |next| next.1);
             // `end > window.end` is defence in depth: the order and first-offset checks imply it.
             if end <= *start || end > window.end {
-                return Err(corrupt("fragment offsets are not strictly increasing inside their window"));
+                return Err(corrupt(
+                    "fragment offsets are not strictly increasing inside their window",
+                ));
             }
             if hash.iter().all(|b| *b == 0) {
                 continue;
             }
-            let wanted = Wanted { window: *start..end, depth };
+            let wanted = Wanted {
+                window: *start..end,
+                depth,
+            };
             match self.pending.get_mut(hash) {
                 Some(waiting) => waiting.push(wanted),
                 None => {
                     self.pending.insert(hash.clone(), vec![wanted]);
                     // A closed receiver ends the call, which the answer loop reports.
-                    let _ = self.send.send(Address { hash: hash.clone(), context: self.context.clone() });
+                    let _ = self.send.send(Address {
+                        hash: hash.clone(),
+                        context: self.context.clone(),
+                    });
                 }
             }
         }
@@ -174,7 +189,10 @@ impl Walk {
         if fragment.flags & OBLITERATION != 0 {
             return Ok(false);
         }
-        if wanted.iter().any(|w| w.window.end - w.window.start != fragment.size_content) {
+        if wanted
+            .iter()
+            .any(|w| w.window.end - w.window.start != fragment.size_content)
+        {
             return Err(corrupt("a fragment's size differs from the window its list gives it"));
         }
         if fragment.flags & FRAGMENTED != 0 {
@@ -184,7 +202,9 @@ impl Walk {
             }
             return Ok(true);
         }
-        let Some(leaf) = decode(fragment, payload)? else { return Ok(false) };
+        let Some(leaf) = decode(fragment, payload)? else {
+            return Ok(false);
+        };
         for Wanted { window, .. } in wanted {
             let start = (window.start - self.base) as usize;
             self.content[start..start + leaf.len()].copy_from_slice(&leaf);
@@ -229,7 +249,8 @@ fn references(fragment: &Fragment, payload: &[u8]) -> Result<Vec<(Bytes, u64)>, 
 /// A leaf's content, or `None` for a form the portal does not decode ("cannot preview"). Callers
 /// check `size_content` against the cap or a window first.
 fn decode(fragment: &Fragment, payload: &[u8]) -> Result<Option<Vec<u8>>, Status> {
-    lorefragment::decode(fragment.flags, fragment.size_content, payload, CONTENT_CAP).map_err(|e| corrupt(&e.to_string()))
+    lorefragment::decode(fragment.flags, fragment.size_content, payload, CONTENT_CAP)
+        .map_err(|e| corrupt(&e.to_string()))
 }
 
 fn corrupt(message: &str) -> Status {

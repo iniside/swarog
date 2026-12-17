@@ -9,11 +9,7 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
         if !ctx.options.install {
             return Ok(Outcome::Skip(SkipReason::ExplicitNoInstallMissingTool));
         }
-        if ctx.cargo(
-            "cargo-mutants-install",
-            &["install", "cargo-mutants", "--locked"],
-        )? != Outcome::Pass
-        {
+        if ctx.cargo("cargo-mutants-install", &["install", "cargo-mutants", "--locked"])? != Outcome::Pass {
             return Ok(Outcome::Fail);
         }
     }

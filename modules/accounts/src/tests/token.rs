@@ -53,7 +53,11 @@ pub(super) async fn issue(svc: &Service, client_id: &str, pid: &str, scope: &str
         requested_ip: None,
         user_agent: None,
     };
-    assert!(svc.store.insert_oidc_code(&code, &web::session::digest(&session.token), &new).await.unwrap());
+    assert!(svc
+        .store
+        .insert_oidc_code(&code, &web::session::digest(&session.token), &new)
+        .await
+        .unwrap());
     code
 }
 
@@ -68,10 +72,18 @@ pub(super) fn exchange<'a>(client_id: &'a str, code: &'a str) -> Vec<(&'a str, &
 }
 
 fn refresh_form<'a>(token: &'a str, client_id: &'a str) -> [(&'a str, &'a str); 3] {
-    [("grant_type", REFRESH_TOKEN), ("refresh_token", token), ("client_id", client_id)]
+    [
+        ("grant_type", REFRESH_TOKEN),
+        ("refresh_token", token),
+        ("client_id", client_id),
+    ]
 }
 
-pub(super) fn set<'a>(mut form: Vec<(&'a str, &'a str)>, name: &'a str, value: Option<&'a str>) -> Vec<(&'a str, &'a str)> {
+pub(super) fn set<'a>(
+    mut form: Vec<(&'a str, &'a str)>,
+    name: &'a str,
+    value: Option<&'a str>,
+) -> Vec<(&'a str, &'a str)> {
     form.retain(|(k, _)| *k != name);
     if let Some(value) = value {
         form.push((name, value));
@@ -170,12 +182,27 @@ async fn a_code_exchange_mints_per_the_client_grant_and_the_openid_scope() {
     assert_eq!(body["scope"], "openid profile");
     assert!(body["refresh_token"].as_str().is_some_and(|t| !t.is_empty()), "{body}");
     let access = body["access_token"].as_str().unwrap();
-    let claims = svc.tokens.verify_access(access).await.unwrap().expect("the access token verifies");
-    assert_eq!((claims.sub.as_str(), claims.client_id.as_str()), (pid.as_str(), with_refresh.as_str()));
-    assert_eq!(claims.sid, code_family(&pool, &code).await, "the family the redemption chose");
+    let claims = svc
+        .tokens
+        .verify_access(access)
+        .await
+        .unwrap()
+        .expect("the access token verifies");
+    assert_eq!(
+        (claims.sub.as_str(), claims.client_id.as_str()),
+        (pid.as_str(), with_refresh.as_str())
+    );
+    assert_eq!(
+        claims.sid,
+        code_family(&pool, &code).await,
+        "the family the redemption chose"
+    );
     let id_token = body["id_token"].as_str().unwrap();
     assert_eq!(header_typ(id_token), crate::jwt::ID_TOKEN_TYP);
-    assert!(svc.tokens.verify_access(id_token).await.unwrap().is_none(), "an id_token taken as an access token");
+    assert!(
+        svc.tokens.verify_access(id_token).await.unwrap().is_none(),
+        "an id_token taken as an access token"
+    );
     let id = unverified_claims(id_token);
     assert_eq!(id["sub"], pid.as_str());
     assert_eq!(id["aud"], with_refresh.as_str());
@@ -196,7 +223,10 @@ async fn a_code_exchange_mints_per_the_client_grant_and_the_openid_scope() {
     let body = json(post(&base, &exchange(&code_only, &code), None).await).await;
     assert!(body["access_token"].is_string(), "{body}");
     assert_eq!(body["scope"], "profile");
-    assert!(body.get("refresh_token").is_none(), "a refresh token for a client without the grant: {body}");
+    assert!(
+        body.get("refresh_token").is_none(),
+        "a refresh token for a client without the grant: {body}"
+    );
     assert!(body.get("id_token").is_none(), "an id_token without openid: {body}");
 
     cleanup_user(&pool, &pid).await;
@@ -220,12 +250,27 @@ async fn a_refused_exchange_leaves_the_code_consumed() {
 
     let reserved = format!("a+{}", "b".repeat(43));
     let cases: [(&str, &str, Option<&str>, &str); 7] = [
-        ("wrong verifier", "code_verifier", Some(&wrong_verifier), "invalid_grant"),
+        (
+            "wrong verifier",
+            "code_verifier",
+            Some(&wrong_verifier),
+            "invalid_grant",
+        ),
         ("short verifier", "code_verifier", Some(&short), "invalid_request"),
         ("long verifier", "code_verifier", Some(&long), "invalid_request"),
-        ("reserved verifier char", "code_verifier", Some(&reserved), "invalid_request"),
+        (
+            "reserved verifier char",
+            "code_verifier",
+            Some(&reserved),
+            "invalid_request",
+        ),
         ("no verifier", "code_verifier", None, "invalid_request"),
-        ("wrong redirect", "redirect_uri", Some("https://app.example/other"), "invalid_grant"),
+        (
+            "wrong redirect",
+            "redirect_uri",
+            Some("https://app.example/other"),
+            "invalid_grant",
+        ),
         ("another client", "client_id", Some(&other), "invalid_grant"),
     ];
     for (case, name, value, error) in cases {
@@ -233,7 +278,11 @@ async fn a_refused_exchange_leaves_the_code_consumed() {
         let form = set(exchange(&client_id, &code), name, value);
         assert_error(post(&base, &form, None).await, 400, error, case).await;
         assert!(redeemed(&pool, &code).await, "{case}: the code is not consumed");
-        assert_eq!(families(&pool, &code_family(&pool, &code).await).await, 0, "{case}: a family was minted");
+        assert_eq!(
+            families(&pool, &code_family(&pool, &code).await).await,
+            0,
+            "{case}: a family was minted"
+        );
         let retry = post(&base, &exchange(&client_id, &code), None).await;
         assert_error(retry, 400, "invalid_grant", &format!("{case}: the retry")).await;
     }
@@ -260,15 +309,32 @@ async fn a_confidential_client_authenticates_with_its_secret() {
     let code = issue(&svc, &client_id, &pid, "openid", None).await;
 
     let resp = post(&base, &exchange(&client_id, &code), None).await;
-    assert!(resp.headers().get("www-authenticate").is_none(), "a Basic challenge without Basic");
+    assert!(
+        resp.headers().get("www-authenticate").is_none(),
+        "a Basic challenge without Basic"
+    );
     assert_error(resp, 401, "invalid_client", "no secret").await;
     let wrong = set(exchange(&client_id, &code), "client_secret", Some("cs_wrong"));
-    assert_error(post(&base, &wrong, None).await, 401, "invalid_client", "wrong post secret").await;
-    let resp = post(&base, &set(exchange(&client_id, &code), "client_id", None), Some((&client_id, "cs_wrong"))).await;
+    assert_error(
+        post(&base, &wrong, None).await,
+        401,
+        "invalid_client",
+        "wrong post secret",
+    )
+    .await;
+    let resp = post(
+        &base,
+        &set(exchange(&client_id, &code), "client_id", None),
+        Some((&client_id, "cs_wrong")),
+    )
+    .await;
     let challenge = resp.headers()["www-authenticate"].to_str().unwrap().to_string();
     assert!(challenge.starts_with("Basic "), "{challenge}");
     assert_error(resp, 401, "invalid_client", "wrong basic secret").await;
-    assert!(!redeemed(&pool, &code).await, "an unauthenticated request consumed the code");
+    assert!(
+        !redeemed(&pool, &code).await,
+        "an unauthenticated request consumed the code"
+    );
 
     // A secret over the cap is refused even when it is the client's own: digest it as the
     // stored secret of a client of its own, so only the cap stands between it and a token.
@@ -282,11 +348,25 @@ async fn a_confidential_client_authenticates_with_its_secret() {
         .unwrap();
     let capped_code = issue(&svc, &capped, &pid, "openid", None).await;
     let over = set(exchange(&capped, &capped_code), "client_secret", Some(&long));
-    assert_error(post(&base, &over, None).await, 401, "invalid_client", "secret over the cap").await;
-    assert!(!redeemed(&pool, &capped_code).await, "an over-cap secret consumed the code");
+    assert_error(
+        post(&base, &over, None).await,
+        401,
+        "invalid_client",
+        "secret over the cap",
+    )
+    .await;
+    assert!(
+        !redeemed(&pool, &capped_code).await,
+        "an over-cap secret consumed the code"
+    );
     delete_client(&pool, &capped).await;
 
-    let resp = post(&base, &set(exchange(&client_id, &code), "client_id", None), Some((&client_id, SECRET))).await;
+    let resp = post(
+        &base,
+        &set(exchange(&client_id, &code), "client_id", None),
+        Some((&client_id, SECRET)),
+    )
+    .await;
     assert_eq!(resp.status(), 200);
     let body = json(resp).await;
     let refresh_token = body["refresh_token"].as_str().unwrap().to_string();
@@ -302,9 +382,18 @@ async fn a_confidential_client_authenticates_with_its_secret() {
     assert_eq!(resp.status(), 200, "a confidential client refreshing its own family");
     let rotated = json(resp).await;
     assert_ne!(rotated["refresh_token"], refresh_token.as_str());
-    assert!(rotated.get("scope").is_none() && rotated.get("id_token").is_none(), "{rotated}");
-    let op_path = svc.refresh(rotated["refresh_token"].as_str().unwrap().to_string()).await;
-    assert_eq!(op_path.unwrap_err().status, opsapi::Status::Unauthorized, "the op path refreshed a confidential family");
+    assert!(
+        rotated.get("scope").is_none() && rotated.get("id_token").is_none(),
+        "{rotated}"
+    );
+    let op_path = svc
+        .refresh(rotated["refresh_token"].as_str().unwrap().to_string())
+        .await;
+    assert_eq!(
+        op_path.unwrap_err().status,
+        opsapi::Status::Unauthorized,
+        "the op path refreshed a confidential family"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -321,7 +410,12 @@ async fn an_op_path_replay_of_a_confidential_token_kills_nothing() {
     let client_id = token_client(&pool, &[AUTHORIZATION_CODE, REFRESH_TOKEN], true).await;
     let (_, pid) = registered(&svc, "token-conf-replay").await;
     let code = issue(&svc, &client_id, &pid, "openid", None).await;
-    let exchanged = post(&base, &set(exchange(&client_id, &code), "client_secret", Some(SECRET)), None).await;
+    let exchanged = post(
+        &base,
+        &set(exchange(&client_id, &code), "client_secret", Some(SECRET)),
+        None,
+    )
+    .await;
     assert_eq!(exchanged.status(), 200);
     let first_refresh = json(exchanged).await["refresh_token"].as_str().unwrap().to_string();
     let family = code_family(&pool, &code).await;
@@ -348,9 +442,21 @@ async fn an_op_path_replay_of_a_confidential_token_kills_nothing() {
         .await
         .unwrap();
     let replay = svc.refresh(first_refresh).await;
-    assert_eq!(replay.unwrap_err().status, opsapi::Status::Unauthorized, "the op path replayed a confidential token");
-    assert_eq!(families(&pool, &family).await, 1, "an op-path replay killed a confidential family");
-    assert_eq!(refresh(current).await.status(), 200, "the family's current token no longer rotates");
+    assert_eq!(
+        replay.unwrap_err().status,
+        opsapi::Status::Unauthorized,
+        "the op path replayed a confidential token"
+    );
+    assert_eq!(
+        families(&pool, &family).await,
+        1,
+        "an op-path replay killed a confidential family"
+    );
+    assert_eq!(
+        refresh(current).await.status(),
+        200,
+        "the family's current token no longer rotates"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -367,12 +473,28 @@ async fn two_authentication_methods_are_an_invalid_request() {
     let code = issue(&svc, &client_id, &pid, "", None).await;
 
     let both = set(exchange(&client_id, &code), "client_secret", Some(SECRET));
-    assert_error(post(&base, &both, Some((&client_id, SECRET))).await, 400, "invalid_request", "basic + post").await;
+    assert_error(
+        post(&base, &both, Some((&client_id, SECRET))).await,
+        400,
+        "invalid_request",
+        "basic + post",
+    )
+    .await;
     let other_id = set(exchange(&client_id, &code), "client_id", Some("someone-else"));
-    assert_error(post(&base, &other_id, Some((&client_id, SECRET))).await, 400, "invalid_request", "two ids").await;
+    assert_error(
+        post(&base, &other_id, Some((&client_id, SECRET))).await,
+        400,
+        "invalid_request",
+        "two ids",
+    )
+    .await;
     assert!(!redeemed(&pool, &code).await);
     let same_id = exchange(&client_id, &code);
-    assert_eq!(post(&base, &same_id, Some((&client_id, SECRET))).await.status(), 200, "basic + its own client_id");
+    assert_eq!(
+        post(&base, &same_id, Some((&client_id, SECRET))).await.status(),
+        200,
+        "basic + its own client_id"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -395,14 +517,25 @@ async fn a_refresh_rotates_for_its_own_client_only() {
     let family = code_family(&pool, &code).await;
     let stolen = post(&base, &refresh_form(&first_refresh, &other), None).await;
     assert_error(stolen, 400, "invalid_grant", "another client's live token").await;
-    assert!(!refresh_used(&pool, &first_refresh).await, "a refused refresh consumed the token");
+    assert!(
+        !refresh_used(&pool, &first_refresh).await,
+        "a refused refresh consumed the token"
+    );
 
     let resp = post(&base, &refresh_form(&first_refresh, &client_id), None).await;
     assert_eq!(resp.status(), 200);
     let rotated = json(resp).await;
     assert_ne!(rotated["refresh_token"], first_refresh.as_str());
-    let claims = svc.tokens.verify_access(rotated["access_token"].as_str().unwrap()).await.unwrap().unwrap();
-    assert_eq!((claims.sub.as_str(), claims.sid.as_str()), (pid.as_str(), family.as_str()));
+    let claims = svc
+        .tokens
+        .verify_access(rotated["access_token"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (claims.sub.as_str(), claims.sid.as_str()),
+        (pid.as_str(), family.as_str())
+    );
 
     sqlx::query("UPDATE accounts.refresh_tokens SET used_at = now() - interval '60 seconds' WHERE token = $1")
         .bind(&first_refresh)
@@ -411,7 +544,11 @@ async fn a_refresh_rotates_for_its_own_client_only() {
         .unwrap();
     let replay = post(&base, &refresh_form(&first_refresh, &other), None).await;
     assert_error(replay, 400, "invalid_grant", "another client's replay").await;
-    assert_eq!(families(&pool, &family).await, 1, "another client's replay killed the family");
+    assert_eq!(
+        families(&pool, &family).await,
+        1,
+        "another client's replay killed the family"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -428,13 +565,49 @@ async fn unknown_and_unlisted_grants_and_malformed_bodies_are_refused() {
     let client_id = token_client(&pool, &[AUTHORIZATION_CODE], false).await;
 
     let form = [("grant_type", "password"), ("client_id", client_id.as_str())];
-    assert_error(post(&base, &form, None).await, 400, "unsupported_grant_type", "password").await;
-    let form = [("grant_type", REFRESH_TOKEN), ("refresh_token", "x"), ("client_id", client_id.as_str())];
-    assert_error(post(&base, &form, None).await, 400, "unauthorized_client", "unlisted refresh").await;
-    let form = [("grant_type", DEVICE_CODE), ("device_code", "x"), ("client_id", client_id.as_str())];
-    assert_error(post(&base, &form, None).await, 400, "unauthorized_client", "unlisted device code").await;
-    let form = [("grant_type", AUTHORIZATION_CODE), ("grant_type", AUTHORIZATION_CODE), ("client_id", client_id.as_str())];
-    assert_error(post(&base, &form, None).await, 400, "invalid_request", "repeated parameter").await;
+    assert_error(
+        post(&base, &form, None).await,
+        400,
+        "unsupported_grant_type",
+        "password",
+    )
+    .await;
+    let form = [
+        ("grant_type", REFRESH_TOKEN),
+        ("refresh_token", "x"),
+        ("client_id", client_id.as_str()),
+    ];
+    assert_error(
+        post(&base, &form, None).await,
+        400,
+        "unauthorized_client",
+        "unlisted refresh",
+    )
+    .await;
+    let form = [
+        ("grant_type", DEVICE_CODE),
+        ("device_code", "x"),
+        ("client_id", client_id.as_str()),
+    ];
+    assert_error(
+        post(&base, &form, None).await,
+        400,
+        "unauthorized_client",
+        "unlisted device code",
+    )
+    .await;
+    let form = [
+        ("grant_type", AUTHORIZATION_CODE),
+        ("grant_type", AUTHORIZATION_CODE),
+        ("client_id", client_id.as_str()),
+    ];
+    assert_error(
+        post(&base, &form, None).await,
+        400,
+        "invalid_request",
+        "repeated parameter",
+    )
+    .await;
     let resp = client()
         .post(format!("{base}{TOKEN}"))
         .json(&serde_json::json!({ "grant_type": AUTHORIZATION_CODE, "client_id": client_id }))
@@ -461,11 +634,28 @@ async fn a_replayed_code_revokes_its_first_redemption() {
     let first = json(post(&base, &exchange(&client_id, &code), None).await).await;
     let refresh_token = first["refresh_token"].as_str().unwrap().to_string();
     let family = code_family(&pool, &code).await;
-    assert_eq!((families(&pool, &family).await, family_revocations(&pool, &family).await), (1, 0));
+    assert_eq!(
+        (families(&pool, &family).await, family_revocations(&pool, &family).await),
+        (1, 0)
+    );
 
-    assert_error(post(&base, &exchange(&client_id, &code), None).await, 400, "invalid_grant", "replay").await;
-    assert_eq!(families(&pool, &family).await, 0, "the first redemption's family survived the replay");
-    assert_eq!(family_revocations(&pool, &family).await, 1, "no family revocation written");
+    assert_error(
+        post(&base, &exchange(&client_id, &code), None).await,
+        400,
+        "invalid_grant",
+        "replay",
+    )
+    .await;
+    assert_eq!(
+        families(&pool, &family).await,
+        0,
+        "the first redemption's family survived the replay"
+    );
+    assert_eq!(
+        family_revocations(&pool, &family).await,
+        1,
+        "no family revocation written"
+    );
     let refused = post(&base, &refresh_form(&refresh_token, &client_id), None).await;
     assert_error(refused, 400, "invalid_grant", "the revoked family's refresh").await;
 
@@ -487,17 +677,31 @@ async fn a_replay_that_locks_first_prevents_the_mint() {
     let family = redeemed.family_id.clone();
 
     let mut replay = pool.begin().await.unwrap();
-    let replay_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *replay).await.unwrap();
+    let replay_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *replay)
+        .await
+        .unwrap();
     svc.store.revoke_replayed_family_tx(&mut replay, &family).await.unwrap();
     let mint = tokio::spawn({
         let svc = svc.clone();
         async move { mint_code(&svc, &redeemed).await.map(|_| ()) }
     });
-    assert!(blocked_query(&pool, replay_pid).await.is_some(), "the mint never waited on the replay's lock");
+    assert!(
+        blocked_query(&pool, replay_pid).await.is_some(),
+        "the mint never waited on the replay's lock"
+    );
     replay.commit().await.unwrap();
     let minted = mint.await.unwrap();
-    assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the replay");
-    assert_eq!(families(&pool, &family).await, 0, "a family minted after the replay's revocation");
+    assert_eq!(
+        minted.unwrap_err().status,
+        opsapi::Status::Unauthorized,
+        "the mint after the replay"
+    );
+    assert_eq!(
+        families(&pool, &family).await,
+        0,
+        "a family minted after the replay's revocation"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -515,11 +719,22 @@ async fn a_reset_before_the_mint_prevents_it(revoke_all: bool) {
     let redeemed = svc.store.redeem_oidc_code(&pool, &code).await.unwrap().unwrap();
 
     let mut reset = pool.begin().await.unwrap();
-    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
+    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reset)
+        .await
+        .unwrap();
     let held = if revoke_all {
-        svc.store.revoke_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store
+            .revoke_user_families_tx(&mut reset, &pid)
+            .await
+            .unwrap()
+            .is_some()
     } else {
-        svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some()
+        svc.store
+            .kill_user_families_tx(&mut reset, &pid)
+            .await
+            .unwrap()
+            .is_some()
     };
     assert!(held, "no user to reset");
     let mint = tokio::spawn({
@@ -527,10 +742,17 @@ async fn a_reset_before_the_mint_prevents_it(revoke_all: bool) {
         async move { mint_code(&svc, &redeemed).await.map(|_| ()) }
     });
     let waiting = blocked_query(&pool, reset_pid).await.unwrap_or_default();
-    assert!(waiting.contains("accounts.users"), "the mint never waited on the user lock: {waiting:?}");
+    assert!(
+        waiting.contains("accounts.users"),
+        "the mint never waited on the user lock: {waiting:?}"
+    );
     reset.commit().await.unwrap();
     let minted = mint.await.unwrap();
-    assert_eq!(minted.unwrap_err().status, opsapi::Status::Unauthorized, "the mint after the reset");
+    assert_eq!(
+        minted.unwrap_err().status,
+        opsapi::Status::Unauthorized,
+        "the mint after the reset"
+    );
     let families: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id = $1::uuid")
         .bind(&pid)
         .fetch_one(&pool)
@@ -573,7 +795,10 @@ async fn a_user_deleted_after_the_redemption_is_an_invalid_grant() {
 /// A database outage is 503, never a client or grant error.
 #[tokio::test]
 async fn a_database_outage_is_503() {
-    let svc = dead_service_at("postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend", Arc::new(ArgonVerifier));
+    let svc = dead_service_at(
+        "postgres://gamebackend:gamebackend@127.0.0.1:1/gamebackend",
+        Arc::new(ArgonVerifier),
+    );
     let base = serve_default(svc).await;
     let form = [("grant_type", AUTHORIZATION_CODE), ("code", "c"), ("client_id", "any")];
     assert_error(post(&base, &form, None).await, 503, "temporarily_unavailable", "outage").await;
@@ -595,12 +820,24 @@ async fn a_failed_client_authentication_is_charged_and_the_next_request_refused(
     let code = issue(&svc, &client_id, &pid, "openid", None).await;
 
     let wrong = set(exchange(&client_id, &code), "client_secret", Some("cs_wrong"));
-    assert_error(post(&base, &wrong, None).await, 401, "invalid_client", "first wrong secret").await;
+    assert_error(
+        post(&base, &wrong, None).await,
+        401,
+        "invalid_client",
+        "first wrong secret",
+    )
+    .await;
     let resp = post(&base, &wrong, None).await;
     assert_eq!(resp.headers()["retry-after"], "1");
     assert_error(resp, 429, "invalid_request", "second wrong secret").await;
     let right = set(exchange(&client_id, &code), "client_secret", Some(SECRET));
-    assert_error(post(&base, &right, None).await, 429, "invalid_request", "a right secret after").await;
+    assert_error(
+        post(&base, &right, None).await,
+        429,
+        "invalid_request",
+        "a right secret after",
+    )
+    .await;
     assert!(!redeemed(&pool, &code).await, "a refused request consumed the code");
 
     cleanup_user(&pool, &pid).await;
@@ -617,7 +854,13 @@ async fn a_failed_grant_is_charged() {
 
     let form = exchange(&client_id, "no-such-code");
     assert_error(post(&base, &form, None).await, 400, "invalid_grant", "unknown code").await;
-    assert_error(post(&base, &form, None).await, 429, "invalid_request", "after a failed grant").await;
+    assert_error(
+        post(&base, &form, None).await,
+        429,
+        "invalid_request",
+        "after a failed grant",
+    )
+    .await;
 
     delete_client(&pool, &client_id).await;
 }

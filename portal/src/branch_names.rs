@@ -50,7 +50,12 @@ pub(crate) struct Ends {
 impl Ends {
     /// `mr`'s two branches as `session`'s user (none: a visitor) reads `repository`, one read by id each; a read that
     /// fails other than not found marks the page partial.
-    pub(crate) async fn read(portal: &Portal, session: Option<&Session>, repository: RepositoryId, mr: &MergeRequest) -> Ends {
+    pub(crate) async fn read(
+        portal: &Portal,
+        session: Option<&Session>,
+        repository: RepositoryId,
+        mr: &MergeRequest,
+    ) -> Ends {
         let repo = match Repo::open(portal, session, repository, Instant::now()).await {
             Ok(repo) => repo,
             Err(BrowseError::NotFound) => {
@@ -75,7 +80,10 @@ impl Ends {
                 None
             }
         };
-        Ends { source: kept("source", source), target: kept("target", target) }
+        Ends {
+            source: kept("source", source),
+            target: kept("target", target),
+        }
     }
 
     pub(crate) fn source_name(&self) -> String {
@@ -93,18 +101,27 @@ fn shown(branch: Option<&Branch>) -> String {
 
 /// The names of `branches` by id.
 pub(crate) fn names<'b>(branches: impl IntoIterator<Item = &'b Branch>) -> HashMap<String, String> {
-    branches.into_iter().map(|branch| (id_of(branch), branch.name.clone())).collect()
+    branches
+        .into_iter()
+        .map(|branch| (id_of(branch), branch.name.clone()))
+        .collect()
 }
 
 /// The names a branch picker (`templates/branch-select.html`) offers: `default`'s first, then the rest of `branches`.
 pub(crate) fn picker_names<'b>(default: &Branch, branches: impl IntoIterator<Item = &'b Branch>) -> Vec<String> {
-    let rest = branches.into_iter().map(|branch| branch.name.clone()).filter(|name| *name != default.name);
+    let rest = branches
+        .into_iter()
+        .map(|branch| branch.name.clone())
+        .filter(|name| *name != default.name);
     std::iter::once(default.name.clone()).chain(rest).collect()
 }
 
 /// Branch `id`'s name in `names`, else [`UNKNOWN_BRANCH`].
 pub(crate) fn name_in(names: Option<&HashMap<String, String>>, id: &str) -> String {
-    names.and_then(|names| names.get(id)).cloned().unwrap_or_else(|| UNKNOWN_BRANCH.to_string())
+    names
+        .and_then(|names| names.get(id))
+        .cloned()
+        .unwrap_or_else(|| UNKNOWN_BRANCH.to_string())
 }
 
 /// One repository's branch names by id, as one branch listing read them.
@@ -119,7 +136,14 @@ pub(crate) struct Named {
 /// The (repository, branch id) pairs `mrs` show: each one's source and target. A `Vec`, not a lazy iterator, so a
 /// handler holding it across an await stays `Send` for axum.
 pub(crate) fn ends_of<'m>(mrs: impl IntoIterator<Item = &'m MergeRequest>) -> Vec<(&'m str, &'m str)> {
-    mrs.into_iter().flat_map(|mr| [(mr.repository.as_str(), mr.source_branch.as_str()), (mr.repository.as_str(), mr.target_branch.as_str())]).collect()
+    mrs.into_iter()
+        .flat_map(|mr| {
+            [
+                (mr.repository.as_str(), mr.source_branch.as_str()),
+                (mr.repository.as_str(), mr.target_branch.as_str()),
+            ]
+        })
+        .collect()
 }
 
 /// Adds to `names`, the names a cut listing of `repo` holds, each branch id of `ids` it lacks, read by id, all at once.
@@ -164,26 +188,37 @@ pub(crate) async fn names_by_repository<'r>(
     for (repository, id) in shown {
         wanted.entry(repository).or_default().push(id);
     }
-    let reads = wanted.into_iter().filter_map(|(hex, ids)| Some((hex, ids, RepositoryId::parse(hex)?))).map(|(hex, ids, id)| async move {
-        let listed = async {
-            let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
-            let listing = repo.branches().await?;
-            let mut names = names(&listing.entries);
-            let absent = if listing.cut { name_past_the_cut(&repo, &mut names, ids).await } else { HashSet::new() };
-            Ok::<_, BrowseError>(Named { names, cut: listing.cut, absent })
-        };
-        match listed.await {
-            Ok(named) => Some((hex.to_string(), named)),
-            Err(BrowseError::NotFound) => {
-                tracing::info!("repository {hex} of a shown merge request is not found");
-                None
+    let reads = wanted
+        .into_iter()
+        .filter_map(|(hex, ids)| Some((hex, ids, RepositoryId::parse(hex)?)))
+        .map(|(hex, ids, id)| async move {
+            let listed = async {
+                let repo = Repo::open(portal, Some(session), id, Instant::now()).await?;
+                let listing = repo.branches().await?;
+                let mut names = names(&listing.entries);
+                let absent = if listing.cut {
+                    name_past_the_cut(&repo, &mut names, ids).await
+                } else {
+                    HashSet::new()
+                };
+                Ok::<_, BrowseError>(Named {
+                    names,
+                    cut: listing.cut,
+                    absent,
+                })
+            };
+            match listed.await {
+                Ok(named) => Some((hex.to_string(), named)),
+                Err(BrowseError::NotFound) => {
+                    tracing::info!("repository {hex} of a shown merge request is not found");
+                    None
+                }
+                Err(error) => {
+                    read_budget::failed(&format!("the branches of repository {hex}"), &error);
+                    None
+                }
             }
-            Err(error) => {
-                read_budget::failed(&format!("the branches of repository {hex}"), &error);
-                None
-            }
-        }
-    });
+        });
     futures::future::join_all(reads).await.into_iter().flatten().collect()
 }
 

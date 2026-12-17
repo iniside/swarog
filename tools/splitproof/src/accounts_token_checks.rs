@@ -71,21 +71,47 @@ where
         let code = probe().await?;
         last = Some(code);
         if code == 401 {
-            return Ok(Refusal { refused: true, last, after });
+            return Ok(Refusal {
+                refused: true,
+                last,
+                after,
+            });
         }
         tokio::time::sleep(PROBE_GAP).await;
     }
-    Ok(Refusal { refused: false, last, after })
+    Ok(Refusal {
+        refused: false,
+        last,
+        after,
+    })
 }
 
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[TK0{tag}] token mechanism pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[TK0{tag}] token mechanism pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let email = format!("tk-{nonce}@test.local");
     let login_url = format!("{front}/accounts/login");
@@ -108,7 +134,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             && dev_token.split('.').count() == 3
             && dev_me_code == 200
             && field(&dev_me, "user_id") == pid,
-        format!("register={reg_code} pid={pid} login={dev_code} me={dev_me_code} me_pid={:?}", field(&dev_me, "user_id")),
+        format!(
+            "register={reg_code} pid={pid} login={dev_code} me={dev_me_code} me_pid={:?}",
+            field(&dev_me, "user_id")
+        ),
     );
     if pid.is_empty() || dev_me_code != 200 {
         bail!("fixture: no live dev-client user for the TK pass (register {reg_code}, me {dev_me_code})");
@@ -132,32 +161,42 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // redirect URI, which this op-path login never uses.
     let display = format!("Tk {nonce}");
     let (page_code, page) = fetch(admin, &format!("{front}{CLIENTS_PAGE}")).await?;
-    let Some(create_url) = attr_values(&page, "hx-get").into_iter().find(|u| u.starts_with("/admin/_action/accounts/create-client")) else {
-        bail!("no accounts/create-client on {CLIENTS_PAGE}: status {page_code}: {}", cut(&page));
+    let Some(create_url) = attr_values(&page, "hx-get")
+        .into_iter()
+        .find(|u| u.starts_with("/admin/_action/accounts/create-client"))
+    else {
+        bail!(
+            "no accounts/create-client on {CLIENTS_PAGE}: status {page_code}: {}",
+            cut(&page)
+        );
     };
     let form = open(admin, front, &create_url).await?;
     let mut fields = vec![("display_name".to_string(), display.clone())];
-    let public_grants =
-        accountsapi::grant_types::ALL.into_iter().filter(|g| *g != accountsapi::grant_types::CLIENT_CREDENTIALS);
+    let public_grants = accountsapi::grant_types::ALL
+        .into_iter()
+        .filter(|g| *g != accountsapi::grant_types::CLIENT_CREDENTIALS);
     fields.extend(public_grants.map(|g| ("grant_types".to_string(), g.to_string())));
-    fields.push(("redirect_uris".to_string(), "http://127.0.0.1:9/tk/callback".to_string()));
+    fields.push((
+        "redirect_uris".to_string(),
+        "http://127.0.0.1:9/tk/callback".to_string(),
+    ));
     let created = post(admin, front, "create-client", &form, fields).await?;
     let client_id = created.1.rsplit(' ').next().unwrap_or_default().to_string();
-    let held: Option<String> = sqlx::query_scalar("SELECT client_id FROM accounts.oidc_clients WHERE display_name = $1")
-        .bind(&display)
-        .fetch_optional(pool)
-        .await
-        .context("read the created client")?;
+    let held: Option<String> =
+        sqlx::query_scalar("SELECT client_id FROM accounts.oidc_clients WHERE display_name = $1")
+            .bind(&display)
+            .fetch_optional(pool)
+            .await
+            .context("read the created client")?;
     let (own_code, own) = post_json(ctx, &login_url, login(&client_id)).await?;
     let own_token = field(&own, "token");
-    let own_family: Option<String> = sqlx::query_scalar(
-        "SELECT id::text FROM accounts.token_families WHERE user_id::text = $1 AND client_id = $2",
-    )
-    .bind(&pid)
-    .bind(&client_id)
-    .fetch_optional(pool)
-    .await
-    .context("read the created client's family")?;
+    let own_family: Option<String> =
+        sqlx::query_scalar("SELECT id::text FROM accounts.token_families WHERE user_id::text = $1 AND client_id = $2")
+            .bind(&pid)
+            .bind(&client_id)
+            .fetch_optional(pool)
+            .await
+            .context("read the created client's family")?;
     let (own_me_code, own_me) = accounts_me(ctx, front, &own_token).await?;
     p.check(
         &format!("[TK3{tag}] a client created through the portal logs in: its bearer is accepted by /accounts/me"),
@@ -186,14 +225,39 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
         .into_iter()
         .find(|u| u.starts_with("/admin/_action/accounts/delete-client?") && u.contains(&client_id))
     else {
-        bail!("no accounts/delete-client in {client_id}'s row menu: status {menu_code}: {}", cut(&menu));
+        bail!(
+            "no accounts/delete-client in {client_id}'s row menu: status {menu_code}: {}",
+            cut(&menu)
+        );
     };
     let form = open(admin, front, &delete_url).await?;
-    let deleted = post(admin, front, "delete-client", &form, vec![("_confirm".to_string(), client_id.clone())]).await?;
+    let deleted = post(
+        admin,
+        front,
+        "delete-client",
+        &form,
+        vec![("_confirm".to_string(), client_id.clone())],
+    )
+    .await?;
     let since = Instant::now();
-    let client_rows = count(pool, "SELECT count(*) FROM accounts.oidc_clients WHERE client_id = $1", &client_id).await?;
-    let client_families = count(pool, "SELECT count(*) FROM accounts.token_families WHERE client_id = $1", &client_id).await?;
-    let client_revocations = count(pool, "SELECT count(*) FROM accounts.token_revocations WHERE client_id = $1", &client_id).await?;
+    let client_rows = count(
+        pool,
+        "SELECT count(*) FROM accounts.oidc_clients WHERE client_id = $1",
+        &client_id,
+    )
+    .await?;
+    let client_families = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE client_id = $1",
+        &client_id,
+    )
+    .await?;
+    let client_revocations = count(
+        pool,
+        "SELECT count(*) FROM accounts.token_revocations WHERE client_id = $1",
+        &client_id,
+    )
+    .await?;
     let own_me = until_refused(since, || async { Ok(accounts_me(ctx, front, &own_token).await?.0) }).await?;
     let (dev_after, _) = accounts_me(ctx, front, &dev_token).await?;
     p.check(
@@ -214,11 +278,20 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 
 /// The number of token families `pid` holds.
 async fn user_families(pool: &PgPool, pid: &str) -> Result<i64> {
-    count(pool, "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1", pid).await
+    count(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1",
+        pid,
+    )
+    .await
 }
 
 async fn count(pool: &PgPool, sql: &'static str, a: &str) -> Result<i64> {
-    sqlx::query_scalar(sql).bind(a).fetch_one(pool).await.with_context(|| format!("count: {sql}"))
+    sqlx::query_scalar(sql)
+        .bind(a)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("count: {sql}"))
 }
 
 /// One opened modal's `_csrf` and `_form` instance id.
@@ -231,10 +304,21 @@ struct Opened {
 async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened> {
     let (code, html) = fetch(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&html);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open {url}: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&html));
+        bail!(
+            "open {url}: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&html)
+        );
     }
     Ok(Opened { csrf, form_id })
 }
@@ -242,16 +326,31 @@ async fn open(admin: &reqwest::Client, front: &str, url: &str) -> Result<Opened>
 /// POST the instance `o` to `accounts/{action}` with `fields` (a Multi field's key repeated),
 /// returning to the clients page, then follow the PRG's `Location` and read the flash toast.
 /// Answers (status, toast text); without a `Location` the text is the answer's own.
-async fn post(admin: &reqwest::Client, front: &str, action: &str, o: &Opened, fields: Vec<(String, String)>) -> Result<(u16, String)> {
+async fn post(
+    admin: &reqwest::Client,
+    front: &str,
+    action: &str,
+    o: &Opened,
+    fields: Vec<(String, String)>,
+) -> Result<(u16, String)> {
     let mut form = vec![
         ("_csrf".to_string(), o.csrf.clone()),
         ("_form".to_string(), o.form_id.clone()),
         ("_return".to_string(), CLIENTS_PAGE.to_string()),
     ];
     form.extend(fields);
-    let r = patient(|| admin.post(format!("{front}/admin/_action/accounts/{action}")).form(&form)).await?;
+    let r = patient(|| {
+        admin
+            .post(format!("{front}/admin/_action/accounts/{action}"))
+            .form(&form)
+    })
+    .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((status, text(&posted)));

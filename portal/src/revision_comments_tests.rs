@@ -33,13 +33,24 @@ fn full_sig(n: u8) -> Bytes {
 
 fn text_bytes(new: bool) -> Vec<u8> {
     (1..=20)
-        .map(|i| if new && i == 10 { "L10 new\n".to_string() } else { format!("l{i}\n") })
+        .map(|i| {
+            if new && i == 10 {
+                "L10 new\n".to_string()
+            } else {
+                format!("l{i}\n")
+            }
+        })
         .collect::<String>()
         .into_bytes()
 }
 
 fn modified(path: &str) -> RevisionDiffResponse {
-    let address = |n: u8| Some(Address { hash: Bytes::from(vec![n; 2]), context: Bytes::new() });
+    let address = |n: u8| {
+        Some(Address {
+            hash: Bytes::from(vec![n; 2]),
+            context: Bytes::new(),
+        })
+    };
     let change = DiffChange {
         path: path.to_string(),
         action: Action::Keep as i32,
@@ -48,7 +59,9 @@ fn modified(path: &str) -> RevisionDiffResponse {
         content_to: address(NEW),
         ..Default::default()
     };
-    RevisionDiffResponse { payload: Some(Payload::Change(change)) }
+    RevisionDiffResponse {
+        payload: Some(Payload::Change(change)),
+    }
 }
 
 struct Fixture {
@@ -77,7 +90,10 @@ async fn fixture() -> Fixture {
                 commit_message: "Fix fog".to_string(),
                 created_by: USER_ID.to_string(),
                 number: 3,
-                parent_self: Some(Parent { signature: full_sig(2), identifier: None }),
+                parent_self: Some(Parent {
+                    signature: full_sig(2),
+                    identifier: None,
+                }),
                 ..Default::default()
             },
         );
@@ -85,9 +101,17 @@ async fn fixture() -> Fixture {
         for (hash, new) in [(OLD, false), (NEW, true)] {
             let bytes = text_bytes(new);
             let size = bytes.len();
-            state
-                .blobs
-                .insert(vec![hash; 2], (Fragment { flags: 0, size_payload: size as _, size_content: size as _ }, bytes));
+            state.blobs.insert(
+                vec![hash; 2],
+                (
+                    Fragment {
+                        flags: 0,
+                        size_payload: size as _,
+                        size_content: size as _,
+                    },
+                    bytes,
+                ),
+            );
         }
     }
     let issuer = FakeIssuer::start().await;
@@ -110,13 +134,24 @@ async fn fixture() -> Fixture {
     let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
     let now = Instant::now();
     let expires = now + Duration::from_secs(900);
-    let login = Login { access_token: issuer.mint_login(), refresh_token: None, expires };
+    let login = Login {
+        access_token: issuer.mint_login(),
+        refresh_token: None,
+        expires,
+    };
     let session_cookie = random_token();
     let session = Session::new(USER_ID.to_string(), HANDLE.to_string(), login);
     let csrf = session.csrf.clone();
     portal.sessions.insert(session_cookie.clone(), session, expires, now);
     let app = router(portal).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    Fixture { _issuer: issuer, app, session_cookie, csrf, gateway, rev_hex }
+    Fixture {
+        _issuer: issuer,
+        app,
+        session_cookie,
+        csrf,
+        gateway,
+        rev_hex,
+    }
 }
 
 impl Fixture {
@@ -129,7 +164,12 @@ impl Fixture {
         if signed_in {
             request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.session_cookie));
         }
-        let response = self.app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
         let status = response.status();
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
         (status, String::from_utf8(body.to_vec()).unwrap())
@@ -141,9 +181,17 @@ impl Fixture {
         if signed_in {
             request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.session_cookie));
         }
-        let response = self.app.clone().oneshot(request.body(Body::from(form.to_string())).unwrap()).await.unwrap();
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::from(form.to_string())).unwrap())
+            .await
+            .unwrap();
         let status = response.status();
-        let location = response.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_string());
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|l| l.to_str().unwrap().to_string());
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
         (status, location, String::from_utf8(body.to_vec()).unwrap())
     }
@@ -162,9 +210,14 @@ fn after_row<'a>(body: &'a str, text: &str) -> &'a str {
 }
 
 fn above<'a>(body: &'a str, class: &str) -> &'a str {
-    let Some(start) = body.find(&format!(r#"<div class="above {class}">"#)) else { return "" };
+    let Some(start) = body.find(&format!(r#"<div class="above {class}">"#)) else {
+        return "";
+    };
     let rest = &body[start + 1..];
-    let end = [rest.find(r#"<div class="above "#), rest.find(r#"<table class="dv">"#)].into_iter().flatten().min();
+    let end = [rest.find(r#"<div class="above "#), rest.find(r#"<table class="dv">"#)]
+        .into_iter()
+        .flatten()
+        .min();
     &body[start..start + 1 + end.unwrap_or(rest.len())]
 }
 
@@ -175,29 +228,54 @@ async fn line_file_and_reply_comments_render_and_post_with_303_and_no_mark_viewe
 
     let (status, body) = f.get(&rev_path, true).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(!body.contains("Mark viewed") && !body.contains("/files/viewed"), "{body}");
+    assert!(
+        !body.contains("Mark viewed") && !body.contains("/files/viewed"),
+        "{body}"
+    );
     assert!(!body.contains("Resolve thread"), "{body}");
     assert!(body.contains("Comment on file"), "{body}");
     assert!(body.contains(r#"&line=10&side=new#c">comment</a>"#), "{body}");
 
-    let (status, form_body) = f.get(&format!("{rev_path}?file={}&line=10&side=new", encoded("src/a.txt")), true).await;
+    let (status, form_body) = f
+        .get(
+            &format!("{rev_path}?file={}&line=10&side=new", encoded("src/a.txt")),
+            true,
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{form_body}");
-    assert!(form_body.contains(&format!(r#"action="{}/comment""#, rev_path.replace('/', "&#x2f;"))), "{form_body}");
-    assert!(form_body.contains(r#"name="line" value="10""#) && form_body.contains(r#"name="side" value="new""#), "{form_body}");
+    assert!(
+        form_body.contains(&format!(r#"action="{}/comment""#, rev_path.replace('/', "&#x2f;"))),
+        "{form_body}"
+    );
+    assert!(
+        form_body.contains(r#"name="line" value="10""#) && form_body.contains(r#"name="side" value="new""#),
+        "{form_body}"
+    );
 
     let (status, location, body) = f
         .post_comment(
-            &format!("csrf={}&file={}&line=10&side=new&body=Line+note", f.csrf, encoded("src/a.txt")),
+            &format!(
+                "csrf={}&file={}&line=10&side=new&body=Line+note",
+                f.csrf,
+                encoded("src/a.txt")
+            ),
             true,
         )
         .await;
     assert_eq!((status, body.as_str()), (StatusCode::SEE_OTHER, ""));
     let line_location = location.expect("303 Location");
-    let line_root_id = line_location.strip_prefix(&format!("{rev_path}#c-")).expect("thread anchor").to_string();
+    let line_root_id = line_location
+        .strip_prefix(&format!("{rev_path}#c-"))
+        .expect("thread anchor")
+        .to_string();
 
     let (status, location, _) = f
         .post_comment(
-            &format!("csrf={}&file={}&line=0&side=&body=File+note", f.csrf, encoded("src/a.txt")),
+            &format!(
+                "csrf={}&file={}&line=0&side=&body=File+note",
+                f.csrf,
+                encoded("src/a.txt")
+            ),
             true,
         )
         .await;
@@ -205,7 +283,10 @@ async fn line_file_and_reply_comments_render_and_post_with_303_and_no_mark_viewe
     assert!(location.unwrap().starts_with(&format!("{rev_path}#c-")));
 
     let (status, location, _) = f
-        .post_comment(&format!("csrf={}&thread_root={line_root_id}&body=Reply+note", f.csrf), true)
+        .post_comment(
+            &format!("csrf={}&thread_root={line_root_id}&body=Reply+note", f.csrf),
+            true,
+        )
         .await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(location.as_deref(), Some(line_location.as_str()));
@@ -217,9 +298,15 @@ async fn line_file_and_reply_comments_render_and_post_with_303_and_no_mark_viewe
     assert!(row.contains("Line note") && row.contains("Reply note"), "{row}");
     assert!(row.contains(&format!(r#"id="c-{line_root_id}""#)), "{row}");
     assert!(row.contains(r#"placeholder="Reply""#), "{row}");
-    assert!(!row.contains("Resolve thread"), "revision comments have no resolve button: {row}");
+    assert!(
+        !row.contains("Resolve thread"),
+        "revision comments have no resolve button: {row}"
+    );
     assert!(above(&body, "file-level").contains("File note"), "{body}");
-    assert!(!body.contains("Mark viewed") && !body.contains("/files/viewed"), "{body}");
+    assert!(
+        !body.contains("Mark viewed") && !body.contains("/files/viewed"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -252,14 +339,20 @@ async fn anonymous_visitors_skip_revision_comments_and_see_no_forms_or_mark_view
         .count();
 
     let (status, body) = f
-        .get(&format!("{}?file={}&line=10&side=new", f.rev_path(), encoded("src/a.txt")), false)
+        .get(
+            &format!("{}?file={}&line=10&side=new", f.rev_path(), encoded("src/a.txt")),
+            false,
+        )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!body.contains("Secret comment"), "{body}");
     assert!(!body.contains("Comment on file"), "{body}");
     assert!(!body.contains(">comment</a>"), "{body}");
     assert!(!body.contains(r#"id="c""#), "{body}");
-    assert!(!body.contains("Mark viewed") && !body.contains("/files/viewed"), "{body}");
+    assert!(
+        !body.contains("Mark viewed") && !body.contains("/files/viewed"),
+        "{body}"
+    );
     assert!(!body.contains("Leave a comment on this revision"), "{body}");
 
     let after = f
@@ -284,12 +377,17 @@ async fn missing_or_bad_csrf_on_revision_comment_is_refused_before_any_gateway_c
         .await;
     assert_eq!((status, location), (StatusCode::FORBIDDEN, None));
 
-    let (status, _, _) = f
-        .post_comment(&format!("csrf={}&body=Hi", f.csrf), false)
-        .await;
-    assert!(status.is_client_error() || status.is_redirection(), "anonymous POST rejected: {status}");
+    let (status, _, _) = f.post_comment(&format!("csrf={}&body=Hi", f.csrf), false).await;
+    assert!(
+        status.is_client_error() || status.is_redirection(),
+        "anonymous POST rejected: {status}"
+    );
 
-    assert_eq!(f.gateway.calls().len(), before, "no gateway call on CSRF/session refusal");
+    assert_eq!(
+        f.gateway.calls().len(),
+        before,
+        "no gateway call on CSRF/session refusal"
+    );
 }
 
 #[tokio::test]
@@ -302,7 +400,10 @@ async fn failed_revision_comments_read_marks_page_stale_and_refused_post_rerende
     }
     let (status, stale_body) = f.get(&f.rev_path(), true).await;
     assert_eq!(status, StatusCode::OK, "{stale_body}");
-    assert!(stale_body.contains(STALE), "failed revision_comments marks page stale: {stale_body}");
+    assert!(
+        stale_body.contains(STALE),
+        "failed revision_comments marks page stale: {stale_body}"
+    );
     assert!(stale_body.contains("L10 new"), "diff still renders: {stale_body}");
 
     {
@@ -325,6 +426,9 @@ async fn failed_revision_comments_read_marks_page_stale_and_refused_post_rerende
         .post_comment(&format!("csrf={}&body=Kept+general", f.csrf), true)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert!(body.contains("This repository or revision could not be found."), "{body}");
+    assert!(
+        body.contains("This repository or revision could not be found."),
+        "{body}"
+    );
     assert!(body.contains("Kept general</textarea>"), "{body}");
 }

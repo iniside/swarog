@@ -12,8 +12,8 @@ use controlplane::order;
 use controlplane::{
     ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ContributionDecl, DataTable, Emphasis, FilterDef,
     FilterKind, InvokeCall, InvokeOutcome, Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo, PanelBody,
-    PanelQuery, Point, Primitive, Provider, Role, Row, SearchHit, SearchQuery, SortDir, Then, Timeline,
-    TimelineEntry, Tone, DEFAULT_PANEL_DEADLINE_MS,
+    PanelQuery, Point, Primitive, Provider, Role, Row, SearchHit, SearchQuery, SortDir, Then, Timeline, TimelineEntry,
+    Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
 use opsapi::Error;
 use sqlx::PgPool;
@@ -56,13 +56,17 @@ pub(crate) struct AuditAdmin {
 
 impl AuditAdmin {
     pub(crate) fn new(pool: PgPool) -> AuditAdmin {
-        AuditAdmin { store: Store::new(pool) }
+        AuditAdmin {
+            store: Store::new(pool),
+        }
     }
 
     async fn log(&self, req: &PanelQuery) -> Result<PanelBody, Error> {
         let search = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if search.is_some_and(|s| s.len() > MAX_NEEDLE_BYTES) {
-            return Err(Error::invalid(format!("{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the search is longer than {MAX_NEEDLE_BYTES} bytes"
+            )));
         }
         let topic = param(req, PARAM_TOPIC);
         if let Some(t) = topic {
@@ -72,11 +76,17 @@ impl AuditAdmin {
         }
         let actor = param(req, PARAM_ACTOR);
         if actor.is_some_and(|a| a.len() > MAX_ACTOR_BYTES) {
-            return Err(Error::invalid(format!("{MODULE}: the actor filter is longer than {MAX_ACTOR_BYTES} bytes")));
+            return Err(Error::invalid(format!(
+                "{MODULE}: the actor filter is longer than {MAX_ACTOR_BYTES} bytes"
+            )));
         }
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
         let filter = LogFilter { topic, actor, search };
-        let page = self.store.log_page(&filter, after, store::PAGE_SIZE).await.map_err(internal)?;
+        let page = self
+            .store
+            .log_page(&filter, after, store::PAGE_SIZE)
+            .await
+            .map_err(internal)?;
         let total = self.store.log_total(&filter).await.map_err(internal)?;
         let actors = self.store.actor_options().await.map_err(internal)?;
         Ok(log_body(page, total, actors))
@@ -85,7 +95,11 @@ impl AuditAdmin {
     /// The newest operator rows whatever the dashboard's range: the panel shows the latest
     /// activity, not a window.
     async fn activity(&self) -> Result<PanelBody, Error> {
-        let rows = self.store.recent_operator_actions(store::ACTIVITY_LIMIT).await.map_err(internal)?;
+        let rows = self
+            .store
+            .recent_operator_actions(store::ACTIVITY_LIMIT)
+            .await
+            .map_err(internal)?;
         Ok(activity_body(&rows))
     }
 }
@@ -281,7 +295,11 @@ pub(crate) fn log_body(page: LogPage, total: i64, actors: Vec<String>) -> PanelB
             total: Some(total.max(0) as u64),
         },
         filters: vec![
-            select(PARAM_TOPIC, "Topic", store::topic_options().iter().map(|t| t.to_string()).collect()),
+            select(
+                PARAM_TOPIC,
+                "Topic",
+                store::topic_options().iter().map(|t| t.to_string()).collect(),
+            ),
             select(PARAM_ACTOR, "Actor", actors),
             FilterDef {
                 key: PARAM_TIME.to_string(),
@@ -345,29 +363,27 @@ pub(crate) fn manifest() -> Manifest {
                 readonly: None,
             },
         ],
-        actions: vec![
-            ActionDecl {
-                id: LOG_OPEN.to_string(),
-                point: ActionPoint::PanelTool(ACTIVITY.to_string()),
-                label: TITLE.to_string(),
-                icon: "right".to_string(),
-                order: 10,
-                danger: false,
-                multi: false,
-                min_role: Role::Viewer,
-                then: Then::Link(Link::Page {
-                    module: MODULE.to_string(),
-                    page: PAGE.to_string(),
-                    params: BTreeMap::new(),
-                }),
-                implemented: true,
-                emphasis: Emphasis::Ghost,
-                trailing_icon: true,
-                icon_only: false,
-                when_empty: false,
-                prepare: false,
-            },
-        ],
+        actions: vec![ActionDecl {
+            id: LOG_OPEN.to_string(),
+            point: ActionPoint::PanelTool(ACTIVITY.to_string()),
+            label: TITLE.to_string(),
+            icon: "right".to_string(),
+            order: 10,
+            danger: false,
+            multi: false,
+            min_role: Role::Viewer,
+            then: Then::Link(Link::Page {
+                module: MODULE.to_string(),
+                page: PAGE.to_string(),
+                params: BTreeMap::new(),
+            }),
+            implemented: true,
+            emphasis: Emphasis::Ghost,
+            trailing_icon: true,
+            icon_only: false,
+            when_empty: false,
+            prepare: false,
+        }],
         search: Vec::new(),
         writes: false,
     }
@@ -400,4 +416,3 @@ impl Provider for AuditAdmin {
 #[cfg(test)]
 #[path = "admin_tests.rs"]
 mod tests;
-

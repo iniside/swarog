@@ -8,8 +8,8 @@ use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use trackerapi::{
-    StepEvent, StepEventPage, StepExtension, MAX_STEP_DETAIL_BYTES, MAX_STEP_EXIT_CODE, MAX_STEP_EXTENSIONS, MAX_STEP_STATE_BYTES,
-    MAX_STEP_VALUE_BYTES, MAX_STEP_WHY_BYTES, STEP_COMMANDS, STEP_EXTENSION_KINDS, WRITE,
+    StepEvent, StepEventPage, StepExtension, MAX_STEP_DETAIL_BYTES, MAX_STEP_EXIT_CODE, MAX_STEP_EXTENSIONS,
+    MAX_STEP_STATE_BYTES, MAX_STEP_VALUE_BYTES, MAX_STEP_WHY_BYTES, STEP_COMMANDS, STEP_EXTENSION_KINDS, WRITE,
 };
 
 use crate::items::{check_handles, check_model, id_of, purged, MAY_NOT_WRITE, UNKNOWN_ITEM};
@@ -52,7 +52,9 @@ pub(crate) fn check_step_event(write: &RecordStepEvent) -> Result<String, Error>
         return Err(Error::invalid(format!("exit_code: 0 to {MAX_STEP_EXIT_CODE}")));
     }
     if write.state.len() > MAX_STEP_STATE_BYTES || write.state.chars().any(char::is_control) {
-        return Err(Error::invalid(format!("state: at most {MAX_STEP_STATE_BYTES} bytes, no control character")));
+        return Err(Error::invalid(format!(
+            "state: at most {MAX_STEP_STATE_BYTES} bytes, no control character"
+        )));
     }
     if !write.detail.is_object() {
         return Err(Error::invalid(DETAIL_NOT_OBJECT));
@@ -62,14 +64,19 @@ pub(crate) fn check_step_event(write: &RecordStepEvent) -> Result<String, Error>
     }
     let detail = write.detail.to_string();
     if detail.len() > MAX_STEP_DETAIL_BYTES {
-        return Err(Error::invalid(format!("detail: at most {MAX_STEP_DETAIL_BYTES} bytes of JSON")));
+        return Err(Error::invalid(format!(
+            "detail: at most {MAX_STEP_DETAIL_BYTES} bytes of JSON"
+        )));
     }
     if write.extensions.len() > MAX_STEP_EXTENSIONS {
         return Err(Error::invalid(format!("extensions: at most {MAX_STEP_EXTENSIONS}")));
     }
     for (i, ext) in write.extensions.iter().enumerate() {
         if !STEP_EXTENSION_KINDS.contains(&ext.kind.as_str()) {
-            return Err(Error::invalid(format!("extensions[{i}].kind: one of {}", STEP_EXTENSION_KINDS.join(", "))));
+            return Err(Error::invalid(format!(
+                "extensions[{i}].kind: one of {}",
+                STEP_EXTENSION_KINDS.join(", ")
+            )));
         }
         if ext.value.is_empty() || ext.value.len() > MAX_STEP_VALUE_BYTES || ext.value.chars().any(char::is_control) {
             return Err(Error::invalid(format!(
@@ -88,13 +95,19 @@ pub(crate) fn check_step_event(write: &RecordStepEvent) -> Result<String, Error>
 }
 
 impl Projects {
-    pub(crate) async fn item_record_step_event(&self, caller: Principal, write: RecordStepEvent) -> Result<StepEvent, Error> {
+    pub(crate) async fn item_record_step_event(
+        &self,
+        caller: Principal,
+        write: RecordStepEvent,
+    ) -> Result<StepEvent, Error> {
         let detail = check_step_event(&write)?;
         let (project, held, item) = self.readable_item(&caller, &write.key).await?;
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let obo = id_of(&on_behalf_of);
         let kinds: Vec<&str> = write.extensions.iter().map(|e| e.kind.as_str()).collect();
         let values: Vec<&str> = write.extensions.iter().map(|e| e.value.as_str()).collect();
@@ -125,11 +138,19 @@ impl Projects {
         let detail_out: Option<String> = row.get(1);
         match answer.as_str() {
             "ok" => {}
-            "purged" => return Err(purged(&detail_out.unwrap_or_default(), &caller, &[("on_behalf_of", &obo)])),
+            "purged" => {
+                return Err(purged(
+                    &detail_out.unwrap_or_default(),
+                    &caller,
+                    &[("on_behalf_of", &obo)],
+                ))
+            }
             "gone" => return Err(Error::not_found(UNKNOWN_ITEM)),
             other => {
                 tracing::error!(answer = %other, "tracker: a step event write answered an unknown status");
-                return Err(Error::internal("tracker: a step event write answered an unknown status"));
+                return Err(Error::internal(
+                    "tracker: a step event write answered an unknown status",
+                ));
             }
         }
         let id: i64 = row.get(2);
@@ -143,7 +164,10 @@ impl Projects {
             state: write.state,
             detail: write.detail,
             extensions: write.extensions,
-            recorded_by: handles.get(&caller.id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            recorded_by: handles
+                .get(&caller.id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
             on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
             model: write.model,
             at: row.get(3),
@@ -183,7 +207,10 @@ impl Projects {
         let fetched = limit + 1;
         let rows = self
             .pipe
-            .query(sql, &[(&item.id, Type::TEXT), (&before, Type::INT8), (&fetched, Type::INT8)])
+            .query(
+                sql,
+                &[(&item.id, Type::TEXT), (&before, Type::INT8), (&fetched, Type::INT8)],
+            )
             .await
             .map_err(internal)?;
         let mut rows: Vec<EventRow> = rows
@@ -221,9 +248,16 @@ impl Projects {
         let mut extensions: HashMap<i64, Vec<StepExtension>> = HashMap::new();
         for r in &ext_rows {
             let event: i64 = r.get(0);
-            extensions.entry(event).or_default().push(StepExtension { kind: r.get(1), value: r.get(2), why: r.get(3) });
+            extensions.entry(event).or_default().push(StepExtension {
+                kind: r.get(1),
+                value: r.get(2),
+                why: r.get(3),
+            });
         }
-        let users: Vec<String> = rows.iter().flat_map(|r| r.actor.iter().chain(r.on_behalf_of.iter()).cloned()).collect();
+        let users: Vec<String> = rows
+            .iter()
+            .flat_map(|r| r.actor.iter().chain(r.on_behalf_of.iter()).cloned())
+            .collect();
         let handles = self.handles(users).await?;
         let handle_of = |id: &Option<String>| id.as_ref().and_then(|id| handles.get(id).cloned()).unwrap_or_default();
         let mut events = Vec::with_capacity(rows.len());

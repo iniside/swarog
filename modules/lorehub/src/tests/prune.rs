@@ -2,9 +2,9 @@
 //! subscription `init` registers.
 
 use super::*;
-use bus::{AnyTx, Delivery, TxHandler};
 use crate::prune::{prune, PruneHandler, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB};
 use crate::store::CREATE_INTENT;
+use bus::{AnyTx, Delivery, TxHandler};
 
 /// A migrated pool and a context over a real durable plane on which `init` ran, with every
 /// earlier `scheduler.fired` already delivered; `None` without a local Postgres.
@@ -12,11 +12,25 @@ async fn wired_for_delivery() -> Option<(PgPool, Context, asyncevents::testing::
     let pool = test_pool().await?;
     let dsn = std::env::var("DATABASE_URL")
         .unwrap_or_else(|_| "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable".into());
-    asyncevents::Plane::new(pool.clone(), dsn).unwrap().migrate().await.unwrap();
-    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    asyncevents::Plane::new(pool.clone(), dsn)
+        .unwrap()
+        .migrate()
+        .await
+        .unwrap();
+    Lorehub::with_env(login_env())
+        .migrate(&Context::with_db(pool.clone()))
+        .await
+        .unwrap();
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
-    let module = init_on(&ctx, FakeCatalog::new([]), login_env(), Arc::new(Unused), Arc::new(Unused)).unwrap();
+    let module = init_on(
+        &ctx,
+        FakeCatalog::new([]),
+        login_env(),
+        Arc::new(Unused),
+        Arc::new(Unused),
+    )
+    .unwrap();
     // A retained fire of this schedule from another run must not land after the seeding.
     while transport.deliver_all().await.unwrap() > 0 {}
     Some((pool, ctx, transport, module))
@@ -27,7 +41,10 @@ async fn wired_for_delivery() -> Option<(PgPool, Context, asyncevents::testing::
 async fn fire(ctx: &Context, pool: &PgPool, transport: &asyncevents::testing::TestTransport, name: &str) {
     let mut tx = pool.begin().await.unwrap();
     let fired = schedulerevents::Fired { name: name.into() };
-    ctx.bus().emit_tx(AnyTx::new(&mut *tx), &schedulerevents::FIRED, &fired).await.unwrap();
+    ctx.bus()
+        .emit_tx(AnyTx::new(&mut *tx), &schedulerevents::FIRED, &fired)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     for _ in 0..500 {
         match transport.deliver_all().await.unwrap() {
@@ -70,18 +87,26 @@ async fn assert_unpoisoned(pool: &PgPool) {
     .await
     .unwrap();
     assert_eq!(state, "active");
-    assert_eq!(failures, 0, "the prune must not have failed; last_error = {last_error:?}");
+    assert_eq!(
+        failures, 0,
+        "the prune must not have failed; last_error = {last_error:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
-    let Some((pool, ctx, transport, _module)) = wired_for_delivery().await else { return };
+    let Some((pool, ctx, transport, _module)) = wired_for_delivery().await else {
+        return;
+    };
     let repository: RepositoryId = rand::random();
     let old = seed(&pool, &repository, 91).await;
     let young = seed(&pool, &repository, 89).await;
 
     fire(&ctx, &pool, &transport, schedulerevents::schedule_names::AUDIT_PRUNE).await;
-    assert!(kept(&pool, old).await, "another schedule's fire must not prune lorehub.events");
+    assert!(
+        kept(&pool, old).await,
+        "another schedule's fire must not prune lorehub.events"
+    );
 
     fire(&ctx, &pool, &transport, PRUNE_SCHEDULE_NAME).await;
     assert!(!kept(&pool, old).await, "the 91-day-old row must go");
@@ -108,7 +133,10 @@ async fn a_prune_fire_deletes_only_rows_older_than_ninety_days() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statement() {
     let Some(pool) = test_pool().await else { return };
-    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env())
+        .migrate(&Context::with_db(pool.clone()))
+        .await
+        .unwrap();
     let seeded = PRUNE_BATCH * 2 + 7;
     let repository: RepositoryId = rand::random();
 
@@ -144,9 +172,18 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
     .await
     .unwrap();
 
-    let payload = serde_json::to_vec(&schedulerevents::Fired { name: PRUNE_SCHEDULE_NAME.into() }).unwrap();
+    let payload = serde_json::to_vec(&schedulerevents::Fired {
+        name: PRUNE_SCHEDULE_NAME.into(),
+    })
+    .unwrap();
     PruneHandler
-        .call(Delivery { event_id: "lore-prune-probe-event", tx: AnyTx::new(&mut *tx) }, payload)
+        .call(
+            Delivery {
+                event_id: "lore-prune-probe-event",
+                tx: AnyTx::new(&mut *tx),
+            },
+            payload,
+        )
         .await
         .expect("the prune must answer Ok");
 
@@ -163,30 +200,45 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
         counts.len() >= 3,
         "{seeded} stale rows at {PRUNE_BATCH} per statement take at least 3 statements; got {counts:?}"
     );
-    assert!(counts.iter().all(|n| *n <= PRUNE_BATCH), "no statement deletes more than PRUNE_BATCH rows; got {counts:?}");
-    assert!(*counts.last().unwrap() < PRUNE_BATCH, "the loop ends on a short batch; got {counts:?}");
+    assert!(
+        counts.iter().all(|n| *n <= PRUNE_BATCH),
+        "no statement deletes more than PRUNE_BATCH rows; got {counts:?}"
+    );
+    assert!(
+        *counts.last().unwrap() < PRUNE_BATCH,
+        "the loop ends on a short batch; got {counts:?}"
+    );
     assert_eq!(left, 0, "every stale row goes in the one fire; got {counts:?}");
     tx.rollback().await.unwrap();
 }
-
 
 /// An expired intent goes unless its repository's row is pending, which a later register repeat
 /// settles through it; a live intent stays. Run in one transaction that is rolled back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
     let Some(pool) = test_pool().await else { return };
-    Lorehub::with_env(login_env()).migrate(&Context::with_db(pool.clone())).await.unwrap();
+    Lorehub::with_env(login_env())
+        .migrate(&Context::with_db(pool.clone()))
+        .await
+        .unwrap();
     let [lone, pending, granted, live]: [RepositoryId; 4] = rand::random();
 
     let mut tx = pool.begin().await.unwrap();
-    for (id, row) in [(&pending, Some(false)), (&granted, Some(true)), (&lone, None), (&live, None)] {
+    for (id, row) in [
+        (&pending, Some(false)),
+        (&granted, Some(true)),
+        (&lone, None),
+        (&live, None),
+    ] {
         if let Some(granted) = row {
-            sqlx::query("INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p1', $2)")
-                .bind(&id[..])
-                .bind(granted)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
+            sqlx::query(
+                "INSERT INTO lorehub.repositories (id, name, registered_by, granted) VALUES ($1, 'alpha', 'p1', $2)",
+            )
+            .bind(&id[..])
+            .bind(granted)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         }
         let minutes = if id == &live { 10 } else { -60 };
         sqlx::query(
@@ -201,9 +253,18 @@ async fn a_prune_fire_keeps_live_intents_and_those_of_pending_rows() {
         .unwrap();
     }
 
-    let payload = serde_json::to_vec(&schedulerevents::Fired { name: PRUNE_SCHEDULE_NAME.into() }).unwrap();
+    let payload = serde_json::to_vec(&schedulerevents::Fired {
+        name: PRUNE_SCHEDULE_NAME.into(),
+    })
+    .unwrap();
     PruneHandler
-        .call(Delivery { event_id: "lore-intent-prune-event", tx: AnyTx::new(&mut *tx) }, payload)
+        .call(
+            Delivery {
+                event_id: "lore-intent-prune-event",
+                tx: AnyTx::new(&mut *tx),
+            },
+            payload,
+        )
         .await
         .expect("the prune must answer Ok");
 

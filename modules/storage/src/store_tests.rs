@@ -5,21 +5,23 @@ use storageapi::{User, ACL_PRIVATE, MAX_OBJECTS_PER_OWNER};
 
 use crate::service::{decode_admin_cursor, encode_admin_cursor};
 use crate::service_tests::{rejected, Fixture, DB_LOCK};
-use crate::store::{
-    age_secs_sql, owner_lock_key, pipe_error, AdminObjectRow, CreateOutcome, COLUMN_CAPS, CREATE_SQL,
-};
+use crate::store::{age_secs_sql, owner_lock_key, pipe_error, AdminObjectRow, CreateOutcome, COLUMN_CAPS, CREATE_SQL};
 
 /// A pipe whose shared clients wait 60 s on a lock, so a test that holds one never races the
 /// default 250 ms `lock_timeout`.
 fn long_lock_pipe() -> pgpipe::Pipe {
-    pgpipe::Pipe::new(&testdb::dsn(), pgpipe::Config {
-        clients: 2,
-        tx_connections: 1,
-        connect_timeout: Duration::from_secs(10),
-        tx_wait_timeout: Duration::from_secs(10),
-        lock_timeout: Duration::from_secs(60),
-        statement_timeout: Duration::from_secs(60),
-    }).unwrap()
+    pgpipe::Pipe::new(
+        &testdb::dsn(),
+        pgpipe::Config {
+            clients: 2,
+            tx_connections: 1,
+            connect_timeout: Duration::from_secs(10),
+            tx_wait_timeout: Duration::from_secs(10),
+            lock_timeout: Duration::from_secs(60),
+            statement_timeout: Duration::from_secs(60),
+        },
+    )
+    .unwrap()
 }
 
 fn db_error(err: &pgpipe::Error) -> &pgpipe::tokio_postgres::error::DbError {
@@ -39,7 +41,10 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
         let definition: String = sqlx::query_scalar(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'storage.objects'::regclass AND conname = $1",
         ).bind(cap.constraint).fetch_one(f.pool()).await.unwrap();
-        assert!(definition.contains(&format!("octet_length({})", cap.what)), "{definition}");
+        assert!(
+            definition.contains(&format!("octet_length({})", cap.what)),
+            "{definition}"
+        );
         assert!(definition.contains(&format!("<= {}", cap.max_bytes)), "{definition}");
     }
     let checks: Vec<String> = sqlx::query_scalar(
@@ -47,21 +52,32 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
     ).fetch_all(f.pool()).await.unwrap();
     assert!(!checks.is_empty());
     for name in checks {
-        let (collection, key, value, expected) = if let Some(cap) = COLUMN_CAPS.iter().find(|cap| cap.constraint == name) {
-            let oversized = "x".repeat(cap.max_bytes + 1);
-            let (collection, key) = match cap.what {
-                "collection" => (oversized, "check".into()),
-                "key" => ("saves".into(), oversized),
-                other => panic!("missing CHECK fixture for {other}"),
+        let (collection, key, value, expected) =
+            if let Some(cap) = COLUMN_CAPS.iter().find(|cap| cap.constraint == name) {
+                let oversized = "x".repeat(cap.max_bytes + 1);
+                let (collection, key) = match cap.what {
+                    "collection" => (oversized, "check".into()),
+                    "key" => ("saves".into(), oversized),
+                    other => panic!("missing CHECK fixture for {other}"),
+                };
+                let service_error = crate::service::validate_address(&collection, &key).unwrap_err();
+                (collection, key, "{}".into(), service_error.msg)
+            } else if name == "storage_value_len_check" {
+                (
+                    "saves".into(),
+                    "check".into(),
+                    format!("[{}]", vec!["1e100"; 1400].join(",")),
+                    "value is too large once normalized as json".into(),
+                )
+            } else {
+                panic!("uncovered db_verdict length CHECK {name}");
             };
-            let service_error = crate::service::validate_address(&collection, &key).unwrap_err();
-            (collection, key, "{}".into(), service_error.msg)
-        } else if name == "storage_value_len_check" {
-            ("saves".into(), "check".into(), format!("[{}]", vec!["1e100"; 1400].join(",")), "value is too large once normalized as json".into())
-        } else {
-            panic!("uncovered db_verdict length CHECK {name}");
-        };
-        let err = f.svc.store.create_object(&f.owners[0], &collection, &key, &value, ACL_PRIVATE).await.unwrap_err();
+        let err = f
+            .svc
+            .store
+            .create_object(&f.owners[0], &collection, &key, &value, ACL_PRIVATE)
+            .await
+            .unwrap_err();
         let db = db_error(&err);
         assert_eq!(db.code().code(), "23514");
         assert_eq!(db.constraint(), Some(name.as_str()));
@@ -77,10 +93,21 @@ async fn column_caps_match_live_checks_and_reverse_mapping_excludes_normalized_v
 async fn unmapped_acl_check_is_internal_and_bad_requested_uuid_is_none() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
-    let err = f.svc.store.create_object(&f.owners[0], "saves", "key", "{}", "invalid").await.unwrap_err();
+    let err = f
+        .svc
+        .store
+        .create_object(&f.owners[0], "saves", "key", "{}", "invalid")
+        .await
+        .unwrap_err();
     assert_eq!(db_error(&err).constraint(), Some("storage_acl_check"));
     assert_eq!(pipe_error(err).status, Status::Internal);
-    assert!(f.svc.store.read_visible_object("bad-uuid", "saves", "key", &f.owners[0]).await.unwrap().is_none());
+    assert!(f
+        .svc
+        .store
+        .read_visible_object("bad-uuid", "saves", "key", &f.owners[0])
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(pipe_error(pgpipe::Error::Closed).status, Status::Internal);
     f.cleanup().await;
 }
@@ -99,7 +126,10 @@ async fn owner_cap_accepts_last_slot_rejects_next_and_does_not_block_cas() {
     assert_eq!(f.put(0, "last", "1", 1, "").await.unwrap().version, 2);
     assert_eq!(f.put(1, "separate-owner", "{}", 0, "").await.unwrap().version, 1);
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM storage.objects WHERE owner_id = $1::uuid")
-        .bind(&f.owners[0]).fetch_one(f.pool()).await.unwrap();
+        .bind(&f.owners[0])
+        .fetch_one(f.pool())
+        .await
+        .unwrap();
     assert_eq!(count, MAX_OBJECTS_PER_OWNER);
     f.svc.delete(f.id(0), "saves".into(), "last".into()).await.unwrap();
     assert_eq!(f.put(0, "replacement", "{}", 0, "").await.unwrap().version, 1);
@@ -113,9 +143,14 @@ async fn concurrent_cas_rechecks_version_after_waiting_on_the_row_lock() {
     f.put(0, "race", "0", 0, "").await.unwrap();
     let mut blocker = f.pool().begin().await.unwrap();
     let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *blocker).await.unwrap();
+        .fetch_one(&mut *blocker)
+        .await
+        .unwrap();
     sqlx::query("SELECT 1 FROM storage.objects WHERE owner_id = $1::uuid FOR UPDATE")
-        .bind(&f.owners[0]).execute(&mut *blocker).await.unwrap();
+        .bind(&f.owners[0])
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
     let first = f.put(0, "race", "1", 1, "");
     let second = f.put(0, "race", "2", 1, "");
     let unlock = async {
@@ -130,14 +165,25 @@ async fn concurrent_cas_rechecks_version_after_waiting_on_the_row_lock() {
             }
         }).await.expect("both CAS calls must wait on the held row");
         let holds: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND granted)")
-            .bind(pid).fetch_one(f.pool()).await.unwrap();
+            .bind(pid)
+            .fetch_one(f.pool())
+            .await
+            .unwrap();
         assert!(holds);
         blocker.commit().await.unwrap();
     };
     let (first, second, ()) = tokio::join!(first, second, unlock);
     let winner = match (first, second) {
-        (Ok(version), Err(err)) => { assert_eq!(version.version, 2); assert_eq!(err.status, Status::Conflict); "1" }
-        (Err(err), Ok(version)) => { assert_eq!(version.version, 2); assert_eq!(err.status, Status::Conflict); "2" }
+        (Ok(version), Err(err)) => {
+            assert_eq!(version.version, 2);
+            assert_eq!(err.status, Status::Conflict);
+            "1"
+        }
+        (Err(err), Ok(version)) => {
+            assert_eq!(version.version, 2);
+            assert_eq!(err.status, Status::Conflict);
+            "2"
+        }
         other => panic!("exactly one CAS must win: {other:?}"),
     };
     let actual = f.get(0, "race", "").await.unwrap();
@@ -152,10 +198,16 @@ async fn pipe_writes_map_lock_timeout_to_busy_and_checks_through_the_shared_verd
     f.put(0, "held", "0", 0, "").await.unwrap();
     let mut blocker = f.pool().begin().await.unwrap();
     sqlx::query("SELECT 1 FROM storage.objects WHERE owner_id = $1::uuid FOR UPDATE")
-        .bind(&f.owners[0]).execute(&mut *blocker).await.unwrap();
+        .bind(&f.owners[0])
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
     let busy = rejected(f.put(0, "held", "1", 1, "").await, Status::Unavailable);
     assert_eq!(busy.msg, "storage: object busy");
-    let busy = rejected(f.svc.delete(f.id(0), "saves".into(), "held".into()).await, Status::Unavailable);
+    let busy = rejected(
+        f.svc.delete(f.id(0), "saves".into(), "held".into()).await,
+        Status::Unavailable,
+    );
     assert_eq!(busy.msg, "storage: object busy");
     blocker.rollback().await.unwrap();
     let held = f.get(0, "held", "").await.unwrap();
@@ -175,8 +227,13 @@ async fn plant(f: &Fixture, n: usize, rows: &[(&str, &str, &str)]) {
             "INSERT INTO storage.objects (owner_id, collection, key, value, updated_at) \
              VALUES ($1::uuid, $2, $3, '{}'::jsonb, $4::timestamptz)",
         )
-        .bind(&f.owners[n]).bind(collection).bind(key).bind(at)
-        .execute(f.pool()).await.unwrap();
+        .bind(&f.owners[n])
+        .bind(collection)
+        .bind(key)
+        .bind(at)
+        .execute(f.pool())
+        .await
+        .unwrap();
     }
 }
 
@@ -202,15 +259,30 @@ async fn admin_page_walks_keyset_pages_through_ties_and_never_shows_another_owne
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
     let tie = "2020-01-03 00:00:00.000001+00";
-    plant(&f, 0, &[
-        ("b", "k1", tie), ("a", "k2", tie), ("a", "k1", tie), ("b", "k0", tie),
-        ("a", "old", "2020-01-01 00:00:00+00"), ("c", "new", "2020-01-04 00:00:00+00"),
-        ("a", "mid", "2020-01-02 12:00:00.5+00"),
-    ]).await;
+    plant(
+        &f,
+        0,
+        &[
+            ("b", "k1", tie),
+            ("a", "k2", tie),
+            ("a", "k1", tie),
+            ("b", "k0", tie),
+            ("a", "old", "2020-01-01 00:00:00+00"),
+            ("c", "new", "2020-01-04 00:00:00+00"),
+            ("a", "mid", "2020-01-02 12:00:00.5+00"),
+        ],
+    )
+    .await;
     // Another owner's rows sit newest and between the first owner's, sharing the tie.
     plant(&f, 1, &[("a", "k0", tie), ("a", "zz", "2020-01-05 00:00:00+00")]).await;
     let expected = [
-        ("c", "new"), ("a", "k1"), ("a", "k2"), ("b", "k0"), ("b", "k1"), ("a", "mid"), ("a", "old"),
+        ("c", "new"),
+        ("a", "k1"),
+        ("a", "k2"),
+        ("b", "k0"),
+        ("b", "k1"),
+        ("a", "mid"),
+        ("a", "old"),
     ];
     let keys = |rows: &[AdminObjectRow]| -> Vec<(String, String)> {
         rows.iter().map(|r| (r.collection.clone(), r.key.clone())).collect()
@@ -227,7 +299,10 @@ async fn admin_page_walks_keyset_pages_through_ties_and_never_shows_another_owne
     assert_eq!((keys(&rows), pages), (want, 1));
     // The other owner sees only its own two rows, newest first.
     let (rows, _) = walk(&f, &f.owners[1], 25).await;
-    assert_eq!(keys(&rows), vec![("a".to_string(), "zz".to_string()), ("a".to_string(), "k0".to_string())]);
+    assert_eq!(
+        keys(&rows),
+        vec![("a".to_string(), "zz".to_string()), ("a".to_string(), "k0".to_string())]
+    );
     let empty = f.svc.store.admin_page("not-a-uuid", None, 25).await.unwrap();
     assert!(empty.rows.is_empty() && empty.next_cursor.is_none());
     f.cleanup().await;
@@ -247,15 +322,25 @@ async fn admin_page_checksum_and_size_describe_the_read_back_text_and_used_bytes
     let mut total = 0;
     for row in &page.rows {
         let text = f.get(0, &row.key, &f.owners[0]).await.unwrap().value;
-        let hex: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let hex: String = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         assert_eq!(row.checksum, format!("sha256:{hex}"), "{text}");
         assert_eq!(row.bytes, text.len() as i64, "{text}");
         assert_eq!(row.collection, "saves");
-        assert!(row.updated_ago == "now" || row.updated_ago.ends_with(" min ago"), "{}", row.updated_ago);
+        assert!(
+            row.updated_ago == "now" || row.updated_ago.ends_with(" min ago"),
+            "{}",
+            row.updated_ago
+        );
         total += row.bytes;
     }
     // The normalized text differs from what was sent, so the size is not the caller's.
-    assert_ne!(page.rows.iter().find(|r| r.key == "one").unwrap().bytes, sent.len() as i64);
+    assert_ne!(
+        page.rows.iter().find(|r| r.key == "one").unwrap().bytes,
+        sent.len() as i64
+    );
     assert_eq!(f.svc.store.admin_used_bytes().await.unwrap() - before, total);
     f.cleanup().await;
 }
@@ -329,7 +414,10 @@ async fn wait_behind_owner_lock(pool: &sqlx::PgPool, holder: i32) {
 
 async fn owner_rows(f: &Fixture, n: usize) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM storage.objects WHERE owner_id = $1::uuid")
-        .bind(&f.owners[n]).fetch_one(f.pool()).await.unwrap()
+        .bind(&f.owners[n])
+        .fetch_one(f.pool())
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -337,8 +425,15 @@ async fn create_behind_the_sweeps_owner_lock_reads_the_tombstone_and_inserts_not
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::with_pipe(long_lock_pipe()).await;
     let mut sweep = f.pool().begin().await.unwrap();
-    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *sweep).await.unwrap();
-    f.svc.store.plant_purged_user_tx(&mut sweep, &f.owners[0], "Gone#0001").await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *sweep)
+        .await
+        .unwrap();
+    f.svc
+        .store
+        .plant_purged_user_tx(&mut sweep, &f.owners[0], "Gone#0001")
+        .await
+        .unwrap();
     f.svc.sweep_purged_users(&mut sweep).await.unwrap();
     let create = f.put(0, "late", "{}", 0, "");
     let release = async {
@@ -357,14 +452,28 @@ async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
     let mut tx = f.pool().begin().await.unwrap();
-    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     let (outcome, version): (String, Option<i64>) = sqlx::query_as(CREATE_SQL)
-        .bind(owner_lock_key(&f.owners[0])).bind(&f.owners[0]).bind("saves").bind("early").bind("{}")
-        .bind(ACL_PRIVATE).bind(MAX_OBJECTS_PER_OWNER)
-        .fetch_one(&mut *tx).await.unwrap();
+        .bind(owner_lock_key(&f.owners[0]))
+        .bind(&f.owners[0])
+        .bind("saves")
+        .bind("early")
+        .bind("{}")
+        .bind(ACL_PRIVATE)
+        .bind(MAX_OBJECTS_PER_OWNER)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(CreateOutcome::from_row(outcome, version), CreateOutcome::Created(1));
     let mut plant = f.pool().begin().await.unwrap();
-    f.svc.store.plant_purged_user_tx(&mut plant, &f.owners[0], "Gone#0001").await.unwrap();
+    f.svc
+        .store
+        .plant_purged_user_tx(&mut plant, &f.owners[0], "Gone#0001")
+        .await
+        .unwrap();
     plant.commit().await.unwrap();
     let mut sweep = f.pool().begin().await.unwrap();
     let swept = f.svc.sweep_purged_users(&mut sweep);
@@ -376,8 +485,12 @@ async fn sweep_behind_a_creates_owner_lock_deletes_the_created_row() {
     swept.unwrap();
     sweep.commit().await.unwrap();
     assert_eq!(owner_rows(&f, 0).await, 0);
-    let stamped: bool = sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_users WHERE user_id = $1::uuid")
-        .bind(&f.owners[0]).fetch_one(f.pool()).await.unwrap();
+    let stamped: bool =
+        sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM storage.purged_users WHERE user_id = $1::uuid")
+            .bind(&f.owners[0])
+            .fetch_one(f.pool())
+            .await
+            .unwrap();
     assert!(stamped);
     f.cleanup().await;
 }
@@ -387,7 +500,11 @@ async fn create_behind_an_owner_lock_past_the_lock_timeout_answers_busy_and_inse
     let _lock = DB_LOCK.lock().await;
     let f = Fixture::new().await;
     let mut holder = f.pool().begin().await.unwrap();
-    f.svc.store.lock_owner_delivery(&mut holder, &f.owners[0]).await.unwrap();
+    f.svc
+        .store
+        .lock_owner_delivery(&mut holder, &f.owners[0])
+        .await
+        .unwrap();
     let created = tokio::time::timeout(Duration::from_secs(10), f.put(0, "blocked", "{}", 0, ""))
         .await
         .expect("the shared clients' lock_timeout must end the create's wait");

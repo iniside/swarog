@@ -28,10 +28,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    if let Err(e) = edgeca::mint_dev_ca(
-        std::path::Path::new(&cert_path),
-        std::path::Path::new(&key_path),
-    ) {
+    if let Err(e) = edgeca::mint_dev_ca(std::path::Path::new(&cert_path), std::path::Path::new(&key_path)) {
         eprintln!("edgeca: write CA: {e}");
         return ExitCode::FAILURE;
     }

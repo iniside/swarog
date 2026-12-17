@@ -14,7 +14,10 @@ const PAGE_LIMIT: i64 = 20;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
-    Read { op: &'static str, body: fn() -> Value },
+    Read {
+        op: &'static str,
+        body: fn() -> Value,
+    },
     /// Overwrites the user's one storage object at the version its last write returned.
     StoragePut,
     /// `party.create`, then `party.heartbeat` and `party.leave`; a plain `party.get` in a
@@ -46,7 +49,10 @@ pub struct Entry {
 }
 
 const fn read(op: &'static str, body: fn() -> Value, weight: u32) -> Entry {
-    Entry { action: Action::Read { op, body }, weight }
+    Entry {
+        action: Action::Read { op, body },
+        weight,
+    }
 }
 
 pub static MIX: &[Entry] = &[
@@ -61,15 +67,30 @@ pub static MIX: &[Entry] = &[
     read("friends.list", page_body, 7),
     read("friends.pending", page_body, 6),
     read("party.get", empty_body, 7),
-    Entry { action: Action::StoragePut, weight: 12 },
-    Entry { action: Action::PartyCycle, weight: 9 },
-    Entry { action: Action::MarkNewestRead, weight: 9 },
+    Entry {
+        action: Action::StoragePut,
+        weight: 12,
+    },
+    Entry {
+        action: Action::PartyCycle,
+        weight: 9,
+    },
+    Entry {
+        action: Action::MarkNewestRead,
+        weight: 9,
+    },
 ];
 
 /// The ops a user calls once before its loop: the guest, its character, the storage object the
 /// loop overwrites, and the friends pairing.
-pub const SETUP_OPS: &[&str] =
-    &["accounts.createGuest", "characters.create", "storage.put", "accounts.me", "friends.request", "friends.accept"];
+pub const SETUP_OPS: &[&str] = &[
+    "accounts.createGuest",
+    "characters.create",
+    "storage.put",
+    "accounts.me",
+    "friends.request",
+    "friends.accept",
+];
 
 /// The ops whose catalog row is `auth = "none"`; every other op loadgen calls is `auth = "user"`.
 pub const ANONYMOUS_OPS: &[&str] = &["accounts.createGuest", "accounts.refresh", "leaderboard.topScores"];

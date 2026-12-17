@@ -11,18 +11,18 @@ use std::collections::HashMap;
 
 use accountsapi::MAX_LOOKUP_IDS;
 use authzapi::{Actions, Principal, PrincipalKind, RoleInfo};
-use lorehubapi::{Member, Members, MAX_HANDLE_BYTES, MAX_USER_ID_BYTES, MAX_ROLE_BYTES};
+use lorehubapi::{Member, Members, MAX_HANDLE_BYTES, MAX_ROLE_BYTES, MAX_USER_ID_BYTES};
 use opsapi::Error;
 
 use crate::admin::{holders_on, is_conflict, offered, UNKNOWN_USER_NAME};
 use crate::catalog::KIND;
-use crate::user::LorehubUser;
 use crate::service::{from_hex, holds, internal, MALFORMED_ID, READ, UNKNOWN_REPOSITORY};
+use crate::user::LorehubUser;
 use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
 
 /// Reasons a user op answers, part of the lorehub contract.
 pub(crate) use lorehubapi::reasons::{
-    ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_USER, MALFORMED_ROLE, MAY_NOT_MANAGE, MEMBER_CHANGED,
+    ALREADY_MEMBER, LAST_OWNER, MALFORMED_HANDLE, MALFORMED_ROLE, MALFORMED_USER, MAY_NOT_MANAGE, MEMBER_CHANGED,
     MEMBER_ROLE_NOT_HELD, NOT_A_ROLE, ROLE_NOT_HELD, UNKNOWN_HANDLE,
 };
 
@@ -39,7 +39,10 @@ fn covers(held: &Actions, role: &RoleInfo) -> bool {
 /// The role `name` of `roles`; a role `roles` lacks (deleted meanwhile) holds nothing.
 fn role_named(roles: &[RoleInfo], name: &str) -> RoleInfo {
     let found = roles.iter().find(|r| r.name == name);
-    found.cloned().unwrap_or_else(|| RoleInfo { name: name.to_string(), actions: Vec::new() })
+    found.cloned().unwrap_or_else(|| RoleInfo {
+        name: name.to_string(),
+        actions: Vec::new(),
+    })
 }
 
 impl LorehubUser {
@@ -52,7 +55,10 @@ impl LorehubUser {
         if !registration.is_some_and(|r| r.granted) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
-        let held = self.query.actions(caller.clone(), KIND.to_string(), Some(repository.to_string())).await?;
+        let held = self
+            .query
+            .actions(caller.clone(), KIND.to_string(), Some(repository.to_string()))
+            .await?;
         if !holds(&held, READ) {
             return Err(Error::not_found(UNKNOWN_REPOSITORY));
         }
@@ -86,16 +92,29 @@ impl LorehubUser {
         let mut members: Vec<Member> = held
             .into_iter()
             .map(|(user, role)| {
-                let handle = handles.get(&user).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+                let handle = handles
+                    .get(&user)
+                    .cloned()
+                    .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
                 Member { user, handle, role }
             })
             .collect();
         members.sort_by(|a, b| (a.handle.to_lowercase(), &a.user).cmp(&(b.handle.to_lowercase(), &b.user)));
-        let grantable = offered(roles).into_iter().filter(|r| covers(&actions, r)).map(|r| r.name).collect();
+        let grantable = offered(roles)
+            .into_iter()
+            .filter(|r| covers(&actions, r))
+            .map(|r| r.name)
+            .collect();
         Ok(Members { members, grantable })
     }
 
-    pub(crate) async fn add(&self, caller: Principal, repository: String, handle: String, role: String) -> Result<Member, Error> {
+    pub(crate) async fn add(
+        &self,
+        caller: Principal,
+        repository: String,
+        handle: String,
+        role: String,
+    ) -> Result<Member, Error> {
         if handle.len() > MAX_HANDLE_BYTES {
             return Err(Error::invalid(MALFORMED_HANDLE));
         }
@@ -112,8 +131,18 @@ impl LorehubUser {
         let Some(found) = self.users.find_by_handle(handle).await? else {
             return Err(Error::invalid(UNKNOWN_HANDLE));
         };
-        let principal = Principal { kind: PrincipalKind::User, id: found.user_id.clone() };
-        let granted = self.write.grant_checked(KIND.to_string(), repository.clone(), principal, None, role.clone(), None);
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: found.user_id.clone(),
+        };
+        let granted = self.write.grant_checked(
+            KIND.to_string(),
+            repository.clone(),
+            principal,
+            None,
+            role.clone(),
+            None,
+        );
         let granted = granted.await;
         match granted {
             Ok(()) => {}
@@ -121,7 +150,11 @@ impl LorehubUser {
             Err(e) => return Err(member_write(e)),
         }
         tracing::info!(repository = %repository, by = %caller.id, user = %found.user_id, role = %role, "lorehub: member added");
-        Ok(Member { user: found.user_id, handle: found.handle, role })
+        Ok(Member {
+            user: found.user_id,
+            handle: found.handle,
+            role,
+        })
     }
 
     /// The member `user` a change or remove acts on: the caller manages the repository
@@ -129,7 +162,13 @@ impl LorehubUser {
     /// the caller holds every action of that role as authz stores it, a role never offered included
     /// (else Forbidden [`MEMBER_ROLE_NOT_HELD`]). It holds no transaction: authz's checked write
     /// refuses a role changed since, and its `keep` the loss of the last user holding `owner`.
-    async fn target(&self, caller: &Principal, repository: &str, user: &str, shown_role: &str) -> Result<Target, Error> {
+    async fn target(
+        &self,
+        caller: &Principal,
+        repository: &str,
+        user: &str,
+        shown_role: &str,
+    ) -> Result<Target, Error> {
         if user.is_empty() || user.len() > MAX_USER_ID_BYTES {
             return Err(Error::invalid(MALFORMED_USER));
         }
@@ -148,7 +187,10 @@ impl LorehubUser {
         if !covers(&held, &role_named(&roles, &current)) {
             return Err(Error::forbidden(MEMBER_ROLE_NOT_HELD));
         }
-        let principal = Principal { kind: PrincipalKind::User, id: user.to_string() };
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: user.to_string(),
+        };
         Ok(Target { held, roles, principal })
     }
 
@@ -183,13 +225,25 @@ impl LorehubUser {
             tracing::info!(repository = %repository, by = %caller.id, user = %user, role = %role, "lorehub: member role changed");
         }
         let handle = self.handles(vec![user.clone()]).await?.remove(&user);
-        Ok(Member { user, handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()), role })
+        Ok(Member {
+            user,
+            handle: handle.unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            role,
+        })
     }
 
-    pub(crate) async fn remove(&self, caller: Principal, repository: String, user: String, shown_role: String) -> Result<(), Error> {
+    pub(crate) async fn remove(
+        &self,
+        caller: Principal,
+        repository: String,
+        user: String,
+        shown_role: String,
+    ) -> Result<(), Error> {
         let target = self.target(&caller, &repository, &user, &shown_role).await?;
         let keep = Some(OWNER_ACTION.to_string());
-        let removed = self.write.revoke_checked(KIND.to_string(), repository.clone(), target.principal, shown_role, keep);
+        let removed =
+            self.write
+                .revoke_checked(KIND.to_string(), repository.clone(), target.principal, shown_role, keep);
         removed.await.map_err(member_write)?;
         tracing::info!(repository = %repository, by = %caller.id, user = %user, "lorehub: member removed");
         Ok(())

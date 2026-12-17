@@ -17,16 +17,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use edge::{DevCA, ClientPlaneClient};
+use edge::{ClientPlaneClient, DevCA};
 use processctl::{
-    game_backend_fleet_with_environment, game_backend_monolith, rollout_lock_path, EnvironmentSnapshot, BorrowedLease, FleetFlavor,
-    FleetInputs, FleetSpec, OutputDestination, OwnedChild, OwnedLease, ProcessGroupPolicy,
-    RolloutLock, ServiceSpec, ShutdownOutcome, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
-    PgSessionCapacity, HARNESS_RESERVE, SPLITPROOF_ASSERTION_POOL_MAX,
+    game_backend_fleet_with_environment, game_backend_monolith, rollout_lock_path, BorrowedLease, EnvironmentSnapshot,
+    FleetFlavor, FleetInputs, FleetSpec, OutputDestination, OwnedChild, OwnedLease, PgSessionCapacity,
+    ProcessGroupPolicy, RolloutLock, ServiceSpec, ShutdownOutcome, ShutdownPolicy, SpawnSpec, WorkspaceLayout,
+    HARNESS_RESERVE, SPLITPROOF_ASSERTION_POOL_MAX,
 };
+use splitproof::{fleet_liveness, Running};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection as _, PgPool, Row};
-use splitproof::{fleet_liveness, Running};
 
 use crate::idp::Idp;
 use crate::pushws::{Frame, PushClient};
@@ -71,7 +71,6 @@ mod wallet_ledger_checks;
 #[cfg(test)]
 mod tests;
 
-
 struct Ctx {
     layout: WorkspaceLayout,
     root: PathBuf,
@@ -97,9 +96,7 @@ impl Ctx {
     }
 
     fn client_port(&self) -> u16 {
-        self.service("gateway-svc")
-            .client_port
-            .expect("gateway has user port")
+        self.service("gateway-svc").client_port.expect("gateway has user port")
     }
 
     fn spawn(&self, svc: &ServiceSpec) -> Result<Running> {
@@ -116,7 +113,7 @@ impl Ctx {
             &self.run_dir.join(format!("{}.out.log", svc.name)),
             &self.run_dir.join(format!("{}.err.log", svc.name)),
         ))
-            .with_context(|| format!("spawn {}", svc.name))?;
+        .with_context(|| format!("spawn {}", svc.name))?;
         Ok(Running { name: svc.name, child })
     }
 
@@ -283,8 +280,13 @@ fn extract_form_fields(html: &str) -> Vec<(String, String)> {
 
 /// Monolith-parity phase: boot cmd/server (all modules Local) on the split's user
 /// front and re-prove register/QUIC/auth/admin work identically (M0-M3).
-async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_checks::FakeLore, p: &mut Proof)
-    -> Result<()> {
+async fn monolith_parity(
+    ctx: &Ctx,
+    pool: &PgPool,
+    idp: &Idp,
+    lore: &lorehub_bridge_checks::FakeLore,
+    p: &mut Proof,
+) -> Result<()> {
     println!("\n[splitproof] === MONOLITH PARITY (cmd/server, all Local) ===");
     sqlx::query("DELETE FROM admin.sessions").execute(pool).await.ok();
     sqlx::query("DELETE FROM admin.login_attempts").execute(pool).await.ok();
@@ -293,17 +295,24 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
     lorehub_exchange_checks::forget_declaration(pool).await?;
     // [LB*m]: the split's seed holds; written again so the monolith's bridge never meets a
     // refused setup.
-    lorehub_bridge_checks::seed_client(pool).await.context("seed the lorehub bridge's client")?;
+    lorehub_bridge_checks::seed_client(pool)
+        .await
+        .context("seed the lorehub bridge's client")?;
     let bin = ctx.layout.binary("debug", "server");
     if !bin.exists() {
         bail!("monolith binary not found: {}", bin.display());
     }
     let characters_port = ctx.http_port("characters-svc");
     let env = game_backend_monolith(
-        &FleetInputs { database_url: ctx.db_url.clone(), edge_ca_cert: ctx.ca_cert.clone(), edge_ca_key: ctx.ca_key.clone() },
+        &FleetInputs {
+            database_url: ctx.db_url.clone(),
+            edge_ca_cert: ctx.ca_cert.clone(),
+            edge_ca_key: ctx.ca_key.clone(),
+        },
         FleetFlavor::Proof,
         &ctx.environment,
-    ).env;
+    )
+    .env;
     let child = OwnedChild::spawn(spawn_spec(
         "server",
         bin,
@@ -340,8 +349,18 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
         let m1 = client_call(ctx, Some(tok), "characters.create", r#"{"name":"solo","class":""}"#).await;
         p.check("[M1] monolith QUIC create -> Ok", status_or_err(&m1, "Ok"), "");
         // [M2] a dev- token is rejected by the real local accounts verifier.
-        let m2 = client_call(ctx, Some(&format!("dev-{suffix}")), "characters.create", r#"{"name":"x","class":""}"#).await;
-        p.check("[M2] monolith dev- token -> Unauthorized", status_or_err(&m2, "Unauthorized"), "");
+        let m2 = client_call(
+            ctx,
+            Some(&format!("dev-{suffix}")),
+            "characters.create",
+            r#"{"name":"x","class":""}"#,
+        )
+        .await;
+        p.check(
+            "[M2] monolith dev- token -> Unauthorized",
+            status_or_err(&m2, "Unauthorized"),
+            "",
+        );
     }
 
     // [M3] admin portal parity: fresh jar logs in -> 303, LOCAL characters page shows 'solo'.
@@ -350,7 +369,11 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
         .cookie_store(true)
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let m3l = jar.post(format!("{m}/admin/login")).form(&[("username", "proofadmin"), ("password", "proofpass")]).send().await?;
+    let m3l = jar
+        .post(format!("{m}/admin/login"))
+        .form(&[("username", "proofadmin"), ("password", "proofpass")])
+        .send()
+        .await?;
     let m3 = jar.get(format!("{m}/admin/characters")).send().await?;
     let (m3c, m3b) = (m3.status().as_u16(), m3.text().await.unwrap_or_default());
     p.check(
@@ -428,20 +451,18 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
         .await?;
     let wl6m_code = wl6m.status().as_u16();
     let wl6m_body = wl6m.text().await.unwrap_or_default();
-    let wl6m_balance: Option<i64> = sqlx::query_scalar(
-        "SELECT amount FROM wallet.balances WHERE user_id::text=$1 AND currency='gold'",
-    )
-    .bind(&wl6m_user)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let wl6m_balance: Option<i64> =
+        sqlx::query_scalar("SELECT amount FROM wallet.balances WHERE user_id::text=$1 AND currency='gold'")
+            .bind(&wl6m_user)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     p.check(
         "[WL6m] monolith over-revoke -> verdict card 'insufficient funds', balance unchanged at 250",
         wl6m_grant_code == 303
             && wl6m_code == 200
-            && wl6m_body
-                .contains("save failed: movement rejected: insufficient funds or balance ceiling exceeded")
+            && wl6m_body.contains("save failed: movement rejected: insufficient funds or balance ceiling exceeded")
             && wl6m_balance == Some(250),
         format!("grant={wl6m_grant_code} revoke={wl6m_code} balance={wl6m_balance:?}"),
     );
@@ -462,7 +483,11 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
                 format!("pid={pid}"),
             );
         }
-        Err(e) => p.check("[WL7am] monolith register for the starter grant", false, format!("{e:#}")),
+        Err(e) => p.check(
+            "[WL7am] monolith register for the starter grant",
+            false,
+            format!("{e:#}"),
+        ),
     }
 
     // --- Notifications parity: the user read and the wallet fan-in, all Local. The split
@@ -478,7 +503,11 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
                 format!("guest={code} code={list_code} items={}", items.len()),
             );
         }
-        Err(e) => p.check("[NT1am] monolith create_guest for the inbox read", false, format!("{e:#}")),
+        Err(e) => p.check(
+            "[NT1am] monolith create_guest for the inbox read",
+            false,
+            format!("{e:#}"),
+        ),
     }
 
     let nt4m_user = grant_target(ctx, &m).await?;
@@ -566,13 +595,29 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
     // [LO1m] the lorehub kind declared in-process; [LO2e]/[LO3e] are split-only (no internal edge).
     lorehub_checks::assertions(ctx, pool, p, &m, &m, None, "m").await;
     // [LX1m]-[LX3m] the Lore token exchange on the monolith's own router; [LX4] is split-only.
-    Box::pin(lorehub_exchange_checks::assertions(ctx, pool, p, &m, &jar, lorehub_exchange_checks::Topology::Monolith, "m")).await;
+    Box::pin(lorehub_exchange_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &m,
+        &jar,
+        lorehub_exchange_checks::Topology::Monolith,
+        "m",
+    ))
+    .await;
     // [LU1m]-[LU8m] Lore's user_url gRPC services over h2c on the monolith's own router.
     Box::pin(lorehub_user_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // [CC1m]-[CC4m] the client_credentials grant on the monolith's own router, every call in-process.
     Box::pin(client_credentials_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
     // [LB1m]-[LB3m] the lorehub bridge in-process: the token minted, the events emitted and audited.
-    Box::pin(lorehub_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await;
+    Box::pin(lorehub_bridge_checks::assertions(
+        pool,
+        p,
+        lore,
+        processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH,
+        "m",
+    ))
+    .await;
     // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [LP1m]-[LP8m] lorehub's user ops on the monolith's own router, every call in-process.
@@ -591,7 +636,16 @@ async fn monolith_parity(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bri
     // [OC1m]-[OC11m] the OIDC authorization code flow on the monolith's own router.
     Box::pin(oidc_code_checks::assertions(ctx, pool, p, &m, &jar, "m")).await?;
     // [DG1m]-[DG8m] the OIDC device authorization grant on the monolith's own router.
-    Box::pin(oidc_device_checks::assertions(ctx, pool, p, &m, &jar, processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH, "m")).await?;
+    Box::pin(oidc_device_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &m,
+        &jar,
+        processctl::PROOF_ACCOUNTS_ISSUER_MONOLITH,
+        "m",
+    ))
+    .await?;
     // [SK1m]-[SK3m] the OIDC discovery document and JWKS on the monolith's own router.
     oidc_discovery_checks::monolith(ctx, pool, p, &m).await;
     deletion_assertions(ctx, pool, p, &m, None, "m").await?;
@@ -705,7 +759,9 @@ fn main() -> std::process::ExitCode {
             .stack_size(PROOF_STACK_BYTES)
             .spawn_scoped(scope, || runtime.block_on(run(root, run_dir)))
             .context("spawn the proof thread")?;
-        proof.join().unwrap_or_else(|_| Err(anyhow::anyhow!("the proof thread panicked")))
+        proof
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the proof thread panicked")))
     });
     drop(runtime);
     drop(lease);
@@ -730,7 +786,10 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     // Locate built binaries via the SAME frozen build env the fleet is built with
     // (honors CARGO_TARGET_DIR); cwd stays `root` so build and lookup agree.
     let layout = WorkspaceLayout::from_root(root.clone(), &environment.build_environment());
-    let db_url = environment.value("DATABASE_URL").map(str::to_owned).unwrap_or_else(|| processctl::DEFAULT_DATABASE_URL.to_string());
+    let db_url = environment
+        .value("DATABASE_URL")
+        .map(str::to_owned)
+        .unwrap_or_else(|| processctl::DEFAULT_DATABASE_URL.to_string());
     let fleet = game_backend_fleet_with_environment(
         &FleetInputs {
             database_url: db_url.clone(),
@@ -743,9 +802,7 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     let ctx = Ctx {
         ca_cert: run_dir.join("edge-ca.crt"),
         ca_key: run_dir.join("edge-ca.key"),
-        http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()?,
+        http: reqwest::Client::builder().timeout(Duration::from_secs(5)).build()?,
         http_noredirect: reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .redirect(reqwest::redirect::Policy::none())
@@ -814,7 +871,9 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     // fetches it. Dropped with `run`, so the split and the monolith share one key.
     let idp = Idp::start().await.context("start the loopback OIDC fixture")?;
     // The fake loreserver the Proof fleet's lorehub bridge dials, in both topologies ([LB*]).
-    let lore = lorehub_bridge_checks::FakeLore::start().await.context("start the fake loreserver")?;
+    let lore = lorehub_bridge_checks::FakeLore::start()
+        .await
+        .context("start the fake loreserver")?;
 
     // Boot the fleet; each guard lives in `fleet` so a `?` below drops them all (kill).
     let mut fleet: Vec<Running> = Vec::new();
@@ -834,11 +893,17 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
             wallet_knobs_seeded = true;
         }
         if !lore_bridge_seeded && svc.name == "lorehub-svc" {
-            lorehub_bridge_checks::seed_client(&pool).await.context("seed the lorehub bridge's client")?;
+            lorehub_bridge_checks::seed_client(&pool)
+                .await
+                .context("seed the lorehub bridge's client")?;
             lore_bridge_seeded = true;
         }
     }
-    println!("[splitproof] fleet up: {}/{} processes healthy\n", fleet.len(), ctx.fleet.services().len());
+    println!(
+        "[splitproof] fleet up: {}/{} processes healthy\n",
+        fleet.len(),
+        ctx.fleet.services().len()
+    );
 
     let mut p = Proof::default();
     // The whole proof runs inside `proof_phase` so its result can be CAPTURED: the wallet
@@ -854,7 +919,11 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     let sorted = match expected_red::sort(&expected_red, &p.names, &p.fail) {
         Ok(sorted) => sorted,
         Err(e) => {
-            println!("\n[splitproof] {} passed, {} failed; cannot sort them: {e:#}", p.pass, p.fail.len());
+            println!(
+                "\n[splitproof] {} passed, {} failed; cannot sort them: {e:#}",
+                p.pass,
+                p.fail.len()
+            );
             phase?;
             return Err(e);
         }
@@ -872,15 +941,25 @@ async fn run(root: PathBuf, run_dir: PathBuf) -> Result<u32> {
     for (name, reason) in &sorted.expected {
         println!("  - EXPECTED: {name} ({reason})");
     }
-    println!("  changed, listed but red without its signature ({}):", sorted.changed.len());
+    println!(
+        "  changed, listed but red without its signature ({}):",
+        sorted.changed.len()
+    );
     for c in &sorted.changed {
-        println!("  - CHANGED: {} — detail {:?} lacks {:?} (listed: {})", c.name, c.detail, c.missing, c.reason);
+        println!(
+            "  - CHANGED: {} — detail {:?} lacks {:?} (listed: {})",
+            c.name, c.detail, c.missing, c.reason
+        );
     }
     println!("  new red ({}):", sorted.new.len());
     for (name, detail) in &sorted.new {
         println!("  - NEW: {name} — {detail}");
     }
-    println!("  stale, listed in {} but not red ({}):", expected_red::EXPECTED_RED_PATH, sorted.stale.len());
+    println!(
+        "  stale, listed in {} but not red ({}):",
+        expected_red::EXPECTED_RED_PATH,
+        sorted.stale.len()
+    );
     for (id, reason) in &sorted.stale {
         println!("  - STALE: {id} | {reason}");
     }
@@ -905,7 +984,11 @@ async fn proof_phase(
     p.check(
         "[LV1] fleet liveness after boot",
         lv1_dead.is_empty(),
-        if lv1_dead.is_empty() { "all processes alive".to_string() } else { lv1_dead.join("; ") },
+        if lv1_dead.is_empty() {
+            "all processes alive".to_string()
+        } else {
+            lv1_dead.join("; ")
+        },
     );
     assertions(ctx, pool, idp, lore, p).await?;
 
@@ -945,7 +1028,11 @@ async fn proof_phase(
     p.check(
         "[LV2] fleet liveness before teardown",
         lv2_dead.is_empty(),
-        if lv2_dead.is_empty() { "all processes alive".to_string() } else { lv2_dead.join("; ") },
+        if lv2_dead.is_empty() {
+            "all processes alive".to_string()
+        } else {
+            lv2_dead.join("; ")
+        },
     );
 
     // --- Monolith parity: tear the split down (frees :8080 + :9100), boot cmd/server on
@@ -1039,7 +1126,10 @@ fn seed_admin(ctx: &Ctx, user: &str, pass: &str) -> Result<()> {
     let mut child = OwnedChild::spawn(SpawnSpec {
         label: format!("adminctl-{user}"),
         executable: bin,
-        args: ["create-user", user, "--role", "admin"].into_iter().map(OsString::from).collect(),
+        args: ["create-user", user, "--role", "admin"]
+            .into_iter()
+            .map(OsString::from)
+            .collect(),
         env: env
             .into_iter()
             .map(|(key, value)| (OsString::from(key), OsString::from(value)))
@@ -1058,8 +1148,7 @@ fn seed_admin(ctx: &Ctx, user: &str, pass: &str) -> Result<()> {
 
 /// Every prefix this harness may name a `/match/report` contestant with; `harness_player`
 /// refuses to mint a name outside it.
-const HARNESS_PLAYER_PREFIXES: [&str; 6] =
-    ["champ-", "chump-", "replicas-", "k3-", "k4-", "ad6-"];
+const HARNESS_PLAYER_PREFIXES: [&str; 6] = ["champ-", "chump-", "replicas-", "k3-", "k4-", "ad6-"];
 
 /// A contestant name for a `/match/report`. Panics on a name outside
 /// [`HARNESS_PLAYER_PREFIXES`].
@@ -1183,13 +1272,7 @@ async fn inbox_page(
 /// The status of one bodiless, user-authenticated inbox call (`mark_read`, `delete`).
 /// Both ops answer 204 and carry no body, so the code IS the contract — including the
 /// second `delete`'s 404.
-async fn inbox_status(
-    ctx: &Ctx,
-    base: &str,
-    token: &str,
-    method: reqwest::Method,
-    path: &str,
-) -> Result<u16> {
+async fn inbox_status(ctx: &Ctx, base: &str, token: &str, method: reqwest::Method, path: &str) -> Result<u16> {
     for _ in 0..15 {
         let r = ctx
             .http
@@ -1243,13 +1326,7 @@ async fn seed_inbox_rows(pool: &PgPool, user_id: &str, n: i64) -> Result<Vec<Str
 /// version are literals for the same reason every other topic in this file is (the harness
 /// imports no `api/` crate); a contract-version bump therefore surfaces as [ML1] never
 /// seeing a row, not as a silently skipped assertion.
-async fn append_send_requested(
-    pool: &PgPool,
-    key: &str,
-    to: &str,
-    subject: &str,
-    kind: &str,
-) -> Result<String> {
+async fn append_send_requested(pool: &PgPool, key: &str, to: &str, subject: &str, kind: &str) -> Result<String> {
     let payload = serde_json::json!({
         "idempotency_key": key,
         "to": to,
@@ -1257,13 +1334,12 @@ async fn append_send_requested(
         "body": "queued by splitproof",
         "kind": kind,
     });
-    let (event_id,): (String,) =
-        sqlx::query_as("SELECT asyncevents.append_event($1, $2, $3::jsonb)")
-            .bind("mail.send_requested")
-            .bind(1i32)
-            .bind(payload.to_string())
-            .fetch_one(pool)
-            .await?;
+    let (event_id,): (String,) = sqlx::query_as("SELECT asyncevents.append_event($1, $2, $3::jsonb)")
+        .bind("mail.send_requested")
+        .bind(1i32)
+        .bind(payload.to_string())
+        .fetch_one(pool)
+        .await?;
     Ok(event_id)
 }
 
@@ -1371,8 +1447,7 @@ async fn mail_assertions(
     let ml1_to = format!("ml1-{nonce}@example.com");
     let ml1_subject = format!("Split-proof durable ingress {nonce}");
     let ml1_kind = "splitproof.delivery";
-    let ml1_event =
-        append_send_requested(pool, &ml1_key, &ml1_to, &ml1_subject, ml1_kind).await?;
+    let ml1_event = append_send_requested(pool, &ml1_key, &ml1_to, &ml1_subject, ml1_kind).await?;
     let ml1_enqueued = poll_count(
         pool,
         "SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1",
@@ -1392,19 +1467,16 @@ async fn mail_assertions(
             1,
         )
         .await;
-    let ml1_row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT recipient, subject, kind FROM mail.outbox WHERE idempotency_key = $1",
-    )
-    .bind(&ml1_key)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let ml1_row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT recipient, subject, kind FROM mail.outbox WHERE idempotency_key = $1")
+            .bind(&ml1_key)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     let ml1_payload = ml1_row
         .as_ref()
-        .is_some_and(|(to, subject, kind)| {
-            to == &ml1_to && subject == &ml1_subject && kind.as_str() == ml1_kind
-        });
+        .is_some_and(|(to, subject, kind)| to == &ml1_to && subject == &ml1_subject && kind.as_str() == ml1_kind);
     p.check(
         &format!(
             "[ML1{tag}] harness-appended mail.send_requested -> outbox row -> state=sent, \
@@ -1468,14 +1540,12 @@ async fn mail_assertions(
     } else {
         None
     };
-    let ml2_moved =
-        matches!((ml2_before, ml2_after), (Some(b), Some(a)) if (a - b - 1.0).abs() < 0.5);
-    let ml2_rows: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
-            .bind(&ml2_key)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(-1);
+    let ml2_moved = matches!((ml2_before, ml2_after), (Some(b), Some(a)) if (a - b - 1.0).abs() < 0.5);
+    let ml2_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(&ml2_key)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
     let ml2_subject_kept: Option<String> =
         sqlx::query_scalar("SELECT subject FROM mail.outbox WHERE idempotency_key = $1")
             .bind(&ml2_key)
@@ -1528,13 +1598,12 @@ async fn mail_assertions(
         .send()
         .await?;
     let ml4_code = ml4.status().as_u16();
-    let ml4_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mail.outbox WHERE recipient = $1 AND kind = 'admin.test'",
-    )
-    .bind(&ml4_to)
-    .fetch_one(pool)
-    .await
-    .unwrap_or(-1);
+    let ml4_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE recipient = $1 AND kind = 'admin.test'")
+            .bind(&ml4_to)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(-1);
     p.check(
         &format!("[ML4{tag}] remote send-test submit -> 303 + mail.outbox row (kind=admin.test)"),
         ml4_code == 303 && ml4_rows == 1,
@@ -1566,18 +1635,14 @@ async fn mail_assertions(
     // The bulk verb is whole-table, so the count it must report is READ, never assumed:
     // asserting a literal would make this assertion a hostage to anything else that parked
     // a row. The seed above is what keeps it above zero.
-    let ml4b_parked: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE state = 'parked'")
-            .fetch_one(pool)
-            .await
-            .unwrap_or(-1);
+    let ml4b_parked: i64 = sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE state = 'parked'")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
     let (ml4b_csrf, _) = mail_form(jar, front).await?;
     let ml4b = jar
         .post(format!("{front}/admin/mail"))
-        .form(&[
-            ("_csrf", ml4b_csrf.as_str()),
-            ("_action", "requeue-all-parked"),
-        ])
+        .form(&[("_csrf", ml4b_csrf.as_str()), ("_action", "requeue-all-parked")])
         .send()
         .await?;
     let ml4b_code = ml4b.status().as_u16();
@@ -1603,13 +1668,12 @@ async fn mail_assertions(
     // `contains` of the moved count alone is satisfied by either branch of `bulk_report`.
     let ml4b_expected = format!("Requeued {ml4b_parked} parked message(s); none left parked.");
     let ml4b_reported = ml4b_parked >= 1 && ml4b_notice.contains(&ml4b_expected);
-    let ml4b_state: Option<String> =
-        sqlx::query_scalar("SELECT state FROM mail.outbox WHERE idempotency_key = $1")
-            .bind(&ml4b_key)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
+    let ml4b_state: Option<String> = sqlx::query_scalar("SELECT state FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(&ml4b_key)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
     let ml4b_unparked = ml4b_state.as_deref().is_some_and(|s| s != "parked");
     p.check(
         &format!(
@@ -1659,12 +1723,10 @@ async fn mail_prune_assertion(pool: &PgPool, p: &mut Proof) -> Result<()> {
     .execute(pool)
     .await
     .context("seed the mail retention fixtures")?;
-    sqlx::query(
-        "UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'mail-prune'",
-    )
-    .execute(pool)
-    .await
-    .context("force the mail-prune schedule due")?;
+    sqlx::query("UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'mail-prune'")
+        .execute(pool)
+        .await
+        .context("force the mail-prune schedule due")?;
     let swept = poll_count(
         pool,
         "SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1",
@@ -1672,12 +1734,11 @@ async fn mail_prune_assertion(pool: &PgPool, p: &mut Proof) -> Result<()> {
         0,
     )
     .await;
-    let kept: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
-            .bind(&fresh_key)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(-1);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM mail.outbox WHERE idempotency_key = $1")
+        .bind(&fresh_key)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
     p.check(
         "[ML6] scheduler-svc mail-prune -> mail-svc sweeps the stale sent row, keeps the fresh one",
         swept && kept == 1,
@@ -1695,12 +1756,7 @@ struct FriendUser {
 /// Registers, logs in, and reads the handle back off `GET /accounts/me`. The handle is never
 /// composed here: its four-digit discriminator is minted by `accounts` and the friends and
 /// groups ops address a target by exactly the string `accounts` returned.
-async fn friends_user(
-    ctx: &Ctx,
-    base: &str,
-    email: &str,
-    display_name: &str,
-) -> Result<FriendUser> {
+async fn friends_user(ctx: &Ctx, base: &str, email: &str, display_name: &str) -> Result<FriendUser> {
     let (user_id, token) = register_capture(ctx, base, email, display_name).await?;
     let (code, body) = accounts_me(ctx, base, &token).await?;
     if code != 200 {
@@ -1745,9 +1801,7 @@ async fn accounts_me(ctx: &Ctx, base: &str, token: &str) -> Result<(u16, serde_j
 /// because a display name may itself contain one.
 fn handle_shape_ok(handle: &str) -> bool {
     match handle.rsplit_once('#') {
-        Some((name, disc)) => {
-            !name.is_empty() && disc.len() == 4 && disc.bytes().all(|b| b.is_ascii_digit())
-        }
+        Some((name, disc)) => !name.is_empty() && disc.len() == 4 && disc.bytes().all(|b| b.is_ascii_digit()),
         None => false,
     }
 }
@@ -1894,14 +1948,13 @@ async fn friends_checks(
         None,
     )
     .await?;
-    let fr2_row: Option<(String, bool)> = sqlx::query_as(
-        "SELECT state, accepted_at IS NOT NULL FROM friends.edges WHERE id::text = $1",
-    )
-    .bind(&ab_edge)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let fr2_row: Option<(String, bool)> =
+        sqlx::query_as("SELECT state, accepted_at IS NOT NULL FROM friends.edges WHERE id::text = $1")
+            .bind(&ab_edge)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     p.check(
         &format!("[FR2{tag}] accept by the ADDRESSEE -> 204 + state=accepted"),
         fr2_code == 204
@@ -2017,14 +2070,10 @@ async fn friends_checks(
             .unwrap_or_default()
             .to_string()
     };
-    let (fr5_handle, fr5_online, fr5_state) =
-        (fr5_field("handle"), fr5_field("online_until"), fr5_field("state"));
+    let (fr5_handle, fr5_online, fr5_state) = (fr5_field("handle"), fr5_field("online_until"), fr5_field("state"));
     p.check(
         &format!("[FR5{tag}] list -> the friend with a directory-resolved handle and a non-empty online_until"),
-        fr5_code == 200
-            && fr5_handle == b.handle
-            && !fr5_online.is_empty()
-            && fr5_state == "accepted",
+        fr5_code == 200 && fr5_handle == b.handle && !fr5_online.is_empty() && fr5_state == "accepted",
         format!(
             "code={fr5_code} handle={fr5_handle:?} expect={:?} online_until={fr5_online:?} \
              state={fr5_state:?}",
@@ -2079,8 +2128,7 @@ async fn friends_checks(
     )
     .await?;
     let fr7_state = fr7_second.get("state").and_then(|v| v.as_str()).unwrap_or_default();
-    let fr7_same_edge =
-        fr7_second.get("edge_id").and_then(|v| v.as_str()) == Some(cd_edge.as_str());
+    let fr7_same_edge = fr7_second.get("edge_id").and_then(|v| v.as_str()) == Some(cd_edge.as_str());
     let fr7_row_state = edge_state(pool, &cd_edge).await;
     let fr7_events: Option<i64> = sqlx::query_scalar(
         "SELECT count(*) FROM asyncevents.events \
@@ -2155,14 +2203,10 @@ async fn friends_checks(
             .unwrap_or_default()
             .to_string()
     };
-    let (fr9_direction, fr9_state, fr9_handle) =
-        (fr9_field("direction"), fr9_field("state"), fr9_field("handle"));
+    let (fr9_direction, fr9_state, fr9_handle) = (fr9_field("direction"), fr9_field("state"), fr9_field("handle"));
     p.check(
         &format!("[FR9{tag}] pending -> the unanswered edge as direction=incoming, with the requester's handle"),
-        fr9_code == 200
-            && fr9_direction == "incoming"
-            && fr9_state == "pending"
-            && fr9_handle == a.handle,
+        fr9_code == 200 && fr9_direction == "incoming" && fr9_state == "pending" && fr9_handle == a.handle,
         format!(
             "code={fr9_code} edge={ac_edge} direction={fr9_direction:?} state={fr9_state:?} \
              handle={fr9_handle:?} expect={:?}",
@@ -2176,11 +2220,7 @@ async fn friends_checks(
 /// The `(state, role)` of one `groups.memberships` row, `None` when the row is gone.
 /// `::text = $n` rather than uuid binds: the harness holds both ids as the strings the
 /// wire returned, and `groups` deliberately stores plain uuid columns with no FK.
-async fn membership_row(
-    pool: &PgPool,
-    group_id: &str,
-    user_id: &str,
-) -> Option<(String, String)> {
+async fn membership_row(pool: &PgPool, group_id: &str, user_id: &str) -> Option<(String, String)> {
     sqlx::query_as(
         "SELECT state, role FROM groups.memberships \
           WHERE group_id::text = $1 AND user_id::text = $2",
@@ -2195,13 +2235,7 @@ async fn membership_row(
 
 /// `POST /groups` as `token`, answering `(status, id)`. The id is empty when the create
 /// failed, so every downstream check reports its own verdict instead of unwrapping.
-async fn create_group(
-    ctx: &Ctx,
-    front: &str,
-    token: &str,
-    name: &str,
-    join_policy: &str,
-) -> Result<(u16, String)> {
+async fn create_group(ctx: &Ctx, front: &str, token: &str, name: &str, join_policy: &str) -> Result<(u16, String)> {
     let (code, body) = friends_call(
         ctx,
         front,
@@ -2211,11 +2245,7 @@ async fn create_group(
         Some(serde_json::json!({ "name": name, "join_policy": join_policy })),
     )
     .await?;
-    let id = body
-        .get("id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
+    let id = body.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     Ok((code, id))
 }
 
@@ -2394,7 +2424,9 @@ async fn groups_checks(
     .await?;
     let gr2_inv_row = membership_row(pool, &inv_id, &d.user_id).await;
     p.check(
-        &format!("[GR2{tag}] open admits; request records a requested row that decide promotes; invite refuses a bare join"),
+        &format!(
+            "[GR2{tag}] open admits; request records a requested row that decide promotes; invite refuses a bare join"
+        ),
         gr2_create == 201
             && gr2_join == 200
             && gr2_join_body.get("state").and_then(|v| v.as_str()) == Some("requested")
@@ -2525,10 +2557,7 @@ async fn groups_checks(
             .call_raw("groups.roleOf", gr4_probe.as_bytes())
             .await
             .map_err(|e| anyhow::anyhow!("groups.roleOf over the edge: {e}"));
-        let answer: Option<serde_json::Value> = raw
-            .as_ref()
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        let answer: Option<serde_json::Value> = raw.as_ref().ok().and_then(|bytes| serde_json::from_slice(bytes).ok());
         let gr4e_status = answer.as_ref().and_then(envelope_status).unwrap_or("").to_string();
         let gr4e_role = answer
             .as_ref()
@@ -2599,12 +2628,10 @@ async fn groups_checks(
     .execute(pool)
     .await
     .context("seed the groups retention fixtures")?;
-    sqlx::query(
-        "UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'groups-prune'",
-    )
-    .execute(pool)
-    .await
-    .context("force the groups-prune schedule due")?;
+    sqlx::query("UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'groups-prune'")
+        .execute(pool)
+        .await
+        .context("force the groups-prune schedule due")?;
     let gr6_swept = poll_count(
         pool,
         "SELECT count(*) FROM groups.memberships WHERE user_id::text = $1",
@@ -2612,12 +2639,11 @@ async fn groups_checks(
         0,
     )
     .await;
-    let gr6_survived: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM groups.memberships WHERE user_id::text = $1")
-            .bind(&gr6_kept)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(-1);
+    let gr6_survived: i64 = sqlx::query_scalar("SELECT count(*) FROM groups.memberships WHERE user_id::text = $1")
+        .bind(&gr6_kept)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
     sqlx::query("DELETE FROM groups.memberships WHERE group_id::text = $1")
         .bind(&gr6_group)
         .execute(pool)
@@ -2698,13 +2724,16 @@ async fn first_purge_fire_after(pool: &PgPool, event_id: &str) -> Option<String>
 async fn poll_swept(pool: &PgPool, sql: impl sqlx::SqlSafeStr, id: &str, want: i64) -> bool {
     let sql = sql.into_sql_str();
     for _ in 0..30 {
-        sqlx::query(
-            "UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'user-purge'",
-        )
-        .execute(pool)
-        .await
-        .ok();
-        let n: Option<i64> = sqlx::query_scalar(sql.clone()).bind(id).fetch_optional(pool).await.ok().flatten();
+        sqlx::query("UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'user-purge'")
+            .execute(pool)
+            .await
+            .ok();
+        let n: Option<i64> = sqlx::query_scalar(sql.clone())
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
         if n == Some(want) {
             return true;
         }
@@ -2823,7 +2852,11 @@ async fn deletion_checks(
             Some(serde_json::json!({ "target_handle": f.handle })),
         )
         .await?;
-        let edge_id = body.get("edge_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let edge_id = body
+            .get("edge_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         friends_call(
             ctx,
             front,
@@ -2834,8 +2867,7 @@ async fn deletion_checks(
         )
         .await?;
         edges.insert(who, edge_id);
-        let (_, group_id) =
-            create_group(ctx, front, &user.token, &format!("DlG{who}{nonce}"), "open").await?;
+        let (_, group_id) = create_group(ctx, front, &user.token, &format!("DlG{who}{nonce}"), "open").await?;
         friends_call(
             ctx,
             front,
@@ -2922,10 +2954,34 @@ async fn deletion_checks(
     // is looking at. Then the delete, whose receipt names the handle and whose ONE
     // `user.deleted` carries that same handle (D5) — nothing else in the tree executes D5,
     // whose whole justification is a readable ledger after the user row is gone.
-    let (begin1_code, begin1) = friends_call(ctx, front, &s.token, reqwest::Method::POST, "/accounts/delete/begin", None).await?;
-    let (_, begin2) = friends_call(ctx, front, &s.token, reqwest::Method::POST, "/accounts/delete/begin", None).await?;
-    let ticket = begin1.get("ticket").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let ticket2 = begin2.get("ticket").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let (begin1_code, begin1) = friends_call(
+        ctx,
+        front,
+        &s.token,
+        reqwest::Method::POST,
+        "/accounts/delete/begin",
+        None,
+    )
+    .await?;
+    let (_, begin2) = friends_call(
+        ctx,
+        front,
+        &s.token,
+        reqwest::Method::POST,
+        "/accounts/delete/begin",
+        None,
+    )
+    .await?;
+    let ticket = begin1
+        .get("ticket")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let ticket2 = begin2
+        .get("ticket")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     let (del_code, del_body) = friends_call(
         ctx,
         front,
@@ -2937,8 +2993,16 @@ async fn deletion_checks(
     .await?;
     // The delete's commit happened before its answer: [DL2] times the refusal from here.
     let deleted_since = Instant::now();
-    let receipt_handle = del_body.get("handle").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let receipt_deleted_at = del_body.get("deleted_at").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let receipt_handle = del_body
+        .get("handle")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let receipt_deleted_at = del_body
+        .get("deleted_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     let deleted_events: Vec<(String, String)> = sqlx::query_as(
         "SELECT event_id, payload->>'handle' FROM asyncevents.events \
           WHERE topic = 'user.deleted' AND payload->>'user_id' = $1",
@@ -2948,8 +3012,18 @@ async fn deletion_checks(
     .await
     .unwrap_or_default();
     let deleted_event_id = deleted_events.first().map(|(id, _)| id.clone()).unwrap_or_default();
-    let user_rows = count_of(pool, "SELECT count(*) FROM accounts.users WHERE id::text = $1", &s.user_id).await;
-    let family_rows = count_of(pool, "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1", &s.user_id).await;
+    let user_rows = count_of(
+        pool,
+        "SELECT count(*) FROM accounts.users WHERE id::text = $1",
+        &s.user_id,
+    )
+    .await;
+    let family_rows = count_of(
+        pool,
+        "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1",
+        &s.user_id,
+    )
+    .await;
     let user_revocations = count_of(
         pool,
         "SELECT count(*) FROM accounts.token_revocations WHERE user_id::text = $1",
@@ -3002,7 +3076,9 @@ async fn deletion_checks(
     })
     .await?;
     p.check(
-        &format!("[DL2{tag}] a client re-POST of /accounts/delete with the dead bearer -> exactly 401 within the pull bound"),
+        &format!(
+            "[DL2{tag}] a client re-POST of /accounts/delete with the dead bearer -> exactly 401 within the pull bound"
+        ),
         replay.refused,
         format!("{replay} (503 would mean the gateway's token state is stale, not that the token died)"),
     );
@@ -3031,10 +3107,26 @@ async fn deletion_checks(
         let answer: Option<serde_json::Value> = raw.as_ref().ok().and_then(|b| serde_json::from_slice(b).ok());
         client.close();
         let status = answer.as_ref().and_then(envelope_status).unwrap_or("").to_string();
-        let value = answer.as_ref().and_then(|v| v.get("value")).cloned().unwrap_or(serde_json::Value::Null);
-        let replay_handle = value.get("handle").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let replay_at = value.get("deleted_at").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let replay_pid = value.get("user_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let value = answer
+            .as_ref()
+            .and_then(|v| v.get("value"))
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        let replay_handle = value
+            .get("handle")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let replay_at = value
+            .get("deleted_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let replay_pid = value
+            .get("user_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
         let still_one = count_of(
             pool,
             "SELECT count(*) FROM asyncevents.events WHERE topic = 'user.deleted' AND payload->>'user_id' = $1",
@@ -3074,13 +3166,12 @@ async fn deletion_checks(
     .await
     .ok()
     .flatten();
-    let remint = sqlx::query(
-        "INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) VALUES ($1, $2, NULL)",
-    )
-    .bind(&lower)
-    .bind(disc_part)
-    .execute(pool)
-    .await;
+    let remint =
+        sqlx::query("INSERT INTO accounts.handles (display_name_lower, discriminator, user_id) VALUES ($1, $2, NULL)")
+            .bind(&lower)
+            .bind(disc_part)
+            .execute(pool)
+            .await;
     let sqlstate = remint
         .as_ref()
         .err()
@@ -3088,14 +3179,13 @@ async fn deletion_checks(
         .and_then(|e| e.code())
         .map(|c| c.to_string())
         .unwrap_or_default();
-    let still_held: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.users WHERE lower(display_name) = $1 AND discriminator = $2",
-    )
-    .bind(&lower)
-    .bind(disc_part)
-    .fetch_one(pool)
-    .await
-    .unwrap_or(-1);
+    let still_held: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM accounts.users WHERE lower(display_name) = $1 AND discriminator = $2")
+            .bind(&lower)
+            .bind(disc_part)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(-1);
     p.check(
         &format!("[DL3{tag}] the deleted handle stays claimed: reservation row with a NULL user, a re-claim raises 23505, no user holds the pair"),
         reserved == Some((true,)) && sqlstate == "23505" && still_held == 0,
@@ -3107,12 +3197,24 @@ async fn deletion_checks(
     // `purged_users`, so a fire that arrives before the plant does nothing and the next
     // one is a full cadence (300s) away.
     let mut planted: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz", "review"] {
+    for schema in [
+        "characters",
+        "inventory",
+        "wallet",
+        "notifications",
+        "friends",
+        "groups",
+        "storage",
+        "authz",
+        "review",
+    ] {
         planted.insert(
             schema,
             poll_count(
                 pool,
-                sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {schema}.purged_users WHERE user_id::text = $1")),
+                sqlx::AssertSqlSafe(format!(
+                    "SELECT count(*) FROM {schema}.purged_users WHERE user_id::text = $1"
+                )),
                 &s.user_id,
                 1,
             )
@@ -3123,7 +3225,17 @@ async fn deletion_checks(
     // holding a 5s budget can serialize behind one fire, and a single shared poll would go
     // red on timing rather than on correctness.
     let mut swept: BTreeMap<&str, bool> = BTreeMap::new();
-    for schema in ["characters", "inventory", "wallet", "notifications", "friends", "groups", "storage", "authz", "review"] {
+    for schema in [
+        "characters",
+        "inventory",
+        "wallet",
+        "notifications",
+        "friends",
+        "groups",
+        "storage",
+        "authz",
+        "review",
+    ] {
         swept.insert(
             schema,
             poll_swept(
@@ -3138,7 +3250,9 @@ async fn deletion_checks(
             .await,
         );
     }
-    let fire = first_purge_fire_after(pool, &deleted_event_id).await.unwrap_or_default();
+    let fire = first_purge_fire_after(pool, &deleted_event_id)
+        .await
+        .unwrap_or_default();
 
     // ---- [DL4] characters ---------------------------------------------------------------
     let after_chars = count_of(
@@ -3191,7 +3305,9 @@ async fn deletion_checks(
         };
     }
     p.check(
-        &format!("[DL4c{tag}] the purge's character.deleted reaches inventory: a wiped_characters row per swept character"),
+        &format!(
+            "[DL4c{tag}] the purge's character.deleted reaches inventory: a wiped_characters row per swept character"
+        ),
         subject_chars.len() == 2 && wiped == 2,
         format!("characters={subject_chars:?} wiped={wiped}"),
     );
@@ -3234,21 +3350,42 @@ async fn deletion_checks(
     // D6's forbidden outcome — so the assertion is the same key, still exactly one row,
     // under the sentinel.
     let ledger_key = before_ledger_keys.first().cloned().unwrap_or_default();
-    let after_balances = count_of(pool, "SELECT count(*) FROM wallet.balances WHERE user_id::text = $1", &s.user_id).await;
-    let after_ledger = count_of(pool, "SELECT count(*) FROM wallet.ledger WHERE user_id::text = $1", &s.user_id).await;
+    let after_balances = count_of(
+        pool,
+        "SELECT count(*) FROM wallet.balances WHERE user_id::text = $1",
+        &s.user_id,
+    )
+    .await;
+    let after_ledger = count_of(
+        pool,
+        "SELECT count(*) FROM wallet.ledger WHERE user_id::text = $1",
+        &s.user_id,
+    )
+    .await;
     let key_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM wallet.ledger WHERE idempotency_key = $1")
         .bind(&ledger_key)
         .fetch_one(pool)
         .await
         .unwrap_or(-1);
-    let key_owner: Option<String> = sqlx::query_scalar("SELECT user_id::text FROM wallet.ledger WHERE idempotency_key = $1")
-        .bind(&ledger_key)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
-    let survivor_balances = count_of(pool, "SELECT count(*) FROM wallet.balances WHERE user_id::text = $1", &t.user_id).await;
-    let survivor_ledger = count_of(pool, "SELECT count(*) FROM wallet.ledger WHERE user_id::text = $1", &t.user_id).await;
+    let key_owner: Option<String> =
+        sqlx::query_scalar("SELECT user_id::text FROM wallet.ledger WHERE idempotency_key = $1")
+            .bind(&ledger_key)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let survivor_balances = count_of(
+        pool,
+        "SELECT count(*) FROM wallet.balances WHERE user_id::text = $1",
+        &t.user_id,
+    )
+    .await;
+    let survivor_ledger = count_of(
+        pool,
+        "SELECT count(*) FROM wallet.ledger WHERE user_id::text = $1",
+        &t.user_id,
+    )
+    .await;
     let wallet_tomb = cursor_at_or_past(pool, "wallet.user-deleted.v1", &deleted_event_id).await;
     let wallet_sweep = cursor_at_or_past(pool, "wallet.purge-on-scheduler.v1", &fire).await;
     p.check(
@@ -3276,7 +3413,12 @@ async fn deletion_checks(
     );
 
     // ---- [DL7] notifications ---------------------------------------------------------------
-    let after_inbox = count_of(pool, "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1", &s.user_id).await;
+    let after_inbox = count_of(
+        pool,
+        "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1",
+        &s.user_id,
+    )
+    .await;
     let survivor_inbox = count_of(
         pool,
         sqlx::AssertSqlSafe(format!(
@@ -3351,10 +3493,30 @@ async fn deletion_checks(
     // is the vocabulary difference D7 costs the audit ledger, so it is asserted, not implied.
     let subject_group = groups.get("s").map(String::as_str).unwrap_or_default();
     let survivor_group = groups.get("t").map(String::as_str).unwrap_or_default();
-    let after_group_rows = count_of(pool, "SELECT count(*) FROM groups.groups WHERE id::text = $1", subject_group).await;
-    let after_memberships = count_of(pool, "SELECT count(*) FROM groups.memberships WHERE group_id::text = $1", subject_group).await;
-    let survivor_group_rows = count_of(pool, "SELECT count(*) FROM groups.groups WHERE id::text = $1", survivor_group).await;
-    let survivor_memberships = count_of(pool, "SELECT count(*) FROM groups.memberships WHERE group_id::text = $1", survivor_group).await;
+    let after_group_rows = count_of(
+        pool,
+        "SELECT count(*) FROM groups.groups WHERE id::text = $1",
+        subject_group,
+    )
+    .await;
+    let after_memberships = count_of(
+        pool,
+        "SELECT count(*) FROM groups.memberships WHERE group_id::text = $1",
+        subject_group,
+    )
+    .await;
+    let survivor_group_rows = count_of(
+        pool,
+        "SELECT count(*) FROM groups.groups WHERE id::text = $1",
+        survivor_group,
+    )
+    .await;
+    let survivor_memberships = count_of(
+        pool,
+        "SELECT count(*) FROM groups.memberships WHERE group_id::text = $1",
+        survivor_group,
+    )
+    .await;
     let left_subject: Option<(String, String)> = sqlx::query_as(
         "SELECT payload->>'reason', payload->>'actor_id' FROM asyncevents.events \
           WHERE topic = 'group.member_left' AND payload->>'group_id' = $1 AND payload->>'user_id' = $2",
@@ -3400,21 +3562,39 @@ async fn deletion_checks(
     );
 
     storage_checks::check_purge(
-        pool, p, (&s, &t), storage_before, (planted["storage"], swept["storage"]),
-        (&deleted_event_id, &fire), tag,
-    ).await?;
+        pool,
+        p,
+        (&s, &t),
+        storage_before,
+        (planted["storage"], swept["storage"]),
+        (&deleted_event_id, &fire),
+        tag,
+    )
+    .await?;
 
     // ---- [DL15] authz: SQL-seeded, so the same in both topologies ----------------------------
     authz_checks::check_purge(
-        pool, p, (&s, &t), &authz_kind, (planted["authz"], swept["authz"]),
-        (&deleted_event_id, &fire), tag,
-    ).await?;
+        pool,
+        p,
+        (&s, &t),
+        &authz_kind,
+        (planted["authz"], swept["authz"]),
+        (&deleted_event_id, &fire),
+        tag,
+    )
+    .await?;
 
     // ---- [DL16] review: SQL-seeded, so the same in both topologies ---------------------------
     review_checks::check_purge(
-        pool, p, (&s, &t), &review_repository, (planted["review"], swept["review"]),
-        (&deleted_event_id, &fire), tag,
-    ).await?;
+        pool,
+        p,
+        (&s, &t),
+        &review_repository,
+        (planted["review"], swept["review"]),
+        (&deleted_event_id, &fire),
+        tag,
+    )
+    .await?;
 
     // ---- [DL10] audit, the ledger consumer ---------------------------------------------------
     let audit_row = poll_count(
@@ -3466,7 +3646,10 @@ async fn deletion_checks(
     p.check(
         &format!("[DL11{tag}] a tombstoned but still-authenticated user's characters.create -> 409 AND no row written"),
         guard_planted && guard_code == 409 && guard_rows == 0,
-        format!("planted={guard_planted} code={guard_code} rows={guard_rows} user={}", w.user_id),
+        format!(
+            "planted={guard_planted} code={guard_code} rows={guard_rows} user={}",
+            w.user_id
+        ),
     );
 
     Ok(())
@@ -3547,11 +3730,8 @@ async fn push_assertions(
         Err(_) => None,
     };
     p.check(
-        &format!(
-            "[PH1{tag}] GET /push with bearer + api key -> upgrade + ack carrying a connection id"
-        ),
-        ph1_code == 201
-            && matches!(&ph1_ack, Some(Frame::Ack { connection_id }) if *connection_id > 0),
+        &format!("[PH1{tag}] GET /push with bearer + api key -> upgrade + ack carrying a connection id"),
+        ph1_code == 201 && matches!(&ph1_ack, Some(Frame::Ack { connection_id }) if *connection_id > 0),
         format!(
             "guest={ph1_code} upgrade={} first_frame={ph1_ack:?}",
             ph1.as_ref().map(|_| "ok").unwrap_or("failed")
@@ -3694,16 +3874,9 @@ async fn push_assertions(
         let mut a = PushClient::connect(&ws, &ga.token, "dev-key-client").await?;
         let mut b = PushClient::connect(&ws, &gb.token, "dev-key-client").await?;
         let mut c = PushClient::connect(&ws, &gc.token, "dev-key-client").await?;
-        let acks = matches!(
-            a.next_frame(Duration::from_secs(10)).await,
-            Ok(Some(Frame::Ack { .. }))
-        ) && matches!(
-            b.next_frame(Duration::from_secs(10)).await,
-            Ok(Some(Frame::Ack { .. }))
-        ) && matches!(
-            c.next_frame(Duration::from_secs(10)).await,
-            Ok(Some(Frame::Ack { .. }))
-        );
+        let acks = matches!(a.next_frame(Duration::from_secs(10)).await, Ok(Some(Frame::Ack { .. })))
+            && matches!(b.next_frame(Duration::from_secs(10)).await, Ok(Some(Frame::Ack { .. })))
+            && matches!(c.next_frame(Duration::from_secs(10)).await, Ok(Some(Frame::Ack { .. })));
         a.join(&group).await?;
         b.join(&group).await?;
         // A join is silent by design (there is no join ack), so the batch is RE-SENT until
@@ -3718,10 +3891,14 @@ async fn push_assertions(
         let deadline = Instant::now() + Duration::from_secs(20);
         while Instant::now() < deadline && !(got_a && got_b) {
             ph4_seq += 1;
-            deliver(ph4_producer, ph4_seq, vec![push::Envelope::new(
-                push::Target::Group(group.clone()),
-                push::Message::new(group_topic.clone(), b"grouped".to_vec()),
-            )])
+            deliver(
+                ph4_producer,
+                ph4_seq,
+                vec![push::Envelope::new(
+                    push::Target::Group(group.clone()),
+                    push::Message::new(group_topic.clone(), b"grouped".to_vec()),
+                )],
+            )
             .await?;
             if !got_a {
                 got_a = a.await_topic(&group_topic, Duration::from_millis(750)).await.is_some();
@@ -3732,10 +3909,14 @@ async fn push_assertions(
         }
         let c_group = c.await_topic(&group_topic, Duration::from_secs(3)).await;
         ph4_seq += 1;
-        deliver(ph4_producer, ph4_seq, vec![push::Envelope::new(
-            push::Target::All,
-            push::Message::new(all_topic.clone(), b"broadcast".to_vec()),
-        )])
+        deliver(
+            ph4_producer,
+            ph4_seq,
+            vec![push::Envelope::new(
+                push::Target::All,
+                push::Message::new(all_topic.clone(), b"broadcast".to_vec()),
+            )],
+        )
         .await?;
         let c_all = c.await_topic(&all_topic, Duration::from_secs(15)).await;
         p.check(
@@ -3819,9 +4000,7 @@ async fn push_assertions(
             visitor.next_frame(Duration::from_secs(10)).await,
             Ok(Some(Frame::Ack { .. }))
         );
-        let online = watcher
-            .await_presence(&gv.user_id, true, Duration::from_secs(15))
-            .await;
+        let online = watcher.await_presence(&gv.user_id, true, Duration::from_secs(15)).await;
         visitor.disconnect().await;
         let offline = watcher
             .await_presence(&gv.user_id, false, Duration::from_secs(15))
@@ -3895,9 +4074,7 @@ async fn push_assertions(
                  and the subscription stays active"
             ),
             ph6_grant_code == 303 && ph6_row && ph6_healthy,
-            format!(
-                "grant={ph6_grant_code} inbox_row={ph6_row} subscription={ph6_sub:?} pid={ph6_user}"
-            ),
+            format!("grant={ph6_grant_code} inbox_row={ph6_row} subscription={ph6_sub:?} pid={ph6_user}"),
         );
     } else {
         if let Ok(client) = ph1 {
@@ -3943,13 +4120,8 @@ async fn push_invoke_assertions(
     // [PH7] a REGISTERED user writes then reads back its own object. The read's
     // `owner_id` and the `storage.objects` row are both checked against the id `register`
     // returned, so the invoke ran as the session's user, not as some other identity.
-    let (ph7_user, ph7_token) = register_capture(
-        ctx,
-        base,
-        &format!("push-invoke-{suffix}@test.local"),
-        "PushInvoke",
-    )
-    .await?;
+    let (ph7_user, ph7_token) =
+        register_capture(ctx, base, &format!("push-invoke-{suffix}@test.local"), "PushInvoke").await?;
     let mut ph7 = PushClient::connect(ws, &ph7_token, "dev-key-client").await?;
     let ph7_ack = matches!(
         ph7.next_frame(Duration::from_secs(10)).await,
@@ -3988,10 +4160,11 @@ async fn push_invoke_assertions(
         .ok()
         .and_then(|v| v.pointer("/value/value").and_then(|t| t.as_str()))
         .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
-    let ph7_owner = ph7_get
-        .as_ref()
-        .ok()
-        .and_then(|v| v.pointer("/value/owner_id").and_then(|o| o.as_str()).map(str::to_string));
+    let ph7_owner = ph7_get.as_ref().ok().and_then(|v| {
+        v.pointer("/value/owner_id")
+            .and_then(|o| o.as_str())
+            .map(str::to_string)
+    });
     let ph7_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM storage.objects \
           WHERE owner_id::text = $1 AND collection = 'splitproof' AND key = $2",
@@ -4050,8 +4223,7 @@ async fn push_invoke_assertions(
         .await;
     p.check(
         &format!("[PH9{tag}] wire-only characters.ownerOf over /push -> NotFound (unknown operation)"),
-        status(&ph9).as_deref() == Some("NotFound")
-            && err(&ph9).as_deref() == Some("unknown operation"),
+        status(&ph9).as_deref() == Some("NotFound") && err(&ph9).as_deref() == Some("unknown operation"),
         format!("response={ph9:?}"),
     );
     ph7.disconnect().await;
@@ -4134,8 +4306,7 @@ async fn push_invoke_assertions(
         ph10.next_frame(Duration::from_secs(10)).await,
         Ok(Some(Frame::Ack { .. }))
     );
-    ph10
-        .send(serde_json::json!({ "type": "invoke", "method": "storage.get", "payload": {} }))
+    ph10.send(serde_json::json!({ "type": "invoke", "method": "storage.get", "payload": {} }))
         .await?;
     let ph10_close = ph10
         .await_frame(Duration::from_secs(10), |f| matches!(f, Frame::Close { .. }))
@@ -4156,13 +4327,8 @@ async fn push_invoke_assertions(
     // any result is read, then awaited newest-first. Each answer must be its own op's,
     // DB-verified as the session's user. In the split each is dispatched Remote to a
     // different svc. The claim is pipelined and correlated, not concurrently in flight.
-    let (ph12_user, ph12_token) = register_capture(
-        ctx,
-        base,
-        &format!("push-pipe-{suffix}@test.local"),
-        "PushPipe",
-    )
-    .await?;
+    let (ph12_user, ph12_token) =
+        register_capture(ctx, base, &format!("push-pipe-{suffix}@test.local"), "PushPipe").await?;
     let mut ph12 = PushClient::connect(ws, &ph12_token, "dev-key-client").await?;
     let ph12_ack = matches!(
         ph12.next_frame(Duration::from_secs(10)).await,
@@ -4183,7 +4349,11 @@ async fn push_invoke_assertions(
             }),
         ),
         (3, "party.create", serde_json::json!({})),
-        (4, "characters.create", serde_json::json!({ "name": ph12_name, "class": "" })),
+        (
+            4,
+            "characters.create",
+            serde_json::json!({ "name": ph12_name, "class": "" }),
+        ),
         (
             5,
             "groups.create",
@@ -4321,7 +4491,9 @@ async fn push_invoke_assertions(
     while ph13_since.elapsed() <= accounts_token_checks::REFUSAL_BOUND {
         ph13_waited = ph13_since.elapsed();
         ph13_invokes += 1;
-        ph13_after = ph13.invoke(1 + ph13_invokes, "accounts.me", serde_json::json!({}), budget).await;
+        ph13_after = ph13
+            .invoke(1 + ph13_invokes, "accounts.me", serde_json::json!({}), budget)
+            .await;
         if status(&ph13_after).as_deref() == Some("Unauthorized") || ph13_after.is_err() {
             break;
         }
@@ -4356,8 +4528,13 @@ async fn push_invoke_assertions(
     Ok(())
 }
 
-async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_checks::FakeLore, p: &mut Proof)
-    -> Result<()> {
+async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    idp: &Idp,
+    lore: &lorehub_bridge_checks::FakeLore,
+    p: &mut Proof,
+) -> Result<()> {
     let g = format!("http://127.0.0.1:{}", ctx.http_port("gateway-svc"));
     let suffix = std::process::id();
 
@@ -4419,9 +4596,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         p.check(
             "[A3] me (Bearer) -> 200 with user + <display_name>#<4 digits> handle",
             ok,
-            format!(
-                "code={me_code} user_id={me_user} display_name={me_display} handle={me_handle}"
-            ),
+            format!("code={me_code} user_id={me_user} display_name={me_display} handle={me_handle}"),
         );
     }
 
@@ -4447,9 +4622,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
             codes.push(code);
         }
     }
-    let clean = !codes.is_empty()
-        && codes.iter().all(|&c| matches!(c, 401 | 403 | 429))
-        && codes.contains(&401);
+    let clean = !codes.is_empty() && codes.iter().all(|&c| matches!(c, 401 | 403 | 429)) && codes.contains(&401);
     p.check(
         "[K5] distinct bogus keys -> 401/403/429, no 5xx",
         clean,
@@ -4467,13 +4640,12 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     .bind(&big)
     .execute(pool)
     .await;
-    let readback: Option<i64> = sqlx::query_scalar(
-        "SELECT length(value)::bigint FROM config.settings WHERE namespace='proof' AND key='big'",
-    )
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let readback: Option<i64> =
+        sqlx::query_scalar("SELECT length(value)::bigint FROM config.settings WHERE namespace='proof' AND key='big'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     let rev1 = current_revision(pool).await.unwrap_or(rev0);
     p.check(
         "[C4] >8KB config write commits + bumps revision",
@@ -4488,7 +4660,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .header("X-Api-Key", "dev-key-client")
         .send()
         .await?;
-    p.check("[L1] leaderboard (valid key) -> 200", lb.status().as_u16() == 200, lb.status());
+    p.check(
+        "[L1] leaderboard (valid key) -> 200",
+        lb.status().as_u16() == 200,
+        lb.status(),
+    );
 
     // --- Auth negatives: a bearer the real verifier rejects is 401 on every plane. ---
     // [A4] garbage bearer -> 401.
@@ -4521,7 +4697,13 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .cookie_store(true)
         .build()?;
     // [EP1] start -> authorize_url carrying a state param.
-    let ep1 = epic_http.post(format!("{g}/accounts/epic/start?client_id={}", accountsapi::DEV_GAME_CLIENT_ID)).send().await?;
+    let ep1 = epic_http
+        .post(format!(
+            "{g}/accounts/epic/start?client_id={}",
+            accountsapi::DEV_GAME_CLIENT_ID
+        ))
+        .send()
+        .await?;
     let ep1_body = ep1.text().await.unwrap_or_default();
     let state = ep1_body
         .split("state=")
@@ -4571,7 +4753,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .json(&serde_json::json!({"ReportId": format!("k3-{suffix}"), "Winner": harness_player("k3-w"), "Loser": harness_player("k3-l")}))
         .send()
         .await?;
-    p.check("[K3] client key on match.report -> 403", k3.status().as_u16() == 403, k3.status());
+    p.check(
+        "[K3] client key on match.report -> 403",
+        k3.status().as_u16() == 403,
+        k3.status(),
+    );
     // [K4] dev-key-server on match.report -> 202 (full policy).
     let k4 = ctx
         .http
@@ -4580,7 +4766,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .json(&serde_json::json!({"ReportId": format!("k4-{suffix}"), "Winner": harness_player("k4-w"), "Loser": harness_player("k4-l")}))
         .send()
         .await?;
-    p.check("[K4] server key on match.report -> 202", k4.status().as_u16() == 202, k4.status());
+    p.check(
+        "[K4] server key on match.report -> 202",
+        k4.status().as_u16() == 202,
+        k4.status(),
+    );
     // [K5b] a fresh distinct key AFTER the K5 burst -> 401 (permits/flights released,
     // shed is transient not sticky).
     let k5b = ctx
@@ -4589,15 +4779,25 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .header("X-Api-Key", format!("k5b-{suffix}"))
         .send()
         .await?;
-    p.check("[K5b] post-burst fresh key -> 401", k5b.status().as_u16() == 401, k5b.status());
+    p.check(
+        "[K5b] post-burst fresh key -> 401",
+        k5b.status().as_u16() == 401,
+        k5b.status(),
+    );
 
     // --- Characters/inventory: plain-id relations + durable character.created/deleted. ---
     let mut created_cid: Option<String> = None;
     if let Some(tok) = token.clone() {
-        let other = register_login(ctx, &g, &format!("other-{suffix}@test.local")).await.ok();
+        let other = register_login(ctx, &g, &format!("other-{suffix}@test.local"))
+            .await
+            .ok();
         // [1] create through G -> A.
         let cid = create_character(ctx, &g, &tok, "Aria").await;
-        p.check("[1] create character -> 201 + id", cid.is_some(), format!("cid={cid:?}"));
+        p.check(
+            "[1] create character -> 201 + id",
+            cid.is_some(),
+            format!("cid={cid:?}"),
+        );
         if let Some(cid) = cid {
             created_cid = Some(cid.clone());
             // [1b] list through G -> A and prove the newly-created row crossed the
@@ -4610,13 +4810,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
                 .send()
                 .await?;
             let list_status = list.status();
-            let list_body: serde_json::Value =
-                list.json().await.unwrap_or(serde_json::Value::Null);
+            let list_body: serde_json::Value = list.json().await.unwrap_or(serde_json::Value::Null);
             let contains_created = list_body.as_array().is_some_and(|characters| {
-                characters.iter().any(|character| {
-                    character.get("id").and_then(serde_json::Value::as_str)
-                        == Some(cid.as_str())
-                })
+                characters
+                    .iter()
+                    .any(|character| character.get("id").and_then(serde_json::Value::as_str) == Some(cid.as_str()))
             });
             p.check(
                 "[1b] list characters -> 200 + created id",
@@ -4629,7 +4827,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
             // [3] a DIFFERENT user is denied (owner_of over QUIC gates).
             if let Some(other) = &other {
                 let (nc, _) = inventory_of(ctx, &g, other, &cid).await;
-                p.check("[3] other user -> 403/404", nc == 403 || nc == 404, format!("code={nc}"));
+                p.check(
+                    "[3] other user -> 403/404",
+                    nc == 403 || nc == 404,
+                    format!("code={nc}"),
+                );
             }
             // [4] delete.
             let del = ctx
@@ -4639,7 +4841,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
                 .header("Authorization", format!("Bearer {tok}"))
                 .send()
                 .await?;
-            p.check("[4] delete character -> 204", del.status().as_u16() == 204, del.status());
+            p.check(
+                "[4] delete character -> 204",
+                del.status().as_u16() == 204,
+                del.status(),
+            );
             // [5] holdings wiped in B (integrity via character.deleted, not FK cascade).
             let wiped = poll_count(
                 pool,
@@ -4650,14 +4856,13 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
             .await;
             p.check("[5] holdings wiped via character.deleted", wiped, format!("cid={cid}"));
             // [5t] wipe planted the tombstone in the same delivery tx.
-            let tomb: Option<i64> = sqlx::query_scalar(
-                "SELECT count(*) FROM inventory.wiped_characters WHERE character_id::text=$1",
-            )
-            .bind(&cid)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
+            let tomb: Option<i64> =
+                sqlx::query_scalar("SELECT count(*) FROM inventory.wiped_characters WHERE character_id::text=$1")
+                    .bind(&cid)
+                    .fetch_optional(pool)
+                    .await
+                    .ok()
+                    .flatten();
             p.check("[5t] wipe tombstone planted", tomb == Some(1), format!("rows={tomb:?}"));
             // [5b] gone via owner_of over QUIC too.
             let (w2, _) = inventory_of(ctx, &g, &tok, &cid).await;
@@ -4668,21 +4873,36 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         // character.deleted event carries the DB-CANONICAL id — the split path (G -> A ->
         // emit) canonicalizes regardless of how the client spelled the URL id.
         let canon_cid = create_character(ctx, &g, &tok, "Canon").await;
-        p.check("[4ca] Canon character created", canon_cid.is_some(), format!("cid={canon_cid:?}"));
+        p.check(
+            "[4ca] Canon character created",
+            canon_cid.is_some(),
+            format!("cid={canon_cid:?}"),
+        );
         if let Some(cidc) = canon_cid {
             let upper = cidc.to_uppercase();
-            let delc = ctx.http.delete(format!("{g}/characters/{upper}"))
+            let delc = ctx
+                .http
+                .delete(format!("{g}/characters/{upper}"))
                 .header("X-Api-Key", "dev-key-client")
                 .header("Authorization", format!("Bearer {tok}"))
-                .send().await?;
-            p.check("[4cb] delete via uppercased id -> 204", delc.status().as_u16() == 204, delc.status());
+                .send()
+                .await?;
+            p.check(
+                "[4cb] delete via uppercased id -> 204",
+                delc.status().as_u16() == 204,
+                delc.status(),
+            );
             // canonical (lowercase) event present ...
             let canon_present = poll_count(
                 pool,
                 "SELECT count(*) FROM asyncevents.events WHERE topic='character.deleted' AND payload->>'character_id'=$1",
                 &cidc, 1,
             ).await;
-            p.check("[4c] character.deleted carries canonical id", canon_present, format!("cid={cidc}"));
+            p.check(
+                "[4c] character.deleted carries canonical id",
+                canon_present,
+                format!("cid={cidc}"),
+            );
             // ... and the uppercase spelling was NOT emitted (one-shot after canonical confirmed).
             // Guarded: uppercase is a no-op for an all-digit uuid, so only assert this when the
             // spelling actually differs (else it degenerates into re-checking the canonical id).
@@ -4690,7 +4910,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
                 let upper_count: Option<i64> = sqlx::query_scalar(
                     "SELECT count(*) FROM asyncevents.events WHERE topic='character.deleted' AND payload->>'character_id'=$1",
                 ).bind(&upper).fetch_optional(pool).await.ok().flatten();
-                p.check("[4cc] no non-canonical id emitted", upper_count == Some(0), format!("rows={upper_count:?}"));
+                p.check(
+                    "[4cc] no non-canonical id emitted",
+                    upper_count == Some(0),
+                    format!("rows={upper_count:?}"),
+                );
             }
         }
 
@@ -4730,7 +4954,9 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         let c6 = sqlx::query(
             "INSERT INTO config.settings (namespace,key,value) VALUES ('characters','max_per_user','2') \
              ON CONFLICT (namespace,key) DO UPDATE SET value=excluded.value",
-        ).execute(pool).await;
+        )
+        .execute(pool)
+        .await;
         p.check("[6a] set characters/max_per_user=2", c6.is_ok(), "");
         // The cap propagates to A via CachedConfig invalidation (revision-gated, eventually
         // consistent). Each attempt uses a fresh user (0 chars) and creates 2 (allowed) then
@@ -4742,7 +4968,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
                 if let Ok(ptok) = register_login(ctx, &g, &format!("cap-{suffix}-{i}@test.local")).await {
                     let _ = create_character(ctx, &g, &ptok, "Cap1").await;
                     let _ = create_character(ctx, &g, &ptok, "Cap2").await;
-                    if create_character_status(ctx, &g, &ptok, "Cap3").await == 409 { ok = true; break; }
+                    if create_character_status(ctx, &g, &ptok, "Cap3").await == 409 {
+                        ok = true;
+                        break;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
@@ -4756,7 +4985,9 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         // fixes).
         // RESET so cap=2 cannot leak into later split assertions or the fresh monolith re-run.
         sqlx::query("DELETE FROM config.settings WHERE namespace='characters' AND key='max_per_user'")
-            .execute(pool).await.ok();
+            .execute(pool)
+            .await
+            .ok();
         // Barrier: confirm the cap reverted on characters-svc (remote CachedConfig is eventually
         // consistent) BEFORE any later main-user create ([AD0]) — else a stale cap=2 false-fails it.
         let reverted = {
@@ -4765,7 +4996,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
                 if let Ok(rtok) = register_login(ctx, &g, &format!("capreset-{suffix}-{i}@test.local")).await {
                     let _ = create_character(ctx, &g, &rtok, "R1").await;
                     let _ = create_character(ctx, &g, &rtok, "R2").await;
-                    if create_character_status(ctx, &g, &rtok, "R3").await == 201 { ok = true; break; }
+                    if create_character_status(ctx, &g, &rtok, "R3").await == 201 {
+                        ok = true;
+                        break;
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
@@ -4785,7 +5019,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // [MT2] the durable projection landed: winner's `leaderboard.scores` row is wins=1
     // (I->K durable + upsert), asserted on the row itself so the truncated top-100 page can
     // never mask it. The Remote-routing half is [MT2-ROUTE].
-    p.check("[MT2] leaderboard winner wins=1", poll_leaderboard_wins(pool, &winner, 1).await, "");
+    p.check(
+        "[MT2] leaderboard winner wins=1",
+        poll_leaderboard_wins(pool, &winner, 1).await,
+        "",
+    );
     // [MT2-ROUTE] G routes the public read Remote to leaderboard-svc: `GET /leaderboard`
     // answers 200 through the front door with a well-formed, non-empty `[{player,wins}]` list
     // ([MT2] just proved at least one row exists, so an empty list is a routing/projection
@@ -4826,9 +5064,17 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         let mut ok = false;
         for _ in 0..30 {
             let w: Option<i64> = sqlx::query_scalar("SELECT mmr::bigint FROM rating.ratings WHERE player=$1")
-                .bind(&winner).fetch_optional(pool).await.ok().flatten();
+                .bind(&winner)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
             let l: Option<i64> = sqlx::query_scalar("SELECT mmr::bigint FROM rating.ratings WHERE player=$1")
-                .bind(&loser).fetch_optional(pool).await.ok().flatten();
+                .bind(&loser)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
             if w == Some(1030) && l == Some(970) {
                 ok = true;
                 break;
@@ -4842,7 +5088,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // proof — a caller replay after an ambiguous result must not double-commit).
     let mt6 = report(ctx, &g, &mt1_rid, &winner, &loser).await;
     let rows: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM match.matches WHERE report_id=$1")
-        .bind(&mt1_rid).fetch_optional(pool).await.ok().flatten();
+        .bind(&mt1_rid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
     p.check(
         "[MT6] duplicate report -> 202, one match row",
         mt6 == 202 && rows == Some(1),
@@ -4945,21 +5195,45 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         // [P1] create over QUIC -> Ok; capture the fresh character id for P2/P3.
         let p1 = client_call(ctx, Some(&tok), "characters.create", r#"{"name":"hero","class":""}"#).await;
         let pcid = p1.as_ref().ok().and_then(find_id).unwrap_or_default();
-        p.check("[P1] QUIC characters.create -> Ok", status_or_err(&p1, "Ok"), format!("pcid={pcid}"));
+        p.check(
+            "[P1] QUIC characters.create -> Ok",
+            status_or_err(&p1, "Ok"),
+            format!("pcid={pcid}"),
+        );
         // [P2] inventory.listCharacter over QUIC (G -> Remote B -> owner_of QUIC -> A) -> Ok.
-        let p2 = client_call(ctx, Some(&tok), "inventory.listCharacter", &format!("{{\"character_id\":\"{pcid}\"}}")).await;
+        let p2 = client_call(
+            ctx,
+            Some(&tok),
+            "inventory.listCharacter",
+            &format!("{{\"character_id\":\"{pcid}\"}}"),
+        )
+        .await;
         p.check("[P2] QUIC inventory.listCharacter -> Ok", status_or_err(&p2, "Ok"), "");
         // [P3] the HTTP front routes inventory.* Remote to B -> 200.
         let (p3, _) = inventory_of(ctx, &g, &tok, &pcid).await;
         p.check("[P3] HTTP front inventory -> 200", p3 == 200, format!("code={p3}"));
         // [P4] no token -> Unauthorized (bearer required at the front).
         let p4 = client_call(ctx, None, "characters.create", r#"{"name":"x","class":""}"#).await;
-        p.check("[P4] no-token op -> Unauthorized", status_or_err(&p4, "Unauthorized"), "");
+        p.check(
+            "[P4] no-token op -> Unauthorized",
+            status_or_err(&p4, "Unauthorized"),
+            "",
+        );
         // [P4b] bad token -> Unauthorized (token verified, not just present).
         let p4b = client_call(ctx, Some("nope-x"), "characters.create", r#"{"name":"x","class":""}"#).await;
-        p.check("[P4b] bad-token op -> Unauthorized", status_or_err(&p4b, "Unauthorized"), "");
+        p.check(
+            "[P4b] bad-token op -> Unauthorized",
+            status_or_err(&p4b, "Unauthorized"),
+            "",
+        );
         // [P5] a wire-only method absent from the user allow-list -> NotFound.
-        let p5 = client_call(ctx, Some(&tok), "characters.ownerOf", &format!("{{\"character_id\":\"{pcid}\"}}")).await;
+        let p5 = client_call(
+            ctx,
+            Some(&tok),
+            "characters.ownerOf",
+            &format!("{{\"character_id\":\"{pcid}\"}}"),
+        )
+        .await;
         p.check("[P5] wire-only method -> NotFound", status_or_err(&p5, "NotFound"), "");
         // [P6] per-connection rate-limit + refill.
         p.check("[P6] user rate-limit + refill", client_burst(ctx).await, "");
@@ -4979,7 +5253,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         p.check(
             "[P7-ILLTYPED] QUIC ill-typed body -> Invalid (400 class, not Unavailable)",
             p7_status.as_deref() == Some("Invalid"),
-            format!("status={p7_status:?} err={:?}", p7.as_ref().err().map(|e| e.to_string())),
+            format!(
+                "status={p7_status:?} err={:?}",
+                p7.as_ref().err().map(|e| e.to_string())
+            ),
         );
     }
 
@@ -4995,12 +5272,21 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     let mut ad0_char_id: Option<String> = None;
     if let Some(tok) = token.clone() {
         let acid = create_character(ctx, &g, &tok, &aproof).await;
-        p.check("[AD0] admin-proof character created", acid.is_some(), format!("id={acid:?}"));
+        p.check(
+            "[AD0] admin-proof character created",
+            acid.is_some(),
+            format!("id={acid:?}"),
+        );
         ad0_char_id = acid;
     }
     // [AD1] unauthenticated /admin -> 303 to /admin/login (session gate live on E).
     let ad1 = ctx.http_noredirect.get(format!("{g}/admin")).send().await?;
-    let ad1_loc = ad1.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let ad1_loc = ad1
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     p.check(
         "[AD1] unauthenticated /admin -> 303 /admin/login",
         ad1.status().as_u16() == 303 && ad1_loc.ends_with("/admin/login"),
@@ -5008,23 +5294,47 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     );
 
     sqlx::query("DELETE FROM admin.login_attempts WHERE subject='user:prooflock' OR subject LIKE 'ip:%'")
-        .execute(pool).await?;
+        .execute(pool)
+        .await?;
     let mut ad2_all401 = true;
     for i in 0..5 {
         let pw = format!("wrong-{i}");
-        let r = ctx.http_noredirect.post(format!("{g}/admin/login"))
-            .form(&[("username", "prooflock"), ("password", pw.as_str())]).send().await?;
-        if r.status().as_u16() != 401 { ad2_all401 = false; }
+        let r = ctx
+            .http_noredirect
+            .post(format!("{g}/admin/login"))
+            .form(&[("username", "prooflock"), ("password", pw.as_str())])
+            .send()
+            .await?;
+        if r.status().as_u16() != 401 {
+            ad2_all401 = false;
+        }
     }
     let ad2_created: Option<bool> = sqlx::query_scalar("SELECT fails = 5 AND locked_until = updated_at + interval '32 seconds' FROM admin.login_attempts WHERE subject='user:prooflock'").fetch_optional(pool).await?;
     // Freeze the proven lock so the denied-attempt probe cannot race its expiry.
     let ad2_frozen = sqlx::query("UPDATE admin.login_attempts SET locked_until = 'infinity'::timestamptz WHERE subject='user:prooflock' AND fails = 5 AND locked_until = updated_at + interval '32 seconds'")
         .execute(pool).await?.rows_affected() == 1;
-    let ad2_denied = ctx.http_noredirect.post(format!("{g}/admin/login"))
-        .form(&[("username", "prooflock"), ("password", "wrong-5")]).send().await?.status().as_u16();
-    let ad2_fails: Option<i64> = sqlx::query_scalar("SELECT fails::bigint FROM admin.login_attempts WHERE subject='user:prooflock'").fetch_optional(pool).await?;
-    let ad2_locked: Option<bool> = sqlx::query_scalar("SELECT locked_until = 'infinity'::timestamptz FROM admin.login_attempts WHERE subject='user:prooflock'").fetch_optional(pool).await?;
-    let ad2_ip_locked: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM admin.login_attempts WHERE subject LIKE 'ip:%' AND locked_until IS NOT NULL").fetch_optional(pool).await?;
+    let ad2_denied = ctx
+        .http_noredirect
+        .post(format!("{g}/admin/login"))
+        .form(&[("username", "prooflock"), ("password", "wrong-5")])
+        .send()
+        .await?
+        .status()
+        .as_u16();
+    let ad2_fails: Option<i64> =
+        sqlx::query_scalar("SELECT fails::bigint FROM admin.login_attempts WHERE subject='user:prooflock'")
+            .fetch_optional(pool)
+            .await?;
+    let ad2_locked: Option<bool> = sqlx::query_scalar(
+        "SELECT locked_until = 'infinity'::timestamptz FROM admin.login_attempts WHERE subject='user:prooflock'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let ad2_ip_locked: Option<i64> = sqlx::query_scalar(
+        "SELECT count(*) FROM admin.login_attempts WHERE subject LIKE 'ip:%' AND locked_until IS NOT NULL",
+    )
+    .fetch_optional(pool)
+    .await?;
     p.check(
         "[AD2] user locks at 5, ip does not",
         ad2_all401 && ad2_created == Some(true) && ad2_frozen && ad2_denied == 401 && ad2_fails == Some(5) && ad2_locked == Some(true) && ad2_ip_locked == Some(0),
@@ -5037,10 +5347,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // same lockout logic without the gateway's per-IP rate limiter — the harness fires
     // truly concurrently and would otherwise trip the gateway's 127.0.0.1 bucket, which
     // the slower curl-per-process shell never hit.
-    let admin_direct = format!(
-        "http://127.0.0.1:{}/admin/login",
-        ctx.http_port("admin-svc")
-    );
+    let admin_direct = format!("http://127.0.0.1:{}/admin/login", ctx.http_port("admin-svc"));
     // A long-timeout client for the concurrent admin bursts: each login holds the
     // advisory lock across a 64 MiB Argon2 (~300-500ms) and 12/40 requests serialize,
     // so the tail can take several seconds — well past the 5s default (the curl-per-
@@ -5051,7 +5358,9 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .build()?;
     // NB: sqlx's extended protocol runs only ONE statement per query() — split the two.
     sqlx::query("DELETE FROM admin.login_attempts WHERE subject IN ('user:prooflock','ip:198.51.100.42')")
-        .execute(pool).await.ok();
+        .execute(pool)
+        .await
+        .ok();
     sqlx::query("DELETE FROM asyncevents.events WHERE topic='admin.action' AND payload->>'actor'='prooflock' AND payload->>'action'='login-locked'")
         .execute(pool).await.ok();
     let mut hs = Vec::new();
@@ -5060,16 +5369,34 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         let url = admin_direct.clone();
         hs.push(tokio::spawn(async move {
             let pw = format!("wrong-{i}");
-            http.post(url).header("X-Forwarded-For", "198.51.100.42")
-                .form(&[("username", "prooflock"), ("password", pw.as_str())]).send().await
-                .map(|r| r.status().as_u16()).unwrap_or(0)
+            http.post(url)
+                .header("X-Forwarded-For", "198.51.100.42")
+                .form(&[("username", "prooflock"), ("password", pw.as_str())])
+                .send()
+                .await
+                .map(|r| r.status().as_u16())
+                .unwrap_or(0)
         }));
     }
     let mut ad2b_codes = Vec::new();
-    for h in hs { if let Ok(c) = h.await { ad2b_codes.push(c); } }
+    for h in hs {
+        if let Ok(c) = h.await {
+            ad2b_codes.push(c);
+        }
+    }
     ad2b_codes.sort_unstable();
-    let ad2b_fails: Option<i64> = sqlx::query_scalar("SELECT fails::bigint FROM admin.login_attempts WHERE subject='user:prooflock'").fetch_optional(pool).await.ok().flatten();
-    let ad2b_locked: Option<bool> = sqlx::query_scalar("SELECT locked_until > now() FROM admin.login_attempts WHERE subject='user:prooflock'").fetch_optional(pool).await.ok().flatten();
+    let ad2b_fails: Option<i64> =
+        sqlx::query_scalar("SELECT fails::bigint FROM admin.login_attempts WHERE subject='user:prooflock'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let ad2b_locked: Option<bool> =
+        sqlx::query_scalar("SELECT locked_until > now() FROM admin.login_attempts WHERE subject='user:prooflock'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     let ad2b_ev: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM asyncevents.events WHERE topic='admin.action' AND payload->>'actor'='prooflock' AND payload->>'action'='login-locked'").fetch_optional(pool).await.ok().flatten();
     p.check(
         "[AD2b] concurrent lockout -> fails=5, one lock event",
@@ -5084,12 +5411,21 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         let url = admin_direct.clone();
         hs.push(tokio::spawn(async move {
             let user = format!("ghost-{i}");
-            match http.post(url).header("X-Forwarded-For", "198.51.100.43")
-                .form(&[("username", user.as_str()), ("password", "wrong")]).send().await
+            match http
+                .post(url)
+                .header("X-Forwarded-For", "198.51.100.43")
+                .form(&[("username", user.as_str()), ("password", "wrong")])
+                .send()
+                .await
             {
                 Ok(r) => {
                     let code = r.status().as_u16();
-                    let ra = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                    let ra = r
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
                     (code, ra)
                 }
                 Err(_) => (0, String::new()),
@@ -5101,7 +5437,9 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         if let Ok((code, ra)) = h.await {
             if code == 429 {
                 n429 += 1;
-                if ra == "1" { n429_retry += 1; }
+                if ra == "1" {
+                    n429_retry += 1;
+                }
             }
         }
     }
@@ -5112,12 +5450,24 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     );
 
     // [AD3] session login -> 303 + admin_session cookie (AD3a proves the cookie works).
-    let ad3 = admin.post(format!("{g}/admin/login")).form(&[("username", "proofadmin"), ("password", "proofpass")]).send().await?;
-    p.check("[AD3] admin login -> 303 + session", ad3.status().as_u16() == 303, ad3.status());
+    let ad3 = admin
+        .post(format!("{g}/admin/login"))
+        .form(&[("username", "proofadmin"), ("password", "proofpass")])
+        .send()
+        .await?;
+    p.check(
+        "[AD3] admin login -> 303 + session",
+        ad3.status().as_u16() == 303,
+        ad3.status(),
+    );
     // [AD3a] /admin/characters WITH session -> 200 + AProof (G passthrough -> E -> A QUIC).
     let ad3a = admin.get(format!("{g}/admin/characters")).send().await?;
     let (ad3a_code, ad3a_body) = (ad3a.status().as_u16(), ad3a.text().await.unwrap_or_default());
-    p.check("[AD3a] /admin/characters -> 200 + AProof", ad3a_code == 200 && ad3a_body.contains(&aproof), format!("code={ad3a_code}"));
+    p.check(
+        "[AD3a] /admin/characters -> 200 + AProof",
+        ad3a_code == 200 && ad3a_body.contains(&aproof),
+        format!("code={ad3a_code}"),
+    );
 
     // --- [ADX] Cross-process admin EXTENSION POINTS through the REAL split. ---
     // The at-risk topology: extension entries (`ExtensionEntry`) declared by
@@ -5157,7 +5507,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         if let Ok(other_tok) = register_login(ctx, &g, &format!("adxother-{suffix}@test.local")).await {
             let _ = create_character(ctx, &g, &other_tok, &adx_other).await;
         }
-        let r = admin.get(format!("{g}/admin/characters?owner=user:{pid}")).send().await?;
+        let r = admin
+            .get(format!("{g}/admin/characters?owner=user:{pid}"))
+            .send()
+            .await?;
         let (code, body) = (r.status().as_u16(), r.text().await.unwrap_or_default());
         (code, body.contains(&aproof), body.contains(&adx_other))
     } else {
@@ -5200,8 +5553,17 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     );
 
     // [AD5] admin.action durable trail: >=2 asyncevents rows AND audit.log has them.
-    let ad5_events: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM asyncevents.events WHERE topic='admin.action'").fetch_optional(pool).await.ok().flatten();
-    let ad5_audit: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM audit.log WHERE topic='admin.action'").fetch_optional(pool).await.ok().flatten();
+    let ad5_events: Option<i64> =
+        sqlx::query_scalar("SELECT count(*) FROM asyncevents.events WHERE topic='admin.action'")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let ad5_audit: Option<i64> = sqlx::query_scalar("SELECT count(*) FROM audit.log WHERE topic='admin.action'")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
     p.check(
         "[AD5] admin.action durable trail",
         ad5_events.map(|e| e >= 2).unwrap_or(false) && ad5_audit.map(|a| a >= 1).unwrap_or(false),
@@ -5222,25 +5584,54 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .form(&[("username", "proofadmin"), ("password", "proofpass")])
         .send()
         .await?;
-    p.check("[AD6a] configurator admin session", cfg_login.status().as_u16() == 303, cfg_login.status());
+    p.check(
+        "[AD6a] configurator admin session",
+        cfg_login.status().as_u16() == 303,
+        cfg_login.status(),
+    );
 
     // --- Audit ledger (F pulls six subscriptions from the shared log). ---
     // [AU1] character.created + character.deleted recorded for the Batch B character.
     if let Some(cid) = &created_cid {
-        let created = poll_count(pool, "SELECT count(*) FROM audit.log WHERE topic='character.created' AND payload->>'character_id'=$1", cid, 1).await;
-        let deleted = poll_count(pool, "SELECT count(*) FROM audit.log WHERE topic='character.deleted' AND payload->>'character_id'=$1", cid, 1).await;
-        p.check("[AU1] audit character.created + deleted", created && deleted, format!("cid={cid}"));
+        let created = poll_count(
+            pool,
+            "SELECT count(*) FROM audit.log WHERE topic='character.created' AND payload->>'character_id'=$1",
+            cid,
+            1,
+        )
+        .await;
+        let deleted = poll_count(
+            pool,
+            "SELECT count(*) FROM audit.log WHERE topic='character.deleted' AND payload->>'character_id'=$1",
+            cid,
+            1,
+        )
+        .await;
+        p.check(
+            "[AU1] audit character.created + deleted",
+            created && deleted,
+            format!("cid={cid}"),
+        );
     }
     // [AU2] user.registered recorded for the registered user.
     if let Some(pid) = &user_id {
-        let reg = poll_count(pool, "SELECT count(*) FROM audit.log WHERE topic='user.registered' AND payload->>'user_id'=$1", pid, 1).await;
+        let reg = poll_count(
+            pool,
+            "SELECT count(*) FROM audit.log WHERE topic='user.registered' AND payload->>'user_id'=$1",
+            pid,
+            1,
+        )
+        .await;
         p.check("[AU2] audit user.registered", reg, format!("pid={pid}"));
     }
     // [AU3]-[AU5] (the Audit log page and dashboard panel) live in `audit_admin_checks`.
 
     // --- Scheduler: data-driven schedule fires durably; audit pulls scheduler.fired. ---
     // [SC0] seed an immediately-due 2s schedule (epoch last_fired).
-    sqlx::query("DELETE FROM asyncevents.events WHERE topic='scheduler.fired' AND payload->>'name'='proof-tick'").execute(pool).await.ok();
+    sqlx::query("DELETE FROM asyncevents.events WHERE topic='scheduler.fired' AND payload->>'name'='proof-tick'")
+        .execute(pool)
+        .await
+        .ok();
     sqlx::query("INSERT INTO scheduler.schedules (name, interval_seconds, last_fired) VALUES ('proof-tick', 2, to_timestamp(0)) ON CONFLICT (name) DO UPDATE SET interval_seconds=2, last_fired=to_timestamp(0)").execute(pool).await.ok();
     // [SC1] proof-tick fires durably AND audit's prune subscription cursor advances past it.
     let sc = {
@@ -5293,11 +5684,27 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     };
     if let (Some(family), Some(revocation)) = (&sp_family, &sp_revocation) {
         // [SP1] force the seeded prune schedule due NOW.
-        sqlx::query("UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'accounts-sessions-prune'").execute(pool).await.ok();
+        sqlx::query(
+            "UPDATE scheduler.schedules SET last_fired = to_timestamp(0) WHERE name = 'accounts-sessions-prune'",
+        )
+        .execute(pool)
+        .await
+        .ok();
         // [SP2] poll until D's prune handler removes both expired rows (durable H -> D).
-        let family_gone = poll_count(pool, "SELECT count(*) FROM accounts.token_families WHERE id::text = $1", family, 0).await;
-        let revocation_gone =
-            poll_count(pool, "SELECT count(*) FROM accounts.token_revocations WHERE id::text = $1", revocation, 0).await;
+        let family_gone = poll_count(
+            pool,
+            "SELECT count(*) FROM accounts.token_families WHERE id::text = $1",
+            family,
+            0,
+        )
+        .await;
+        let revocation_gone = poll_count(
+            pool,
+            "SELECT count(*) FROM accounts.token_revocations WHERE id::text = $1",
+            revocation,
+            0,
+        )
+        .await;
         p.check(
             "[SP2] expired token family and revocation pruned (scheduler -> accounts)",
             family_gone && revocation_gone,
@@ -5429,14 +5836,17 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         2,
     )
     .await;
-    let wl5_rows: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM audit.log WHERE topic='wallet.changed' AND payload->>'user_id'=$1",
-    )
-    .bind(&wl_user)
-    .fetch_one(pool)
-    .await
-    .unwrap_or(-1);
-    p.check("[WL5] wallet.changed reaches audit.log (2 movements)", wl5, format!("rows={wl5_rows} want=2"));
+    let wl5_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit.log WHERE topic='wallet.changed' AND payload->>'user_id'=$1")
+            .bind(&wl_user)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(-1);
+    p.check(
+        "[WL5] wallet.changed reaches audit.log (2 movements)",
+        wl5,
+        format!("rows={wl5_rows} want=2"),
+    );
 
     // [WL6] a revoke past the balance. The portal answers 200 WITH THE VERDICT RENDERED —
     // `render_conflict` hard-codes a "reload the page" remedy and drops the domain text, so
@@ -5459,19 +5869,17 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .await?;
     let wl6_code = wl6.status().as_u16();
     let wl6_body = wl6.text().await.unwrap_or_default();
-    let wl6_balance: Option<i64> = sqlx::query_scalar(
-        "SELECT amount FROM wallet.balances WHERE user_id::text=$1 AND currency='gold'",
-    )
-    .bind(&wl_user)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten();
+    let wl6_balance: Option<i64> =
+        sqlx::query_scalar("SELECT amount FROM wallet.balances WHERE user_id::text=$1 AND currency='gold'")
+            .bind(&wl_user)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
     p.check(
         "[WL6] over-revoke -> verdict card 'insufficient funds', balance unchanged at 400",
         wl6_code == 200
-            && wl6_body
-                .contains("save failed: movement rejected: insufficient funds or balance ceiling exceeded")
+            && wl6_body.contains("save failed: movement rejected: insufficient funds or balance ceiling exceeded")
             && wl6_balance == Some(400),
         format!("code={wl6_code} balance={wl6_balance:?}"),
     );
@@ -5580,21 +5988,15 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .text()
         .await
         .unwrap_or_default();
-    let nt2_href = nt2_users.contains("View Inbox")
-        && nt2_users.contains("href=\"/admin/inbox?user=");
+    let nt2_href = nt2_users.contains("View Inbox") && nt2_users.contains("href=\"/admin/inbox?user=");
     let nt2_page = cfg
         .get(format!("{g}/admin/inbox?user={}", nt_guest.user_id))
         .send()
         .await?;
-    let (nt2_page_code, nt2_page_body) =
-        (nt2_page.status().as_u16(), nt2_page.text().await.unwrap_or_default());
+    let (nt2_page_code, nt2_page_body) = (nt2_page.status().as_u16(), nt2_page.text().await.unwrap_or_default());
     p.check(
         "[NT2] remote operator mail -> 303 + notifications.messages row; /admin/inbox slug resolves",
-        nt2_code == 303
-            && nt2_rows == 1
-            && nt2_href
-            && nt2_page_code == 200
-            && nt2_page_body.contains(&nt2_title),
+        nt2_code == 303 && nt2_rows == 1 && nt2_href && nt2_page_code == 200 && nt2_page_body.contains(&nt2_title),
         format!(
             "submit={nt2_code} rows={nt2_rows} users_href={nt2_href} \
              drilldown={nt2_page_code} shows_title={}",
@@ -5637,11 +6039,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     .unwrap_or(-1);
     p.check(
         "[NT2b] remote resubmit of an edited form -> 409 stale card (not 405 read-only), no second row",
-        nt2b_code == 409
-            && nt2b_body.contains("This form is stale. Reload the page and try again.")
-            && nt2b_rows == 1,
-        format!("code={nt2b_code} stale_card={} rows={nt2b_rows}",
-            nt2b_body.contains("This form is stale. Reload the page and try again.")),
+        nt2b_code == 409 && nt2b_body.contains("This form is stale. Reload the page and try again.") && nt2b_rows == 1,
+        format!(
+            "code={nt2b_code} stale_card={} rows={nt2b_rows}",
+            nt2b_body.contains("This form is stale. Reload the page and try again.")
+        ),
     );
 
     // [NT2c] the operator half of the tolerant `::uuid` cast, over the wire. A mistyped
@@ -5668,12 +6070,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
         .await?;
     let nt2c_code = nt2c.status().as_u16();
     let nt2c_body = nt2c.text().await.unwrap_or_default();
-    let nt2c_rows: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE title = $1")
-            .bind(&nt2c_title)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(-1);
+    let nt2c_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE title = $1")
+        .bind(&nt2c_title)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
     let nt2c_card = nt2c_body.contains("save failed: user_id is not a valid uuid");
     p.check(
         "[NT2c] remote submit with a malformed user_id -> domain error card, no row",
@@ -5732,12 +6133,11 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
             &format!("/notifications/{nt3_id}"),
         )
         .await?;
-        let gone: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE id = $1::uuid")
-                .bind(&nt3_id)
-                .fetch_one(pool)
-                .await
-                .unwrap_or(-1);
+        let gone: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications.messages WHERE id = $1::uuid")
+            .bind(&nt3_id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(-1);
         (read, read_at, del1, del2, gone)
     };
     p.check(
@@ -5811,8 +6211,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     let mut nt5_exhausted = false;
     let mut nt5_bad_code: Option<u16> = None;
     while nt5_pages < NT5_MAX_PAGES {
-        let (code, items, next) =
-            inbox_page(ctx, &g, &nt5_guest.token, &nt5_cursor, NT5_LIMIT).await?;
+        let (code, items, next) = inbox_page(ctx, &g, &nt5_guest.token, &nt5_cursor, NT5_LIMIT).await?;
         nt5_pages += 1;
         if code != 200 {
             nt5_bad_code = Some(code);
@@ -5858,8 +6257,7 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // monolith-only by omission.
     let (nt6_guest_code, nt6_guest) = create_guest(ctx, &g).await?;
     let nt6_credential = idp.token(&format!("nt6-epic-{suffix}"))?;
-    let (nt6_link, _) =
-        link_identity(ctx, &g, &nt6_guest.token, "epic", &nt6_credential).await?;
+    let (nt6_link, _) = link_identity(ctx, &g, &nt6_guest.token, "epic", &nt6_credential).await?;
     let nt6_row = poll_count(
         pool,
         "SELECT count(*) FROM notifications.messages \
@@ -5871,7 +6269,10 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     p.check(
         "[NT6] accounts-svc promotion -> user.promoted -> notifications-svc inbox row",
         nt6_guest_code == 201 && nt6_link == 200 && nt6_row,
-        format!("guest={nt6_guest_code} link={nt6_link} inbox_row={nt6_row} pid={}", nt6_guest.user_id),
+        format!(
+            "guest={nt6_guest_code} link={nt6_link} inbox_row={nt6_row} pid={}",
+            nt6_guest.user_id
+        ),
     );
 
     // --- Outbound mail ---------------------------------------------------------------
@@ -5976,7 +6377,16 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // [DG1]-[DG8] the OIDC device authorization grant: /device_authorization, /token and the
     // approval pages through gateway-svc's passthrough into accounts-svc, every bearer checked by
     // gateway-svc's own verifier.
-    Box::pin(oidc_device_checks::assertions(ctx, pool, p, &g, &cfg, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await?;
+    Box::pin(oidc_device_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &g,
+        &cfg,
+        processctl::PROOF_ACCOUNTS_ISSUER_SPLIT,
+        "",
+    ))
+    .await?;
 
     // --- Parties over the multiplexed socket: every invoke is Remote-dispatched from
     // gateway-svc to party-svc, whose post-commit pushes cross the backplane back to the
@@ -6046,10 +6456,22 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // --- [LX1]-[LX4] the Lore token exchange: lorehub-svc's resource-server declaration crossed its
     // authz stub, and the exchange through gateway-svc into accounts-svc crosses accounts-svc's
     // optional authz stub to authz-svc.
-    let authz_edge = format!("127.0.0.1:{}", ctx.service("authz-svc").edge_port.context("authz edge port")?)
-        .parse()
-        .context("authz edge address")?;
-    Box::pin(lorehub_exchange_checks::assertions(ctx, pool, p, &g, &cfg, lorehub_exchange_checks::Topology::Split { authz_edge }, "")).await;
+    let authz_edge = format!(
+        "127.0.0.1:{}",
+        ctx.service("authz-svc").edge_port.context("authz edge port")?
+    )
+    .parse()
+    .context("authz edge address")?;
+    Box::pin(lorehub_exchange_checks::assertions(
+        ctx,
+        pool,
+        p,
+        &g,
+        &cfg,
+        lorehub_exchange_checks::Topology::Split { authz_edge },
+        "",
+    ))
+    .await;
 
     // --- [LU1]-[LU8] Lore's user_url: lore.user.v1 over h2c through gateway-svc's gRPC passthrough
     // into lorehub-svc, each token checked over accounts-svc's edge and the registry authorized over
@@ -6065,7 +6487,14 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // --- [LB1]-[LB3] the lorehub event bridge: lorehub-svc mints its service token from accounts-svc
     // over its edge, reads the fake loreserver, emits lorehub.* on the durable plane, and audit-svc's
     // sinks record them.
-    Box::pin(lorehub_bridge_checks::assertions(pool, p, lore, processctl::PROOF_ACCOUNTS_ISSUER_SPLIT, "")).await;
+    Box::pin(lorehub_bridge_checks::assertions(
+        pool,
+        p,
+        lore,
+        processctl::PROOF_ACCOUNTS_ISSUER_SPLIT,
+        "",
+    ))
+    .await;
 
     // --- [RV1]-[RV5] review: user ops through gateway-svc into review-svc, which reads grants
     // from authz-svc, handles from accounts-svc and heads from lorehub-svc over their edges; a target
@@ -6122,26 +6551,55 @@ async fn assertions(ctx: &Ctx, pool: &PgPool, idp: &Idp, lore: &lorehub_bridge_c
     // --- Metrics ---
     // [MX1] characters-svc /metrics -> 200 + http_requests_total (one recorded hit first).
     let characters_port = ctx.http_port("characters-svc");
-    let _ = ctx.http.get(format!("http://127.0.0.1:{characters_port}/__metrics_probe")).send().await;
-    let mx1 = ctx.http.get(format!("http://127.0.0.1:{characters_port}/metrics")).send().await?;
+    let _ = ctx
+        .http
+        .get(format!("http://127.0.0.1:{characters_port}/__metrics_probe"))
+        .send()
+        .await;
+    let mx1 = ctx
+        .http
+        .get(format!("http://127.0.0.1:{characters_port}/metrics"))
+        .send()
+        .await?;
     let (mx1c, mx1b) = (mx1.status().as_u16(), mx1.text().await.unwrap_or_default());
-    p.check("[MX1] characters-svc /metrics -> http_requests_total", mx1c == 200 && mx1b.contains("http_requests_total"), format!("code={mx1c}"));
+    p.check(
+        "[MX1] characters-svc /metrics -> http_requests_total",
+        mx1c == 200 && mx1b.contains("http_requests_total"),
+        format!("code={mx1c}"),
+    );
     // [MX2] gateway-svc /metrics -> 200 + a per-op route label.
     let mx2 = ctx.http.get(format!("{g}/metrics")).send().await?;
     let (mx2c, mx2b) = (mx2.status().as_u16(), mx2.text().await.unwrap_or_default());
-    p.check("[MX2] gateway-svc /metrics -> http_requests_total + route label", mx2c == 200 && mx2b.contains("http_requests_total") && mx2b.contains("/leaderboard"), format!("code={mx2c}"));
+    p.check(
+        "[MX2] gateway-svc /metrics -> http_requests_total + route label",
+        mx2c == 200 && mx2b.contains("http_requests_total") && mx2b.contains("/leaderboard"),
+        format!("code={mx2c}"),
+    );
 
     // --- Rate limiting (gateway always-on 20rps/burst40; /healthz SkipInfra). ---
     // [RL1] 60 parallel /leaderboard -> >=1 429.
     let rl1 = burst_429(ctx, &format!("{g}/leaderboard"), Some("dev-key-client"), 60).await;
-    p.check("[RL1] 60 parallel /leaderboard -> >=1 429", rl1 >= 1, format!("429={rl1}"));
+    p.check(
+        "[RL1] 60 parallel /leaderboard -> >=1 429",
+        rl1 >= 1,
+        format!("429={rl1}"),
+    );
     // [RL2] 60 parallel /healthz -> 0 429 (SkipInfra holds).
     let rl2 = burst_429(ctx, &format!("{g}/healthz"), None, 60).await;
     p.check("[RL2] 60 parallel /healthz -> 0 429", rl2 == 0, format!("429={rl2}"));
     // [RL3] pause -> bucket refills -> 200.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    let rl3 = ctx.http.get(format!("{g}/leaderboard")).header("X-Api-Key", "dev-key-client").send().await?;
-    p.check("[RL3] post-pause /leaderboard -> 200", rl3.status().as_u16() == 200, rl3.status());
+    let rl3 = ctx
+        .http
+        .get(format!("{g}/leaderboard"))
+        .header("X-Api-Key", "dev-key-client")
+        .send()
+        .await?;
+    p.check(
+        "[RL3] post-pause /leaderboard -> 200",
+        rl3.status().as_u16() == 200,
+        rl3.status(),
+    );
 
     Ok(())
 }
@@ -6172,7 +6630,10 @@ async fn i_gate(ctx: &Ctx, fleet: &mut Vec<Running>, p: &mut Proof) -> Result<()
         .collect();
     let mut restarted = original.clone();
     restarted.env = env;
-    println!("[splitproof] restarting {} on :{} without the dev-grant flag ...", restarted.name, restarted.http_port);
+    println!(
+        "[splitproof] restarting {} on :{} without the dev-grant flag ...",
+        restarted.name, restarted.http_port
+    );
     // Same stale-listener guard as the boot loop: the killed inventory-svc must have
     // actually released its port before the respawn is trusted.
     ensure_no_stale_listener(restarted.name, restarted.http_port)?;
@@ -6373,11 +6834,15 @@ async fn rdy_dead(ctx: &Ctx, fleet: &mut Vec<Running>, p: &mut Proof) -> Result<
         ph14_id += 1;
         ph14_attempts += 1;
         let r = ph14
-            .invoke(ph14_id, "characters.list", serde_json::json!({}), Duration::from_secs(10))
+            .invoke(
+                ph14_id,
+                "characters.list",
+                serde_json::json!({}),
+                Duration::from_secs(10),
+            )
             .await;
         ph14_all_unavailable &= field(&r, "status").as_deref() == Some("Unavailable");
-        ph14_pool = field(&r, "err")
-            .is_some_and(|e| e.starts_with("remote pool: no reachable instance"));
+        ph14_pool = field(&r, "err").is_some_and(|e| e.starts_with("remote pool: no reachable instance"));
         ph14_last = Some(r);
         if ph14_pool || !ph14_all_unavailable {
             break;
@@ -6486,12 +6951,7 @@ async fn rdy_dead(ctx: &Ctx, fleet: &mut Vec<Running>, p: &mut Proof) -> Result<
 /// respawn spec) and is NEVER added to the centralized processctl fleet — that would trip the
 /// fleet-drift preflight; two runtime leaderboard processes sharing one subscription id are
 /// replicas (same module, one host) and do NOT trip topiccheck either.
-async fn replicas_exactly_once(
-    ctx: &Ctx,
-    pool: &PgPool,
-    fleet: &mut Vec<Running>,
-    p: &mut Proof,
-) -> Result<()> {
+async fn replicas_exactly_once(ctx: &Ctx, pool: &PgPool, fleet: &mut Vec<Running>, p: &mut Proof) -> Result<()> {
     println!("\n[splitproof] === [REPLICAS] second leaderboard-svc; exactly-once + failover witness ===");
     const N: u32 = 20;
     const M: u32 = 10;
@@ -6509,7 +6969,9 @@ async fn replicas_exactly_once(
     replica.http_port = REPLICA_HTTP;
     replica.edge_port = Some(REPLICA_EDGE);
     replica.env.insert("PORT".into(), format!("127.0.0.1:{REPLICA_HTTP}"));
-    replica.env.insert("EDGE_ADDR".into(), format!("127.0.0.1:{REPLICA_EDGE}"));
+    replica
+        .env
+        .insert("EDGE_ADDR".into(), format!("127.0.0.1:{REPLICA_EDGE}"));
 
     // Base leaderboard-svc is already up in `fleet`. Bring the SECOND instance up and wait for
     // its OWN /readyz — both processes then serve (HTTP + plane started; see the caveat above,
@@ -6522,8 +6984,20 @@ async fn replicas_exactly_once(
     // [REPLICAS-1] BOTH instances SERVE (both /readyz 200) before the batch.
     let base_url = format!("http://127.0.0.1:{}/readyz", ctx.http_port("leaderboard-svc"));
     let repl_url = format!("http://127.0.0.1:{REPLICA_HTTP}/readyz");
-    let base_rdy = ctx.http.get(&base_url).send().await.map(|r| r.status().is_success()).unwrap_or(false);
-    let repl_rdy = ctx.http.get(&repl_url).send().await.map(|r| r.status().is_success()).unwrap_or(false);
+    let base_rdy = ctx
+        .http
+        .get(&base_url)
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
+    let repl_rdy = ctx
+        .http
+        .get(&repl_url)
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false);
     p.check(
         "[REPLICAS-1] both leaderboard instances serve /readyz 200 before batch",
         base_rdy && repl_rdy,
@@ -6546,7 +7020,10 @@ async fn replicas_exactly_once(
     p.check(
         "[REPLICAS-3] two-process durable delivery is exactly-once: wins == N, never 2N",
         final_wins == N as i64 && max_seen == N as i64,
-        format!("final_wins={final_wins} max_seen={max_seen} N={N} (a double-apply would reach {})", 2 * N),
+        format!(
+            "final_wins={final_wins} max_seen={max_seen} N={N} (a double-apply would reach {})",
+            2 * N
+        ),
     );
 
     // Phase (b): FAILOVER witness (deterministic). Kill instance #1 (the base leaderboard-svc
@@ -6560,7 +7037,15 @@ async fn replicas_exactly_once(
     fleet.remove(base_idx); // Drop kills + waits.
     tokio::time::sleep(Duration::from_millis(800)).await; // let the OS free #1's ports.
 
-    let fo_accepted = drive_reports(ctx, &g, &winner, &loser, &format!("replicas-fo-{}", std::process::id()), M).await;
+    let fo_accepted = drive_reports(
+        ctx,
+        &g,
+        &winner,
+        &loser,
+        &format!("replicas-fo-{}", std::process::id()),
+        M,
+    )
+    .await;
     p.check(
         "[REPLICAS-4a] M failover reports accepted (base #1 dead; match-svc still routes)",
         fo_accepted == M,
@@ -6714,16 +7199,23 @@ async fn register_login(ctx: &Ctx, g: &str, email: &str) -> Result<String> {
         break;
     }
     for _ in 0..15 {
-        let login = ctx.http.post(format!("{g}/accounts/login"))
+        let login = ctx
+            .http
+            .post(format!("{g}/accounts/login"))
             .header("X-Api-Key", "dev-key-client")
             .json(&serde_json::json!({"email": email, "password": "pw", "clientId": accountsapi::DEV_GAME_CLIENT_ID}))
-            .send().await?;
+            .send()
+            .await?;
         if login.status().as_u16() == 429 {
             tokio::time::sleep(Duration::from_millis(300)).await;
             continue;
         }
         let body: serde_json::Value = login.json().await.unwrap_or(serde_json::Value::Null);
-        return body.get("token").and_then(|v| v.as_str()).map(str::to_string).context("no token from login");
+        return body
+            .get("token")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .context("no token from login");
     }
     bail!("login rate-limited out")
 }
@@ -6733,12 +7225,7 @@ async fn register_login(ctx: &Ctx, g: &str, email: &str) -> Result<String> {
 /// `display_name` is a parameter because a user's handle is `<display_name>#<4 digits>`
 /// and the friends ops address a target by that handle.
 /// Retries past the gateway's always-on 429 exactly as `register_login` does.
-async fn register_capture(
-    ctx: &Ctx,
-    base: &str,
-    email: &str,
-    display_name: &str,
-) -> Result<(String, String)> {
+async fn register_capture(ctx: &Ctx, base: &str, email: &str, display_name: &str) -> Result<(String, String)> {
     let mut user_id: Option<String> = None;
     for _ in 0..15 {
         let reg = ctx
@@ -6813,15 +7300,21 @@ async fn create_character(ctx: &Ctx, g: &str, token: &str, name: &str) -> Option
 /// always-on 429), so a caller can assert the cap-rejection 409.
 async fn create_character_status(ctx: &Ctx, g: &str, token: &str, name: &str) -> u16 {
     for _ in 0..15 {
-        let r = ctx.http.post(format!("{g}/characters"))
+        let r = ctx
+            .http
+            .post(format!("{g}/characters"))
             .header("X-Api-Key", "dev-key-client")
             .header("Authorization", format!("Bearer {token}"))
             .json(&serde_json::json!({"name": name, "class": "mage"}))
-            .send().await;
+            .send()
+            .await;
         match r {
             Ok(resp) => {
                 let code = resp.status().as_u16();
-                if code == 429 { tokio::time::sleep(Duration::from_millis(300)).await; continue; }
+                if code == 429 {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    continue;
+                }
                 return code;
             }
             Err(_) => return 0,
@@ -6873,11 +7366,7 @@ struct Guest {
 /// POST json through a front door, retrying only past the always-on 429 (the same bound
 /// `register_capture` uses), and answer `(status, body)`. The body is `Null` when the
 /// response is not json, so a caller asserts a status without unwrapping.
-async fn post_json(
-    ctx: &Ctx,
-    url: &str,
-    body: serde_json::Value,
-) -> Result<(u16, serde_json::Value)> {
+async fn post_json(ctx: &Ctx, url: &str, body: serde_json::Value) -> Result<(u16, serde_json::Value)> {
     for _ in 0..15 {
         let r = ctx
             .http
@@ -6921,7 +7410,12 @@ async fn grant_target(ctx: &Ctx, base: &str) -> Result<String> {
 }
 
 async fn create_guest(ctx: &Ctx, base: &str) -> Result<(u16, Guest)> {
-    let (code, body) = post_json(ctx, &format!("{base}/accounts/guest"), serde_json::json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID})).await?;
+    let (code, body) = post_json(
+        ctx,
+        &format!("{base}/accounts/guest"),
+        serde_json::json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID}),
+    )
+    .await?;
     let pick = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     Ok((
         code,
@@ -6985,7 +7479,9 @@ fn find_str(v: &serde_json::Value, name: &str) -> Option<String> {
 async fn client_session(ctx: &Ctx, calls: &[(&str, String)]) -> Result<Vec<serde_json::Value>> {
     let ca = ctx.ca_cert.to_str().context("CA cert path not UTF-8")?;
     let trust = DevCA::load_cert_only(ca).map_err(|e| anyhow::anyhow!("load CA: {e}"))?;
-    let addr = format!("127.0.0.1:{}", ctx.client_port()).parse().context("user addr")?;
+    let addr = format!("127.0.0.1:{}", ctx.client_port())
+        .parse()
+        .context("user addr")?;
     let client = ClientPlaneClient::dial(addr, "localhost", &trust)
         .await
         .map_err(|e| anyhow::anyhow!("dial: {e}"))?;
@@ -6993,7 +7489,10 @@ async fn client_session(ctx: &Ctx, calls: &[(&str, String)]) -> Result<Vec<serde
     for (method, payload) in calls {
         let mut answer = serde_json::Value::Null;
         for _ in 0..10 {
-            match client.call(method, None, Some("dev-key-client"), payload.as_bytes()).await {
+            match client
+                .call(method, None, Some("dev-key-client"), payload.as_bytes())
+                .await
+            {
                 Ok(resp) => {
                     answer = serde_json::from_slice(&resp).unwrap_or(serde_json::Value::Null);
                     break;
@@ -7062,10 +7561,7 @@ async fn panel_cap_assertions(ctx: &Ctx, p: &mut Proof, edge: std::net::SocketAd
 
 /// The over-cap probe's and the at-cap control's response envelopes, in that order, from
 /// one connection to `edge`.
-async fn panel_cap_probes(
-    ctx: &Ctx,
-    edge: std::net::SocketAddr,
-) -> Result<(serde_json::Value, serde_json::Value)> {
+async fn panel_cap_probes(ctx: &Ctx, edge: std::net::SocketAddr) -> Result<(serde_json::Value, serde_json::Value)> {
     let ca = DevCA::load(
         ctx.ca_cert.to_str().context("CA cert path not UTF-8")?,
         ctx.ca_key.to_str().context("CA key path not UTF-8")?,
@@ -7076,9 +7572,7 @@ async fn panel_cap_probes(
         .map_err(|e| anyhow::anyhow!("dial accounts-svc edge: {e}"))?;
     // Canonical uuids no registration mints (registrations are v4, these are v0), each
     // distinct, so the at-cap control reads the users table and answers an empty label set.
-    let refs = |n: usize| -> Vec<String> {
-        (0..n).map(|i| format!("00000000-0000-0000-0000-{i:012}")).collect()
-    };
+    let refs = |n: usize| -> Vec<String> { (0..n).map(|i| format!("00000000-0000-0000-0000-{i:012}")).collect() };
     // The generated `cp.panel` request envelope around a typed `PanelQuery`, serialized
     // exactly as the portal's `control_plane_rpc::Client` would.
     let body = |refs: Vec<String>| -> Result<Vec<u8>> {
@@ -7143,14 +7637,7 @@ fn envelope_status(v: &serde_json::Value) -> Option<&str> {
 /// `[A6]` and `[P8]`: the Proof fleet configures google in the split only, so the split
 /// asserts a configured provider rejecting a garbage credential and the monolith the known
 /// but unconfigured one (`processctl`'s `GOOGLE_ENV_PREFIX`, cleared from both proof fleets).
-async fn federated_assertions(
-    ctx: &Ctx,
-    pool: &PgPool,
-    base: &str,
-    idp: &Idp,
-    p: &mut Proof,
-    m: &str,
-) -> Result<()> {
+async fn federated_assertions(ctx: &Ctx, pool: &PgPool, base: &str, idp: &Idp, p: &mut Proof, m: &str) -> Result<()> {
     let suffix = format!("{}{m}", std::process::id());
 
     // [A6] the three-way provider resolution, as a client sees it. `google` is in
@@ -7200,12 +7687,11 @@ async fn federated_assertions(
         1,
     )
     .await;
-    let ledger_before: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM wallet.ledger WHERE idempotency_key = 'starter:' || $1",
-    )
-    .bind(&guest.user_id)
-    .fetch_one(pool)
-    .await?;
+    let ledger_before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM wallet.ledger WHERE idempotency_key = 'starter:' || $1")
+            .bind(&guest.user_id)
+            .fetch_one(pool)
+            .await?;
 
     // [A8] the promotion. A guest gaining its FIRST non-guest identity emits durable
     // `user.promoted` inside the link transaction; audit's raw sink records it from the
@@ -7239,9 +7725,7 @@ async fn federated_assertions(
     p.check(
         &format!("[WL8{m}] guest registration credits nothing; promotion credits exactly one starter row"),
         registered_consumed && ledger_before == 0 && granted,
-        format!(
-            "consumed={registered_consumed} before={ledger_before} after_promotion_is_one={granted}"
-        ),
+        format!("consumed={registered_consumed} before={ledger_before} after_promotion_is_one={granted}"),
     );
 
     // [A9] refresh rotation, the grace window and the family kill, on a user of its own
@@ -7259,12 +7743,24 @@ async fn federated_assertions(
         }),
     )
     .await?;
-    let a9_pid = a9_reg.get("user_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let r0 = a9_reg.get("refresh_token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let a9_pid = a9_reg
+        .get("user_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let r0 = a9_reg
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     let refresh_url = format!("{base}/accounts/refresh");
 
     let (c1, s1) = post_json(ctx, &refresh_url, serde_json::json!({"refresh_token": r0})).await?;
-    let r1 = s1.get("refresh_token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let r1 = s1
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     let t1 = s1.get("token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let rotated = c1 == 200 && !r1.is_empty() && r1 != r0;
 
@@ -7292,28 +7788,21 @@ async fn federated_assertions(
     // written, and the access token minted at rotation stops authenticating once the gateway's
     // next `token_state` pull brings that row, within `REFUSAL_BOUND` of the kill.
     let (c4, _) = post_json(ctx, &refresh_url, serde_json::json!({"refresh_token": r1})).await?;
-    let surviving: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.refresh_tokens WHERE user_id::text = $1",
-    )
-    .bind(&a9_pid)
-    .fetch_one(pool)
-    .await?;
-    let families: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1",
-    )
-    .bind(&a9_pid)
-    .fetch_one(pool)
-    .await?;
-    let family_revocations: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1",
-    )
-    .bind(&a9_family)
-    .fetch_one(pool)
-    .await?;
-    let me = accounts_token_checks::until_refused(killed_since, || async {
-        Ok(accounts_me(ctx, base, &t1).await?.0)
-    })
-    .await?;
+    let surviving: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.refresh_tokens WHERE user_id::text = $1")
+        .bind(&a9_pid)
+        .fetch_one(pool)
+        .await?;
+    let families: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.token_families WHERE user_id::text = $1")
+        .bind(&a9_pid)
+        .fetch_one(pool)
+        .await?;
+    let family_revocations: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM accounts.token_revocations WHERE family_id::text = $1")
+            .bind(&a9_family)
+            .fetch_one(pool)
+            .await?;
+    let me = accounts_token_checks::until_refused(killed_since, || async { Ok(accounts_me(ctx, base, &t1).await?.0) })
+        .await?;
     p.check(
         &format!("[A9{m}] refresh rotates; in-grace replay 200; late replay -> 401 + family dead, its bearer 401 within the pull bound"),
         rotated
@@ -7336,10 +7825,19 @@ async fn federated_assertions(
     // [A6]'s codes: google `Unauthorized` (401) where the split configures it,
     // `Unavailable` (503) in the monolith, which does not; `nope` `Invalid` (400).
     let p8_google = if m.is_empty() { "Unauthorized" } else { "Unavailable" };
-    let p8_guest_call = ("accounts.createGuest", serde_json::json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID}).to_string());
+    let p8_guest_call = (
+        "accounts.createGuest",
+        serde_json::json!({"clientId": accountsapi::DEV_GAME_CLIENT_ID}).to_string(),
+    );
     let p8 = client_session(ctx, &[p8_guest_call]).await?;
-    let p8_secret = p8.first().and_then(|v| find_str(v, "device_secret")).unwrap_or_default();
-    let p8_refresh = p8.first().and_then(|v| find_str(v, "refresh_token")).unwrap_or_default();
+    let p8_secret = p8
+        .first()
+        .and_then(|v| find_str(v, "device_secret"))
+        .unwrap_or_default();
+    let p8_refresh = p8
+        .first()
+        .and_then(|v| find_str(v, "refresh_token"))
+        .unwrap_or_default();
     let p8_rest = client_session(
         ctx,
         &[
@@ -7362,22 +7860,10 @@ async fn federated_assertions(
         ],
     )
     .await?;
-    let statuses: Vec<Option<&str>> = p8
-        .iter()
-        .chain(p8_rest.iter())
-        .map(envelope_status)
-        .collect();
+    let statuses: Vec<Option<&str>> = p8.iter().chain(p8_rest.iter()).map(envelope_status).collect();
     p.check(
         &format!("[P8{m}] QUIC createGuest/loginFederated/refresh -> Ok, Ok, {p8_google}, Invalid, Ok"),
-        !p8_secret.is_empty()
-            && statuses
-                == vec![
-                    Some("Ok"),
-                    Some("Ok"),
-                    Some(p8_google),
-                    Some("Invalid"),
-                    Some("Ok"),
-                ],
+        !p8_secret.is_empty() && statuses == vec![Some("Ok"), Some("Ok"), Some(p8_google), Some("Invalid"), Some("Ok")],
         format!("secret={} statuses={statuses:?}", !p8_secret.is_empty()),
     );
 
@@ -7387,7 +7873,12 @@ async fn federated_assertions(
 async fn poll_count(pool: &PgPool, sql: impl sqlx::SqlSafeStr, cid: &str, want: i64) -> bool {
     let sql = sql.into_sql_str();
     for _ in 0..30 {
-        let n: Option<i64> = sqlx::query_scalar(sql.clone()).bind(cid).fetch_optional(pool).await.ok().flatten();
+        let n: Option<i64> = sqlx::query_scalar(sql.clone())
+            .bind(cid)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
         if n == Some(want) {
             return true;
         }
@@ -7396,15 +7887,12 @@ async fn poll_count(pool: &PgPool, sql: impl sqlx::SqlSafeStr, cid: &str, want: 
     false
 }
 
-async fn client_call(
-    ctx: &Ctx,
-    token: Option<&str>,
-    method: &str,
-    payload: &str,
-) -> Result<serde_json::Value> {
+async fn client_call(ctx: &Ctx, token: Option<&str>, method: &str, payload: &str) -> Result<serde_json::Value> {
     let ca = ctx.ca_cert.to_str().context("CA cert path not UTF-8")?;
     let trust = DevCA::load_cert_only(ca).map_err(|e| anyhow::anyhow!("load CA: {e}"))?;
-    let addr = format!("127.0.0.1:{}", ctx.client_port()).parse().context("user addr")?;
+    let addr = format!("127.0.0.1:{}", ctx.client_port())
+        .parse()
+        .context("user addr")?;
     let client = ClientPlaneClient::dial(addr, "localhost", &trust)
         .await
         .map_err(|e| anyhow::anyhow!("dial: {e}"))?;
@@ -7483,7 +7971,13 @@ async fn send_status_retrying_429(req: reqwest::RequestBuilder) -> u16 {
 /// that is simply outside the served page. Bounded and fail-closed — a value that never lands
 /// returns `false` rather than waiting.
 async fn poll_leaderboard_wins(pool: &PgPool, winner: &str, wins: i64) -> bool {
-    poll_count(pool, "SELECT wins FROM leaderboard.scores WHERE player=$1", winner, wins).await
+    poll_count(
+        pool,
+        "SELECT wins FROM leaderboard.scores WHERE player=$1",
+        winner,
+        wins,
+    )
+    .await
 }
 
 /// `GET /leaderboard` through G, retrying only the always-on rate-limit 429. Returns the
@@ -7553,9 +8047,15 @@ fn status_or_err(r: &Result<serde_json::Value>, want: &str) -> bool {
 /// not sticky. Same fan-out idiom as `burst_429` / [AD2b]/[AD2c].
 async fn client_burst(ctx: &Ctx) -> bool {
     let Some(ca) = ctx.ca_cert.to_str() else { return false };
-    let Ok(trust) = DevCA::load_cert_only(ca) else { return false };
-    let Ok(addr) = format!("127.0.0.1:{}", ctx.client_port()).parse() else { return false };
-    let Ok(client) = ClientPlaneClient::dial(addr, "localhost", &trust).await else { return false };
+    let Ok(trust) = DevCA::load_cert_only(ca) else {
+        return false;
+    };
+    let Ok(addr) = format!("127.0.0.1:{}", ctx.client_port()).parse() else {
+        return false;
+    };
+    let Ok(client) = ClientPlaneClient::dial(addr, "localhost", &trust).await else {
+        return false;
+    };
     let client = std::sync::Arc::new(client);
 
     // Fan out 60 concurrent calls on the ONE connection (burst 20, refill 10 rps).
@@ -7567,7 +8067,9 @@ async fn client_burst(ctx: &Ctx) -> bool {
     for _ in 0..60 {
         let client = client.clone();
         hs.push(tokio::spawn(async move {
-            client.call("leaderboard.topScores", None, Some("dev-key-client"), b"{}").await
+            client
+                .call("leaderboard.topScores", None, Some("dev-key-client"), b"{}")
+                .await
         }));
     }
     let mut limited = false;
@@ -7595,4 +8097,3 @@ async fn client_burst(ctx: &Ctx) -> bool {
 
     limited && refilled
 }
-

@@ -20,13 +20,19 @@ pub const OBLITERATION: u32 = 0b11_0000_0000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// `size_content` is over the caller's `max`; the payload was not looked at.
-    TooLarge { size: u64, max: u64 },
+    TooLarge {
+        size: u64,
+        max: u64,
+    },
     Lz4(String),
     Zstd(String),
     /// Bytes follow the Zstd frame.
     PastFrame,
     /// The payload decodes to another size than `size_content`.
-    Size { decoded: u64, size: u64 },
+    Size {
+        decoded: u64,
+        size: u64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -70,7 +76,10 @@ pub fn decode(flags: u32, size_content: u64, payload: &[u8], max: u64) -> Result
             let mut decoder = ruzstd::decoding::StreamingDecoder::new_with_max_window_size(payload, size)
                 .map_err(|e| Error::Zstd(e.to_string()))?;
             let mut content = Vec::with_capacity(size as usize);
-            (&mut decoder).take(size + 1).read_to_end(&mut content).map_err(|e| Error::Zstd(e.to_string()))?;
+            (&mut decoder)
+                .take(size + 1)
+                .read_to_end(&mut content)
+                .map_err(|e| Error::Zstd(e.to_string()))?;
             if !decoder.get_ref().is_empty() {
                 return Err(Error::PastFrame);
             }
@@ -79,7 +88,10 @@ pub fn decode(flags: u32, size_content: u64, payload: &[u8], max: u64) -> Result
         _ => return Ok(None),
     };
     if content.len() as u64 != size {
-        return Err(Error::Size { decoded: content.len() as u64, size });
+        return Err(Error::Size {
+            decoded: content.len() as u64,
+            size,
+        });
     }
     Ok(Some(content))
 }

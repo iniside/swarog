@@ -48,7 +48,12 @@ pub(crate) async fn open_on<'a>(
             tracing::info!("the branch {name:?} asked for is not in the repository");
             let default = &opened.default_branch.name;
             let href = format!("{}{fallback}", opened.view(portal).href);
-            Err(Opening::UnknownBranch(BranchLink { name: default.clone(), href, current: false, default: true }))
+            Err(Opening::UnknownBranch(BranchLink {
+                name: default.clone(),
+                href,
+                current: false,
+                default: true,
+            }))
         }
         Err(error) => Err(error.into()),
     }
@@ -60,7 +65,11 @@ pub(crate) async fn refused(portal: &Portal, session: Option<&Session>, opening:
         Opening::Failed(error) => return failed(portal, session, &error).await,
         Opening::UnknownBranch(default) => default,
     };
-    let mut response = page(portal, "state.html", &pages::unknown_branch(signed_in(portal, session).await, default));
+    let mut response = page(
+        portal,
+        "state.html",
+        &pages::unknown_branch(signed_in(portal, session).await, default),
+    );
     if response.status() == StatusCode::OK {
         *response.status_mut() = StatusCode::NOT_FOUND;
     }
@@ -73,7 +82,14 @@ pub(crate) fn view_at(opened: &Opened<'_>, portal: &Portal, route: &str) -> Repo
     let mut view = opened.view(portal);
     let default = opened.default_branch.name.as_str();
     let mut names = vec![default];
-    names.extend(opened.branches.entries.iter().map(|b| b.name.as_str()).filter(|name| *name != default));
+    names.extend(
+        opened
+            .branches
+            .entries
+            .iter()
+            .map(|b| b.name.as_str())
+            .filter(|name| *name != default),
+    );
     if !names.contains(&opened.branch.name.as_str()) {
         names.push(&opened.branch.name);
     }

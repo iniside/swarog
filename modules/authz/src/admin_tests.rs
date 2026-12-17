@@ -24,13 +24,20 @@ struct Handles;
 #[async_trait]
 impl accountsapi::Directory for Handles {
     async fn users_by_id(&self, ids: Vec<String>) -> Result<Vec<accountsapi::UserSummary>, Error> {
-        Ok(ids.into_iter().map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() }).collect())
+        Ok(ids
+            .into_iter()
+            .map(|user_id| accountsapi::UserSummary {
+                user_id,
+                ..Default::default()
+            })
+            .collect())
     }
 
     async fn find_by_handle(&self, handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
-        Ok(handle
-            .strip_prefix("user#")
-            .map(|id| accountsapi::UserSummary { user_id: id.to_string(), ..Default::default() }))
+        Ok(handle.strip_prefix("user#").map(|id| accountsapi::UserSummary {
+            user_id: id.to_string(),
+            ..Default::default()
+        }))
     }
 }
 
@@ -65,7 +72,10 @@ impl accountsapi::ClientDirectory for Clients {
 }
 
 fn client(id: &str) -> Principal {
-    Principal { kind: PrincipalKind::Client, id: id.to_string() }
+    Principal {
+        kind: PrincipalKind::Client,
+        id: id.to_string(),
+    }
 }
 
 /// Registers and migrates `Authz` on `pool` with the [`Handles`] and [`Clients`] directories, as
@@ -90,28 +100,35 @@ async fn users(pool: &PgPool, n: i32) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT id FROM (SELECT gen_random_uuid()::text AS id FROM generate_series(1, $1)) p ORDER BY id COLLATE \"C\"",
     )
-        .bind(n)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    .bind(n)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 fn user(id: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: id.to_string() }
+    Principal {
+        kind: PrincipalKind::User,
+        id: id.to_string(),
+    }
 }
 
 async fn unique_kind(pool: &PgPool) -> String {
-    let suffix: String =
-        sqlx::query_scalar("SELECT substr(md5(random()::text), 1, 12)").fetch_one(pool).await.unwrap();
+    let suffix: String = sqlx::query_scalar("SELECT substr(md5(random()::text), 1, 12)")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     format!("t-admin-{suffix}")
 }
 
 async fn cleanup(pool: &PgPool, kind: &str) {
     for table in ["grants", "global_roles", "kinds", "roles"] {
-        let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
-            .bind(kind)
-            .execute(pool)
-            .await;
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM authz.{table} WHERE kind = $1"
+        )))
+        .bind(kind)
+        .execute(pool)
+        .await;
     }
 }
 
@@ -139,7 +156,10 @@ fn tab_query(contribution: &str, kind: &str, params: &[(&str, &str)], cursor: Op
 }
 
 fn kind_ref(kind: &str) -> EntityRef {
-    EntityRef { kind: KIND.to_string(), id: kind.to_string() }
+    EntityRef {
+        kind: KIND.to_string(),
+        id: kind.to_string(),
+    }
 }
 
 fn table(body: PanelBody) -> DataTable {
@@ -156,7 +176,12 @@ fn the_manifest_declares_the_nav_page_kind_header_tabs_and_writes() {
     assert_eq!(m.entries.len(), 1);
     let nav = &m.entries[0];
     assert_eq!(
-        (nav.section.as_str(), nav.page.as_str(), nav.order, nav.counter.as_deref()),
+        (
+            nav.section.as_str(),
+            nav.page.as_str(),
+            nav.order,
+            nav.counter.as_deref()
+        ),
         ("platform", PAGE, order::platform_nav::AUTHZ, None)
     );
     assert_eq!(m.pages.len(), 1);
@@ -187,10 +212,19 @@ fn the_manifest_declares_the_nav_page_kind_header_tabs_and_writes() {
             _ => None,
         })
         .collect();
-    assert_eq!(tabs, vec![("roles", 10), ("global", 20), ("grants", 30), ("effective", 40)]);
-    let actions: Vec<(&str, &ActionPoint, bool)> =
-        m.actions.iter().map(|a| (a.id.as_str(), &a.point, a.when_empty)).collect();
-    let (tool, on_row) = (|c: &str| ActionPoint::PanelTool(c.to_string()), |c: &str| ActionPoint::TableRow(c.to_string()));
+    assert_eq!(
+        tabs,
+        vec![("roles", 10), ("global", 20), ("grants", 30), ("effective", 40)]
+    );
+    let actions: Vec<(&str, &ActionPoint, bool)> = m
+        .actions
+        .iter()
+        .map(|a| (a.id.as_str(), &a.point, a.when_empty))
+        .collect();
+    let (tool, on_row) = (
+        |c: &str| ActionPoint::PanelTool(c.to_string()),
+        |c: &str| ActionPoint::TableRow(c.to_string()),
+    );
     assert_eq!(
         actions,
         vec![
@@ -205,7 +239,10 @@ fn the_manifest_declares_the_nav_page_kind_header_tabs_and_writes() {
             (GRANT_REVOKE, &on_row(GRANTS), false),
         ]
     );
-    assert!(m.actions.iter().all(|a| a.prepare && a.implemented && a.min_role == Role::Operator));
+    assert!(m
+        .actions
+        .iter()
+        .all(|a| a.prepare && a.implemented && a.min_role == Role::Operator));
     let danger: Vec<&str> = m.actions.iter().filter(|a| a.danger).map(|a| a.id.as_str()).collect();
     assert_eq!(danger, vec![ROLE_DELETE, GLOBAL_CLEAR, GRANT_REVOKE]);
     assert!(m.search.is_empty());
@@ -217,7 +254,10 @@ fn no_declared_kind_is_the_empty_state() {
     let body = kinds_body(&[]);
     assert_eq!(
         body.primitive,
-        Primitive::Empty { title: NO_KINDS.to_string(), detail: NO_KINDS_DETAIL.to_string() }
+        Primitive::Empty {
+            title: NO_KINDS.to_string(),
+            detail: NO_KINDS_DETAIL.to_string()
+        }
     );
     assert_eq!(body.meta, None);
 }
@@ -227,10 +267,16 @@ async fn the_kinds_panel_lists_a_declared_kind_with_its_counts() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into(), "write".into(), "delete".into()])
+    svc.declare_kind(
+        kind.clone(),
+        OWNER.into(),
+        vec!["read".into(), "write".into(), "delete".into()],
+    )
+    .await
+    .unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()])
         .await
         .unwrap();
-    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()]).await.unwrap();
     let admin = AuthzAdmin::new(svc.clone());
 
     let body = admin.panel(query(KINDS, None)).await.unwrap();
@@ -262,7 +308,9 @@ async fn the_header_shows_the_declared_kind() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into(), "write".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into(), "write".into()])
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc);
 
     let body = admin.panel(query(HEADER, Some(kind_ref(&kind)))).await.unwrap();
@@ -270,7 +318,10 @@ async fn the_header_shows_the_declared_kind() {
         panic!("expected an entity header");
     };
     assert_eq!(h.title, kind);
-    assert_eq!(h.subtitle, format!("Owned by {OWNER} · creator role {CREATOR_ROLE} · revision 1"));
+    assert_eq!(
+        h.subtitle,
+        format!("Owned by {OWNER} · creator role {CREATOR_ROLE} · revision 1")
+    );
     let badges: Vec<(&CellKind, &str)> = h.badges.iter().map(|c| (&c.kind, c.value.as_str())).collect();
     assert_eq!(badges, vec![(&CellKind::Label, "read"), (&CellKind::Label, "write")]);
     cleanup(&pool, &kind).await;
@@ -283,10 +334,20 @@ async fn the_header_refuses_an_unknown_or_foreign_entity() {
     let undeclared = unique_kind(&pool).await;
     let admin = AuthzAdmin::new(svc);
 
-    let foreign = EntityRef { kind: "user".to_string(), id: undeclared.clone() };
+    let foreign = EntityRef {
+        kind: "user".to_string(),
+        id: undeclared.clone(),
+    };
     for contribution in [HEADER, ROLES, GLOBAL, GRANTS, EFFECTIVE] {
-        let e = admin.panel(query(contribution, Some(kind_ref(&undeclared)))).await.unwrap_err();
-        assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, UNKNOWN_KIND), "{contribution}");
+        let e = admin
+            .panel(query(contribution, Some(kind_ref(&undeclared))))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.status, e.msg.as_str()),
+            (Status::NotFound, UNKNOWN_KIND),
+            "{contribution}"
+        );
         for entity in [None, Some(foreign.clone()), Some(kind_ref("Not A Name"))] {
             let e = admin.panel(query(contribution, entity)).await.unwrap_err();
             assert_eq!(e.status, Status::Invalid, "{contribution}: {}", e.msg);
@@ -318,7 +379,10 @@ fn text_filters(keys: &[&str]) -> Vec<(String, FilterKind)> {
 }
 
 fn user_link(id: &str) -> Option<Link> {
-    Some(Link::Entity(EntityRef { kind: "user".to_string(), id: id.to_string() }))
+    Some(Link::Entity(EntityRef {
+        kind: "user".to_string(),
+        id: id.to_string(),
+    }))
 }
 
 #[test]
@@ -334,13 +398,21 @@ async fn the_roles_tab_is_the_role_matrix() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["write".into(), "read".into(), "delete".into()])
+    svc.declare_kind(
+        kind.clone(),
+        OWNER.into(),
+        vec!["write".into(), "read".into(), "delete".into()],
+    )
+    .await
+    .unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()])
         .await
         .unwrap();
-    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()]).await.unwrap();
     let p = users(&pool, 2).await;
     svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
-    svc.grant(kind.clone(), "doc-1".into(), user(&p[1]), "editor".into()).await.unwrap();
+    svc.grant(kind.clone(), "doc-1".into(), user(&p[1]), "editor".into())
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc);
 
     let body = admin.panel(tab_query(ROLES, &kind, &[], None)).await.unwrap();
@@ -357,7 +429,14 @@ async fn the_roles_tab_is_the_role_matrix() {
             ("Holders", &CellKind::Number),
         ]
     );
-    let by_name = |name: &str| table.rows.iter().find(|r| r.cells[0].value == name).expect(name).clone();
+    let by_name = |name: &str| {
+        table
+            .rows
+            .iter()
+            .find(|r| r.cells[0].value == name)
+            .expect(name)
+            .clone()
+    };
     let creator = by_name(CREATOR_ROLE);
     assert_eq!(
         cells(&creator)[1..],
@@ -390,7 +469,9 @@ async fn the_global_tab_pages_the_global_roles() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc.clone());
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GLOBAL);
@@ -407,7 +488,10 @@ async fn the_global_tab_pages_the_global_roles() {
     let rows: Vec<&Row> = first.rows.iter().chain(&second.rows).collect();
     assert_eq!(rows.len(), p.len());
     for (row, id) in rows.iter().zip(&p) {
-        assert_eq!(cells(row), vec![(&CellKind::User, id.as_str()), (&CellKind::Mono, CREATOR_ROLE)]);
+        assert_eq!(
+            cells(row),
+            vec![(&CellKind::User, id.as_str()), (&CellKind::Mono, CREATOR_ROLE)]
+        );
         assert_eq!(row.cells[0].link, user_link(id));
     }
     cleanup(&pool, &kind).await;
@@ -421,7 +505,9 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc.clone());
     let (title, _) = empty_state(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GRANTS);
@@ -430,16 +516,26 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let (a, b) = (p[0].as_str(), p[1].as_str());
     let resources: Vec<String> = (0..=PAGE_SIZE).map(|n| format!("res-{n:02}")).collect();
     for r in &resources {
-        svc.grant(kind.clone(), r.clone(), user(a), CREATOR_ROLE.into()).await.unwrap();
+        svc.grant(kind.clone(), r.clone(), user(a), CREATOR_ROLE.into())
+            .await
+            .unwrap();
     }
-    svc.grant(kind.clone(), "res-03".into(), user(b), CREATOR_ROLE.into()).await.unwrap();
+    svc.grant(kind.clone(), "res-03".into(), user(b), CREATOR_ROLE.into())
+        .await
+        .unwrap();
 
     let first = table(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
     let filters: Vec<(&str, &FilterKind)> = first.filters.iter().map(|f| (f.key.as_str(), &f.kind)).collect();
-    assert_eq!(filters, vec![(PARAM_RESOURCE, &FilterKind::Text), (PARAM_USER, &FilterKind::Text)]);
+    assert_eq!(
+        filters,
+        vec![(PARAM_RESOURCE, &FilterKind::Text), (PARAM_USER, &FilterKind::Text)]
+    );
     assert_eq!(first.rows.len(), PAGE_SIZE as usize);
     let cursor = first.page.next_cursor.clone().expect("a second page");
-    let e = admin.panel(tab_query(GLOBAL, &kind, &[], Some(cursor.clone()))).await.unwrap_err();
+    let e = admin
+        .panel(tab_query(GLOBAL, &kind, &[], Some(cursor.clone())))
+        .await
+        .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, MALFORMED_CURSOR));
     let second = table(admin.panel(tab_query(GRANTS, &kind, &[], Some(cursor))).await.unwrap());
     assert_eq!(second.page.next_cursor, None);
@@ -456,13 +552,27 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     expected.insert(4, ("res-03".to_string(), b.to_string()));
     assert_eq!(listed, expected);
 
-    let on_res = table(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-03")], None)).await.unwrap());
+    let on_res = table(
+        admin
+            .panel(tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-03")], None))
+            .await
+            .unwrap(),
+    );
     let on_res: Vec<&str> = on_res.rows.iter().map(|r| r.cells[1].value.as_str()).collect();
     assert_eq!(on_res, vec![a, b]);
-    let of_b = table(admin.panel(tab_query(GRANTS, &kind, &[(PARAM_USER, &handle(b))], None)).await.unwrap());
+    let of_b = table(
+        admin
+            .panel(tab_query(GRANTS, &kind, &[(PARAM_USER, &handle(b))], None))
+            .await
+            .unwrap(),
+    );
     assert_eq!(
         cells(&of_b.rows[0]),
-        vec![(&CellKind::Mono, "res-03"), (&CellKind::User, b), (&CellKind::Mono, CREATOR_ROLE)]
+        vec![
+            (&CellKind::Mono, "res-03"),
+            (&CellKind::User, b),
+            (&CellKind::Mono, CREATOR_ROLE)
+        ]
     );
     assert_eq!(of_b.rows.len(), 1);
     let upper = b.to_ascii_uppercase();
@@ -472,15 +582,27 @@ async fn the_grants_tab_pages_and_filters_the_grants() {
     let grant_filters = text_filters(&[PARAM_RESOURCE, PARAM_USER]);
     let unknown = tab_query(GRANTS, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
-    assert_eq!((filters, note.as_str()), (grant_filters.clone(), "No user has the handle nobody#0001."));
-    let filtered = tab_query(GRANTS, &kind, &[(PARAM_RESOURCE, "res-99"), (PARAM_USER, &handle(a))], None);
+    assert_eq!(
+        (filters, note.as_str()),
+        (grant_filters.clone(), "No user has the handle nobody#0001.")
+    );
+    let filtered = tab_query(
+        GRANTS,
+        &kind,
+        &[(PARAM_RESOURCE, "res-99"), (PARAM_USER, &handle(a))],
+        None,
+    );
     let (filters, note) = narrowed_state(admin.panel(filtered).await.unwrap());
     assert_eq!((filters, note.as_str()), (grant_filters, NO_MATCHING_GRANTS));
     cleanup(&pool, &kind).await;
 }
 
 fn effective_rows(table: &DataTable) -> Vec<Vec<&str>> {
-    table.rows.iter().map(|r| r.cells.iter().map(|c| c.value.as_str()).collect()).collect()
+    table
+        .rows
+        .iter()
+        .map(|r| r.cells.iter().map(|c| c.value.as_str()).collect())
+        .collect()
 }
 
 /// The Effective tab answers what the user is answered, each action with the global and the
@@ -491,14 +613,22 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["delete".into(), "read".into(), "write".into()])
+    svc.declare_kind(
+        kind.clone(),
+        OWNER.into(),
+        vec!["delete".into(), "read".into(), "write".into()],
+    )
+    .await
+    .unwrap();
+    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()])
         .await
         .unwrap();
-    svc.create_role(&kind, "editor", vec!["read".into(), "write".into()]).await.unwrap();
     svc.create_role(&kind, "viewer", vec!["read".into()]).await.unwrap();
     let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), "viewer").await.unwrap();
-    svc.grant(kind.clone(), "doc-1".into(), user(&p[0]), "editor".into()).await.unwrap();
+    svc.grant(kind.clone(), "doc-1".into(), user(&p[0]), "editor".into())
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc);
     let h = handle(&p[0]);
 
@@ -507,13 +637,19 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     assert_eq!((filters, note.as_str()), (effective_filters.clone(), NO_USER));
     let unknown = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, "nobody#0001")], None);
     let (filters, note) = narrowed_state(admin.panel(unknown).await.unwrap());
-    assert_eq!((filters, note.as_str()), (effective_filters, "No user has the handle nobody#0001."));
+    assert_eq!(
+        (filters, note.as_str()),
+        (effective_filters, "No user has the handle nobody#0001.")
+    );
 
     let on_doc = tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h), (PARAM_RESOURCE, "doc-1")], None);
     let body = admin.panel(on_doc).await.unwrap();
     assert_eq!(body.heading.as_deref(), Some(h.as_str()));
     assert_eq!(body.meta.as_deref(), Some("2 of 3"));
-    assert_eq!(body.note.as_deref(), Some("Global role: viewer · Resource role: editor on doc-1"));
+    assert_eq!(
+        body.note.as_deref(),
+        Some("Global role: viewer · Resource role: editor on doc-1")
+    );
     assert_eq!(body.banner, None);
     let on_doc = table(body);
     assert_eq!(
@@ -525,11 +661,21 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
         ]
     );
 
-    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h)], None)).await.unwrap();
-    assert_eq!(body.note.as_deref(), Some("Global role: viewer · Resource role: no resource given"));
+    let body = admin
+        .panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &h)], None))
+        .await
+        .unwrap();
+    assert_eq!(
+        body.note.as_deref(),
+        Some("Global role: viewer · Resource role: no resource given")
+    );
     assert_eq!(
         effective_rows(&table(body)),
-        vec![vec!["delete", "false", "—", "—"], vec!["read", "true", "viewer", "—"], vec!["write", "false", "—", "—"]]
+        vec![
+            vec!["delete", "false", "—", "—"],
+            vec!["read", "true", "viewer", "—"],
+            vec!["write", "false", "—", "—"]
+        ]
     );
     cleanup(&pool, &kind).await;
 }
@@ -542,7 +688,9 @@ async fn the_effective_tab_flags_a_user_whose_purge_is_pending() {
     let _purge = PURGE_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), CREATOR_ROLE).await.unwrap();
     sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid)")
@@ -552,13 +700,25 @@ async fn the_effective_tab_flags_a_user_whose_purge_is_pending() {
         .unwrap();
     let admin = AuthzAdmin::new(svc);
 
-    let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &p[0])], None)).await.unwrap();
-    assert_eq!(body.banner, Some(Banner { tone: Tone::Warn, text: PURGE_PENDING.to_string() }));
+    let body = admin
+        .panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &p[0])], None))
+        .await
+        .unwrap();
+    assert_eq!(
+        body.banner,
+        Some(Banner {
+            tone: Tone::Warn,
+            text: PURGE_PENDING.to_string()
+        })
+    );
     assert_eq!(effective_rows(&table(body)), vec![vec!["read", "false", "—", "—"]]);
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GLOBAL, "the Global tab leaves out a deleted user");
 
-    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid").bind(&p[0]).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid")
+        .bind(&p[0])
+        .execute(&pool)
+        .await;
     cleanup(&pool, &kind).await;
 }
 
@@ -584,7 +744,10 @@ impl accountsapi::Directory for Failing {
 #[tokio::test]
 async fn a_directory_failure_on_the_user_filter_is_its_own_error() {
     let Some(pool) = test_pool().await else { return };
-    for (status, expected) in [(Status::Invalid, Status::Invalid), (Status::Internal, Status::Unavailable)] {
+    for (status, expected) in [
+        (Status::Invalid, Status::Invalid),
+        (Status::Internal, Status::Unavailable),
+    ] {
         let ctx = Context::with_db(pool.clone());
         let module = Authz::new();
         module.register(&ctx).unwrap();
@@ -594,7 +757,9 @@ async fn a_directory_failure_on_the_user_filter_is_its_own_error() {
             .set(Arc::new(Failing(status)) as Arc<dyn accountsapi::Directory>)
             .unwrap_or_else(|_| panic!("directory OnceLock set once"));
         let kind = unique_kind(&pool).await;
-        svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+        svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+            .await
+            .unwrap();
         let admin = AuthzAdmin::new(svc);
         for contribution in [GRANTS, EFFECTIVE] {
             let req = tab_query(contribution, &kind, &[(PARAM_USER, "Some#0001")], None);
@@ -646,7 +811,10 @@ fn confirm_of(then: Then) -> ConfirmSpec {
 }
 
 fn defaults(f: &FormSpec) -> Vec<(&str, Option<&str>)> {
-    f.fields.iter().map(|x| (x.key.as_str(), x.default.as_deref())).collect()
+    f.fields
+        .iter()
+        .map(|x| (x.key.as_str(), x.default.as_deref()))
+        .collect()
 }
 
 fn assert_ok(o: InvokeOutcome) {
@@ -669,7 +837,11 @@ fn picked(actions: &[&str]) -> String {
 }
 
 async fn role_of(svc: &Service, kind: &str, name: &str) -> Option<RoleEntry> {
-    svc.roles_of_kind(kind).await.unwrap().into_iter().find(|r| r.name == name)
+    svc.roles_of_kind(kind)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|r| r.name == name)
 }
 
 #[test]
@@ -681,10 +853,19 @@ fn a_full_catalog_role_row_has_no_edit_or_delete() {
         revision: 1,
         holders: 0,
     };
-    let t = table(roles_body(&["read".to_string()], &[entry("editor", false), entry(CREATOR_ROLE, true)]));
-    let bound: Vec<(Option<&str>, Vec<&str>)> =
-        t.rows.iter().map(|r| (r.item.as_deref(), r.actions.iter().map(String::as_str).collect())).collect();
-    assert_eq!(bound, vec![(Some("editor"), vec![ROLE_EDIT, ROLE_DELETE]), (None, vec![])]);
+    let t = table(roles_body(
+        &["read".to_string()],
+        &[entry("editor", false), entry(CREATOR_ROLE, true)],
+    ));
+    let bound: Vec<(Option<&str>, Vec<&str>)> = t
+        .rows
+        .iter()
+        .map(|r| (r.item.as_deref(), r.actions.iter().map(String::as_str).collect()))
+        .collect();
+    assert_eq!(
+        bound,
+        vec![(Some("editor"), vec![ROLE_EDIT, ROLE_DELETE]), (None, vec![])]
+    );
 }
 
 #[test]
@@ -711,20 +892,42 @@ async fn the_role_actions_reach_the_service() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["write".into(), "read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["write".into(), "read".into()])
+        .await
+        .unwrap();
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(ROLE_CREATE, &kind, None)).await.unwrap());
     assert_eq!(defaults(&f), vec![(FIELD_NAME, None), (FIELD_ACTIONS, None)]);
-    assert_eq!(f.fields[1].kind, FieldKind::Multi(vec!["read".to_string(), "write".to_string()]));
+    assert_eq!(
+        f.fields[1].kind,
+        FieldKind::Multi(vec!["read".to_string(), "write".to_string()])
+    );
     assert_eq!(f.revision, None);
 
-    let create = |name: &str, actions: &str| call(ROLE_CREATE, &kind, None, &[(FIELD_NAME, name), (FIELD_ACTIONS, actions)], None);
+    let create = |name: &str, actions: &str| {
+        call(
+            ROLE_CREATE,
+            &kind,
+            None,
+            &[(FIELD_NAME, name), (FIELD_ACTIONS, actions)],
+            None,
+        )
+    };
     assert_ok(admin.invoke(create("editor", &picked(&["read"]))).await.unwrap());
-    assert_eq!(role_of(&svc, &kind, "editor").await.unwrap().actions, vec!["read".to_string()]);
-    let msg = field_err(admin.invoke(create("editor", &picked(&["read"]))).await.unwrap(), FIELD_NAME);
+    assert_eq!(
+        role_of(&svc, &kind, "editor").await.unwrap().actions,
+        vec!["read".to_string()]
+    );
+    let msg = field_err(
+        admin.invoke(create("editor", &picked(&["read"]))).await.unwrap(),
+        FIELD_NAME,
+    );
     assert_eq!(msg, ROLE_EXISTS);
-    let msg = field_err(admin.invoke(create("other", &picked(&["nope"]))).await.unwrap(), FIELD_ACTIONS);
+    let msg = field_err(
+        admin.invoke(create("other", &picked(&["nope"]))).await.unwrap(),
+        FIELD_ACTIONS,
+    );
     assert_eq!(msg, UNKNOWN_ACTION);
     let msg = field_err(admin.invoke(create("Bad Name", "")).await.unwrap(), FIELD_NAME);
     assert!(msg.starts_with("role:"), "{msg}");
@@ -732,30 +935,61 @@ async fn the_role_actions_reach_the_service() {
     let before = role_of(&svc, &kind, "editor").await.unwrap().revision;
     let f = form_of(admin.prepare(prep(ROLE_EDIT, &kind, Some("editor"))).await.unwrap());
     assert_eq!(f.revision, Some(before as u64));
-    assert_eq!(defaults(&f), vec![(FIELD_NAME, Some("editor")), (FIELD_ACTIONS, Some(picked(&["read"]).as_str()))]);
+    assert_eq!(
+        defaults(&f),
+        vec![
+            (FIELD_NAME, Some("editor")),
+            (FIELD_ACTIONS, Some(picked(&["read"]).as_str()))
+        ]
+    );
     assert!(f.fields[0].readonly);
     let edit = |revision: i64| {
-        call(ROLE_EDIT, &kind, Some("editor"), &[(FIELD_ACTIONS, &picked(&["read", "write"]))], Some(revision as u64))
+        call(
+            ROLE_EDIT,
+            &kind,
+            Some("editor"),
+            &[(FIELD_ACTIONS, &picked(&["read", "write"]))],
+            Some(revision as u64),
+        )
     };
     assert_ok(admin.invoke(edit(before)).await.unwrap());
     let after = role_of(&svc, &kind, "editor").await.unwrap();
     assert_eq!(after.actions, vec!["read".to_string(), "write".to_string()]);
-    assert_eq!(admin.invoke(edit(before)).await.unwrap(), InvokeOutcome::Conflict { current_revision: after.revision as u64 });
+    assert_eq!(
+        admin.invoke(edit(before)).await.unwrap(),
+        InvokeOutcome::Conflict {
+            current_revision: after.revision as u64
+        }
+    );
 
-    let e = admin.prepare(prep(ROLE_EDIT, &kind, Some(CREATOR_ROLE))).await.unwrap_err();
+    let e = admin
+        .prepare(prep(ROLE_EDIT, &kind, Some(CREATOR_ROLE)))
+        .await
+        .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, FULL_CATALOG_ROLE));
-    let e = admin.invoke(call(ROLE_DELETE, &kind, Some(CREATOR_ROLE), &[], None)).await.unwrap_err();
+    let e = admin
+        .invoke(call(ROLE_DELETE, &kind, Some(CREATOR_ROLE), &[], None))
+        .await
+        .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Invalid, FULL_CATALOG_ROLE));
 
     let p = users(&pool, 1).await;
     svc.set_global_role(&kind, &user(&p[0]), "editor").await.unwrap();
-    let e = admin.invoke(call(ROLE_DELETE, &kind, Some("editor"), &[], None)).await.unwrap_err();
+    let e = admin
+        .invoke(call(ROLE_DELETE, &kind, Some("editor"), &[], None))
+        .await
+        .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROLE_IN_USE));
 
     assert_ok(admin.invoke(create("temp", "")).await.unwrap());
     let c = confirm_of(admin.prepare(prep(ROLE_DELETE, &kind, Some("temp"))).await.unwrap());
     assert_eq!(c.title, "Delete role temp?");
-    assert_ok(admin.invoke(call(ROLE_DELETE, &kind, Some("temp"), &[], None)).await.unwrap());
+    assert_ok(
+        admin
+            .invoke(call(ROLE_DELETE, &kind, Some("temp"), &[], None))
+            .await
+            .unwrap(),
+    );
     assert!(role_of(&svc, &kind, "temp").await.is_none());
     cleanup(&pool, &kind).await;
 }
@@ -766,7 +1000,9 @@ async fn the_creator_role_form_is_a_cas_on_the_kind() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     let admin = AuthzAdmin::new(svc.clone());
 
@@ -774,14 +1010,25 @@ async fn the_creator_role_form_is_a_cas_on_the_kind() {
     let f = form_of(admin.prepare(prep(CREATOR_SET, &kind, None)).await.unwrap());
     assert_eq!(f.revision, Some(before as u64));
     assert_eq!(defaults(&f), vec![(FIELD_ROLE, Some(CREATOR_ROLE))]);
-    assert_eq!(f.fields[0].kind, FieldKind::Enum(vec![CREATOR_ROLE.to_string(), "editor".to_string()]));
+    assert_eq!(
+        f.fields[0].kind,
+        FieldKind::Enum(vec![CREATOR_ROLE.to_string(), "editor".to_string()])
+    );
 
     let set = |role: &str, revision: i64| call(CREATOR_SET, &kind, None, &[(FIELD_ROLE, role)], Some(revision as u64));
     assert_ok(admin.invoke(set("editor", before)).await.unwrap());
     let now = svc.kind_now(&kind).await.unwrap();
     assert_eq!(now.creator_role, "editor");
-    assert_eq!(admin.invoke(set(CREATOR_ROLE, before)).await.unwrap(), InvokeOutcome::Conflict { current_revision: now.revision as u64 });
-    assert_eq!(field_err(admin.invoke(set("ghost", now.revision)).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    assert_eq!(
+        admin.invoke(set(CREATOR_ROLE, before)).await.unwrap(),
+        InvokeOutcome::Conflict {
+            current_revision: now.revision as u64
+        }
+    );
+    assert_eq!(
+        field_err(admin.invoke(set("ghost", now.revision)).await.unwrap(), FIELD_ROLE),
+        UNKNOWN_ROLE
+    );
     cleanup(&pool, &kind).await;
 }
 
@@ -792,23 +1039,40 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     let p = users(&pool, 1).await;
     let admin = AuthzAdmin::new(svc.clone());
 
     let f = form_of(admin.prepare(prep(GLOBAL_SET, &kind, None)).await.unwrap());
-    assert_eq!(defaults(&f), vec![(FIELD_USER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]);
+    assert_eq!(
+        defaults(&f),
+        vec![(FIELD_USER, None), (FIELD_CLIENT, None), (FIELD_ROLE, None)]
+    );
     let set = |user: &str, role: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, user), (FIELD_ROLE, role)], None);
-    assert_eq!(field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_USER), unknown_user("nobody#1"));
-    assert_eq!(field_err(admin.invoke(set("user#bad", "editor")).await.unwrap(), FIELD_USER), MALFORMED_USER_ID);
-    assert_eq!(field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    assert_eq!(
+        field_err(admin.invoke(set("nobody#1", "editor")).await.unwrap(), FIELD_USER),
+        unknown_user("nobody#1")
+    );
+    assert_eq!(
+        field_err(admin.invoke(set("user#bad", "editor")).await.unwrap(), FIELD_USER),
+        MALFORMED_USER_ID
+    );
+    assert_eq!(
+        field_err(admin.invoke(set(&handle(&p[0]), "ghost")).await.unwrap(), FIELD_ROLE),
+        UNKNOWN_ROLE
+    );
     assert_ok(admin.invoke(set(&handle(&p[0]), "editor")).await.unwrap());
 
     let t = table(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     let item = row_item("editor", &user(&p[0]), None);
     assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
-    assert_eq!(t.rows[0].actions, vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]);
+    assert_eq!(
+        t.rows[0].actions,
+        vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]
+    );
 
     let f = form_of(admin.prepare(prep(GLOBAL_CHANGE, &kind, Some(&item))).await.unwrap());
     assert_eq!(defaults(&f), vec![(FIELD_ROLE, Some("editor"))]);
@@ -820,22 +1084,44 @@ async fn the_global_actions_act_on_the_row_they_showed() {
     let malformed = format!("Bad-Role {}", p[0]);
     for e in [
         admin.invoke(change(&malformed, "editor")).await.unwrap_err(),
-        admin.invoke(call(GLOBAL_CLEAR, &kind, Some(&malformed), &[], None)).await.unwrap_err(),
+        admin
+            .invoke(call(GLOBAL_CLEAR, &kind, Some(&malformed), &[], None))
+            .await
+            .unwrap_err(),
     ] {
         assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
     }
-    assert!(matches!(admin.invoke(change(&item, "editor")).await.unwrap(), InvokeOutcome::NoOp { .. }));
+    assert!(matches!(
+        admin.invoke(change(&item, "editor")).await.unwrap(),
+        InvokeOutcome::NoOp { .. }
+    ));
     assert_ok(admin.invoke(change(&item, CREATOR_ROLE)).await.unwrap());
-    assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global.unwrap().role, CREATOR_ROLE);
+    assert_eq!(
+        svc.explain(&user(&p[0]), &kind, None)
+            .await
+            .unwrap()
+            .global
+            .unwrap()
+            .role,
+        CREATOR_ROLE
+    );
 
     let clear = |item: &str| call(GLOBAL_CLEAR, &kind, Some(item), &[], None);
     let e = admin.invoke(clear(&item)).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
-    let c = confirm_of(admin.prepare(prep(GLOBAL_CLEAR, &kind, Some(&stale_item))).await.unwrap());
+    let c = confirm_of(
+        admin
+            .prepare(prep(GLOBAL_CLEAR, &kind, Some(&stale_item)))
+            .await
+            .unwrap(),
+    );
     assert_eq!(c.title, format!("Clear global role {CREATOR_ROLE}?"));
     assert_ok(admin.invoke(clear(&stale_item)).await.unwrap());
     assert_eq!(svc.explain(&user(&p[0]), &kind, None).await.unwrap().global, None);
-    assert_eq!(admin.invoke(clear("editor not-a-user")).await.unwrap_err().status, Status::Invalid);
+    assert_eq!(
+        admin.invoke(clear("editor not-a-user")).await.unwrap_err().status,
+        Status::Invalid
+    );
     cleanup(&pool, &kind).await;
 }
 
@@ -846,7 +1132,9 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     svc.drop_resource(kind.clone(), "gone".into()).await.unwrap();
     let p = users(&pool, 1).await;
@@ -856,11 +1144,27 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     let fields = [FIELD_RESOURCE, FIELD_USER, FIELD_CLIENT, FIELD_ROLE];
     assert_eq!(defaults(&f), fields.map(|k| (k, None)).to_vec());
     let grant = |resource: &str, role: &str| {
-        call(GRANT_SET, &kind, None, &[(FIELD_RESOURCE, resource), (FIELD_USER, &handle(&p[0])), (FIELD_ROLE, role)], None)
+        call(
+            GRANT_SET,
+            &kind,
+            None,
+            &[
+                (FIELD_RESOURCE, resource),
+                (FIELD_USER, &handle(&p[0])),
+                (FIELD_ROLE, role),
+            ],
+            None,
+        )
     };
-    assert_eq!(field_err(admin.invoke(grant("gone", "editor")).await.unwrap(), FIELD_RESOURCE), RESOURCE_DROPPED);
+    assert_eq!(
+        field_err(admin.invoke(grant("gone", "editor")).await.unwrap(), FIELD_RESOURCE),
+        RESOURCE_DROPPED
+    );
     assert!(field_err(admin.invoke(grant("", "editor")).await.unwrap(), FIELD_RESOURCE).starts_with("resource:"));
-    assert_eq!(field_err(admin.invoke(grant("doc 1", "ghost")).await.unwrap(), FIELD_ROLE), UNKNOWN_ROLE);
+    assert_eq!(
+        field_err(admin.invoke(grant("doc 1", "ghost")).await.unwrap(), FIELD_ROLE),
+        UNKNOWN_ROLE
+    );
     assert_ok(admin.invoke(grant("doc 1", "editor")).await.unwrap());
 
     let t = table(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
@@ -871,12 +1175,21 @@ async fn the_grant_actions_act_on_the_row_they_showed() {
     let c = confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&item))).await.unwrap());
     assert_eq!(c.title, "Revoke editor on doc 1?");
     let revoke = |item: &str| call(GRANT_REVOKE, &kind, Some(item), &[], None);
-    let e = admin.invoke(revoke(&row_item(CREATOR_ROLE, &user(&p[0]), Some("doc 1")))).await.unwrap_err();
+    let e = admin
+        .invoke(revoke(&row_item(CREATOR_ROLE, &user(&p[0]), Some("doc 1"))))
+        .await
+        .unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
     let no_resource = row_item("editor", &user(&p[0]), None);
-    assert_eq!(admin.invoke(revoke(&no_resource)).await.unwrap_err().status, Status::Invalid);
+    assert_eq!(
+        admin.invoke(revoke(&no_resource)).await.unwrap_err().status,
+        Status::Invalid
+    );
     assert_ok(admin.invoke(revoke(&item)).await.unwrap());
-    assert_eq!(svc.explain(&user(&p[0]), &kind, Some("doc 1")).await.unwrap().resource, None);
+    assert_eq!(
+        svc.explain(&user(&p[0]), &kind, Some("doc 1")).await.unwrap().resource,
+        None
+    );
     cleanup(&pool, &kind).await;
 }
 
@@ -910,7 +1223,9 @@ async fn a_row_changed_after_prepare_keeps_the_other_operators_role() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     svc.create_role(&kind, "viewer", vec!["read".into()]).await.unwrap();
     let p = users(&pool, 1).await;
@@ -923,28 +1238,43 @@ async fn a_row_changed_after_prepare_keeps_the_other_operators_role() {
     svc.set_global_role(&kind, &user(&p[0]), "viewer").await.unwrap();
     let change = |item: &str| call(GLOBAL_CHANGE, &kind, Some(item), &[(FIELD_ROLE, CREATOR_ROLE)], None);
     let clear = |item: &str| call(GLOBAL_CLEAR, &kind, Some(item), &[], None);
-    for e in [admin.invoke(change(&seen)).await.unwrap_err(), admin.invoke(clear(&seen)).await.unwrap_err()] {
+    for e in [
+        admin.invoke(change(&seen)).await.unwrap_err(),
+        admin.invoke(clear(&seen)).await.unwrap_err(),
+    ] {
         assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
     }
     assert_eq!(held_role(&svc, &kind, &p[0], None).await.as_deref(), Some("viewer"));
     let now = row_item("viewer", &user(&p[0]), None);
     assert_ok(admin.invoke(change(&now)).await.unwrap());
     assert_eq!(held_role(&svc, &kind, &p[0], None).await.as_deref(), Some(CREATOR_ROLE));
-    assert_ok(admin.invoke(clear(&row_item(CREATOR_ROLE, &user(&p[0]), None))).await.unwrap());
+    assert_ok(
+        admin
+            .invoke(clear(&row_item(CREATOR_ROLE, &user(&p[0]), None)))
+            .await
+            .unwrap(),
+    );
     assert_eq!(held_role(&svc, &kind, &p[0], None).await, None);
     let e = admin.invoke(clear(&now)).await.unwrap_err();
     assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
 
     let long = "r".repeat(authzapi::MAX_RESOURCE_BYTES);
     for resource in ["doc 1", long.as_str()] {
-        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "editor".into()).await.unwrap();
+        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "editor".into())
+            .await
+            .unwrap();
         let seen = row_item("editor", &user(&p[0]), Some(resource));
         confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&seen))).await.unwrap());
-        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "viewer".into()).await.unwrap();
+        svc.grant(kind.clone(), resource.to_string(), user(&p[0]), "viewer".into())
+            .await
+            .unwrap();
         let revoke = |item: &str| call(GRANT_REVOKE, &kind, Some(item), &[], None);
         let e = admin.invoke(revoke(&seen)).await.unwrap_err();
         assert_eq!((e.status, e.msg.as_str()), (Status::Conflict, ROW_CHANGED));
-        assert_eq!(held_role(&svc, &kind, &p[0], Some(resource)).await.as_deref(), Some("viewer"));
+        assert_eq!(
+            held_role(&svc, &kind, &p[0], Some(resource)).await.as_deref(),
+            Some("viewer")
+        );
         let now = row_item("viewer", &user(&p[0]), Some(resource));
         assert!(now.len() <= controlplane::MAX_ITEM_BYTES);
         assert_ok(admin.invoke(revoke(&now)).await.unwrap());
@@ -961,7 +1291,9 @@ async fn a_deleted_unknown_or_unreachable_user_is_answered_on_the_set_forms() {
     let _purge = PURGE_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let p = users(&pool, 2).await;
     sqlx::query("INSERT INTO authz.purged_users (user_id) VALUES ($1::uuid)")
         .bind(&p[0])
@@ -969,9 +1301,23 @@ async fn a_deleted_unknown_or_unreachable_user_is_answered_on_the_set_forms() {
         .await
         .unwrap();
     let admin = AuthzAdmin::new(svc);
-    let set = |user: &str| call(GLOBAL_SET, &kind, None, &[(FIELD_USER, user), (FIELD_ROLE, CREATOR_ROLE)], None);
-    assert_eq!(field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_USER), USER_DELETED);
-    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid").bind(&p[0]).execute(&pool).await;
+    let set = |user: &str| {
+        call(
+            GLOBAL_SET,
+            &kind,
+            None,
+            &[(FIELD_USER, user), (FIELD_ROLE, CREATOR_ROLE)],
+            None,
+        )
+    };
+    assert_eq!(
+        field_err(admin.invoke(set(&p[0])).await.unwrap(), FIELD_USER),
+        USER_DELETED
+    );
+    let _ = sqlx::query("DELETE FROM authz.purged_users WHERE user_id = $1::uuid")
+        .bind(&p[0])
+        .execute(&pool)
+        .await;
 
     let ctx = Context::with_db(pool.clone());
     let module = Authz::new();
@@ -982,8 +1328,14 @@ async fn a_deleted_unknown_or_unreachable_user_is_answered_on_the_set_forms() {
         .set(Arc::new(Failing(Status::Internal)) as Arc<dyn accountsapi::Directory>)
         .unwrap_or_else(|_| panic!("directory OnceLock set once"));
     let admin = AuthzAdmin::new(svc);
-    assert_eq!(field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_USER), UNKNOWN_USER);
-    assert_eq!(admin.invoke(set("Some#0001")).await.unwrap_err().status, Status::Unavailable);
+    assert_eq!(
+        field_err(admin.invoke(set(&p[1])).await.unwrap(), FIELD_USER),
+        UNKNOWN_USER
+    );
+    assert_eq!(
+        admin.invoke(set("Some#0001")).await.unwrap_err().status,
+        Status::Unavailable
+    );
     cleanup(&pool, &kind).await;
 }
 
@@ -1008,20 +1360,34 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     svc.create_role(&kind, "editor", vec!["read".into()]).await.unwrap();
     let admin = AuthzAdmin::new(svc.clone());
     let id = "c_admin-game";
     let me = client(id);
 
-    let set = call(GLOBAL_SET, &kind, None, &[(FIELD_CLIENT, id), (FIELD_ROLE, "editor")], None);
-    assert_eq!(toast(admin.invoke(set).await.unwrap()), format!("Global role set for Game {id}"));
+    let set = call(
+        GLOBAL_SET,
+        &kind,
+        None,
+        &[(FIELD_CLIENT, id), (FIELD_ROLE, "editor")],
+        None,
+    );
+    assert_eq!(
+        toast(admin.invoke(set).await.unwrap()),
+        format!("Global role set for Game {id}")
+    );
     assert_eq!(role_held(&svc, &kind, &me, None).await.as_deref(), Some("editor"));
     let t = table(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     let item = row_item("editor", &me, None);
     assert_eq!(item, format!("editor client:{id}"));
     assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
-    assert_eq!(t.rows[0].actions, vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]);
+    assert_eq!(
+        t.rows[0].actions,
+        vec![GLOBAL_CHANGE.to_string(), GLOBAL_CLEAR.to_string()]
+    );
 
     let labels: Vec<&str> = t.columns.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, vec!["Holder", "Role"]);
@@ -1035,14 +1401,29 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     assert_eq!(role_held(&svc, &kind, &me, None).await.as_deref(), Some(CREATOR_ROLE));
     let now = row_item(CREATOR_ROLE, &me, None);
     let c = confirm_of(admin.prepare(prep(GLOBAL_CLEAR, &kind, Some(&now))).await.unwrap());
-    assert!(c.body.starts_with(&format!("Client {id} loses {CREATOR_ROLE}")), "{}", c.body);
-    assert_ok(admin.invoke(call(GLOBAL_CLEAR, &kind, Some(&now), &[], None)).await.unwrap());
+    assert!(
+        c.body.starts_with(&format!("Client {id} loses {CREATOR_ROLE}")),
+        "{}",
+        c.body
+    );
+    assert_ok(
+        admin
+            .invoke(call(GLOBAL_CLEAR, &kind, Some(&now), &[], None))
+            .await
+            .unwrap(),
+    );
     assert_eq!(role_held(&svc, &kind, &me, None).await, None);
 
     let fields = [(FIELD_RESOURCE, "doc 1"), (FIELD_CLIENT, id), (FIELD_ROLE, "editor")];
     let grant = call(GRANT_SET, &kind, None, &fields, None);
-    assert_eq!(toast(admin.invoke(grant).await.unwrap()), format!("Role granted to Game {id}"));
-    assert_eq!(role_held(&svc, &kind, &me, Some("doc 1")).await.as_deref(), Some("editor"));
+    assert_eq!(
+        toast(admin.invoke(grant).await.unwrap()),
+        format!("Role granted to Game {id}")
+    );
+    assert_eq!(
+        role_held(&svc, &kind, &me, Some("doc 1")).await.as_deref(),
+        Some("editor")
+    );
     let t = table(admin.panel(tab_query(GRANTS, &kind, &[], None)).await.unwrap());
     let item = row_item("editor", &me, Some("doc 1"));
     assert_eq!(t.rows[0].item.as_deref(), Some(item.as_str()));
@@ -1050,10 +1431,22 @@ async fn a_client_is_set_granted_and_acted_on_by_its_id() {
     let labels: Vec<&str> = t.columns.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, vec!["Resource", "Holder", "Role"]);
     let c = confirm_of(admin.prepare(prep(GRANT_REVOKE, &kind, Some(&item))).await.unwrap());
-    assert!(c.body.starts_with(&format!("Client {id} loses editor on doc 1")), "{}", c.body);
-    assert_ok(admin.invoke(call(GRANT_REVOKE, &kind, Some(&item), &[], None)).await.unwrap());
+    assert!(
+        c.body.starts_with(&format!("Client {id} loses editor on doc 1")),
+        "{}",
+        c.body
+    );
+    assert_ok(
+        admin
+            .invoke(call(GRANT_REVOKE, &kind, Some(&item), &[], None))
+            .await
+            .unwrap(),
+    );
     assert_eq!(role_held(&svc, &kind, &me, Some("doc 1")).await, None);
-    let e = admin.invoke(call(GRANT_REVOKE, &kind, Some("editor client: doc 1"), &[], None)).await.unwrap_err();
+    let e = admin
+        .invoke(call(GRANT_REVOKE, &kind, Some("editor client: doc 1"), &[], None))
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Invalid);
     cleanup(&pool, &kind).await;
 }
@@ -1065,7 +1458,9 @@ async fn a_set_form_names_exactly_one_of_user_and_client() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let p = users(&pool, 1).await;
     let h = handle(&p[0]);
     let admin = AuthzAdmin::new(svc.clone());
@@ -1073,8 +1468,11 @@ async fn a_set_form_names_exactly_one_of_user_and_client() {
         (FIELD_USER.to_string(), ONE_PRINCIPAL.to_string()),
         (FIELD_CLIENT.to_string(), ONE_PRINCIPAL.to_string()),
     ]);
-    let named: [&[(&str, &str)]; 3] =
-        [&[], &[(FIELD_USER, ""), (FIELD_CLIENT, "")], &[(FIELD_USER, h.as_str()), (FIELD_CLIENT, "c_both")]];
+    let named: [&[(&str, &str)]; 3] = [
+        &[],
+        &[(FIELD_USER, ""), (FIELD_CLIENT, "")],
+        &[(FIELD_USER, h.as_str()), (FIELD_CLIENT, "c_both")],
+    ];
     for (action, resource) in [(GLOBAL_SET, None), (GRANT_SET, Some("doc 1"))] {
         for who in named {
             let mut input = who.to_vec();
@@ -1100,7 +1498,9 @@ async fn an_unknown_deleted_or_unreachable_client_is_answered_on_the_client_fiel
     let _purge = PURGE_LOCK.lock().await;
     let (_ctx, svc) = wired(&pool).await;
     let kind = unique_kind(&pool).await;
-    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()]).await.unwrap();
+    svc.declare_kind(kind.clone(), OWNER.into(), vec!["read".into()])
+        .await
+        .unwrap();
     let gone = format!("c_gone-{kind}");
     let mut tx = pool.begin().await.unwrap();
     svc.store.plant_purged_client_tx(&mut tx, &gone).await.unwrap();
@@ -1115,13 +1515,28 @@ async fn an_unknown_deleted_or_unreachable_client_is_answered_on_the_client_fiel
             call(action, &kind, None, &input, None)
         };
         let vanishing = format!("vanishing-{action}");
-        assert_eq!(field_err(admin.invoke(set("unknown-1")).await.unwrap(), FIELD_CLIENT), unknown_client("unknown-1"));
+        assert_eq!(
+            field_err(admin.invoke(set("unknown-1")).await.unwrap(), FIELD_CLIENT),
+            unknown_client("unknown-1")
+        );
         assert!(field_err(admin.invoke(set(&over)).await.unwrap(), FIELD_CLIENT).contains("at most"));
-        assert_eq!(field_err(admin.invoke(set(&gone)).await.unwrap(), FIELD_CLIENT), CLIENT_DELETED);
-        assert_eq!(field_err(admin.invoke(set(&vanishing)).await.unwrap(), FIELD_CLIENT), UNKNOWN_CLIENT);
-        assert_eq!(admin.invoke(set("down-1")).await.unwrap_err().status, Status::Unavailable);
+        assert_eq!(
+            field_err(admin.invoke(set(&gone)).await.unwrap(), FIELD_CLIENT),
+            CLIENT_DELETED
+        );
+        assert_eq!(
+            field_err(admin.invoke(set(&vanishing)).await.unwrap(), FIELD_CLIENT),
+            UNKNOWN_CLIENT
+        );
+        assert_eq!(
+            admin.invoke(set("down-1")).await.unwrap_err().status,
+            Status::Unavailable
+        );
         assert_eq!(role_held(&svc, &kind, &client(&gone), resource).await, None);
     }
-    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1").bind(&gone).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1")
+        .bind(&gone)
+        .execute(&pool)
+        .await;
     cleanup(&pool, &kind).await;
 }

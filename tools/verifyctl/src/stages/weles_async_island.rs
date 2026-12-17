@@ -25,11 +25,7 @@
 //! Neither check builds anything or touches Postgres: `cargo tree` resolves from
 //! the lockfile.
 
-use crate::{
-    model::Outcome,
-    runner::Context,
-    stages::csharp,
-};
+use crate::{model::Outcome, runner::Context, stages::csharp};
 use anyhow::{Context as _, Result};
 
 /// Tokio features that must never reach weles's own resolve.
@@ -114,7 +110,16 @@ fn workspace_tokio_findings(ctx: &mut Context<'_>) -> Result<Vec<String>> {
     let tree = cargo_tree(
         ctx,
         "tokio-features-workspace",
-        &["tree", "-e", "features", "--workspace", "--target", "all", "-i", "tokio"],
+        &[
+            "tree",
+            "-e",
+            "features",
+            "--workspace",
+            "--target",
+            "all",
+            "-i",
+            "tokio",
+        ],
     )?;
 
     // Fail-proof AND the asymmetry's positive control in one: core/app's
@@ -156,8 +161,14 @@ fn workspace_tokio_findings(ctx: &mut Context<'_>) -> Result<Vec<String>> {
 fn agent_port_findings() -> Vec<String> {
     let agent = weles::manifest::AGENT_PORT;
     [
-        (csharp::HTTP_PORT, "the C# fixture server's HTTP port (stages/csharp.rs)"),
-        (csharp::CLIENT_PORT, "the C# fixture server's client-QUIC port (stages/csharp.rs)"),
+        (
+            csharp::HTTP_PORT,
+            "the C# fixture server's HTTP port (stages/csharp.rs)",
+        ),
+        (
+            csharp::CLIENT_PORT,
+            "the C# fixture server's client-QUIC port (stages/csharp.rs)",
+        ),
     ]
     .iter()
     .filter(|(port, _)| *port == agent)

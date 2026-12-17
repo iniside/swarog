@@ -26,14 +26,32 @@ type Shown = (String, Vec<String>, String, String, Vec<String>);
 ///   split (the tab slot is not drawn, the panel, count, promote modal and group header URLs
 ///   answer 404 and the group page draws its error card), GA1m-GA4m green, 0 changed and 0 stale
 ///   (2026-11-22, step 18t).
-pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn assertions(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     if let Err(e) = checks(ctx, pool, p, front, admin, tag).await {
-        p.check(&format!("[GA0{tag}] groups admin pass completes"), false, format!("{e:#}"));
+        p.check(
+            &format!("[GA0{tag}] groups admin pass completes"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
 
-async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let nonce = pass_nonce(tag);
     let a = friends_user(ctx, front, &format!("ga-a-{nonce}@test.local"), &format!("GaA{nonce}")).await?;
     let b = friends_user(ctx, front, &format!("ga-b-{nonce}@test.local"), &format!("GaB{nonce}")).await?;
@@ -66,7 +84,11 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
             None => false,
         };
         if !ok {
-            bail!("fixture: {}'s row in {group} is {row:?}, expected state {}", b.handle, want.0);
+            bail!(
+                "fixture: {}'s row in {group} is {row:?}, expected state {}",
+                b.handle,
+                want.0
+            );
         }
     }
 
@@ -74,7 +96,10 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     // with the name linked to the group's entity page, role member, 2 members and the Promote
     // row action bound to user B and item G.
     let want = |kind: &str| format!("/admin/_panel/groups/{kind}?entity=user%3A{}", b.user_id);
-    let promote_url = format!("/admin/_action/groups/membership.promote?entity=user%3A{}&item={g}", b.user_id);
+    let promote_url = format!(
+        "/admin/_action/groups/membership.promote?entity=user%3A{}&item={g}",
+        b.user_id
+    );
     let (page_code, page) = get(admin, &format!("{front}/admin/e/user/{}?tab=groups", b.user_id)).await?;
     let hx = attr_values(&page, "hx-get");
     let slot = hx.iter().any(|u| *u == want("groups"));
@@ -174,7 +199,9 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
     let b_meta = meta(&b_body);
     let r_row = b_rows.iter().find(|row| text(&row.0) == r_name);
     let r_ok = r_row.is_some_and(|(_, role, _, acts)| {
-        role.contains(r#"class="badge plain"#) && text(role) == "requested" && !acts.iter().any(|u| u.contains("membership.promote"))
+        role.contains(r#"class="badge plain"#)
+            && text(role) == "requested"
+            && !acts.iter().any(|u| u.contains("membership.promote"))
     });
     let next_page = attr_values(&b_body, "hx-get").iter().any(|u| u.contains("cursor="));
     p.check(
@@ -202,10 +229,21 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &re
 async fn promote(admin: &reqwest::Client, front: &str, url: &str) -> Result<(String, (u16, String))> {
     let (code, modal) = get(admin, &format!("{front}{url}")).await?;
     let fields = extract_form_fields(&modal);
-    let pick = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_default();
+    let pick = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let (csrf, form_id) = (pick("_csrf"), pick("_form"));
     if code != 200 || csrf.is_empty() || form_id.is_empty() {
-        bail!("open the promote modal: status {code} csrf={} form={}: {}", !csrf.is_empty(), !form_id.is_empty(), cut(&modal));
+        bail!(
+            "open the promote modal: status {code} csrf={} form={}: {}",
+            !csrf.is_empty(),
+            !form_id.is_empty(),
+            cut(&modal)
+        );
     }
     let body = modal_body(&modal);
     let r = admin
@@ -214,7 +252,11 @@ async fn promote(admin: &reqwest::Client, front: &str, url: &str) -> Result<(Str
         .send()
         .await?;
     let status = r.status().as_u16();
-    let location = r.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let location = r
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let posted = r.text().await.unwrap_or_default();
     let Some(location) = location else {
         return Ok((body, (status, format!("no redirect: {}", cut(&text(&posted))))));
@@ -226,7 +268,9 @@ async fn promote(admin: &reqwest::Client, front: &str, url: &str) -> Result<(Str
 /// The confirm modal's body text: the `modal-body` div up to the reason input's block.
 fn modal_body(html: &str) -> String {
     let open = r#"<div class="modal-body">"#;
-    let Some(at) = html.find(open) else { return String::new() };
+    let Some(at) = html.find(open) else {
+        return String::new();
+    };
     let rest = &html[at + open.len()..];
     let end = rest.find("<div").unwrap_or(rest.len());
     text(&rest[..end])
@@ -234,7 +278,9 @@ fn modal_body(html: &str) -> String {
 
 /// The flash toast's text (`<div data-toast …>`), empty when the page draws none.
 fn toast(html: &str) -> String {
-    let Some(at) = html.find("<div data-toast") else { return String::new() };
+    let Some(at) = html.find("<div data-toast") else {
+        return String::new();
+    };
     let rest = &html[at..];
     let end = rest.find("</div>").unwrap_or(rest.len());
     text(&rest[..end])
@@ -251,7 +297,15 @@ fn meta(html: &str) -> Option<String> {
 /// The drawn rows without their raw html, for a failure detail.
 fn shown(rows: &[Drawn]) -> Vec<Shown> {
     rows.iter()
-        .map(|(group, role, members, acts)| (text(group), attr_values(group, "href"), text(role), members.clone(), acts.clone()))
+        .map(|(group, role, members, acts)| {
+            (
+                text(group),
+                attr_values(group, "href"),
+                text(role),
+                members.clone(),
+                acts.clone(),
+            )
+        })
         .collect()
 }
 

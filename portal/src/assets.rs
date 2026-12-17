@@ -25,11 +25,32 @@ const JS: &str = "application/javascript; charset=utf-8";
 /// The asset routes, under `/assets/`.
 pub(crate) fn routes() -> Router<Arc<Portal>> {
     Router::new()
-        .route("/assets/tokens.css", get(|| async { ([(header::CONTENT_TYPE, CSS)], TOKENS_CSS).into_response() }))
-        .route("/assets/fonts.css", get(|| async { ([(header::CONTENT_TYPE, CSS)], FONTS_CSS).into_response() }))
-        .route("/assets/fonts/Inter-Regular.woff2", get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_REGULAR).into_response() }))
-        .route("/assets/fonts/Inter-Medium.woff2", get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_MEDIUM).into_response() }))
-        .route("/assets/fonts/Inter-Bold.woff2", get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_BOLD).into_response() }))
-        .route("/assets/bundle.css", get(|| async { ([(header::CONTENT_TYPE, CSS)], BUNDLE_CSS).into_response() }))
-        .route("/assets/boot.js", get(|| async { ([(header::CONTENT_TYPE, JS)], BOOT_JS).into_response() }))
+        .route(
+            "/assets/tokens.css",
+            get(|| async { ([(header::CONTENT_TYPE, CSS)], TOKENS_CSS).into_response() }),
+        )
+        .route(
+            "/assets/fonts.css",
+            get(|| async { ([(header::CONTENT_TYPE, CSS)], FONTS_CSS).into_response() }),
+        )
+        .route(
+            "/assets/fonts/Inter-Regular.woff2",
+            get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_REGULAR).into_response() }),
+        )
+        .route(
+            "/assets/fonts/Inter-Medium.woff2",
+            get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_MEDIUM).into_response() }),
+        )
+        .route(
+            "/assets/fonts/Inter-Bold.woff2",
+            get(|| async { ([(header::CONTENT_TYPE, WOFF2)], INTER_BOLD).into_response() }),
+        )
+        .route(
+            "/assets/bundle.css",
+            get(|| async { ([(header::CONTENT_TYPE, CSS)], BUNDLE_CSS).into_response() }),
+        )
+        .route(
+            "/assets/boot.js",
+            get(|| async { ([(header::CONTENT_TYPE, JS)], BOOT_JS).into_response() }),
+        )
 }

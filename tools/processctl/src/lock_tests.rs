@@ -172,10 +172,7 @@ fn borrowed_markers(lock: &std::path::Path) -> Vec<PathBuf> {
     std::fs::read_dir(lock.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "borrowed")
-        })
+        .filter(|path| path.extension().is_some_and(|extension| extension == "borrowed"))
         .collect()
 }
 
@@ -244,19 +241,13 @@ fn metadata_is_private_and_contains_no_credential_or_secret_fields() {
         "token",
         "private_key",
     ] {
-        assert!(
-            !metadata.contains(forbidden),
-            "lock metadata leaked {forbidden}"
-        );
+        assert!(!metadata.contains(forbidden), "lock metadata leaked {forbidden}");
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
     #[cfg(windows)]
     assert_owner_only_dacl(&path);
@@ -282,10 +273,7 @@ fn lock_rejects_symlinks_directories_and_insecure_existing_files() {
     std::fs::write(&path, b"insecure").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(RolloutLock::acquire(&path, "run-1", ["splitproof"]).is_err());
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o644
-    );
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
 }
 
 #[cfg(windows)]
@@ -324,11 +312,7 @@ fn assert_owner_only_dacl(path: &std::path::Path) {
         AclSizeInformation, GetAclInformation, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
     };
     crate::state::validate_private_test_path(path).unwrap();
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     let mut dacl = std::ptr::null_mut();
     let mut descriptor = std::ptr::null_mut();
     assert_eq!(

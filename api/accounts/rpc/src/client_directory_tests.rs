@@ -24,7 +24,10 @@ impl ClientDirectory for Served {
 }
 
 fn served(answer: Result<Option<ClientSummary>, Error>) -> Arc<Served> {
-    Arc::new(Served { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Served {
+        seen: Mutex::new(Vec::new()),
+        answer,
+    })
 }
 
 /// The client `remote_factories()` provides under `accounts.client_directory`, dialed to
@@ -48,13 +51,21 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn ClientDirectory>, edge::Runn
 
 #[tokio::test]
 async fn find_client_round_trips_every_answer_over_the_edge() {
-    let summary = ClientSummary { client_id: "c_svc".into(), display_name: "Build farm".into(), confidential: true };
+    let summary = ClientSummary {
+        client_id: "c_svc".into(),
+        display_name: "Build farm".into(),
+        confidential: true,
+    };
     for answer in [Some(summary), None] {
         let peer = served(Ok(answer.clone()));
         let (client, running) = over_edge(peer.clone()).await;
 
         assert_eq!(client.find_client("c_svc".into()).await.unwrap(), answer);
-        assert_eq!(*peer.seen.lock().unwrap(), vec!["c_svc".to_string()], "the peer receives the id as sent");
+        assert_eq!(
+            *peer.seen.lock().unwrap(),
+            vec!["c_svc".to_string()],
+            "the peer receives the id as sent"
+        );
         running.close();
     }
 }

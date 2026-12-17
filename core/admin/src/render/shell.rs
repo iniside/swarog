@@ -1,7 +1,7 @@
+use super::*;
+use crate::engine::panels;
 use controlplane::{EntityRef, SearchHit};
 use serde::Serialize;
-use crate::engine::panels;
-use super::*;
 
 // ---------------------------------------------------------------------------
 // Shell
@@ -17,7 +17,12 @@ pub(crate) struct OperatorView {
 
 impl OperatorView {
     pub(crate) fn new(login: &str, role: &'static str) -> OperatorView {
-        OperatorView { login: login.to_string(), role, initials: initials(login), color: avatar_color(login) }
+        OperatorView {
+            login: login.to_string(),
+            role,
+            initials: initials(login),
+            color: avatar_color(login),
+        }
     }
 }
 
@@ -142,7 +147,11 @@ pub(crate) fn ranges(selected: controlplane::TimeRange) -> Vec<RangeView> {
         .iter()
         .map(|(range, key, label)| {
             seen::record(range);
-            RangeView { label, href: format!("/admin?{}={key}", panels::QUERY_RANGE), on: *range == selected }
+            RangeView {
+                label,
+                href: format!("/admin?{}={key}", panels::QUERY_RANGE),
+                on: *range == selected,
+            }
         })
         .collect()
 }

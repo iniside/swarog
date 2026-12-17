@@ -7,8 +7,7 @@ use crate::worker::bounded_tx;
 
 use crate::address::parse_address;
 use crate::store::{
-    cap_from_db_error, Enqueued, OutboxListRow, OutboxListing, OutboxStats, Store, BODY,
-    IDEMPOTENCY_KEY, KIND, SUBJECT,
+    cap_from_db_error, Enqueued, OutboxListRow, OutboxListing, OutboxStats, Store, BODY, IDEMPOTENCY_KEY, KIND, SUBJECT,
 };
 
 /// One request to enqueue, borrowed from whichever caller raised it — a durable payload or
@@ -40,14 +39,11 @@ pub(crate) fn validate_new(m: &NewMail<'_>) -> Result<(), Error> {
         return Err(Error::invalid("mail: idempotency_key is required"));
     }
     IDEMPOTENCY_KEY.check(m.idempotency_key)?;
-    parse_address(m.recipient)
-        .map_err(|reason| Error::invalid(format!("mail: recipient {reason}")))?;
+    parse_address(m.recipient).map_err(|reason| Error::invalid(format!("mail: recipient {reason}")))?;
     SUBJECT.check(m.subject)?;
     // A subject is a message HEADER too, so it carries the recipient's injection rule.
     if m.subject.chars().any(char::is_control) {
-        return Err(Error::invalid(
-            "mail: subject must not contain control characters",
-        ));
+        return Err(Error::invalid("mail: subject must not contain control characters"));
     }
     BODY.check(m.body)?;
     if m.kind.trim().is_empty() {
@@ -78,11 +74,7 @@ impl Service {
     /// them differently: `Status::Invalid` is one message's data quality — refused before
     /// any statement ran — and the handler answers `Ok(())`; anything else is
     /// infrastructure and must propagate so the plane retries.
-    pub(crate) async fn enqueue_on(
-        &self,
-        conn: &mut PgConnection,
-        m: &NewMail<'_>,
-    ) -> Result<Enqueued, Error> {
+    pub(crate) async fn enqueue_on(&self, conn: &mut PgConnection, m: &NewMail<'_>) -> Result<Enqueued, Error> {
         validate_new(m)?;
         self.store.enqueue_tx(conn, m).await.map_err(|e| {
             if let Some(cap) = cap_from_db_error(&e) {
@@ -129,14 +121,8 @@ pub(crate) fn is_test_key(key: &str) -> bool {
 /// drain uses.
 impl Service {
     pub(crate) async fn outbox_stats(&self) -> Result<OutboxStats, Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
-        let stats = self
-            .store
-            .stats_tx(&mut tx)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
+        let stats = self.store.stats_tx(&mut tx).await.map_err(crate::internal)?;
         tx.commit().await.map_err(crate::internal)?;
         Ok(stats)
     }
@@ -146,32 +132,16 @@ impl Service {
         &self,
         listing: &OutboxListing<'_>,
     ) -> Result<(OutboxStats, Vec<OutboxListRow>), Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
-        let stats = self
-            .store
-            .stats_tx(&mut tx)
-            .await
-            .map_err(crate::internal)?;
-        let rows = self
-            .store
-            .list_tx(&mut tx, listing)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
+        let stats = self.store.stats_tx(&mut tx).await.map_err(crate::internal)?;
+        let rows = self.store.list_tx(&mut tx, listing).await.map_err(crate::internal)?;
         tx.commit().await.map_err(crate::internal)?;
         Ok((stats, rows))
     }
 
     pub(crate) async fn outbox_summary(&self, id: &str) -> Result<Option<(String, String)>, Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
-        let summary = self
-            .store
-            .summary_tx(&mut tx, id)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
+        let summary = self.store.summary_tx(&mut tx, id).await.map_err(crate::internal)?;
         tx.commit().await.map_err(crate::internal)?;
         Ok(summary)
     }
@@ -179,9 +149,7 @@ impl Service {
     /// Rows moved — `0` means the row was not parked when the statement ran, which the
     /// caller reports as nothing done rather than as success.
     pub(crate) async fn requeue_parked(&self, id: &str) -> Result<u64, Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
         let moved = self
             .store
             .requeue_parked_tx(&mut tx, id)
@@ -199,9 +167,7 @@ impl Service {
                   docs/plans/2026-11-17-step11-mail-checklist.md:375"
     )]
     pub(crate) async fn requeue_all_parked(&self, limit: i64) -> Result<(i64, i64), Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
         let counts = self
             .store
             .requeue_all_parked_tx(&mut tx, limit)
@@ -212,9 +178,7 @@ impl Service {
     }
 
     pub(crate) async fn cancel_pending(&self, id: &str) -> Result<u64, Error> {
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
         let cancelled = self
             .store
             .cancel_pending_tx(&mut tx, id)
@@ -243,7 +207,11 @@ impl Service {
     /// Rows cancelled — `0` means the row was not parked when the statement ran.
     pub(crate) async fn cancel_parked(&self, id: &str) -> Result<u64, Error> {
         let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
-        let cancelled = self.store.cancel_parked_tx(&mut tx, id).await.map_err(crate::internal)?;
+        let cancelled = self
+            .store
+            .cancel_parked_tx(&mut tx, id)
+            .await
+            .map_err(crate::internal)?;
         tx.commit().await.map_err(crate::internal)?;
         Ok(cancelled)
     }
@@ -261,9 +229,7 @@ impl Service {
                 "mail: an operator send must carry an admin-send-test- key within the key cap",
             ));
         }
-        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET)
-            .await
-            .map_err(crate::internal)?;
+        let mut tx = bounded_tx(&self.pool, ADMIN_BUDGET).await.map_err(crate::internal)?;
         let enqueued = self.enqueue_on(&mut tx, m).await?;
         tx.commit().await.map_err(crate::internal)?;
         Ok(enqueued)

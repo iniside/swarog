@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use processctl::{
-    game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor,
-    FleetInputs, ServiceSpec, PROOF_LORE_LOGIN_AUDIENCE,
+    game_backend_fleet_with_environment, game_backend_monolith, EnvironmentSnapshot, FleetFlavor, FleetInputs,
+    ServiceSpec, PROOF_LORE_LOGIN_AUDIENCE,
 };
 use weles::manifest::{Port, ServiceDef};
 
@@ -32,11 +32,13 @@ fn processctl_fleets_seal_with_the_testdb_kek() {
     let bare = EnvironmentSnapshot::from_values([]);
     for flavor in [FleetFlavor::Development, FleetFlavor::Proof] {
         let fleet = game_backend_fleet_with_environment(&inputs, flavor, &bare);
-        let split: Vec<&ServiceSpec> =
-            fleet.services().iter().filter(|s| spec_hosts_accounts(s)).collect();
+        let split: Vec<&ServiceSpec> = fleet.services().iter().filter(|s| spec_hosts_accounts(s)).collect();
         assert!(!split.is_empty(), "split {flavor:?} fleet hosts no accounts");
         let monolith = game_backend_monolith(&inputs, flavor, &bare);
-        assert!(spec_hosts_accounts(&monolith), "monolith {flavor:?} does not host accounts");
+        assert!(
+            spec_hosts_accounts(&monolith),
+            "monolith {flavor:?} does not host accounts"
+        );
         let services = split.into_iter().map(|s| ("split", s)).chain([("monolith", &monolith)]);
         for (topology, service) in services {
             assert_eq!(
@@ -50,15 +52,11 @@ fn processctl_fleets_seal_with_the_testdb_kek() {
 }
 
 fn hosts_accounts(service: &ServiceDef) -> bool {
-    service.pkg == "server"
-        || service.pkg == "accounts-svc"
-        || service.provider.as_deref() == Some("accounts")
+    service.pkg == "server" || service.pkg == "accounts-svc" || service.provider.as_deref() == Some("accounts")
 }
 
 fn is_front_door(service: &ServiceDef) -> bool {
-    service.pkg == "server"
-        || service.pkg == "gateway-svc"
-        || service.provider.as_deref() == Some("gateway")
+    service.pkg == "server" || service.pkg == "gateway-svc" || service.provider.as_deref() == Some("gateway")
 }
 
 /// Every `weles/fleet*.toml`: each service hosting accounts (selected by executable package
@@ -85,8 +83,7 @@ fn weles_fleets_seal_with_the_testdb_kek_and_name_their_front_door() {
             panic!("{fleet:?}: front door {} has no fixed port", front.name);
         };
         let issuer = format!("http://localhost:{port}/accounts/oidc");
-        let accounts: Vec<&ServiceDef> =
-            def.services.iter().filter(|s| hosts_accounts(s)).collect();
+        let accounts: Vec<&ServiceDef> = def.services.iter().filter(|s| hosts_accounts(s)).collect();
         assert!(!accounts.is_empty(), "{fleet:?} hosts no accounts");
         for service in accounts {
             let env = &service.env;
@@ -136,7 +133,13 @@ fn server_environment(file: &str) -> Vec<String> {
 fn compose_files_are_the_pinned_pair() {
     let mut files: Vec<String> = std::fs::read_dir(repo(""))
         .expect("read the repo root")
-        .map(|entry| entry.expect("repo root entry").file_name().to_string_lossy().into_owned())
+        .map(|entry| {
+            entry
+                .expect("repo root entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
         .filter(|name| {
             (name.starts_with("compose") || name.starts_with("docker-compose"))
                 && (name.ends_with(".yaml") || name.ends_with(".yml"))
@@ -151,7 +154,10 @@ fn compose_files_are_the_pinned_pair() {
 fn compose_passes_both_accounts_keys_through() {
     let items = server_environment("compose.yaml");
     for key in ["ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER"] {
-        assert!(items.iter().any(|item| item == key), "compose.yaml server does not pass {key}");
+        assert!(
+            items.iter().any(|item| item == key),
+            "compose.yaml server does not pass {key}"
+        );
     }
 }
 
@@ -159,13 +165,14 @@ fn compose_passes_both_accounts_keys_through() {
 /// server one: compose.yaml defaults it, compose.dev.yaml pins it.
 #[test]
 fn compose_files_give_the_server_the_lore_login_audience() {
-    let operator =
-        format!("LORE_LOGIN_AUDIENCE=${{LORE_LOGIN_AUDIENCE:-{PROOF_LORE_LOGIN_AUDIENCE}}}");
+    let operator = format!("LORE_LOGIN_AUDIENCE=${{LORE_LOGIN_AUDIENCE:-{PROOF_LORE_LOGIN_AUDIENCE}}}");
     let dev = format!("LORE_LOGIN_AUDIENCE={PROOF_LORE_LOGIN_AUDIENCE}");
     for (file, expect) in [("compose.yaml", operator), ("compose.dev.yaml", dev)] {
         let items = server_environment(file);
-        let audience: Vec<&String> =
-            items.iter().filter(|item| item.starts_with("LORE_LOGIN_AUDIENCE")).collect();
+        let audience: Vec<&String> = items
+            .iter()
+            .filter(|item| item.starts_with("LORE_LOGIN_AUDIENCE"))
+            .collect();
         assert_eq!(audience, [&expect], "{file}");
     }
 }
@@ -188,7 +195,11 @@ fn compose_dev_seals_with_the_testdb_kek_and_names_the_published_port() {
     let items = server_environment("compose.dev.yaml");
     let values = |key: &str| -> Vec<String> {
         let prefix = format!("{key}=");
-        items.iter().filter_map(|item| item.strip_prefix(&prefix)).map(String::from).collect()
+        items
+            .iter()
+            .filter_map(|item| item.strip_prefix(&prefix))
+            .map(String::from)
+            .collect()
     };
     assert_eq!(values("ACCOUNTS_SIGNING_KEK"), [testdb::DEV_ACCOUNTS_SIGNING_KEK]);
     let issuer = format!("http://localhost:{}/accounts/oidc", compose_http_port());

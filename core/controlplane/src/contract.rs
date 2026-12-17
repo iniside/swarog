@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    items_refusal, ControlPlane, DeclaredEnum, KpiTile, Link, Manifest, NavSection, PanelBody,
-    Primitive, SecretReveal, Then, TimeRange, Variants, DECLARED_ENUMS, MAX_PANEL_REFS,
+    items_refusal, ControlPlane, DeclaredEnum, KpiTile, Link, Manifest, NavSection, PanelBody, Primitive, SecretReveal,
+    Then, TimeRange, Variants, DECLARED_ENUMS, MAX_PANEL_REFS,
 };
 
 /// What a module writes: one static manifest plus the panel, search, invoke and prepare
@@ -25,12 +25,14 @@ pub trait Provider: Send + Sync {
     /// `Then` variant. Only actions declaring `prepare` are asked. It must write nothing:
     /// `ControlPlane::prepare` is `#[retry_safe]`, so a call may run more than once.
     async fn prepare(&self, req: PrepareCall) -> Result<Then, opsapi::Error> {
-        Err(opsapi::Error::not_found(format!("{} prepares no action {:?}", req.module, req.action)))
+        Err(opsapi::Error::not_found(format!(
+            "{} prepares no action {:?}",
+            req.module, req.action
+        )))
     }
 }
 
-pub const PROVIDER_SLOT: contrib::Slot<Arc<dyn Provider>> =
-    contrib::Slot::new("controlplane.provider");
+pub const PROVIDER_SLOT: contrib::Slot<Arc<dyn Provider>> = contrib::Slot::new("controlplane.provider");
 
 /// A peer process's [`ControlPlane`] face.
 #[derive(Clone)]
@@ -79,7 +81,11 @@ pub fn merge_sections<'a>(manifests: impl IntoIterator<Item = &'a Manifest>) -> 
     let mut by_id: BTreeMap<String, MergedSection<'a>> = SECTIONS
         .iter()
         .map(|(id, label, order)| {
-            let section = NavSection { id: id.to_string(), label: label.to_string(), order: *order };
+            let section = NavSection {
+                id: id.to_string(),
+                label: label.to_string(),
+                order: *order,
+            };
             (id.to_string(), MergedSection { section, owner: None })
         })
         .collect();
@@ -91,9 +97,18 @@ pub fn merge_sections<'a>(manifests: impl IntoIterator<Item = &'a Manifest>) -> 
     let mut lost = Vec::new();
     for (module, section) in declared {
         if by_id.contains_key(&section.id) {
-            lost.push(LostSection { module, declared: section });
+            lost.push(LostSection {
+                module,
+                declared: section,
+            });
         } else {
-            by_id.insert(section.id.clone(), MergedSection { section: section.clone(), owner: Some(module) });
+            by_id.insert(
+                section.id.clone(),
+                MergedSection {
+                    section: section.clone(),
+                    owner: Some(module),
+                },
+            );
         }
     }
     let mut sections: Vec<MergedSection<'a>> = by_id.into_values().collect();
@@ -152,7 +167,10 @@ impl LocalFace {
         let mut by_module = BTreeMap::new();
         for provider in providers {
             let manifest = provider.manifest();
-            let local = LocalProvider { provider, manifest: manifest.clone() };
+            let local = LocalProvider {
+                provider,
+                manifest: manifest.clone(),
+            };
             // Startup-only: a duplicate makes routing ambiguous, so the process refuses to boot.
             if by_module.insert(manifest.module.clone(), local).is_some() {
                 panic!("controlplane: two providers declare module {:?}", manifest.module);
@@ -163,9 +181,9 @@ impl LocalFace {
     }
 
     fn local(&self, module: &str) -> Result<&LocalProvider, opsapi::Error> {
-        self.by_module.get(module).ok_or_else(|| {
-            opsapi::Error::not_found(format!("no control-plane provider for module {module:?}"))
-        })
+        self.by_module
+            .get(module)
+            .ok_or_else(|| opsapi::Error::not_found(format!("no control-plane provider for module {module:?}")))
     }
 }
 
@@ -193,7 +211,12 @@ impl ControlPlane for LocalFace {
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
         let local = self.local(&req.module)?;
-        if local.manifest.actions.iter().any(|a| a.id == req.action && !a.then.invokes()) {
+        if local
+            .manifest
+            .actions
+            .iter()
+            .any(|a| a.id == req.action && !a.then.invokes())
+        {
             return Err(opsapi::Error::invalid(format!(
                 "control-plane action {:?} of module {:?} is a link or a copy and has no invoke",
                 req.action, req.module
@@ -208,7 +231,10 @@ impl ControlPlane for LocalFace {
             return Err(opsapi::Error::forbidden(match refusal.readonly {
                 None => format!("control-plane module {:?} does not declare writes", req.module),
                 Some((contribution, _)) => {
-                    format!("control-plane contribution {contribution:?} of module {:?} is read-only", req.module)
+                    format!(
+                        "control-plane contribution {contribution:?} of module {:?} is read-only",
+                        req.module
+                    )
                 }
             }));
         }

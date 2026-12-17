@@ -49,9 +49,14 @@ async fn an_unknown_client_is_refused_on_every_login_op() {
     let unknown = format!("t-unknown-{}", suffix());
     let email = format!("nocl-{}@test.local", suffix().to_lowercase());
 
-    let register = svc.register(email.clone(), "pw".into(), "NoCl".into(), unknown.clone()).await;
+    let register = svc
+        .register(email.clone(), "pw".into(), "NoCl".into(), unknown.clone())
+        .await;
     let guest = svc.create_guest(unknown.clone()).await;
-    let reg = svc.register(email.clone(), "pw".into(), "NoCl".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email.clone(), "pw".into(), "NoCl".into(), test_client())
+        .await
+        .unwrap();
     let login = svc.login(email, "pw".into(), unknown).await;
     cleanup_user(&pool, &reg.user_id).await;
 
@@ -68,13 +73,21 @@ fn every_login_op_admits_a_client_id_of_exactly_the_cap_and_refuses_one_byte_mor
     use crate::conformance::{self as c, client_id_outcome, ClientIdOp};
     let cap = accountsapi::MAX_CLIENT_ID_BYTES;
     let ops = [
-        (ClientIdOp::Register, c::conformance_register_client_id_rejected as fn(usize) -> bool),
+        (
+            ClientIdOp::Register,
+            c::conformance_register_client_id_rejected as fn(usize) -> bool,
+        ),
         (ClientIdOp::Login, c::conformance_login_client_id_rejected),
-        (ClientIdOp::LoginFederated, c::conformance_login_federated_client_id_rejected),
+        (
+            ClientIdOp::LoginFederated,
+            c::conformance_login_federated_client_id_rejected,
+        ),
         (ClientIdOp::CreateGuest, c::conformance_create_guest_client_id_rejected),
     ];
     for (op, rejected) in ops {
-        let at_cap = client_id_outcome(op, cap).expect_err("a dead pool mints nothing").status;
+        let at_cap = client_id_outcome(op, cap)
+            .expect_err("a dead pool mints nothing")
+            .status;
         assert!(
             matches!(at_cap, opsapi::Status::Internal | opsapi::Status::Unavailable),
             "{op:?} at the cap: {at_cap:?}"
@@ -92,9 +105,14 @@ async fn a_client_without_the_password_grant_cannot_register_or_log_in() {
     let client = insert_client(&pool, &[REFRESH_TOKEN]).await;
     let email = format!("nogrant-{}@test.local", suffix().to_lowercase());
 
-    let refused_register = svc.register(email.clone(), "pw".into(), "NoGrant".into(), client.clone()).await;
+    let refused_register = svc
+        .register(email.clone(), "pw".into(), "NoGrant".into(), client.clone())
+        .await;
     let after_refusal = svc.login(email.clone(), "pw".into(), test_client()).await;
-    let reg = svc.register(email.clone(), "pw".into(), "NoGrant".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email.clone(), "pw".into(), "NoGrant".into(), test_client())
+        .await
+        .unwrap();
     let refused_login = svc.login(email, "pw".into(), client.clone()).await;
     cleanup_user(&pool, &reg.user_id).await;
     delete_client(&pool, &client).await;
@@ -114,7 +132,10 @@ async fn refresh_is_refused_once_the_client_drops_refresh_token_and_keeps_the_to
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &[PASSWORD, REFRESH_TOKEN]).await;
     let email = format!("dropref-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email, "pw".into(), "DropRef".into(), client.clone()).await.unwrap();
+    let reg = svc
+        .register(email, "pw".into(), "DropRef".into(), client.clone())
+        .await
+        .unwrap();
 
     set_client_grants(&pool, &client, &[PASSWORD]).await;
     let refused = svc.refresh(reg.refresh_token.clone()).await;
@@ -134,7 +155,10 @@ async fn a_revoked_familys_row_is_gone_and_no_longer_counts_as_online() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("revfam-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email, "pw".into(), "RevFam".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email, "pw".into(), "RevFam".into(), test_client())
+        .await
+        .unwrap();
     let family = family_of(&pool, &reg.refresh_token).await;
     let online_before = online_until(&svc, &reg.user_id).await;
     let rows_before = family_rows(&pool, &family).await;
@@ -157,7 +181,10 @@ async fn a_refresh_moves_the_familys_access_expiry() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("touch-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email, "pw".into(), "Touch".into(), test_client()).await.unwrap();
+    let reg = svc
+        .register(email, "pw".into(), "Touch".into(), test_client())
+        .await
+        .unwrap();
     let family = family_of(&pool, &reg.refresh_token).await;
     sqlx::query(
         "UPDATE accounts.token_families SET access_expires_at = now() - interval '1 minute' \
@@ -175,7 +202,10 @@ async fn a_refresh_moves_the_familys_access_expiry() {
 
     assert_eq!(online_lapsed, "", "a family whose access lapsed is not online");
     refreshed.unwrap();
-    assert!(!online_refreshed.is_empty(), "the refresh's access token extends the family");
+    assert!(
+        !online_refreshed.is_empty(),
+        "the refresh's access token extends the family"
+    );
 }
 
 #[tokio::test]
@@ -184,7 +214,10 @@ async fn deleting_a_client_ends_the_access_tokens_it_was_issued() {
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &[PASSWORD, REFRESH_TOKEN]).await;
     let email = format!("delcl-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email, "pw".into(), "DelCl".into(), client.clone()).await.unwrap();
+    let reg = svc
+        .register(email, "pw".into(), "DelCl".into(), client.clone())
+        .await
+        .unwrap();
     let before = svc.tokens.verify_access(&reg.token).await.unwrap().map(|c| c.sub);
 
     let deleted = svc.delete_client(&client).await.unwrap();
@@ -192,7 +225,11 @@ async fn deleting_a_client_ends_the_access_tokens_it_was_issued() {
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;
     cleanup_user(&pool, &reg.user_id).await;
 
-    assert_eq!(before, Some(reg.user_id.clone()), "the bearer verifies while its client exists");
+    assert_eq!(
+        before,
+        Some(reg.user_id.clone()),
+        "the bearer verifies while its client exists"
+    );
     assert!(deleted);
     assert!(after.is_none(), "a deleted client's bearer no longer verifies");
     assert_eq!(refreshed.unwrap_err().status, opsapi::Status::Unauthorized);
@@ -225,7 +262,10 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &[PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN]).await;
     let email = format!("conf-{}@test.local", suffix().to_lowercase());
-    let reg = svc.register(email.clone(), "pw".into(), "Conf".into(), client.clone()).await.unwrap();
+    let reg = svc
+        .register(email.clone(), "pw".into(), "Conf".into(), client.clone())
+        .await
+        .unwrap();
     sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'x' WHERE client_id = $1")
         .bind(&client)
         .execute(&pool)
@@ -244,8 +284,16 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     let refreshed = svc.refresh(reg.refresh_token.clone()).await;
     let used = token_used(&pool, &reg.refresh_token).await;
     let mut conn = pool.acquire().await.unwrap();
-    let code = svc.store.client_allows_tx(&mut conn, &client, Some(AUTHORIZATION_CODE)).await.unwrap();
-    let password = svc.store.client_allows_tx(&mut conn, &client, Some(PASSWORD)).await.unwrap();
+    let code = svc
+        .store
+        .client_allows_tx(&mut conn, &client, Some(AUTHORIZATION_CODE))
+        .await
+        .unwrap();
+    let password = svc
+        .store
+        .client_allows_tx(&mut conn, &client, Some(PASSWORD))
+        .await
+        .unwrap();
     drop(conn);
     let minted = [
         register.as_ref().ok().map(|s| s.user_id.clone()),
@@ -264,7 +312,10 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
     assert_invalid_client(external.unwrap_err(), "external_login");
     assert_invalid_client(refreshed.unwrap_err(), "refresh");
     assert!(!used, "a refused refresh leaves its token unconsumed");
-    assert!(code.is_some_and(|g| g.refresh_token), "an authorization_code mint admits it, with refresh");
+    assert!(
+        code.is_some_and(|g| g.refresh_token),
+        "an authorization_code mint admits it, with refresh"
+    );
     assert!(password.is_none(), "a password mint does not");
 }
 
@@ -275,7 +326,10 @@ async fn a_confidential_client_is_refused_on_every_op_path_and_admitted_for_auth
 async fn boot_refusal_fires_on_tokens_without_a_family_key() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let schema = format!("accounts_unfamilied_{}_{nanos}", std::process::id());
     let exec = |sql: String| {
         let pool = pool.clone();
@@ -300,16 +354,17 @@ async fn boot_refusal_fires_on_tokens_without_a_family_key() {
     let no_refresh_key = crate::refuse_unfamilied_tokens(&pool, &schema).await;
     exec(link("")).await;
     let refresh_key_kept = crate::refuse_unfamilied_tokens(&pool, &schema).await;
-    exec(format!("ALTER TABLE {schema}.refresh_tokens DROP CONSTRAINT family_key")).await;
+    exec(format!(
+        "ALTER TABLE {schema}.refresh_tokens DROP CONSTRAINT family_key"
+    ))
+    .await;
     exec(link("ON DELETE CASCADE")).await;
     let linked = crate::refuse_unfamilied_tokens(&pool, &schema).await;
     exec(format!("DROP SCHEMA {schema} CASCADE")).await;
 
     for (case, refused) in [("no key", no_refresh_key), ("a key kept on delete", refresh_key_kept)] {
         let err = refused.expect_err(case).to_string();
-        let names = format!(
-            "{schema}.refresh_tokens has no ON DELETE CASCADE foreign key to {schema}.token_families"
-        );
+        let names = format!("{schema}.refresh_tokens has no ON DELETE CASCADE foreign key to {schema}.token_families");
         assert!(err.contains(&names), "{err}");
         assert!(err.contains(&format!("DROP SCHEMA {schema} CASCADE;")), "{err}");
     }
@@ -323,7 +378,10 @@ async fn boot_refusal_fires_on_tokens_without_a_family_key() {
 async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let schema = format!("accounts_staleclients_{}_{nanos}", std::process::id());
     let exec = |sql: String| {
         let pool = pool.clone();
@@ -352,7 +410,10 @@ async fn boot_refusal_fires_on_a_clients_table_missing_a_column() {
 
     for (missing, refused) in refusals {
         let err = refused.expect_err(missing).to_string();
-        assert!(err.contains(&format!("{schema}.oidc_clients has no {missing} column")), "{err}");
+        assert!(
+            err.contains(&format!("{schema}.oidc_clients has no {missing} column")),
+            "{err}"
+        );
         assert!(err.contains(&format!("DROP SCHEMA {schema} CASCADE;")), "{err}");
     }
     complete.expect("a table holding every column passes");
@@ -369,7 +430,14 @@ async fn a_confidential_client_is_allowed_only_confidential_grants() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let public = insert_client(&pool, &[PASSWORD, CLIENT_CREDENTIALS]).await;
-    let listed = [PASSWORD, GUEST, DEVICE_CODE, AUTHORIZATION_CODE, CLIENT_CREDENTIALS, TOKEN_EXCHANGE];
+    let listed = [
+        PASSWORD,
+        GUEST,
+        DEVICE_CODE,
+        AUTHORIZATION_CODE,
+        CLIENT_CREDENTIALS,
+        TOKEN_EXCHANGE,
+    ];
     let confidential = insert_client(&pool, &listed).await;
     sqlx::query("UPDATE accounts.oidc_clients SET secret_digest = 'x' WHERE client_id = $1")
         .bind(&confidential)
@@ -391,12 +459,22 @@ async fn a_confidential_client_is_allowed_only_confidential_grants() {
         (&confidential, None),
     ];
     for (client, grant) in asks {
-        allowed.push(svc.store.client_allows_tx(&mut conn, client, grant).await.unwrap().is_some());
+        allowed.push(
+            svc.store
+                .client_allows_tx(&mut conn, client, grant)
+                .await
+                .unwrap()
+                .is_some(),
+        );
     }
     drop(conn);
     delete_client(&pool, &public).await;
     delete_client(&pool, &confidential).await;
 
     let what = "public: cc, password; confidential: code, cc, exchange, password, guest, device, provider login";
-    assert_eq!(allowed, [false, true, true, true, true, false, false, false, false], "{what}");
+    assert_eq!(
+        allowed,
+        [false, true, true, true, true, false, false, false, false],
+        "{what}"
+    );
 }

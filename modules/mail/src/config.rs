@@ -198,9 +198,7 @@ fn smtp_settings(vars: &BTreeMap<String, String>) -> anyhow::Result<SmtpSettings
         ),
     };
     let credentials = match (vars.get(SMTP_USERNAME_ENV), vars.get(SMTP_PASSWORD_ENV)) {
-        (Some(username), Some(password)) => {
-            Some((username.to_string(), Secret::new(password.to_string())))
-        }
+        (Some(username), Some(password)) => Some((username.to_string(), Secret::new(password.to_string()))),
         (None, None) => None,
         (Some(_), None) => anyhow::bail!(
             "{SMTP_USERNAME_ENV} is set but {SMTP_PASSWORD_ENV} is not — set both, or \
@@ -251,9 +249,8 @@ fn parse_port(raw: Option<&String>) -> anyhow::Result<u16> {
 }
 
 fn checked_provider(raw: &str) -> anyhow::Result<ProviderKind> {
-    ProviderKind::from_name(raw.trim()).ok_or_else(|| {
-        anyhow::anyhow!("invalid {PROVIDER_ENV}: unknown provider {raw:?} (known: {KNOWN_PROVIDERS:?})")
-    })
+    ProviderKind::from_name(raw.trim())
+        .ok_or_else(|| anyhow::anyhow!("invalid {PROVIDER_ENV}: unknown provider {raw:?} (known: {KNOWN_PROVIDERS:?})"))
 }
 
 /// The envelope sender, held to the SAME shape rule as the recipient it will be sent

@@ -19,8 +19,8 @@ use crate::lore::linked::Link;
 use crate::lore::{ListedRepository, LISTING_CAP};
 use crate::manage_pages::Banner;
 use crate::merge_request_pages::Thread;
-use crate::review_pages::segment;
 use crate::pages::{size, RepoView};
+use crate::review_pages::segment;
 use crate::views::{initials, Names, User};
 
 pub(crate) use crate::pages_branches::{
@@ -57,7 +57,10 @@ pub(crate) fn unhex(text: &str) -> Option<Vec<u8>> {
     if text.is_empty() || !text.len().is_multiple_of(2) || text.len() > 128 || !text.is_ascii() {
         return None;
     }
-    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Days since 1970-01-01 as (year, month, day) in the proleptic Gregorian calendar.
@@ -73,7 +76,9 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 pub(crate) const DAY_MS: u64 = 86_400_000;
 
@@ -199,7 +204,18 @@ pub(crate) struct HistoryInput<'a> {
 
 /// The history page over one page of a branch's revisions, newest first, grouped by day.
 pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
-    let HistoryInput { user, repo, revisions, more, from, trail, path, names, merges, now_ms } = input;
+    let HistoryInput {
+        user,
+        repo,
+        revisions,
+        more,
+        from,
+        trail,
+        path,
+        names,
+        merges,
+        now_ms,
+    } = input;
     let first = from.is_none();
     let days = days(revisions.iter().enumerate().map(|(index, revision)| {
         let id = hex(&revision.id);
@@ -507,16 +523,25 @@ fn path_of(change: &DiffChange) -> String {
 fn side(read: &Read, change_hash: Option<&[u8]>) -> Option<SideView> {
     match read {
         Read::None => None,
-        Read::Content(content) => {
-            Some(SideView { size: Some(size(content_size(content))), hash: change_hash.map(hex).unwrap_or_default() })
-        }
-        Read::Failed => Some(SideView { size: None, hash: change_hash.map(hex).unwrap_or_default() }),
+        Read::Content(content) => Some(SideView {
+            size: Some(size(content_size(content))),
+            hash: change_hash.map(hex).unwrap_or_default(),
+        }),
+        Read::Failed => Some(SideView {
+            size: None,
+            hash: change_hash.map(hex).unwrap_or_default(),
+        }),
     }
 }
 
 /// What the line diff of one file came to.
 enum LineDiff {
-    Shown { hunks: Vec<Hunk>, added: usize, removed: usize, rows: usize },
+    Shown {
+        hunks: Vec<Hunk>,
+        added: usize,
+        removed: usize,
+        rows: usize,
+    },
     /// The diff has more rows than the file may show.
     TooLarge,
     /// The deadline passed before the diff was done.
@@ -554,7 +579,9 @@ fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDi
     let (mut added, mut removed) = (0, 0);
     let mut hunks = Vec::new();
     for group in groups {
-        let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
         let old_range = first.old_range().start..last.old_range().end;
         let new_range = first.new_range().start..last.new_range().end;
         let header = format!(
@@ -591,7 +618,12 @@ fn line_diff(old: &str, new: &str, deadline: Instant, max_rows: usize) -> LineDi
         }
         hunks.push(Hunk { header, rows });
     }
-    LineDiff::Shown { hunks, added, removed, rows }
+    LineDiff::Shown {
+        hunks,
+        added,
+        removed,
+        rows,
+    }
 }
 
 /// The line ending `text` uses, "CRLF" when any line ends in CR LF, else "LF"; none for text without a line break.
@@ -655,10 +687,19 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         viewed: "unknown",
         size_pair: false,
     };
-    let only = |diff| Shown { diff, added: 0, removed: 0, rows: 0, sized: AssetSize::Text };
+    let only = |diff| Shown {
+        diff,
+        added: 0,
+        removed: 0,
+        rows: 0,
+        sized: AssetSize::Text,
+    };
     if matches!(from, Read::Failed) || matches!(to, Read::Failed) {
         let diff = base("unread", "The content of this file could not be read.".to_string());
-        return Shown { sized: AssetSize::Unknown, ..only(diff) };
+        return Shown {
+            sized: AssetSize::Unknown,
+            ..only(diff)
+        };
     }
     if let (Some(old), Some(new)) = (read_text(from), read_text(to)) {
         // Lines are compared without their CR, so a file whose line endings changed shows only its real edits, and
@@ -669,12 +710,27 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
         };
         let (old, new) = (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
         return match line_diff(&old, &new, deadline, max_rows) {
-            LineDiff::Shown { hunks, added, removed, rows } => {
+            LineDiff::Shown {
+                hunks,
+                added,
+                removed,
+                rows,
+            } => {
                 let mut shown = base("text", endings);
                 shown.add = if added > 0 { format!("+{added}") } else { String::new() };
-                shown.del = if removed > 0 { format!("−{removed}") } else { String::new() };
+                shown.del = if removed > 0 {
+                    format!("−{removed}")
+                } else {
+                    String::new()
+                };
                 shown.hunks = hunks;
-                Shown { diff: shown, added, removed, rows, sized: AssetSize::Text }
+                Shown {
+                    diff: shown,
+                    added,
+                    removed,
+                    rows,
+                    sized: AssetSize::Text,
+                }
             }
             given_up @ (LineDiff::TooLarge | LineDiff::TooSlow) => {
                 let (before, after) = (old.lines().count(), new.lines().count());
@@ -682,7 +738,10 @@ fn file_diff(change: &DiffChange, from: &Read, to: &Read, deadline: Instant, max
                     LineDiff::TooSlow => ("slow", "took too long to compute"),
                     _ => ("large", "is too large to show"),
                 };
-                only(base(kind, format!("This diff {why}. Lines before: {before}, after: {after}.")))
+                only(base(
+                    kind,
+                    format!("This diff {why}. Lines before: {before}, after: {after}."),
+                ))
             }
         };
     }
@@ -716,12 +775,16 @@ fn asset_size(change: &DiffChange, from: &Read, to: &Read) -> AssetSize {
     };
     match (change.action(), sized(from), sized(to)) {
         (Action::Add, _, Some(after)) => AssetSize::Asset { grew: after, shrank: 0 },
-        (Action::Delete, Some(before), _) => AssetSize::Asset { grew: 0, shrank: before },
+        (Action::Delete, Some(before), _) => AssetSize::Asset {
+            grew: 0,
+            shrank: before,
+        },
         (Action::Add | Action::Delete, _, _) => AssetSize::Unknown,
         // A modified file shows how much it grew or shrank.
-        (_, Some(before), Some(after)) => {
-            AssetSize::Asset { grew: after.saturating_sub(before), shrank: before.saturating_sub(after) }
-        }
+        (_, Some(before), Some(after)) => AssetSize::Asset {
+            grew: after.saturating_sub(before),
+            shrank: before.saturating_sub(after),
+        },
         _ => AssetSize::Unknown,
     }
 }
@@ -730,9 +793,11 @@ fn asset_size(change: &DiffChange, from: &Read, to: &Read) -> AssetSize {
 fn add_size(total: Option<Binary>, sized: AssetSize) -> Option<Binary> {
     match (total, sized) {
         (Some(total), AssetSize::Text) => Some(total),
-        (Some(total), AssetSize::Asset { grew, shrank }) => {
-            Some(Binary { files: total.files + 1, added: total.added + grew, removed: total.removed + shrank })
-        }
+        (Some(total), AssetSize::Asset { grew, shrank }) => Some(Binary {
+            files: total.files + 1,
+            added: total.added + grew,
+            removed: total.removed + shrank,
+        }),
         _ => None,
     }
 }
@@ -740,10 +805,13 @@ fn add_size(total: Option<Binary>, sized: AssetSize) -> Option<Binary> {
 /// The binary totals of `changes` from what `reads` (in order) holds of their sides, the sizes alone with no line diff:
 /// none when a change was not read or an asset's size is unknown, the same totals [`diffs`] gives.
 pub(crate) fn binary(changes: &[&DiffChange], reads: &[(Read, Read)]) -> Option<Binary> {
-    changes.iter().enumerate().try_fold(Binary::default(), |total, (index, change)| {
-        let (from, to) = reads.get(index)?;
-        add_size(Some(total), asset_size(change, from, to))
-    })
+    changes
+        .iter()
+        .enumerate()
+        .try_fold(Binary::default(), |total, (index, change)| {
+            let (from, to) = reads.get(index)?;
+            add_size(Some(total), asset_size(change, from, to))
+        })
 }
 
 /// A page's binary totals as it shows them: the bytes the asset files grew and shrank by, sized for reading.
@@ -755,15 +823,20 @@ pub(crate) struct BinaryView {
 
 /// The [`BinaryView`] of `binary`; none with no total or no asset file.
 pub(crate) fn binary_view(binary: Option<Binary>) -> Option<BinaryView> {
-    binary.filter(|binary| binary.files > 0).map(|Binary { added, removed, .. }| BinaryView { added: size(added), removed: size(removed) })
+    binary
+        .filter(|binary| binary.files > 0)
+        .map(|Binary { added, removed, .. }| BinaryView {
+            added: size(added),
+            removed: size(removed),
+        })
 }
 
 fn parent_view(repo: &RepoView, parent: &lore_wire::lore::thin_client::v1::revision::Parent) -> ParentView {
     ParentView {
-        label: parent
-            .identifier
-            .as_ref()
-            .map_or_else(|| format!("rev:{}", short(&parent.signature)), |i| format!("rev:{}", i.number)),
+        label: parent.identifier.as_ref().map_or_else(
+            || format!("rev:{}", short(&parent.signature)),
+            |i| format!("rev:{}", i.number),
+        ),
         href: format!("{}/rev/{}", repo.href, hex(&parent.signature)),
     }
 }
@@ -779,7 +852,10 @@ fn link_row(link: &Link, action: Action, known: &[ListedRepository]) -> LinkRow 
             Action::Keep => "re-pinned",
         },
         href: link.repository.map(|r| format!("/r/{}", r.hex())),
-        target: link.repository.and_then(|r| known.iter().find(|k| k.id == r)).map(|k| k.name.clone()),
+        target: link
+            .repository
+            .and_then(|r| known.iter().find(|k| k.id == r))
+            .map(|k| k.name.clone()),
         unnamed: link.repository.is_none(),
     }
 }
@@ -806,8 +882,13 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
         match reads.get(index) {
             Some((from, to)) => {
                 let max_rows = MAX_FILE_ROWS.min(MAX_PAGE_ROWS - rows);
-                let Shown { diff: shown, added: a, removed: d, rows: r, sized } =
-                    file_diff(change, from, to, deadline, max_rows);
+                let Shown {
+                    diff: shown,
+                    added: a,
+                    removed: d,
+                    rows: r,
+                    sized,
+                } = file_diff(change, from, to, deadline, max_rows);
                 added += a;
                 removed += d;
                 rows += r;
@@ -823,11 +904,22 @@ pub(crate) fn diffs(changes: &[&DiffChange], reads: &[(Read, Read)], deadline: I
             None => {
                 binary = None;
                 let (path, add, del) = (path_of(change), String::new(), String::new());
-                files.push(FileRow { status: status(change), path, add, del })
+                files.push(FileRow {
+                    status: status(change),
+                    path,
+                    add,
+                    del,
+                })
             }
         }
     }
-    Diffs { diffs, files, added, removed, binary }
+    Diffs {
+        diffs,
+        files,
+        added,
+        removed,
+        binary,
+    }
 }
 
 /// The Files tab of `repo` pinned to the revision `signature` (`?rev=`), naming the page's branch for the links back.
@@ -837,14 +929,35 @@ fn browse_at(repo: &RepoView, signature: &[u8]) -> String {
 
 /// The revision page: its header, the changed files and a diff of each of the first [`MAX_DIFFS`].
 pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
-    let RevisionInput { user, repo, revision, diff, reads, late, deadline, known, names, merge_request, now_ms } = input;
+    let RevisionInput {
+        user,
+        repo,
+        revision,
+        diff,
+        reads,
+        late,
+        deadline,
+        known,
+        names,
+        merge_request,
+        now_ms,
+    } = input;
     let changes = diff.map(file_changes).unwrap_or_default();
-    let Diffs { diffs, files, added, removed, .. } = diffs(&changes, &reads, deadline);
+    let Diffs {
+        diffs,
+        files,
+        added,
+        removed,
+        ..
+    } = diffs(&changes, &reads, deadline);
     let links = diff
         .map(|d| d.links.iter().map(|l| link_row(&l.link, l.action, known)).collect())
         .unwrap_or_default();
     let message = revision.commit_message.trim();
-    let body = message.split_once('\n').map(|(_, rest)| rest.trim()).filter(|rest| !rest.is_empty());
+    let body = message
+        .split_once('\n')
+        .map(|(_, rest)| rest.trim())
+        .filter(|rest| !rest.is_empty());
     let headline = first_line(message).to_string();
     let merge = revision.parent_other.is_some();
     let merge_request = if merge {
@@ -856,7 +969,12 @@ pub(crate) fn revision(input: RevisionInput<'_>) -> RevisionPage {
     } else {
         None
     };
-    let parents = revision.parent_self.iter().chain(&revision.parent_other).map(|p| parent_view(&repo, p)).collect();
+    let parents = revision
+        .parent_self
+        .iter()
+        .chain(&revision.parent_other)
+        .map(|p| parent_view(&repo, p))
+        .collect();
     let id = hex(&revision.signature);
     let href = format!("{}/rev/{id}", repo.href);
     RevisionPage {

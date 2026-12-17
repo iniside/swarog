@@ -128,7 +128,10 @@ pub(crate) fn readiness_check(name: &'static str, state: Arc<CatalogState>) -> h
 pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow::Result<Option<ResourceServer>> {
     let read = |var: &str| {
         env(var)
-            .map(|raw| raw.into_string().map_err(|_| anyhow::anyhow!("invalid {var}: value is not valid UTF-8")))
+            .map(|raw| {
+                raw.into_string()
+                    .map_err(|_| anyhow::anyhow!("invalid {var}: value is not valid UTF-8"))
+            })
             .transpose()
     };
     let root_domains = read(ROOT_DOMAINS_VAR)?;
@@ -159,7 +162,9 @@ pub(crate) fn resource_server(env: &dyn Fn(&str) -> Option<OsString>) -> anyhow:
         .map_err(|e| anyhow::anyhow!("invalid {AUDIENCE_VAR} or {RESOURCE_TEMPLATE_VAR}: {e}"))?;
     if let Some(root_domains) = root_domains {
         server.root_domains = root_domains.split(',').map(String::from).collect();
-        server.validate().map_err(|e| anyhow::anyhow!("invalid {ROOT_DOMAINS_VAR}: {e}"))?;
+        server
+            .validate()
+            .map_err(|e| anyhow::anyhow!("invalid {ROOT_DOMAINS_VAR}: {e}"))?;
     }
     Ok(Some(server))
 }

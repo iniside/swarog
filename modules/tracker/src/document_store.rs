@@ -409,7 +409,10 @@ pub(crate) enum Synced {
     Stale(String),
     /// The live document types.
     DocType(String),
-    Refused { what: Refusal, live: String },
+    Refused {
+        what: Refusal,
+        live: String,
+    },
     /// The step id.
     Range(String),
     Obsolete(String),

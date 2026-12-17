@@ -84,7 +84,10 @@ impl Snapshot {
                 }
                 modules.insert(
                     manifest.module.clone(),
-                    Routed { source: idx, manifest: manifest.clone() },
+                    Routed {
+                        source: idx,
+                        manifest: manifest.clone(),
+                    },
                 );
             }
         }
@@ -93,8 +96,7 @@ impl Snapshot {
             .into_iter()
             .map(|merged| merged.section)
             .collect();
-        let rank: HashMap<&str, usize> =
-            sections.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        let rank: HashMap<&str, usize> = sections.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
         let mut nav: Vec<NavItem> = Vec::new();
         for routed in modules.values() {
             for entry in &routed.manifest.entries {
@@ -112,10 +114,21 @@ impl Snapshot {
             }
         }
         nav.sort_by(|a, b| {
-            (rank[a.section.as_str()], a.order, &a.module, &a.id)
-                .cmp(&(rank[b.section.as_str()], b.order, &b.module, &b.id))
+            (rank[a.section.as_str()], a.order, &a.module, &a.id).cmp(&(
+                rank[b.section.as_str()],
+                b.order,
+                &b.module,
+                &b.id,
+            ))
         });
-        Snapshot { sources, last_good, healthy, modules, sections, nav }
+        Snapshot {
+            sources,
+            last_good,
+            healthy,
+            modules,
+            sections,
+            nav,
+        }
     }
 
     /// The source serving `module` answered the latest refresh wave.
@@ -138,9 +151,13 @@ impl Snapshot {
 
     /// The module whose manifest declares entity kind `kind`, and that declaration.
     pub(crate) fn kind_owner(&self, kind: &str) -> Option<(&str, &EntityKindDecl)> {
-        self.modules
-            .iter()
-            .find_map(|(m, r)| r.manifest.entity_kinds.iter().find(|k| k.kind == kind).map(|k| (m.as_str(), k)))
+        self.modules.iter().find_map(|(m, r)| {
+            r.manifest
+                .entity_kinds
+                .iter()
+                .find(|k| k.kind == kind)
+                .map(|k| (m.as_str(), k))
+        })
     }
 
     /// Every `(module, decl)` across all manifests whose point matches `want`, sorted by

@@ -10,10 +10,14 @@
 use std::fs;
 use std::path::PathBuf;
 
-const HEADER: &str = "# point | module | id | order, in drawn order; ADMIN_BLESS=1 cargo test -p admincheck drawn_orders\n";
+const HEADER: &str =
+    "# point | module | id | order, in drawn order; ADMIN_BLESS=1 cargo test -p admincheck drawn_orders\n";
 
 fn snapshot_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join("testdata").join("drawn_orders.txt")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("testdata")
+        .join("drawn_orders.txt")
 }
 
 fn render() -> String {
@@ -31,7 +35,12 @@ fn diff(want: &str, got: &str) -> String {
     let w: Vec<&str> = want.lines().collect();
     let g: Vec<&str> = got.lines().collect();
     let prefix = w.iter().zip(&g).take_while(|(a, b)| a == b).count();
-    let suffix = w[prefix..].iter().rev().zip(g[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let suffix = w[prefix..]
+        .iter()
+        .rev()
+        .zip(g[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
     let mut out = format!("@@ line {} @@\n", prefix + 1);
     for line in &w[prefix..w.len() - suffix] {
         out.push_str(&format!("-{line}\n"));

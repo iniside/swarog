@@ -25,134 +25,134 @@
 //! busy, retry"; after that commit it answers Unavailable naming the steps that finish the rename.
 
 mod admin;
+#[cfg(test)]
+mod admin_tests;
 mod area_store;
 mod areas;
-pub mod conformance;
+#[cfg(test)]
+mod areas_tests;
 mod catalog;
+#[cfg(test)]
+mod catalog_tests;
 mod claim_schema;
 mod claim_store;
 mod claims;
-mod close_schema;
-mod commit_links;
-mod commit_schema;
-mod commits;
-mod decision_schema;
-mod document_schema;
-mod document_reads;
-mod document_status;
-mod document_store;
-mod documents;
-mod history_store;
-mod decision_store;
-mod decisions;
-mod item_schema;
-mod item_list;
-mod item_store;
-mod item_write_schema;
-mod item_writes;
-mod items;
-mod link_schema;
-mod link_store;
-mod links;
-mod linked_items;
-mod list_schema;
-mod members;
-mod plan_edit;
-mod plan_edit_schema;
-mod plan_schema;
-mod plan_step_guard;
-mod purge;
-mod purge_schema;
-mod query;
-mod repository;
-mod review_links;
-mod schema;
-mod scope;
-mod scope_schema;
-mod service;
-mod step_event_schema;
-mod step_events;
-mod store;
-mod trailers;
-mod vocabulary;
-mod vocabulary_schema;
-mod vocabulary_store;
-#[cfg(test)]
-mod admin_tests;
-#[cfg(test)]
-mod catalog_tests;
 #[cfg(test)]
 mod claims_tests;
+mod close_schema;
 #[cfg(test)]
 mod close_tests;
+mod commit_links;
 #[cfg(test)]
 mod commit_links_tests;
+mod commit_schema;
+mod commits;
 #[cfg(test)]
 mod commits_tests;
+pub mod conformance;
 #[cfg(test)]
 mod create_repository_tests;
-#[cfg(test)]
-mod review_links_tests;
-#[cfg(test)]
-mod schema_tests;
-#[cfg(test)]
-mod scope_tests;
-#[cfg(test)]
-mod step_events_tests;
-#[cfg(test)]
-mod areas_tests;
+mod decision_schema;
+mod decision_store;
+mod decisions;
 #[cfg(test)]
 mod decisions_tests;
+mod document_reads;
+#[cfg(test)]
+mod document_reads_tests;
+mod document_schema;
+#[cfg(test)]
+mod document_schema_tests;
+mod document_status;
+#[cfg(test)]
+mod document_status_tests;
+mod document_store;
+#[cfg(test)]
+mod document_store_tests;
+mod documents;
+#[cfg(test)]
+mod documents_tests;
 #[cfg(test)]
 mod duplicates_tests;
+mod history_store;
 #[cfg(test)]
 mod history_tests;
+mod item_list;
 #[cfg(test)]
 mod item_paging_tests;
 #[cfg(test)]
 mod item_purge_tests;
+mod item_schema;
+mod item_store;
+mod item_write_schema;
+mod item_writes;
 #[cfg(test)]
 mod item_writes_tests;
+mod items;
 #[cfg(test)]
 mod items_tests;
-#[cfg(test)]
-mod links_tests;
+mod link_schema;
+mod link_store;
+mod linked_items;
 #[cfg(test)]
 mod linked_items_tests;
+mod links;
+#[cfg(test)]
+mod links_tests;
+mod list_schema;
 #[cfg(test)]
 mod list_tests;
+mod members;
 #[cfg(test)]
 mod members_tests;
+mod plan_edit;
+mod plan_edit_schema;
 #[cfg(test)]
-mod public_tests;
-#[cfg(test)]
-mod public_reads_tests;
-#[cfg(test)]
-mod document_schema_tests;
-#[cfg(test)]
-mod document_status_tests;
-#[cfg(test)]
-mod document_store_tests;
-#[cfg(test)]
-mod documents_tests;
-#[cfg(test)]
-mod document_reads_tests;
+mod plan_edit_tests;
+mod plan_schema;
+mod plan_step_guard;
 #[cfg(test)]
 mod plan_step_guard_tests;
 #[cfg(test)]
-mod plan_edit_tests;
+mod public_reads_tests;
+#[cfg(test)]
+mod public_tests;
+mod purge;
 #[cfg(test)]
 mod purge_columns_tests;
+mod purge_schema;
 #[cfg(test)]
 mod purge_tests;
+mod query;
+mod repository;
 #[cfg(test)]
 mod repository_tests;
+mod review_links;
+#[cfg(test)]
+mod review_links_tests;
+mod schema;
+#[cfg(test)]
+mod schema_tests;
+mod scope;
+mod scope_schema;
+#[cfg(test)]
+mod scope_tests;
+mod service;
 #[cfg(test)]
 mod service_tests;
+mod step_event_schema;
+mod step_events;
+#[cfg(test)]
+mod step_events_tests;
+mod store;
 #[cfg(test)]
 mod test_support;
+mod trailers;
 #[cfg(test)]
 mod trailers_tests;
+mod vocabulary;
+mod vocabulary_schema;
+mod vocabulary_store;
 #[cfg(test)]
 mod vocabulary_tests;
 
@@ -196,9 +196,7 @@ impl Tracker {
     }
 
     fn store(&self) -> &Store {
-        self.store
-            .get()
-            .expect("tracker.register must run before init/migrate")
+        self.store.get().expect("tracker.register must run before init/migrate")
     }
 }
 
@@ -242,7 +240,10 @@ impl Module for Tracker {
         self.catalog
             .set(catalog)
             .map_err(|_| anyhow::anyhow!("tracker.init ran twice"))?;
-        ctx.contribute(httpmw::READINESS_SLOT, catalog::readiness_check(self.catalog_state.clone()));
+        ctx.contribute(
+            httpmw::READINESS_SLOT,
+            catalog::readiness_check(self.catalog_state.clone()),
+        );
 
         // A push to the default branch, or a merge, checks its actor's right to close (`commit_links.rs`,
         // `review_links.rs`).
@@ -278,21 +279,40 @@ impl Module for Tracker {
         // The vocabulary page, contributed unconditionally: whichever process hosts tracker serves it.
         let provider: Arc<dyn controlplane::Provider> = Arc::new(admin::TrackerAdmin::new(self.store().pipe.clone()));
         ctx.contribute(controlplane::PROVIDER_SLOT, provider);
-        ctx.bus().on_tx(purge::USER_DELETED_SUB, &accountsevents::USER_DELETED, purge::on_user_deleted);
-        ctx.bus().on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
-        ctx.bus().on_tx(repository::REPOSITORY_CHANGED_SUB, &lorehubevents::REPOSITORY_CHANGED, repository::on_repository_changed);
+        ctx.bus().on_tx(
+            purge::USER_DELETED_SUB,
+            &accountsevents::USER_DELETED,
+            purge::on_user_deleted,
+        );
+        ctx.bus()
+            .on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
+        ctx.bus().on_tx(
+            repository::REPOSITORY_CHANGED_SUB,
+            &lorehubevents::REPOSITORY_CHANGED,
+            repository::on_repository_changed,
+        );
         let created_closer = closer.clone();
-        ctx.bus().on_tx(commit_links::PUSHED_SUB, &lorehubevents::BRANCH_PUSHED, move |delivery, e| {
-            commit_links::on_branch_pushed(closer.clone(), delivery, e)
-        });
-        ctx.bus().on_tx(commit_links::CREATED_SUB, &lorehubevents::BRANCH_CREATED, move |delivery, e| {
-            commit_links::on_branch_created(created_closer.clone(), delivery, e)
-        });
-        ctx.bus().on_tx(review_links::OPENED_SUB, &reviewevents::OPENED, review_links::on_opened);
-        ctx.bus().on_tx(review_links::UPDATED_SUB, &reviewevents::UPDATED, review_links::on_updated);
-        ctx.bus().on_tx(review_links::MERGED_SUB, &reviewevents::MERGED, move |delivery, e| {
-            review_links::on_merged(merged_closer.clone(), delivery, e)
-        });
+        ctx.bus().on_tx(
+            commit_links::PUSHED_SUB,
+            &lorehubevents::BRANCH_PUSHED,
+            move |delivery, e| commit_links::on_branch_pushed(closer.clone(), delivery, e),
+        );
+        ctx.bus().on_tx(
+            commit_links::CREATED_SUB,
+            &lorehubevents::BRANCH_CREATED,
+            move |delivery, e| commit_links::on_branch_created(created_closer.clone(), delivery, e),
+        );
+        ctx.bus()
+            .on_tx(review_links::OPENED_SUB, &reviewevents::OPENED, review_links::on_opened);
+        ctx.bus().on_tx(
+            review_links::UPDATED_SUB,
+            &reviewevents::UPDATED,
+            review_links::on_updated,
+        );
+        ctx.bus()
+            .on_tx(review_links::MERGED_SUB, &reviewevents::MERGED, move |delivery, e| {
+                review_links::on_merged(merged_closer.clone(), delivery, e)
+            });
         Ok(())
     }
 

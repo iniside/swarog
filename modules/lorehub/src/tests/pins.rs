@@ -33,12 +33,18 @@ async fn pin_count(pool: &PgPool, user: &str) -> i64 {
 }
 
 async fn forget_tombstone(pool: &PgPool, user: &str) {
-    sqlx::query("DELETE FROM lorehub.purged_users WHERE user_id = $1").bind(user).execute(pool).await.unwrap();
+    sqlx::query("DELETE FROM lorehub.purged_users WHERE user_id = $1")
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 async fn pin_needs_read_and_pinned_lists_the_newest_pin_first() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let Some(t) = ops(Loreserver::Absent, None).await else {
+        return;
+    };
     let u = someone(&t.pool).await;
     let first = readable_by(&t, &u, "games/first").await;
     let second = readable_by(&t, &u, "games/second").await;
@@ -47,28 +53,47 @@ async fn pin_needs_read_and_pinned_lists_the_newest_pin_first() {
     let unknown = fresh_id(&t.pool).await;
 
     for id in [&hidden, &unknown] {
-        assert_refused(t.user.pin(as_user(&u), to_hex(id)).await, Status::NotFound, UNKNOWN_REPOSITORY);
+        assert_refused(
+            t.user.pin(as_user(&u), to_hex(id)).await,
+            Status::NotFound,
+            UNKNOWN_REPOSITORY,
+        );
     }
-    assert_refused(t.user.pin(as_user(&u), "nothex".into()).await, Status::Invalid, MALFORMED_ID);
+    assert_refused(
+        t.user.pin(as_user(&u), "nothex".into()).await,
+        Status::Invalid,
+        MALFORMED_ID,
+    );
     assert_eq!(pin_count(&t.pool, &u).await, 0, "a refused pin writes nothing");
 
     t.user.pin(as_user(&u), to_hex(&first)).await.unwrap();
     t.user.pin(as_user(&u), to_hex(&second)).await.unwrap();
-    t.user.pin(as_user(&u), to_hex(&first)).await.expect("a repeated pin is Ok");
+    t.user
+        .pin(as_user(&u), to_hex(&first))
+        .await
+        .expect("a repeated pin is Ok");
     let page = t.user.pinned(as_user(&u)).await.unwrap();
     assert_eq!(names(&page), ["games/second", "games/first"]);
     assert!(page.repositories.iter().all(|r| r.actions.is_empty()) && page.next.is_empty());
 
     t.user.unpin(as_user(&u), to_hex(&second)).await.unwrap();
-    t.user.unpin(as_user(&u), to_hex(&second)).await.expect("unpinning an absent pin is Ok");
+    t.user
+        .unpin(as_user(&u), to_hex(&second))
+        .await
+        .expect("unpinning an absent pin is Ok");
     assert_eq!(names(&t.user.pinned(as_user(&u)).await.unwrap()), ["games/first"]);
     let other = someone(&t.pool).await;
-    assert!(t.user.pinned(as_user(&other)).await.unwrap().repositories.is_empty(), "pins are per user");
+    assert!(
+        t.user.pinned(as_user(&other)).await.unwrap().repositories.is_empty(),
+        "pins are per user"
+    );
 }
 
 #[tokio::test]
 async fn the_pin_past_the_limit_is_refused_until_a_pin_turns_unreadable() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let Some(t) = ops(Loreserver::Absent, None).await else {
+        return;
+    };
     let u = someone(&t.pool).await;
     let mut pinned = Vec::new();
     for n in 0..MAX_PINS {
@@ -77,12 +102,22 @@ async fn the_pin_past_the_limit_is_refused_until_a_pin_turns_unreadable() {
         pinned.push(id);
     }
     let extra = readable_by(&t, &u, "games/extra").await;
-    assert_refused(t.user.pin(as_user(&u), to_hex(&extra)).await, Status::Invalid, PIN_LIMIT);
-    t.user.pin(as_user(&u), to_hex(&pinned[0])).await.expect("a pinned repository repins at the limit");
+    assert_refused(
+        t.user.pin(as_user(&u), to_hex(&extra)).await,
+        Status::Invalid,
+        PIN_LIMIT,
+    );
+    t.user
+        .pin(as_user(&u), to_hex(&pinned[0]))
+        .await
+        .expect("a pinned repository repins at the limit");
     assert_eq!(pin_count(&t.pool, &u).await, MAX_PINS as i64);
 
     t.authz.holds_on(&u, &pinned[1], &[]);
-    t.user.pin(as_user(&u), to_hex(&extra)).await.expect("an unreadable pin does not count");
+    t.user
+        .pin(as_user(&u), to_hex(&extra))
+        .await
+        .expect("an unreadable pin does not count");
     assert_eq!(pin_count(&t.pool, &u).await, MAX_PINS as i64);
     let shown = t.user.pinned(as_user(&u)).await.unwrap();
     assert_eq!(shown.repositories.len(), MAX_PINS);
@@ -91,7 +126,9 @@ async fn the_pin_past_the_limit_is_refused_until_a_pin_turns_unreadable() {
 
 #[tokio::test]
 async fn pinned_drops_a_repository_the_caller_lost_read_on() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let Some(t) = ops(Loreserver::Absent, None).await else {
+        return;
+    };
     let u = someone(&t.pool).await;
     let kept = readable_by(&t, &u, "games/kept").await;
     let lost = readable_by(&t, &u, "games/lost").await;
@@ -101,12 +138,17 @@ async fn pinned_drops_a_repository_the_caller_lost_read_on() {
     t.authz.holds_on(&u, &lost, &[]);
     assert_eq!(names(&t.user.pinned(as_user(&u)).await.unwrap()), ["games/kept"]);
     t.authz.holds_globally(&u, &[READ]);
-    assert_eq!(names(&t.user.pinned(as_user(&u)).await.unwrap()), ["games/lost", "games/kept"]);
+    assert_eq!(
+        names(&t.user.pinned(as_user(&u)).await.unwrap()),
+        ["games/lost", "games/kept"]
+    );
 }
 
 #[tokio::test]
 async fn an_unregister_cascades_the_pin() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let Some(t) = ops(Loreserver::Absent, None).await else {
+        return;
+    };
     let u = someone(&t.pool).await;
     let id = readable_by(&t, &u, "games/gone").await;
     t.authz.holds_on(&u, &id, &[READ, OWNER_ACTION]);
@@ -119,7 +161,9 @@ async fn an_unregister_cascades_the_pin() {
 
 #[tokio::test]
 async fn user_deleted_removes_the_pins_and_a_later_pin_is_not_found() {
-    let Some(t) = ops(Loreserver::Absent, None).await else { return };
+    let Some(t) = ops(Loreserver::Absent, None).await else {
+        return;
+    };
     let u = someone(&t.pool).await;
     let other = someone(&t.pool).await;
     let id = readable_by(&t, &u, "games/purged").await;
@@ -134,7 +178,11 @@ async fn user_deleted_removes_the_pins_and_a_later_pin_is_not_found() {
     }
     assert_eq!(pin_count(&t.pool, &u).await, 0);
     assert_eq!(pin_count(&t.pool, &other).await, 1, "another user's pins stay");
-    assert_refused(t.user.pin(as_user(&u), to_hex(&id)).await, Status::NotFound, UNKNOWN_REPOSITORY);
+    assert_refused(
+        t.user.pin(as_user(&u), to_hex(&id)).await,
+        Status::NotFound,
+        UNKNOWN_REPOSITORY,
+    );
     assert_eq!(pin_count(&t.pool, &u).await, 0);
     forget_tombstone(&t.pool, &u).await;
 }

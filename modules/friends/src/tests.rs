@@ -16,8 +16,8 @@ use super::*;
 use accountsapi::{Directory, UserSummary};
 use bus::{AnyTx, Delivery, TxHandler};
 use friendsapi::{
-    User as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING,
-    STATE_ACCEPTED, STATE_PENDING,
+    User as _, DEFAULT_PAGE_LIMIT, MAX_CURSOR_BYTES, MAX_PAGE_LIMIT, MAX_PENDING_OUTSTANDING, STATE_ACCEPTED,
+    STATE_PENDING,
 };
 use friendsevents::{REASON_DECLINED, REASON_UNFRIENDED, REASON_WITHDRAWN};
 use opsapi::{Error, Identity, Status};
@@ -25,8 +25,7 @@ use sqlx::PgPool;
 
 use crate::service::{decode_cursor, is_uuid_text, resolve_limit};
 
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 use testdb::test_pool;
 
@@ -92,7 +91,10 @@ fn unique_suffix() -> u64 {
 fn fixed_uuid(tier: u8) -> String {
     // The last group is exactly 12 hex digits, so the suffix is masked to 48 bits —
     // `unique_suffix()`'s full 64 bits would overflow the group and break the uuid shape.
-    format!("{tier:02x}000000-0000-4000-8000-{:012x}", unique_suffix() & 0xFFFF_FFFF_FFFF)
+    format!(
+        "{tier:02x}000000-0000-4000-8000-{:012x}",
+        unique_suffix() & 0xFFFF_FFFF_FFFF
+    )
 }
 
 fn low_uuid() -> String {
@@ -109,12 +111,10 @@ async fn cleanup_ids(pool: &PgPool, ids: &[String]) {
     if ids.is_empty() {
         return;
     }
-    let _ = sqlx::query(
-        "DELETE FROM friends.edges WHERE low_id = ANY($1::uuid[]) OR high_id = ANY($1::uuid[])",
-    )
-    .bind(ids)
-    .execute(pool)
-    .await;
+    let _ = sqlx::query("DELETE FROM friends.edges WHERE low_id = ANY($1::uuid[]) OR high_id = ANY($1::uuid[])")
+        .bind(ids)
+        .execute(pool)
+        .await;
     let _ = sqlx::query(
         "DELETE FROM asyncevents.events WHERE \
            payload->>'requester_id' = ANY($1) OR payload->>'addressee_id' = ANY($1) \
@@ -211,7 +211,10 @@ impl Directory for FakeDirectory {
         Ok(ids
             .iter()
             .filter_map(|id| {
-                users.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v.clone())
+                users
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(id))
+                    .map(|(_, v)| v.clone())
             })
             .collect())
     }
@@ -379,7 +382,11 @@ async fn accept_consent_case(requester_is_low: bool) {
         );
 
         svc.accept(Identity::user(&addr), f.edge_id.clone()).await.unwrap();
-        assert_eq!(state_of(&p, &f.edge_id).await, STATE_ACCEPTED, "the addressee's accept must succeed");
+        assert_eq!(
+            state_of(&p, &f.edge_id).await,
+            STATE_ACCEPTED,
+            "the addressee's accept must succeed"
+        );
     })
     .await;
 }
@@ -427,7 +434,10 @@ async fn accept_by_third_party_is_not_found() {
             .accept_tx(&mut probe, &f.edge_id, &tp, STATE_PENDING, STATE_ACCEPTED)
             .await
             .unwrap();
-        assert_eq!(direct, None, "accept_tx's own party clause must independently refuse a third party");
+        assert_eq!(
+            direct, None,
+            "accept_tx's own party clause must independently refuse a third party"
+        );
         probe.rollback().await.unwrap();
 
         // sanity: the real addressee can still accept afterwards.
@@ -465,7 +475,11 @@ async fn duplicate_own_pending_request_is_noop_and_emits_nothing() {
             "a repeated own request must stay pending, never auto-accept"
         );
         assert_eq!(f2.edge_id, f1.edge_id);
-        assert_eq!(row_count_for_pair(&p, &lo, &hi).await, 1, "the repeat must not create a second row");
+        assert_eq!(
+            row_count_for_pair(&p, &lo, &hi).await,
+            1,
+            "the repeat must not create a second row"
+        );
 
         let requested = asyncevents::testing::events_count(&p, "friend.requested", "requester_id", &lo)
             .await
@@ -474,7 +488,10 @@ async fn duplicate_own_pending_request_is_noop_and_emits_nothing() {
         let accepted = asyncevents::testing::events_count(&p, "friend.accepted", "requester_id", &lo)
             .await
             .unwrap();
-        assert_eq!(accepted, 0, "a duplicate own request must never auto-accept or emit friend.accepted");
+        assert_eq!(
+            accepted, 0,
+            "a duplicate own request must never auto-accept or emit friend.accepted"
+        );
     })
     .await;
 }
@@ -500,7 +517,11 @@ async fn request_directory_failure_on_handle_lookup_is_unavailable() {
     with_cleanup(&pool, ids, async move {
         let err = svc.request(Identity::user(&m), "Target#0002".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable);
-        assert_eq!(row_count_for_pair(&p, &m, &t).await, 0, "a failed handle lookup must write nothing");
+        assert_eq!(
+            row_count_for_pair(&p, &m, &t).await,
+            0,
+            "a failed handle lookup must write nothing"
+        );
     })
     .await;
 }
@@ -523,7 +544,11 @@ async fn request_directory_failure_on_caller_lookup_is_unavailable() {
     with_cleanup(&pool, ids, async move {
         let err = svc.request(Identity::user(&m), "Target#0002".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Unavailable);
-        assert_eq!(row_count_for_pair(&p, &m, &t).await, 0, "a failed caller lookup must write nothing");
+        assert_eq!(
+            row_count_for_pair(&p, &m, &t).await,
+            0,
+            "a failed caller lookup must write nothing"
+        );
     })
     .await;
 }
@@ -560,8 +585,9 @@ async fn crossing_case(first_requester_is_low: bool) {
         assert_eq!(f2.state, STATE_ACCEPTED, "the crossing request must auto-accept");
         assert_eq!(f2.edge_id, f1.edge_id, "both directions address the SAME row");
 
-        let accepted_count =
-            asyncevents::testing::events_count(&p, "friend.accepted", "requester_id", &f).await.unwrap();
+        let accepted_count = asyncevents::testing::events_count(&p, "friend.accepted", "requester_id", &f)
+            .await
+            .unwrap();
         assert_eq!(accepted_count, 1, "exactly one friend.accepted for this edge");
 
         let (req_id, addr_id): (String, String) = sqlx::query_as(
@@ -577,18 +603,28 @@ async fn crossing_case(first_requester_is_low: bool) {
 
         // Item 6: once accepted, a further request from EITHER side is a no-op — no
         // second friend.accepted, whichever side calls again.
-        let repeat_by_first = svc.request(Identity::user(&f), second_handle_of(&dir, &s)).await.unwrap();
+        let repeat_by_first = svc
+            .request(Identity::user(&f), second_handle_of(&dir, &s))
+            .await
+            .unwrap();
         assert_eq!(repeat_by_first.state, STATE_ACCEPTED);
-        let repeat_by_second = svc.request(Identity::user(&s), second_handle_of(&dir, &f)).await.unwrap();
+        let repeat_by_second = svc
+            .request(Identity::user(&s), second_handle_of(&dir, &f))
+            .await
+            .unwrap();
         assert_eq!(repeat_by_second.state, STATE_ACCEPTED);
 
         // Keyed on `edge_id`, NOT `requester_id`: a spurious no-op emission that (wrongly)
         // stamps `requester_id` as the CALLER rather than the original requester would
         // still count as 1 here if we kept keying on `requester_id` — the field whose
         // wrongness the bug this test guards against actually is.
-        let accepted_count_after =
-            asyncevents::testing::events_count(&p, "friend.accepted", "edge_id", &f1.edge_id).await.unwrap();
-        assert_eq!(accepted_count_after, 1, "an already-accepted edge must never emit a second friend.accepted");
+        let accepted_count_after = asyncevents::testing::events_count(&p, "friend.accepted", "edge_id", &f1.edge_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            accepted_count_after, 1,
+            "an already-accepted edge must never emit a second friend.accepted"
+        );
     })
     .await;
 }
@@ -629,13 +665,12 @@ async fn self_friend_request_is_refused_before_any_write() {
         let err = svc.request(Identity::user(&m), "Me#0001".into()).await.unwrap_err();
         assert_eq!(err.status, Status::Invalid);
 
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM friends.edges WHERE low_id = $1::uuid OR high_id = $1::uuid",
-        )
-        .bind(&m)
-        .fetch_one(&p)
-        .await
-        .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM friends.edges WHERE low_id = $1::uuid OR high_id = $1::uuid")
+                .bind(&m)
+                .fetch_one(&p)
+                .await
+                .unwrap();
         assert_eq!(rows, 0, "a refused self-request must never reach the store");
 
         let events = asyncevents::testing::events_count(&p, "friend.requested", "requester_id", &m)
@@ -668,13 +703,24 @@ async fn decline_by_third_party_is_not_found() {
 
         let err = svc.decline(Identity::user(&tp), f.edge_id.clone()).await.unwrap_err();
         assert_eq!(err.status, Status::NotFound);
-        assert_eq!(state_of(&p, &f.edge_id).await, STATE_PENDING, "a third party's decline must not touch the row");
+        assert_eq!(
+            state_of(&p, &f.edge_id).await,
+            STATE_PENDING,
+            "a third party's decline must not touch the row"
+        );
 
         // Same double-defence pin as accept: decline_tx's OWN party clause, independent
         // of view_edge's pre-read.
         let mut probe = p.begin().await.unwrap();
-        let direct = svc.store.decline_tx(&mut probe, &f.edge_id, &tp, STATE_PENDING).await.unwrap();
-        assert_eq!(direct, None, "decline_tx's own party clause must independently refuse a third party");
+        let direct = svc
+            .store
+            .decline_tx(&mut probe, &f.edge_id, &tp, STATE_PENDING)
+            .await
+            .unwrap();
+        assert_eq!(
+            direct, None,
+            "decline_tx's own party clause must independently refuse a third party"
+        );
         probe.rollback().await.unwrap();
     })
     .await;
@@ -699,13 +745,20 @@ async fn remove_by_third_party_is_not_found() {
 
         let err = svc.remove(Identity::user(&tp), f.edge_id.clone()).await.unwrap_err();
         assert_eq!(err.status, Status::NotFound);
-        assert_eq!(state_of(&p, &f.edge_id).await, STATE_ACCEPTED, "a third party's remove must not touch the row");
+        assert_eq!(
+            state_of(&p, &f.edge_id).await,
+            STATE_ACCEPTED,
+            "a third party's remove must not touch the row"
+        );
 
         // Same double-defence pin as accept/decline: delete_tx's OWN party clause,
         // independent of view_edge's pre-read.
         let mut probe = p.begin().await.unwrap();
         let direct = svc.store.delete_tx(&mut probe, &f.edge_id, Some(&tp)).await.unwrap();
-        assert!(direct.is_none(), "delete_tx's own party clause must independently refuse a third party");
+        assert!(
+            direct.is_none(),
+            "delete_tx's own party clause must independently refuse a third party"
+        );
         probe.rollback().await.unwrap();
     })
     .await;
@@ -749,38 +802,63 @@ async fn outstanding_cap_refuses_new_request_but_a_repeat_stays_201() {
         .await
         .unwrap();
 
-        let outstanding_before: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM friends.edges WHERE requester_id = $1::uuid AND state = $2",
-        )
-        .bind(&m)
-        .bind(STATE_PENDING)
-        .fetch_one(&p)
-        .await
-        .unwrap();
-        assert_eq!(outstanding_before, MAX_PENDING_OUTSTANDING - 1, "fixture must seed one row BELOW the cap");
+        let outstanding_before: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM friends.edges WHERE requester_id = $1::uuid AND state = $2")
+                .bind(&m)
+                .bind(STATE_PENDING)
+                .fetch_one(&p)
+                .await
+                .unwrap();
+        assert_eq!(
+            outstanding_before,
+            MAX_PENDING_OUTSTANDING - 1,
+            "fixture must seed one row BELOW the cap"
+        );
 
         // The 100th request, driven through production, must succeed and land the caller
         // EXACTLY at the cap.
-        let hundredth = svc.request(Identity::user(&m), "CapHundredth#0001".into()).await.unwrap();
+        let hundredth = svc
+            .request(Identity::user(&m), "CapHundredth#0001".into())
+            .await
+            .unwrap();
         assert_eq!(hundredth.state, STATE_PENDING);
-        let outstanding: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM friends.edges WHERE requester_id = $1::uuid AND state = $2",
-        )
-        .bind(&m)
-        .bind(STATE_PENDING)
-        .fetch_one(&p)
-        .await
-        .unwrap();
-        assert_eq!(outstanding, MAX_PENDING_OUTSTANDING, "the 100th request must land the caller EXACTLY at the cap");
+        let outstanding: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM friends.edges WHERE requester_id = $1::uuid AND state = $2")
+                .bind(&m)
+                .bind(STATE_PENDING)
+                .fetch_one(&p)
+                .await
+                .unwrap();
+        assert_eq!(
+            outstanding, MAX_PENDING_OUTSTANDING,
+            "the 100th request must land the caller EXACTLY at the cap"
+        );
 
         // The 101st (a brand-new target) must be refused.
-        let err = svc.request(Identity::user(&m), "CapOverflow#0001".into()).await.unwrap_err();
-        assert_eq!(err.status, Status::Conflict, "the request that would exceed the cap must be refused");
-        assert_eq!(row_count_for_pair(&p, &m, &overflow).await, 0, "the refused request must not be written");
+        let err = svc
+            .request(Identity::user(&m), "CapOverflow#0001".into())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.status,
+            Status::Conflict,
+            "the request that would exceed the cap must be refused"
+        );
+        assert_eq!(
+            row_count_for_pair(&p, &m, &overflow).await,
+            0,
+            "the refused request must not be written"
+        );
 
         // A REPEAT of an existing pending request must still be 201, never 409.
-        let repeat = svc.request(Identity::user(&m), "CapHundredth#0001".into()).await.unwrap();
-        assert_eq!(repeat.state, STATE_PENDING, "a repeat at the cap must never be reported as a conflict");
+        let repeat = svc
+            .request(Identity::user(&m), "CapHundredth#0001".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            repeat.state, STATE_PENDING,
+            "a repeat at the cap must never be reported as a conflict"
+        );
     })
     .await;
 }
@@ -917,7 +995,12 @@ async fn list_page_boundary_ties_break_on_id_and_both_union_branches_return() {
         let f4 = svc.request(Identity::user(&c), "FrD#0005".into()).await.unwrap();
         svc.accept(Identity::user(&d), f4.edge_id.clone()).await.unwrap();
 
-        let edge_ids = vec![f1.edge_id.clone(), f2.edge_id.clone(), f3.edge_id.clone(), f4.edge_id.clone()];
+        let edge_ids = vec![
+            f1.edge_id.clone(),
+            f2.edge_id.clone(),
+            f3.edge_id.clone(),
+            f4.edge_id.clone(),
+        ];
         // Force an exact tie on created_at: ordering can then ONLY be decided by id.
         sqlx::query("UPDATE friends.edges SET created_at = now() WHERE id = ANY($1::uuid[])")
             .bind(edge_ids.clone())
@@ -933,7 +1016,11 @@ async fn list_page_boundary_ties_break_on_id_and_both_union_branches_return() {
         let mut observed = Vec::new();
         for _ in 0..4 {
             let page = svc.list(Identity::user(&c), cursor.clone(), 1).await.unwrap();
-            assert_eq!(page.items.len(), 1, "each page must carry exactly one of the 4 tied rows");
+            assert_eq!(
+                page.items.len(),
+                1,
+                "each page must carry exactly one of the 4 tied rows"
+            );
             observed.push(page.items[0].edge_id.clone());
             cursor = page.next_cursor;
         }
@@ -955,7 +1042,10 @@ async fn list_page_boundary_ties_break_on_id_and_both_union_branches_return() {
             .fetch_one(&p)
             .await
             .unwrap();
-        assert_ne!(is_low_a, is_low_c, "the caller must be low_id in one relation and high_id in the other");
+        assert_ne!(
+            is_low_a, is_low_c,
+            "the caller must be low_id in one relation and high_id in the other"
+        );
     })
     .await;
 }
@@ -1015,7 +1105,11 @@ async fn list_directory_failure_is_unavailable_with_no_page() {
 
         dir.set_failing(true);
         let err = svc.list(Identity::user(&c), String::new(), 10).await.unwrap_err();
-        assert_eq!(err.status, Status::Unavailable, "a directory outage must never serve a page of blanks");
+        assert_eq!(
+            err.status,
+            Status::Unavailable,
+            "a directory outage must never serve a page of blanks"
+        );
     })
     .await;
 }
@@ -1090,14 +1184,12 @@ async fn insert_edge_raw(pool: &PgPool, a: &str, b: &str, requester: &str, state
 // ============================================================================
 
 async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
-    sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM friends.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-    .map(|(s,)| s)
+    sqlx::query_as::<_, (Option<String>,)>("SELECT swept_at::text FROM friends.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .map(|(s,)| s)
 }
 
 async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
@@ -1131,13 +1223,7 @@ fn purge_payload(name: &str) -> Vec<u8> {
 /// A red run must not leave unswept tombstones, and a `Drop` guard cannot `await`. On a failure
 /// or a hang the backends of `apps` are terminated first: a racer parked server-side keeps its
 /// locks after its future is gone, and the cleanup DELETEs would wait on them.
-async fn with_purge_cleanup<Fut>(
-    pool: &PgPool,
-    apps: Vec<String>,
-    ids: Vec<String>,
-    tombstones: Vec<String>,
-    body: Fut,
-)
+async fn with_purge_cleanup<Fut>(pool: &PgPool, apps: Vec<String>, ids: Vec<String>, tombstones: Vec<String>, body: Fut)
 where
     Fut: Future<Output = ()> + Send + 'static,
 {
@@ -1149,13 +1235,11 @@ where
     }
     if !matches!(outcome, Ok(Ok(()))) {
         for app in &apps {
-            sqlx::query(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-            )
-            .bind(app)
-            .execute(pool)
-            .await
-            .unwrap();
+            sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1")
+                .bind(app)
+                .execute(pool)
+                .await
+                .unwrap();
         }
     }
     cleanup_ids(pool, &ids).await;
@@ -1247,12 +1331,7 @@ async fn finish<T>(what: &str, handle: tokio::task::JoinHandle<T>) -> T {
 /// `keys` (`true`), or `racer` finished without ever parking (`false`). The second answer is
 /// how an unserialized racer shows itself; a racer parked on any OTHER lock reaches the
 /// deadline, which is a hang guard, not a timing bound.
-async fn wait_advisory_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    keys: &[i64],
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_advisory_parked<T>(pool: &PgPool, app: &str, keys: &[i64], racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -1358,7 +1437,11 @@ async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     svc.store.lock_user_tx(&mut tx, spelling).await.unwrap();
     let keys = held_keys(&mut tx).await;
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(
+        keys.len(),
+        1,
+        "lock_user_tx must hold exactly one advisory lock, got {keys:?}"
+    );
     keys[0]
 }
 
@@ -1378,19 +1461,27 @@ async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
         let pid = pid.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
 
-            let (n,): (i64,) =
-                sqlx::query_as("SELECT count(*) FROM friends.purged_users WHERE user_id = $1::uuid")
-                    .bind(&pid)
-                    .fetch_one(&pool)
-                    .await
-                    .unwrap();
+            let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM friends.purged_users WHERE user_id = $1::uuid")
+                .bind(&pid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
             assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
             stamp_purge_swept(&pool, &pid).await;
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
             assert!(
                 purge_swept_at(&pool, &pid).await.flatten().is_some(),
                 "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -1439,14 +1530,15 @@ async fn sweep_removes_edges_on_both_sides_including_a_pending_edge_not_authored
             let e1 = insert_edge_raw(&pool, &target, &as_low_side, &target, STATE_ACCEPTED).await;
             // target as high_id (pending_addressee < target numerically via fixed_uuid tiers),
             // PENDING, requested by the OTHER party — target never authored this request.
-            let e2 =
-                insert_edge_raw(&pool, &pending_addressee, &target, &pending_addressee, STATE_PENDING)
-                    .await;
+            let e2 = insert_edge_raw(&pool, &pending_addressee, &target, &pending_addressee, STATE_PENDING).await;
             // A survivor pair sharing NEITHER id with target.
             let e3 = insert_edge_raw(&pool, &survivor_a, &survivor_b, &survivor_a, STATE_ACCEPTED).await;
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &target, "Target#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &target, "Target#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -1454,7 +1546,10 @@ async fn sweep_removes_edges_on_both_sides_including_a_pending_edge_not_authored
             svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            assert!(!edge_exists(&pool, &e1).await, "the accepted edge (target as low_id) must be removed");
+            assert!(
+                !edge_exists(&pool, &e1).await,
+                "the accepted edge (target as low_id) must be removed"
+            );
             assert!(
                 !edge_exists(&pool, &e2).await,
                 "the PENDING edge the target did not author must also be removed"
@@ -1483,10 +1578,9 @@ async fn sweep_removes_edges_on_both_sides_including_a_pending_edge_not_authored
             let mut tx2 = pool.begin().await.unwrap();
             svc.sweep_purged_users(&mut tx2).await.unwrap();
             tx2.commit().await.unwrap();
-            let removed_again =
-                asyncevents::testing::events_count(&pool, "friend.removed", "actor_id", &target)
-                    .await
-                    .unwrap();
+            let removed_again = asyncevents::testing::events_count(&pool, "friend.removed", "actor_id", &target)
+                .await
+                .unwrap();
             assert_eq!(removed_again, 2, "a redelivery must emit NOTHING more");
         }
     })
@@ -1518,7 +1612,10 @@ async fn request_is_blocked_by_tombstone_predicate_not_presence() {
         let other = other.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &purged, "Purged#0001")
+                .await
+                .unwrap();
             drop(conn);
 
             let e = svc
@@ -1526,13 +1623,12 @@ async fn request_is_blocked_by_tombstone_predicate_not_presence() {
                 .await
                 .unwrap_err();
             assert_eq!(e.status, Status::Conflict);
-            let (n,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM friends.edges WHERE low_id = $1::uuid OR high_id = $1::uuid",
-            )
-            .bind(&purged)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            let (n,): (i64,) =
+                sqlx::query_as("SELECT count(*) FROM friends.edges WHERE low_id = $1::uuid OR high_id = $1::uuid")
+                    .bind(&purged)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             assert_eq!(n, 0, "no edge row for a tombstoned requester");
 
             svc.request(Identity::user(&other), "Target#0003".into())
@@ -1555,36 +1651,57 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
     let target = low_uuid();
     let other = high_uuid();
 
-    with_purge_cleanup(&pool, vec![], vec![target.clone(), other.clone()], vec![target.clone()], {
-        let pool = pool.clone();
-        let svc = svc.clone();
-        let target = target.clone();
-        let other = other.clone();
-        async move {
-            let edge = insert_edge_raw(&pool, &target, &other, &target, STATE_ACCEPTED).await;
-            let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &target, "Target#0001").await.unwrap();
-            drop(conn);
-            assert_claimed_by_the_next_fire(&pool, &target).await;
+    with_purge_cleanup(
+        &pool,
+        vec![],
+        vec![target.clone(), other.clone()],
+        vec![target.clone()],
+        {
+            let pool = pool.clone();
+            let svc = svc.clone();
+            let target = target.clone();
+            let other = other.clone();
+            async move {
+                let edge = insert_edge_raw(&pool, &target, &other, &target, STATE_ACCEPTED).await;
+                let mut conn = pool.acquire().await.unwrap();
+                svc.store
+                    .plant_purged_user_tx(&mut conn, &target, "Target#0001")
+                    .await
+                    .unwrap();
+                drop(conn);
+                assert_claimed_by_the_next_fire(&pool, &target).await;
 
-            let handler = projection::PurgeSweepHandler { svc: svc.clone() };
+                let handler = projection::PurgeSweepHandler { svc: svc.clone() };
 
-            let mut tx = pool.begin().await.unwrap();
-            let delivery = Delivery { event_id: "friends:test", tx: AnyTx::new(&mut *tx) };
-            handler.call(delivery, purge_payload("some-other-job")).await.unwrap();
-            tx.commit().await.unwrap();
-            assert!(edge_exists(&pool, &edge).await, "a foreign schedule name must not sweep");
+                let mut tx = pool.begin().await.unwrap();
+                let delivery = Delivery {
+                    event_id: "friends:test",
+                    tx: AnyTx::new(&mut *tx),
+                };
+                handler.call(delivery, purge_payload("some-other-job")).await.unwrap();
+                tx.commit().await.unwrap();
+                assert!(
+                    edge_exists(&pool, &edge).await,
+                    "a foreign schedule name must not sweep"
+                );
 
-            let mut tx2 = pool.begin().await.unwrap();
-            let delivery2 = Delivery { event_id: "friends:test", tx: AnyTx::new(&mut *tx2) };
-            handler
-                .call(delivery2, purge_payload(projection::PURGE_SCHEDULE_NAME))
-                .await
-                .unwrap();
-            tx2.commit().await.unwrap();
-            assert!(!edge_exists(&pool, &edge).await, "the real schedule name must sweep the same row");
-        }
-    })
+                let mut tx2 = pool.begin().await.unwrap();
+                let delivery2 = Delivery {
+                    event_id: "friends:test",
+                    tx: AnyTx::new(&mut *tx2),
+                };
+                handler
+                    .call(delivery2, purge_payload(projection::PURGE_SCHEDULE_NAME))
+                    .await
+                    .unwrap();
+                tx2.commit().await.unwrap();
+                assert!(
+                    !edge_exists(&pool, &edge).await,
+                    "the real schedule name must sweep the same row"
+                );
+            }
+        },
+    )
     .await;
 }
 
@@ -1604,8 +1721,14 @@ async fn pending_purges_counts_only_swept_at_null_a_swept_row_does_not_inflate_i
     let (before, _) = svc.store.pending_purges().await.unwrap();
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &unswept, "Unswept#0001").await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &already_swept, "Swept#0002").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &unswept, "Unswept#0001")
+        .await
+        .unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &already_swept, "Swept#0002")
+        .await
+        .unwrap();
     drop(conn);
     sqlx::query("UPDATE friends.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
         .bind(&already_swept)
@@ -1641,13 +1764,21 @@ async fn user_lock_key_is_one_per_uuid_across_spellings() {
     let hex = canon.replace('-', "");
 
     let key = taken_user_key(&pool, &svc, canon).await;
-    assert_eq!(key, taken_user_key(&pool, &svc, &canon.to_uppercase()).await, "case must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &canon.to_uppercase()).await,
+        "case must not change the key"
+    );
     assert_eq!(
         key,
         taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &hex).await,
+        "hyphenation must not change the key"
+    );
     assert_ne!(
         key,
         taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
@@ -1661,7 +1792,10 @@ async fn lock_pair_tx_holds_both_keys_and_one_for_a_single_user() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let (a, b) = (fixed_user(0x600), fixed_user(0x601));
-    let (ka, kb) = (taken_user_key(&pool, &svc, &a).await, taken_user_key(&pool, &svc, &b).await);
+    let (ka, kb) = (
+        taken_user_key(&pool, &svc, &a).await,
+        taken_user_key(&pool, &svc, &b).await,
+    );
 
     let mut tx = pool.begin().await.unwrap();
     svc.store.lock_pair_tx(&mut tx, &b, &a).await.unwrap();
@@ -1696,7 +1830,11 @@ async fn sweep_waits_for_an_in_flight_request_case(tombstone_requester: bool, ba
     let (_ctx, svc) = wired(&pool, directory).await;
     let pair = vec![me.clone(), target.clone()];
     clear_fixed_users(&pool, &pair).await;
-    let purged = if tombstone_requester { me.clone() } else { target.clone() };
+    let purged = if tombstone_requester {
+        me.clone()
+    } else {
+        target.clone()
+    };
     let lock_key = taken_user_key(&pool, &svc, &purged).await;
     let gate_app = racer_app("race1-gate");
     let request_app = racer_app("race1-request");
@@ -1722,7 +1860,10 @@ async fn sweep_waits_for_an_in_flight_request_case(tombstone_requester: bool, ba
             );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &purged, "Race#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &purged, "Race#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &purged).await;
 
@@ -1731,7 +1872,10 @@ async fn sweep_waits_for_an_in_flight_request_case(tombstone_requester: bool, ba
                 let racer = racer_pool(&sweep_app);
                 async move {
                     let mut tx = racer.begin().await.unwrap();
-                    let delivery = Delivery { event_id: "friends:race1", tx: AnyTx::new(&mut *tx) };
+                    let delivery = Delivery {
+                        event_id: "friends:race1",
+                        tx: AnyTx::new(&mut *tx),
+                    };
                     handler
                         .call(delivery, purge_payload(projection::PURGE_SCHEDULE_NAME))
                         .await
@@ -1747,12 +1891,21 @@ async fn sweep_waits_for_an_in_flight_request_case(tombstone_requester: bool, ba
                 .expect("the request passed its guards before the tombstone");
             finish("race-1 sweep", sweep).await;
 
-            assert!(!edge_exists(&pool, &f.edge_id).await, "the in-flight request's edge survived the erasure");
+            assert!(
+                !edge_exists(&pool, &f.edge_id).await,
+                "the in-flight request's edge survived the erasure"
+            );
             let removed = asyncevents::testing::events_count(&pool, "friend.removed", "actor_id", &purged)
                 .await
                 .unwrap();
-            assert_eq!(removed, 1, "the sweep must remove the in-flight edge with one friend.removed");
-            assert!(purge_swept_at(&pool, &purged).await.flatten().is_some(), "the fire must stamp swept_at");
+            assert_eq!(
+                removed, 1,
+                "the sweep must remove the in-flight edge with one friend.removed"
+            );
+            assert!(
+                purge_swept_at(&pool, &purged).await.flatten().is_some(),
+                "the fire must stamp swept_at"
+            );
             assert!(parked, "the sweep must have parked on the purged user's advisory lock");
         }
     })
@@ -1785,7 +1938,11 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
     let (_ctx, svc) = wired(&pool, directory).await;
     let pair = vec![me.clone(), target.clone()];
     clear_fixed_users(&pool, &pair).await;
-    let purged = if tombstone_requester { me.clone() } else { target.clone() };
+    let purged = if tombstone_requester {
+        me.clone()
+    } else {
+        target.clone()
+    };
     let lock_key = taken_user_key(&pool, &svc, &purged).await;
     let sweep_app = racer_app("race2-sweep");
     let request_app = racer_app("race2-request");
@@ -1801,20 +1958,22 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
                 .unwrap_err();
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &purged, "Race#0002").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &purged, "Race#0002")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &purged).await;
 
             let sweep_pool = racer_pool(&sweep_app);
             let mut sweep_tx = sweep_pool.begin().await.unwrap();
             svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
-            let stamped: bool = sqlx::query_scalar(
-                "SELECT swept_at IS NOT NULL FROM friends.purged_users WHERE user_id = $1::uuid",
-            )
-            .bind(&purged)
-            .fetch_one(&mut *sweep_tx)
-            .await
-            .unwrap();
+            let stamped: bool =
+                sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM friends.purged_users WHERE user_id = $1::uuid")
+                    .bind(&purged)
+                    .fetch_one(&mut *sweep_tx)
+                    .await
+                    .unwrap();
             assert!(stamped, "the open sweep must have locked and swept this user");
 
             let request = tokio::spawn({
@@ -1823,7 +1982,10 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
                 async move { racer.request(Identity::user(&me), handle).await }
             });
             let parked = wait_advisory_parked(&pool, &request_app, &[lock_key], &request).await;
-            assert!(parked, "the request must park on the purged user's lock while the sweep is open");
+            assert!(
+                parked,
+                "the request must park on the purged user's lock while the sweep is open"
+            );
 
             sweep_tx.commit().await.unwrap();
             let e = finish("race-2 request", request).await.unwrap_err();
@@ -1837,7 +1999,11 @@ async fn request_parks_behind_an_open_sweep_case(tombstone_requester: bool, base
                     "a purged target must get exactly the directory-miss answer"
                 );
             }
-            assert_eq!(row_count_for_pair(&pool, &me, &target).await, 0, "the refused request must write no edge");
+            assert_eq!(
+                row_count_for_pair(&pool, &me, &target).await,
+                0,
+                "the refused request must write no edge"
+            );
         }
     })
     .await;
@@ -1863,7 +2029,11 @@ async fn request_takes_the_pair_lock_before_it_reads_the_tombstone_case(tombston
     let (_ctx, svc) = wired(&pool, directory).await;
     let pair = vec![me.clone(), target.clone()];
     clear_fixed_users(&pool, &pair).await;
-    let purged = if tombstone_requester { me.clone() } else { target.clone() };
+    let purged = if tombstone_requester {
+        me.clone()
+    } else {
+        target.clone()
+    };
     let lock_key = taken_user_key(&pool, &svc, &purged).await;
     let gate_app = racer_app("guard-gate");
     let request_app = racer_app("guard-request");
@@ -1877,7 +2047,11 @@ async fn request_takes_the_pair_lock_before_it_reads_the_tombstone_case(tombston
                 .request(Identity::user(&me), "Nobody#0000".into())
                 .await
                 .unwrap_err();
-            assert_eq!(purge_swept_at(&pool, &purged).await, None, "precondition: no tombstone yet");
+            assert_eq!(
+                purge_swept_at(&pool, &purged).await,
+                None,
+                "precondition: no tombstone yet"
+            );
 
             let gate_pool = racer_pool(&gate_app);
             let mut gate = gate_pool.begin().await.unwrap();
@@ -1889,10 +2063,16 @@ async fn request_takes_the_pair_lock_before_it_reads_the_tombstone_case(tombston
                 async move { racer.request(Identity::user(&me), handle).await }
             });
             let parked = wait_advisory_parked(&pool, &request_app, &[lock_key], &request).await;
-            assert!(parked, "the request must park on the user's lock before its tombstone read");
+            assert!(
+                parked,
+                "the request must park on the user's lock before its tombstone read"
+            );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &purged, "Guard#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &purged, "Guard#0001")
+                .await
+                .unwrap();
             drop(conn);
             gate.rollback().await.unwrap();
 
@@ -1945,7 +2125,10 @@ async fn request_between_two_purged_users_and_their_sweep_do_not_deadlock() {
     let (_ctx, svc) = wired(&pool, directory).await;
     let ids = vec![a.clone(), b.clone(), c.clone()];
     clear_fixed_users(&pool, &ids).await;
-    let (key_a, key_b) = (taken_user_key(&pool, &svc, &a).await, taken_user_key(&pool, &svc, &b).await);
+    let (key_a, key_b) = (
+        taken_user_key(&pool, &svc, &a).await,
+        taken_user_key(&pool, &svc, &b).await,
+    );
     let gate_app = racer_app("order-gate");
     let request_app = racer_app("order-request");
     let sweep_app = racer_app("order-sweep");
@@ -1958,8 +2141,14 @@ async fn request_between_two_purged_users_and_their_sweep_do_not_deadlock() {
             let ab = insert_edge_raw(&pool, &a, &b, &a, STATE_ACCEPTED).await;
             let bc = insert_edge_raw(&pool, &b, &c, &c, STATE_PENDING).await;
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &a, "OrderA#0001").await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &b, "OrderB#0002").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &a, "OrderA#0001")
+                .await
+                .unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &b, "OrderB#0002")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &b).await;
 
@@ -1987,7 +2176,10 @@ async fn request_between_two_purged_users_and_their_sweep_do_not_deadlock() {
                 let racer = racer_pool(&sweep_app);
                 async move {
                     let mut tx = racer.begin().await.map_err(|e| e.to_string())?;
-                    let delivery = Delivery { event_id: "friends:order", tx: AnyTx::new(&mut *tx) };
+                    let delivery = Delivery {
+                        event_id: "friends:order",
+                        tx: AnyTx::new(&mut *tx),
+                    };
                     handler
                         .call(delivery, purge_payload(projection::PURGE_SCHEDULE_NAME))
                         .await
@@ -2003,7 +2195,10 @@ async fn request_between_two_purged_users_and_their_sweep_do_not_deadlock() {
             gate.commit().await.unwrap();
             let answer = finish("order request", request).await;
             let swept = finish("order sweep", sweep).await;
-            assert!(swept.is_ok(), "the sweep must not fail (40P01 is a deadlock): {swept:?}");
+            assert!(
+                swept.is_ok(),
+                "the sweep must not fail (40P01 is a deadlock): {swept:?}"
+            );
             let e = answer.expect_err("both parties are purged, so the request is refused");
             assert_eq!(
                 (e.status, e.msg.as_str()),
@@ -2014,7 +2209,10 @@ async fn request_between_two_purged_users_and_their_sweep_do_not_deadlock() {
             assert!(purge_swept_at(&pool, &a).await.flatten().is_some(), "A must be swept");
             assert!(purge_swept_at(&pool, &b).await.flatten().is_some(), "B must be swept");
             assert!(!edge_exists(&pool, &ab).await, "the A-B edge must be purged");
-            assert!(!edge_exists(&pool, &bc).await, "B's edge with a live user must be purged");
+            assert!(
+                !edge_exists(&pool, &bc).await,
+                "B's edge with a live user must be purged"
+            );
             assert!(request_held_a, "the request must have parked on B while holding A");
         }
     })
@@ -2045,7 +2243,10 @@ async fn one_sweep_fire_stamps_at_most_64_users() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(foreign_below, 0, "precondition: a foreign unswept tombstone sorts among this test's ids");
+    assert_eq!(
+        foreign_below, 0,
+        "precondition: a foreign unswept tombstone sorts among this test's ids"
+    );
 
     let app = racer_app("fire-bound");
     with_purge_cleanup(&pool, vec![app.clone()], vec![], ids.clone(), {
@@ -2103,7 +2304,10 @@ fn admin_query(contribution: &str, pid: &str, cursor: Option<&str>) -> PanelQuer
     PanelQuery {
         module: "friends".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: "user".into(), id: pid.into() }),
+        entity: Some(EntityRef {
+            kind: "user".into(),
+            id: pid.into(),
+        }),
         search: None,
         cursor: cursor.map(String::from),
         before: None,
@@ -2146,24 +2350,47 @@ async fn set_edge_times(pool: &PgPool, edge_id: &str, created: &str, accepted: O
 fn admin_manifest_declares_the_tab_count_purges_and_the_remove() {
     let m = admin::manifest();
     assert!(m.writes);
-    let tab = m.contributions.iter().find(|c| c.id == admin::FRIENDS).expect("the tab");
+    let tab = m
+        .contributions
+        .iter()
+        .find(|c| c.id == admin::FRIENDS)
+        .expect("the tab");
     assert_eq!(tab.order, 50);
     match &tab.point {
-        Point::EntityTab { kind, tab, tab_label, params, .. } => {
-            assert_eq!((kind.as_str(), tab.as_str(), tab_label.as_str()), ("user", "friends", "Friends"));
+        Point::EntityTab {
+            kind,
+            tab,
+            tab_label,
+            params,
+            ..
+        } => {
+            assert_eq!(
+                (kind.as_str(), tab.as_str(), tab_label.as_str()),
+                ("user", "friends", "Friends")
+            );
             assert!(params.is_empty());
         }
         other => panic!("the tab is an EntityTab, got {other:?}"),
     }
-    let purges = m.contributions.iter().find(|c| c.id == admin::ATTENTION_PURGES).expect("purges");
+    let purges = m
+        .contributions
+        .iter()
+        .find(|c| c.id == admin::ATTENTION_PURGES)
+        .expect("purges");
     assert_eq!((purges.order, &purges.point), (64, &Point::DashboardAttention));
     assert!(m.contributions.iter().any(|c| c.id == admin::TAB_COUNT));
     assert!(m.contributions.iter().all(|c| c.min_role == controlplane::Role::Viewer));
-    assert_eq!(m.entity_kinds.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(), [admin::FRIENDSHIP_KIND]);
+    assert_eq!(
+        m.entity_kinds.iter().map(|k| k.kind.as_str()).collect::<Vec<_>>(),
+        [admin::FRIENDSHIP_KIND]
+    );
     assert_eq!(m.actions.len(), 1);
     let remove = &m.actions[0];
     assert_eq!(remove.point, ActionPoint::RowAction(admin::FRIENDSHIP_KIND.into()));
-    assert_eq!((remove.label.as_str(), remove.icon.as_str()), ("Remove friend…", "trash"));
+    assert_eq!(
+        (remove.label.as_str(), remove.icon.as_str()),
+        ("Remove friend…", "trash")
+    );
     assert!(remove.danger && remove.implemented && remove.prepare);
     assert_eq!(remove.min_role, controlplane::Role::Operator);
     match &remove.then {
@@ -2182,7 +2409,10 @@ fn admin_friends_tab_draws_no_toolbar_and_counts_friends() {
     let t = admin_table(&body);
     assert!(t.filters.is_empty());
     assert_eq!(t.search_placeholder, None);
-    assert_eq!(t.columns.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["User", "State", "Since"]);
+    assert_eq!(
+        t.columns.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["User", "State", "Since"]
+    );
     assert_eq!(body.meta.as_deref(), Some("0 · 0 pending"));
     assert_eq!(t.item_noun.as_ref().map(|n| n.of(2)), Some("friends"));
 }
@@ -2239,9 +2469,21 @@ async fn admin_friends_tab_orders_both_states_and_sides_with_direction_since_and
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let me = fixed_uuid(0x80);
-    let (lo1, lo2, hi1, hi2, stranger) =
-        (fixed_uuid(0x10), fixed_uuid(0x20), fixed_uuid(0xe0), fixed_uuid(0xf0), fixed_uuid(0x30));
-    let ids = vec![me.clone(), lo1.clone(), lo2.clone(), hi1.clone(), hi2.clone(), stranger.clone()];
+    let (lo1, lo2, hi1, hi2, stranger) = (
+        fixed_uuid(0x10),
+        fixed_uuid(0x20),
+        fixed_uuid(0xe0),
+        fixed_uuid(0xf0),
+        fixed_uuid(0x30),
+    );
+    let ids = vec![
+        me.clone(),
+        lo1.clone(),
+        lo2.clone(),
+        hi1.clone(),
+        hi2.clone(),
+        stranger.clone(),
+    ];
     let p = pool.clone();
     with_cleanup(&pool, ids, async move {
         // me is the high side of lo1/lo2 and the low side of hi1/hi2.
@@ -2261,11 +2503,21 @@ async fn admin_friends_tab_orders_both_states_and_sides_with_direction_since_and
         let body = admin.panel(admin_query(admin::FRIENDS, &me, None)).await.unwrap();
         let t = admin_table(&body);
         let entities: Vec<Option<String>> = t.rows.iter().map(|r| r.entity.as_ref().map(|e| e.id.clone())).collect();
-        assert_eq!(entities, [Some(acc_old.clone()), Some(acc_new.clone()), None, None], "only an accepted row has a row menu");
+        assert_eq!(
+            entities,
+            [Some(acc_old.clone()), Some(acc_new.clone()), None, None],
+            "only an accepted row has a row menu"
+        );
         let drawn: Vec<(&str, &str, &str)> = t
             .rows
             .iter()
-            .map(|r| (r.cells[0].value.as_str(), r.cells[1].value.as_str(), r.cells[2].value.as_str()))
+            .map(|r| {
+                (
+                    r.cells[0].value.as_str(),
+                    r.cells[1].value.as_str(),
+                    r.cells[2].value.as_str(),
+                )
+            })
             .collect();
         assert_eq!(
             drawn,
@@ -2278,7 +2530,13 @@ async fn admin_friends_tab_orders_both_states_and_sides_with_direction_since_and
         );
         for r in &t.rows {
             let user = &r.cells[0];
-            assert_eq!(user.link, Some(Link::Entity(EntityRef { kind: "user".into(), id: user.value.clone() })));
+            assert_eq!(
+                user.link,
+                Some(Link::Entity(EntityRef {
+                    kind: "user".into(),
+                    id: user.value.clone()
+                }))
+            );
             assert_eq!(user.label, None, "a cell holds a link or a label, never both");
             if let Some(e) = &r.entity {
                 assert_eq!(e.kind, admin::FRIENDSHIP_KIND);
@@ -2293,7 +2551,10 @@ async fn admin_friends_tab_orders_both_states_and_sides_with_direction_since_and
             Primitive::Cell(c) => assert_eq!(c.value, "4"),
             other => panic!("the tab count is a Cell, got {other:?}"),
         }
-        let bad = admin.panel(admin_query(admin::FRIENDS, "not-a-uuid", None)).await.unwrap_err();
+        let bad = admin
+            .panel(admin_query(admin::FRIENDS, "not-a-uuid", None))
+            .await
+            .unwrap_err();
         assert_eq!(bad.status, Status::Invalid);
     })
     .await;
@@ -2308,7 +2569,9 @@ async fn admin_friends_tab_pages_past_the_page_size_across_the_state_boundary() 
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let me = fixed_uuid(0x80);
-    let others: Vec<String> = (0..27).map(|i| fixed_uuid(if i % 2 == 0 { 0x10 } else { 0xf0 })).collect();
+    let others: Vec<String> = (0..27)
+        .map(|i| fixed_uuid(if i % 2 == 0 { 0x10 } else { 0xf0 }))
+        .collect();
     let ids: Vec<String> = others.iter().cloned().chain([me.clone()]).collect();
     let p = pool.clone();
     with_cleanup(&pool, ids, async move {
@@ -2321,7 +2584,11 @@ async fn admin_friends_tab_pages_past_the_page_size_across_the_state_boundary() 
             let accepted_at = (state == STATE_ACCEPTED).then_some("2026-06-01T00:00:00Z");
             set_edge_times(&p, &edge, &created, accepted_at).await;
             edge_of.insert(other.clone(), edge);
-            if state == STATE_ACCEPTED { accepted.push(other.clone()) } else { pending.push(other.clone()) }
+            if state == STATE_ACCEPTED {
+                accepted.push(other.clone())
+            } else {
+                pending.push(other.clone())
+            }
         }
         accepted.reverse();
         pending.reverse();
@@ -2334,14 +2601,24 @@ async fn admin_friends_tab_pages_past_the_page_size_across_the_state_boundary() 
         assert_eq!(page1.len(), crate::store::ADMIN_PAGE_SIZE);
         assert_eq!(t.page.total, Some(27));
         let cursor = t.page.next_cursor.clone().expect("a full page has a cursor");
-        assert!(cursor.ends_with(&edge_of[&page1[crate::store::ADMIN_PAGE_SIZE - 1]]), "the cursor is the last drawn row");
+        assert!(
+            cursor.ends_with(&edge_of[&page1[crate::store::ADMIN_PAGE_SIZE - 1]]),
+            "the cursor is the last drawn row"
+        );
 
-        let second = admin.panel(admin_query(admin::FRIENDS, &me, Some(&cursor))).await.unwrap();
+        let second = admin
+            .panel(admin_query(admin::FRIENDS, &me, Some(&cursor)))
+            .await
+            .unwrap();
         let t = admin_table(&second);
         let page2 = admin_row_users(t);
         assert_eq!(page2.len(), 2);
         assert!(t.page.next_cursor.is_none(), "the last page has no cursor");
-        assert_eq!([page1, page2].concat(), want, "the pages concatenate to every row once, in order");
+        assert_eq!(
+            [page1, page2].concat(),
+            want,
+            "the pages concatenate to every row once, in order"
+        );
         assert_eq!(second.meta.as_deref(), Some("27 · 7 pending"));
     })
     .await;
@@ -2355,7 +2632,10 @@ async fn admin_page_keyset_breaks_ties_on_id_and_crosses_the_state_boundary() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool, Arc::new(FakeDirectory::new())).await;
     let me = fixed_uuid(0x80);
-    let others: Vec<String> = [0x10, 0xf0, 0x20, 0xe0, 0x30, 0xd0].into_iter().map(fixed_uuid).collect();
+    let others: Vec<String> = [0x10, 0xf0, 0x20, 0xe0, 0x30, 0xd0]
+        .into_iter()
+        .map(fixed_uuid)
+        .collect();
     let ids: Vec<String> = others.iter().cloned().chain([me.clone()]).collect();
     let p = pool.clone();
     with_cleanup(&pool, ids, async move {
@@ -2364,9 +2644,18 @@ async fn admin_page_keyset_breaks_ties_on_id_and_crosses_the_state_boundary() {
             let state = if i % 2 == 0 { STATE_ACCEPTED } else { STATE_PENDING };
             let requester = if i < 3 { &me } else { other };
             let edge = insert_edge_raw(&p, &me, other, requester, state).await;
-            set_edge_times(&p, &edge, "2026-01-01T00:00:00Z", (state == STATE_ACCEPTED).then_some("2026-01-02T00:00:00Z"))
-                .await;
-            if state == STATE_ACCEPTED { accepted.push(edge) } else { pending.push(edge) }
+            set_edge_times(
+                &p,
+                &edge,
+                "2026-01-01T00:00:00Z",
+                (state == STATE_ACCEPTED).then_some("2026-01-02T00:00:00Z"),
+            )
+            .await;
+            if state == STATE_ACCEPTED {
+                accepted.push(edge)
+            } else {
+                pending.push(edge)
+            }
         }
         accepted.sort();
         accepted.reverse();
@@ -2390,7 +2679,10 @@ async fn admin_page_keyset_breaks_ties_on_id_and_crosses_the_state_boundary() {
 }
 
 fn friendship(edge_id: &str) -> Option<EntityRef> {
-    Some(EntityRef { kind: admin::FRIENDSHIP_KIND.into(), id: edge_id.into() })
+    Some(EntityRef {
+        kind: admin::FRIENDSHIP_KIND.into(),
+        id: edge_id.into(),
+    })
 }
 
 fn remove_call(edge_id: &str) -> InvokeCall {
@@ -2533,7 +2825,10 @@ async fn admin_remove_prepare_names_both_handles() {
         assert_eq!(err.status, Status::NotFound);
 
         let mut call = remove_prepare(&f.edge_id);
-        call.entity = Some(EntityRef { kind: "user".into(), id: lo.clone() });
+        call.entity = Some(EntityRef {
+            kind: "user".into(),
+            id: lo.clone(),
+        });
         assert_eq!(admin.prepare(call).await.unwrap_err().status, Status::Invalid);
     })
     .await;
@@ -2553,7 +2848,11 @@ async fn operator_remove_reports_gone_when_the_edge_vanishes_after_the_read() {
     let (p, lo, hi) = (pool.clone(), low, high);
     with_cleanup(&pool, ids, async move {
         let edge_id = insert_edge_raw(&p, &lo, &hi, &hi, STATE_ACCEPTED).await;
-        let edge = svc.operator_view(&edge_id).await.unwrap().expect("the accepted edge is readable");
+        let edge = svc
+            .operator_view(&edge_id)
+            .await
+            .unwrap()
+            .expect("the accepted edge is readable");
 
         sqlx::query("DELETE FROM friends.edges WHERE id = $1::uuid")
             .bind(&edge_id)
@@ -2563,7 +2862,10 @@ async fn operator_remove_reports_gone_when_the_edge_vanishes_after_the_read() {
 
         let outcome = svc.operator_remove(&edge_id, &edge).await.unwrap();
         assert_eq!(outcome, crate::service::OperatorRemoval::Gone);
-        assert!(removed_events(&p, &edge_id).await.is_empty(), "a vanished edge emits nothing");
+        assert!(
+            removed_events(&p, &edge_id).await.is_empty(),
+            "a vanished edge emits nothing"
+        );
     })
     .await;
 }
@@ -2586,8 +2888,14 @@ async fn admin_remove_rolls_back_the_delete_when_the_append_fails() {
 
         let err = admin.invoke(remove_call(&edge_id)).await.unwrap_err();
         assert_eq!(err.status, Status::Internal);
-        assert!(edge_exists(&p, &edge_id).await, "the delete must roll back with the failed append");
-        assert!(removed_events(&p, &edge_id).await.is_empty(), "no event may survive the rollback");
+        assert!(
+            edge_exists(&p, &edge_id).await,
+            "the delete must roll back with the failed append"
+        );
+        assert!(
+            removed_events(&p, &edge_id).await.is_empty(),
+            "no event may survive the rollback"
+        );
     })
     .await;
 }

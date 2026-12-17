@@ -66,7 +66,11 @@ impl<'de> Deserializer<'de> for FieldNames<'_> {
 fn field_names<'de, T: Deserialize<'de>>() -> BTreeSet<&'static str> {
     let mut fields = Vec::new();
     let _ = T::deserialize(FieldNames(&mut fields));
-    assert!(!fields.is_empty(), "{} is not a plain struct", std::any::type_name::<T>());
+    assert!(
+        !fields.is_empty(),
+        "{} is not a plain struct",
+        std::any::type_name::<T>()
+    );
     fields.into_iter().collect()
 }
 
@@ -94,17 +98,34 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
                     object.remove(key).expect("sampled");
                 }
                 let parsed: crate::Commented = serde_json::from_value(value).expect("old commented parses");
-                assert_eq!((parsed.draft, parsed.reviewer_ids.len(), parsed.mentioned_ids.len()), (0, 0, 0));
+                assert_eq!(
+                    (parsed.draft, parsed.reviewer_ids.len(), parsed.mentioned_ids.len()),
+                    (0, 0, 0)
+                );
                 assert_eq!(parsed.side, "");
             }
             "review.merged" => {
-                for key in ["merged_by_id", "merged_by_handle", "description", "source_branch", "into_default_branch", "merge_revision"] {
+                for key in [
+                    "merged_by_id",
+                    "merged_by_handle",
+                    "description",
+                    "source_branch",
+                    "into_default_branch",
+                    "merge_revision",
+                ] {
                     object.remove(key).expect("sampled");
                 }
                 let parsed: crate::Merged = serde_json::from_value(value).expect("old merged parses");
                 assert!(!parsed.into_default_branch, "an old merge closes nothing");
                 assert_eq!((parsed.merged_by_id, parsed.merged_by_handle.as_str()), (None, ""));
-                assert_eq!((parsed.description.as_str(), parsed.source_branch.as_str(), parsed.merge_revision.as_str()), ("", "", ""));
+                assert_eq!(
+                    (
+                        parsed.description.as_str(),
+                        parsed.source_branch.as_str(),
+                        parsed.merge_revision.as_str()
+                    ),
+                    ("", "", "")
+                );
             }
             "review.opened" | "review.updated" => {
                 object.remove("description").expect("sampled");
@@ -131,8 +152,12 @@ fn a_retained_payload_without_the_additive_fields_parses_with_defaults() {
 #[test]
 fn golden_samples_carry_every_struct_field() {
     for (topic, _, value) in crate::golden_samples() {
-        let keys: BTreeSet<&str> =
-            value.as_object().expect("payload is an object").keys().map(String::as_str).collect();
+        let keys: BTreeSet<&str> = value
+            .as_object()
+            .expect("payload is an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
         assert_eq!(keys, struct_fields(topic), "{topic}");
     }
 }

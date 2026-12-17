@@ -18,14 +18,7 @@ pub fn bless(root: &Path) -> Result<Exit> {
     let proposed = temp.join("input-fields.golden.tsv");
     let status = std::process::Command::new("cargo")
         .current_dir(root)
-        .args([
-            "run",
-            "-q",
-            "-p",
-            "conformancecheck",
-            "--",
-            "--write-input-golden",
-        ])
+        .args(["run", "-q", "-p", "conformancecheck", "--", "--write-input-golden"])
         .arg(&proposed)
         .status()
         .context("render input-field golden")?;
@@ -45,10 +38,7 @@ mod tests {
 
     #[test]
     fn verify_stage_denies_conformance_gaps() {
-        assert_eq!(
-            ARGS,
-            ["run", "-q", "-p", "conformancecheck", "--", "--deny-gaps"]
-        );
+        assert_eq!(ARGS, ["run", "-q", "-p", "conformancecheck", "--", "--deny-gaps"]);
     }
 
     /// The bless target must be the file the conformance stage byte-compares, or

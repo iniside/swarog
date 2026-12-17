@@ -37,7 +37,11 @@ pub(crate) fn check_status(field: &str, value: &str) -> Result<(), Error> {
 }
 
 impl Projects {
-    pub(crate) async fn doc_set_status(&self, caller: Principal, write: SetDocumentStatus) -> Result<DocumentStatusChange, Error> {
+    pub(crate) async fn doc_set_status(
+        &self,
+        caller: Principal,
+        write: SetDocumentStatus,
+    ) -> Result<DocumentStatusChange, Error> {
         check_status("from_status", &write.from_status)?;
         check_status("status", &write.status)?;
         if write.status == write.from_status {
@@ -57,12 +61,17 @@ impl Projects {
         }
         // Approval is the project admin's: moving a plan into `in progress`, or out of `in progress` or `done`. The
         // compare-and-set below makes `from_status` the stored status, so checking it here checks the stored one.
-        if !holds(&held, ADMIN) && (write.status == IN_PROGRESS || write.from_status == IN_PROGRESS || write.from_status == DONE) {
+        if !holds(&held, ADMIN)
+            && (write.status == IN_PROGRESS || write.from_status == IN_PROGRESS || write.from_status == DONE)
+        {
             return Err(Error::forbidden(MAY_NOT_ADMINISTER));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let obo = id_of(&on_behalf_of);
-        let sql = "SELECT out_status, out_detail, out_at FROM tracker.set_document_status($1::uuid, $2, $3, $4, $5::uuid, \
+        let sql =
+            "SELECT out_status, out_detail, out_at FROM tracker.set_document_status($1::uuid, $2, $3, $4, $5::uuid, \
                    NULLIF($6, '')::uuid, $7)";
         let row = self
             .pipe
@@ -87,11 +96,16 @@ impl Projects {
             "purged" => return Err(purged(&detail.unwrap_or_default(), &caller, &[("on_behalf_of", &obo)])),
             "gone" => return Err(Error::not_found(UNKNOWN_DOCUMENT)),
             "conflict" => {
-                return Err(Error::conflict(format!("from_status: the document is {}", detail.unwrap_or_default())));
+                return Err(Error::conflict(format!(
+                    "from_status: the document is {}",
+                    detail.unwrap_or_default()
+                )));
             }
             other => {
                 tracing::error!(answer = %other, "tracker: a document status write answered an unknown status");
-                return Err(Error::internal("tracker: a document status write answered an unknown status"));
+                return Err(Error::internal(
+                    "tracker: a document status write answered an unknown status",
+                ));
             }
         }
         let handles = self.handles(vec![caller.id.clone()]).await?;
@@ -99,7 +113,10 @@ impl Projects {
         Ok(DocumentStatusChange {
             from_status: write.from_status,
             status: write.status,
-            changed_by: handles.get(&caller.id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
+            changed_by: handles
+                .get(&caller.id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string()),
             on_behalf_of: on_behalf_of.map(|n| n.handle).unwrap_or_default(),
             model: write.model,
             changed_at: row.get(2),

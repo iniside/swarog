@@ -110,42 +110,38 @@ use axum::Router;
 #[cfg(test)]
 use contrib::Slots;
 use lifecycle::{Context, Module};
-#[cfg(test)]
-use opsapi::{OpBinding, Operation, PathArgs};
-#[cfg(test)]
-use opsapi::Caller;
 #[cfg(any(test, doc))]
 use opsapi::pattern_overlaps;
 #[cfg(test)]
-use opsapi::{AuthReq, Error, Identity, LocalInvoker, parse_pattern};
+use opsapi::Caller;
+#[cfg(test)]
+use opsapi::{parse_pattern, AuthReq, Error, Identity, LocalInvoker};
+#[cfg(test)]
+use opsapi::{OpBinding, Operation, PathArgs};
 
 pub(crate) use admit::{
-    AdmissionDenial, DEFAULT_ADMISSION_BUDGET, admission_denial_response, api_key_header, bearer,
-    verify_bearer,
+    admission_denial_response, api_key_header, bearer, verify_bearer, AdmissionDenial, DEFAULT_ADMISSION_BUDGET,
 };
+pub(crate) use describe::{production_describe_fetcher, DescribeRouter, DESCRIBE_STOP_GRACE};
 pub(crate) use reply::{
-    MAX_BODY_BYTES, error_response, front_envelope, op_error_response, stamp_route_pattern,
-    success_response,
+    error_response, front_envelope, op_error_response, stamp_route_pattern, success_response, MAX_BODY_BYTES,
 };
-pub(crate) use route::{
-    BackendKind, Route, match_pattern, path_segments, provider_of, select_kind,
-};
+pub(crate) use route::{match_pattern, path_segments, provider_of, select_kind, BackendKind, Route};
 pub(crate) use route_table::{RouteTable, TableCell};
-pub(crate) use describe::{DESCRIBE_STOP_GRACE, DescribeRouter, production_describe_fetcher};
 // Reachable at the root only in test builds: these names are read only by the cfg(test) test
 // modules (`tests.rs`, through `use super::*`). `DESCRIBE_REFRESH_INTERVAL` is doc-only, so it is
 // not re-exported at all — its intra-doc links target `crate::describe::` directly.
-#[cfg(test)]
-pub(crate) use describe::{DESCRIBE_PEER_TIMEOUT, DescribeFetcher, build_describe_table};
-pub(crate) use handle::handle;
 pub use backend::{LocalBackend, OperationBackend, RemoteBackend};
+#[cfg(test)]
+pub(crate) use describe::{build_describe_table, DescribeFetcher, DESCRIBE_PEER_TIMEOUT};
 pub use front::FrontDoor;
-pub use push_ws::PushLimits;
+pub(crate) use handle::handle;
 pub use keys::{AllowAllKeyVerifier, KeyVerifier, LookupUnavailable, RealKeyVerifier};
+pub use push_ws::PushLimits;
 pub use verifier::{DevSessionVerifier, JwtVerifier, SessionVerifier, VerifyUnavailable};
 
 #[cfg(test)]
-use keys::{KeyCheck, KeyDenial, check_api_key};
+use keys::{check_api_key, KeyCheck, KeyDenial};
 
 /// Budget for tearing down ALL of the installed route table's dispatch `remote::Pool`s
 /// ([`RouteTable::stop_pools`]) — the last of the three time-bounded awaits in [`Gateway::stop`]. See
@@ -412,13 +408,8 @@ impl Module for Gateway {
             Some(v) => v.clone(),
             None => keys::resolve_key_verifier(ctx)?,
         };
-        let mut front_door = FrontDoor::new(
-            ctx.slots().clone(),
-            verifier,
-            key_verifier,
-            self.passthroughs.clone(),
-        )
-        .with_grpc_passthrough(self.grpc_passthroughs.clone());
+        let mut front_door = FrontDoor::new(ctx.slots().clone(), verifier, key_verifier, self.passthroughs.clone())
+            .with_grpc_passthrough(self.grpc_passthroughs.clone());
         if let Some(budget) = self.admission_budget {
             front_door = front_door.with_admission_budget(budget);
         }
@@ -446,10 +437,7 @@ impl Module for Gateway {
         // hub the local sink writes to. Contributed unconditionally; `app::run` installs it
         // only where the process serves an internal edge, so the monolith (whose producers
         // are already local) never applies it.
-        ctx.contribute(
-            edge::EDGE_SLOT,
-            push_ws::deliver_registration(front_door.push_hub()),
-        );
+        ctx.contribute(edge::EDGE_SLOT, push_ws::deliver_registration(front_door.push_hub()));
         if let Some(shared) = &self.client_plane {
             shared.lock().unwrap().set_handler(front_door.client_plane_handler());
         }
@@ -481,8 +469,7 @@ impl Module for Gateway {
             // (its routes are simply absent, picked up by the loop when it comes up). Then
             // spawn the periodic re-fetch.
             let peers: Vec<opsapi::PeerAddr> = ctx.slots().contributions(opsapi::PEER_SLOT);
-            let mut router =
-                DescribeRouter::new(front_door.clone(), peers, production_describe_fetcher());
+            let mut router = DescribeRouter::new(front_door.clone(), peers, production_describe_fetcher());
             router.refresh_once().await?;
             // Own the loop (lifecycle constraint 8): keep both the stop sender and the join
             // handle so `stop` tears the task down instead of leaving it running past module

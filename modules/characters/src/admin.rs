@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use controlplane::order;
 use controlplane::{
-    Align, Cell, CellKind, Column, ContributionDecl, DataTable, EntityKindDecl, InvokeCall, InvokeOutcome,
-    Manifest, PageInfo, PanelBody, PanelQuery, Point, Primitive, Provider, Role, Row, SearchHit, SearchQuery,
+    Align, Cell, CellKind, Column, ContributionDecl, DataTable, EntityKindDecl, InvokeCall, InvokeOutcome, Manifest,
+    PageInfo, PanelBody, PanelQuery, Point, Primitive, Provider, Role, Row, SearchHit, SearchQuery,
     DEFAULT_PANEL_DEADLINE_MS, MAX_PANEL_REFS,
 };
-use controlplane::order;
 use opsapi::Error;
 
 use crate::store::PanelCharacter;
@@ -173,7 +173,12 @@ pub(crate) fn label_cells(refs: &[String], names: &BTreeMap<String, String>) -> 
 
 /// The "Character purges pending" attention item over characters' purge sweep backlog.
 pub(crate) fn purges_body(pending: i64, oldest: &str) -> PanelBody {
-    controlplane::purge_backlog_body("Character purges pending", pending, oldest, crate::projection::PURGE_SWEEP_SUB.id)
+    controlplane::purge_backlog_body(
+        "Character purges pending",
+        pending,
+        oldest,
+        crate::projection::PURGE_SWEEP_SUB.id,
+    )
 }
 
 fn character_row(c: &PanelCharacter) -> Row {
@@ -274,7 +279,13 @@ pub(crate) fn manifest() -> Manifest {
                 "swords",
             ),
             contribution(TAB_COUNT, tab_count, 0, "Characters", ""),
-            contribution(COLUMN_COUNT, list_column, order::user_column::CHARACTERS, "Characters", ""),
+            contribution(
+                COLUMN_COUNT,
+                list_column,
+                order::user_column::CHARACTERS,
+                "Characters",
+                "",
+            ),
             contribution(LABEL, label, 0, "Character", ""),
             contribution(
                 ATTENTION_PURGES,
@@ -310,9 +321,7 @@ impl Provider for CharactersAdmin {
             COLUMN_COUNT => self.column(&req).await,
             LABEL => self.labels(&req.refs).await,
             ATTENTION_PURGES => self.purges().await,
-            other => Err(Error::not_found(format!(
-                "{MODULE} has no contribution {other:?}"
-            ))),
+            other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
 

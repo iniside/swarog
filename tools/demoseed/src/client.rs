@@ -77,7 +77,10 @@ pub fn route(op: &str) -> &'static OpInfo {
 /// no 2xx expects a refusal on purpose. A mismatch is a programming error.
 pub fn check_expect(op: &str, row: &OpInfo, expect: &[u16]) {
     if let Some(other) = expect.iter().find(|s| (200..300).contains(*s) && **s != row.success) {
-        panic!("demoseed: {op} expects {other}, but its declared success is {}", row.success);
+        panic!(
+            "demoseed: {op} expects {other}, but its declared success is {}",
+            row.success
+        );
     }
 }
 
@@ -131,7 +134,10 @@ pub struct Gateway {
 
 impl Gateway {
     pub fn new(base: &str, concurrency: usize) -> Result<Self> {
-        let http = reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().context("build HTTP client")?;
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .context("build HTTP client")?;
         Ok(Gateway {
             shared: Arc::new(Shared {
                 http,
@@ -144,7 +150,10 @@ impl Gateway {
     }
 
     pub fn scenario(&self, name: impl Into<String>) -> Gateway {
-        Gateway { shared: Arc::clone(&self.shared), scenario: Arc::from(name.into()) }
+        Gateway {
+            shared: Arc::clone(&self.shared),
+            scenario: Arc::from(name.into()),
+        }
     }
 
     /// One `GET /healthz` before the run: the only failure that ends the run early.
@@ -152,7 +161,10 @@ impl Gateway {
         let url = format!("{}/healthz", self.shared.base);
         match self.shared.http.get(&url).send().await {
             Ok(response) if response.status().is_success() => Ok(()),
-            Ok(response) => bail!("demoseed: {url} answered HTTP {}; is a fleet running there?", response.status()),
+            Ok(response) => bail!(
+                "demoseed: {url} answered HTTP {}; is a fleet running there?",
+                response.status()
+            ),
             Err(err) => bail!("demoseed: {url} is unreachable ({err}); is a fleet running there?"),
         }
     }
@@ -174,7 +186,12 @@ impl Gateway {
         let mut attempt = 0;
         loop {
             let answered = {
-                let _permit = self.shared.permits.acquire().await.expect("the semaphore is never closed");
+                let _permit = self
+                    .shared
+                    .permits
+                    .acquire()
+                    .await
+                    .expect("the semaphore is never closed");
                 self.send(method.clone(), &url, caller, body).await
             };
             let (status, text) = match answered {
@@ -186,13 +203,23 @@ impl Gateway {
             };
             match decide(status, expect, attempt) {
                 Decision::Accept => {
-                    let answer = if status == row.success { Answer::Success } else { Answer::Expected };
+                    let answer = if status == row.success {
+                        Answer::Success
+                    } else {
+                        Answer::Expected
+                    };
                     self.with_report(|report| report.record_call(op, answer));
                     if !(200..300).contains(&status) {
-                        return CallResult::Ok { status, body: Value::String(text) };
+                        return CallResult::Ok {
+                            status,
+                            body: Value::String(text),
+                        };
                     }
                     if text.is_empty() {
-                        return CallResult::Ok { status, body: Value::Null };
+                        return CallResult::Ok {
+                            status,
+                            body: Value::Null,
+                        };
                     }
                     return match serde_json::from_str(&text) {
                         Ok(body) => CallResult::Ok { status, body },
@@ -212,7 +239,13 @@ impl Gateway {
         }
     }
 
-    async fn send(&self, method: Method, url: &str, caller: Caller<'_>, body: Option<&Value>) -> Result<(u16, String), String> {
+    async fn send(
+        &self,
+        method: Method,
+        url: &str,
+        caller: Caller<'_>,
+        body: Option<&Value>,
+    ) -> Result<(u16, String), String> {
         let key = match caller {
             Caller::Server => SERVER_KEY,
             Caller::Anonymous | Caller::User(_) => CLIENT_KEY,
@@ -226,7 +259,10 @@ impl Gateway {
         }
         let response = request.send().await.map_err(|err| format!("no response: {err}"))?;
         let status = response.status().as_u16();
-        let text = response.text().await.map_err(|err| format!("HTTP {status}, body unreadable: {err}"))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|err| format!("HTTP {status}, body unreadable: {err}"))?;
         Ok((status, text))
     }
 
@@ -250,7 +286,14 @@ impl Gateway {
     /// Records that a poll of `op` passed its deadline without showing `waited_for`.
     pub fn timed_out(&self, op: &'static str, waited_for: String) {
         let row = route(op);
-        self.push_error(op, row, row.path.to_string(), &[], Got::Timeout(waited_for), String::new());
+        self.push_error(
+            op,
+            row,
+            row.path.to_string(),
+            &[],
+            Got::Timeout(waited_for),
+            String::new(),
+        );
     }
 
     fn shape_error_with(&self, op: &'static str, message: String, text: &str) {
@@ -258,7 +301,15 @@ impl Gateway {
         self.push_error(op, row, row.path.to_string(), &[], Got::Shape(message), excerpt(text));
     }
 
-    fn record_failure(&self, op: &'static str, row: &'static OpInfo, path: String, expect: &[u16], got: Got, text: String) {
+    fn record_failure(
+        &self,
+        op: &'static str,
+        row: &'static OpInfo,
+        path: String,
+        expect: &[u16],
+        got: Got,
+        text: String,
+    ) {
         self.with_report(|report| report.record_call(op, Answer::Failed));
         self.push_error(op, row, path, expect, got, text);
     }
@@ -292,7 +343,11 @@ impl Gateway {
     }
 
     fn with_report<R>(&self, f: impl FnOnce(&mut Report) -> R) -> R {
-        let mut report = self.shared.report.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut report = self
+            .shared
+            .report
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         f(&mut report)
     }
 }

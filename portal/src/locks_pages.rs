@@ -26,8 +26,8 @@ use crate::gateway::{is_mine, Lock, OpError, LOCK_PAGE, REVIEW_PAGE};
 use crate::lock_release::{self, current_of, Current};
 use crate::lore::browse::BrowseError;
 use crate::lore::locks::holds;
-use crate::manage_pages::Banner;
 use crate::lore::RepositoryId;
+use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::repository_names::lock_repository;
@@ -74,10 +74,24 @@ struct Asked {
 
 fn asked(params: Result<Query<Params>, QueryRejection>) -> Asked {
     let Ok(Query(params)) = params else {
-        return Asked { filter: "all", cursor: String::new(), holder: String::new(), release: None };
+        return Asked {
+            filter: "all",
+            cursor: String::new(),
+            holder: String::new(),
+            release: None,
+        };
     };
-    let filter = FILTERS.iter().map(|(key, _)| *key).find(|key| params.filter.as_deref() == Some(key)).unwrap_or("all");
-    Asked { filter, cursor: params.cursor.unwrap_or_default(), holder: params.holder.unwrap_or_default(), release: params.release }
+    let filter = FILTERS
+        .iter()
+        .map(|(key, _)| *key)
+        .find(|key| params.filter.as_deref() == Some(key))
+        .unwrap_or("all");
+    Asked {
+        filter,
+        cursor: params.cursor.unwrap_or_default(),
+        holder: params.holder.unwrap_or_default(),
+        release: params.release,
+    }
 }
 
 #[derive(Serialize)]
@@ -161,8 +175,17 @@ fn href(base: &str, filter: &str, holder: &str, cursor: &str) -> String {
 /// owner lorehub sent no handle for is named by `names`.
 fn row(lock: Lock, user_id: Option<&str>, names: &Names, now: u64) -> Row {
     let mine = user_id.is_some_and(|user_id| is_mine(&lock, user_id));
-    let owner = if lock.owner_handle.is_empty() { names.of(&lock.owner_id) } else { lock.owner_handle };
-    let since = lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)).unwrap_or_default();
+    let owner = if lock.owner_handle.is_empty() {
+        names.of(&lock.owner_id)
+    } else {
+        lock.owner_handle
+    };
+    let since = lock
+        .locked_at
+        .as_deref()
+        .and_then(rfc3339_ms)
+        .map(|at| ago(at, now))
+        .unwrap_or_default();
     Row {
         initials: initials(&owner),
         mine,
@@ -182,13 +205,27 @@ async fn locks(
     params: Result<Query<Params>, QueryRejection>,
 ) -> Response {
     let session = session.as_deref();
-    let Asked { filter, cursor, holder, release } = asked(params);
-    let filter = if session.is_none() && filter == "mine" { "all" } else { filter };
+    let Asked {
+        filter,
+        cursor,
+        holder,
+        release,
+    } = asked(params);
+    let filter = if session.is_none() && filter == "mine" {
+        "all"
+    } else {
+        filter
+    };
     let built = async {
         let opened = open_counting(&portal, session, &id, true).await?;
         let repository = RepositoryId::parse(&id).ok_or(BrowseError::NotFound)?;
         let token = opened.bearer(session).await;
-        let ids = opened.branches.entries.iter().map(|branch| (branch.name.clone(), branch.id.clone())).collect();
+        let ids = opened
+            .branches
+            .entries
+            .iter()
+            .map(|branch| (branch.name.clone(), branch.id.clone()))
+            .collect();
         // An empty branch reads the locks of every branch.
         let (listed, current) = tokio::join!(
             portal.gateway.locks(token.as_deref(), &repository, "", &cursor),
@@ -204,17 +241,31 @@ async fn locks(
         };
         // A lock loreserver no longer holds (released since the bridge last reconciled) is left out.
         let listed = listed.map(|mut page| {
-            page.locks.retain(|lock| current.as_ref().is_none_or(|current| current.holds(lock)));
+            page.locks
+                .retain(|lock| current.as_ref().is_none_or(|current| current.holds(lock)));
             page
         });
         // The holders' handles lorehub sent; the other owners' names are read once for the page.
         let mut handles: HashMap<String, String> = HashMap::new();
-        for lock in listed.iter().flat_map(|page| &page.locks).filter(|lock| !lock.owner_handle.is_empty()) {
+        for lock in listed
+            .iter()
+            .flat_map(|page| &page.locks)
+            .filter(|lock| !lock.owner_handle.is_empty())
+        {
             handles.insert(lock.owner_id.to_ascii_lowercase(), lock.owner_handle.clone());
         }
-        let unnamed = listed.iter().flat_map(|page| &page.locks).filter(|lock| lock.owner_handle.is_empty()).map(|lock| lock.owner_id.as_str());
-        let holders = current.iter().flat_map(|current| &current.locks).map(|held| held.owner.as_str());
-        let unnamed: Vec<&str> = unnamed.chain(holders.filter(|owner| !handles.contains_key(&owner.to_ascii_lowercase()))).collect();
+        let unnamed = listed
+            .iter()
+            .flat_map(|page| &page.locks)
+            .filter(|lock| lock.owner_handle.is_empty())
+            .map(|lock| lock.owner_id.as_str());
+        let holders = current
+            .iter()
+            .flat_map(|current| &current.locks)
+            .map(|held| held.owner.as_str());
+        let unnamed: Vec<&str> = unnamed
+            .chain(holders.filter(|owner| !handles.contains_key(&owner.to_ascii_lowercase())))
+            .collect();
         let names = opened.accounts(&portal, session).await.names(unnamed).await;
         let mut repo = opened.view(&portal);
         if let Some(current) = &current {
@@ -222,7 +273,13 @@ async fn locks(
         }
         let base = format!("{}/locks", repo.href);
         let counts = current.as_ref().map(|current| {
-            let mine = session.map(|session| current.locks.iter().filter(|held| holds(held, &session.user_id)).count());
+            let mine = session.map(|session| {
+                current
+                    .locks
+                    .iter()
+                    .filter(|held| holds(held, &session.user_id))
+                    .count()
+            });
             (current.locks.len(), mine)
         });
         let filters = FILTERS
@@ -240,7 +297,10 @@ async fn locks(
             })
             .collect();
         let holder_chip = holder_chip(&base, filter, &holder, current.as_ref(), |owner| {
-            handles.get(&owner.to_ascii_lowercase()).cloned().unwrap_or_else(|| names.of(owner))
+            handles
+                .get(&owner.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_else(|| names.of(owner))
         });
         let first = (!cursor.is_empty()).then(|| href(&base, filter, &holder, ""));
         let writes = opened.writes();
@@ -295,18 +355,42 @@ async fn locks(
 
 /// The Holder chip of the page at `base` with `filter`: the chosen `holder` with its clear link, else the holders
 /// `current` names (by `name_of` their owner id) to choose from; none with neither.
-fn holder_chip(base: &str, filter: &str, holder: &str, current: Option<&Current>, name_of: impl Fn(&str) -> String) -> Option<HolderChip> {
+fn holder_chip(
+    base: &str,
+    filter: &str,
+    holder: &str,
+    current: Option<&Current>,
+    name_of: impl Fn(&str) -> String,
+) -> Option<HolderChip> {
     let clear = href(base, filter, "", "");
     if !holder.is_empty() {
-        return Some(HolderChip { value: Some(holder.to_string()), clear, options: Vec::new() });
+        return Some(HolderChip {
+            value: Some(holder.to_string()),
+            clear,
+            options: Vec::new(),
+        });
     }
     // An owner with no name read has no option: "unknown user" names no holder a filter could match.
-    let mut names: Vec<String> =
-        current?.locks.iter().map(|held| name_of(&held.owner)).filter(|name| name != crate::views::UNKNOWN_USER).collect();
+    let mut names: Vec<String> = current?
+        .locks
+        .iter()
+        .map(|held| name_of(&held.owner))
+        .filter(|name| name != crate::views::UNKNOWN_USER)
+        .collect();
     names.sort_unstable();
     names.dedup();
-    let options = names.into_iter().map(|name| HolderOption { href: href(base, filter, &name, ""), label: name }).collect();
-    Some(HolderChip { value: None, clear, options })
+    let options = names
+        .into_iter()
+        .map(|name| HolderOption {
+            href: href(base, filter, &name, ""),
+            label: name,
+        })
+        .collect();
+    Some(HolderChip {
+        value: None,
+        clear,
+        options,
+    })
 }
 
 #[derive(Deserialize)]
@@ -367,14 +451,22 @@ struct StaleLock {
 /// The stale lock of `locks` the banner names at `now` (Unix milliseconds): the oldest one with a time, else the first.
 fn stale_lock(locks: &[Lock], now: u64) -> Option<StaleLock> {
     let stale = || locks.iter().filter(|lock| lock.stale);
-    let timed = stale().filter_map(|lock| lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| (at, lock))).min_by_key(|(at, _)| *at);
+    let timed = stale()
+        .filter_map(|lock| lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| (at, lock)))
+        .min_by_key(|(at, _)| *at);
     let (at, lock) = match timed {
         Some((at, lock)) => (Some(at), lock),
         None => (None, stale().next()?),
     };
     let name = lock.path.rsplit('/').next().unwrap_or(&lock.path).to_string();
-    let held = at.map(|at| ago(at, now)).map(|ago| ago.strip_suffix(" ago").map_or_else(|| "under a minute".to_string(), str::to_string));
-    Some(StaleLock { name, held: held.unwrap_or_default() })
+    let held = at.map(|at| ago(at, now)).map(|ago| {
+        ago.strip_suffix(" ago")
+            .map_or_else(|| "under a minute".to_string(), str::to_string)
+    });
+    Some(StaleLock {
+        name,
+        held: held.unwrap_or_default(),
+    })
 }
 
 /// The user's open merge requests, drafts too, by repository and source branch name, read for the repositories of `locks`.
@@ -389,13 +481,29 @@ struct OpenMergeRequests {
 
 impl OpenMergeRequests {
     /// `listed`: the page of the open merge requests that are not drafts and the page of the drafts.
-    async fn read(portal: &Portal, session: &Session, listed: [MergeRequestPage; 2], locks: &[Lock]) -> OpenMergeRequests {
+    async fn read(
+        portal: &Portal,
+        session: &Session,
+        listed: [MergeRequestPage; 2],
+        locks: &[Lock],
+    ) -> OpenMergeRequests {
         let held: HashSet<&str> = locks.iter().map(|lock| lock.repository.as_str()).collect();
         let cut = listed.iter().any(|page| !page.next_cursor.is_empty());
         let items = listed.into_iter().flat_map(|page| page.items);
         let wanted: Vec<MergeRequest> = items.filter(|mr| held.contains(mr.repository.as_str())).collect();
-        let names = names_by_repository(portal, session, wanted.iter().map(|mr| (mr.repository.as_str(), mr.source_branch.as_str()))).await;
-        let mut open = OpenMergeRequests { by_branch: HashMap::new(), unnamed: HashSet::new(), cut };
+        let names = names_by_repository(
+            portal,
+            session,
+            wanted
+                .iter()
+                .map(|mr| (mr.repository.as_str(), mr.source_branch.as_str())),
+        )
+        .await;
+        let mut open = OpenMergeRequests {
+            by_branch: HashMap::new(),
+            unnamed: HashSet::new(),
+            cut,
+        };
         for mr in wanted {
             let Some(branches) = names.get(&mr.repository) else {
                 open.unnamed.insert(mr.repository);
@@ -403,7 +511,9 @@ impl OpenMergeRequests {
             };
             match branches.names.get(&mr.source_branch) {
                 Some(name) => {
-                    open.by_branch.entry((mr.repository.clone(), name.clone())).or_insert(mr);
+                    open.by_branch
+                        .entry((mr.repository.clone(), name.clone()))
+                        .or_insert(mr);
                 }
                 // A full listing without the source branch (deleted, say), or a cut one whose read by id found no such
                 // branch: this merge request matches no lock.
@@ -420,7 +530,11 @@ impl OpenMergeRequests {
     fn of(&self, lock: &Lock) -> Result<Option<MergeRequestLink>, ()> {
         if let Some(mr) = self.by_branch.get(&(lock.repository.clone(), lock.branch.clone())) {
             let href = format!("/r/{}/mr/{}", segment(&mr.repository), segment(&mr.id));
-            return Ok(Some(MergeRequestLink { number: mr.number, title: mr.title.clone(), href }));
+            return Ok(Some(MergeRequestLink {
+                number: mr.number,
+                title: mr.title.clone(),
+                href,
+            }));
         }
         if self.cut || self.unnamed.contains(&lock.repository) {
             return Err(());
@@ -432,9 +546,18 @@ impl OpenMergeRequests {
 /// How many repositories the user whose access token is `token` reads, from one `lorehub.list` read under
 /// [`COUNT_BUDGET`]; none when it fails or runs late, never a wrong number, and the page is marked partial.
 async fn readable_repositories(portal: &Portal, token: &str) -> Option<String> {
-    let listing = read_budget::within(COUNT_BUDGET, "the repositories a user reads", portal.gateway.repositories(token)).await?;
+    let listing = read_budget::within(
+        COUNT_BUDGET,
+        "the repositories a user reads",
+        portal.gateway.repositories(token),
+    )
+    .await?;
     let count = listing.entries.len();
-    Some(if listing.cut { format!("{count}+") } else { count.to_string() })
+    Some(if listing.cut {
+        format!("{count}+")
+    } else {
+        count.to_string()
+    })
 }
 
 /// The my locks page from `cursor` (empty: the first page).
@@ -452,22 +575,53 @@ async fn my_locks(
     Extension(session): Extension<Arc<Session>>,
     params: Result<Query<MineParams>, QueryRejection>,
 ) -> Response {
-    let (cursor, release) = params.ok().map(|Query(params)| (params.cursor.unwrap_or_default(), params.release)).unwrap_or_default();
+    let (cursor, release) = params
+        .ok()
+        .map(|Query(params)| (params.cursor.unwrap_or_default(), params.release))
+        .unwrap_or_default();
     let back = my_href(&cursor);
     let banner = lock_release::banner(release.as_deref());
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
-    let open = ListFilter { state: "open", author_id: &session.user_id, ..ListFilter::default() };
-    let draft = ListFilter { state: "draft", author_id: &session.user_id, ..ListFilter::default() };
-    let listed = async { tokio::try_join!(review.list(&open, "", REVIEW_PAGE), review.list(&draft, "", REVIEW_PAGE)) };
-    let (locks, listed, repositories) =
-        tokio::join!(portal.gateway.my_locks(&token, &cursor, LOCK_PAGE), listed, readable_repositories(&portal, &token));
+    let open = ListFilter {
+        state: "open",
+        author_id: &session.user_id,
+        ..ListFilter::default()
+    };
+    let draft = ListFilter {
+        state: "draft",
+        author_id: &session.user_id,
+        ..ListFilter::default()
+    };
+    let listed = async {
+        tokio::try_join!(
+            review.list(&open, "", REVIEW_PAGE),
+            review.list(&draft, "", REVIEW_PAGE)
+        )
+    };
+    let (locks, listed, repositories) = tokio::join!(
+        portal.gateway.my_locks(&token, &cursor, LOCK_PAGE),
+        listed,
+        readable_repositories(&portal, &token)
+    );
     let first = (!cursor.is_empty()).then(|| my_href(""));
     let mut locks = match locks {
         Ok(locks) => locks,
         Err(error) => {
             read_budget::failed(&format!("the locks of {}", session.user_id), &error);
-            let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", repositories, rows: None, stale: 0, stale_lock: None, first, next: None, back, banner };
+            let model = MyLocksPage {
+                title: "My locks",
+                user: signed_in(&portal, Some(&session)).await,
+                nav: "locks",
+                repositories,
+                rows: None,
+                stale: 0,
+                stale_lock: None,
+                first,
+                next: None,
+                back,
+                banner,
+            };
             return page(&portal, "my-locks.html", &model);
         }
     };
@@ -482,7 +636,9 @@ async fn my_locks(
     };
     let (open, current) = tokio::join!(open, current_of(&portal, &session, &locks.locks));
     // A lock loreserver no longer holds (released since the bridge last reconciled) is left out.
-    locks.locks.retain(|lock| current.get(&lock.repository).is_none_or(|current| current.holds(lock)));
+    locks
+        .locks
+        .retain(|lock| current.get(&lock.repository).is_none_or(|current| current.holds(lock)));
     let now = now_ms();
     let stale_lock = stale_lock(&locks.locks, now);
     let rows: Vec<MyRow> = locks
@@ -498,13 +654,28 @@ async fn my_locks(
                 repository,
                 repository_href,
                 // Every lock here is the viewer's own: one lorehub sent no handle for shows as "unknown user", with no names read.
-                lock: Row { release: !lock.branch.is_empty(), ..row(lock, Some(&session.user_id), &Names::default(), now) },
+                lock: Row {
+                    release: !lock.branch.is_empty(),
+                    ..row(lock, Some(&session.user_id), &Names::default(), now)
+                },
             }
         })
         .collect();
     let stale = rows.iter().filter(|row| row.lock.stale).count();
     let next = (!locks.next.is_empty()).then(|| my_href(&locks.next));
-    let model = MyLocksPage { title: "My locks", user: signed_in(&portal, Some(&session)).await, nav: "locks", repositories, rows: Some(rows), stale, stale_lock, first, next, back, banner };
+    let model = MyLocksPage {
+        title: "My locks",
+        user: signed_in(&portal, Some(&session)).await,
+        nav: "locks",
+        repositories,
+        rows: Some(rows),
+        stale,
+        stale_lock,
+        first,
+        next,
+        back,
+        banner,
+    };
     page(&portal, "my-locks.html", &model)
 }
 

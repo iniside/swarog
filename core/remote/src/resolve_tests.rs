@@ -84,28 +84,37 @@ impl FakeAgent {
                 }
             }
         });
-        Self { addr, seen, shutdown: Some(shutdown), task }
+        Self {
+            addr,
+            seen,
+            shutdown: Some(shutdown),
+            task,
+        }
     }
 
     /// A canner that answers every request the same way.
     async fn always(status: u16, body: impl Into<String>) -> Self {
         let body = body.into();
-        Self::start(Arc::new(move |_| Some(Reply {
-            status,
-            body: body.clone(),
-            location: None,
-        })))
+        Self::start(Arc::new(move |_| {
+            Some(Reply {
+                status,
+                body: body.clone(),
+                location: None,
+            })
+        }))
         .await
     }
 
     /// A canner that answers every request with a redirect.
     async fn redirecting(status: u16, location: impl Into<String>) -> Self {
         let location = location.into();
-        Self::start(Arc::new(move |_| Some(Reply {
-            status,
-            body: String::new(),
-            location: Some(location.clone()),
-        })))
+        Self::start(Arc::new(move |_| {
+            Some(Reply {
+                status,
+                body: String::new(),
+                location: Some(location.clone()),
+            })
+        }))
         .await
     }
 
@@ -135,7 +144,9 @@ impl Drop for FakeAgent {
 }
 
 async fn serve_one(mut stream: TcpStream, answer: Answer, seen: Arc<Mutex<Vec<Seen>>>) {
-    let Some(request) = read_request(&mut stream).await else { return };
+    let Some(request) = read_request(&mut stream).await else {
+        return;
+    };
     seen.lock().expect("record request").push(request.clone());
     let Some(reply) = answer(&request) else {
         // The hung agent: hold the connection open and never write. The client
@@ -181,7 +192,12 @@ async fn read_request(stream: &mut TcpStream) -> Option<Seen> {
     let target = head
         .split("\r\n")
         .next()
-        .map(|line| line.rsplit_once(' ').map(|(start, _)| start).unwrap_or(line).to_string())
+        .map(|line| {
+            line.rsplit_once(' ')
+                .map(|(start, _)| start)
+                .unwrap_or(line)
+                .to_string()
+        })
         .unwrap_or_default();
     let length: usize = head
         .split("\r\n")
@@ -234,8 +250,10 @@ struct EnvVars {
 impl EnvVars {
     fn set(vars: &[(&'static str, &str)]) -> Self {
         let guard = ENV_GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let prior =
-            vars.iter().map(|(key, _)| (*key, std::env::var(key).ok())).collect::<Vec<_>>();
+        let prior = vars
+            .iter()
+            .map(|(key, _)| (*key, std::env::var(key).ok()))
+            .collect::<Vec<_>>();
         for (key, value) in vars {
             std::env::set_var(key, value);
         }
@@ -346,10 +364,8 @@ async fn the_two_404s_are_branchable_by_type_with_identical_prose() {
     // ONE prose string, used by both agents: the premise is structural, not
     // asserted. Nothing but the code differs between these two answers.
     let prose = "not found";
-    let stale_agent =
-        FakeAgent::always(404, format!(r#"{{"code":"unknown_route","error":"{prose}"}}"#)).await;
-    let live_agent =
-        FakeAgent::always(404, format!(r#"{{"code":"unknown_peer","error":"{prose}"}}"#)).await;
+    let stale_agent = FakeAgent::always(404, format!(r#"{{"code":"unknown_route","error":"{prose}"}}"#)).await;
+    let live_agent = FakeAgent::always(404, format!(r#"{{"code":"unknown_peer","error":"{prose}"}}"#)).await;
 
     let stale = ask(&stale_agent.url(), "characters", AddrKind::Edge).await;
     let live = ask(&live_agent.url(), "characters", AddrKind::Edge).await;
@@ -460,8 +476,14 @@ async fn the_other_two_contract_codes_survive_as_themselves() {
     let asked_wrong = FakeAgent::always(400, r#"{"code":"bad_request","error":"parse"}"#).await;
     let their_fault = FakeAgent::always(500, r#"{"code":"internal","error":"oops"}"#).await;
 
-    assert_eq!(ask(&asked_wrong.url(), "characters", AddrKind::Edge).await, Verdict::AskedWrong);
-    assert_eq!(ask(&their_fault.url(), "characters", AddrKind::Edge).await, Verdict::AgentsOwnFault);
+    assert_eq!(
+        ask(&asked_wrong.url(), "characters", AddrKind::Edge).await,
+        Verdict::AskedWrong
+    );
+    assert_eq!(
+        ask(&their_fault.url(), "characters", AddrKind::Edge).await,
+        Verdict::AgentsOwnFault
+    );
 }
 
 /// A URL with a trailing slash is the same URL. `ORCHESTRATOR_URL` is written
@@ -475,7 +497,11 @@ async fn a_trailing_slash_in_the_url_is_not_a_different_endpoint() {
     let verdict = ask(&format!("{}/", agent.url()), "characters", AddrKind::Edge).await;
 
     assert_eq!(verdict, Verdict::Addrs(vec!["127.0.0.1:9000".to_string()]));
-    assert_eq!(agent.requests()[0].target, "POST /resolve", "the path must not double its slash");
+    assert_eq!(
+        agent.requests()[0].target,
+        "POST /resolve",
+        "the path must not double its slash"
+    );
 }
 
 /// The env var that hijacks this call is forwarded into gateway-svc BY DESIGN
@@ -521,7 +547,11 @@ async fn a_proxy_in_the_env_cannot_hijack_the_resolve_question() {
 
     assert_eq!(verdict, Verdict::Addrs(vec!["127.0.0.1:9000".to_string()]));
     assert_eq!(agent.requests().len(), 1, "the question must reach the agent itself");
-    assert_eq!(impostor.requests().len(), 1, "only the control's request may reach the proxy");
+    assert_eq!(
+        impostor.requests().len(),
+        1,
+        "only the control's request may reach the proxy"
+    );
 }
 
 /// A followed redirect is two lies waiting: `302` becomes a GET with the body

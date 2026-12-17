@@ -24,7 +24,12 @@ pub fn render(plan: &Plan) -> String {
     let steps = |out: &mut String| {
         for step in &plan.steps {
             let key = step.key.as_ref().map(|key| format!(" ({key})")).unwrap_or_default();
-            out.push_str(&format!("### Step {}{key}: {} [{}]\n\n", step.id, step.title, step.tags.join(", ")));
+            out.push_str(&format!(
+                "### Step {}{key}: {} [{}]\n\n",
+                step.id,
+                step.title,
+                step.tags.join(", ")
+            ));
             block(out, &step.body);
         }
     };
@@ -75,7 +80,11 @@ pub fn format_difference(text: &str, plan: &Plan) -> Option<String> {
         return None;
     }
     let (file, server): (Vec<&str>, Vec<&str>) = (file.split('\n').collect(), server.split('\n').collect());
-    let at = file.iter().zip(&server).position(|(a, b)| a != b).unwrap_or(file.len().min(server.len()));
+    let at = file
+        .iter()
+        .zip(&server)
+        .position(|(a, b)| a != b)
+        .unwrap_or(file.len().min(server.len()));
     let shown = |line: Option<&&str>| match line {
         None => "the end of the plan".to_string(),
         Some(&"") => "a blank line".to_string(),
@@ -85,7 +94,11 @@ pub fn format_difference(text: &str, plan: &Plan) -> Option<String> {
         0 => "at the start".to_string(),
         _ => format!("after {}", shown(file.get(at - 1))),
     };
-    Some(format!("{after}: the file has {}, the server's format has {}", shown(file.get(at)), shown(server.get(at))))
+    Some(format!(
+        "{after}: the file has {}, the server's format has {}",
+        shown(file.get(at)),
+        shown(server.get(at))
+    ))
 }
 
 /// A body and the blank line after it; nothing for an empty body.

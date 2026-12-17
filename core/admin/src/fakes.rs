@@ -31,7 +31,14 @@ pub(crate) fn services() -> Vec<ServiceItem> {
         ("accounts-svc", Running, "0.42.1", Some(RUNNING), "21 ms", None),
         ("characters-svc", Running, "0.42.1", Some(RUNNING), "17 ms", None),
         ("inventory-svc", Running, "0.42.1", Some(RUNNING), "24 ms", None),
-        ("wallet-svc", Down, "0.42.1", None, "—", Some("connection refused · last ok 3 min ago")),
+        (
+            "wallet-svc",
+            Down,
+            "0.42.1",
+            None,
+            "—",
+            Some("connection refused · last ok 3 min ago"),
+        ),
         ("friends-svc", Running, "0.42.1", Some(RUNNING), "12 ms", None),
         ("groups-svc", Running, "0.42.1", Some(RUNNING), "15 ms", None),
         ("party-svc", Running, "0.42.1", Some(RUNNING), "9 ms", None),
@@ -72,7 +79,13 @@ fn history(name: &str, now: ServiceState) -> Vec<(String, ServiceState)> {
     (0..HISTORY_BUCKETS)
         .map(|i| {
             let state = match now {
-                ServiceState::Down if i > 41 => if i % 2 == 1 { ServiceState::Down } else { ServiceState::Degraded },
+                ServiceState::Down if i > 41 => {
+                    if i % 2 == 1 {
+                        ServiceState::Down
+                    } else {
+                        ServiceState::Degraded
+                    }
+                }
                 ServiceState::Degraded if i > 43 => ServiceState::Degraded,
                 _ if (seed.wrapping_mul(31).wrapping_add(i * 17)) % 97 == 3 => ServiceState::Degraded,
                 _ => ServiceState::Running,
@@ -83,7 +96,11 @@ fn history(name: &str, now: ServiceState) -> Vec<(String, ServiceState)> {
 }
 
 fn page(module: &str, page: &str) -> Link {
-    Link::Page { module: module.to_string(), page: page.to_string(), params: Default::default() }
+    Link::Page {
+        module: module.to_string(),
+        page: page.to_string(),
+        params: Default::default(),
+    }
 }
 
 // FAKE: no health probe exists until Weles exposes its API.

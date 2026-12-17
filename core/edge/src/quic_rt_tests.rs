@@ -22,12 +22,16 @@ async fn pinned_spawn_runs_on_the_quic_thread() {
 async fn client_plane_server_drivers_spawn_on_the_quic_runtime() {
     let ca = DevCA::generate().unwrap();
     let srv = ClientPlaneServer::new();
-    srv.set_handler(Arc::new(|_method, _token, _key, payload| Box::pin(async move { Ok(payload) })));
+    srv.set_handler(Arc::new(|_method, _token, _key, payload| {
+        Box::pin(async move { Ok(payload) })
+    }));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
     let after_listen = running.quic_rt.spawns();
     assert!(after_listen >= 1, "the endpoint driver must spawn on the quic runtime");
 
-    let client = crate::ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = crate::ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
     let resp = client.call("echo", None, None, br#"{"n":1}"#).await.unwrap();
     assert_eq!(resp, br#"{"n":1}"#);
     assert!(

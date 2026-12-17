@@ -27,7 +27,13 @@ const LINE_DIFF_TIME: Duration = Duration::from_millis(500);
 
 /// Which lines of `text`, the content of `node` at `path` of `tree`, its latest revision changed, by line index;
 /// None when the page shows no highlight.
-pub(crate) async fn changed_lines(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str, text: &str) -> Option<Vec<bool>> {
+pub(crate) async fn changed_lines(
+    repo: &Repo<'_>,
+    tree: &Tree,
+    node: &TreeNode,
+    path: &str,
+    text: &str,
+) -> Option<Vec<bool>> {
     let what = format!("the parent content of {path:?} for its highlight");
     let parent = read_budget::in_time(READS_BUDGET, &what, parent_text(repo, tree, node, path)).await??;
     let new = text.to_owned();
@@ -49,7 +55,10 @@ async fn parent_text(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str) 
             return None;
         }
     };
-    let diff = match repo.diff(RevisionRef::Signature(parent), RevisionRef::Signature(to)).await {
+    let diff = match repo
+        .diff(RevisionRef::Signature(parent), RevisionRef::Signature(to))
+        .await
+    {
         Ok(diff) => diff,
         Err(BrowseError::NotFound) => return None,
         Err(error) => {
@@ -78,7 +87,10 @@ async fn parent_text(repo: &Repo<'_>, tree: &Tree, node: &TreeNode, path: &str) 
 /// Which lines of `new` (as `str::lines` splits it) the line diff from `old` inserts or replaces; None when the diff
 /// ran to `deadline` or splits `new` into another number of lines than the page shows.
 pub(crate) fn changed(old: &str, new: &str, deadline: Instant) -> Option<Vec<bool>> {
-    let diff = TextDiff::configure().algorithm(Algorithm::Myers).deadline(deadline).diff_lines(old, new);
+    let diff = TextDiff::configure()
+        .algorithm(Algorithm::Myers)
+        .deadline(deadline)
+        .diff_lines(old, new);
     if Instant::now() >= deadline {
         return None;
     }

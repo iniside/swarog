@@ -25,7 +25,24 @@ async fn set_text(f: &Fixture, key: &str, text: &str) -> Result<Item, Error> {
     let items: &dyn Items = &f.projects;
     let version = items.get_item(who(ALICE), key.into()).await.unwrap().item.version;
     let none = String::new;
-    items.set_fields(who(ALICE), key.into(), version, none(), text.into(), none(), none(), Vec::new(), none(), none(), none(), Vec::new(), none(), none()).await
+    items
+        .set_fields(
+            who(ALICE),
+            key.into(),
+            version,
+            none(),
+            text.into(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+        )
+        .await
 }
 
 /// A plan of ten steps synced structured in a new project: its id and the task keys in order.
@@ -33,11 +50,30 @@ async fn plan(f: &Fixture) -> (String, Vec<String>) {
     let project = f.create(ALICE, "SWG", false).await.unwrap().id;
     let ids: Vec<String> = (1..=STEPS).map(|n| n.to_string()).collect();
     let titles: Vec<String> = ids.iter().map(|id| format!("Step {id}")).collect();
-    let steps: Vec<(&str, &str, &str, &str)> = ids.iter().zip(&titles).map(|(id, title)| (id.as_str(), "", title.as_str(), "do it")).collect();
+    let steps: Vec<(&str, &str, &str, &str)> = ids
+        .iter()
+        .zip(&titles)
+        .map(|(id, title)| (id.as_str(), "", title.as_str(), "do it"))
+        .collect();
     let (body, steps, sections) = plan_body("A plan", "", "", "A marmot plan.", &steps);
     let items: &dyn Items = &f.projects;
     let synced = items
-        .sync_document(who(ALICE), project.clone(), "a-plan".into(), "plan".into(), "draft".into(), "A plan".into(), body, steps, 0, String::new(), "m".into(), String::new(), String::new(), sections)
+        .sync_document(
+            who(ALICE),
+            project.clone(),
+            "a-plan".into(),
+            "plan".into(),
+            "draft".into(),
+            "A plan".into(),
+            body,
+            steps,
+            0,
+            String::new(),
+            "m".into(),
+            String::new(),
+            String::new(),
+            sections,
+        )
         .await
         .unwrap();
     (project, synced.steps.into_iter().map(|s| s.key).collect())
@@ -45,17 +81,30 @@ async fn plan(f: &Fixture) -> (String, Vec<String>) {
 
 async fn composed_len(f: &Fixture, project: &str) -> usize {
     let items: &dyn Items = &f.projects;
-    items.get_document(who(ALICE), project.into(), "a-plan".into()).await.unwrap().document.body.len()
+    items
+        .get_document(who(ALICE), project.into(), "a-plan".into())
+        .await
+        .unwrap()
+        .document
+        .body
+        .len()
 }
 
 #[tokio::test]
 async fn a_heading_outside_a_fence_is_refused_on_a_step_task_and_accepted_on_an_ordinary_item() {
     let f = fixture().await;
     let (project, keys) = plan(&f).await;
-    assert_refused(set_text(&f, &keys[0], "intro\n## Sneaky\nmore").await, Status::Invalid, splits());
+    assert_refused(
+        set_text(&f, &keys[0], "intro\n## Sneaky\nmore").await,
+        Status::Invalid,
+        splits(),
+    );
     assert_refused(set_text(&f, &keys[0], "### Sneaky").await, Status::Invalid, splits());
     let items: &dyn Items = &f.projects;
-    assert_eq!(items.get_item(who(ALICE), keys[0].clone()).await.unwrap().item.body, "do it");
+    assert_eq!(
+        items.get_item(who(ALICE), keys[0].clone()).await.unwrap().item.body,
+        "do it"
+    );
 
     // Inside a fence, and a level the plan does not use, are text.
     let fenced = set_text(&f, &keys[0], "```\n## fenced\n```\n#### deep").await.unwrap();
@@ -71,7 +120,24 @@ async fn set_title(f: &Fixture, key: &str, title: &str) -> Result<Item, Error> {
     let items: &dyn Items = &f.projects;
     let version = items.get_item(who(ALICE), key.into()).await.unwrap().item.version;
     let none = String::new;
-    items.set_fields(who(ALICE), key.into(), version, title.into(), none(), none(), none(), Vec::new(), none(), none(), none(), Vec::new(), none(), none()).await
+    items
+        .set_fields(
+            who(ALICE),
+            key.into(),
+            version,
+            title.into(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+            none(),
+            Vec::new(),
+            none(),
+            none(),
+        )
+        .await
 }
 
 #[tokio::test]
@@ -79,20 +145,37 @@ async fn a_text_or_title_that_makes_the_plan_read_back_differently_is_refused() 
     let f = fixture().await;
     let (_, keys) = plan(&f).await;
     // An open fence swallows the later steps; a later step's fence would close it and merge the steps.
-    assert_refused(set_text(&f, &keys[2], "```rust\nfn x() {}").await, Status::Invalid, splits());
+    assert_refused(
+        set_text(&f, &keys[2], "```rust\nfn x() {}").await,
+        Status::Invalid,
+        splits(),
+    );
     set_text(&f, &keys[4], "```\nx\n```").await.unwrap();
-    assert_refused(set_text(&f, &keys[2], "```rust\nfn x() {}").await, Status::Invalid, splits());
-    assert_refused(set_text(&f, &keys[0], "text\n# Second title").await, Status::Invalid, splits());
+    assert_refused(
+        set_text(&f, &keys[2], "```rust\nfn x() {}").await,
+        Status::Invalid,
+        splits(),
+    );
+    assert_refused(
+        set_text(&f, &keys[0], "text\n# Second title").await,
+        Status::Invalid,
+        splits(),
+    );
     assert_refused(set_title(&f, &keys[0], "T\n## Evil").await, Status::Invalid, splits());
     let items: &dyn Items = &f.projects;
-    assert_eq!(items.get_item(who(ALICE), keys[2].clone()).await.unwrap().item.body, "do it");
+    assert_eq!(
+        items.get_item(who(ALICE), keys[2].clone()).await.unwrap().item.body,
+        "do it"
+    );
 }
 
 #[tokio::test]
 async fn a_crlf_text_is_stored_with_lf_lines() {
     let f = fixture().await;
     let (_, keys) = plan(&f).await;
-    let written = set_text(&f, &keys[0], "line one\r\nline two\r\n\r\nline three").await.unwrap();
+    let written = set_text(&f, &keys[0], "line one\r\nline two\r\n\r\nline three")
+        .await
+        .unwrap();
     assert_eq!(written.body, "line one\nline two\n\nline three");
 }
 
@@ -104,11 +187,21 @@ async fn a_text_that_pushes_the_composed_plan_over_the_cap_is_refused_on_a_step_
         set_text(&f, key, &"x".repeat(FILL)).await.unwrap();
     }
     let before = composed_len(&f, &project).await;
-    assert!(before < MAX_DOC_BODY_BYTES && MAX_DOC_BODY_BYTES - before > 40_000, "{before}");
+    assert!(
+        before < MAX_DOC_BODY_BYTES && MAX_DOC_BODY_BYTES - before > 40_000,
+        "{before}"
+    );
 
-    assert_refused(set_text(&f, &keys[8], &"y".repeat(50_000)).await, Status::Invalid, &too_big());
+    assert_refused(
+        set_text(&f, &keys[8], &"y".repeat(50_000)).await,
+        Status::Invalid,
+        &too_big(),
+    );
     let items: &dyn Items = &f.projects;
-    assert_eq!(items.get_item(who(ALICE), keys[8].clone()).await.unwrap().item.body, "do it");
+    assert_eq!(
+        items.get_item(who(ALICE), keys[8].clone()).await.unwrap().item.body,
+        "do it"
+    );
     assert_eq!(composed_len(&f, &project).await, before);
 
     set_text(&f, &keys[8], &"y".repeat(30_000)).await.unwrap();

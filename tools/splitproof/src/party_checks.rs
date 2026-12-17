@@ -9,17 +9,14 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use partyapi::user_rpc::{
-    METHOD_ACCEPT, METHOD_CREATE, METHOD_HEARTBEAT, METHOD_INVITE, METHOD_KICK, METHOD_LEAVE,
-};
+use partyapi::user_rpc::{METHOD_ACCEPT, METHOD_CREATE, METHOD_HEARTBEAT, METHOD_INVITE, METHOD_KICK, METHOD_LEAVE};
 use partyapi::{NOT_READY, PUSH_INVITE_TOPIC, PUSH_STATE_TOPIC};
 use reqwest::Method;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
 use crate::pushws::{Frame, PushClient};
-use crate::{count_of, cursor_at_or_past, friends_call, friends_user, pass_nonce, wallet_form,
-    Ctx, FriendUser, Proof};
+use crate::{count_of, cursor_at_or_past, friends_call, friends_user, pass_nonce, wallet_form, Ctx, FriendUser, Proof};
 
 const INVOKE_BUDGET: Duration = Duration::from_secs(15);
 /// `[PY5]`: the 10 s proof lease plus the 5 s sweep interval, with headroom for one slow pass.
@@ -51,7 +48,10 @@ impl Sock {
 
     /// The first `party.state` whose view satisfies `want`, as `(hub, view)`.
     async fn await_state(&mut self, budget: Duration, want: impl Fn(&Value) -> bool) -> Option<(String, Value)> {
-        let frame = self.client.await_frame(budget, |f| state_of(f).is_some_and(|(_, v)| want(&v))).await?;
+        let frame = self
+            .client
+            .await_frame(budget, |f| state_of(f).is_some_and(|(_, v)| want(&v)))
+            .await?;
         state_of(&frame)
     }
 }
@@ -131,10 +131,21 @@ async fn heartbeat_gate(pool: &PgPool, a: &mut Sock, b: &mut Sock, b_member: boo
     };
     let ok = status(&ha) == "Ok" && status(&hb) == "Ok" && ahead_a >= MIN_LEASE_AHEAD_SECS && b_ok;
     let b_lease = text(&hb, "/value/lease_until").to_string();
-    Ok((ok, format!("lease_a={ahead_a:.1}s lease_b={ahead_b:.1}s b_member={b_member}"), b_lease))
+    Ok((
+        ok,
+        format!("lease_a={ahead_a:.1}s lease_b={ahead_b:.1}s b_member={b_member}"),
+        b_lease,
+    ))
 }
 
-pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, admin: &reqwest::Client, tag: &str) -> Result<()> {
+pub(super) async fn checks(
+    ctx: &Ctx,
+    pool: &PgPool,
+    p: &mut Proof,
+    front: &str,
+    admin: &reqwest::Client,
+    tag: &str,
+) -> Result<()> {
     let ws = format!("ws://{}", front.trim_start_matches("http://"));
     let nonce = pass_nonce(tag);
     let a = friends_user(ctx, front, &format!("py-a-{nonce}@test.local"), &format!("PyA{nonce}")).await?;
@@ -148,25 +159,45 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let party_id = text(&created, "/value/party_id").to_string();
     let rev1 = int(&created, "/value/revision");
     let py1_push = sa.await_state(Duration::from_secs(10), |v| v["revision"] == rev1).await;
-    let py1_rows = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_id).await;
-    p.check(&format!("[PY1{tag}] party.create over /push -> leader-only party, same revision pushed, gateway hub label `party`"),
-        status(&created) == "Ok" && !party_id.is_empty() && rev1 > 0
+    let py1_rows = count_of(
+        pool,
+        "SELECT count(*) FROM party.parties WHERE id::text = $1",
+        &party_id,
+    )
+    .await;
+    p.check(
+        &format!(
+            "[PY1{tag}] party.create over /push -> leader-only party, same revision pushed, gateway hub label `party`"
+        ),
+        status(&created) == "Ok"
+            && !party_id.is_empty()
+            && rev1 > 0
             && text(&created, "/value/leader_id") == a.user_id
             && roster(&created, "/value/members") == sorted(&[&a.user_id])
             && text(&created, "/value/members/0/ready") == NOT_READY
-            && py1_push.as_ref().is_some_and(|(hub, v)| hub == "party" && v["party_id"] == party_id.as_str())
+            && py1_push
+                .as_ref()
+                .is_some_and(|(hub, v)| hub == "party" && v["party_id"] == party_id.as_str())
             && py1_rows == 1,
-        format!("create={created} push={py1_push:?} rows={py1_rows}"));
+        format!("create={created} push={py1_push:?} rows={py1_rows}"),
+    );
 
     // [PY2] the invite is addressed by B's handle and reaches B's socket as `party.invite`.
     let (gate2, gate2_detail, _) = heartbeat_gate(pool, &mut sa, &mut sb, false).await?;
     let invited = sa.call(METHOD_INVITE, json!({ "target_handle": b.handle })).await?;
     let invite_id = text(&invited, "/value/invite_id").to_string();
-    let py2_frame = sb.client
-        .await_frame(Duration::from_secs(10), |f| matches!(f, Frame::Message { topic, .. } if topic == PUSH_INVITE_TOPIC))
+    let py2_frame = sb
+        .client
+        .await_frame(
+            Duration::from_secs(10),
+            |f| matches!(f, Frame::Message { topic, .. } if topic == PUSH_INVITE_TOPIC),
+        )
         .await;
     let (py2_hub, py2_view) = match &py2_frame {
-        Some(Frame::Message { hub, payload, .. }) => (hub.clone(), serde_json::from_slice::<Value>(payload).unwrap_or(Value::Null)),
+        Some(Frame::Message { hub, payload, .. }) => (
+            hub.clone(),
+            serde_json::from_slice::<Value>(payload).unwrap_or(Value::Null),
+        ),
         _ => (String::new(), Value::Null),
     };
     p.check(&format!("[PY2{tag}] leader invites by handle over /push -> invitee's socket gets gateway hub label `party`, topic `{PUSH_INVITE_TOPIC}`, same invite"),
@@ -199,12 +230,29 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // leader is still a member and the party's revision is still the accept's.
     let (gate4, gate4_detail, b_lease) = heartbeat_gate(pool, &mut sa, &mut sb, true).await?;
     let kicked = sb.call(METHOD_KICK, json!({ "user_id": a.user_id })).await?;
-    let py4_members = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_id).await;
-    let py4_rev = count_of(pool, "SELECT revision FROM party.parties WHERE id::text = $1", &party_id).await;
-    p.check(&format!("[PY4{tag}] non-leader party.kick of the leader over /push -> NotFound `party not found`, nothing stamped"),
-        gate4 && status(&kicked) == "NotFound" && err(&kicked) == "party not found"
-            && py4_members == 2 && py4_rev == rev3,
-        format!("{gate4_detail} kick={kicked} members={py4_members} revision={py4_rev} accept_rev={rev3}"));
+    let py4_members = count_of(
+        pool,
+        "SELECT count(*) FROM party.members WHERE party_id::text = $1",
+        &party_id,
+    )
+    .await;
+    let py4_rev = count_of(
+        pool,
+        "SELECT revision FROM party.parties WHERE id::text = $1",
+        &party_id,
+    )
+    .await;
+    p.check(
+        &format!(
+            "[PY4{tag}] non-leader party.kick of the leader over /push -> NotFound `party not found`, nothing stamped"
+        ),
+        gate4
+            && status(&kicked) == "NotFound"
+            && err(&kicked) == "party not found"
+            && py4_members == 2
+            && py4_rev == rev3,
+        format!("{gate4_detail} kick={kicked} members={py4_members} revision={py4_rev} accept_rev={rev3}"),
+    );
 
     // [PY5] B goes silent while A keeps heartbeating: the lease sweep removes B, A's socket
     // gets the 1-member snapshot ABOVE the accept's revision (so no earlier 1-member
@@ -216,8 +264,15 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // database clock, so B absent while that clock is still before its lease FAILS — only
     // the lease sweep may remove it, and only once the lease has passed.
     let lease_unchanged = sqlx::query_scalar::<_, bool>(
-        "SELECT lease_until = $2::timestamptz FROM party.members WHERE user_id::text = $1")
-        .bind(&b.user_id).bind(&b_lease).fetch_optional(pool).await.ok().flatten() == Some(true);
+        "SELECT lease_until = $2::timestamptz FROM party.members WHERE user_id::text = $1",
+    )
+    .bind(&b.user_id)
+    .bind(&b_lease)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+        == Some(true);
     let mut early_removal = false;
     let mut absent_after_expiry = false;
     let silent_since = Instant::now();
@@ -241,16 +296,30 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
         let hb = sa.call(METHOD_HEARTBEAT, json!({})).await?;
         heartbeats_ok &= status(&hb) == "Ok" && !text(&hb, "/value/lease_until").is_empty();
         py5_a = sa
-            .await_state(Duration::from_secs(1), |v| int(v, "/revision") > rev3 && roster(v, "/members") == only_a)
+            .await_state(Duration::from_secs(1), |v| {
+                int(v, "/revision") > rev3 && roster(v, "/members") == only_a
+            })
             .await;
     }
     let removed_after = silent_since.elapsed();
     let rev5 = pushed_rev(&py5_a).unwrap_or(-1);
     let py5_b = sb
-        .await_state(Duration::from_secs(10), |v| v["party_id"] == "" && int(v, "/revision") == rev5)
+        .await_state(Duration::from_secs(10), |v| {
+            v["party_id"] == "" && int(v, "/revision") == rev5
+        })
         .await;
-    let b_rows = count_of(pool, "SELECT count(*) FROM party.members WHERE user_id::text = $1", &b.user_id).await;
-    let b_rev = count_of(pool, "SELECT revision FROM party.user_revisions WHERE user_id::text = $1", &b.user_id).await;
+    let b_rows = count_of(
+        pool,
+        "SELECT count(*) FROM party.members WHERE user_id::text = $1",
+        &b.user_id,
+    )
+    .await;
+    let b_rev = count_of(
+        pool,
+        "SELECT revision FROM party.user_revisions WHERE user_id::text = $1",
+        &b.user_id,
+    )
+    .await;
     p.check(&format!("[PY5{tag}] a silent member is swept within lease+sweep and never before its lease expires -> leader's socket gets the 1-member snapshot, the swept socket the no-party view, same revision"),
         heartbeats_ok && lease_unchanged && !early_removal && absent_after_expiry && rev5 > rev3
             && pushed_hub(&py5_a).as_deref() == Some("party")
@@ -264,11 +333,28 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // carrying the leave's own stamp, which is also A's recorded revision.
     let left = sa.call(METHOD_LEAVE, json!({})).await?;
     let rev6 = int(&left, "/value/revision");
-    let py6_rows = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_id).await;
-    let py6_members = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_id).await;
-    let a_rev = count_of(pool, "SELECT revision FROM party.user_revisions WHERE user_id::text = $1", &a.user_id).await;
+    let py6_rows = count_of(
+        pool,
+        "SELECT count(*) FROM party.parties WHERE id::text = $1",
+        &party_id,
+    )
+    .await;
+    let py6_members = count_of(
+        pool,
+        "SELECT count(*) FROM party.members WHERE party_id::text = $1",
+        &party_id,
+    )
+    .await;
+    let a_rev = count_of(
+        pool,
+        "SELECT revision FROM party.user_revisions WHERE user_id::text = $1",
+        &a.user_id,
+    )
+    .await;
     let py6_push = sa
-        .await_state(Duration::from_secs(10), |v| v["party_id"] == "" && int(v, "/revision") == rev6)
+        .await_state(Duration::from_secs(10), |v| {
+            v["party_id"] == "" && int(v, "/revision") == rev6
+        })
         .await;
     p.check(&format!("[PY6{tag}] last member party.leave over /push -> no-party view above the sweep's revision answered AND pushed to the leaver, party row gone"),
         status(&left) == "Ok" && text(&left, "/value/party_id").is_empty()
@@ -285,15 +371,24 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     // delivery, before its checkpoint), so the only nudge it can see is this grant's.
     let quiesced = nudges_quiesced(pool, &a.user_id).await;
     let mut s7 = Sock::open(&ws, &a.token).await?;
-    let credits_before = count_of(pool,
+    let credits_before = count_of(
+        pool,
         "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1 AND kind = 'wallet.credit'",
-        &a.user_id).await;
+        &a.user_id,
+    )
+    .await;
     let (csrf, idem, _) = wallet_form(admin, front).await?;
     let grant = admin
         .post(format!("{front}/admin/wallet"))
-        .form(&[("_csrf", csrf.as_str()), ("_idem_grant", idem.as_str()), ("_action", "grant"),
-            ("user_id", a.user_id.as_str()), ("currency", "gold"), ("amount", "7"),
-            ("reason", "splitproof party shared socket")])
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("_idem_grant", idem.as_str()),
+            ("_action", "grant"),
+            ("user_id", a.user_id.as_str()),
+            ("currency", "gold"),
+            ("amount", "7"),
+            ("reason", "splitproof party shared socket"),
+        ])
         .send()
         .await?
         .status()
@@ -308,7 +403,9 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let frame_deadline = Instant::now() + Duration::from_secs(30);
     while (py7_state.is_none() || nudge_hub.is_none()) && Instant::now() < frame_deadline {
         let left = frame_deadline.saturating_duration_since(Instant::now());
-        let Ok(Some(frame)) = s7.client.next_frame(left).await else { break };
+        let Ok(Some(frame)) = s7.client.next_frame(left).await else {
+            break;
+        };
         match &frame {
             Frame::Message { hub, topic, .. } if topic == notificationsapi::PUSH_NEW_TOPIC => {
                 nudge_hub = Some(hub.clone());
@@ -324,9 +421,12 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
     let credit_deadline = Instant::now() + Duration::from_secs(15);
     let mut credits_after = credits_before;
     while credits_after <= credits_before && Instant::now() < credit_deadline {
-        credits_after = count_of(pool,
+        credits_after = count_of(
+            pool,
             "SELECT count(*) FROM notifications.messages WHERE user_id::text = $1 AND kind = 'wallet.credit'",
-            &a.user_id).await;
+            &a.user_id,
+        )
+        .await;
         if credits_after <= credits_before {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
@@ -345,8 +445,13 @@ pub(super) async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str,
 async fn b_sample(pool: &PgPool, user_id: &str, lease: &str) -> (bool, bool) {
     sqlx::query_as::<_, (bool, bool)>(
         "SELECT EXISTS (SELECT 1 FROM party.members WHERE user_id::text = $1), \
-                clock_timestamp() < $2::timestamptz")
-        .bind(user_id).bind(lease).fetch_one(pool).await.unwrap_or((true, false))
+                clock_timestamp() < $2::timestamptz",
+    )
+    .bind(user_id)
+    .bind(lease)
+    .fetch_one(pool)
+    .await
+    .unwrap_or((true, false))
 }
 
 /// Polls `subscription` to at or past `event_id`, against a deadline.
@@ -366,16 +471,26 @@ async fn poll_cursor(pool: &PgPool, subscription: &str, event_id: &str) -> bool 
 /// `wallet.changed`, if there is one.
 async fn nudges_quiesced(pool: &PgPool, user: &str) -> bool {
     let registered: Option<String> = sqlx::query_scalar(
-        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.registered' AND payload->>'user_id' = $1")
-        .bind(user).fetch_optional(pool).await.ok().flatten();
+        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.registered' AND payload->>'user_id' = $1",
+    )
+    .bind(user)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     let Some(registered) = registered else { return false };
     if !poll_cursor(pool, "wallet.user-registered.v1", &registered).await {
         return false;
     }
     let latest: Option<String> = sqlx::query_scalar(
         "SELECT event_id FROM asyncevents.events WHERE topic = 'wallet.changed' AND payload->>'user_id' = $1 \
-          ORDER BY generation DESC, producer_xid DESC, tie_breaker DESC LIMIT 1")
-        .bind(user).fetch_optional(pool).await.ok().flatten();
+          ORDER BY generation DESC, producer_xid DESC, tie_breaker DESC LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     match latest {
         Some(event_id) => poll_cursor(pool, "notifications.wallet-changed.v1", &event_id).await,
         None => true,
@@ -390,7 +505,11 @@ async fn http(ctx: &Ctx, front: &str, who: &FriendUser, path: &str, body: Value)
 /// `deletion_assertions` reason: the parity pass runs before `[W2]`).
 pub(super) async fn deletion_assertion(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, tag: &str) -> Result<()> {
     if let Err(e) = deletion_check(ctx, pool, p, front, tag).await {
-        p.check(&format!("[DL14a{tag}] the party purge pass ran to completion"), false, format!("{e:#}"));
+        p.check(
+            &format!("[DL14a{tag}] the party purge pass ran to completion"),
+            false,
+            format!("{e:#}"),
+        );
     }
     Ok(())
 }
@@ -411,7 +530,14 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
     let (c_create, c_party) = http(ctx, front, &c, "/party/create", json!({})).await?;
     let party_c = text(&c_party, "/party_id").to_string();
     let (d_invite, d_inv) = http(ctx, front, &c, "/party/invite", json!({ "target_handle": d.handle })).await?;
-    let (d_accept, _) = http(ctx, front, &d, "/party/accept", json!({ "invite_id": text(&d_inv, "/invite_id") })).await?;
+    let (d_accept, _) = http(
+        ctx,
+        front,
+        &d,
+        "/party/accept",
+        json!({ "invite_id": text(&d_inv, "/invite_id") }),
+    )
+    .await?;
     let (e_invite, e_inv) = http(ctx, front, &c, "/party/invite", json!({ "target_handle": e.handle })).await?;
     let (e_create, e_party) = http(ctx, front, &e, "/party/create", json!({})).await?;
     let party_e = text(&e_party, "/party_id").to_string();
@@ -420,27 +546,56 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
     let inv_ec = text(&c_inv, "/invite_id").to_string();
     let fixture = [c_create, d_invite, e_invite, e_create, c_invite] == [201; 5] && d_accept == 200;
     if !fixture || party_c.is_empty() || party_e.is_empty() || inv_ce.is_empty() || inv_ec.is_empty() {
-        bail!("party purge fixture rejected: create={c_create} invite_d={d_invite} accept={d_accept} \
-            invite_e={e_invite} create_e={e_create} invite_c={c_invite}");
+        bail!(
+            "party purge fixture rejected: create={c_create} invite_d={d_invite} accept={d_accept} \
+            invite_e={e_invite} create_e={e_create} invite_c={c_invite}"
+        );
     }
-    let c_revision_before = count_of(pool, "SELECT count(*) FROM party.user_revisions WHERE user_id::text = $1", &c.user_id).await;
+    let c_revision_before = count_of(
+        pool,
+        "SELECT count(*) FROM party.user_revisions WHERE user_id::text = $1",
+        &c.user_id,
+    )
+    .await;
     // The least TTL left on either invite, read before the delete: their disappearance must
     // be observed inside it.
     let ttl_left: f64 = sqlx::query_scalar(
         "SELECT coalesce(min(extract(epoch FROM (expires_at - clock_timestamp())))::float8, -1) \
-           FROM party.invites WHERE id::text IN ($1, $2)")
-        .bind(&inv_ce).bind(&inv_ec).fetch_one(pool).await.context("read the invite TTLs")?;
+           FROM party.invites WHERE id::text IN ($1, $2)",
+    )
+    .bind(&inv_ce)
+    .bind(&inv_ec)
+    .fetch_one(pool)
+    .await
+    .context("read the invite TTLs")?;
     let ttl_clock = Instant::now();
     let invites_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM party.invites WHERE id::text IN ($1, $2)")
-        .bind(&inv_ce).bind(&inv_ec).fetch_one(pool).await.unwrap_or(-1);
+        .bind(&inv_ce)
+        .bind(&inv_ec)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(-1);
 
     let (begin_code, begin) = friends_call(ctx, front, &c.token, Method::POST, "/accounts/delete/begin", None).await?;
     let ticket = text(&begin, "/ticket").to_string();
-    let (delete_code, _) = friends_call(ctx, front, &c.token, Method::POST, "/accounts/delete",
-        Some(json!({ "ticket": ticket }))).await?;
+    let (delete_code, _) = friends_call(
+        ctx,
+        front,
+        &c.token,
+        Method::POST,
+        "/accounts/delete",
+        Some(json!({ "ticket": ticket })),
+    )
+    .await?;
     let deleted_event: String = sqlx::query_scalar(
-        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.deleted' AND payload->>'user_id' = $1")
-        .bind(&c.user_id).fetch_optional(pool).await.ok().flatten().unwrap_or_default();
+        "SELECT event_id FROM asyncevents.events WHERE topic = 'user.deleted' AND payload->>'user_id' = $1",
+    )
+    .bind(&c.user_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
 
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut purged = None;
@@ -453,8 +608,14 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
         let (invites, members, revisions): (i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM party.invites WHERE id::text IN ($1, $2)), \
                     (SELECT count(*) FROM party.members WHERE user_id::text = $3), \
-                    (SELECT count(*) FROM party.user_revisions WHERE user_id::text = $3)")
-            .bind(&inv_ce).bind(&inv_ec).bind(&c.user_id).fetch_one(pool).await.unwrap_or((-1, -1, -1));
+                    (SELECT count(*) FROM party.user_revisions WHERE user_id::text = $3)",
+        )
+        .bind(&inv_ce)
+        .bind(&inv_ec)
+        .bind(&c.user_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or((-1, -1, -1));
         if invites == 0 && members == 0 && revisions == 0 {
             purged = Some(ttl_clock.elapsed());
         } else {
@@ -462,8 +623,17 @@ async fn deletion_check(ctx: &Ctx, pool: &PgPool, p: &mut Proof, front: &str, ta
         }
     }
     let leader: Option<String> = sqlx::query_scalar("SELECT leader_id::text FROM party.parties WHERE id::text = $1")
-        .bind(&party_c).fetch_optional(pool).await.ok().flatten();
-    let c_roster = count_of(pool, "SELECT count(*) FROM party.members WHERE party_id::text = $1", &party_c).await;
+        .bind(&party_c)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    let c_roster = count_of(
+        pool,
+        "SELECT count(*) FROM party.members WHERE party_id::text = $1",
+        &party_c,
+    )
+    .await;
     let e_alive = count_of(pool, "SELECT count(*) FROM party.parties WHERE id::text = $1", &party_e).await;
     let cursor = cursor_at_or_past(pool, "party.user-deleted.v1", &deleted_event).await;
     let inside_ttl = purged.is_some_and(|t| t.as_secs_f64() < ttl_left);

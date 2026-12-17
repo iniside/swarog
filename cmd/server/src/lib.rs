@@ -55,25 +55,25 @@ pub fn modules(
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer
         #[cfg(feature = "config")]
-        Box::new(config::Config::new()),         // DB-backed config: schema "config", provides "config.reader"
+        Box::new(config::Config::new()), // DB-backed config: schema "config", provides "config.reader"
         #[cfg(feature = "characters")]
         Box::new(characters::Characters::new()), // user characters; owns schema "characters"
         #[cfg(feature = "inventory")]
-        Box::new(inventory::Inventory::new()),   // owner-scoped inventories; depends on characters + config
-        Box::new(accounts::Accounts::new()),     // user identity: sessions + dev/epic auth; owns schema "accounts"
+        Box::new(inventory::Inventory::new()), // owner-scoped inventories; depends on characters + config
+        Box::new(accounts::Accounts::new()), // user identity: sessions + dev/epic auth; owns schema "accounts"
         Box::new(admin::Admin::new()),
         #[cfg(feature = "audit")]
-        Box::new(audit::Audit::new()),           // append-only event ledger; owns schema "audit", records durable events in-process
-        Box::new(scheduler::Scheduler::new()),   // data-driven durable event source; owns schema "scheduler", emits scheduler.fired
+        Box::new(audit::Audit::new()), // append-only event ledger; owns schema "audit", records durable events in-process
+        Box::new(scheduler::Scheduler::new()), // data-driven durable event source; owns schema "scheduler", emits scheduler.fired
         #[cfg(feature = "rating")]
-        Box::new(rating::Rating::new()),         // in-memory MMR; provides ratingapi::MmrReader, reacts to match.finished (+15/-15)
+        Box::new(rating::Rating::new()), // in-memory MMR; provides ratingapi::MmrReader, reacts to match.finished (+15/-15)
         #[cfg(feature = "match")]
         Box::new(match_module::MatchModule::new()), // records matches (schema "match"); reads rating sync, emits match.finished durably
         #[cfg(feature = "leaderboard")]
         Box::new(leaderboard::LeaderboardModule::new()), // win tally; owns schema "leaderboard", reacts to match.finished, serves GET /leaderboard
-        Box::new(apikeys::ApiKeys::new()),       // API-key policy store: schema "apikeys", provides apikeysapi::Keys for the gateway's key check
+        Box::new(apikeys::ApiKeys::new()), // API-key policy store: schema "apikeys", provides apikeysapi::Keys for the gateway's key check
         #[cfg(feature = "wallet")]
-        Box::new(wallet::WalletModule::new()),   // user currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
+        Box::new(wallet::WalletModule::new()), // user currency balances + ledger: schema "wallet", reads config for the starter grant, emits wallet.changed
         #[cfg(feature = "notifications")]
         Box::new(notifications::NotificationsModule::new()), // per-user in-app inbox: schema "notifications", fans in wallet.changed + user.promoted, prunes on scheduler.fired
         #[cfg(feature = "mail")]
@@ -93,7 +93,7 @@ pub fn modules(
         Box::new(review::Review::new()), // merge requests on Lore branches: schema "review", consumes authz, lorehub and accounts capabilities
         #[cfg(feature = "tracker")]
         Box::new(tracker::Tracker::new()), // projects, members and areas: schema "tracker", declares the tracker resource kind with authz, consumes accounts' Directory
-        Box::new(gw),                            // HTTP + client QUIC front, auth-once (real accounts sessions)
+        Box::new(gw), // HTTP + client QUIC front, auth-once (real accounts sessions)
     ]
 }
 

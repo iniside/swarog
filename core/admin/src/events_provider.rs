@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use asyncevents::admin::{self as plane, SkipResult, StateSnapshot, SubInfo, SubState, VerbError};
+use controlplane::order;
 use controlplane::{
     ActionDecl, ActionPoint, Align, AttentionItem, Banner, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
     ContributionDecl, DataTable, Delta, Emphasis, EntityHeader, EntityKindDecl, EntityRef, FilterDef, FilterKind,
@@ -12,7 +13,6 @@ use controlplane::{
     PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row, SearchHit, SearchQuery,
     Severity, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
-use controlplane::order;
 use sqlx::PgPool;
 
 use crate::render::{day_and_time, thousands};
@@ -79,7 +79,8 @@ fn poison_item(subscription: &str, event_id: &str) -> String {
 
 /// `(subscription, event_id)`; event ids are uuids, so the last `#` separates them.
 fn parse_poison_item(item: &str) -> Option<(&str, &str)> {
-    item.rsplit_once('#').filter(|(subscription, _)| !subscription.is_empty())
+    item.rsplit_once('#')
+        .filter(|(subscription, _)| !subscription.is_empty())
 }
 
 /// The name an operator reads and types for an event: the first 8 hex characters of its
@@ -124,11 +125,24 @@ fn verb_error(error: VerbError) -> opsapi::Error {
 }
 
 fn events_page() -> Link {
-    Link::Page { module: MODULE.to_string(), page: PAGE.to_string(), params: BTreeMap::new() }
+    Link::Page {
+        module: MODULE.to_string(),
+        page: PAGE.to_string(),
+        params: BTreeMap::new(),
+    }
 }
 
 fn text(kind: CellKind, value: impl Into<String>, tone: Option<Tone>) -> Cell {
-    Cell { kind, value: value.into(), tone, link: None, bar: None, more: Vec::new(), row: false, label: None }
+    Cell {
+        kind,
+        value: value.into(),
+        tone,
+        link: None,
+        bar: None,
+        more: Vec::new(),
+        row: false,
+        label: None,
+    }
 }
 
 /// The mockup's lag bar fill (`pages-platform.js:129`): a third of the lag, between 3 and
@@ -163,11 +177,17 @@ fn prop(label: &str, cell: Cell) -> (String, Cell) {
 }
 
 fn done(message: String) -> InvokeOutcome {
-    InvokeOutcome::Ok { message, reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message,
+        reveal: None,
+        redirect: None,
+    }
 }
 
 fn noop(message: impl Into<String>) -> InvokeOutcome {
-    InvokeOutcome::NoOp { message: message.into() }
+    InvokeOutcome::NoOp {
+        message: message.into(),
+    }
 }
 
 fn unchanged(id: &str, after: &StateSnapshot) -> InvokeOutcome {
@@ -207,7 +227,14 @@ struct Act {
 }
 
 fn act(id: &'static str, point: ActionPoint, label: &'static str, icon: &'static str, order: i32, then: Then) -> Act {
-    Act { id, point, label, icon, order, then }
+    Act {
+        id,
+        point,
+        label,
+        icon,
+        order,
+        then,
+    }
 }
 
 impl Act {
@@ -288,7 +315,13 @@ fn manifest() -> Manifest {
         }],
         contributions: vec![
             contribution(NAV_PAUSED, Point::NavCounter, 0, "Paused subscriptions", "zap"),
-            contribution(TILE_PAUSED, Point::DashboardTile, order::dashboard_tile::EVENTS, "Paused subscriptions", ""),
+            contribution(
+                TILE_PAUSED,
+                Point::DashboardTile,
+                order::dashboard_tile::EVENTS,
+                "Paused subscriptions",
+                "",
+            ),
             contribution(
                 ATTENTION_PAUSED,
                 Point::DashboardAttention,
@@ -299,7 +332,10 @@ fn manifest() -> Manifest {
             contribution(KPI_SUBSCRIPTIONS, page(), 20, "Subscriptions", ""),
             contribution(KPI_MAX_LAG, page(), 30, "Max lag", ""),
             contribution(POISON, page(), 50, "Paused", ""),
-            ContributionDecl { min_role: Role::Operator, ..contribution(POISON_PAYLOAD, page(), 55, "Payload", "") },
+            ContributionDecl {
+                min_role: Role::Operator,
+                ..contribution(POISON_PAYLOAD, page(), 55, "Payload", "")
+            },
             contribution(SUBSCRIPTIONS, page(), 60, "Subscriptions", ""),
             contribution(HEADER, Point::EntityHeader(KIND.to_string()), 0, "Subscription", "zap"),
             contribution(
@@ -317,19 +353,28 @@ fn manifest() -> Manifest {
             ),
         ],
         actions: vec![
-            act(POISON_RESUME, tool(), "Resume (retry event)", "play", 10, Then::Invoke)
-                .decl(false, Emphasis::Primary, true),
+            act(POISON_RESUME, tool(), "Resume (retry event)", "play", 10, Then::Invoke).decl(
+                false,
+                Emphasis::Primary,
+                true,
+            ),
             ActionDecl {
                 prepare: true,
-                ..act(POISON_SKIP, tool(), "Skip event…", "skip", 20, Then::Confirm(skip))
-                    .decl(false, Emphasis::Default, true)
+                ..act(POISON_SKIP, tool(), "Skip event…", "skip", 20, Then::Confirm(skip)).decl(
+                    false,
+                    Emphasis::Default,
+                    true,
+                )
             },
             // Copies the payload panel's code block: the previewed event's payload, as previewed. It
             // has no backend effect; the panel it sits on is Operator.
             ActionDecl {
                 min_role: Role::Operator,
-                ..act(POISON_COPY, payload_tool(), "Copy payload", "download", 30, Then::Copy)
-                    .decl(false, Emphasis::Ghost, true)
+                ..act(POISON_COPY, payload_tool(), "Copy payload", "download", 30, Then::Copy).decl(
+                    false,
+                    Emphasis::Ghost,
+                    true,
+                )
             },
             act(SUB_PAUSE, row(), "Pause…", "pause", 10, Then::Confirm(pause)).decl(false, Emphasis::Default, true),
             act(SUB_RESUME, row(), "Resume", "play", 20, Then::Invoke).decl(false, Emphasis::Default, true),
@@ -352,9 +397,16 @@ impl EventsProvider {
     async fn nav_counter(&self) -> Result<Primitive, opsapi::Error> {
         let paused = self.states().await?.iter().filter(|s| s.state == "paused").count();
         if paused == 0 {
-            return Ok(Primitive::Empty { title: "No paused subscriptions".to_string(), detail: String::new() });
+            return Ok(Primitive::Empty {
+                title: "No paused subscriptions".to_string(),
+                detail: String::new(),
+            });
         }
-        Ok(Primitive::Cell(text(CellKind::Badge, format!("{paused} paused"), Some(Tone::Err))))
+        Ok(Primitive::Cell(text(
+            CellKind::Badge,
+            format!("{paused} paused"),
+            Some(Tone::Err),
+        )))
     }
 
     async fn paused_tile(&self) -> Result<Primitive, opsapi::Error> {
@@ -364,7 +416,11 @@ impl EventsProvider {
             label: "Paused subscriptions".to_string(),
             value: paused.len().to_string(),
             unit: Some(format!("/ {}", states.len())),
-            delta: paused.first().map(|s| Delta { value: s.id.clone(), period: String::new(), tone: Some(Tone::Err) }),
+            delta: paused.first().map(|s| Delta {
+                value: s.id.clone(),
+                period: String::new(),
+                tone: Some(Tone::Err),
+            }),
             series: Vec::new(),
             spark: Palette::Chart1,
             capacity: None,
@@ -404,7 +460,11 @@ impl EventsProvider {
             label: "Subscriptions".to_string(),
             value: states.len().to_string(),
             unit: None,
-            delta: Some(Delta { value: String::new(), period: by_state, tone: None }),
+            delta: Some(Delta {
+                value: String::new(),
+                period: by_state,
+                tone: None,
+            }),
             series: Vec::new(),
             spark: Palette::Chart1,
             capacity: None,
@@ -443,7 +503,10 @@ impl EventsProvider {
                 needle.is_empty() || s.id.to_lowercase().contains(&needle) || s.topic.to_lowercase().contains(&needle)
             })
             .map(|s| Row {
-                entity: Some(EntityRef { kind: KIND.to_string(), id: s.id.clone() }),
+                entity: Some(EntityRef {
+                    kind: KIND.to_string(),
+                    id: s.id.clone(),
+                }),
                 cells: vec![
                     text(CellKind::Mono, s.id.clone(), None),
                     text(CellKind::Ref, format!("{} v{}", s.topic, s.version), None),
@@ -478,7 +541,11 @@ impl EventsProvider {
                 column("lag", "Lag", CellKind::Number, Align::Left),
                 column("state", "State", CellKind::Badge, Align::Left),
             ],
-            page: PageInfo { next_cursor: None, size: rows.len() as u32, total: None },
+            page: PageInfo {
+                next_cursor: None,
+                size: rows.len() as u32,
+                total: None,
+            },
             rows,
             filters: vec![FilterDef {
                 key: FILTER_STATE.to_string(),
@@ -495,7 +562,12 @@ impl EventsProvider {
 
     /// The paused subscription both poison panels read: the lowest id, so they agree.
     async fn first_paused(&self) -> Result<Option<SubInfo>, opsapi::Error> {
-        Ok(self.infos().await?.into_iter().filter(|s| s.state == "paused").min_by(|a, b| a.id.cmp(&b.id)))
+        Ok(self
+            .infos()
+            .await?
+            .into_iter()
+            .filter(|s| s.state == "paused")
+            .min_by(|a, b| a.id.cmp(&b.id)))
     }
 
     async fn poison(&self) -> Result<PanelBody, opsapi::Error> {
@@ -572,7 +644,12 @@ impl EventsProvider {
             prop("Event", text(CellKind::Mono, name, None)),
             prop("Subscription", text(CellKind::Mono, sub.id.clone(), None)),
         ];
-        Ok(PanelBody::new(Primitive::PropertyList(PropertyList { items, columns: 1, item: None, code: Some(code) })))
+        Ok(PanelBody::new(Primitive::PropertyList(PropertyList {
+            items,
+            columns: 1,
+            item: None,
+            code: Some(code),
+        })))
     }
 
     /// The skip confirmation for the previewed event in `req.item`. The topic is fixed per
@@ -624,12 +701,30 @@ impl EventsProvider {
         let items = vec![
             prop("State", state_cell(&snap.state, snap.consecutive_failures)),
             prop("Checkpoint", text(CellKind::Mono, snap.cursor.clone(), None)),
-            prop("Failures", text(CellKind::Number, snap.consecutive_failures.to_string(), None)),
-            prop("Next attempt", text(CellKind::Text, snap.next_attempt_at.as_deref().map_or_else(none, day_time), None)),
-            prop("Last error", text(CellKind::Mono, snap.last_error.clone().unwrap_or_else(none), None)),
+            prop(
+                "Failures",
+                text(CellKind::Number, snap.consecutive_failures.to_string(), None),
+            ),
+            prop(
+                "Next attempt",
+                text(
+                    CellKind::Text,
+                    snap.next_attempt_at.as_deref().map_or_else(none, day_time),
+                    None,
+                ),
+            ),
+            prop(
+                "Last error",
+                text(CellKind::Mono, snap.last_error.clone().unwrap_or_else(none), None),
+            ),
             prop("Consumer", text(CellKind::Text, consumer(&snap.id), None)),
         ];
-        Ok(Primitive::PropertyList(PropertyList { items, columns: 2, item: None, code: None }))
+        Ok(Primitive::PropertyList(PropertyList {
+            items,
+            columns: 2,
+            item: None,
+            code: None,
+        }))
     }
 
     /// Runs one state-setting verb; an unchanged snapshot is a `NoOp`.
@@ -687,10 +782,14 @@ impl EventsProvider {
             )])));
         }
         let note = format!("operator {}: {reason}", req.operator);
-        match plane::skip(&self.pool, id, &note, Some(event_id)).await.map_err(verb_error)? {
-            SkipResult::Skipped(outcome) => {
-                Ok(done(format!("Skipped event {} on {id}; the subscription resumed", outcome.skipped_event_id)))
-            }
+        match plane::skip(&self.pool, id, &note, Some(event_id))
+            .await
+            .map_err(verb_error)?
+        {
+            SkipResult::Skipped(outcome) => Ok(done(format!(
+                "Skipped event {} on {id}; the subscription resumed",
+                outcome.skipped_event_id
+            ))),
             SkipResult::AlreadyResolved { healthy: true } => Ok(noop(NOTHING_TO_SKIP)),
             SkipResult::AlreadyResolved { healthy: false } => Ok(noop(ALREADY_RESOLVED)),
         }
@@ -698,7 +797,10 @@ impl EventsProvider {
 
     async fn primitive(&self, req: &PanelQuery) -> Result<Primitive, opsapi::Error> {
         let entity = || {
-            req.entity.as_ref().filter(|e| e.kind == KIND).ok_or_else(|| opsapi::Error::invalid("needs a subscription"))
+            req.entity
+                .as_ref()
+                .filter(|e| e.kind == KIND)
+                .ok_or_else(|| opsapi::Error::invalid("needs a subscription"))
         };
         match req.contribution.as_str() {
             NAV_PAUSED => self.nav_counter().await,
@@ -709,7 +811,9 @@ impl EventsProvider {
             SUBSCRIPTIONS => self.table(req).await,
             HEADER => self.header(entity()?).await,
             DETAILS => self.details(entity()?).await,
-            other => Err(opsapi::Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
+            other => Err(opsapi::Error::not_found(format!(
+                "{MODULE} has no contribution {other:?}"
+            ))),
         }
     }
 }
@@ -747,7 +851,9 @@ impl Provider for EventsProvider {
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
         if !controlplane::input_within_cap(&req.input) {
-            return Err(opsapi::Error::invalid(format!("an input value is longer than {MAX_INPUT_VALUE_BYTES} bytes")));
+            return Err(opsapi::Error::invalid(format!(
+                "an input value is longer than {MAX_INPUT_VALUE_BYTES} bytes"
+            )));
         }
         match req.action.as_str() {
             POISON_RESUME => self.resume_previewed(&req).await,
@@ -771,7 +877,9 @@ impl Provider for EventsProvider {
     async fn prepare(&self, req: PrepareCall) -> Result<Then, opsapi::Error> {
         match req.action.as_str() {
             POISON_SKIP => self.prepare_skip(&req).await,
-            other => Err(opsapi::Error::not_found(format!("{MODULE} prepares no action {other:?}"))),
+            other => Err(opsapi::Error::not_found(format!(
+                "{MODULE} prepares no action {other:?}"
+            ))),
         }
     }
 }

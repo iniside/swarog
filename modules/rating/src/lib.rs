@@ -13,7 +13,6 @@
 //! in-memory effect would be dishonest — the checkpoint would advance past events whose
 //! effect the restart erases.
 
-
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -53,11 +52,7 @@ fn internal<E: std::fmt::Display>(e: E) -> Error {
 /// Applies a finished-match result on the handed connection (the delivery transaction, so
 /// the projection + the subscription checkpoint commit together): winner +15, loser -15,
 /// each from the 1000 default when unseen. The single mutation path.
-async fn apply_result(
-    conn: &mut PgConnection,
-    winner: &str,
-    loser: &str,
-) -> Result<(), sqlx::Error> {
+async fn apply_result(conn: &mut PgConnection, winner: &str, loser: &str) -> Result<(), sqlx::Error> {
     upsert_delta(conn, winner, WIN_DELTA).await?;
     upsert_delta(conn, loser, -LOSS_DELTA).await?;
     Ok(())
@@ -123,16 +118,11 @@ impl Default for Rating {
 
 impl Rating {
     pub fn new() -> Rating {
-        Rating {
-            svc: OnceLock::new(),
-        }
+        Rating { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
-        self.svc
-            .get()
-            .expect("rating.register must run before init")
-            .clone()
+        self.svc.get().expect("rating.register must run before init").clone()
     }
 }
 
@@ -163,9 +153,7 @@ impl Module for Rating {
 
     /// Creates this module's own schema. Idempotent.
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("rating requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("rating requires a DB pool"))?;
         Ddl::new(pool).sql(SCHEMA_DDL).run().await?;
         Ok(())
     }

@@ -41,10 +41,7 @@ async fn memberships_role_check_rejects_a_pending_row_carrying_a_role() {
     let err = try_insert(&pool, &group_id, groupsapi::STATE_REQUESTED, groupsapi::ROLE_ADMIN)
         .await
         .expect_err("a pending row with a non-empty role must violate the constraint");
-    assert!(
-        is_check_violation(&err),
-        "expected a 23514 check violation, got: {err}"
-    );
+    assert!(is_check_violation(&err), "expected a 23514 check violation, got: {err}");
 
     // Nothing landed — the illegal row must not be visible under any spelling.
     let count: (i64,) = sqlx::query_as("SELECT count(*) FROM groups.memberships WHERE group_id = $1::uuid")
@@ -68,10 +65,7 @@ async fn memberships_role_check_rejects_a_member_row_with_no_role() {
     let err = try_insert(&pool, &group_id, groupsapi::STATE_MEMBER, "")
         .await
         .expect_err("a member row with an empty role must violate the constraint");
-    assert!(
-        is_check_violation(&err),
-        "expected a 23514 check violation, got: {err}"
-    );
+    assert!(is_check_violation(&err), "expected a 23514 check violation, got: {err}");
 
     let count: (i64,) = sqlx::query_as("SELECT count(*) FROM groups.memberships WHERE group_id = $1::uuid")
         .bind(&group_id)

@@ -9,8 +9,8 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use crate::{
-    BorrowedLease, FleetState, OutputDestination, OwnedChild, ProcessGroupPolicy, ShutdownOutcome,
-    ShutdownPolicy, SpawnSpec, StateStore,
+    BorrowedLease, FleetState, OutputDestination, OwnedChild, ProcessGroupPolicy, ShutdownOutcome, ShutdownPolicy,
+    SpawnSpec, StateStore,
 };
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
@@ -20,7 +20,9 @@ static PROCESS_TEST_LOCK: Mutex<()> = Mutex::new(());
 /// one panicking test must not cascade PoisonErrors into every later test in
 /// the queue (the guarded state is `()` — there is nothing to corrupt).
 fn process_test_lock() -> std::sync::MutexGuard<'static, ()> {
-    PROCESS_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    PROCESS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 #[cfg(windows)]
 static PROTECT_TEST_HARNESS: Once = Once::new();
@@ -46,11 +48,7 @@ fn child_entry() {
             let ready = PathBuf::from(std::env::var_os("PROCESSCTL_TEST_READY").unwrap());
             let grandchild_ready = ready.with_extension("grandchild");
             let grandchild = spawn_test_process("sleep", &grandchild_ready);
-            std::fs::write(
-                &ready,
-                format!("{}\n{}", std::process::id(), grandchild.id()),
-            )
-            .unwrap();
+            std::fs::write(&ready, format!("{}\n{}", std::process::id(), grandchild.id())).unwrap();
             std::mem::forget(grandchild);
             std::thread::sleep(Duration::from_secs(60));
         }
@@ -59,11 +57,7 @@ fn child_entry() {
             let grandchild_ready = ready.with_extension("grandchild");
             let grandchild = spawn_test_process("ignore", &grandchild_ready);
             wait_file(&grandchild_ready);
-            std::fs::write(
-                &ready,
-                format!("{}\n{}", std::process::id(), grandchild.id()),
-            )
-            .unwrap();
+            std::fs::write(&ready, format!("{}\n{}", std::process::id(), grandchild.id())).unwrap();
             std::mem::forget(grandchild);
             std::thread::sleep(Duration::from_secs(60));
         }
@@ -72,11 +66,7 @@ fn child_entry() {
             let grandchild_ready = ready.with_extension("grandchild");
             let grandchild = spawn_test_process("sleep", &grandchild_ready);
             wait_file(&grandchild_ready);
-            std::fs::write(
-                &ready,
-                format!("{}\n{}", std::process::id(), grandchild.id()),
-            )
-            .unwrap();
+            std::fs::write(&ready, format!("{}\n{}", std::process::id(), grandchild.id())).unwrap();
             std::mem::forget(grandchild);
         }
         "handle-check" => {
@@ -96,9 +86,7 @@ fn child_entry() {
                 let mut flags = 0u32;
                 if unsafe { GetHandleInformation(handle, &mut flags) } != 0 {
                     let mut buf = [0u16; 1024];
-                    let n = unsafe {
-                        GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, 0)
-                    };
+                    let n = unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, 0) };
                     if n > 0 && (n as usize) < buf.len() {
                         let path = String::from_utf16_lossy(&buf[..n as usize]);
                         let expected = std::env::var("PROCESSCTL_TEST_SENTINEL_PATH").unwrap();
@@ -112,8 +100,7 @@ fn child_entry() {
                     // n == 0 (not a file handle / error) or truncated (path longer
                     // than any temp sentinel): the slot holds something else — closed.
                 }
-                std::fs::write(std::env::var_os("PROCESSCTL_TEST_READY").unwrap(), verdict)
-                    .unwrap();
+                std::fs::write(std::env::var_os("PROCESSCTL_TEST_READY").unwrap(), verdict).unwrap();
             }
         }
         "nested-supervisor" => {
@@ -130,11 +117,7 @@ fn child_entry() {
         "stdin-check" => {
             std::fs::write(
                 std::env::var_os("PROCESSCTL_TEST_READY").unwrap(),
-                if stdin_is_safe_eof() {
-                    "closed"
-                } else {
-                    "leaked"
-                },
+                if stdin_is_safe_eof() { "closed" } else { "leaked" },
             )
             .unwrap();
         }
@@ -176,10 +159,8 @@ fn child_entry() {
                 let three_error = std::io::Error::last_os_error().raw_os_error();
                 let four = unsafe { libc::fcntl(4, libc::F_GETFD) };
                 let four_error = std::io::Error::last_os_error().raw_os_error();
-                let closed = three < 0
-                    && three_error == Some(libc::EBADF)
-                    && four < 0
-                    && four_error == Some(libc::EBADF);
+                let closed =
+                    three < 0 && three_error == Some(libc::EBADF) && four < 0 && four_error == Some(libc::EBADF);
                 std::fs::write(
                     std::env::var_os("PROCESSCTL_TEST_READY").unwrap(),
                     if closed { "closed" } else { "open" },
@@ -188,8 +169,7 @@ fn child_entry() {
             }
         }
         "supervisor-crash" => {
-            let supervisor_ready =
-                PathBuf::from(std::env::var_os("PROCESSCTL_TEST_SUPERVISOR_READY").unwrap());
+            let supervisor_ready = PathBuf::from(std::env::var_os("PROCESSCTL_TEST_SUPERVISOR_READY").unwrap());
             let tree_ready = PathBuf::from(std::env::var_os("PROCESSCTL_TEST_TREE_READY").unwrap());
             let mut owned = OwnedChild::spawn(spec("tree", &tree_ready)).unwrap();
             wait_file(&tree_ready);
@@ -395,8 +375,7 @@ fn private_stdin_bytes_are_delivered_without_argv_or_environment() {
     protect_test_harness();
     let dir = test_dir("stdin-bytes");
     let ready = dir.join("ready");
-    let mut child =
-        OwnedChild::spawn_with_stdin_bytes(spec("stdin-bytes", &ready), b"private\n").unwrap();
+    let mut child = OwnedChild::spawn_with_stdin_bytes(spec("stdin-bytes", &ready), b"private\n").unwrap();
     wait_file(&ready);
     assert_eq!(std::fs::read(&ready).unwrap(), b"private\n");
     while child.try_wait().unwrap().is_none() {
@@ -461,8 +440,7 @@ fn initial_state_publish_survives_process_crash_without_placeholder() {
         .collect();
     assert_eq!(temps.len(), 1);
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&temps[0]).unwrap()).unwrap()
-            ["run_id"],
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&temps[0]).unwrap()).unwrap()["run_id"],
         "crash-run"
     );
     crate::state::validate_private_test_path(&temps[0]).unwrap();
@@ -536,10 +514,7 @@ fn direct_process_without_borrower_pipe_observes_no_inherited_lease() {
 fn spec(mode: &str, ready: &Path) -> SpawnSpec {
     let mut env = BTreeMap::new();
     env.insert(OsString::from("PROCESSCTL_TEST_MODE"), OsString::from(mode));
-    env.insert(
-        OsString::from("PROCESSCTL_TEST_READY"),
-        ready.as_os_str().to_owned(),
-    );
+    env.insert(OsString::from("PROCESSCTL_TEST_READY"), ready.as_os_str().to_owned());
     for key in ["PATH", "SystemRoot"] {
         if let Some(value) = std::env::var_os(key) {
             env.insert(OsString::from(key), value);
@@ -590,8 +565,7 @@ fn policy(graceful_timeout: Duration) -> ShutdownPolicy {
 
 fn test_dir(name: &str) -> PathBuf {
     let unique = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("processctl-{name}-{}-{unique}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("processctl-{name}-{}-{unique}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -599,11 +573,7 @@ fn test_dir(name: &str) -> PathBuf {
 fn wait_file(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {}",
-            path.display()
-        );
+        assert!(Instant::now() < deadline, "timed out waiting for {}", path.display());
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -627,17 +597,9 @@ fn wait_dead(pid: u32) {
 #[cfg(windows)]
 fn process_alive(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION};
     const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
-    let handle = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE_ACCESS,
-            0,
-            pid,
-        )
-    };
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE_ACCESS, 0, pid) };
     if handle.is_null() {
         return false;
     }
@@ -672,16 +634,7 @@ fn stdin_is_safe_eof() -> bool {
     }
     let mut byte = 0u8;
     let mut read = 0;
-    (unsafe {
-        ReadFile(
-            handle,
-            (&raw mut byte).cast(),
-            1,
-            &mut read,
-            std::ptr::null_mut(),
-        )
-    }) != 0
-        && read == 0
+    (unsafe { ReadFile(handle, (&raw mut byte).cast(), 1, &mut read, std::ptr::null_mut()) }) != 0 && read == 0
 }
 
 #[cfg(windows)]

@@ -39,9 +39,9 @@ mod route_pattern;
 
 pub use client_ip::{client_ip, parse_cidrs};
 pub use layer::{HttpLayer, LAYER_SLOT};
-pub use limiter::{bucket_key, IpLimiter};
 #[doc(hidden)]
 pub use limiter::table_saturation_collector;
+pub use limiter::{bucket_key, IpLimiter};
 pub use middleware::mount;
 pub use readiness::{ReadyCheck, READINESS_SLOT};
 pub use route_pattern::RoutePattern;

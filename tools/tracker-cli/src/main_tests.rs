@@ -13,7 +13,11 @@ fn help_on_a_prefix_lists_every_command_under_it() {
     for argv in [&["help", "mr"][..], &["mr", "--help"], &["mr", "-h"]] {
         let (code, out, err) = run_cli(argv);
         assert_eq!((code, err.as_str()), (0, ""), "{argv:?}");
-        assert!(out.lines().all(|line| line.starts_with("  mr ") || line.starts_with("   ")), "{argv:?}: {out}");
+        assert!(
+            out.lines()
+                .all(|line| line.starts_with("  mr ") || line.starts_with("   ")),
+            "{argv:?}: {out}"
+        );
         for command in ["  mr list ", "  mr create ", "  mr merge ", "  mr ready|close|reopen "] {
             assert!(out.contains(command), "{argv:?} misses {command}: {out}");
         }
@@ -36,7 +40,14 @@ fn help_on_one_command_prints_it_with_its_continuation_lines() {
 
 #[test]
 fn help_after_a_double_dash_is_passed_on() {
-    let args = args::parse(&["lore".into(), "--".into(), "commit".into(), "--help".into(), "-h".into()]).unwrap();
+    let args = args::parse(&[
+        "lore".into(),
+        "--".into(),
+        "commit".into(),
+        "--help".into(),
+        "-h".into(),
+    ])
+    .unwrap();
     assert!(!args.help);
     assert_eq!(args.words, ["lore", "commit", "--help", "-h"]);
     // Before the `--` it is help for the words before it.
@@ -55,7 +66,12 @@ fn help_on_unknown_words_prints_the_command_list_and_exits_2() {
     for argv in [&["help", "mr", "nope"][..], &["nope", "--help"]] {
         let (code, out, err) = run_cli(argv);
         assert_eq!((code, out.as_str()), (EXIT_USAGE, ""), "{argv:?}");
-        let words = argv.iter().filter(|word| !["help", "--help"].contains(word)).copied().collect::<Vec<_>>().join(" ");
+        let words = argv
+            .iter()
+            .filter(|word| !["help", "--help"].contains(word))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(err.starts_with(&format!("tracker: no command `{words}`")), "{err}");
         assert!(err.contains("  mr create ") && err.contains("  unlink "), "{err}");
         assert!(!err.contains("Writes name the user"), "the prose after the list: {err}");

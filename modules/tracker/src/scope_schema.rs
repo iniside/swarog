@@ -27,7 +27,6 @@ BEGIN
 END;
 $$;"#;
 
-
 /// No row is `trackerapi::DEFAULT_SCOPE_MODE`; a NULL `updated_by` is a purged user.
 pub(crate) const PROJECT_SCOPE_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS tracker.project_scope (

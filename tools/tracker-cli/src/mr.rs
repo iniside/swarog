@@ -23,7 +23,9 @@ const PAGE_LIMIT: i64 = 100;
 pub fn repository(args: &Args, session: &Session) -> Result<String, Fail> {
     if let Some(repo) = args.value("repo")? {
         if args.value("project")?.is_some() {
-            return Err(Fail::usage("--repo and --project name the repository twice: pass one of them"));
+            return Err(Fail::usage(
+                "--repo and --project name the repository twice: pass one of them",
+            ));
         }
         return Ok(repo.to_string());
     }
@@ -34,7 +36,9 @@ pub fn repository(args: &Args, session: &Session) -> Result<String, Fail> {
 pub fn project_repository(session: &Session, key: &str) -> Result<String, Fail> {
     let project = projects::call(session, key, route("tracker.get"), &json!({}))?;
     match project["repository"].as_str().unwrap_or_default() {
-        "" => Err(Fail::usage(format!("project {key} links no repository: pass --repo <id>"))),
+        "" => Err(Fail::usage(format!(
+            "project {key} links no repository: pass --repo <id>"
+        ))),
         repository => Ok(repository.to_string()),
     }
 }
@@ -47,7 +51,9 @@ fn list_state(args: &Args) -> Result<&'static str, Fail> {
         "merged" => Ok("merged"),
         "closed" => Ok("closed"),
         "all" => Ok(""),
-        other => Err(Fail::usage(format!("`--state {other}`: expected open, draft, merged, closed or all"))),
+        other => Err(Fail::usage(format!(
+            "`--state {other}`: expected open, draft, merged, closed or all"
+        ))),
     }
 }
 
@@ -58,7 +64,11 @@ fn text(value: &Value, name: &str) -> String {
 /// `open`, or `draft` for an open draft, else the stored state.
 fn shown_state(merge_request: &Value) -> String {
     let state = text(merge_request, "state");
-    if state == "open" && merge_request["draft"].as_i64().unwrap_or(0) != 0 { "draft".into() } else { state }
+    if state == "open" && merge_request["draft"].as_i64().unwrap_or(0) != 0 {
+        "draft".into()
+    } else {
+        state
+    }
 }
 
 /// Every page of `review.list` for one repository and state.
@@ -78,7 +88,11 @@ fn list_all(session: &Session, repository: &str, state: &str) -> Result<Vec<Valu
 }
 
 pub(crate) fn get(session: &Session, id: &str, cursor: &str, limit: i64) -> Result<Value, Fail> {
-    session.call(route("review.get"), &[("id", id)], Some(&json!({ "cursor": cursor, "limit": limit })))
+    session.call(
+        route("review.get"),
+        &[("id", id)],
+        Some(&json!({ "cursor": cursor, "limit": limit })),
+    )
 }
 
 /// `tracker mr list`: every page of `review.list`, each open merge request with its approvals at the
@@ -94,7 +108,11 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let mut listed = Vec::new();
     for mut item in items {
         let approvals = if text(&item, "state") == "open" {
-            Some(get(&session, &text(&item, "id"), "", 1)?["approvals"].as_i64().unwrap_or(0))
+            Some(
+                get(&session, &text(&item, "id"), "", 1)?["approvals"]
+                    .as_i64()
+                    .unwrap_or(0),
+            )
         } else {
             None
         };
@@ -110,8 +128,17 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         item["approvals"] = approvals.map_or(Value::Null, Value::from);
         listed.push(item);
     }
-    let rendered = if lines.is_empty() { "no merge requests".to_string() } else { lines.join("\n") };
-    emit(ctx, out, &rendered, &json!({ "repository": repository, "items": listed }))
+    let rendered = if lines.is_empty() {
+        "no merge requests".to_string()
+    } else {
+        lines.join("\n")
+    };
+    emit(
+        ctx,
+        out,
+        &rendered,
+        &json!({ "repository": repository, "items": listed }),
+    )
 }
 
 /// `tracker mr show <id>`: the merge request, its reviewers, open threads (every comment page read) and the
@@ -132,20 +159,33 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         }
         cursor = next;
     }
-    let open_threads =
-        comments.iter().filter(|comment| text(comment, "thread_root").is_empty() && comment["resolved"].as_i64().unwrap_or(0) == 0).count();
+    let open_threads = comments
+        .iter()
+        .filter(|comment| text(comment, "thread_root").is_empty() && comment["resolved"].as_i64().unwrap_or(0) == 0)
+        .count();
     view["comments"] = Value::from(comments);
     view["next_cursor"] = Value::from("");
     view["open_threads"] = Value::from(open_threads);
 
     let merge_request = &view["merge_request"];
     let mut lines = vec![
-        format!("!{}  {}", merge_request["number"].as_i64().unwrap_or(0), text(merge_request, "title")),
+        format!(
+            "!{}  {}",
+            merge_request["number"].as_i64().unwrap_or(0),
+            text(merge_request, "title")
+        ),
         format!("id  {}", text(merge_request, "id")),
-        format!("branches  {} -> {}", text(merge_request, "source_branch"), text(merge_request, "target_branch")),
+        format!(
+            "branches  {} -> {}",
+            text(merge_request, "source_branch"),
+            text(merge_request, "target_branch")
+        ),
         format!("state  {}", shown_state(merge_request)),
         format!("source head  {}", text(merge_request, "source_head")),
-        format!("approvals  {} at the current head", view["approvals"].as_i64().unwrap_or(0)),
+        format!(
+            "approvals  {} at the current head",
+            view["approvals"].as_i64().unwrap_or(0)
+        ),
     ];
     let reviewers = view["reviewers"].as_array().cloned().unwrap_or_default();
     if reviewers.is_empty() {
@@ -169,18 +209,40 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         }
     }
     lines.push(format!("open threads  {open_threads}"));
-    lines.push(format!("merge allowed  {}", if view["merge_allowed"].as_bool().unwrap_or(false) { "yes" } else { "no" }));
-    for blocker in view["merge_blockers"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    lines.push(format!(
+        "merge allowed  {}",
+        if view["merge_allowed"].as_bool().unwrap_or(false) {
+            "yes"
+        } else {
+            "no"
+        }
+    ));
+    for blocker in view["merge_blockers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         lines.push(format!("  blocker: {blocker}"));
     }
     if !text(&view, "override_head").is_empty() {
-        lines.push(format!("override  at {}: {}", text(&view, "override_head"), text(&view, "override_reason")));
+        lines.push(format!(
+            "override  at {}: {}",
+            text(&view, "override_head"),
+            text(&view, "override_reason")
+        ));
     }
     emit(ctx, out, &lines.join("\n"), &view)
 }
 
 fn rules_text(repository: &str, rules: &Value) -> String {
-    let on = |name: &str| if rules[name].as_bool().unwrap_or(false) { "on" } else { "off" };
+    let on = |name: &str| {
+        if rules[name].as_bool().unwrap_or(false) {
+            "on"
+        } else {
+            "off"
+        }
+    };
     format!(
         "repository  {repository}\nreview  {}\nround limit  {}\napprovals  {}\noverride  {}\nrevision  {}",
         on("review_required"),
@@ -202,7 +264,12 @@ pub fn rules(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let session = Session::open(ctx)?;
     let repository = repository(args, &session)?;
     let rules = read_rules(&session, &repository)?;
-    emit(ctx, out, &rules_text(&repository, &rules), &json!({ "repository": repository, "rules": rules }))
+    emit(
+        ctx,
+        out,
+        &rules_text(&repository, &rules),
+        &json!({ "repository": repository, "rules": rules }),
+    )
 }
 
 /// `--name on|off`.
@@ -225,7 +292,9 @@ pub fn set_rules(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     let approvals = args::int(args, "approvals")?;
     let override_allowed = switch(args, "override")?;
     if review.is_none() && round_limit.is_none() && approvals.is_none() && override_allowed.is_none() {
-        return Err(Fail::usage("nothing to set: pass --review, --round-limit, --approvals or --override"));
+        return Err(Fail::usage(
+            "nothing to set: pass --review, --round-limit, --approvals or --override",
+        ));
     }
     let session = own_session(ctx)?;
     let repository = repository(args, &session)?;
@@ -238,8 +307,17 @@ pub fn set_rules(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
         "override_allowed": override_allowed.unwrap_or(shown["override_allowed"].as_bool().unwrap_or(true)),
         "revision": revision,
     });
-    let written = session.call(route("review.setRules"), &[("id", &repository)], Some(&json!({ "rules": rules, "revision": revision })))?;
-    emit(ctx, out, &rules_text(&repository, &written), &json!({ "repository": repository, "rules": written }))
+    let written = session.call(
+        route("review.setRules"),
+        &[("id", &repository)],
+        Some(&json!({ "rules": rules, "revision": revision })),
+    )?;
+    emit(
+        ctx,
+        out,
+        &rules_text(&repository, &written),
+        &json!({ "repository": repository, "rules": written }),
+    )
 }
 
 /// One merge request as a line: id, number, branches and state (decision 6: both id and number).
@@ -273,10 +351,14 @@ pub(crate) fn file_arg(args: &Args, name: &str) -> Result<Option<String>, Fail> 
         None => Ok(None),
         Some("-") => {
             let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text).map_err(|err| Fail::failed(format!("stdin: {err}")))?;
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|err| Fail::failed(format!("stdin: {err}")))?;
             Ok(Some(text))
         }
-        Some(path) => std::fs::read_to_string(path).map(Some).map_err(|err| Fail::failed(format!("{path}: {err}"))),
+        Some(path) => std::fs::read_to_string(path)
+            .map(Some)
+            .map_err(|err| Fail::failed(format!("{path}: {err}"))),
     }
 }
 
@@ -287,9 +369,13 @@ const HEAD_MOVED: &str = "the merge request moved on; review the new head";
 /// A Conflict from a write that took the head `mr show` printed: the merge request moved on.
 fn head_conflict(fail: Fail, id: &str) -> Fail {
     match fail {
-        Fail::Failed { status: Some(409), message } if message.contains(HEAD_MOVED) => {
-            Fail::Failed { status: Some(409), message: format!("{message} (`tracker mr show {id}` prints the current source head)") }
-        }
+        Fail::Failed {
+            status: Some(409),
+            message,
+        } if message.contains(HEAD_MOVED) => Fail::Failed {
+            status: Some(409),
+            message: format!("{message} (`tracker mr show {id}` prints the current source head)"),
+        },
         other => other,
     }
 }
@@ -305,21 +391,42 @@ fn open_draft(session: &Session, repository: &str, source: &str, target: &str) -
 /// reviewers when any are given (none leaves the draft's own), and ready unless `draft`. `edit` is author
 /// only; a refusal is passed through with the draft and its author as facts, before anything changes.
 /// `draft` true leaves the request as it is (a draft stays one, a ready request is not made ready again).
-pub(crate) fn adopt(session: &Session, found: &Value, title: &str, description: &str, reviewers: &[&str], draft: bool) -> Result<Value, Fail> {
+pub(crate) fn adopt(
+    session: &Session,
+    found: &Value,
+    title: &str,
+    description: &str,
+    reviewers: &[&str],
+    draft: bool,
+) -> Result<Value, Fail> {
     let id = text(found, "id");
-    let edited = session.call(route("review.edit"), &[("id", &id)], Some(&json!({ "title": title, "description": description })));
+    let edited = session.call(
+        route("review.edit"),
+        &[("id", &id)],
+        Some(&json!({ "title": title, "description": description })),
+    );
     let edited = match edited {
         Ok(edited) => edited,
-        Err(Fail::Failed { status: Some(403), message }) => {
+        Err(Fail::Failed {
+            status: Some(403),
+            message,
+        }) => {
             return Err(Fail::Failed {
                 status: Some(403),
-                message: format!("draft {id} by {}: review.edit refused: {message}", text(found, "author_handle")),
+                message: format!(
+                    "draft {id} by {}: review.edit refused: {message}",
+                    text(found, "author_handle")
+                ),
             })
         }
         Err(fail) => return Err(fail),
     };
     if !reviewers.is_empty() {
-        session.call(route("review.setReviewers"), &[("id", &id)], Some(&json!({ "reviewers": reviewers })))?;
+        session.call(
+            route("review.setReviewers"),
+            &[("id", &id)],
+            Some(&json!({ "reviewers": reviewers })),
+        )?;
     }
     if draft {
         return Ok(edited);
@@ -341,7 +448,16 @@ pub struct Open<'a> {
 /// first push of a branch opens one) so the create does not hit `OPEN_EXISTS`. A create that still
 /// meets it (the auto-open landed in between) adopts once more.
 pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
-    args.only(&["repo", "project", "source", "target", "title", "description-file", "draft", "reviewer"])?;
+    args.only(&[
+        "repo",
+        "project",
+        "source",
+        "target",
+        "title",
+        "description-file",
+        "draft",
+        "reviewer",
+    ])?;
     args::no_words(rest)?;
     let source = args.require("source")?;
     let target = args.require("target")?;
@@ -391,7 +507,8 @@ pub fn open(
     } = *wanted;
     let [source, target] = branch_ids(ctx, runner, repository, [wanted.source, wanted.target])?;
     let (source, target) = (source.as_str(), target.as_str());
-    let adopt_found = |found: Value| -> Result<Value, Fail> { adopt(session, &found, title, description, reviewers, draft) };
+    let adopt_found =
+        |found: Value| -> Result<Value, Fail> { adopt(session, &found, title, description, reviewers, draft) };
     let opened = match open_draft(session, repository, source, target)? {
         Some(found) => (adopt_found(found)?, true),
         None => {
@@ -402,10 +519,12 @@ pub fn open(
             match session.call(route("review.create"), &[], Some(&body)) {
                 Ok(created) => (created, false),
                 // create's only Conflict is OPEN_EXISTS (`reviewapi::User::create`).
-                Err(conflict @ Fail::Failed { status: Some(409), .. }) => match open_draft(session, repository, source, target)? {
-                    Some(found) => (adopt_found(found)?, true),
-                    None => return Err(conflict),
-                },
+                Err(conflict @ Fail::Failed { status: Some(409), .. }) => {
+                    match open_draft(session, repository, source, target)? {
+                        Some(found) => (adopt_found(found)?, true),
+                        None => return Err(conflict),
+                    }
+                }
                 Err(fail) => return Err(fail),
             }
         }
@@ -419,7 +538,11 @@ fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str;
     if branches.iter().all(|branch| is_lore_id(branch)) {
         return Ok(branches.map(str::to_string));
     }
-    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let steps = LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    };
     let (code, status) = steps.capture(&["status"])?;
     if code != 0 {
         return Err(Fail::usage(format!(
@@ -428,7 +551,10 @@ fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str;
     }
     let copy = repository_line(&status);
     if copy.as_deref() != Some(repository) {
-        let here = copy.map_or_else(|| "no Lore working copy".to_string(), |copy| format!("a working copy of repository {copy}"));
+        let here = copy.map_or_else(
+            || "no Lore working copy".to_string(),
+            |copy| format!("a working copy of repository {copy}"),
+        );
         return Err(Fail::usage(format!(
             "branch names resolve only in a working copy of repository {repository}, and the current directory is {here}: pass --source and --target as branch ids (32 lowercase hex)"
         )));
@@ -474,10 +600,17 @@ pub fn edit(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
         (Some(title), Some(description)) => (title.to_string(), description),
         (title, description) => {
             let stored = &get(&session, id, "", 1)?["merge_request"];
-            (title.map_or_else(|| text(stored, "title"), str::to_string), description.unwrap_or_else(|| text(stored, "description")))
+            (
+                title.map_or_else(|| text(stored, "title"), str::to_string),
+                description.unwrap_or_else(|| text(stored, "description")),
+            )
         }
     };
-    let merge_request = session.call(route("review.edit"), &[("id", id)], Some(&json!({ "title": title, "description": description })))?;
+    let merge_request = session.call(
+        route("review.edit"),
+        &[("id", id)],
+        Some(&json!({ "title": title, "description": description })),
+    )?;
     emit(ctx, out, &merge_request_line(&merge_request), &merge_request)
 }
 
@@ -486,12 +619,30 @@ pub fn reviewers(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
     args.only(&[])?;
     let (id, handles) = match rest {
         [id, handles @ ..] if !handles.is_empty() => (*id, handles),
-        _ => return Err(Fail::usage("expected a merge request id and one or more reviewer handles")),
+        _ => {
+            return Err(Fail::usage(
+                "expected a merge request id and one or more reviewer handles",
+            ))
+        }
     };
     let session = own_session(ctx)?;
-    let set = session.call(route("review.setReviewers"), &[("id", id)], Some(&json!({ "reviewers": handles })))?;
-    let names: Vec<String> = set.as_array().into_iter().flatten().map(|reviewer| text(reviewer, "handle")).collect();
-    emit(ctx, out, &format!("reviewers  {}", names.join(", ")), &json!({ "id": id, "reviewers": set }))
+    let set = session.call(
+        route("review.setReviewers"),
+        &[("id", id)],
+        Some(&json!({ "reviewers": handles })),
+    )?;
+    let names: Vec<String> = set
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|reviewer| text(reviewer, "handle"))
+        .collect();
+    emit(
+        ctx,
+        out,
+        &format!("reviewers  {}", names.join(", ")),
+        &json!({ "id": id, "reviewers": set }),
+    )
 }
 
 /// `tracker mr comment <id> [--file f [--line l [--side old|new]]] <body>`: a line comment is on the new
@@ -526,8 +677,17 @@ pub fn resolve(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         return Err(Fail::usage("expected a merge request id and a comment id"));
     };
     let session = own_session(ctx)?;
-    session.call(route("review.resolve"), &[("id", id)], Some(&json!({ "comment_id": comment_id })))?;
-    emit(ctx, out, &format!("resolved {comment_id}"), &json!({ "id": id, "comment_id": comment_id, "resolved": true }))
+    session.call(
+        route("review.resolve"),
+        &[("id", id)],
+        Some(&json!({ "comment_id": comment_id })),
+    )?;
+    emit(
+        ctx,
+        out,
+        &format!("resolved {comment_id}"),
+        &json!({ "id": id, "comment_id": comment_id, "resolved": true }),
+    )
 }
 
 /// `tracker mr approve <id> --head <h> [body]`.
@@ -543,7 +703,9 @@ pub fn approve(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
 /// `tracker mr request-changes <id> --head <h> <body>`.
 pub fn request_changes(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     let [id, body] = rest else {
-        return Err(Fail::usage("expected a merge request id and the body saying what to change"));
+        return Err(Fail::usage(
+            "expected a merge request id and the body saying what to change",
+        ));
     };
     verdict(ctx, args, id, "request_changes", body, out)
 }
@@ -563,10 +725,19 @@ pub(crate) fn head_moved(fail: &Fail) -> bool {
 
 /// The verdict (`approve` or `request_changes`) at `head`; `review pass|reject` calls it with the head its
 /// session saved.
-pub(crate) fn give_verdict(ctx: &Ctx, id: &str, verdict: &str, body: &str, head: &str, out: &mut dyn Write) -> Result<(), Fail> {
+pub(crate) fn give_verdict(
+    ctx: &Ctx,
+    id: &str,
+    verdict: &str,
+    body: &str,
+    head: &str,
+    out: &mut dyn Write,
+) -> Result<(), Fail> {
     let session = own_session(ctx)?;
     let request = json!({ "verdict": verdict, "body": body, "head": head });
-    let reviewer = session.call(route("review.review"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;
+    let reviewer = session
+        .call(route("review.review"), &[("id", id)], Some(&request))
+        .map_err(|fail| head_conflict(fail, id))?;
     let rendered = format!(
         "{}  {}  at {}  round {}",
         text(&reviewer, "handle"),
@@ -602,7 +773,17 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
         None => lore::claim_model(&session, task)?,
     };
     let view = allowed(&session, id, get(&session, id, "", 1)?, reason)?;
-    let merged = merge_view(ctx, runner, &view, &Signature { task, agent, model: &model }).map_err(MergeStop::into_fail)?;
+    let merged = merge_view(
+        ctx,
+        runner,
+        &view,
+        &Signature {
+            task,
+            agent,
+            model: &model,
+        },
+    )
+    .map_err(MergeStop::into_fail)?;
     let rendered = format!(
         "merged {} into {} at {} and pushed; review marks !{} merged when the push arrives",
         merged.source,
@@ -610,7 +791,12 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
         merged.revision,
         view["merge_request"]["number"].as_i64().unwrap_or(0)
     );
-    emit(ctx, out, &rendered, &json!({ "id": id, "source": merged.source, "target": merged.target, "source_head": merged.head, "merged": merged.revision }))
+    emit(
+        ctx,
+        out,
+        &rendered,
+        &json!({ "id": id, "source": merged.source, "target": merged.target, "source_head": merged.head, "merged": merged.revision }),
+    )
 }
 
 /// The `review.get` view of request `id` once it may merge: with `reason`, a blocked view is overridden at the head
@@ -620,11 +806,18 @@ pub(crate) fn allowed(session: &Session, id: &str, mut view: Value, reason: Opti
     if let (Some(reason), true) = (reason, blocked) {
         let head = text(&view["merge_request"], "source_head");
         let request = json!({ "head": head, "reason": reason });
-        session.call(route("review.overrideReview"), &[("id", id)], Some(&request)).map_err(|fail| head_conflict(fail, id))?;
+        session
+            .call(route("review.overrideReview"), &[("id", id)], Some(&request))
+            .map_err(|fail| head_conflict(fail, id))?;
         view = get(session, id, "", 1)?;
     }
     if !view["merge_allowed"].as_bool().unwrap_or(false) {
-        let blockers: Vec<&str> = view["merge_blockers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let blockers: Vec<&str> = view["merge_blockers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         return Err(Fail::failed(format!("merge not allowed: {}", blockers.join("; "))));
     }
     Ok(view)
@@ -644,9 +837,14 @@ pub(crate) struct Merged {
 pub(crate) enum MergeStop {
     Failed(Fail),
     /// The merge left the target at `before`.
-    Conflict { target: String, before: String },
+    Conflict {
+        target: String,
+        before: String,
+    },
     /// `lore push` exited `code` after the merge was committed.
-    Push { code: i32 },
+    Push {
+        code: i32,
+    },
 }
 
 impl From<Fail> for MergeStop {
@@ -660,19 +858,32 @@ impl MergeStop {
     pub(crate) fn into_fail(self) -> Fail {
         match self {
             MergeStop::Failed(fail) => fail,
-            MergeStop::Conflict { target, before } => {
-                Fail::failed(format!("merge has conflicts: resolve, commit, then tracker lore -- push ({target} is still at {before})"))
-            }
+            MergeStop::Conflict { target, before } => Fail::failed(format!(
+                "merge has conflicts: resolve, commit, then tracker lore -- push ({target} is still at {before})"
+            )),
             MergeStop::Push { code } => stopped(&["push"], code),
         }
     }
 }
 
 /// Merges the source of the allowed request `view` into its target in the working copy, signed with `signature`, and pushes.
-pub(crate) fn merge_view(ctx: &Ctx, runner: &dyn Runner, view: &Value, signature: &Signature) -> Result<Merged, MergeStop> {
+pub(crate) fn merge_view(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    view: &Value,
+    signature: &Signature,
+) -> Result<Merged, MergeStop> {
     let merge_request = &view["merge_request"];
-    let (source, target, head) = (text(merge_request, "source_branch"), text(merge_request, "target_branch"), text(merge_request, "source_head"));
-    let steps = LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? };
+    let (source, target, head) = (
+        text(merge_request, "source_branch"),
+        text(merge_request, "target_branch"),
+        text(merge_request, "source_head"),
+    );
+    let steps = LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    };
     let (local, source_name) = steps.info(&source)?;
     if local != head {
         return Err(Fail::failed(format!(
@@ -682,21 +893,37 @@ pub(crate) fn merge_view(ctx: &Ctx, runner: &dyn Runner, view: &Value, signature
     }
     steps.run(&["branch", "switch", &target])?;
     let before = steps.latest(&target)?;
-    let message = merge_message(source_name.as_deref().unwrap_or(&source), &text(merge_request, "title"), &text(merge_request, "description"), signature);
+    let message = merge_message(
+        source_name.as_deref().unwrap_or(&source),
+        &text(merge_request, "title"),
+        &text(merge_request, "description"),
+        signature,
+    );
     steps.run(&["branch", "merge", "start", &source, "--message", &message])?;
     let after = steps.latest(&target)?;
     if after == before {
         return Err(MergeStop::Conflict { target, before });
     }
     match steps.run_code(&["push"])? {
-        0 => Ok(Merged { source, target, head, revision: after, message }),
+        0 => Ok(Merged {
+            source,
+            target,
+            head,
+            revision: after,
+            message,
+        }),
         code => Err(MergeStop::Push { code }),
     }
 }
 
 /// The id of branch `name` in the Lore working copy of the current directory; none when it has no such branch.
 pub fn branch_id(ctx: &Ctx, runner: &dyn Runner, name: &str) -> Result<Option<String>, Fail> {
-    LoreSteps { runner, program: lore::program(ctx), token: lore::token(ctx)? }.find(name)
+    LoreSteps {
+        runner,
+        program: lore::program(ctx),
+        token: lore::token(ctx)?,
+    }
+    .find(name)
 }
 
 /// The repository id of the `Repository <id>` line `lore status` prints first, its colour codes removed.
@@ -704,7 +931,11 @@ fn repository_line(output: &str) -> Option<String> {
     output
         .lines()
         .map(without_escapes)
-        .find_map(|line| line.trim().strip_prefix("Repository ").map(|value| value.trim().to_string()))
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("Repository ")
+                .map(|value| value.trim().to_string())
+        })
         .filter(|value| is_lore_id(value))
 }
 
@@ -724,14 +955,21 @@ pub(crate) struct Signature<'a> {
 /// the revision's message.
 fn merge_message(source: &str, title: &str, description: &str, signature: &Signature) -> String {
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut message = if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") };
+    let mut message = if title.is_empty() {
+        format!("Merge {source}")
+    } else {
+        format!("Merge {source}: {title}")
+    };
     let description = description.replace("\r\n", "\n");
     let description = description.trim();
     if !description.is_empty() {
         message.push_str("\n\n");
         message.push_str(description);
     }
-    message.push_str(&format!("\n\nTask: {}\nAgent: {}\nModel: {}", signature.task, signature.agent, signature.model));
+    message.push_str(&format!(
+        "\n\nTask: {}\nAgent: {}\nModel: {}",
+        signature.task, signature.agent, signature.model
+    ));
     message
 }
 

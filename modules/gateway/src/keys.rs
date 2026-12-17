@@ -47,7 +47,10 @@ struct CacheEntry {
     sequence: u64,
 }
 
-struct CacheState { entries: HashMap<String, CacheEntry>, sequence: u64 }
+struct CacheState {
+    entries: HashMap<String, CacheEntry>,
+    sequence: u64,
+}
 struct FlightState {
     locks: HashMap<String, (Weak<tokio::sync::Mutex<()>>, u64)>,
     sequence: u64,
@@ -191,7 +194,10 @@ impl KeyVerifier for AllowAllKeyVerifier {
                  production."
             );
         });
-        Ok(Some(KeyRecord { name: "dev-allow-all".to_string(), policy: "full".to_string() }))
+        Ok(Some(KeyRecord {
+            name: "dev-allow-all".to_string(),
+            policy: "full".to_string(),
+        }))
     }
 }
 
@@ -220,8 +226,15 @@ impl RealKeyVerifier {
         RealKeyVerifier {
             keys,
             ttl,
-            cache: Mutex::new(CacheState { entries: HashMap::new(), sequence: 0 }),
-            flights: Mutex::new(FlightState { locks: HashMap::new(), sequence: 0, misses: 0 }),
+            cache: Mutex::new(CacheState {
+                entries: HashMap::new(),
+                sequence: 0,
+            }),
+            flights: Mutex::new(FlightState {
+                locks: HashMap::new(),
+                sequence: 0,
+                misses: 0,
+            }),
             global: Arc::new(tokio::sync::Semaphore::new(KEY_LOOKUP_MAX_IN_FLIGHT)),
         }
     }
@@ -242,9 +255,13 @@ impl RealKeyVerifier {
     fn insert(&self, key: &str, record: Option<KeyRecord>) {
         let now = Instant::now();
         let mut cache = self.cache.lock().unwrap();
-        cache.entries.retain(|_, entry| now.duration_since(entry.inserted_at) < self.ttl);
+        cache
+            .entries
+            .retain(|_, entry| now.duration_since(entry.inserted_at) < self.ttl);
         if cache.entries.len() >= KEY_CACHE_MAX_ENTRIES && !cache.entries.contains_key(key) {
-            if let Some(oldest) = cache.entries.iter()
+            if let Some(oldest) = cache
+                .entries
+                .iter()
                 .min_by_key(|(_, entry)| (entry.inserted_at, entry.sequence))
                 .map(|(key, _)| key.clone())
             {
@@ -253,7 +270,14 @@ impl RealKeyVerifier {
         }
         cache.sequence = cache.sequence.wrapping_add(1);
         let sequence = cache.sequence;
-        cache.entries.insert(key.to_string(), CacheEntry { record, inserted_at: now, sequence });
+        cache.entries.insert(
+            key.to_string(),
+            CacheEntry {
+                record,
+                inserted_at: now,
+                sequence,
+            },
+        );
     }
 
     fn flight(&self, key: &str) -> Option<Arc<tokio::sync::Mutex<()>>> {

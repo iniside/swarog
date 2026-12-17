@@ -102,14 +102,12 @@ pub type Handler = Arc<dyn Fn(Vec<u8>) -> BoxFuture<'static, HandlerResult> + Se
 /// adapters (Step 5) register through this so a remote operation's impl can see the
 /// gateway-verified user_id — edge forwards the raw string; the adapter turns it
 /// into an [`opsapi::Identity`].
-pub type IdentityHandler =
-    Arc<dyn Fn(Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;
+pub type IdentityHandler = Arc<dyn Fn(Option<String>, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;
 
 /// Like [`Handler`] but also receives the method name, so one prefix registration
 /// serves a whole family of methods under their original names — the natural shape
 /// for a gateway that byte-relays to a backend.
-pub type ForwardHandler =
-    Arc<dyn Fn(String, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;
+pub type ForwardHandler = Arc<dyn Fn(String, Vec<u8>) -> BoxFuture<'static, HandlerResult> + Send + Sync>;
 
 /// The registration builder. Register all handlers, then [`Server::listen`].
 pub struct Server {
@@ -198,9 +196,7 @@ impl Server {
     /// reserved name) is a loud boot failure, exactly the uniqueness contract every
     /// other registration obeys.
     pub fn register_describe(&mut self, manifest: opsapi::DescribeManifest) {
-        let bytes = Arc::new(
-            serde_json::to_vec(&manifest).expect("opsapi::DescribeManifest serializes to json"),
-        );
+        let bytes = Arc::new(serde_json::to_vec(&manifest).expect("opsapi::DescribeManifest serializes to json"));
         let h: Handler = Arc::new(move |_req: Vec<u8>| {
             let bytes = bytes.clone();
             Box::pin(async move { Ok((*bytes).clone()) }) as BoxFuture<'static, HandlerResult>
@@ -218,12 +214,7 @@ impl Server {
     /// a fresh `Server`, apply every contributed `EdgeReg`, and read the served
     /// method set without ever touching the network.
     pub fn methods(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .handlers
-            .keys()
-            .chain(self.id_handlers.keys())
-            .cloned()
-            .collect();
+        let mut out: Vec<String> = self.handlers.keys().chain(self.id_handlers.keys()).cloned().collect();
         out.sort();
         out
     }
@@ -234,8 +225,7 @@ impl Server {
     /// is valid immediately.
     pub fn listen(self, addr: SocketAddr, ca: &DevCA) -> Result<RunningServer, Error> {
         let server_cfg = ca.server_tls()?;
-        let qsc = QuicServerConfig::try_from(server_cfg)
-            .map_err(|e| Error::Tls(format!("quic server config: {e}")))?;
+        let qsc = QuicServerConfig::try_from(server_cfg).map_err(|e| Error::Tls(format!("quic server config: {e}")))?;
         let mut quinn_cfg = quinn::ServerConfig::with_crypto(Arc::new(qsc));
 
         // Explicit TransportConfig (same template as the client plane): the idle
@@ -250,8 +240,7 @@ impl Server {
         quinn_cfg.transport_config(Arc::new(transport));
 
         let (endpoint, quic_rt) =
-            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "internal", Role::Edge)
-                .map_err(Error::Io)?;
+            crate::quic_rt::bind_endpoint(addr, Some(quinn_cfg), "internal", Role::Edge).map_err(Error::Io)?;
         let local_addr = endpoint.local_addr().map_err(Error::Io)?;
 
         let dispatch = Arc::new(Dispatch {
@@ -301,7 +290,12 @@ impl Server {
             }
         });
 
-        Ok(RunningServer { endpoint, local_addr, shutdown, quic_rt })
+        Ok(RunningServer {
+            endpoint,
+            local_addr,
+            shutdown,
+            quic_rt,
+        })
     }
 }
 
@@ -363,7 +357,10 @@ impl ShutdownState {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.in_flight.fetch_add(1, Ordering::AcqRel);
         self.handles.lock().unwrap().insert(id, None);
-        InFlightGuard { state: self.clone(), id }
+        InFlightGuard {
+            state: self.clone(),
+            id,
+        }
     }
 
     /// Fills in the spawned task's abort handle for `id` — but ONLY if the id is
@@ -541,11 +538,7 @@ impl Dispatch {
             // `ResponseCode::UnknownMethod` — the internal Client classifies off that
             // field, not the message text. The prefixed message stays in `error` for
             // logs/debugging (`crate::UNKNOWN_METHOD_PREFIX` is now a formatter only).
-            return unknown_method_response(&format!(
-                "{} {:?}",
-                crate::UNKNOWN_METHOD_PREFIX,
-                req.method
-            ));
+            return unknown_method_response(&format!("{} {:?}", crate::UNKNOWN_METHOD_PREFIX, req.method));
         };
 
         match result {
@@ -557,9 +550,7 @@ impl Dispatch {
             // returns for the same input. Recognised by the marker TYPE only, so a
             // response-ENCODE failure (bare boxed error) falls through to the 5xx
             // arm below.
-            Err(e) if e.downcast_ref::<InvalidRequestBody>().is_some() => {
-                invalid_request_response(&e.to_string())
-            }
+            Err(e) if e.downcast_ref::<InvalidRequestBody>().is_some() => invalid_request_response(&e.to_string()),
             Err(e) => err_response(&e.to_string()),
         }
     }
@@ -690,7 +681,12 @@ pub(crate) fn ok_response(bytes: Vec<u8>) -> Response {
             Err(_) => return err_response("edge: handler produced non-JSON response"),
         }
     };
-    Response { ok: true, payload, error: None, code: None }
+    Response {
+        ok: true,
+        payload,
+        error: None,
+        code: None,
+    }
 }
 
 /// An ordinary handler/dispatch error reply. `code` is deliberately `None`: only a
@@ -701,7 +697,12 @@ pub(crate) fn ok_response(bytes: Vec<u8>) -> Response {
 /// response-ENCODE failure and the malformed-ENVELOPE branch — stays code-less and
 /// therefore `unavailable`/5xx at the caller's opsapi boundary.
 pub(crate) fn err_response(msg: &str) -> Response {
-    Response { ok: false, payload: None, error: Some(msg.to_string()), code: None }
+    Response {
+        ok: false,
+        payload: None,
+        error: Some(msg.to_string()),
+        code: None,
+    }
 }
 
 /// The ill-typed-request-body reply: same shape as [`err_response`] but stamped with

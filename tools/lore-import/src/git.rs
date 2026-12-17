@@ -140,8 +140,7 @@ impl Git {
             .position(|w| w == b"\n\n")
             .map(|i| (&raw[..i], &raw[i + 2..]))
             .unwrap_or((&raw[..], &raw[raw.len()..]));
-        let header = std::str::from_utf8(split.0)
-            .map_err(|_| anyhow!("commit {sha}: header is not UTF-8"))?;
+        let header = std::str::from_utf8(split.0).map_err(|_| anyhow!("commit {sha}: header is not UTF-8"))?;
         let mut parent = None;
         let mut author_date = None;
         for line in header.lines() {
@@ -164,7 +163,11 @@ impl Git {
             .map_err(|_| anyhow!("commit {sha}: message is not UTF-8"))?
             .to_string();
         let author_date = author_date.ok_or_else(|| anyhow!("commit {sha}: no author header"))?;
-        Ok(Commit { parent, message, author_date })
+        Ok(Commit {
+            parent,
+            message,
+            author_date,
+        })
     }
 
     /// The tree changes of `sha` against `parent`, all deletes first.
@@ -187,8 +190,7 @@ impl Git {
             let path = parts
                 .next()
                 .ok_or_else(|| anyhow!("commit {sha}: diff-tree entry without a path"))?;
-            let path = String::from_utf8(path.to_vec())
-                .map_err(|_| anyhow!("commit {sha}: a path is not UTF-8"))?;
+            let path = String::from_utf8(path.to_vec()).map_err(|_| anyhow!("commit {sha}: a path is not UTF-8"))?;
             // ":<old mode> <new mode> <old sha> <new sha> <status>"
             let f: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
             if f.len() != 5 {
@@ -201,7 +203,10 @@ impl Git {
             }
             match f[4] {
                 "D" => deletes.push(Change::Delete { path }),
-                "A" | "M" | "T" => writes.push(Change::Write { path, blob: Sha(f[3].to_string()) }),
+                "A" | "M" | "T" => writes.push(Change::Write {
+                    path,
+                    blob: Sha(f[3].to_string()),
+                }),
                 s => bail!("commit {sha}: {path} has unsupported status {s}"),
             }
         }
@@ -241,19 +246,29 @@ fn iso_from_author(author: &str) -> Result<String> {
     } else {
         format!("{}{hh:02}:{mm:02}", if sign < 0 { '-' } else { '+' })
     };
-    Ok(format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{zone}", secs / 3600, secs % 3600 / 60, secs % 60))
+    Ok(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}{zone}",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    ))
 }
 
 /// Whether `dir` is inside a git work tree.
 pub(crate) fn is_work_tree(dir: &Path) -> Result<bool> {
-    let inside = command(dir).args(["rev-parse", "--is-inside-work-tree"]).output().context("spawn git rev-parse")?;
+    let inside = command(dir)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .context("spawn git rev-parse")?;
     Ok(inside.status.success())
 }
 
 /// Whether the git working tree at `dir` has uncommitted changes to tracked files.
 pub(crate) fn has_tracked_changes(dir: &Path) -> Result<bool> {
     let git = Git::new(dir);
-    Ok(!git.run_text(&["status", "--porcelain", "--untracked-files=no"])?.is_empty())
+    Ok(!git
+        .run_text(&["status", "--porcelain", "--untracked-files=no"])?
+        .is_empty())
 }
 
 /// One long-lived `git cat-file --batch` returning object bytes.

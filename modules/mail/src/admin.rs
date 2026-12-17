@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use controlplane::{
-    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
-    ContributionDecl, Emphasis, Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall,
-    InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery,
-    Point, PrepareCall, Primitive, Provider, QueueItem, QueueState, ReasonReq, Role, SearchHit, SearchQuery,
-    Then, Tone, WorkQueue, DEFAULT_PANEL_DEADLINE_MS, PAGE_PARAM_QUEUE_STATE, PAGE_PARAM_SEARCH,
-};
 use controlplane::order;
+use controlplane::{
+    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, Emphasis,
+    Field, FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest,
+    NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider,
+    QueueItem, QueueState, ReasonReq, Role, SearchHit, SearchQuery, Then, Tone, WorkQueue, DEFAULT_PANEL_DEADLINE_MS,
+    PAGE_PARAM_QUEUE_STATE, PAGE_PARAM_SEARCH,
+};
 use opsapi::Error;
 
 use crate::address::parse_address;
@@ -79,7 +79,11 @@ impl MailAdmin {
             Some(provider) => format!("provider {}", provider.kind().name()),
             None => "no provider".to_string(),
         };
-        MailAdmin { svc, relay, max_attempts: u32::try_from(cfg.max_attempts).unwrap_or(0) }
+        MailAdmin {
+            svc,
+            relay,
+            max_attempts: u32::try_from(cfg.max_attempts).unwrap_or(0),
+        }
     }
 }
 
@@ -97,7 +101,9 @@ pub(crate) fn is_outbox_id(value: &str) -> bool {
 fn outbox_id(item: Option<&str>) -> Result<&str, Error> {
     let id = item.ok_or_else(|| Error::invalid("mail: this action needs a message"))?;
     if !is_outbox_id(id) {
-        return Err(Error::invalid("mail: the bound message id is not an outbox id; reload the page"));
+        return Err(Error::invalid(
+            "mail: the bound message id is not an outbox id; reload the page",
+        ));
     }
     Ok(id)
 }
@@ -160,11 +166,24 @@ fn row_actions(shown: &str) -> Vec<String> {
 }
 
 fn text(kind: CellKind, value: impl Into<String>) -> Cell {
-    Cell { kind, value: value.into(), tone: None, link: None, bar: None, more: Vec::new(), row: false, label: None }
+    Cell {
+        kind,
+        value: value.into(),
+        tone: None,
+        link: None,
+        bar: None,
+        more: Vec::new(),
+        row: false,
+        label: None,
+    }
 }
 
 fn outbox_page(params: BTreeMap<String, String>) -> Link {
-    Link::Page { module: MODULE.to_string(), page: PAGE.to_string(), params }
+    Link::Page {
+        module: MODULE.to_string(),
+        page: PAGE.to_string(),
+        params,
+    }
 }
 
 fn thousands(n: i64) -> String {
@@ -180,11 +199,17 @@ fn thousands(n: i64) -> String {
 }
 
 fn done(message: impl Into<String>) -> InvokeOutcome {
-    InvokeOutcome::Ok { message: message.into(), reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message: message.into(),
+        reveal: None,
+        redirect: None,
+    }
 }
 
 fn noop(message: impl Into<String>) -> InvokeOutcome {
-    InvokeOutcome::NoOp { message: message.into() }
+    InvokeOutcome::NoOp {
+        message: message.into(),
+    }
 }
 
 fn contribution(id: &str, point: Point, order: i32, title: &str, icon: &str) -> ContributionDecl {
@@ -211,7 +236,14 @@ struct Act {
 }
 
 fn act(id: &'static str, point: ActionPoint, label: &'static str, icon: &'static str, order: i32, then: Then) -> Act {
-    Act { id, point, label, icon, order, then }
+    Act {
+        id,
+        point,
+        label,
+        icon,
+        order,
+        then,
+    }
 }
 
 impl Act {
@@ -295,12 +327,25 @@ fn manifest() -> Manifest {
         entity_kinds: Vec::new(),
         contributions: vec![
             contribution(NAV_QUEUE, Point::NavCounter, 0, "Mail queue", "mail"),
-            contribution(TILE_QUEUE, Point::DashboardTile, order::dashboard_tile::MAIL, "Mail queue", ""),
+            contribution(
+                TILE_QUEUE,
+                Point::DashboardTile,
+                order::dashboard_tile::MAIL,
+                "Mail queue",
+                "",
+            ),
             contribution(OUTBOX, Point::Page(PAGE.to_string()), 10, "Outbox", ""),
         ],
         actions: vec![
-            act(TEST_SEND, ActionPoint::PageHead(PAGE.to_string()), "Test send", "send", 10, Then::Form(test_send))
-                .decl(false, Emphasis::Default, true),
+            act(
+                TEST_SEND,
+                ActionPoint::PageHead(PAGE.to_string()),
+                "Test send",
+                "send",
+                10,
+                Then::Form(test_send),
+            )
+            .decl(false, Emphasis::Default, true),
             // NEW: the drain has no pause switch.
             ActionDecl {
                 when_empty: true,
@@ -315,8 +360,11 @@ fn manifest() -> Manifest {
                 .decl(false, Emphasis::Default, false)
             },
             act(RETRY_NOW, row(), "Retry", "refresh", 10, Then::Invoke).decl(false, Emphasis::Default, true),
-            act(PARK, row(), "Park: keep but stop retrying", "park", 20, Then::Invoke)
-                .decl(false, Emphasis::Ghost, true),
+            act(PARK, row(), "Park: keep but stop retrying", "park", 20, Then::Invoke).decl(
+                false,
+                Emphasis::Ghost,
+                true,
+            ),
             ActionDecl {
                 prepare: true,
                 ..act(CANCEL, row(), "Cancel", "x", 30, Then::Confirm(cancel.clone())).decl(true, Emphasis::Ghost, true)
@@ -339,11 +387,17 @@ impl MailAdmin {
         let stats = self.svc.outbox_stats().await?;
         let queued = stats.pending + stats.retrying;
         if queued + stats.parked == 0 {
-            return Ok(Primitive::Empty { title: "Outbox is empty".to_string(), detail: String::new() });
+            return Ok(Primitive::Empty {
+                title: "Outbox is empty".to_string(),
+                detail: String::new(),
+            });
         }
         // Parked mail is not queued: it keeps the counter shown, warning, even at 0 queued.
         let tone = (stats.retrying + stats.parked > 0).then_some(Tone::Warn);
-        Ok(Primitive::Cell(Cell { tone, ..text(CellKind::Badge, thousands(queued)) }))
+        Ok(Primitive::Cell(Cell {
+            tone,
+            ..text(CellKind::Badge, thousands(queued))
+        }))
     }
 
     async fn tile(&self) -> Result<Primitive, Error> {
@@ -372,7 +426,13 @@ impl MailAdmin {
         let needle = req.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let kind = req.params.get(FILTER_TEMPLATE).map(String::as_str);
         let after = req.cursor.as_deref().map(parse_cursor).transpose()?;
-        let listing = OutboxListing { tab, needle, kind, after, limit: PAGE_SIZE as i64 + 1 };
+        let listing = OutboxListing {
+            tab,
+            needle,
+            kind,
+            after,
+            limit: PAGE_SIZE as i64 + 1,
+        };
         let (stats, mut rows) = self.svc.outbox_page(&listing).await?;
         let next_cursor = if rows.len() > PAGE_SIZE {
             rows.truncate(PAGE_SIZE);
@@ -407,7 +467,10 @@ impl MailAdmin {
             items,
             item_label: "Message".to_string(),
             item_noun: Noun::new("message", "messages"),
-            columns: vec![column("to", "To", CellKind::User), column("template", "Template", CellKind::Ref)],
+            columns: vec![
+                column("to", "To", CellKind::User),
+                column("template", "Template", CellKind::Ref),
+            ],
             page: PageInfo {
                 next_cursor,
                 size: PAGE_SIZE as u32,
@@ -449,7 +512,10 @@ impl MailAdmin {
             payload_preview: None,
             actions: row_actions(shown),
             cells: vec![
-                Cell { link: Some(outbox_page(to_link)), ..text(CellKind::User, row.recipient.clone()) },
+                Cell {
+                    link: Some(outbox_page(to_link)),
+                    ..text(CellKind::User, row.recipient.clone())
+                },
                 text(CellKind::Ref, row.kind.clone()),
             ],
         }
@@ -480,8 +546,10 @@ impl MailAdmin {
     /// Idempotent per `request_id`: the key is [`TEST_KEY_PREFIX`] + `request_id`, so a
     /// repeat of one submit finds its own row.
     async fn test_send(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
-        let request_id =
-            req.request_id.as_deref().ok_or_else(|| Error::invalid("mail: a test send needs a request id"))?;
+        let request_id = req
+            .request_id
+            .as_deref()
+            .ok_or_else(|| Error::invalid("mail: a test send needs a request id"))?;
         let to = req.input.get(FIELD_TO).map(|v| v.trim()).unwrap_or("");
         if let Err(reason) = parse_address(to) {
             let error = (FIELD_TO.to_string(), format!("Recipient {reason}"));
@@ -507,7 +575,13 @@ impl MailAdmin {
 
 /// The tab counts in [`TABS`] order.
 fn tab_counts(stats: &OutboxStats) -> [i64; 5] {
-    [stats.retrying + stats.parked, stats.pending, stats.retrying, stats.parked, stats.sent_24h]
+    [
+        stats.retrying + stats.parked,
+        stats.pending,
+        stats.retrying,
+        stats.parked,
+        stats.sent_24h,
+    ]
 }
 
 #[async_trait]

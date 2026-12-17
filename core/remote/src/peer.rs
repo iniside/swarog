@@ -24,8 +24,7 @@ use crate::PeerListResolver;
 /// [`opsapi::Status::Unavailable`] (503) — an unresolvable peer is exactly as
 /// unavailable as an unreachable one. In the single-address phase the resolver returns
 /// one address; the LIST/load-balancing is a later phase.
-pub type PeerResolver =
-    Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+pub type PeerResolver = Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
 
 /// Where a [`crate::Stub`]'s address(es) come from — and, with it, whether the stub's capability
 /// caller is a single self-healing [`crate::Reconnecting`] conn or a round-robin [`crate::Pool`] across
@@ -47,10 +46,7 @@ pub type PeerResolver =
 ///   wiring. A one-element set degenerates to a pool-of-1.
 pub enum PeerSource {
     /// A single self-healing connection over one live-resolving address.
-    Single {
-        boot_addr: String,
-        resolver: PeerResolver,
-    },
+    Single { boot_addr: String, resolver: PeerResolver },
     /// A round-robin pool over the provider's live instance SET.
     Pooled {
         boot_addrs: Vec<String>,

@@ -24,16 +24,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use lore_wire::lore::model::v1::Branch;
-use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::repository_get_request::Query as RepositoryQuery;
+use lore_wire::lore::repository::v1::repository_service_client::RepositoryServiceClient;
 use lore_wire::lore::repository::v1::RepositoryGetRequest;
 use lore_wire::lore::revision::v1::revision_service_client::RevisionServiceClient;
 use lore_wire::lore::revision::v1::{BranchGetRequest, BranchListRequest};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::thin_client_service_client::ThinClientServiceClient;
-use lore_wire::lore::thin_client::v1::{
-    revision_tree_request, RevisionTreeRequest, TreeNode, TreeRevision,
-};
+use lore_wire::lore::thin_client::v1::{revision_tree_request, RevisionTreeRequest, TreeNode, TreeRevision};
 use tonic::codegen::Bytes;
 use tonic::metadata::{AsciiMetadataValue, BinaryMetadataValue};
 use tonic::transport::Channel;
@@ -73,7 +71,10 @@ pub(crate) struct Listing<T> {
 
 impl<T> Default for Listing<T> {
     fn default() -> Self {
-        Listing { entries: Vec::new(), cut: false }
+        Listing {
+            entries: Vec::new(),
+            cut: false,
+        }
     }
 }
 
@@ -160,7 +161,10 @@ impl ListedRepository {
     /// The caller's access there as the pages label it, the highest of `owner`, `admin`, `write` and `read`
     /// they hold; `read` for a row with none of them (a repository only the public list named).
     pub(crate) fn access(&self) -> &'static str {
-        ["owner", "admin", "write"].into_iter().find(|level| self.actions.iter().any(|action| action == level)).unwrap_or("read")
+        ["owner", "admin", "write"]
+            .into_iter()
+            .find(|level| self.actions.iter().any(|action| action == level))
+            .unwrap_or("read")
     }
 }
 
@@ -236,7 +240,10 @@ impl From<Status> for LoreError {
             }
             Code::DeadlineExceeded => LoreError::Timeout,
             Code::Unavailable => LoreError::Unavailable(status.message().to_string()),
-            code => LoreError::Failed { code, message: status.message().to_string() },
+            code => LoreError::Failed {
+                code,
+                message: status.message().to_string(),
+            },
         }
     }
 }
@@ -259,19 +266,30 @@ impl Lore {
     pub(crate) fn new(url: &Url, ca_file: Option<&Path>, timeouts: Timeouts) -> anyhow::Result<Lore> {
         let channel = channel::connect(url, ca_file, timeouts.connect)?;
         let scan_time = SCAN_TIME.min(timeouts.request / 2);
-        Ok(Lore { channel, request: timeouts.request, scan_bound: SCAN_BOUND, scan_time })
+        Ok(Lore {
+            channel,
+            request: timeouts.request,
+            scan_bound: SCAN_BOUND,
+            scan_time,
+        })
     }
 
     /// `repository`'s own record (`RepositoryGet` by id) read with `token`, that repository's: its
     /// name, description and default branch. No record answers not found.
-    pub(crate) async fn repository(&self, repository: &RepositoryId, token: &str) -> Result<ListedRepository, LoreError> {
+    pub(crate) async fn repository(
+        &self,
+        repository: &RepositoryId,
+        token: &str,
+    ) -> Result<ListedRepository, LoreError> {
         let query = RepositoryQuery::Id(Bytes::copy_from_slice(&repository.0));
         let request = self.request(RepositoryGetRequest { query: Some(query) }, None, token)?;
         let mut client = RepositoryServiceClient::new(self.channel.clone());
         let id = *repository;
         self.bounded(async move {
             let answer = client.repository_get(request).await?.into_inner();
-            let found = answer.repository.ok_or_else(|| Status::not_found("RepositoryGet answered no repository"))?;
+            let found = answer
+                .repository
+                .ok_or_else(|| Status::not_found("RepositoryGet answered no repository"))?;
             Ok(ListedRepository {
                 id,
                 name: found.name,
@@ -288,12 +306,11 @@ impl Lore {
     }
 
     /// The live branches of `repository`, read up to [`LISTING_CAP`].
-    pub(crate) async fn branches(
-        &self,
-        repository: &RepositoryId,
-        token: &str,
-    ) -> Result<Listing<Branch>, LoreError> {
-        let message = BranchListRequest { creator: None, include_deleted: false };
+    pub(crate) async fn branches(&self, repository: &RepositoryId, token: &str) -> Result<Listing<Branch>, LoreError> {
+        let message = BranchListRequest {
+            creator: None,
+            include_deleted: false,
+        };
         let request = self.request(message, Some(repository), token)?;
         let mut client = RevisionServiceClient::new(self.channel.clone());
         self.bounded(async move {
@@ -320,10 +337,18 @@ impl Lore {
     ) -> Result<Branch, LoreError> {
         let request = self.request(BranchGetRequest { query: Some(query) }, Some(repository), token)?;
         let mut client = RevisionServiceClient::new(self.channel.clone());
-        let answer = self.bounded(async move { Ok(client.branch_get(request).await?.into_inner()) }).await?;
+        let answer = self
+            .bounded(async move { Ok(client.branch_get(request).await?.into_inner()) })
+            .await?;
         answer.branch.ok_or_else(|| {
-            tracing::warn!("loreserver answered BranchGet for repository {} with no branch", repository.hex());
-            LoreError::Failed { code: tonic::Code::Internal, message: "BranchGet answered with no branch".to_string() }
+            tracing::warn!(
+                "loreserver answered BranchGet for repository {} with no branch",
+                repository.hex()
+            );
+            LoreError::Failed {
+                code: tonic::Code::Internal,
+                message: "BranchGet answered with no branch".to_string(),
+            }
         })
     }
 
@@ -397,7 +422,10 @@ impl Lore {
         query: TreeQuery,
         wanted: impl Fn(&TreeNode) -> bool,
     ) -> Result<Lookup, LoreError> {
-        let query = TreeQuery { last_revision: false, ..query };
+        let query = TreeQuery {
+            last_revision: false,
+            ..query
+        };
         let request = self.request(tree_request(query), Some(repository), token)?;
         let mut client = ThinClientServiceClient::new(self.channel.clone());
         let (bound, scan_time, request_bound) = (self.scan_bound, self.scan_time, self.request);
@@ -442,7 +470,9 @@ impl Lore {
     fn request<M>(&self, message: M, repository: Option<&RepositoryId>, token: &str) -> Result<Request<M>, LoreError> {
         let mut request = Request::new(message);
         if let Some(repository) = repository {
-            request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(&repository.0));
+            request
+                .metadata_mut()
+                .insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(&repository.0));
         }
         let mut bearer = AsciiMetadataValue::try_from(format!("Bearer {token}")).map_err(|_| LoreError::Failed {
             code: Code::Internal,

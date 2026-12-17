@@ -55,7 +55,10 @@ fn a_serde_key_with_a_value_beside_rename_is_read_past() {
             #[serde(skip_serializing_if = "String::is_empty", rename = "shownName")] pub shown: String,
         }"#,
     );
-    assert_eq!(keys(&source), ["demo.send\trequest.note\twire", "demo.send\trequest.shownName\twire"]);
+    assert_eq!(
+        keys(&source),
+        ["demo.send\trequest.note\twire", "demo.send\trequest.shownName\twire"]
+    );
 }
 
 /// A serde key that adds, changes or hides a wire field name fails closed instead of being read
@@ -66,14 +69,28 @@ fn a_serde_key_the_scan_does_not_follow_is_rejected() {
     for (container, field, named) in [
         ("", r#"#[serde(alias = "nick")]"#, "key alias on field note"),
         ("", "#[serde(flatten)]", "key flatten on field note"),
-        ("", r#"#[serde(default, deserialize_with = "de")]"#, "key deserialize_with on field note"),
+        (
+            "",
+            r#"#[serde(default, deserialize_with = "de")]"#,
+            "key deserialize_with on field note",
+        ),
         ("", r#"#[serde(with = "codec")]"#, "key with on field note"),
-        ("", r#"#[serde(rename(deserialize = "nick"))]"#, "key rename on field note"),
+        (
+            "",
+            r#"#[serde(rename(deserialize = "nick"))]"#,
+            "key rename on field note",
+        ),
         (r#"#[serde(rename_all = "camelCase")]"#, "", "container key rename_all"),
     ] {
-        let source = contract("Request", &format!("{container} pub struct Request {{ {field} pub note: String }}"));
+        let source = contract(
+            "Request",
+            &format!("{container} pub struct Request {{ {field} pub note: String }}"),
+        );
         let err = rejection(&source);
-        assert!(err.contains(&format!("type \"Request\", whose #[serde] {named} changes")), "{err}");
+        assert!(
+            err.contains(&format!("type \"Request\", whose #[serde] {named} changes")),
+            "{err}"
+        );
     }
 }
 
@@ -181,10 +198,7 @@ fn a_super_path_resolves_locally_and_a_leading_colon_path_does_not() {
         &format!("pub struct Request {{ pub kind: super::Kind }} {local}"),
     );
     assert_eq!(keys(&super_path), ["demo.send\trequest.kind\twire"]);
-    let extern_path = contract(
-        "Request",
-        &format!("pub struct Request {{ pub kind: ::Kind }} {local}"),
-    );
+    let extern_path = contract("Request", &format!("pub struct Request {{ pub kind: ::Kind }} {local}"));
     let message = rejection(&extern_path);
     assert!(message.contains("\"::Kind\""), "{message}");
     assert!(message.contains("OPAQUE_REQUEST_TYPES"), "{message}");
@@ -199,10 +213,7 @@ fn a_tuple_struct_is_rejected_because_it_has_no_wire_field_names() {
 
 #[test]
 fn a_nested_unresolvable_field_is_rejected_under_its_field_path() {
-    let message = rejection(&contract(
-        "Request",
-        "pub struct Request { pub inner: Foreign }",
-    ));
+    let message = rejection(&contract("Request", "pub struct Request { pub inner: Foreign }"));
     assert!(message.contains("\"request.inner\""), "{message}");
     assert!(message.contains("\"Foreign\""), "{message}");
 }
@@ -316,10 +327,7 @@ fn a_reference_to_str_is_a_string_input() {
 fn a_string_map_records_both_its_key_and_value_legs() {
     assert_eq!(
         keys(&contract("HashMap<String, String>", "")),
-        [
-            "demo.send\trequest.<key>\twire",
-            "demo.send\trequest.<value>\twire"
-        ]
+        ["demo.send\trequest.<key>\twire", "demo.send\trequest.<value>\twire"]
     );
 }
 
@@ -328,14 +336,8 @@ fn a_string_map_records_both_its_key_and_value_legs() {
 #[test]
 fn a_type_alias_resolves_to_its_target_before_being_classified() {
     assert_eq!(
-        keys(&contract(
-            "Params",
-            "pub type Params = HashMap<String, String>;"
-        )),
-        [
-            "demo.send\trequest.<key>\twire",
-            "demo.send\trequest.<value>\twire"
-        ]
+        keys(&contract("Params", "pub type Params = HashMap<String, String>;")),
+        ["demo.send\trequest.<key>\twire", "demo.send\trequest.<value>\twire"]
     );
 }
 
@@ -433,8 +435,7 @@ fn control_plane_keys(source: &str) -> Vec<String> {
 fn control_plane_rejection(source: &str) -> String {
     format!(
         "{:#}",
-        discover_sources(&[source.to_owned()], ContractRoot::ControlPlane)
-            .expect_err("must fail closed")
+        discover_sources(&[source.to_owned()], ContractRoot::ControlPlane).expect_err("must fail closed")
     )
 }
 
@@ -472,10 +473,7 @@ fn a_variants_wrapped_enum_in_an_inline_mod_is_read() {
 
 #[test]
 fn a_variants_wrapped_data_enum_is_rejected_like_a_bare_one() {
-    let message = control_plane_rejection(&contract(
-        "Kind",
-        "variants! { drawn; pub enum Kind { A(String), B } }",
-    ));
+    let message = control_plane_rejection(&contract("Kind", "variants! { drawn; pub enum Kind { A(String), B } }"));
     let bare = control_plane_rejection(&contract("Kind", "pub enum Kind { A(String), B }"));
     assert_eq!(message, bare);
 }
@@ -510,7 +508,10 @@ fn a_variants_invocation_in_a_domain_api_source_is_rejected() {
         "Request",
         "pub struct Request { pub kind: Kind } variants! { drawn; pub enum Kind { A, B } }",
     ));
-    assert!(message.contains("item-position macro invocation variants!"), "{message}");
+    assert!(
+        message.contains("item-position macro invocation variants!"),
+        "{message}"
+    );
 }
 
 /// A `macro_rules!` DEFINITION declares no contract by itself, and every use of it is an
@@ -552,12 +553,8 @@ fn missing_or_orphan_or_duplicate_policy_is_a_finding() {
     };
     let discovered = BTreeSet::from([a]);
     let findings = policy_key_findings(&discovered, &[b.clone(), b]);
-    assert!(findings
-        .iter()
-        .any(|finding| finding.contains("missing input policy")));
-    assert!(findings
-        .iter()
-        .any(|finding| finding.contains("orphan input policy")));
+    assert!(findings.iter().any(|finding| finding.contains("missing input policy")));
+    assert!(findings.iter().any(|finding| finding.contains("orphan input policy")));
     assert!(findings
         .iter()
         .any(|finding| finding.contains("duplicate input policy")));
@@ -608,10 +605,7 @@ fn only_a_served_domain_contributes_input_keys() {
     write_domain(&root, "contractonly", "contractonly", false);
 
     let discovered = discover(&root).unwrap();
-    let methods: BTreeSet<&str> = discovered
-        .iter()
-        .map(|key| key.wire_method.as_str())
-        .collect();
+    let methods: BTreeSet<&str> = discovered.iter().map(|key| key.wire_method.as_str()).collect();
     assert_eq!(methods, BTreeSet::from(["served.send"]));
     let _ = std::fs::remove_dir_all(root);
 }

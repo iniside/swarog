@@ -10,8 +10,9 @@ use authzapi::{Actions, AuthzQuery, AuthzWrite, Principal, PrincipalKind, Resour
 use opsapi::{Error, Identity, Status};
 use pgpipe::Pipe;
 use trackerapi::{
-    check_key, Area, AreaPaths, Areas, Member, Members, PlanEdit, PlanEdited, Project, ProjectPage, ScopeMode, StepEvent, StepEventPage, StepExtension, StepScope,
-    Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
+    check_key, Area, AreaPaths, Areas, Member, Members, PlanEdit, PlanEdited, Project, ProjectPage, ScopeMode,
+    StepEvent, StepEventPage, StepExtension, StepScope, Vocabulary, ACTIONS, ADMIN, AUTHZ_KIND, CREATE_PROJECT,
+    MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
 use crate::plan_edit::EditPlan;
@@ -60,7 +61,10 @@ pub(crate) struct Projects {
 pub(crate) fn user(identity: &Identity) -> Result<Principal, Error> {
     identity
         .user_id()
-        .map(|id| Principal { kind: PrincipalKind::User, id: id.to_string() })
+        .map(|id| Principal {
+            kind: PrincipalKind::User,
+            id: id.to_string(),
+        })
         .ok_or_else(|| Error::invalid(MISSING_USER))
 }
 
@@ -149,7 +153,9 @@ fn check_fields(new: &NewProject) -> Result<(), Error> {
         return Err(Error::invalid(format!("name: 1 to {MAX_NAME_BYTES} bytes")));
     }
     if new.description.len() > MAX_DESCRIPTION_BYTES {
-        return Err(Error::invalid(format!("description: at most {MAX_DESCRIPTION_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "description: at most {MAX_DESCRIPTION_BYTES} bytes"
+        )));
     }
     if !is_repository_or_empty(&new.repository) {
         return Err(Error::invalid(MALFORMED_REPOSITORY));
@@ -165,7 +171,11 @@ impl Projects {
 
     /// The row of `project` (by id or key) and what `caller` holds on it, when the caller can read it;
     /// NotFound otherwise, whether or not the row exists. `None` is the anonymous caller.
-    pub(crate) async fn project_by_id_or_key(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
+    pub(crate) async fn project_by_id_or_key(
+        &self,
+        caller: Option<&Principal>,
+        project: &str,
+    ) -> Result<(ProjectRow, Actions), Error> {
         let row = if is_uuid(project) {
             store::by_id(&self.pipe, project).await.map_err(internal)?
         } else if check_key(project).is_ok() {
@@ -181,12 +191,20 @@ impl Projects {
 
     /// The row of `project` and what `caller` holds on it, when the caller can read it; NotFound
     /// otherwise, whether or not the row exists. `None` is the anonymous caller.
-    pub(crate) async fn visible_to(&self, caller: Option<&Principal>, project: &str) -> Result<(ProjectRow, Actions), Error> {
+    pub(crate) async fn visible_to(
+        &self,
+        caller: Option<&Principal>,
+        project: &str,
+    ) -> Result<(ProjectRow, Actions), Error> {
         self.project_by_id_or_key(caller, project).await
     }
 
     /// `row` and what `caller` holds on it, when the caller can read it; NotFound otherwise.
-    pub(crate) async fn readable_to(&self, caller: Option<&Principal>, row: ProjectRow) -> Result<(ProjectRow, Actions), Error> {
+    pub(crate) async fn readable_to(
+        &self,
+        caller: Option<&Principal>,
+        row: ProjectRow,
+    ) -> Result<(ProjectRow, Actions), Error> {
         let held = self.held_on(caller, &row.id).await?;
         if !readable(&row, &held) {
             return Err(Error::not_found(UNKNOWN_PROJECT));
@@ -198,8 +216,15 @@ impl Projects {
     /// what [`readable`] grants a granted public row, and authz is not asked.
     async fn held_on(&self, caller: Option<&Principal>, project: &str) -> Result<Actions, Error> {
         match caller {
-            Some(caller) => self.query.actions(caller.clone(), AUTHZ_KIND.into(), Some(project.into())).await.map_err(authz),
-            None => Ok(Actions { global: Vec::new(), resource: Vec::new() }),
+            Some(caller) => self
+                .query
+                .actions(caller.clone(), AUTHZ_KIND.into(), Some(project.into()))
+                .await
+                .map_err(authz),
+            None => Ok(Actions {
+                global: Vec::new(),
+                resource: Vec::new(),
+            }),
         }
     }
 
@@ -221,7 +246,9 @@ impl Projects {
             None => (true, Vec::new()),
             Some(ids) => (false, ids),
         };
-        let mut rows = store::page(&self.pipe, all, &ids, &cursor, limit + 1).await.map_err(internal)?;
+        let mut rows = store::page(&self.pipe, all, &ids, &cursor, limit + 1)
+            .await
+            .map_err(internal)?;
         let next = if rows.len() as i64 > limit {
             rows.truncate(limit as usize);
             rows.last().map(|row| row.key.clone()).unwrap_or_default()
@@ -297,7 +324,13 @@ impl Projects {
         loop {
             let page = self
                 .query
-                .resources_for(caller.clone(), AUTHZ_KIND.into(), READ.into(), cursor, authzapi::MAX_PAGE_LIMIT)
+                .resources_for(
+                    caller.clone(),
+                    AUTHZ_KIND.into(),
+                    READ.into(),
+                    cursor,
+                    authzapi::MAX_PAGE_LIMIT,
+                )
                 .await
                 .map_err(authz)?;
             match page {
@@ -319,7 +352,12 @@ impl Projects {
 /// unless it links another repository (Conflict [`PENDING_REPOSITORY`], the row left as it was);
 /// one pending for another caller is Unavailable [`REGISTRATION_PENDING`]. A deleted caller is
 /// Forbidden [`USER_PURGED`].
-async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, new: NewProject) -> Result<Project, Error> {
+async fn insert_and_grant(
+    pipe: &Pipe,
+    write: &dyn AuthzWrite,
+    caller: Principal,
+    new: NewProject,
+) -> Result<Project, Error> {
     for _ in 0..INSERT_ATTEMPTS {
         let row = match store::insert(pipe, &new, &caller.id).await.map_err(internal)? {
             Inserted::Row(row) => row,
@@ -333,7 +371,10 @@ async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal
                         return Err(Error::conflict(PENDING_REPOSITORY));
                     }
                     // Granted or deleted since it was read: the next attempt sees which.
-                    let Some(row) = store::update_pending(pipe, &row.id, &caller.id, &new).await.map_err(internal)? else {
+                    let Some(row) = store::update_pending(pipe, &row.id, &caller.id, &new)
+                        .await
+                        .map_err(internal)?
+                    else {
                         continue;
                     };
                     row
@@ -353,14 +394,22 @@ async fn insert_and_grant(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal
 /// since it was read. A pending row linking another repository is Conflict
 /// [`PENDING_REPOSITORY`]; a repository another project links deletes the row and is Conflict
 /// [`REPOSITORY_TAKEN`].
-async fn link_pending(pipe: &Pipe, caller: &Principal, row: ProjectRow, repository: &str) -> Result<Option<ProjectRow>, Error> {
+async fn link_pending(
+    pipe: &Pipe,
+    caller: &Principal,
+    row: ProjectRow,
+    repository: &str,
+) -> Result<Option<ProjectRow>, Error> {
     if row.repository == repository {
         return Ok(Some(row));
     }
     if !row.repository.is_empty() {
         return Err(Error::conflict(PENDING_REPOSITORY));
     }
-    match store::set_pending_repository(pipe, &row.id, repository).await.map_err(internal)? {
+    match store::set_pending_repository(pipe, &row.id, repository)
+        .await
+        .map_err(internal)?
+    {
         PendingLinked::Row(row) => Ok(Some(row)),
         PendingLinked::Stale => Ok(None),
         PendingLinked::Taken => {
@@ -375,8 +424,16 @@ async fn link_pending(pipe: &Pipe, caller: &Principal, row: ProjectRow, reposito
 /// Grants `caller` the creator role on `row` and marks it granted. A refused grant deletes the
 /// pending row; an unanswered one (Unavailable) may have landed, so the row stays for the
 /// caller's repeat.
-async fn grant_and_mark(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, row: ProjectRow) -> Result<Project, Error> {
-    if let Err(e) = write.grant_creator(AUTHZ_KIND.into(), row.id.clone(), caller.clone()).await {
+async fn grant_and_mark(
+    pipe: &Pipe,
+    write: &dyn AuthzWrite,
+    caller: Principal,
+    row: ProjectRow,
+) -> Result<Project, Error> {
+    if let Err(e) = write
+        .grant_creator(AUTHZ_KIND.into(), row.id.clone(), caller.clone())
+        .await
+    {
         let e = authz(e);
         if e.status != Status::Unavailable {
             if let Err(undo) = store::delete_pending(pipe, &row.id, &caller.id).await {
@@ -389,7 +446,11 @@ async fn grant_and_mark(pipe: &Pipe, write: &dyn AuthzWrite, caller: Principal, 
         return Err(Error::unavailable(CREATE_RACED));
     };
     // The creator role holds every action of the kind.
-    let actions = ACTIONS.iter().filter(|action| is_project_action(action)).map(|action| action.to_string()).collect();
+    let actions = ACTIONS
+        .iter()
+        .filter(|action| is_project_action(action))
+        .map(|action| action.to_string())
+        .collect();
     Ok(project(row, actions))
 }
 
@@ -405,10 +466,20 @@ impl trackerapi::User for Projects {
         repository: String,
     ) -> Result<Project, Error> {
         let caller = user(&identity)?;
-        let new = NewProject { key, name, description, public, repository };
+        let new = NewProject {
+            key,
+            name,
+            description,
+            public,
+            repository,
+        };
         check_fields(&new)?;
         if new.repository.is_empty() {
-            let held = self.query.actions(caller.clone(), AUTHZ_KIND.into(), None).await.map_err(authz)?;
+            let held = self
+                .query
+                .actions(caller.clone(), AUTHZ_KIND.into(), None)
+                .await
+                .map_err(authz)?;
             if !held.global.iter().any(|action| action == CREATE_PROJECT) {
                 return Err(Error::forbidden(MAY_NOT_CREATE));
             }
@@ -428,11 +499,19 @@ impl trackerapi::User for Projects {
         if is_uuid(&project) && store::by_id(&self.pipe, &project).await.map_err(internal)?.is_none() {
             // A delete whose drop_resource failed left the grants without their row: an admin
             // on the resource drops them. Anyone else meets NotFound, as for an id never used.
-            let held = self.query.actions(caller, AUTHZ_KIND.into(), Some(project.clone())).await.map_err(authz)?;
+            let held = self
+                .query
+                .actions(caller, AUTHZ_KIND.into(), Some(project.clone()))
+                .await
+                .map_err(authz)?;
             if !holds(&held, ADMIN) {
                 return Err(Error::not_found(UNKNOWN_PROJECT));
             }
-            return self.write.drop_resource(AUTHZ_KIND.into(), project).await.map_err(authz);
+            return self
+                .write
+                .drop_resource(AUTHZ_KIND.into(), project)
+                .await
+                .map_err(authz);
         }
         let (row, held) = self.visible(&caller, &project).await?;
         if !holds(&held, ADMIN) {
@@ -477,19 +556,34 @@ impl trackerapi::User for Projects {
         self.project_by_repo(None, &repository).await
     }
 
-    async fn set_visibility(&self, identity: Identity, project: String, public: bool, shown_public: bool) -> Result<(), Error> {
+    async fn set_visibility(
+        &self,
+        identity: Identity,
+        project: String,
+        public: bool,
+        shown_public: bool,
+    ) -> Result<(), Error> {
         let caller = user(&identity)?;
         let (row, _) = self.administered(&caller, &project).await?;
         if public == shown_public {
             return Err(Error::invalid(VISIBILITY_UNCHANGED));
         }
-        if !store::set_public(&self.pipe, &row.id, public, shown_public).await.map_err(internal)? {
+        if !store::set_public(&self.pipe, &row.id, public, shown_public)
+            .await
+            .map_err(internal)?
+        {
             return Err(Error::conflict(VISIBILITY_CHANGED));
         }
         Ok(())
     }
 
-    async fn set_repository(&self, identity: Identity, project: String, repository: String, shown_repository: String) -> Result<(), Error> {
+    async fn set_repository(
+        &self,
+        identity: Identity,
+        project: String,
+        repository: String,
+        shown_repository: String,
+    ) -> Result<(), Error> {
         if !is_repository_or_empty(&repository) {
             return Err(Error::invalid(MALFORMED_REPOSITORY));
         }
@@ -504,7 +598,10 @@ impl trackerapi::User for Projects {
         if !repository.is_empty() {
             self.may_link(caller, &repository).await?;
         }
-        match store::set_repository(&self.pipe, &row.id, &shown_repository, &repository).await.map_err(internal)? {
+        match store::set_repository(&self.pipe, &row.id, &shown_repository, &repository)
+            .await
+            .map_err(internal)?
+        {
             Relinked::Set => Ok(()),
             Relinked::Stale => Err(Error::conflict(REPOSITORY_CHANGED)),
             Relinked::Taken => Err(Error::conflict(REPOSITORY_TAKEN)),
@@ -515,7 +612,13 @@ impl trackerapi::User for Projects {
         self.member_list(user(&identity)?, project).await
     }
 
-    async fn add_member(&self, identity: Identity, project: String, handle: String, role: String) -> Result<Member, Error> {
+    async fn add_member(
+        &self,
+        identity: Identity,
+        project: String,
+        handle: String,
+        role: String,
+    ) -> Result<Member, Error> {
         self.member_add(user(&identity)?, project, handle, role).await
     }
 
@@ -527,10 +630,17 @@ impl trackerapi::User for Projects {
         role: String,
         shown_role: String,
     ) -> Result<Member, Error> {
-        self.member_change(user(&identity)?, project, user_id, role, shown_role).await
+        self.member_change(user(&identity)?, project, user_id, role, shown_role)
+            .await
     }
 
-    async fn remove_member(&self, identity: Identity, project: String, user_id: String, shown_role: String) -> Result<(), Error> {
+    async fn remove_member(
+        &self,
+        identity: Identity,
+        project: String,
+        user_id: String,
+        shown_role: String,
+    ) -> Result<(), Error> {
         self.member_remove(user(&identity)?, project, user_id, shown_role).await
     }
 
@@ -546,7 +656,13 @@ impl trackerapi::User for Projects {
         self.area_add(user(&identity)?, project, name).await
     }
 
-    async fn rename_area(&self, identity: Identity, project: String, area: String, name: String) -> Result<Area, Error> {
+    async fn rename_area(
+        &self,
+        identity: Identity,
+        project: String,
+        area: String,
+        name: String,
+    ) -> Result<Area, Error> {
         self.area_rename(user(&identity)?, project, area, name).await
     }
 
@@ -585,7 +701,14 @@ impl trackerapi::User for Projects {
         on_behalf_of: String,
         model: String,
     ) -> Result<PlanEdited, Error> {
-        let edit = EditPlan { project, slug, expected_version, edit, on_behalf_of, model };
+        let edit = EditPlan {
+            project,
+            slug,
+            expected_version,
+            edit,
+            on_behalf_of,
+            model,
+        };
         self.plan_edit(user(&identity)?, edit).await
     }
 
@@ -606,11 +729,26 @@ impl trackerapi::User for Projects {
         model: String,
         on_behalf_of: String,
     ) -> Result<StepEvent, Error> {
-        let write = RecordStepEvent { key, command, exit_code, state, detail, extensions, model, on_behalf_of };
+        let write = RecordStepEvent {
+            key,
+            command,
+            exit_code,
+            state,
+            detail,
+            extensions,
+            model,
+            on_behalf_of,
+        };
         self.item_record_step_event(user(&identity)?, write).await
     }
 
-    async fn step_events(&self, identity: Identity, key: String, cursor: String, limit: i64) -> Result<StepEventPage, Error> {
+    async fn step_events(
+        &self,
+        identity: Identity,
+        key: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<StepEventPage, Error> {
         self.item_step_events(user(&identity)?, key, cursor, limit).await
     }
 

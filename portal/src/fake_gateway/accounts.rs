@@ -51,12 +51,18 @@ impl Agents {
 
     /// The agents' display names, in order.
     pub(crate) fn names(&self) -> Vec<String> {
-        self.rows.iter().map(|row| row["display_name"].as_str().unwrap_or_default().to_string()).collect()
+        self.rows
+            .iter()
+            .map(|row| row["display_name"].as_str().unwrap_or_default().to_string())
+            .collect()
     }
 
     /// The `suspended_by` of the agent `id`.
     pub(crate) fn suspended_by(&self, id: &str) -> Option<String> {
-        self.rows.iter().find(|row| row["id"] == id).map(|row| row["suspended_by"].as_str().unwrap_or_default().to_string())
+        self.rows
+            .iter()
+            .find(|row| row["id"] == id)
+            .map(|row| row["suspended_by"].as_str().unwrap_or_default().to_string())
     }
 
     fn list(&self) -> Answer {
@@ -77,7 +83,10 @@ impl Agents {
 
     fn row(&mut self, body: &Value) -> Result<&mut Value, (StatusCode, &'static str)> {
         let id = text(body, "agentId");
-        self.rows.iter_mut().find(|r| r["id"] == id.as_str()).ok_or((StatusCode::NOT_FOUND, ""))
+        self.rows
+            .iter_mut()
+            .find(|r| r["id"] == id.as_str())
+            .ok_or((StatusCode::NOT_FOUND, ""))
     }
 
     fn disable(&mut self, body: &Value) -> Answer {
@@ -229,7 +238,11 @@ impl Profile {
     }
 
     fn create_pat(&mut self, body: &Value) -> Answer {
-        let name = body.get("name").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+        let name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
         if name.is_empty() || name.len() > 80 || name.chars().any(char::is_control) {
             return Err((INVALID, "pat name is invalid"));
         }
@@ -237,13 +250,21 @@ impl Profile {
         if access != "read" && access != "write" {
             return Err((INVALID, "pat access must be read or write"));
         }
-        let resource = body.get("resource").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let resource = body
+            .get("resource")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let days = body.get("expires_in_days").and_then(Value::as_u64).unwrap_or(0);
         if !(1..=365).contains(&days) {
             return Err((INVALID, "expires_in_days out of range"));
         }
         let summary = self.add_pat(name, access, resource);
-        let token = format!("{}secret_{}", summary["prefix"].as_str().unwrap_or("lore_pat_"), self.created_pats);
+        let token = format!(
+            "{}secret_{}",
+            summary["prefix"].as_str().unwrap_or("lore_pat_"),
+            self.created_pats
+        );
         Ok((StatusCode::CREATED, Json(json!({ "token": token, "summary": summary }))).into_response())
     }
 
@@ -273,7 +294,11 @@ pub(super) fn routes() -> Router<FakeGateway> {
 
 /// A list sends no body; one that does is recorded with its text.
 async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: String) -> Response {
-    let body = if body.is_empty() { Value::Null } else { Value::String(body) };
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        Value::String(body)
+    };
     if let Some(status) = record(&fake, uri.path().to_string(), &head, &body) {
         return status.into_response();
     }
@@ -306,7 +331,11 @@ fn write(fake: &FakeGateway, uri: Uri, head: &Head, body: &Value, op: fn(&mut Ag
 }
 
 async fn me(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: String) -> Response {
-    let body = if body.is_empty() { Value::Null } else { Value::String(body) };
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        Value::String(body)
+    };
     let status = record(&fake, uri.path().to_string(), &head, &body);
     let delay = fake.state.lock().unwrap().profile.me_delay;
     if let Some(delay) = delay {
@@ -319,12 +348,21 @@ async fn me(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: Str
     answer(state.profile.me())
 }
 
-async fn update_profile(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+async fn update_profile(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
     profile_write(&fake, uri, &head, &body, None, Profile::update_profile)
 }
 
 async fn list_sessions(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: String) -> Response {
-    let body = if body.is_empty() { Value::Null } else { Value::String(body) };
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        Value::String(body)
+    };
     let status = record(&fake, uri.path().to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some(status) = status.or_else(|| state.profile.sessions_status.clone()) {
@@ -333,12 +371,28 @@ async fn list_sessions(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head
     answer(state.profile.list_sessions())
 }
 
-async fn revoke_session(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
-    profile_write(&fake, uri, &head, &body, Some(|p| p.sessions_status.clone()), Profile::revoke_session)
+async fn revoke_session(
+    Extract(fake): Extract<FakeGateway>,
+    uri: Uri,
+    head: Head,
+    Json(body): Json<Value>,
+) -> Response {
+    profile_write(
+        &fake,
+        uri,
+        &head,
+        &body,
+        Some(|p| p.sessions_status.clone()),
+        Profile::revoke_session,
+    )
 }
 
 async fn list_pats(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, body: String) -> Response {
-    let body = if body.is_empty() { Value::Null } else { Value::String(body) };
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        Value::String(body)
+    };
     let status = record(&fake, uri.path().to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some(status) = status.or_else(|| state.profile.pats_status.clone()) {
@@ -348,11 +402,25 @@ async fn list_pats(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, bo
 }
 
 async fn create_pat(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
-    profile_write(&fake, uri, &head, &body, Some(|p| p.pats_status.clone()), Profile::create_pat)
+    profile_write(
+        &fake,
+        uri,
+        &head,
+        &body,
+        Some(|p| p.pats_status.clone()),
+        Profile::create_pat,
+    )
 }
 
 async fn revoke_pat(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
-    profile_write(&fake, uri, &head, &body, Some(|p| p.pats_status.clone()), Profile::revoke_pat)
+    profile_write(
+        &fake,
+        uri,
+        &head,
+        &body,
+        Some(|p| p.pats_status.clone()),
+        Profile::revoke_pat,
+    )
 }
 
 fn profile_write(

@@ -76,9 +76,7 @@ async fn serve_counting_jwks(status: u16, body: String) -> (String, Arc<AtomicUs
 /// Like `serve_counting_jwks` (always 200) but the body is swappable at runtime via
 /// the returned handle, so a test can rotate the key set the endpoint returns between
 /// fetches (exercising the TTL-triggered refetch).
-async fn serve_switchable_jwks(
-    initial: String,
-) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<String>>) {
+async fn serve_switchable_jwks(initial: String) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<String>>) {
     let hits = Arc::new(AtomicUsize::new(0));
     let body = Arc::new(std::sync::Mutex::new(initial));
     let counter = hits.clone();
@@ -209,16 +207,26 @@ async fn jwks_500_is_infra_and_maps_to_unavailable() {
         .verify(&token_with_kid(&enc, "k"))
         .await
         .expect_err("fetch failure must not verify");
-    assert!(matches!(err, VerifyError::Infra(_)), "a 500 JWKS answer is an outage: {err}");
+    assert!(
+        matches!(err, VerifyError::Infra(_)),
+        "a 500 JWKS answer is an outage: {err}"
+    );
 
     // Cooldown after the FAILED attempt: never-fetched → still Infra, and only the
     // one fetch went out.
-    let err = v.verify(&token_with_kid(&enc, "k")).await.expect_err("still no verdict");
+    let err = v
+        .verify(&token_with_kid(&enc, "k"))
+        .await
+        .expect_err("still no verdict");
     assert!(
         matches!(err, VerifyError::Infra(_)),
         "no successful fetch ever → cooldown miss stays Infra: {err}"
     );
-    assert_eq!(hits.load(Ordering::SeqCst), 1, "a down IdP is not hammered during cooldown");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "a down IdP is not hammered during cooldown"
+    );
 
     // The service-level mapping: Infra → 503, not 401 — and its message must not
     // collapse with the `KnownButUnconfigured` 503 arm (that arm never touches the
@@ -257,7 +265,10 @@ async fn credential_over_cap_is_rejected_before_any_jwks_fetch() {
     let svc = epic_service(verifier(&url));
 
     let over_cap = "a".repeat(MAX_OIDC_CREDENTIAL_BYTES + 1);
-    let e = svc.login_federated("epic".into(), over_cap, test_client()).await.unwrap_err();
+    let e = svc
+        .login_federated("epic".into(), over_cap, test_client())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
     assert_eq!(e.msg, "credential too long");
     assert_eq!(
@@ -277,7 +288,10 @@ async fn empty_credential_on_configured_provider_is_invalid() {
     let (url, hits) = serve_counting_jwks(200, jwks).await;
     let svc = epic_service(verifier(&url));
 
-    let e = svc.login_federated("epic".into(), String::new(), test_client()).await.unwrap_err();
+    let e = svc
+        .login_federated("epic".into(), String::new(), test_client())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, opsapi::Status::Invalid);
     assert_eq!(e.msg, "credential is required");
     assert_eq!(
@@ -406,14 +420,16 @@ fn token_with_claims(enc: &jsonwebtoken::EncodingKey, iss: &str, aud: &str, sub:
 async fn exact_issuer_accepts_both_google_spellings() {
     let (enc, jwks) = test_key("g-kid");
     let (url, _hits) = serve_counting_jwks(200, jwks).await;
-    let issuer =
-        IssuerMatch::exact("issuer", &["https://accounts.google.com", "accounts.google.com"])
-            .unwrap();
+    let issuer = IssuerMatch::exact("issuer", &["https://accounts.google.com", "accounts.google.com"]).unwrap();
     let v = OidcVerifier::new(&url, issuer, vec!["client".to_string()]).unwrap();
 
     for iss in ["https://accounts.google.com", "accounts.google.com"] {
         let token = token_with_claims(&enc, iss, "client", "sub-1", "g-kid");
-        assert_eq!(v.verify(&token).await.unwrap(), "sub-1", "exact issuer {iss} must verify");
+        assert_eq!(
+            v.verify(&token).await.unwrap(),
+            "sub-1",
+            "exact issuer {iss} must verify"
+        );
     }
 }
 
@@ -426,9 +442,17 @@ async fn exact_issuer_rejects_lookalike_suffix() {
     let issuer = IssuerMatch::exact("issuer", &["https://accounts.google.com"]).unwrap();
     let v = OidcVerifier::new(&url, issuer, vec!["client".to_string()]).unwrap();
 
-    let token =
-        token_with_claims(&enc, "https://accounts.google.com.evil.test", "client", "sub-1", "g-kid");
-    let err = v.verify(&token).await.expect_err("lookalike issuer must be rejected under exact");
+    let token = token_with_claims(
+        &enc,
+        "https://accounts.google.com.evil.test",
+        "client",
+        "sub-1",
+        "g-kid",
+    );
+    let err = v
+        .verify(&token)
+        .await
+        .expect_err("lookalike issuer must be rejected under exact");
     assert!(
         matches!(&err, VerifyError::Rejected(e) if e.to_string().contains("unexpected issuer")),
         "wrong rejection reason: {err}"
@@ -446,9 +470,17 @@ async fn prefix_issuer_rejects_google_lookalike_at_the_path_boundary() {
     let issuer = IssuerMatch::prefix("issuer", "https://accounts.google.com").unwrap();
     let v = OidcVerifier::new(&url, issuer, vec!["client".to_string()]).unwrap();
 
-    let token =
-        token_with_claims(&enc, "https://accounts.google.com.evil.test", "client", "sub-1", "g-kid");
-    let err = v.verify(&token).await.expect_err("lookalike issuer must be rejected under prefix");
+    let token = token_with_claims(
+        &enc,
+        "https://accounts.google.com.evil.test",
+        "client",
+        "sub-1",
+        "g-kid",
+    );
+    let err = v
+        .verify(&token)
+        .await
+        .expect_err("lookalike issuer must be rejected under prefix");
     assert!(
         matches!(&err, VerifyError::Rejected(e) if e.to_string().contains("unexpected issuer")),
         "wrong rejection reason: {err}"
@@ -471,8 +503,14 @@ async fn prefix_issuer_accepts_the_issuer_and_its_paths_but_not_a_lookalike_host
 
     for iss in ["https://not-eas.example", &format!("{ISSUER}.evil.test")] {
         let token = token_with_claims(&enc, iss, CLIENT_ID, "sub-1", "k");
-        let err = v.verify(&token).await.expect_err("lookalike/foreign issuer must be rejected");
-        assert!(matches!(&err, VerifyError::Rejected(_)), "issuer {iss}: wrong error {err}");
+        let err = v
+            .verify(&token)
+            .await
+            .expect_err("lookalike/foreign issuer must be rejected");
+        assert!(
+            matches!(&err, VerifyError::Rejected(_)),
+            "issuer {iss}: wrong error {err}"
+        );
     }
 }
 
@@ -482,7 +520,10 @@ async fn prefix_issuer_accepts_the_issuer_and_its_paths_but_not_a_lookalike_host
 /// apply to it.
 #[test]
 fn issuer_match_constructor_asymmetry_from_the_step3_erratum() {
-    assert!(IssuerMatch::prefix("K", "h").is_err(), "prefix must keep the absolute-URL floor");
+    assert!(
+        IssuerMatch::prefix("K", "h").is_err(),
+        "prefix must keep the absolute-URL floor"
+    );
     assert!(
         IssuerMatch::prefix("K", "file:///x").is_err(),
         "prefix must reject a hostless absolute URL"
@@ -491,8 +532,14 @@ fn issuer_match_constructor_asymmetry_from_the_step3_erratum() {
         IssuerMatch::exact("K", &["accounts.google.com"]).is_ok(),
         "exact must accept a bare host — truncation cannot widen an exact match"
     );
-    assert!(IssuerMatch::exact("K", &[]).is_err(), "exact must reject an empty issuer list");
-    assert!(IssuerMatch::exact("K", &[""]).is_err(), "exact must reject an empty issuer value");
+    assert!(
+        IssuerMatch::exact("K", &[]).is_err(),
+        "exact must reject an empty issuer list"
+    );
+    assert!(
+        IssuerMatch::exact("K", &[""]).is_err(),
+        "exact must reject an empty issuer value"
+    );
 }
 
 /// Trailing slashes are trimmed at construction time, so a configured value with or
@@ -562,7 +609,10 @@ async fn verify_rejects_an_audience_outside_the_list() {
     let v = OidcVerifier::new(&url, IssuerMatch::prefix("issuer", ISSUER).unwrap(), audiences).unwrap();
 
     let token = token_with_claims(&enc, &format!("{ISSUER}/x"), "aud-z", "sub-1", "k");
-    let err = v.verify(&token).await.expect_err("out-of-list audience must be rejected");
+    let err = v
+        .verify(&token)
+        .await
+        .expect_err("out-of-list audience must be rejected");
     assert!(
         matches!(&err, VerifyError::Rejected(e) if e.to_string().contains("InvalidAudience")),
         "wrong rejection reason: {err}"

@@ -5,10 +5,9 @@ use async_trait::async_trait;
 use base64::Engine;
 use bus::{AnyTx, Bus};
 use groupsapi::{
-    GroupPage, GroupSummary, MemberPage, MemberSummary, Membership, User, DEFAULT_PAGE_LIMIT,
-    JOIN_INVITE,
-    JOIN_OPEN, JOIN_REQUEST, MAX_CURSOR_BYTES, MAX_MEMBERS, MAX_NAME_BYTES, MAX_PAGE_LIMIT,
-    ROLE_ADMIN, ROLE_MEMBER, STATE_INVITED, STATE_MEMBER, STATE_REQUESTED,
+    GroupPage, GroupSummary, MemberPage, MemberSummary, Membership, User, DEFAULT_PAGE_LIMIT, JOIN_INVITE, JOIN_OPEN,
+    JOIN_REQUEST, MAX_CURSOR_BYTES, MAX_MEMBERS, MAX_NAME_BYTES, MAX_PAGE_LIMIT, ROLE_ADMIN, ROLE_MEMBER,
+    STATE_INVITED, STATE_MEMBER, STATE_REQUESTED,
 };
 use groupsevents::{REASON_DECLINED, REASON_GROUP_DISSOLVED, REASON_KICKED, REASON_LEFT};
 use opsapi::{Error, Identity};
@@ -39,8 +38,7 @@ pub(crate) const DECISION_REJECT: &str = "reject";
 /// [`Store::visible_role`]'s "any member will do" — the empty required role.
 const ANY_ROLE: &str = "";
 
-const B64: base64::engine::general_purpose::GeneralPurpose =
-    base64::engine::general_purpose::URL_SAFE_NO_PAD;
+const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 /// `N` is one ascii digit; every other byte matches literally. The shape the store's
 /// `created_text` renders.
@@ -114,17 +112,11 @@ pub(crate) fn decode_cursor(cursor: &str) -> Result<Option<(String, String)>, Er
         return Ok(None);
     }
     if !cursor_within_cap(cursor) {
-        return Err(Error::invalid(format!(
-            "cursor exceeds {MAX_CURSOR_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("cursor exceeds {MAX_CURSOR_BYTES} bytes")));
     }
-    let raw = B64
-        .decode(cursor)
-        .map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
+    let raw = B64.decode(cursor).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
     let text = String::from_utf8(raw).map_err(|_| Error::invalid(MALFORMED_CURSOR))?;
-    let (created_at, id) = text
-        .split_once('|')
-        .ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
+    let (created_at, id) = text.split_once('|').ok_or_else(|| Error::invalid(MALFORMED_CURSOR))?;
     if !is_cursor_time(created_at) || !is_uuid_text(id) {
         return Err(Error::invalid(MALFORMED_CURSOR));
     }
@@ -172,9 +164,7 @@ pub(crate) fn validate_decision(decision: &str) -> Result<&'static str, Error> {
 
 pub(crate) fn validate_name(name: &str) -> Result<(), Error> {
     if name.len() > MAX_NAME_BYTES {
-        return Err(Error::invalid(format!(
-            "name exceeds {MAX_NAME_BYTES} bytes"
-        )));
+        return Err(Error::invalid(format!("name exceeds {MAX_NAME_BYTES} bytes")));
     }
     Ok(())
 }
@@ -214,9 +204,7 @@ fn wire_state(db_state: &str) -> Result<&'static str, Error> {
 /// lowercase today, so the case-insensitive compare changes no outcome — it exists so the
 /// call sites cannot drift into disagreeing about what "the same user" means.
 fn summary_of<'a>(summaries: &'a [UserSummary], id: &str) -> Option<&'a UserSummary> {
-    summaries
-        .iter()
-        .find(|s| s.user_id.eq_ignore_ascii_case(id))
+    summaries.iter().find(|s| s.user_id.eq_ignore_ascii_case(id))
 }
 
 fn member_of(row: MemberRow, summaries: &[UserSummary]) -> Result<MemberSummary, Error> {
@@ -265,12 +253,7 @@ impl Service {
     /// The visibility gate for the two paged reads. `required_role` empty admits any
     /// member. Absent group, foreign group, pending-only row and insufficient role all
     /// leave by this one door.
-    async fn require_role(
-        &self,
-        group_id: &str,
-        me: &str,
-        required_role: &str,
-    ) -> Result<String, Error> {
+    async fn require_role(&self, group_id: &str, me: &str, required_role: &str) -> Result<String, Error> {
         self.store
             .visible_role(group_id, me, STATE_MEMBER, required_role)
             .await
@@ -291,10 +274,7 @@ impl Service {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.directory()
-            .users_by_id(ids)
-            .await
-            .map_err(directory_unavailable)
+        self.directory().users_by_id(ids).await.map_err(directory_unavailable)
     }
 
     /// The caller's own handle, for the summary `join` answers with.
@@ -304,9 +284,7 @@ impl Service {
             .users_by_id(vec![me.to_string()])
             .await
             .map_err(directory_unavailable)?;
-        Ok(summary_of(&summaries, me)
-            .map(|s| s.handle.clone())
-            .unwrap_or_default())
+        Ok(summary_of(&summaries, me).map(|s| s.handle.clone()).unwrap_or_default())
     }
 
     async fn page_group(
@@ -355,16 +333,8 @@ impl Service {
         name: String,
         policy: &'static str,
     ) -> Result<GroupSummary, Error> {
-        self.store
-            .lock_user_tx(&mut *conn, me)
-            .await
-            .map_err(internal)?;
-        if self
-            .store
-            .is_user_purged_tx(&mut *conn, me)
-            .await
-            .map_err(internal)?
-        {
+        self.store.lock_user_tx(&mut *conn, me).await.map_err(internal)?;
+        if self.store.is_user_purged_tx(&mut *conn, me).await.map_err(internal)? {
             return Err(Error::conflict(USER_DELETED));
         }
         let (group_id, creator_id, created_at) = self
@@ -425,20 +395,9 @@ impl Service {
         handle: String,
         group_id: &str,
     ) -> Result<MemberSummary, Error> {
-        self.store
-            .lock_user_tx(&mut *conn, me)
-            .await
-            .map_err(internal)?;
-        self.store
-            .lock_group_tx(&mut *conn, group_id)
-            .await
-            .map_err(internal)?;
-        if self
-            .store
-            .is_user_purged_tx(&mut *conn, me)
-            .await
-            .map_err(internal)?
-        {
+        self.store.lock_user_tx(&mut *conn, me).await.map_err(internal)?;
+        self.store.lock_group_tx(&mut *conn, group_id).await.map_err(internal)?;
+        if self.store.is_user_purged_tx(&mut *conn, me).await.map_err(internal)? {
             return Err(Error::conflict(USER_DELETED));
         }
         let (policy, group_id) = self
@@ -464,9 +423,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if counts.rows >= MAX_MEMBERS {
-            return Err(Error::conflict(format!(
-                "group is full at {MAX_MEMBERS} members"
-            )));
+            return Err(Error::conflict(format!("group is full at {MAX_MEMBERS} members")));
         }
 
         let (group_id, user_id, joined_at) = self
@@ -499,21 +456,9 @@ impl Service {
         })
     }
 
-    async fn invite_tx(
-        &self,
-        conn: &mut PgConnection,
-        me: &str,
-        group_id: &str,
-        target_id: &str,
-    ) -> Result<(), Error> {
-        self.store
-            .lock_user_tx(&mut *conn, target_id)
-            .await
-            .map_err(internal)?;
-        self.store
-            .lock_group_tx(&mut *conn, group_id)
-            .await
-            .map_err(internal)?;
+    async fn invite_tx(&self, conn: &mut PgConnection, me: &str, group_id: &str, target_id: &str) -> Result<(), Error> {
+        self.store.lock_user_tx(&mut *conn, target_id).await.map_err(internal)?;
+        self.store.lock_group_tx(&mut *conn, group_id).await.map_err(internal)?;
         if self
             .store
             .visible_role_tx(&mut *conn, group_id, me, STATE_MEMBER, ROLE_ADMIN)
@@ -537,9 +482,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if counts.rows >= MAX_MEMBERS {
-            return Err(Error::conflict(format!(
-                "group is full at {MAX_MEMBERS} members"
-            )));
+            return Err(Error::conflict(format!("group is full at {MAX_MEMBERS} members")));
         }
         let inserted = self
             .store
@@ -547,9 +490,7 @@ impl Service {
             .await
             .map_err(internal)?;
         if inserted.is_none() {
-            return Err(Error::conflict(
-                "that user already has a relation to this group",
-            ));
+            return Err(Error::conflict("that user already has a relation to this group"));
         }
         Ok(())
     }
@@ -557,12 +498,7 @@ impl Service {
 
 #[async_trait]
 impl User for Service {
-    async fn create(
-        &self,
-        identity: Identity,
-        name: String,
-        join_policy: String,
-    ) -> Result<GroupSummary, Error> {
+    async fn create(&self, identity: Identity, name: String, join_policy: String) -> Result<GroupSummary, Error> {
         let me = Service::caller(&identity)?;
         validate_name(&name)?;
         let policy = validate_policy(&join_policy)?;
@@ -581,22 +517,13 @@ impl User for Service {
     }
 
     /// The user id comes from `identity` (gateway-verified), NEVER from a body field.
-    async fn list_mine(
-        &self,
-        identity: Identity,
-        cursor: String,
-        limit: i64,
-    ) -> Result<GroupPage, Error> {
+    async fn list_mine(&self, identity: Identity, cursor: String, limit: i64) -> Result<GroupPage, Error> {
         let me = Service::caller(&identity)?;
         let limit = resolve_limit(limit)?;
         let after = decode_cursor(&cursor)?;
         let after = after.as_ref().map(|(at, id)| (at.as_str(), id.as_str()));
 
-        let mut rows = self
-            .store
-            .page_mine(&me, after, limit + 1)
-            .await
-            .map_err(internal)?;
+        let mut rows = self.store.page_mine(&me, after, limit + 1).await.map_err(internal)?;
         let has_more = rows.len() as i64 > limit;
         rows.truncate(limit as usize);
         // Keyed on the MEMBERSHIP timestamp the statement ordered on, not the group's
@@ -665,10 +592,7 @@ impl User for Service {
         let me = Service::caller(&identity)?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store
-            .lock_group_tx(&mut tx, &group_id)
-            .await
-            .map_err(internal)?;
+        self.store.lock_group_tx(&mut tx, &group_id).await.map_err(internal)?;
         let mine = self
             .store
             .membership_tx(&mut tx, &group_id, &me)
@@ -688,8 +612,7 @@ impl User for Service {
             .map_err(internal)?;
         // Without this the group freezes forever: no accepts, no invites, no kicks, and
         // no way to reach the last-member teardown that deletes it.
-        if state == STATE_MEMBER && role == ROLE_ADMIN && counts.admins == 1 && counts.members > 1
-        {
+        if state == STATE_MEMBER && role == ROLE_ADMIN && counts.admins == 1 && counts.members > 1 {
             tx.rollback().await.map_err(internal)?;
             return Err(Error::conflict(
                 "the last admin cannot leave a group that still has members",
@@ -712,10 +635,7 @@ impl User for Service {
         // rows it still owned: they name a group that no longer exists, and
         // `groups.groups` has no other collector.
         let swept = if wire_state(&deleted_state)? == STATE_MEMBER && counts.members == 1 {
-            self.store
-                .delete_group_tx(&mut tx, &group_id)
-                .await
-                .map_err(internal)?
+            self.store.delete_group_tx(&mut tx, &group_id).await.map_err(internal)?
         } else {
             Vec::new()
         };
@@ -759,18 +679,11 @@ impl User for Service {
         Ok(())
     }
 
-    async fn invite(
-        &self,
-        identity: Identity,
-        group_id: String,
-        target_handle: String,
-    ) -> Result<(), Error> {
+    async fn invite(&self, identity: Identity, group_id: String, target_handle: String) -> Result<(), Error> {
         let me = Service::caller(&identity)?;
         // `accountsapi`'s cap is the one authority for a handle's size.
         if target_handle.len() > MAX_HANDLE_BYTES {
-            return Err(Error::invalid(format!(
-                "handle exceeds {MAX_HANDLE_BYTES} bytes"
-            )));
+            return Err(Error::invalid(format!("handle exceeds {MAX_HANDLE_BYTES} bytes")));
         }
         // Pre-checked before the directory call so a caller who may not invite cannot use
         // this op as a handle-existence probe. The authoritative check is re-made inside
@@ -796,20 +709,12 @@ impl User for Service {
         }
     }
 
-    async fn respond(
-        &self,
-        identity: Identity,
-        group_id: String,
-        decision: String,
-    ) -> Result<(), Error> {
+    async fn respond(&self, identity: Identity, group_id: String, decision: String) -> Result<(), Error> {
         let me = Service::caller(&identity)?;
         let decision = validate_decision(&decision)?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store
-            .lock_group_tx(&mut tx, &group_id)
-            .await
-            .map_err(internal)?;
+        self.store.lock_group_tx(&mut tx, &group_id).await.map_err(internal)?;
         let mine = self
             .store
             .membership_tx(&mut tx, &group_id, &me)
@@ -828,14 +733,7 @@ impl User for Service {
         if decision == DECISION_ACCEPT {
             let promoted = self
                 .store
-                .promote_tx(
-                    &mut tx,
-                    &group_id,
-                    &me,
-                    STATE_INVITED,
-                    STATE_MEMBER,
-                    ROLE_MEMBER,
-                )
+                .promote_tx(&mut tx, &group_id, &me, STATE_INVITED, STATE_MEMBER, ROLE_MEMBER)
                 .await
                 .map_err(internal)?;
             let (group_id, user_id) = match promoted {
@@ -899,10 +797,7 @@ impl User for Service {
         let decision = validate_decision(&decision)?;
 
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        self.store
-            .lock_group_tx(&mut tx, &group_id)
-            .await
-            .map_err(internal)?;
+        self.store.lock_group_tx(&mut tx, &group_id).await.map_err(internal)?;
         // Authorization first: a non-admin learns nothing about the group, not even
         // whether the subject holds a row in it. The probe also answers the actor id as
         // the DATABASE spells it — `me` carries the caller's own spelling, which is

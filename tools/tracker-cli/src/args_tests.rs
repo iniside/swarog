@@ -6,7 +6,16 @@ fn argv(args: &[&str]) -> Vec<String> {
 
 #[test]
 fn words_flags_and_globals_are_split() {
-    let args = parse(&argv(&["--profile", "bot", "profile", "add", "me", "--gateway=http://x", "--json"])).unwrap();
+    let args = parse(&argv(&[
+        "--profile",
+        "bot",
+        "profile",
+        "add",
+        "me",
+        "--gateway=http://x",
+        "--json",
+    ]))
+    .unwrap();
     assert_eq!(args.words, ["profile", "add", "me"]);
     assert!(args.json);
     assert_eq!(args.profile.as_deref(), Some("bot"));
@@ -23,7 +32,13 @@ fn double_dash_ends_the_flags() {
 
 #[test]
 fn bad_flags_are_usage_errors() {
-    for bad in [&["--nope"][..], &["--gateway"], &["--gateway", "--json"], &["--json=1"], &["--profile", "a", "--profile", "b"]] {
+    for bad in [
+        &["--nope"][..],
+        &["--gateway"],
+        &["--gateway", "--json"],
+        &["--json=1"],
+        &["--profile", "a", "--profile", "b"],
+    ] {
         assert!(matches!(parse(&argv(bad)), Err(Fail::Usage(_))), "{bad:?}");
     }
 }

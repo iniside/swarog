@@ -33,7 +33,10 @@ async fn item_detail_next_comments_hands_off_to_item_comments_past_max_shown() {
     let it = create(&f, &swg, "Many comments").await;
 
     // Under cap: more_comments is false and next_comments is empty.
-    items(&f).comment(who(ALICE), it.key.clone(), "c0".into(), String::new(), String::new()).await.unwrap();
+    items(&f)
+        .comment(who(ALICE), it.key.clone(), "c0".into(), String::new(), String::new())
+        .await
+        .unwrap();
     let small = items(&f).get_item(who(ALICE), it.key.clone()).await.unwrap();
     assert!(!small.more_comments);
     assert!(small.next_comments.is_empty());
@@ -65,49 +68,86 @@ async fn item_detail_next_comments_hands_off_to_item_comments_past_max_shown() {
     assert_eq!(detail.comments[MAX_SHOWN - 1].body, "c0");
 
     // Page the remaining 5 older comments via `next_comments` with limit = 2.
-    let p1 = items(&f).item_comments(who(ALICE), it.key.clone(), detail.next_comments.clone(), 2).await.unwrap();
-    assert_eq!(p1.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["c004", "c005"]);
+    let p1 = items(&f)
+        .item_comments(who(ALICE), it.key.clone(), detail.next_comments.clone(), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        p1.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(),
+        ["c004", "c005"]
+    );
     assert!(!p1.next.is_empty());
 
-    let p2 = items(&f).item_comments(who(ALICE), it.key.clone(), p1.next, 2).await.unwrap();
-    assert_eq!(p2.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["c002", "c003"]);
+    let p2 = items(&f)
+        .item_comments(who(ALICE), it.key.clone(), p1.next, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        p2.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(),
+        ["c002", "c003"]
+    );
     assert!(!p2.next.is_empty());
 
-    let p3 = items(&f).item_comments(who(ALICE), it.key.clone(), p2.next, 2).await.unwrap();
-    assert_eq!(p3.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["c001"]);
+    let p3 = items(&f)
+        .item_comments(who(ALICE), it.key.clone(), p2.next, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        p3.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(),
+        ["c001"]
+    );
     assert!(p3.next.is_empty());
 
     // Empty cursor starts from newest and pages backward; each page is oldest-first.
-    let newest = items(&f).item_comments(who(ALICE), it.key.clone(), String::new(), 2).await.unwrap();
-    assert_eq!(newest.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["c204", "c0"]);
+    let newest = items(&f)
+        .item_comments(who(ALICE), it.key.clone(), String::new(), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        newest.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(),
+        ["c204", "c0"]
+    );
     assert!(!newest.next.is_empty());
 
     // Error boundaries: foreign item cursor, wrong tag, malformed cursor, negative limit, private item.
     let other = create(&f, &swg, "Other").await;
     assert_refused(
-        items(&f).item_comments(who(ALICE), other.key.clone(), detail.next_comments, 2).await,
+        items(&f)
+            .item_comments(who(ALICE), other.key.clone(), detail.next_comments, 2)
+            .await,
         Status::Invalid,
         FOREIGN_CURSOR,
     );
     assert_refused(
-        items(&f).item_comments(who(ALICE), it.key.clone(), encode_cursor(&it.id, 1), 2).await,
-        Status::Invalid,
-        MALFORMED_CURSOR,
-    );
-    assert_refused(
         items(&f)
-            .item_comments(who(ALICE), it.key.clone(), encode_ts_cursor(&it.id, "links", 1_700_000_000_000_000, &it.id), 2)
+            .item_comments(who(ALICE), it.key.clone(), encode_cursor(&it.id, 1), 2)
             .await,
         Status::Invalid,
         MALFORMED_CURSOR,
     );
     assert_refused(
-        items(&f).item_comments(who(ALICE), it.key.clone(), String::new(), -1).await,
+        items(&f)
+            .item_comments(
+                who(ALICE),
+                it.key.clone(),
+                encode_ts_cursor(&it.id, "links", 1_700_000_000_000_000, &it.id),
+                2,
+            )
+            .await,
+        Status::Invalid,
+        MALFORMED_CURSOR,
+    );
+    assert_refused(
+        items(&f)
+            .item_comments(who(ALICE), it.key.clone(), String::new(), -1)
+            .await,
         Status::Invalid,
         "limit: negative",
     );
     assert_refused(
-        items(&f).item_comments(who(BOB), it.key.clone(), String::new(), 10).await,
+        items(&f)
+            .item_comments(who(BOB), it.key.clone(), String::new(), 10)
+            .await,
         Status::NotFound,
         UNKNOWN_ITEM,
     );
@@ -144,7 +184,15 @@ async fn item_detail_next_links_hands_off_to_item_links_with_bidirectional_and_p
         .unwrap();
     }
     items(&f)
-        .link(who(ALICE), target.key.clone(), "originates-from".into(), OBJECT_GIT_COMMIT.into(), "cafebabe".into(), String::new(), String::new())
+        .link(
+            who(ALICE),
+            target.key.clone(),
+            "originates-from".into(),
+            OBJECT_GIT_COMMIT.into(),
+            "cafebabe".into(),
+            String::new(),
+            String::new(),
+        )
         .await
         .unwrap();
     let _ = peer;
@@ -154,18 +202,31 @@ async fn item_detail_next_links_hands_off_to_item_links_with_bidirectional_and_p
     assert_eq!(detail.links.len(), MAX_SHOWN);
     assert!(detail.more_links);
     assert!(!detail.next_links.is_empty());
-    assert!(detail.links.iter().all(|l| !l.from.starts_with("PRV-") && !l.to.starts_with("PRV-")));
+    assert!(detail
+        .links
+        .iter()
+        .all(|l| !l.from.starts_with("PRV-") && !l.to.starts_with("PRV-")));
 
     // Page remaining 4 visible links via item_links with limit = 2.
-    let p1 = items(&f).item_links(who(BOB), target.key.clone(), detail.next_links.clone(), 2).await.unwrap();
+    let p1 = items(&f)
+        .item_links(who(BOB), target.key.clone(), detail.next_links.clone(), 2)
+        .await
+        .unwrap();
     assert_eq!(p1.links.len(), 2);
     assert!(!p1.next.is_empty());
-    let p2 = items(&f).item_links(who(BOB), target.key.clone(), p1.next, 2).await.unwrap();
+    let p2 = items(&f)
+        .item_links(who(BOB), target.key.clone(), p1.next, 2)
+        .await
+        .unwrap();
     assert_eq!(p2.links.len(), 2);
     assert!(p2.next.is_empty());
     // Last link is the newest outgoing link to cafebabe; none from PRV.
     assert_eq!(p2.links[1].to, "cafebabe");
-    assert!(p1.links.iter().chain(&p2.links).all(|l| !l.from.starts_with("PRV-") && !l.to.starts_with("PRV-")));
+    assert!(p1
+        .links
+        .iter()
+        .chain(&p2.links)
+        .all(|l| !l.from.starts_with("PRV-") && !l.to.starts_with("PRV-")));
 
     // Verify zero overlap and zero gap against a single ALICE/BOB full check: 200 + 2 + 2 = 204 total visible.
     let all_first: Vec<_> = detail.links.iter().chain(&p1.links).chain(&p2.links).collect();
@@ -176,32 +237,52 @@ async fn item_detail_next_links_hands_off_to_item_links_with_bidirectional_and_p
     let small_target = create(&f, &public, "Small target").await;
     plant_incoming(&pool, &private2, &small_target.id, 205, "2 hours").await;
     items(&f)
-        .link(who(ALICE), small_target.key.clone(), "originates-from".into(), OBJECT_GIT_COMMIT.into(), "1234abcd".into(), String::new(), String::new())
+        .link(
+            who(ALICE),
+            small_target.key.clone(),
+            "originates-from".into(),
+            OBJECT_GIT_COMMIT.into(),
+            "1234abcd".into(),
+            String::new(),
+            String::new(),
+        )
         .await
         .unwrap();
     let bob_small = items(&f).get_item(who(BOB), small_target.key.clone()).await.unwrap();
     assert_eq!(bob_small.links.len(), 1);
     assert!(!bob_small.more_links);
     assert!(bob_small.next_links.is_empty());
-    let bob_page = items(&f).item_links(who(BOB), small_target.key.clone(), String::new(), 10).await.unwrap();
+    let bob_page = items(&f)
+        .item_links(who(BOB), small_target.key.clone(), String::new(), 10)
+        .await
+        .unwrap();
     assert_eq!(bob_page.links.len(), 1);
     assert!(bob_page.next.is_empty());
 
     // Error boundaries on item_links.
     assert_refused(
-        items(&f).item_links(who(BOB), small_target.key.clone(), detail.next_links, 2).await,
+        items(&f)
+            .item_links(who(BOB), small_target.key.clone(), detail.next_links, 2)
+            .await,
         Status::Invalid,
         FOREIGN_CURSOR,
     );
     assert_refused(
         items(&f)
-            .item_links(who(BOB), target.key.clone(), encode_ts_cursor(&target.id, "comments", 1_700_000_000_000_000, &target.id), 2)
+            .item_links(
+                who(BOB),
+                target.key.clone(),
+                encode_ts_cursor(&target.id, "comments", 1_700_000_000_000_000, &target.id),
+                2,
+            )
             .await,
         Status::Invalid,
         MALFORMED_CURSOR,
     );
     assert_refused(
-        items(&f).item_links(who(BOB), target.key.clone(), String::new(), -1).await,
+        items(&f)
+            .item_links(who(BOB), target.key.clone(), String::new(), -1)
+            .await,
         Status::Invalid,
         "limit: negative",
     );

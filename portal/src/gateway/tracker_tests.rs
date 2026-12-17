@@ -48,7 +48,11 @@ fn seed_public_and_private(fake: &crate::fake_gateway::FakeGateway) {
         json!({ "item": "PUB-1", "document": "", "recorded_by": "Ann#1234", "on_behalf_of": "", "model": "", "decided_by": "Ann#1234", "what": "use pub", "quote": "" }),
     );
     t.add_document(&pub_id, "plan-one", "plan", "in progress", "Plan One", "Body text");
-    t.add_doc_step(&pub_id, "plan-one", json!({ "id": "1", "key": "PUB-1", "title": "1: Step", "state": "done", "claimed_for": null }));
+    t.add_doc_step(
+        &pub_id,
+        "plan-one",
+        json!({ "id": "1", "key": "PUB-1", "title": "1: Step", "state": "done", "claimed_for": null }),
+    );
     t.add_doc_revision(
         &pub_id,
         "plan-one",
@@ -91,22 +95,40 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     user.set_repository("NEW", &"1".repeat(32), "").await.unwrap();
     let bob = user.add_member("NEW", "Bob#5678", "contributor").await.unwrap();
     assert_eq!(user.members("NEW").await.unwrap().members.len(), 2);
-    user.change_member("NEW", &bob.user, "maintainer", "contributor").await.unwrap();
+    user.change_member("NEW", &bob.user, "maintainer", "contributor")
+        .await
+        .unwrap();
     user.remove_member("NEW", &bob.user, "maintainer").await.unwrap();
     let area = user.add_area("NEW", "ui").await.unwrap();
     assert_eq!(user.areas("NEW").await.unwrap().areas.len(), 1);
     user.rename_area("NEW", &area.id, "hud").await.unwrap();
     let paths = ["hud/".to_string(), "**/*.glsl".to_string()];
-    assert_eq!(user.set_area_paths("NEW", &area.id, &paths).await.unwrap().patterns, paths);
-    assert_eq!(user.set_scope_mode("NEW", "enforce", "warn").await.unwrap().mode, "enforce");
+    assert_eq!(
+        user.set_area_paths("NEW", &area.id, &paths).await.unwrap().patterns,
+        paths
+    );
+    assert_eq!(
+        user.set_scope_mode("NEW", "enforce", "warn").await.unwrap().mode,
+        "enforce"
+    );
     let scope = user.step_scope("NEW").await.unwrap();
     assert_eq!(scope.mode.mode, "enforce");
-    assert_eq!((scope.areas[0].name.as_str(), scope.areas[0].patterns.clone()), ("hud", paths.to_vec()));
-    assert!(matches!(user.set_scope_mode("NEW", "off", "warn").await, Err(OpError::Conflict(_))));
+    assert_eq!(
+        (scope.areas[0].name.as_str(), scope.areas[0].patterns.clone()),
+        ("hud", paths.to_vec())
+    );
+    assert!(matches!(
+        user.set_scope_mode("NEW", "off", "warn").await,
+        Err(OpError::Conflict(_))
+    ));
     user.archive_area("NEW", &area.id).await.unwrap();
     assert!(!user.vocabulary().await.unwrap().doc_types.is_empty());
 
-    let new_item = NewItem { title: "Fresh", item_type: "task", ..Default::default() };
+    let new_item = NewItem {
+        title: "Fresh",
+        item_type: "task",
+        ..Default::default()
+    };
     let res = user.create_item("NEW", &new_item).await.unwrap();
     let item = res.created.unwrap();
     assert_eq!(item.key, "NEW-1");
@@ -124,50 +146,155 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         ],
     );
     let steps = user.step_events("PUB-1", "", 1).await.unwrap();
-    assert_eq!((steps.events.len(), steps.events[0].command.as_str(), steps.events[0].extensions.len()), (1, "submit", 1));
+    assert_eq!(
+        (
+            steps.events.len(),
+            steps.events[0].command.as_str(),
+            steps.events[0].extensions.len()
+        ),
+        (1, "submit", 1)
+    );
     assert!(!steps.next.is_empty());
     let older = user.step_events("PUB-1", &steps.next, 1).await.unwrap();
     assert_eq!((older.events[0].command.as_str(), older.next.as_str()), ("start", ""));
-    assert!(matches!(user.step_events("NOPE-1", "", 10).await, Err(OpError::NotFound)));
-    assert!(anon.step_events("PUB-1", "", 10).await.is_err(), "the op has no public twin: no bearer, no call");
+    assert!(matches!(
+        user.step_events("NOPE-1", "", 10).await,
+        Err(OpError::NotFound)
+    ));
+    assert!(
+        anon.step_events("PUB-1", "", 10).await.is_err(),
+        "the op has no public twin: no bearer, no call"
+    );
     assert_eq!(user.item_links("PUB-1", "", 10).await.unwrap().links.len(), 1);
     assert_eq!(user.list_items("PUB", "", &[], "", 10).await.unwrap().items.len(), 1);
     assert_eq!(user.comment("NEW-1", "hi", "", "").await.unwrap().body, "hi");
-    let dec = RecordDecision { what: "ship it", ..Default::default() };
+    let dec = RecordDecision {
+        what: "ship it",
+        ..Default::default()
+    };
     assert_eq!(user.record_decision("NEW-1", &dec).await.unwrap().what, "ship it");
-    assert_eq!(user.document_decision("PUB", "plan-one", &dec).await.unwrap().document, "plan-one");
+    assert_eq!(
+        user.document_decision("PUB", "plan-one", &dec).await.unwrap().document,
+        "plan-one"
+    );
     let stored = user.get_document("PUB", "plan-one").await.unwrap().document.status;
     let target = if stored == "done" { "draft" } else { "done" };
-    let change = user.set_document_status("PUB", "plan-one", &stored, target).await.unwrap();
-    assert_eq!((change.from_status.as_str(), change.status.as_str()), (stored.as_str(), target));
-    assert_eq!(user.decisions("PUB", "doc:plan-one", "", 10).await.unwrap().decisions.len(), 1);
+    let change = user
+        .set_document_status("PUB", "plan-one", &stored, target)
+        .await
+        .unwrap();
+    assert_eq!(
+        (change.from_status.as_str(), change.status.as_str()),
+        (stored.as_str(), target)
+    );
+    assert_eq!(
+        user.decisions("PUB", "doc:plan-one", "", 10)
+            .await
+            .unwrap()
+            .decisions
+            .len(),
+        1
+    );
     let items_before = fake.state.lock().unwrap().tracker.items.len();
-    fake.state.lock().unwrap().tracker.add_structured_plan("PUB", "plan-edit");
-    let section = PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("Because."), ..Default::default() };
-    assert_eq!(user.edit_plan("PUB", "plan-edit", 1, &section).await.unwrap().version, 2);
+    fake.state
+        .lock()
+        .unwrap()
+        .tracker
+        .add_structured_plan("PUB", "plan-edit");
+    let section = PlanEdit {
+        op: PlanEditOp::Section,
+        title: Some("Why"),
+        body: Some("Because."),
+        ..Default::default()
+    };
+    assert_eq!(
+        user.edit_plan("PUB", "plan-edit", 1, &section).await.unwrap().version,
+        2
+    );
     {
         let mut s = fake.state.lock().unwrap();
         s.tracker.documents.pop();
         s.tracker.items.truncate(items_before);
     }
-    let lnk = LinkChange { kind: "blocks", to_kind: "item", to: "PUB-1", ..Default::default() };
+    let lnk = LinkChange {
+        kind: "blocks",
+        to_kind: "item",
+        to: "PUB-1",
+        ..Default::default()
+    };
     user.link("NEW-1", &lnk).await.unwrap();
     user.unlink("NEW-1", &lnk).await.unwrap();
-    user.set_fields("NEW-1", &SetFields { expected_version: 1, title: "Updated", ..Default::default() }).await.unwrap();
-    user.set_state("NEW-1", &SetState { expected_version: 2, state: "needs-decision", subject: "Which?", ..Default::default() }).await.unwrap();
+    user.set_fields(
+        "NEW-1",
+        &SetFields {
+            expected_version: 1,
+            title: "Updated",
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    user.set_state(
+        "NEW-1",
+        &SetState {
+            expected_version: 2,
+            state: "needs-decision",
+            subject: "Which?",
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(user.my_claims("", 10).await.unwrap().items.len(), 1);
     assert_eq!(user.unclaim("PUB-1", "").await.unwrap().state, "open");
-    assert_eq!(user.commits(&CommitFilter { project: "PUB", plan: "plan-one", ..Default::default() }, "", 10).await.unwrap().commits.len(), 1);
+    assert_eq!(
+        user.commits(
+            &CommitFilter {
+                project: "PUB",
+                plan: "plan-one",
+                ..Default::default()
+            },
+            "",
+            10
+        )
+        .await
+        .unwrap()
+        .commits
+        .len(),
+        1
+    );
     assert_eq!(user.get_document("PUB", "plan-one").await.unwrap().steps.len(), 1);
-    assert_eq!(user.list_documents("PUB", "", "", "", 10).await.unwrap().documents[0].steps_done, 1);
-    assert_eq!(user.document_revisions("PUB", "plan-one", "", 4).await.unwrap().revisions.len(), 1);
+    assert_eq!(
+        user.list_documents("PUB", "", "", "", 10).await.unwrap().documents[0].steps_done,
+        1
+    );
+    assert_eq!(
+        user.document_revisions("PUB", "plan-one", "", 4)
+            .await
+            .unwrap()
+            .revisions
+            .len(),
+        1
+    );
     fake.state.lock().unwrap().tracker.links.push(json!({
         "from": "PUB-1", "kind": "implemented-by", "to_kind": "lore-review", "to": "mr-1", "source": "", "source_ref": "",
         "created_by": "", "on_behalf_of": "", "model": "", "created_at": "2026-12-15T10:00:00Z",
     }));
     let linked = user.items_linked_to("PUB", "lore-review", "mr-1").await.unwrap();
-    assert_eq!(linked.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["PUB-1"]);
-    assert_eq!(gateway.tracker(None).items_linked_to("PUB", "lore-review", "mr-1").await.unwrap().items.len(), 1);
+    assert_eq!(
+        linked.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+        ["PUB-1"]
+    );
+    assert_eq!(
+        gateway
+            .tracker(None)
+            .items_linked_to("PUB", "lore-review", "mr-1")
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     fake.state.lock().unwrap().tracker.links.pop();
     user.delete_project("NEW", "NEW").await.unwrap();
 
@@ -183,16 +310,50 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
     let pub_hist = anon.item_history("PUB-1", "", 10).await.unwrap();
     assert_eq!(
         pub_hist.entries[0].changes["links"],
-        vec![json!(null), json!([{ "kind": "mentions", "to_kind": "item", "to": "PUB-1" }])]
+        vec![
+            json!(null),
+            json!([{ "kind": "mentions", "to_kind": "item", "to": "PUB-1" }])
+        ]
     );
     assert_eq!(anon.item_comments("PUB-1", "", 10).await.unwrap().comments.len(), 2);
     assert!(anon.item_links("PUB-1", "", 10).await.unwrap().links.is_empty());
     assert_eq!(anon.list_items("PUB", "", &[], "", 10).await.unwrap().items.len(), 1);
     assert_eq!(anon.decisions("PUB", "", "", 10).await.unwrap().decisions.len(), 2);
-    assert_eq!(anon.commits(&CommitFilter { project: "PUB", ..Default::default() }, "", 10).await.unwrap().commits.len(), 1);
-    assert_eq!(anon.get_document("PUB", "plan-one").await.unwrap().document.slug, "plan-one");
-    assert_eq!(anon.list_documents("PUB", "", "", "", 10).await.unwrap().documents.len(), 1);
-    assert_eq!(anon.document_revisions("PUB", "plan-one", "", 4).await.unwrap().revisions.len(), 1);
+    assert_eq!(
+        anon.commits(
+            &CommitFilter {
+                project: "PUB",
+                ..Default::default()
+            },
+            "",
+            10
+        )
+        .await
+        .unwrap()
+        .commits
+        .len(),
+        1
+    );
+    assert_eq!(
+        anon.get_document("PUB", "plan-one").await.unwrap().document.slug,
+        "plan-one"
+    );
+    assert_eq!(
+        anon.list_documents("PUB", "", "", "", 10)
+            .await
+            .unwrap()
+            .documents
+            .len(),
+        1
+    );
+    assert_eq!(
+        anon.document_revisions("PUB", "plan-one", "", 4)
+            .await
+            .unwrap()
+            .revisions
+            .len(),
+        1
+    );
 
     // Every call carried API_KEY; user calls carried bearer, public calls carried none.
     let calls = fake.calls();
@@ -201,7 +362,11 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         if call.path.starts_with("/tracker/public/") {
             assert_eq!(call.bearer, None, "{call:?}");
         } else {
-            assert_eq!(call.bearer.as_deref(), Some(format!("Bearer {BEARER}").as_str()), "{call:?}");
+            assert_eq!(
+                call.bearer.as_deref(),
+                Some(format!("Bearer {BEARER}").as_str()),
+                "{call:?}"
+            );
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
@@ -220,20 +385,61 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
 async fn edit_plan_runs_each_op_and_the_fake_refuses_what_the_module_refuses() {
     let (gateway, fake) = client(Vec::new()).await;
     seed_public_and_private(&fake);
-    fake.state.lock().unwrap().tracker.add_structured_plan("PUB", "plan-edit");
-    fake.state.lock().unwrap().tracker.add_document("PUB", "plan-old", "plan", "draft", "Old", "text");
+    fake.state
+        .lock()
+        .unwrap()
+        .tracker
+        .add_structured_plan("PUB", "plan-edit");
+    fake.state
+        .lock()
+        .unwrap()
+        .tracker
+        .add_document("PUB", "plan-old", "plan", "draft", "Old", "text");
     let user = gateway.tracker(Some(BEARER));
     let tags = ["core".to_string()];
     let edits = [
-        PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("New."), ..Default::default() },
-        PlanEdit { op: PlanEditOp::RemoveSection, title: Some("Why"), ..Default::default() },
-        PlanEdit { op: PlanEditOp::AddStep, id: Some("3"), title: Some("Third"), body: Some("C text."), tags: Some(&tags), after: Some("1") },
-        PlanEdit { op: PlanEditOp::MoveStep, id: Some("3"), ..Default::default() },
-        PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&["core".to_string(), "x".to_string()]), ..Default::default() },
-        PlanEdit { op: PlanEditOp::RemoveStep, id: Some("2"), ..Default::default() },
+        PlanEdit {
+            op: PlanEditOp::Section,
+            title: Some("Why"),
+            body: Some("New."),
+            ..Default::default()
+        },
+        PlanEdit {
+            op: PlanEditOp::RemoveSection,
+            title: Some("Why"),
+            ..Default::default()
+        },
+        PlanEdit {
+            op: PlanEditOp::AddStep,
+            id: Some("3"),
+            title: Some("Third"),
+            body: Some("C text."),
+            tags: Some(&tags),
+            after: Some("1"),
+        },
+        PlanEdit {
+            op: PlanEditOp::MoveStep,
+            id: Some("3"),
+            ..Default::default()
+        },
+        PlanEdit {
+            op: PlanEditOp::Tags,
+            id: Some("1"),
+            tags: Some(&["core".to_string(), "x".to_string()]),
+            ..Default::default()
+        },
+        PlanEdit {
+            op: PlanEditOp::RemoveStep,
+            id: Some("2"),
+            ..Default::default()
+        },
     ];
     for (i, edit) in edits.iter().enumerate() {
-        let version = user.edit_plan("PUB", "plan-edit", i as i64 + 1, edit).await.unwrap().version;
+        let version = user
+            .edit_plan("PUB", "plan-edit", i as i64 + 1, edit)
+            .await
+            .unwrap()
+            .version;
         assert_eq!(version, i as i64 + 2, "{edit:?}");
     }
     let detail = user.get_document("PUB", "plan-edit").await.unwrap();
@@ -248,35 +454,114 @@ async fn edit_plan_runs_each_op_and_the_fake_refuses_what_the_module_refuses() {
     for step in &detail.steps {
         assert_eq!(user.get_item(&step.key).await.unwrap().item.key, step.key);
     }
-    let reused = PlanEdit { op: PlanEditOp::AddStep, id: Some("2"), title: Some("Again"), body: Some("b"), tags: Some(&tags), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &reused).await, Err(OpError::Invalid(m)) if m.contains("never reused")));
-    let bad_title = PlanEdit { op: PlanEditOp::Section, title: Some("a\nb"), body: Some("x"), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &bad_title).await, Err(OpError::Invalid(m)) if m.starts_with("edit: a section title is 1 to 255 bytes")));
-    let unreadable = PlanEdit { op: PlanEditOp::Section, title: Some("Why"), body: Some("x\n## Sneaky"), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &unreadable).await, Err(OpError::Invalid(m)) if m.starts_with("edit: the plan would not read back")));
-    let same = PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&["core".to_string(), "x".to_string()]), ..Default::default() };
-    assert_eq!(user.edit_plan("PUB", "plan-edit", 7, &same).await.unwrap().version, 7, "an edit that changes nothing keeps the version");
+    let reused = PlanEdit {
+        op: PlanEditOp::AddStep,
+        id: Some("2"),
+        title: Some("Again"),
+        body: Some("b"),
+        tags: Some(&tags),
+        ..Default::default()
+    };
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &reused).await, Err(OpError::Invalid(m)) if m.contains("never reused"))
+    );
+    let bad_title = PlanEdit {
+        op: PlanEditOp::Section,
+        title: Some("a\nb"),
+        body: Some("x"),
+        ..Default::default()
+    };
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &bad_title).await, Err(OpError::Invalid(m)) if m.starts_with("edit: a section title is 1 to 255 bytes"))
+    );
+    let unreadable = PlanEdit {
+        op: PlanEditOp::Section,
+        title: Some("Why"),
+        body: Some("x\n## Sneaky"),
+        ..Default::default()
+    };
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &unreadable).await, Err(OpError::Invalid(m)) if m.starts_with("edit: the plan would not read back"))
+    );
+    let same = PlanEdit {
+        op: PlanEditOp::Tags,
+        id: Some("1"),
+        tags: Some(&["core".to_string(), "x".to_string()]),
+        ..Default::default()
+    };
+    assert_eq!(
+        user.edit_plan("PUB", "plan-edit", 7, &same).await.unwrap().version,
+        7,
+        "an edit that changes nothing keeps the version"
+    );
     let body = &detail.document.body;
-    assert!(body.find("Step 3").unwrap() < body.find("Step 1").unwrap(), "step 3 was moved first: {body}");
+    assert!(
+        body.find("Step 3").unwrap() < body.find("Step 1").unwrap(),
+        "step 3 was moved first: {body}"
+    );
     assert!(body.contains("[core, x]"), "{body}");
 
     let stale = user.edit_plan("PUB", "plan-edit", 1, &edits[0]).await.unwrap_err();
-    assert!(matches!(&stale, OpError::Conflict(m) if m.starts_with("expected_version:")), "{stale:?}");
+    assert!(
+        matches!(&stale, OpError::Conflict(m) if m.starts_with("expected_version:")),
+        "{stale:?}"
+    );
     let legacy = user.edit_plan("PUB", "plan-old", 1, &edits[0]).await.unwrap_err();
-    assert!(matches!(&legacy, OpError::Conflict(m) if m.starts_with("slug: the document is not a plan")), "{legacy:?}");
-    let unused = PlanEdit { op: PlanEditOp::RemoveStep, id: Some("1"), title: Some("t"), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &unused).await, Err(OpError::Invalid(m)) if m.starts_with("title: the remove_step edit does not use")));
-    let needs = PlanEdit { op: PlanEditOp::AddStep, id: Some("4"), title: Some("t"), body: Some("b"), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &needs).await, Err(OpError::Invalid(m)) if m.starts_with("tags: the add_step edit needs")));
-    let no_tags = PlanEdit { op: PlanEditOp::Tags, id: Some("1"), tags: Some(&[]), ..Default::default() };
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &no_tags).await, Err(OpError::Invalid(_))));
+    assert!(
+        matches!(&legacy, OpError::Conflict(m) if m.starts_with("slug: the document is not a plan")),
+        "{legacy:?}"
+    );
+    let unused = PlanEdit {
+        op: PlanEditOp::RemoveStep,
+        id: Some("1"),
+        title: Some("t"),
+        ..Default::default()
+    };
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &unused).await, Err(OpError::Invalid(m)) if m.starts_with("title: the remove_step edit does not use"))
+    );
+    let needs = PlanEdit {
+        op: PlanEditOp::AddStep,
+        id: Some("4"),
+        title: Some("t"),
+        body: Some("b"),
+        ..Default::default()
+    };
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &needs).await, Err(OpError::Invalid(m)) if m.starts_with("tags: the add_step edit needs"))
+    );
+    let no_tags = PlanEdit {
+        op: PlanEditOp::Tags,
+        id: Some("1"),
+        tags: Some(&[]),
+        ..Default::default()
+    };
+    assert!(matches!(
+        user.edit_plan("PUB", "plan-edit", 7, &no_tags).await,
+        Err(OpError::Invalid(_))
+    ));
     let none = PlanEdit::default();
-    assert!(matches!(user.edit_plan("PUB", "plan-edit", 7, &none).await, Err(OpError::Invalid(m)) if m.starts_with("op:")));
+    assert!(
+        matches!(user.edit_plan("PUB", "plan-edit", 7, &none).await, Err(OpError::Invalid(m)) if m.starts_with("op:"))
+    );
     let sent = fake.calls().last().unwrap().body["edit"].clone();
-    assert!(sent.get("op").is_none(), "a missing op is left out of the body, not sent as null: {sent}");
-    assert!(matches!(user.edit_plan("PUB", "nope", 7, &edits[0]).await, Err(OpError::NotFound)));
+    assert!(
+        sent.get("op").is_none(),
+        "a missing op is left out of the body, not sent as null: {sent}"
+    );
+    assert!(matches!(
+        user.edit_plan("PUB", "nope", 7, &edits[0]).await,
+        Err(OpError::NotFound)
+    ));
     assert!(user.edit_plan("PUB", "plan-edit", -1, &edits[0]).await.is_err());
-    assert!(gateway.tracker(None).edit_plan("PUB", "plan-edit", 7, &edits[0]).await.is_err(), "no public twin: no bearer, no call");
+    assert!(
+        gateway
+            .tracker(None)
+            .edit_plan("PUB", "plan-edit", 7, &edits[0])
+            .await
+            .is_err(),
+        "no public twin: no bearer, no call"
+    );
 }
 
 #[tokio::test]
@@ -287,13 +572,26 @@ async fn anonymous_caller_cannot_see_private_projects_or_call_user_ops() {
 
     assert!(matches!(anon.get_project("PRIV").await, Err(OpError::NotFound)));
     assert!(matches!(anon.get_item("PRIV-1").await, Err(OpError::NotFound)));
-    assert!(matches!(anon.list_items("PRIV", "", &[], "", 10).await, Err(OpError::NotFound)));
-    assert!(matches!(anon.list_documents("PRIV", "", "", "", 10).await, Err(OpError::NotFound)));
+    assert!(matches!(
+        anon.list_items("PRIV", "", &[], "", 10).await,
+        Err(OpError::NotFound)
+    ));
+    assert!(matches!(
+        anon.list_documents("PRIV", "", "", "", 10).await,
+        Err(OpError::NotFound)
+    ));
 
     let calls_before = fake.calls().len();
-    assert!(matches!(anon.create_project("X", "X", "", false, "").await, Err(OpError::Unauthorized)));
+    assert!(matches!(
+        anon.create_project("X", "X", "", false, "").await,
+        Err(OpError::Unauthorized)
+    ));
     assert!(matches!(anon.my_claims("", 10).await, Err(OpError::Unauthorized)));
-    assert_eq!(fake.calls().len(), calls_before, "user-only ops fail closed before sending when bearer is None");
+    assert_eq!(
+        fake.calls().len(),
+        calls_before,
+        "user-only ops fail closed before sending when bearer is None"
+    );
 }
 
 #[tokio::test]
@@ -302,31 +600,70 @@ async fn duplicate_candidates_and_cas_conflicts_surface_correctly() {
     seed_public_and_private(&fake);
     let user = gateway.tracker(Some(BEARER));
 
-    let dup = user.create_item("PUB", &NewItem { title: "Public bug", item_type: "bug", ..Default::default() }).await.unwrap();
+    let dup = user
+        .create_item(
+            "PUB",
+            &NewItem {
+                title: "Public bug",
+                item_type: "bug",
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
     assert!(dup.created.is_none() && dup.candidates.len() == 1 && dup.candidates[0].key == "PUB-1");
 
     let forced = user
-        .create_item("PUB", &NewItem { title: "Public bug", item_type: "bug", distinct_because: "different repro", ..Default::default() })
+        .create_item(
+            "PUB",
+            &NewItem {
+                title: "Public bug",
+                item_type: "bug",
+                distinct_because: "different repro",
+                ..Default::default()
+            },
+        )
         .await
         .unwrap();
     assert!(forced.created.is_some());
 
     let conflict = user
-        .set_fields("PUB-1", &SetFields { expected_version: 99, title: "Nope", ..Default::default() })
+        .set_fields(
+            "PUB-1",
+            &SetFields {
+                expected_version: 99,
+                title: "Nope",
+                ..Default::default()
+            },
+        )
         .await
         .unwrap_err();
-    assert!(matches!(conflict, OpError::Conflict(ref msg) if msg.contains("version changed")), "{conflict:?}");
+    assert!(
+        matches!(conflict, OpError::Conflict(ref msg) if msg.contains("version changed")),
+        "{conflict:?}"
+    );
 }
 
 #[tokio::test]
 async fn refusing_statuses_and_fault_injection_preserve_reasons_and_never_retry() {
     let cases: [Case; 7] = [
         (StatusCode::UNAUTHORIZED, |e| matches!(e, OpError::Unauthorized)),
-        (StatusCode::FORBIDDEN, |e| matches!(e, OpError::Forbidden(text) if text == "REASON")),
+        (
+            StatusCode::FORBIDDEN,
+            |e| matches!(e, OpError::Forbidden(text) if text == "REASON"),
+        ),
         (StatusCode::NOT_FOUND, |e| matches!(e, OpError::NotFound)),
-        (StatusCode::BAD_REQUEST, |e| matches!(e, OpError::Invalid(text) if text == "REASON")),
-        (StatusCode::CONFLICT, |e| matches!(e, OpError::Conflict(text) if text == "REASON")),
-        (StatusCode::SERVICE_UNAVAILABLE, |e| matches!(e, OpError::Unavailable(_))),
+        (
+            StatusCode::BAD_REQUEST,
+            |e| matches!(e, OpError::Invalid(text) if text == "REASON"),
+        ),
+        (
+            StatusCode::CONFLICT,
+            |e| matches!(e, OpError::Conflict(text) if text == "REASON"),
+        ),
+        (StatusCode::SERVICE_UNAVAILABLE, |e| {
+            matches!(e, OpError::Unavailable(_))
+        }),
         (StatusCode::INTERNAL_SERVER_ERROR, |e| matches!(e, OpError::Failed(_))),
     ];
     let (gateway, fake) = client(Vec::new()).await;
@@ -348,11 +685,18 @@ async fn refusing_statuses_and_fault_injection_preserve_reasons_and_never_retry(
 #[tokio::test]
 async fn ids_and_keys_stay_one_path_segment() {
     let (gateway, fake) = client(Vec::new()).await;
-    let err = gateway.tracker(Some(BEARER)).get_project("a/../../b?").await.unwrap_err();
+    let err = gateway
+        .tracker(Some(BEARER))
+        .get_project("a/../../b?")
+        .await
+        .unwrap_err();
     assert!(matches!(err, OpError::NotFound));
     assert_eq!(fake.calls()[0].path, "/tracker/projects/a%2F..%2F..%2Fb%3F/get");
     for bad in ["", ".", ".."] {
-        assert!(matches!(gateway.tracker(Some(BEARER)).get_item(bad).await, Err(OpError::NotFound)));
+        assert!(matches!(
+            gateway.tracker(Some(BEARER)).get_item(bad).await,
+            Err(OpError::NotFound)
+        ));
     }
     assert_eq!(fake.calls().len(), 1);
 }
@@ -378,10 +722,20 @@ async fn incoming_addresses_links_filter_by_document_readability() {
     let anon = gateway.tracker(None);
 
     let signed_detail = user.get_item("PUB-1").await.unwrap();
-    let signed_addrs: Vec<&str> = signed_detail.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    let signed_addrs: Vec<&str> = signed_detail
+        .links
+        .iter()
+        .filter(|l| l.kind == "addresses")
+        .map(|l| l.from.as_str())
+        .collect();
     assert_eq!(signed_addrs, vec!["plan-one", "priv-plan"]);
     let signed_page = user.item_links("PUB-1", "", 10).await.unwrap();
-    let signed_page_addrs: Vec<&str> = signed_page.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    let signed_page_addrs: Vec<&str> = signed_page
+        .links
+        .iter()
+        .filter(|l| l.kind == "addresses")
+        .map(|l| l.from.as_str())
+        .collect();
     assert_eq!(signed_page_addrs, vec!["plan-one", "priv-plan"]);
 
     let pub_detail = anon.get_item("PUB-1").await.unwrap();
@@ -394,10 +748,20 @@ async fn incoming_addresses_links_filter_by_document_readability() {
 
     fake.state.lock().unwrap().tracker.unreadable.push("PRIV".to_string());
     let restricted_detail = user.get_item("PUB-1").await.unwrap();
-    let restricted_addrs: Vec<&str> = restricted_detail.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    let restricted_addrs: Vec<&str> = restricted_detail
+        .links
+        .iter()
+        .filter(|l| l.kind == "addresses")
+        .map(|l| l.from.as_str())
+        .collect();
     assert_eq!(restricted_addrs, vec!["plan-one"]);
     let restricted_page = user.item_links("PUB-1", "", 10).await.unwrap();
-    let restricted_page_addrs: Vec<&str> = restricted_page.links.iter().filter(|l| l.kind == "addresses").map(|l| l.from.as_str()).collect();
+    let restricted_page_addrs: Vec<&str> = restricted_page
+        .links
+        .iter()
+        .filter(|l| l.kind == "addresses")
+        .map(|l| l.from.as_str())
+        .collect();
     assert_eq!(restricted_page_addrs, vec!["plan-one"]);
 }
 
@@ -451,7 +815,10 @@ async fn item_history_filters_link_sides_and_omits_when_all_hidden() {
     assert_eq!(pub_hist.entries.len(), 2);
     assert_eq!(
         pub_hist.entries[0].changes["links"],
-        vec![json!(null), json!([{ "kind": "relates", "to_kind": "document", "to": "plan-one" }])]
+        vec![
+            json!(null),
+            json!([{ "kind": "relates", "to_kind": "document", "to": "plan-one" }])
+        ]
     );
     assert!(!pub_hist.entries[1].changes.contains_key("links"));
 

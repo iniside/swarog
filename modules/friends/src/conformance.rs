@@ -87,11 +87,7 @@ pub fn conformance_cursor_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         Service::new(dead_pool(), Arc::new(Bus::new()))
     };
-    let outcome = rt.block_on(svc.list(
-        Identity::user("conformance-cursor-probe"),
-        "a".repeat(len),
-        0,
-    ));
+    let outcome = rt.block_on(svc.list(Identity::user("conformance-cursor-probe"), "a".repeat(len), 0));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
 }
 
@@ -108,11 +104,7 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
         let _guard = rt.enter();
         Service::new(dead_pool(), Arc::new(Bus::new()))
     };
-    let outcome = rt.block_on(svc.pending(
-        Identity::user("conformance-cursor-probe"),
-        "a".repeat(len),
-        0,
-    ));
+    let outcome = rt.block_on(svc.pending(Identity::user("conformance-cursor-probe"), "a".repeat(len), 0));
     matches!(outcome, Err(e) if e.status == opsapi::Status::Invalid && e.msg != crate::service::MALFORMED_CURSOR)
 }
 
@@ -122,12 +114,9 @@ pub fn conformance_pending_cursor_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub async fn conformance_directory_outage() -> Result<(), Error> {
     let svc = service_with_failing_directory();
-    svc.request(
-        Identity::user("conformance-outage-probe"),
-        "Someone#1234".to_string(),
-    )
-    .await
-    .map(|_| ())
+    svc.request(Identity::user("conformance-outage-probe"), "Someone#1234".to_string())
+        .await
+        .map(|_| ())
 }
 
 /// [`CP_INVOKE_INPUT_VALUE_BYTES`], executed through `FriendsAdmin::invoke` against a store

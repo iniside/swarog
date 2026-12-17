@@ -30,11 +30,7 @@ pub struct ControlServer {
 }
 
 impl ControlServer {
-    pub fn bind(
-        endpoint: PathBuf,
-        state: Arc<Mutex<FleetState>>,
-        stop: Arc<AtomicBool>,
-    ) -> Result<Self> {
+    pub fn bind(endpoint: PathBuf, state: Arc<Mutex<FleetState>>, stop: Arc<AtomicBool>) -> Result<Self> {
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let thread_stop = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
@@ -137,11 +133,7 @@ fn write_frame(stream: &mut impl Write, bytes: &[u8], stop: &AtomicBool) -> Resu
     write_all_bounded(stream, &frame, stop)
 }
 
-fn read_exact_bounded(
-    stream: &mut impl Read,
-    mut bytes: &mut [u8],
-    stop: &AtomicBool,
-) -> Result<()> {
+fn read_exact_bounded(stream: &mut impl Read, mut bytes: &mut [u8], stop: &AtomicBool) -> Result<()> {
     let deadline = Instant::now() + IO_DEADLINE;
     while !bytes.is_empty() {
         if stop.load(Ordering::SeqCst) {
@@ -151,9 +143,7 @@ fn read_exact_bounded(
             Ok(0) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(0) => bail!("control read deadline elapsed"),
             Ok(count) => bytes = &mut bytes[count..],
-            Err(error) if retryable(&error) && Instant::now() < deadline => {
-                std::thread::sleep(POLL)
-            }
+            Err(error) if retryable(&error) && Instant::now() < deadline => std::thread::sleep(POLL),
             Err(error) if retryable(&error) => bail!("control read deadline elapsed"),
             Err(error) => return Err(error).context("read control frame"),
         }
@@ -174,9 +164,7 @@ fn write_all_bounded(stream: &mut impl Write, mut bytes: &[u8], stop: &AtomicBoo
             Ok(0) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(0) => bail!("control write deadline elapsed"),
             Ok(count) => bytes = &bytes[count..],
-            Err(error) if retryable(&error) && Instant::now() < deadline => {
-                std::thread::sleep(POLL)
-            }
+            Err(error) if retryable(&error) && Instant::now() < deadline => std::thread::sleep(POLL),
             Err(error) if retryable(&error) => bail!("control write deadline elapsed"),
             Err(error) => return Err(error).context("write control frame"),
         }
@@ -240,11 +228,7 @@ fn serve(
         stream.set_nonblocking(true)?;
         if let Ok(request) = read_frame(&mut stream, stop) {
             let response_stop = AtomicBool::new(false);
-            let _ = write_frame(
-                &mut stream,
-                &response(&request, &state, stop),
-                &response_stop,
-            );
+            let _ = write_frame(&mut stream, &response(&request, &state, stop), &response_stop);
         }
     }
     let _ = std::fs::remove_file(endpoint);
@@ -370,18 +354,14 @@ fn serve(
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
-        INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
     };
     let sid = current_sid()?;
     let sddl: Vec<u16> = std::ffi::OsStr::new(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
@@ -407,8 +387,7 @@ fn serve(
     let mut first = true;
     while !stop.load(Ordering::SeqCst) {
         let attributes = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>()
-                as u32,
+            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: descriptor,
             bInheritHandle: 0,
         };
@@ -445,15 +424,11 @@ fn serve(
                 break;
             }
             let connected = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) } != 0;
-            if connected
-                || std::io::Error::last_os_error().raw_os_error()
-                    == Some(ERROR_PIPE_CONNECTED as i32)
-            {
+            if connected || std::io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32) {
                 let mut file = unsafe { std::fs::File::from_raw_handle(pipe.cast()) };
                 if let Ok(request) = read_frame(&mut file, stop) {
                     let response_stop = AtomicBool::new(false);
-                    let _ =
-                        write_frame(&mut file, &response(&request, &state, stop), &response_stop);
+                    let _ = write_frame(&mut file, &response(&request, &state, stop), &response_stop);
                 }
                 break;
             }
@@ -481,8 +456,7 @@ fn request_raw(endpoint: &Path, command: &str, expected: &ProcessIdentity) -> Re
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
     use windows_sys::Win32::System::Pipes::{
-        GetNamedPipeServerProcessId, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT,
-        PIPE_READMODE_BYTE,
+        GetNamedPipeServerProcessId, SetNamedPipeHandleState, WaitNamedPipeW, PIPE_NOWAIT, PIPE_READMODE_BYTE,
     };
     let name: Vec<u16> = endpoint.as_os_str().encode_wide().chain(Some(0)).collect();
     let deadline = Instant::now() + IO_DEADLINE;
@@ -502,8 +476,7 @@ fn request_raw(endpoint: &Path, command: &str, expected: &ProcessIdentity) -> Re
             break handle;
         }
         if Instant::now() >= deadline {
-            return Err(std::io::Error::last_os_error())
-                .context("connect named pipe deadline elapsed");
+            return Err(std::io::Error::last_os_error()).context("connect named pipe deadline elapsed");
         }
         unsafe { WaitNamedPipeW(name.as_ptr(), POLL.as_millis() as u32) };
     };
@@ -545,16 +518,7 @@ fn current_sid() -> Result<String> {
     let mut required = 0;
     unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut required) };
     let mut buffer = vec![0usize; (required as usize).div_ceil(std::mem::size_of::<usize>())];
-    if unsafe {
-        GetTokenInformation(
-            token,
-            TokenUser,
-            buffer.as_mut_ptr().cast(),
-            required,
-            &mut required,
-        )
-    } == 0
-    {
+    if unsafe { GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), required, &mut required) } == 0 {
         unsafe { CloseHandle(token) };
         return Err(std::io::Error::last_os_error()).context("read process token");
     }
@@ -577,9 +541,7 @@ fn serve(
     _: &AtomicBool,
     ready: std::sync::mpsc::SyncSender<Result<()>>,
 ) -> Result<()> {
-    let _ = ready.send(Err(anyhow::anyhow!(
-        "devctl supports only Windows and Unix"
-    )));
+    let _ = ready.send(Err(anyhow::anyhow!("devctl supports only Windows and Unix")));
     bail!("devctl supports only Windows and Unix")
 }
 #[cfg(not(any(windows, unix)))]

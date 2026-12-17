@@ -34,13 +34,7 @@ impl accountsapi::Profile for Service {
         let profile_name = validate_profile_name(profile_name)?;
         self.refuse_agent(pid).await?;
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(pid)
-            || !self
-                .store
-                .lock_user_row_tx(&mut tx, pid)
-                .await
-                .map_err(internal)?
-        {
+        if !store::is_canonical_uuid(pid) || !self.store.lock_user_row_tx(&mut tx, pid).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
         if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
@@ -56,21 +50,14 @@ impl accountsapi::Profile for Service {
         Ok(me)
     }
 
-    async fn list_sessions(
-        &self,
-        identity: Identity,
-    ) -> Result<Vec<accountsapi::SessionSummary>, Error> {
+    async fn list_sessions(&self, identity: Identity) -> Result<Vec<accountsapi::SessionSummary>, Error> {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
         self.store.list_sessions(pid).await.map_err(internal)
     }
 
-    async fn revoke_session(
-        &self,
-        identity: Identity,
-        family_id: String,
-    ) -> Result<accountsapi::RevokeResult, Error> {
+    async fn revoke_session(&self, identity: Identity, family_id: String) -> Result<accountsapi::RevokeResult, Error> {
         let pid = identity
             .user_id()
             .ok_or_else(|| Error::invalid("missing user identity"))?;
@@ -78,13 +65,7 @@ impl accountsapi::Profile for Service {
             return Err(Error::invalid("invalid session id"));
         }
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
-        if !store::is_canonical_uuid(pid)
-            || !self
-                .store
-                .key_share_user_tx(&mut tx, pid)
-                .await
-                .map_err(internal)?
-        {
+        if !store::is_canonical_uuid(pid) || !self.store.key_share_user_tx(&mut tx, pid).await.map_err(internal)? {
             return Err(Error::not_found("user not found"));
         }
         if self.store.suspended_tx(&mut tx, pid).await.map_err(internal)? {
@@ -115,11 +96,7 @@ impl accountsapi::Profile for Service {
         self.list_pats_op(identity).await
     }
 
-    async fn revoke_pat(
-        &self,
-        identity: Identity,
-        pat_id: String,
-    ) -> Result<accountsapi::RevokeResult, Error> {
+    async fn revoke_pat(&self, identity: Identity, pat_id: String) -> Result<accountsapi::RevokeResult, Error> {
         self.revoke_pat_op(identity, pat_id).await
     }
 }

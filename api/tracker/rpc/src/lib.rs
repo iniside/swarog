@@ -10,8 +10,8 @@
 // The glue's method signatures re-resolve at THIS invocation site (the metadata travels as
 // tokens), so `trackerapi`'s domain types and the identity/error types must be in scope
 // here exactly as they are there.
-use trackerapi::*;
 use opsapi::{Error, Identity};
+use trackerapi::*;
 
 trackerapi::tracker_user_meta!(rpc_macro::generate_glue);
 trackerapi::tracker_items_meta!(rpc_macro::generate_glue);

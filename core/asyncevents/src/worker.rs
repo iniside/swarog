@@ -19,8 +19,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bus::{AnyTx, Delivery};
 use anyhow::{bail, Context};
+use bus::{AnyTx, Delivery};
 use sqlx::{Connection, PgConnection, Row};
 use tokio::sync::{watch, Notify};
 
@@ -45,10 +45,19 @@ pub(crate) struct ActiveDeliveries {
 
 impl ActiveDeliveries {
     pub(crate) fn register(&self, worker_id: usize, generation: u64, pid: i32, backend_start: String) -> ActiveGuard {
-        self.inner.lock().unwrap().insert(worker_id, ActiveDelivery {
-            generation, pid, backend_start,
-        });
-        ActiveGuard { active: self.clone(), worker_id, generation }
+        self.inner.lock().unwrap().insert(
+            worker_id,
+            ActiveDelivery {
+                generation,
+                pid,
+                backend_start,
+            },
+        );
+        ActiveGuard {
+            active: self.clone(),
+            worker_id,
+            generation,
+        }
     }
 
     /// Snapshot of every in-flight delivery. Called exactly once per
@@ -57,14 +66,19 @@ impl ActiveDeliveries {
     /// [`ActiveGuard`]'s generation-checked drop is the stale-removal guard —
     /// no claim-side state machine is needed.
     pub fn claim_active(&self) -> Vec<(usize, ActiveDelivery)> {
-        self.inner.lock().unwrap()
+        self.inner
+            .lock()
+            .unwrap()
             .iter()
             .map(|(&worker_id, delivery)| (worker_id, delivery.clone()))
             .collect()
     }
 
     pub fn contains(&self, worker_id: usize, generation: u64, pid: i32, backend_start: &str) -> bool {
-        self.inner.lock().unwrap().get(&worker_id)
+        self.inner
+            .lock()
+            .unwrap()
+            .get(&worker_id)
             .is_some_and(|d| d.generation == generation && d.pid == pid && d.backend_start == backend_start)
     }
 }
@@ -78,7 +92,10 @@ pub(crate) struct ActiveGuard {
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
         let mut inner = self.active.inner.lock().unwrap();
-        if inner.get(&self.worker_id).is_some_and(|d| d.generation == self.generation) {
+        if inner
+            .get(&self.worker_id)
+            .is_some_and(|d| d.generation == self.generation)
+        {
             inner.remove(&self.worker_id);
         }
     }
@@ -121,9 +138,10 @@ pub(crate) fn handler_timeout_from_env() -> anyhow::Result<Duration> {
 
 fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
-    if s.is_empty() { return None; }
-    let duration =
-    if let Some(n) = s.strip_suffix("ms") {
+    if s.is_empty() {
+        return None;
+    }
+    let duration = if let Some(n) = s.strip_suffix("ms") {
         Duration::from_millis(n.trim().parse::<u64>().ok()?)
     } else if let Some(n) = s.strip_suffix('m') {
         Duration::from_secs(n.trim().parse::<u64>().ok()?.checked_mul(60)?)
@@ -176,9 +194,11 @@ pub(crate) async fn connect(dsn: &str, handler_timeout: Duration) -> sqlx::Resul
     // SET takes no bind parameters; the value is a locally computed integer
     // (milliseconds), never user input.
     let timeout_ms = handler_timeout.saturating_mul(2).as_millis().min(u128::from(u32::MAX));
-    sqlx::query(sqlx::AssertSqlSafe(format!("SET idle_in_transaction_session_timeout = {timeout_ms}")))
-        .execute(&mut conn)
-        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SET idle_in_transaction_session_timeout = {timeout_ms}"
+    )))
+    .execute(&mut conn)
+    .await?;
     Ok(conn)
 }
 
@@ -199,13 +219,53 @@ pub(crate) async fn deliver_one(ctx: &WorkerCtx, entry: &SubEntry) -> anyhow::Re
 macro_rules! first_after_cursor {
     ($e:literal, $topic:literal, $version:literal, $gen:literal, $xid:literal, $tie:literal) => {
         concat!(
-            "WHERE (", $e, "topic, ", $e, "contract_version, ", $e, "generation, ", $e, "producer_xid, ",
-            $e, "tie_breaker) > (", $topic, ", ", $version, ", ", $gen, ", ", $xid, ", ", $tie, ")",
-            " AND (", $e, "topic, ", $e, "contract_version) <= (", $topic, ", ", $version, ")",
-            " AND (", $e, "generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton)",
-            " OR ", $e, "producer_xid < pg_snapshot_xmin(pg_current_snapshot()))",
-            " ORDER BY ", $e, "topic, ", $e, "contract_version, ", $e, "generation, ", $e, "producer_xid, ",
-            $e, "tie_breaker LIMIT 1"
+            "WHERE (",
+            $e,
+            "topic, ",
+            $e,
+            "contract_version, ",
+            $e,
+            "generation, ",
+            $e,
+            "producer_xid, ",
+            $e,
+            "tie_breaker) > (",
+            $topic,
+            ", ",
+            $version,
+            ", ",
+            $gen,
+            ", ",
+            $xid,
+            ", ",
+            $tie,
+            ")",
+            " AND (",
+            $e,
+            "topic, ",
+            $e,
+            "contract_version) <= (",
+            $topic,
+            ", ",
+            $version,
+            ")",
+            " AND (",
+            $e,
+            "generation < (SELECT generation FROM asyncevents.plane_meta WHERE singleton)",
+            " OR ",
+            $e,
+            "producer_xid < pg_snapshot_xmin(pg_current_snapshot()))",
+            " ORDER BY ",
+            $e,
+            "topic, ",
+            $e,
+            "contract_version, ",
+            $e,
+            "generation, ",
+            $e,
+            "producer_xid, ",
+            $e,
+            "tie_breaker LIMIT 1"
         )
     };
 }
@@ -233,7 +293,14 @@ pub(crate) const DUE_SUBS_SQL: &str = concat!(
      JOIN asyncevents.subscriptions s ON s.subscription_id = l.id AND s.state = 'active' \
        AND (s.next_attempt_at IS NULL OR s.next_attempt_at <= now()) \
      CROSS JOIN LATERAL (SELECT 1 FROM asyncevents.events e ",
-    first_after_cursor!("e.", "l.topic", "l.version", "s.cursor_generation", "s.cursor_xid", "s.cursor_tie"),
+    first_after_cursor!(
+        "e.",
+        "l.topic",
+        "l.version",
+        "s.cursor_generation",
+        "s.cursor_xid",
+        "s.cursor_tie"
+    ),
     ") AS hit"
 );
 
@@ -267,7 +334,11 @@ pub(crate) async fn due_subs<'a>(
         .bind(&args.versions)
         .fetch_all(&mut *conn)
         .await?;
-    Ok(ctx.subs.iter().filter(|e| due.iter().any(|id| id == e.spec.id)).collect())
+    Ok(ctx
+        .subs
+        .iter()
+        .filter(|e| due.iter().any(|id| id == e.spec.id))
+        .collect())
 }
 
 /// The worker's next-event select, also the event `eventctl skip` steps past.
@@ -491,7 +562,8 @@ async fn record_failure(
     }
     if pause {
         tracing::error!(
-            subscription = sub_id, failures,
+            subscription = sub_id,
+            failures,
             "asyncevents: subscription PAUSED after consecutive failures — resume via eventctl"
         );
     }
@@ -540,7 +612,7 @@ pub(crate) async fn run(worker_id: usize, ctx: Arc<WorkerCtx>, mut stop: watch::
             let established: sqlx::Result<(PgConnection, i32, String)> = async {
                 let mut c = connect(&ctx.dsn, ctx.handler_timeout).await?;
                 let (pid, backend_start): (i32, String) = sqlx::query_as(
-                    "SELECT pg_backend_pid(), backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+                    "SELECT pg_backend_pid(), backend_start::text FROM pg_stat_activity WHERE pid = pg_backend_pid()",
                 )
                 .fetch_one(&mut c)
                 .await?;
@@ -596,7 +668,9 @@ async fn drain_pass_on(
     for entry in due {
         visited += 1;
         for _ in 0..DELIVERIES_PER_SUB_PASS {
-            if stop.is_some_and(|s| *s.borrow()) { return (delivered, visited, true); }
+            if stop.is_some_and(|s| *s.borrow()) {
+                return (delivered, visited, true);
+            }
             match deliver_one_on(ctx, entry, conn).await {
                 Ok(Step::Delivered) => {
                     delivered += 1;

@@ -7,18 +7,16 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use controlplane::{
-    fake_hash, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
-    ContributionDecl, DataTable, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field,
-    FieldKind, FilterDef, FilterKind, FormSpec, InvokeCall, InvokeOutcome, KpiTile, Layout, Link,
-    Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody, PanelQuery, Point,
-    PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit,
-    SearchQuery, SecretReveal, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
-    DEFAULT_SEARCH_DEADLINE_MS,
-};
-use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
 use accountsapi::{grant_types, scopes, SWAROG_AUDIENCE};
+use async_trait::async_trait;
+use controlplane::{decode_field, duration_secs, encode_field, order, FieldValue};
+use controlplane::{
+    fake_hash, ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl,
+    DataTable, Emphasis, EntityHeader, EntityKindDecl, EntityRef, Field, FieldKind, FilterDef, FilterKind, FormSpec,
+    InvokeCall, InvokeOutcome, KpiTile, Layout, Link, Manifest, NavEntry, Noun, PageDecl, PageInfo, Palette, PanelBody,
+    PanelQuery, Point, PrepareCall, Primitive, PropertyList, Provider, ReasonReq, Role, Row, SearchDecl, SearchHit,
+    SearchQuery, SecretReveal, SortDir, Then, Tone, DEFAULT_PANEL_DEADLINE_MS, DEFAULT_SEARCH_DEADLINE_MS,
+};
 use opsapi::Error;
 
 use crate::admin_client_label::client_labels;
@@ -29,11 +27,13 @@ use crate::clients::{
 use crate::signing_keys::{KeyRow, RotateRefusal, KEYS_SHOWN, PUBLISH_WINDOW, RETIRE_AFTER};
 
 use crate::providers::{EPIC, GOOGLE, GUEST, PASSWORD};
-use crate::store::{render_handle, AccountState, FamilyRow, IdentityRow, Suspender, UserListRow, UserListing, SUSPENDED_BY_OPERATOR};
+use crate::store::{
+    render_handle, AccountState, FamilyRow, IdentityRow, Suspender, UserListRow, UserListing, SUSPENDED_BY_OPERATOR,
+};
 use crate::web::session::BrowserSessionRow;
 use crate::{
-    display_name_within_cap, email_within_cap, normalize_email, PasswordRefusal, PasswordReset,
-    Service, MAX_EMAIL_BYTES,
+    display_name_within_cap, email_within_cap, normalize_email, PasswordRefusal, PasswordReset, Service,
+    MAX_EMAIL_BYTES,
 };
 
 const MODULE: &str = "accounts";
@@ -109,7 +109,11 @@ const STATUS_ACTIVE: &str = "active";
 const STATUS_SUSPENDED: &str = "suspended";
 
 fn kind_of(state: &AccountState) -> &'static str {
-    if state.is_agent() { AGENT_KIND } else { ACCOUNT_KIND }
+    if state.is_agent() {
+        AGENT_KIND
+    } else {
+        ACCOUNT_KIND
+    }
 }
 
 /// The Agents table's Status cell: the badge, and while suspended who holds it, as the mockup
@@ -123,12 +127,24 @@ fn agent_status_cell(state: &AccountState) -> Cell {
         Some(Holder::Operator(_)) => "operator",
         _ => "parent",
     };
-    let note = if state.parent_suspension.is_some() { format!("{who} (parent suspended)") } else { who.to_string() };
-    Cell { row: true, more: vec![text(CellKind::Muted, note)], ..badge }
+    let note = if state.parent_suspension.is_some() {
+        format!("{who} (parent suspended)")
+    } else {
+        who.to_string()
+    };
+    Cell {
+        row: true,
+        more: vec![text(CellKind::Muted, note)],
+        ..badge
+    }
 }
 
 fn status_of(state: &AccountState) -> &'static str {
-    if state.suspended() { STATUS_SUSPENDED } else { STATUS_ACTIVE }
+    if state.suspended() {
+        STATUS_SUSPENDED
+    } else {
+        STATUS_ACTIVE
+    }
 }
 
 /// Who holds an account's suspension, its own row decoded by [`Suspender::of`].
@@ -212,7 +228,11 @@ fn bound_user(entity: Option<&EntityRef>) -> Result<&str, Error> {
 }
 
 fn done(message: &str) -> InvokeOutcome {
-    InvokeOutcome::Ok { message: message.to_string(), reveal: None, redirect: None }
+    InvokeOutcome::Ok {
+        message: message.to_string(),
+        reveal: None,
+        redirect: None,
+    }
 }
 
 fn field_error(key: &str, msg: impl Into<String>) -> InvokeOutcome {
@@ -236,7 +256,13 @@ fn picked(req: &InvokeCall, key: &str, kind: &FieldKind) -> Result<Vec<String>, 
 fn password_reveal(label: String, password: String, extra: String) -> InvokeOutcome {
     InvokeOutcome::Ok {
         message: String::new(),
-        reveal: Some(Box::new(SecretReveal { label, value: password, hint: None, expires_at: None, extra: Some(extra) })),
+        reveal: Some(Box::new(SecretReveal {
+            label,
+            value: password,
+            hint: None,
+            expires_at: None,
+            extra: Some(extra),
+        })),
         redirect: None,
     }
 }
@@ -259,8 +285,20 @@ fn form_field(key: &str, label: &str, help: &str, placeholder: &str, mono: bool)
 pub(crate) fn create_form() -> FormSpec {
     FormSpec {
         fields: vec![
-            form_field(FIELD_EMAIL, "Email", "The sign-in name; letter case is ignored.", "name@studio.example", true),
-            form_field(FIELD_DISPLAY_NAME, "Display name", "Shown with a #1234 discriminator.", "Ada", false),
+            form_field(
+                FIELD_EMAIL,
+                "Email",
+                "The sign-in name; letter case is ignored.",
+                "name@studio.example",
+                true,
+            ),
+            form_field(
+                FIELD_DISPLAY_NAME,
+                "Display name",
+                "Shown with a #1234 discriminator.",
+                "Ada",
+                false,
+            ),
         ],
         hidden: BTreeMap::new(),
         submit_label: "Create account".to_string(),
@@ -443,7 +481,13 @@ pub(crate) fn create_client_form() -> FormSpec {
         kind: kind.clone(),
         default: Some(encode_field(&kind, &defaults)),
         placeholder: None,
-        ..form_field(FIELD_GRANTS, "Grant types", "The ways a token may be minted for this client.", "", true)
+        ..form_field(
+            FIELD_GRANTS,
+            "Grant types",
+            "The ways a token may be minted for this client.",
+            "",
+            true,
+        )
     };
     let confidential = Field {
         default: Some(encode_field(&FieldKind::Bool, &FieldValue::Bool(false))),
@@ -459,7 +503,13 @@ pub(crate) fn create_client_form() -> FormSpec {
     };
     FormSpec {
         fields: vec![
-            form_field(FIELD_DISPLAY_NAME, "Display name", "Shown to operators.", "Game client", false),
+            form_field(
+                FIELD_DISPLAY_NAME,
+                "Display name",
+                "Shown to operators.",
+                "Game client",
+                false,
+            ),
             confidential,
             grants,
             optional_field(
@@ -492,12 +542,22 @@ pub(crate) fn create_client_form() -> FormSpec {
                 "One per line: lowercase DNS names, sent in the token's root_domains claim.",
                 None,
             ),
-            optional_field(FIELD_SCOPES, "Scopes", scopes_kind(), "The scopes it may ask for.", None),
+            optional_field(
+                FIELD_SCOPES,
+                "Scopes",
+                scopes_kind(),
+                "The scopes it may ask for.",
+                None,
+            ),
             optional_field(
                 FIELD_DEVICE_CODE_TTL,
                 "Device code lifetime",
                 FieldKind::Duration,
-                &format!("{} Empty means {}.", device_code_ttl_help(), lifetime(DEFAULT_DEVICE_CODE_TTL_SECS)),
+                &format!(
+                    "{} Empty means {}.",
+                    device_code_ttl_help(),
+                    lifetime(DEFAULT_DEVICE_CODE_TTL_SECS)
+                ),
                 Some(lifetime(DEFAULT_DEVICE_CODE_TTL_SECS).as_str()),
             ),
         ],
@@ -531,13 +591,19 @@ fn delete_client_spec(title: String, impact: Vec<(String, Cell)>, type_to_confir
 fn list_cell(kind: CellKind, values: &[String]) -> Cell {
     let mut cells = values.iter().map(|v| text(kind, v.clone()));
     let first = cells.next().unwrap_or_else(|| text(CellKind::Muted, "—"));
-    Cell { more: cells.collect(), ..first }
+    Cell {
+        more: cells.collect(),
+        ..first
+    }
 }
 
 fn oidc_client_row(row: &ClientRow) -> Row {
     let kind = if row.confidential { "Confidential" } else { "Public" };
     Row {
-        entity: Some(EntityRef { kind: CLIENT_KIND.to_string(), id: row.client_id.clone() }),
+        entity: Some(EntityRef {
+            kind: CLIENT_KIND.to_string(),
+            id: row.client_id.clone(),
+        }),
         cells: vec![
             text(CellKind::Strong, row.display_name.clone()),
             text(CellKind::Mono, row.client_id.clone()),
@@ -563,16 +629,32 @@ pub(crate) fn clients_body(rows: &[ClientRow]) -> PanelBody {
             column("name", "Name", CellKind::Strong),
             column("client_id", "Client id", CellKind::Mono),
             column("type", "Type", CellKind::Text),
-            Column { wrap: true, ..column("grants", "Grant types", CellKind::Ref) },
-            Column { wrap: true, ..column("scopes", "Scopes", CellKind::Ref) },
+            Column {
+                wrap: true,
+                ..column("grants", "Grant types", CellKind::Ref)
+            },
+            Column {
+                wrap: true,
+                ..column("scopes", "Scopes", CellKind::Ref)
+            },
             column("audience", "Audience", CellKind::MonoMuted),
             column("default_audience", "Default audience", CellKind::MonoMuted),
-            Column { wrap: true, ..column("redirect_uris", "Redirect URIs", CellKind::Mono) },
-            Column { wrap: true, ..column("root_domains", "Root domains", CellKind::Mono) },
+            Column {
+                wrap: true,
+                ..column("redirect_uris", "Redirect URIs", CellKind::Mono)
+            },
+            Column {
+                wrap: true,
+                ..column("root_domains", "Root domains", CellKind::Mono)
+            },
             column("created", "Created", CellKind::Dim),
         ],
         rows: rows.iter().map(oidc_client_row).collect(),
-        page: PageInfo { next_cursor: None, size: 0, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 0,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -589,7 +671,10 @@ pub(crate) fn clients_body(rows: &[ClientRow]) -> PanelBody {
 /// The signing keys, newest first, each status a tag: active ok, retiring warn, retired plain.
 pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
     if rows.is_empty() {
-        return PanelBody::new(Primitive::Empty { title: NO_SIGNING_KEYS.to_string(), detail: String::new() });
+        return PanelBody::new(Primitive::Empty {
+            title: NO_SIGNING_KEYS.to_string(),
+            detail: String::new(),
+        });
     }
     let row = |key: &KeyRow| {
         let tone = match key.status.as_str() {
@@ -601,7 +686,10 @@ pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
             entity: None,
             cells: vec![
                 text(CellKind::Mono, key.kid.clone()),
-                Cell { tone, ..text(CellKind::Label, key.status.clone()) },
+                Cell {
+                    tone,
+                    ..text(CellKind::Label, key.status.clone())
+                },
                 text(CellKind::Dim, key.created.clone()),
             ],
             highlight: false,
@@ -616,7 +704,11 @@ pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
             column("created", "Created", CellKind::Dim),
         ],
         rows: rows.iter().map(row).collect(),
-        page: PageInfo { next_cursor: None, size: 0, total: None },
+        page: PageInfo {
+            next_cursor: None,
+            size: 0,
+            total: None,
+        },
         filters: Vec::new(),
         search_placeholder: None,
         selectable: false,
@@ -624,8 +716,15 @@ pub(crate) fn signing_keys_body(rows: &[KeyRow]) -> PanelBody {
         list_columns_at: 0,
         item_noun: Some(Noun::new("key", "keys")),
     };
-    let meta = if rows.len() as i64 >= KEYS_SHOWN { format!("newest {KEYS_SHOWN}") } else { rows.len().to_string() };
-    PanelBody { meta: Some(meta), ..PanelBody::new(Primitive::DataTable(table)) }
+    let meta = if rows.len() as i64 >= KEYS_SHOWN {
+        format!("newest {KEYS_SHOWN}")
+    } else {
+        rows.len().to_string()
+    };
+    PanelBody {
+        meta: Some(meta),
+        ..PanelBody::new(Primitive::DataTable(table))
+    }
 }
 
 /// The signing keys panel's title when the table holds none.
@@ -866,14 +965,7 @@ fn reset_password_spec(title: String, impact: Vec<(String, Cell)>) -> ConfirmSpe
 }
 
 /// An action `invoke` runs; a Confirm asks `prepare` for its modal.
-fn implemented(
-    id: &str,
-    point: ActionPoint,
-    label: &str,
-    danger: bool,
-    emphasis: Emphasis,
-    then: Then,
-) -> ActionDecl {
+fn implemented(id: &str, point: ActionPoint, label: &str, danger: bool, emphasis: Emphasis, then: Then) -> ActionDecl {
     ActionDecl {
         prepare: matches!(then, Then::Confirm(_)),
         then,
@@ -920,13 +1012,14 @@ fn manifest() -> Manifest {
                 head_actions: vec![CREATE_ACCOUNT.to_string()],
                 tiles: Vec::new(),
                 layout: Layout::Stack(vec![USERS.to_string()]),
-                params: [FILTER_KIND, FILTER_STATUS, FILTER_PROVIDER].map(str::to_string).to_vec(),
+                params: [FILTER_KIND, FILTER_STATUS, FILTER_PROVIDER]
+                    .map(str::to_string)
+                    .to_vec(),
             },
             PageDecl {
                 id: CLIENTS_PAGE.to_string(),
                 title: "OIDC clients".to_string(),
-                subtitle: "The programs users sign in through, each with the grant types it may use."
-                    .to_string(),
+                subtitle: "The programs users sign in through, each with the grant types it may use.".to_string(),
                 head_actions: vec![ROTATE_SIGNING_KEY.to_string(), CREATE_CLIENT.to_string()],
                 tiles: Vec::new(),
                 layout: Layout::Stack(vec![CLIENTS.to_string(), SIGNING_KEYS.to_string()]),
@@ -993,7 +1086,10 @@ fn manifest() -> Manifest {
             agents_tab(),
             contribution(
                 AGENTS_COUNT,
-                Point::EntityTabCount { kind: KIND.to_string(), tab: AGENTS.to_string() },
+                Point::EntityTabCount {
+                    kind: KIND.to_string(),
+                    tab: AGENTS.to_string(),
+                },
                 0,
                 "Agents",
                 "",
@@ -1002,10 +1098,33 @@ fn manifest() -> Manifest {
             tab(PROFILE, order::user_tab::ACCOUNTS_PROFILE, "Profile"),
             tab(IDENTITIES, order::user_tab::ACCOUNTS_IDENTITIES, "Linked identities"),
             tab(SESSIONS, order::user_tab::ACCOUNTS_SESSIONS, "Active sessions"),
-            contribution(LABEL, Point::EntityLabel { kind: KIND.to_string() }, 0, "User", "", None),
-            contribution(LABEL_CLIENT, Point::EntityLabel { kind: CLIENT_KIND.to_string() }, 0, "OIDC client", "", None),
+            contribution(
+                LABEL,
+                Point::EntityLabel { kind: KIND.to_string() },
+                0,
+                "User",
+                "",
+                None,
+            ),
+            contribution(
+                LABEL_CLIENT,
+                Point::EntityLabel {
+                    kind: CLIENT_KIND.to_string(),
+                },
+                0,
+                "OIDC client",
+                "",
+                None,
+            ),
             contribution(CLIENTS, Point::Page(CLIENTS_PAGE.to_string()), 10, "Clients", "", None),
-            contribution(SIGNING_KEYS, Point::Page(CLIENTS_PAGE.to_string()), 20, "Signing keys", "", None),
+            contribution(
+                SIGNING_KEYS,
+                Point::Page(CLIENTS_PAGE.to_string()),
+                20,
+                "Signing keys",
+                "",
+                None,
+            ),
         ],
         actions: vec![
             ActionDecl {
@@ -1113,7 +1232,14 @@ fn manifest() -> Manifest {
                 plain,
                 Then::Confirm(revoke_all_spec("Revoke all sessions?".to_string(), Vec::new())),
             ),
-            implemented(REVOKE_SESSION, table_row(SESSIONS), "Revoke", false, ghost, Then::Invoke),
+            implemented(
+                REVOKE_SESSION,
+                table_row(SESSIONS),
+                "Revoke",
+                false,
+                ghost,
+                Then::Invoke,
+            ),
             ActionDecl {
                 icon: "plus".to_string(),
                 ..implemented(
@@ -1202,8 +1328,16 @@ impl AccountsAdmin {
 
     /// The [`AccountState`] of one existing user.
     async fn state(&self, id: &str) -> Result<AccountState, Error> {
-        let states = self.svc.store.account_states(&[id.to_string()]).await.map_err(internal)?;
-        states.get(id).cloned().ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
+        let states = self
+            .svc
+            .store
+            .account_states(&[id.to_string()])
+            .await
+            .map_err(internal)?;
+        states
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::not_found(format!("accounts: no user {id}")))
     }
 
     /// The "Agent of <parent>" fact; empty for a user.
@@ -1214,7 +1348,10 @@ impl AccountsAdmin {
                 link: Some(Link::Entity(user_ref(&id))),
                 ..text(CellKind::User, handle)
             }),
-            None => Primitive::Empty { title: String::new(), detail: String::new() },
+            None => Primitive::Empty {
+                title: String::new(),
+                detail: String::new(),
+            },
         })
     }
 
@@ -1223,7 +1360,10 @@ impl AccountsAdmin {
         let state = self.state(user_id(req)?).await?;
         Ok(match suspended_by(&state) {
             Some(by) => Primitive::Cell(text(CellKind::Text, format!("suspended by {by}"))),
-            None => Primitive::Empty { title: String::new(), detail: String::new() },
+            None => Primitive::Empty {
+                title: String::new(),
+                detail: String::new(),
+            },
         })
     }
 
@@ -1253,7 +1393,10 @@ impl AccountsAdmin {
                 detail: "This user has not created an agent account.".to_string(),
             };
             let meta = format!("0 of {}", accountsapi::MAX_AGENTS_PER_PARENT);
-            return Ok(PanelBody { meta: Some(meta), ..PanelBody::new(empty) });
+            return Ok(PanelBody {
+                meta: Some(meta),
+                ..PanelBody::new(empty)
+            });
         }
         let rows: Vec<Row> = agents
             .iter()
@@ -1290,7 +1433,11 @@ impl AccountsAdmin {
                 column("status", "Status", CellKind::Badge),
                 column("open", "", CellKind::Text),
             ],
-            page: PageInfo { next_cursor: None, size: rows.len() as u32, total: Some(rows.len() as u64) },
+            page: PageInfo {
+                next_cursor: None,
+                size: rows.len() as u32,
+                total: Some(rows.len() as u64),
+            },
             rows,
             filters: Vec::new(),
             search_placeholder: None,
@@ -1299,7 +1446,10 @@ impl AccountsAdmin {
             list_columns_at: 0,
             item_noun: Some(Noun::new("agent", "agents")),
         };
-        Ok(PanelBody { meta: Some(meta), ..PanelBody::new(Primitive::DataTable(table)) })
+        Ok(PanelBody {
+            meta: Some(meta),
+            ..PanelBody::new(Primitive::DataTable(table))
+        })
     }
 
     /// Suspends the bound account as `operator:<login>` ([`Service::suspend_user`]); one already
@@ -1308,9 +1458,13 @@ impl AccountsAdmin {
         let user = bound_user(req.entity.as_ref())?;
         let own = self.state(user).await?.own_suspension;
         if own.is_some_and(|by| matches!(Suspender::of(&by), Suspender::Operator(_))) {
-            return Ok(InvokeOutcome::NoOp { message: "The account is already suspended".to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: "The account is already suspended".to_string(),
+            });
         }
-        self.svc.suspend_user(user, &format!("{SUSPENDED_BY_OPERATOR}{}", req.operator)).await?;
+        self.svc
+            .suspend_user(user, &format!("{SUSPENDED_BY_OPERATOR}{}", req.operator))
+            .await?;
         Ok(done("Account suspended"))
     }
 
@@ -1325,7 +1479,9 @@ impl AccountsAdmin {
             } else {
                 "The account is not suspended"
             };
-            return Ok(InvokeOutcome::NoOp { message: message.to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: message.to_string(),
+            });
         }
         self.svc.enable_user(user).await?;
         Ok(done("Account enabled"))
@@ -1347,7 +1503,10 @@ impl AccountsAdmin {
         let row = self.user_by_id(user).await?;
         let agents = self.agent_states(user).await?;
         let handle = render_handle(&row.display_name, &row.discriminator);
-        let impact = vec![("Agents covered".to_string(), text(CellKind::Text, agents.len().to_string()))];
+        let impact = vec![(
+            "Agents covered".to_string(),
+            text(CellKind::Text, agents.len().to_string()),
+        )];
         Ok(Then::Confirm(suspend_spec(format!("Suspend {handle}?"), impact)))
     }
 
@@ -1355,11 +1514,19 @@ impl AccountsAdmin {
         let user = bound_user(req.entity.as_ref())?;
         let row = self.user_by_id(user).await?;
         let state = self.state(user).await?;
-        let freed = self.agent_states(user).await?.iter().filter(|a| a.own_suspension.is_none()).count();
+        let freed = self
+            .agent_states(user)
+            .await?
+            .iter()
+            .filter(|a| a.own_suspension.is_none())
+            .count();
         let handle = render_handle(&row.display_name, &row.discriminator);
         let by = suspended_by(&state).unwrap_or_else(|| "nobody".to_string());
         let impact = vec![
-            ("Status".to_string(), text(CellKind::Text, format!("{STATUS_SUSPENDED} → {STATUS_ACTIVE}"))),
+            (
+                "Status".to_string(),
+                text(CellKind::Text, format!("{STATUS_SUSPENDED} → {STATUS_ACTIVE}")),
+            ),
             ("Suspended by".to_string(), text(CellKind::Text, by)),
             ("Agents covered".to_string(), text(CellKind::Text, freed.to_string())),
         ];
@@ -1446,7 +1613,10 @@ impl AccountsAdmin {
                 column("last_seen", "Last seen", CellKind::Time),
                 created,
             ],
-            rows: rows.iter().map(|r| user_row(r, &states.get(&r.id).cloned().unwrap_or_default())).collect(),
+            rows: rows
+                .iter()
+                .map(|r| user_row(r, &states.get(&r.id).cloned().unwrap_or_default()))
+                .collect(),
             page: PageInfo {
                 next_cursor,
                 size: PAGE_SIZE as u32,
@@ -1490,7 +1660,10 @@ impl AccountsAdmin {
             extra.push(prop("Suspended by", text(CellKind::Text, by)));
         }
         if let Some((parent_id, parent_handle)) = &state.parent {
-            let link = Cell { link: Some(Link::Entity(user_ref(parent_id))), ..text(CellKind::User, parent_handle.clone()) };
+            let link = Cell {
+                link: Some(Link::Entity(user_ref(parent_id))),
+                ..text(CellKind::User, parent_handle.clone())
+            };
             extra.push(prop("Agent of", link));
         }
         let id = Cell {
@@ -1500,7 +1673,10 @@ impl AccountsAdmin {
         Ok(Primitive::PropertyList(PropertyList {
             items: vec![
                 prop("User id", id),
-                prop("Handle", text(CellKind::Text, render_handle(&row.display_name, &row.discriminator))),
+                prop(
+                    "Handle",
+                    text(CellKind::Text, render_handle(&row.display_name, &row.discriminator)),
+                ),
                 prop("Display name", text(CellKind::Text, row.display_name.clone())),
                 prop("Kind", text(CellKind::Label, kind_of(&state))),
                 prop("Status", text(CellKind::Badge, status_of(&state))),
@@ -1580,7 +1756,9 @@ impl AccountsAdmin {
         }
         if !store.family_of_user_tx(&mut tx, user, family).await.map_err(internal)? {
             tx.rollback().await.map_err(internal)?;
-            return Ok(InvokeOutcome::NoOp { message: "That session is no longer active".to_string() });
+            return Ok(InvokeOutcome::NoOp {
+                message: "That session is no longer active".to_string(),
+            });
         }
         store.kill_family_tx(&mut tx, family).await.map_err(internal)?;
         tx.commit().await.map_err(internal)?;
@@ -1615,7 +1793,9 @@ impl AccountsAdmin {
             None => Err(Error::not_found(format!("accounts: no user {user}"))),
             Some(0) => {
                 tx.rollback().await.map_err(internal)?;
-                Ok(InvokeOutcome::NoOp { message: "The user has no sessions".to_string() })
+                Ok(InvokeOutcome::NoOp {
+                    message: "The user has no sessions".to_string(),
+                })
             }
             Some(_) => {
                 tx.commit().await.map_err(internal)?;
@@ -1636,13 +1816,25 @@ impl AccountsAdmin {
             .ok_or_else(|| Error::not_found(format!("accounts: no user {user}")))?;
         let mut conn = store.pool.acquire().await.map_err(internal)?;
         let families = store.revocable_families_tx(&mut conn, user).await.map_err(internal)?;
-        let browsers = store.live_browser_sessions_tx(&mut conn, user).await.map_err(internal)?;
+        let browsers = store
+            .live_browser_sessions_tx(&mut conn, user)
+            .await
+            .map_err(internal)?;
         let handle = render_handle(&row.display_name, &row.discriminator);
         let impact = vec![
-            ("Active sessions".to_string(), text(CellKind::Text, families.len().to_string())),
-            ("Browser sessions".to_string(), text(CellKind::Text, browsers.to_string())),
+            (
+                "Active sessions".to_string(),
+                text(CellKind::Text, families.len().to_string()),
+            ),
+            (
+                "Browser sessions".to_string(),
+                text(CellKind::Text, browsers.to_string()),
+            ),
         ];
-        Ok(Then::Confirm(revoke_all_spec(format!("Revoke all sessions of {handle}?"), impact)))
+        Ok(Then::Confirm(revoke_all_spec(
+            format!("Revoke all sessions of {handle}?"),
+            impact,
+        )))
     }
 
     /// Create account: a user with a `password` identity and a generated password, shown
@@ -1691,8 +1883,7 @@ impl AccountsAdmin {
             PasswordReset::Reset { emails, password } => Ok(password_reveal(
                 format!("Password reset — {}", emails.join(", ")),
                 password,
-                "The old password no longer works and every session of the user has ended."
-                    .to_string(),
+                "The old password no longer works and every session of the user has ended.".to_string(),
             )),
         }
     }
@@ -1713,7 +1904,10 @@ impl AccountsAdmin {
         }
         let handle = render_handle(&row.display_name, &row.discriminator);
         let impact = vec![("Email".to_string(), text(CellKind::Mono, emails.join(", ")))];
-        Ok(Then::Confirm(reset_password_spec(format!("Reset the password of {handle}?"), impact)))
+        Ok(Then::Confirm(reset_password_spec(
+            format!("Reset the password of {handle}?"),
+            impact,
+        )))
     }
 
     async fn clients(&self) -> Result<PanelBody, Error> {
@@ -1789,7 +1983,11 @@ impl AccountsAdmin {
     /// Device code lifetime: sets the bound client's lifetime when it is within the bounds.
     async fn set_device_code_ttl(&self, req: &InvokeCall) -> Result<InvokeOutcome, Error> {
         let id = bound_client(req.entity.as_ref())?;
-        let raw = req.input.get(FIELD_DEVICE_CODE_TTL).map(|t| t.trim()).unwrap_or_default();
+        let raw = req
+            .input
+            .get(FIELD_DEVICE_CODE_TTL)
+            .map(|t| t.trim())
+            .unwrap_or_default();
         if raw.is_empty() {
             return Ok(field_error(FIELD_DEVICE_CODE_TTL, "required"));
         }
@@ -1807,7 +2005,13 @@ impl AccountsAdmin {
     /// The Device code lifetime form, naming the client and filled with its lifetime.
     async fn prepare_device_code_ttl(&self, req: &PrepareCall) -> Result<Then, Error> {
         let id = bound_client(req.entity.as_ref())?;
-        let row = self.svc.store.client(id).await.map_err(internal)?.ok_or_else(|| no_client(id))?;
+        let row = self
+            .svc
+            .store
+            .client(id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| no_client(id))?;
         let title = format!("Device code lifetime of {}", row.display_name);
         Ok(Then::Form(device_code_ttl_form(title, Some(row.device_code_ttl_secs))))
     }
@@ -1824,7 +2028,13 @@ impl AccountsAdmin {
     /// The Delete client modal, naming the client; its id is the type-to-confirm token.
     async fn prepare_delete_client(&self, req: &PrepareCall) -> Result<Then, Error> {
         let id = bound_client(req.entity.as_ref())?;
-        let row = self.svc.store.client(id).await.map_err(internal)?.ok_or_else(|| no_client(id))?;
+        let row = self
+            .svc
+            .store
+            .client(id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| no_client(id))?;
         let impact = vec![("Client id".to_string(), text(CellKind::Mono, row.client_id.clone()))];
         let title = format!("Delete client {}?", row.display_name);
         Ok(Then::Confirm(delete_client_spec(title, impact, Some(row.client_id))))
@@ -1860,7 +2070,9 @@ fn user_row(row: &UserListRow, state: &AccountState) -> Row {
 }
 
 fn last_used(identity: &IdentityRow) -> String {
-    identity.last_used_secs.map_or_else(|| "—".to_string(), controlplane::ago)
+    identity
+        .last_used_secs
+        .map_or_else(|| "—".to_string(), controlplane::ago)
 }
 
 fn identity_row(identity: &IdentityRow) -> Row {
@@ -1900,7 +2112,11 @@ fn session_rows(families: &[FamilyRow], browsers: &[BrowserSessionRow]) -> Vec<R
     let mut rows: Vec<(i64, Row)> = families
         .iter()
         .map(|family| (family.started_us, session_row(family)))
-        .chain(browsers.iter().map(|session| (session.started_us, browser_row(session))))
+        .chain(
+            browsers
+                .iter()
+                .map(|session| (session.started_us, browser_row(session))),
+        )
         .collect();
     rows.sort_by_key(|row| std::cmp::Reverse(row.0));
     rows.truncate(SESSIONS_SHOWN as usize);
@@ -1953,12 +2169,13 @@ impl Provider for AccountsAdmin {
             IDENTITIES => self.identities(&req).await,
             SESSIONS => self.sessions(&req).await,
             LABEL => self.labels(&req).await.map(PanelBody::new),
-            LABEL_CLIENT => client_labels(&self.svc.store, &req.refs).await.map(PanelBody::new).map_err(internal),
+            LABEL_CLIENT => client_labels(&self.svc.store, &req.refs)
+                .await
+                .map(PanelBody::new)
+                .map_err(internal),
             CLIENTS => self.clients().await,
             SIGNING_KEYS => self.signing_keys().await,
-            other => Err(Error::not_found(format!(
-                "{MODULE} has no contribution {other:?}"
-            ))),
+            other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
 

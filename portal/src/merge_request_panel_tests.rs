@@ -17,11 +17,19 @@ impl Fixture {
         self.source(5, None);
         let revision = Revision {
             signature: sig(5),
-            identifier: Some(RevisionIdentifier { branch_id: super::branch_id(super::MINE), number: NUMBER }),
+            identifier: Some(RevisionIdentifier {
+                branch_id: super::branch_id(super::MINE),
+                number: NUMBER,
+            }),
             number: NUMBER,
             ..Default::default()
         };
-        self.lore.state.lock().unwrap().revisions.insert(sig(5).to_vec(), revision);
+        self.lore
+            .state
+            .lock()
+            .unwrap()
+            .revisions
+            .insert(sig(5).to_vec(), revision);
     }
 
     /// Project ASH linked to `REPO` with one step task ASH-1 implementing `mine`.
@@ -73,18 +81,29 @@ async fn a_head_revision_the_repository_cannot_read_leaves_the_head_line_out() {
     f.lore.state.lock().unwrap().revision = None;
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(!details(&body).contains("<dt>Head</dt>"), "no raw signature for an unread revision: {body}");
+    assert!(
+        !details(&body).contains("<dt>Head</dt>"),
+        "no raw signature for an unread revision: {body}"
+    );
 }
 
 #[tokio::test]
 async fn a_late_head_revision_leaves_the_head_line_out_and_the_page_renders() {
     let f = fixture().await;
     f.head_at_five();
-    f.lore.state.lock().unwrap().late_revisions.insert(sig(5).to_vec(), COUNT_BUDGET * 5);
+    f.lore
+        .state
+        .lock()
+        .unwrap()
+        .late_revisions
+        .insert(sig(5).to_vec(), COUNT_BUDGET * 5);
     let started = Instant::now();
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the read");
+    assert!(
+        started.elapsed() < COUNT_BUDGET * 4,
+        "the page waits for the budget, not the read"
+    );
     assert!(!details(&body).contains("<dt>Head</dt>"), "{body}");
     assert!(details(&body).contains("<dt>Branches</dt>"), "{body}");
 }
@@ -95,14 +114,19 @@ async fn a_linked_item_is_listed_with_its_link_state_and_plan_step() {
     f.implementing_item();
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let start = body.find(r#"<div class="k">Implements</div>"#).unwrap_or_else(|| panic!("the Implements block: {body}"));
+    let start = body
+        .find(r#"<div class="k">Implements</div>"#)
+        .unwrap_or_else(|| panic!("the Implements block: {body}"));
     let block = &body[start..start + body[start..].find("Details").unwrap()];
     let row = format!(
         r#"<a class="key mono small" href="{}">ASH-1</a><span class="grow small">Rebake lighting</span><span class="badge accent">in-progress</span>"#,
         escaped(&format!("/r/{REPO}/issues/1"))
     );
     assert!(block.contains(&row), "{block}");
-    assert!(block.contains(r#"<div class="dim small">plan night-lighting-plan step 4</div>"#), "{block}");
+    assert!(
+        block.contains(r#"<div class="dim small">plan night-lighting-plan step 4</div>"#),
+        "{block}"
+    );
     let calls = f.gateway.calls();
     let linked: Vec<_> = calls.iter().filter(|c| c.path.ends_with("/items/linked")).collect();
     assert_eq!(linked.len(), 1, "one itemsLinkedTo call");
@@ -133,7 +157,10 @@ async fn a_caller_the_op_refuses_sees_no_implements_block() {
     }
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(!body.contains("Implements") && !body.contains("ASH-1") && !body.contains("Rebake"), "{body}");
+    assert!(
+        !body.contains("Implements") && !body.contains("ASH-1") && !body.contains("Rebake"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -148,6 +175,9 @@ async fn a_late_tracker_read_leaves_the_block_out_and_the_page_renders() {
     let started = Instant::now();
     let (status, body) = f.page(&f.path(&f.mine)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(started.elapsed() < COUNT_BUDGET * 4, "the page waits for the budget, not the tracker");
+    assert!(
+        started.elapsed() < COUNT_BUDGET * 4,
+        "the page waits for the budget, not the tracker"
+    );
     assert!(!body.contains("Implements") && !body.contains("ASH-1"), "{body}");
 }

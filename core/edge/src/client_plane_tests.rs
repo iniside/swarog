@@ -22,7 +22,12 @@ fn echo_server() -> ClientPlaneServer {
 /// surfaces as a connection error) can't hang the test. `Ok(Some)` = admitted,
 /// `Ok(None)` = refused/failed, `Err` = the dial didn't resolve within the window.
 async fn try_dial(addr: SocketAddr, trust: &TrustAnchor) -> Result<Option<ClientPlaneClient>, ()> {
-    match tokio::time::timeout(Duration::from_secs(3), ClientPlaneClient::dial(addr, "localhost", trust)).await {
+    match tokio::time::timeout(
+        Duration::from_secs(3),
+        ClientPlaneClient::dial(addr, "localhost", trust),
+    )
+    .await
+    {
         Ok(Ok(client)) => Ok(Some(client)),
         Ok(Err(_)) => Ok(None),
         Err(_) => Err(()),
@@ -36,7 +41,10 @@ async fn try_dial(addr: SocketAddr, trust: &TrustAnchor) -> Result<Option<Client
 #[tokio::test]
 async fn client_plane_global_conn_cap_refuses_over_limit_and_frees_on_drop() {
     let ca = DevCA::generate().unwrap();
-    let running = echo_server().with_conn_limits(2, 2).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = echo_server()
+        .with_conn_limits(2, 2)
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let addr = running.local_addr();
     let trust = ca.trust_anchor();
 
@@ -76,7 +84,10 @@ async fn client_plane_global_conn_cap_refuses_over_limit_and_frees_on_drop() {
 #[tokio::test]
 async fn client_plane_per_ip_conn_cap_refuses_second_from_same_ip() {
     let ca = DevCA::generate().unwrap();
-    let running = echo_server().with_conn_limits(10, 1).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = echo_server()
+        .with_conn_limits(10, 1)
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let addr = running.local_addr();
     let trust = ca.trust_anchor();
 
@@ -104,7 +115,10 @@ async fn client_plane_per_ip_conn_cap_refuses_second_from_same_ip() {
 #[tokio::test]
 async fn client_plane_dial_traverses_retry_gate_and_reserves_slot_exactly_once() {
     let ca = DevCA::generate().unwrap();
-    let running = echo_server().with_conn_limits(1, 1).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = echo_server()
+        .with_conn_limits(1, 1)
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let addr = running.local_addr();
     let trust = ca.trust_anchor();
 
@@ -164,19 +178,35 @@ fn token_and_api_key_roundtrip_and_absent_fields_are_not_serialised() {
 
 #[test]
 fn request_limiter_shares_ip_and_isolates_connections() {
-    let limits = ClientPlaneRequestLimits { per_ip_rps: 0.0, per_ip_burst: 2, per_conn_rps: 0.0, per_conn_burst: 1 };
+    let limits = ClientPlaneRequestLimits {
+        per_ip_rps: 0.0,
+        per_ip_burst: 2,
+        per_conn_rps: 0.0,
+        per_conn_burst: 1,
+    };
     let disabled = RequestLimiter::new(limits);
     let ip = "127.0.0.1".parse().unwrap();
     let a = disabled.connect(ip);
     assert!(disabled.allow(ip, a.id));
-    assert!(disabled.allow(ip, a.id), "zero rate disables that level even with a burst");
+    assert!(
+        disabled.allow(ip, a.id),
+        "zero rate disables that level even with a burst"
+    );
 
-    let limited = RequestLimiter::new(ClientPlaneRequestLimits { per_ip_rps: 1.0, per_ip_burst: 2, per_conn_rps: 1.0, per_conn_burst: 1 });
+    let limited = RequestLimiter::new(ClientPlaneRequestLimits {
+        per_ip_rps: 1.0,
+        per_ip_burst: 2,
+        per_conn_rps: 1.0,
+        per_conn_burst: 1,
+    });
     let a = limited.connect(ip);
     let b = limited.connect(ip);
     assert!(limited.allow(ip, a.id));
     assert!(limited.allow(ip, b.id), "separate connection starts with its own token");
-    assert!(!limited.allow(ip, a.id), "shared IP burst and connection burst are exhausted");
+    assert!(
+        !limited.allow(ip, a.id),
+        "shared IP burst and connection burst are exhausted"
+    );
 }
 
 #[test]
@@ -249,11 +279,7 @@ async fn wait_in_flight(state: &Arc<ShutdownState>, want: usize) {
 /// A raw quinn client on the client plane (server-cert-only trust): live keepalive
 /// (defeats the idle reaper, the attacker's move) + a caller-chosen stream receive
 /// window so a test can withhold flow-control credit for the response.
-async fn raw_client_plane_conn(
-    addr: SocketAddr,
-    ca: &DevCA,
-    window: u32,
-) -> (quinn::Endpoint, quinn::Connection) {
+async fn raw_client_plane_conn(addr: SocketAddr, ca: &DevCA, window: u32) -> (quinn::Endpoint, quinn::Connection) {
     let qcc = QuicClientConfig::try_from(ca.trust_anchor().client_tls_public().unwrap()).unwrap();
     let mut endpoint = quinn::Endpoint::client(client_bind_addr(addr)).unwrap();
     let mut transport = quinn::TransportConfig::default();
@@ -301,7 +327,9 @@ async fn hung_request_read_is_reaped_after_grace() {
 
     // A well-formed call on the SAME connection still works.
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
-    write_frame(&mut send, &client_plane_envelope("echo", r#"{"n":1}"#)).await.unwrap();
+    write_frame(&mut send, &client_plane_envelope("echo", r#"{"n":1}"#))
+        .await
+        .unwrap();
     send.finish().unwrap();
     let resp_bytes = read_frame_max(&mut recv, MAX_CLIENT_FRAME).await.unwrap();
     let resp: Response = serde_json::from_slice(&resp_bytes).unwrap();
@@ -331,7 +359,9 @@ async fn unfinished_request_stream_is_reaped_after_grace() {
     // 4 KiB the 16 just-under-max requests of assert_budget_free leave over, so a
     // budget held by the reaped stream fails that check.
     let (mut hung_send, _hung_recv) = conn.open_bi().await.unwrap();
-    write_frame(&mut hung_send, &sized_envelope("hold", 8 << 10)).await.unwrap();
+    write_frame(&mut hung_send, &sized_envelope("hold", 8 << 10))
+        .await
+        .unwrap();
     wait_in_flight(&running.shutdown, 2).await;
     // The reap comes at the grace, past wait_in_flight's own 2s deadline.
     bounded("the unfinished stream's reap", async {
@@ -369,14 +399,19 @@ async fn undrained_response_is_reaped_after_grace() {
     wait_in_flight(&running.shutdown, 1).await;
 
     let (mut send, _recv) = conn.open_bi().await.unwrap();
-    write_frame(&mut send, &client_plane_envelope("big", "null")).await.unwrap();
+    write_frame(&mut send, &client_plane_envelope("big", "null"))
+        .await
+        .unwrap();
     send.finish().unwrap();
 
     // Stream accepted + handler dispatched; the delivery stalls on flow control...
     wait_in_flight(&running.shutdown, 2).await;
     // ...and the grace reaps it while the connection stays alive.
     wait_in_flight(&running.shutdown, 1).await;
-    assert!(conn.close_reason().is_none(), "the connection itself must survive the stream reap");
+    assert!(
+        conn.close_reason().is_none(),
+        "the connection itself must survive the stream reap"
+    );
 
     conn.close(0u32.into(), b"bye");
     running.close();
@@ -410,7 +445,9 @@ async fn rate_denied_response_is_reaped_after_grace() {
     // First request: admitted, dispatched, then its response delivery stalls on the
     // zero window — reaped after the grace (the main-response call site).
     let (mut s1, _r1) = conn.open_bi().await.unwrap();
-    write_frame(&mut s1, &client_plane_envelope("echo", r#"{"n":1}"#)).await.unwrap();
+    write_frame(&mut s1, &client_plane_envelope("echo", r#"{"n":1}"#))
+        .await
+        .unwrap();
     s1.finish().unwrap();
     wait_in_flight(&running.shutdown, 2).await;
     wait_in_flight(&running.shutdown, 1).await;
@@ -418,7 +455,9 @@ async fn rate_denied_response_is_reaped_after_grace() {
     // Second request: DENIED by the per-conn bucket; the denial reply also cannot
     // be delivered — the rate-denied call site is reaped after the grace too.
     let (mut s2, _r2) = conn.open_bi().await.unwrap();
-    write_frame(&mut s2, &client_plane_envelope("echo", r#"{"n":2}"#)).await.unwrap();
+    write_frame(&mut s2, &client_plane_envelope("echo", r#"{"n":2}"#))
+        .await
+        .unwrap();
     s2.finish().unwrap();
     wait_in_flight(&running.shutdown, 2).await;
     wait_in_flight(&running.shutdown, 1).await;
@@ -428,7 +467,10 @@ async fn rate_denied_response_is_reaped_after_grace() {
         1,
         "the second stream must have taken the rate-denied path, not dispatch"
     );
-    assert!(conn.close_reason().is_none(), "the connection itself must survive both reaps");
+    assert!(
+        conn.close_reason().is_none(),
+        "the connection itself must survive both reaps"
+    );
 
     conn.close(0u32.into(), b"bye");
     running.close();
@@ -449,7 +491,10 @@ fn client_plane_timing_invariants() {
     let cfg = format!("{:?}", client_plane_transport_config());
     assert!(cfg.contains("max_concurrent_bidi_streams: 128,"), "{cfg}");
     assert!(cfg.contains(" stream_receive_window: 65536,"), "{cfg}");
-    assert!(cfg.contains(&format!(" receive_window: {},", 16 * MAX_CLIENT_FRAME)), "{cfg}");
+    assert!(
+        cfg.contains(&format!(" receive_window: {},", 16 * MAX_CLIENT_FRAME)),
+        "{cfg}"
+    );
 }
 
 #[tokio::test]
@@ -468,7 +513,9 @@ async fn request_denial_is_exact_and_handler_is_not_called() {
         Box::pin(async move { Ok(payload) })
     }));
     let running = srv.listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
     assert!(client.call("echo", None, None, br#"{}"#).await.is_ok());
     let err = client.call("echo", None, None, br#"{}"#).await.unwrap_err();
     assert!(err.to_string().contains("client request rate limit exceeded"));
@@ -485,15 +532,25 @@ async fn request_denial_is_exact_and_handler_is_not_called() {
 async fn client_plane_connection_is_live_in_the_quic_ledger_until_it_ends() {
     use crate::quic_metrics::{ledger, Role};
     let ca = DevCA::generate().unwrap();
-    let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let running = echo_server()
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
     assert!(client.call("echo", None, None, br#"{}"#).await.is_ok());
     let port = client._endpoint.local_addr().unwrap().port();
-    assert!(ledger(Role::Client).live_remote_ports().contains(&port), "served connection is not live");
+    assert!(
+        ledger(Role::Client).live_remote_ports().contains(&port),
+        "served connection is not live"
+    );
 
     client.close();
     running.shutdown(Duration::from_secs(30)).await;
-    assert!(!ledger(Role::Client).live_remote_ports().contains(&port), "ended connection is still live");
+    assert!(
+        !ledger(Role::Client).live_remote_ports().contains(&port),
+        "ended connection is still live"
+    );
     drop(client);
 }
 
@@ -617,7 +674,9 @@ async fn raw_call(conn: quinn::Connection, req: Vec<u8>) -> Option<Response> {
 }
 
 fn spawn_calls(conn: &quinn::Connection, req: &[u8], n: usize) -> Vec<tokio::task::JoinHandle<Option<Response>>> {
-    (0..n).map(|_| tokio::spawn(raw_call(conn.clone(), req.to_vec()))).collect()
+    (0..n)
+        .map(|_| tokio::spawn(raw_call(conn.clone(), req.to_vec())))
+        .collect()
 }
 
 async fn join_ok(calls: Vec<tokio::task::JoinHandle<Option<Response>>>) {
@@ -629,7 +688,9 @@ async fn join_ok(calls: Vec<tokio::task::JoinHandle<Option<Response>>>) {
 
 /// Hang guard: a leaked or missing permit shows up as a wait that never ends.
 async fn bounded<F: std::future::Future>(what: &str, f: F) -> F::Output {
-    tokio::time::timeout(Duration::from_secs(60), f).await.unwrap_or_else(|_| panic!("{what} never finished"))
+    tokio::time::timeout(Duration::from_secs(60), f)
+        .await
+        .unwrap_or_else(|_| panic!("{what} never finished"))
 }
 
 /// The whole budget is free: 16 just-under-max requests are inside the handler at once.
@@ -647,7 +708,9 @@ async fn assert_budget_free(conn: &quinn::Connection, g: &Arc<Gated>) {
 async fn requests_over_the_byte_budget_wait_and_all_succeed() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
-    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = gated_server(g.clone())
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     let calls = spawn_calls(&conn, &big_envelope("hold"), 17);
@@ -655,7 +718,11 @@ async fn requests_over_the_byte_budget_wait_and_all_succeed() {
     g.gate.add_permits(17);
     bounded("the 17 requests", join_ok(calls)).await;
     assert_eq!(g.entered(), 17);
-    assert_eq!(g.peak.load(std::sync::atomic::Ordering::SeqCst), 16, "the budget admits 16 bodies at once");
+    assert_eq!(
+        g.peak.load(std::sync::atomic::Ordering::SeqCst),
+        16,
+        "the budget admits 16 bodies at once"
+    );
 
     conn.close(0u32.into(), b"bye");
     running.close();
@@ -695,11 +762,16 @@ async fn request_waiting_for_budget_is_reaped_at_grace() {
 async fn handler_error_returns_the_budget() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
-    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = gated_server(g.clone())
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     for call in spawn_calls(&conn, &big_envelope("fail"), 16) {
-        let resp = bounded("a failing call", call).await.unwrap().expect("the call must get a reply");
+        let resp = bounded("a failing call", call)
+            .await
+            .unwrap()
+            .expect("the call must get a reply");
         assert!(!resp.ok);
         assert_eq!(resp.error.as_deref(), Some("handler failed"));
     }
@@ -715,14 +787,21 @@ async fn handler_error_returns_the_budget() {
 async fn max_frame_request_crosses_the_stream_window() {
     let ca = DevCA::generate().unwrap();
     let g = Gated::new();
-    let running = gated_server(g.clone()).listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+    let running = gated_server(g.clone())
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
     let (_endpoint, conn) = raw_client_plane_conn(running.local_addr(), &ca, 1 << 20).await;
 
     let req = sized_envelope("len", MAX_CLIENT_FRAME);
     let overhead = client_plane_envelope("len", r#""""#).len();
-    let resp = bounded("the max-frame call", raw_call(conn.clone(), req)).await.expect("a reply");
+    let resp = bounded("the max-frame call", raw_call(conn.clone(), req))
+        .await
+        .expect("a reply");
     assert!(resp.ok, "{:?}", resp.error);
-    assert_eq!(resp.payload.unwrap().get(), (MAX_CLIENT_FRAME - overhead + 2).to_string());
+    assert_eq!(
+        resp.payload.unwrap().get(),
+        (MAX_CLIENT_FRAME - overhead + 2).to_string()
+    );
 
     conn.close(0u32.into(), b"bye");
     running.close();
@@ -736,11 +815,18 @@ async fn max_frame_request_crosses_the_stream_window() {
 #[tokio::test]
 async fn client_plane_calls_send_no_stop_sending_or_reset() {
     let ca = DevCA::generate().unwrap();
-    let running = echo_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+    let running = echo_server()
+        .listen(loopback(), ca.server_tls_public().unwrap())
+        .unwrap();
+    let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
     for i in 0..8 {
         let payload = format!("{i}");
-        assert_eq!(client.call("echo", None, None, payload.as_bytes()).await.unwrap(), payload.as_bytes());
+        assert_eq!(
+            client.call("echo", None, None, payload.as_bytes()).await.unwrap(),
+            payload.as_bytes()
+        );
     }
     let stats = client.connection().stats();
     assert_eq!(stats.frame_tx.stop_sending, 0, "client sent STOP_SENDING");
@@ -775,7 +861,11 @@ async fn request_with_trailing_byte_is_rejected() {
     assert!(reply.is_err(), "a request with a trailing byte got a reply");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-    let resp = bounded("a well-formed call", raw_call(conn.clone(), client_plane_envelope("echo", "2"))).await;
+    let resp = bounded(
+        "a well-formed call",
+        raw_call(conn.clone(), client_plane_envelope("echo", "2")),
+    )
+    .await;
     assert!(resp.expect("a reply").ok);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     conn.close(0u32.into(), b"bye");
@@ -802,8 +892,12 @@ async fn response_with_trailing_byte_is_an_error() {
         let _ = send.stopped().await;
         conn.closed().await;
     });
-    let client = ClientPlaneClient::dial(addr, "localhost", &ca.trust_anchor()).await.unwrap();
-    let err = bounded("the call", client.call("echo", None, None, b"1")).await.unwrap_err();
+    let client = ClientPlaneClient::dial(addr, "localhost", &ca.trust_anchor())
+        .await
+        .unwrap();
+    let err = bounded("the call", client.call("echo", None, None, b"1"))
+        .await
+        .unwrap_err();
     assert!(matches!(err, Error::Stream(_)), "{err}");
     client.close();
     bounded("the raw server", server).await.unwrap();

@@ -33,11 +33,15 @@ struct Tag {
 
 impl Tag {
     fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_deref().unwrap_or(""))
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_deref().unwrap_or(""))
     }
 
     fn has_class(&self, class: &str) -> bool {
-        self.attr("class").is_some_and(|c| c.split_whitespace().any(|c| c == class))
+        self.attr("class")
+            .is_some_and(|c| c.split_whitespace().any(|c| c == class))
     }
 
     /// A disabled action control's shape: a `button.btn[disabled]` or a `.menu-item.disabled`.
@@ -81,9 +85,15 @@ fn tags(raw: &str) -> Vec<Tag> {
             }
         }
         let inner = &rest[..end];
-        let name_end = inner.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(inner.len());
+        let name_end = inner
+            .find(|c: char| c.is_whitespace() || c == '/')
+            .unwrap_or(inner.len());
         let name = inner[..name_end].to_ascii_lowercase();
-        out.push(Tag { name, attrs: attrs(&inner[name_end..]), text: format!("<{inner}>") });
+        out.push(Tag {
+            name,
+            attrs: attrs(&inner[name_end..]),
+            text: format!("<{inner}>"),
+        });
         rest = &rest[end..];
     }
     out
@@ -97,7 +107,9 @@ fn attrs(mut s: &str) -> Vec<(String, Option<String>)> {
         if s.is_empty() {
             return out;
         }
-        let name_end = s.find(|c: char| c.is_whitespace() || c == '=' || c == '/').unwrap_or(s.len());
+        let name_end = s
+            .find(|c: char| c.is_whitespace() || c == '=' || c == '/')
+            .unwrap_or(s.len());
         let name = s[..name_end].to_ascii_lowercase();
         s = &s[name_end..];
         if let Some(after) = s.strip_prefix('=') {
@@ -136,7 +148,11 @@ fn refusal_kinds() -> Vec<String> {
 /// refusal and no [`NOT_ACTIONS`] entry, every control carrying a refusal that is not drawn
 /// disabled, and every `NOT_ACTIONS` entry no case draws.
 pub(super) fn check_refusals(cases: &[Case]) -> Result<(), Vec<String>> {
-    let fixed = [actions::Refusal::Denied, actions::Refusal::NotImplemented, actions::Refusal::ReadOnly(None)];
+    let fixed = [
+        actions::Refusal::Denied,
+        actions::Refusal::NotImplemented,
+        actions::Refusal::ReadOnly(None),
+    ];
     let hints: Vec<String> = fixed.iter().map(actions::Refusal::hint).collect();
     let kinds = refusal_kinds();
     let mut problems = Vec::new();
@@ -146,18 +162,26 @@ pub(super) fn check_refusals(cases: &[Case]) -> Result<(), Vec<String>> {
             let carries = tag.attr("data-refused-action").is_some() || tag.attr("data-refusal").is_some();
             if !tag.disabled_control() {
                 if carries {
-                    problems.push(format!("{}: {} carries a refusal but is drawn enabled", case.name, tag.text));
+                    problems.push(format!(
+                        "{}: {} carries a refusal but is drawn enabled",
+                        case.name, tag.text
+                    ));
                 }
                 continue;
             }
-            let Some(title) = tag.attr("title").filter(|t| !t.is_empty()) else { continue };
-            let refusal = hints.iter().any(|h| h == title) || case.refused.contains(title) || title.ends_with(MODULE_DOWN);
+            let Some(title) = tag.attr("title").filter(|t| !t.is_empty()) else {
+                continue;
+            };
+            let refusal =
+                hints.iter().any(|h| h == title) || case.refused.contains(title) || title.ends_with(MODULE_DOWN);
             if refusal {
                 let action = tag
                     .attr("data-refused-action")
                     .and_then(|a| a.split_once('/'))
                     .is_some_and(|(m, a)| !m.is_empty() && !a.is_empty());
-                let kind = tag.attr("data-refusal").is_some_and(|k| kinds.iter().any(|known| known == k));
+                let kind = tag
+                    .attr("data-refusal")
+                    .is_some_and(|k| kinds.iter().any(|known| known == k));
                 if !action || !kind {
                     problems.push(format!(
                         "{}: {} draws an action refusal ({title:?}) without its action and refusal kind",
@@ -176,7 +200,9 @@ pub(super) fn check_refusals(cases: &[Case]) -> Result<(), Vec<String>> {
     }
     for (title, _) in NOT_ACTIONS {
         if !used.contains(*title) {
-            problems.push(format!("NOT_ACTIONS {title:?} is stale: no golden case draws a disabled control titled so"));
+            problems.push(format!(
+                "NOT_ACTIONS {title:?} is stale: no golden case draws a disabled control titled so"
+            ));
         }
     }
     if problems.is_empty() {
@@ -200,9 +226,15 @@ fn every_disabled_action_control_carries_its_action_and_refusal_kind() {
 fn the_refusal_check_fails_on_a_disabled_branch_drawn_without_refused() {
     let call = "{{ refused(a) }}";
     let templates = templates();
-    let primitives = templates.iter().position(|(t, _)| t == "primitives").expect("primitives.html.tmpl");
+    let primitives = templates
+        .iter()
+        .position(|(t, _)| t == "primitives")
+        .expect("primitives.html.tmpl");
     let at: Vec<usize> = templates[primitives].1.match_indices(call).map(|(i, _)| i).collect();
-    assert!(at.len() >= 4, "action_button, row_button, menu_item and queue_action draw refused(): {at:?}");
+    assert!(
+        at.len() >= 4,
+        "action_button, row_button, menu_item and queue_action draw refused(): {at:?}"
+    );
     for i in at {
         let mut cut = templates.clone();
         cut[primitives].1.replace_range(i..i + call.len(), "");
@@ -211,7 +243,9 @@ fn the_refusal_check_fails_on_a_disabled_branch_drawn_without_refused() {
             .err()
             .unwrap_or_else(|| panic!("primitives.html.tmpl:{line} drawn without refused() passes the check"));
         assert!(
-            problems.iter().all(|p| p.contains("without its action and refusal kind")),
+            problems
+                .iter()
+                .all(|p| p.contains("without its action and refusal kind")),
             "primitives.html.tmpl:{line}: only the refusal fails: {problems:#?}"
         );
     }
@@ -228,12 +262,31 @@ fn the_refusal_check_fails_on_a_disabled_branch_drawn_without_refused() {
         refused: render::refused::Refused::new(),
     };
     let problems = check_refusals(&[case(raw)]).expect_err("an untagged refusal fails");
-    assert!(problems.iter().any(|p| p.contains("without its action and refusal kind")), "{problems:#?}");
-    assert!(problems.iter().any(|p| p.contains("NOT_ACTIONS \"Read-only\" is stale")), "{problems:#?}");
-    let enabled = r#"<button type="button" class="btn" data-refused-action="golden/wipe" data-refusal="denied">Wipe</button>"#;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("without its action and refusal kind")),
+        "{problems:#?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("NOT_ACTIONS \"Read-only\" is stale")),
+        "{problems:#?}"
+    );
+    let enabled =
+        r#"<button type="button" class="btn" data-refused-action="golden/wipe" data-refusal="denied">Wipe</button>"#;
     let problems = check_refusals(&[case(enabled)]).expect_err("an enabled control carrying a refusal fails");
-    assert!(problems.iter().any(|p| p.contains("carries a refusal but is drawn enabled")), "{problems:#?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("carries a refusal but is drawn enabled")),
+        "{problems:#?}"
+    );
     let other = r#"<div class="menu-item disabled" title="Busy">x</div>"#;
     let problems = check_refusals(&[case(other)]).expect_err("an unlisted titled disabled control fails");
-    assert!(problems.iter().any(|p| p.contains("list it in NOT_ACTIONS")), "{problems:#?}");
+    assert!(
+        problems.iter().any(|p| p.contains("list it in NOT_ACTIONS")),
+        "{problems:#?}"
+    );
 }

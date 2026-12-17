@@ -13,10 +13,7 @@ use crate::oidc::{IssuerMatch, OidcVerifier};
 use crate::providers::{oidc_credentials, ProviderConfig, Providers, Resolution, VerifyError};
 
 fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
 }
 
 /// A pool handle for the registry construction. `connect_lazy` opens no connection but
@@ -24,10 +21,8 @@ fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 /// test; none of them reaches the store (the guest verifier is registered, never
 /// invoked here).
 fn lazy_pool() -> sqlx::PgPool {
-    sqlx::PgPool::connect_lazy(
-        "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable",
-    )
-    .expect("lazy pool from a well-formed DSN")
+    sqlx::PgPool::connect_lazy("postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable")
+        .expect("lazy pool from a well-formed DSN")
 }
 
 fn err_msg(pairs: &[(&str, &str)]) -> String {
@@ -57,11 +52,8 @@ fn minimal_valid_config_is_accepted() {
 
 #[test]
 fn defaulted_oauth_urls_are_the_documented_epic_endpoints() {
-    let cfg = ProviderConfig::from_vars(&vars(&[
-        ("EPIC_CLIENT_ID", "client-1"),
-        ("EPIC_CLIENT_SECRET", "shh"),
-    ]))
-    .unwrap();
+    let cfg =
+        ProviderConfig::from_vars(&vars(&[("EPIC_CLIENT_ID", "client-1"), ("EPIC_CLIENT_SECRET", "shh")])).unwrap();
     let oauth = cfg.epic.unwrap().oauth.expect("client secret set => oauth present");
     assert_eq!(oauth.redirect_uri, "http://localhost:8080/accounts/epic/callback");
     assert_eq!(oauth.authorize_url, "https://www.epicgames.com/id/authorize");
@@ -95,7 +87,10 @@ fn https_redirect_uri_accepted() {
 #[test]
 fn reject_unparseable_jwks_url() {
     let msg = err_msg(&[("EPIC_CLIENT_ID", "client-1"), ("EPIC_JWKS_URL", "hunter2")]);
-    assert!(msg.contains("EPIC_JWKS_URL"), "message did not name the offending var: {msg}");
+    assert!(
+        msg.contains("EPIC_JWKS_URL"),
+        "message did not name the offending var: {msg}"
+    );
 }
 
 #[test]
@@ -104,21 +99,36 @@ fn reject_non_https_non_loopback_scheme() {
         ("EPIC_CLIENT_ID", "client-1"),
         ("EPIC_JWKS_URL", "ftp://example.com/jwks.json"),
     ]);
-    assert!(msg.contains("EPIC_JWKS_URL"), "message did not name the offending var: {msg}");
+    assert!(
+        msg.contains("EPIC_JWKS_URL"),
+        "message did not name the offending var: {msg}"
+    );
 }
 
 #[test]
 fn reject_set_but_empty_variable() {
     let msg = err_msg(&[("EPIC_CLIENT_ID", "")]);
-    assert!(msg.contains("EPIC_CLIENT_ID"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("set but empty"), "message did not describe the empty-value rule: {msg}");
+    assert!(
+        msg.contains("EPIC_CLIENT_ID"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("set but empty"),
+        "message did not describe the empty-value rule: {msg}"
+    );
 }
 
 #[test]
 fn reject_set_but_empty_client_secret() {
     let msg = err_msg(&[("EPIC_CLIENT_ID", "c"), ("EPIC_CLIENT_SECRET", "")]);
-    assert!(msg.contains("EPIC_CLIENT_SECRET"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("set but empty"), "message did not describe the empty-value rule: {msg}");
+    assert!(
+        msg.contains("EPIC_CLIENT_SECRET"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("set but empty"),
+        "message did not describe the empty-value rule: {msg}"
+    );
 }
 
 #[test]
@@ -127,7 +137,10 @@ fn reject_redirect_uri_wrong_path() {
         ("EPIC_CLIENT_ID", "client-1"),
         ("EPIC_REDIRECT_URI", "https://game.example/wrong/path"),
     ]);
-    assert!(msg.contains("EPIC_REDIRECT_URI"), "message did not name the offending var: {msg}");
+    assert!(
+        msg.contains("EPIC_REDIRECT_URI"),
+        "message did not name the offending var: {msg}"
+    );
     assert!(msg.contains("path"), "message did not describe the path rule: {msg}");
 }
 
@@ -137,14 +150,23 @@ fn reject_redirect_uri_with_fragment() {
         ("EPIC_CLIENT_ID", "client-1"),
         ("EPIC_REDIRECT_URI", "https://game.example/accounts/epic/callback#frag"),
     ]);
-    assert!(msg.contains("EPIC_REDIRECT_URI"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("fragment"), "message did not describe the fragment rule: {msg}");
+    assert!(
+        msg.contains("EPIC_REDIRECT_URI"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("fragment"),
+        "message did not describe the fragment rule: {msg}"
+    );
 }
 
 #[test]
 fn reject_truncated_issuer_prefix() {
     let msg = err_msg(&[("EPIC_CLIENT_ID", "client-1"), ("EPIC_ISSUER_PREFIX", "h")]);
-    assert!(msg.contains("EPIC_ISSUER_PREFIX"), "message did not name the offending var: {msg}");
+    assert!(
+        msg.contains("EPIC_ISSUER_PREFIX"),
+        "message did not name the offending var: {msg}"
+    );
 }
 
 #[test]
@@ -206,8 +228,14 @@ fn malformed_token_url_fails_on_its_own_rule_even_without_client_id() {
 #[test]
 fn reject_issuer_prefix_without_a_host() {
     let msg = err_msg(&[("EPIC_CLIENT_ID", "client-1"), ("EPIC_ISSUER_PREFIX", "file:///x")]);
-    assert!(msg.contains("EPIC_ISSUER_PREFIX"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("host is required"), "message did not describe the host rule: {msg}");
+    assert!(
+        msg.contains("EPIC_ISSUER_PREFIX"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("host is required"),
+        "message did not describe the host rule: {msg}"
+    );
 }
 
 #[test]
@@ -216,8 +244,14 @@ fn reject_oauth_var_without_client_secret() {
         ("EPIC_CLIENT_ID", "client-1"),
         ("EPIC_REDIRECT_URI", "https://game.example/accounts/epic/callback"),
     ]);
-    assert!(msg.contains("EPIC_REDIRECT_URI"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("EPIC_CLIENT_SECRET"), "message did not name the missing var: {msg}");
+    assert!(
+        msg.contains("EPIC_REDIRECT_URI"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("EPIC_CLIENT_SECRET"),
+        "message did not name the missing var: {msg}"
+    );
 }
 
 #[test]
@@ -226,8 +260,14 @@ fn reject_epic_var_without_client_id() {
         "EPIC_JWKS_URL",
         "https://api.epicgames.dev/epic/oauth/v1/.well-known/jwks.json",
     )]);
-    assert!(msg.contains("EPIC_JWKS_URL"), "message did not name the triggering var: {msg}");
-    assert!(msg.contains("EPIC_CLIENT_ID"), "message did not name the missing var: {msg}");
+    assert!(
+        msg.contains("EPIC_JWKS_URL"),
+        "message did not name the triggering var: {msg}"
+    );
+    assert!(
+        msg.contains("EPIC_CLIENT_ID"),
+        "message did not name the missing var: {msg}"
+    );
 }
 
 /// Pins the ordering fix landed in `38c1a7f`: per-field validation of a malformed
@@ -302,7 +342,11 @@ async fn resolve_configured_name_via_the_production_path() {
 async fn known_providers_is_exactly_epic_google_guest_and_each_resolves_a_verifier() {
     assert_eq!(
         crate::providers::KNOWN_PROVIDERS,
-        &[crate::providers::EPIC, crate::providers::GOOGLE, crate::providers::GUEST],
+        &[
+            crate::providers::EPIC,
+            crate::providers::GOOGLE,
+            crate::providers::GUEST
+        ],
         "KNOWN_PROVIDERS drifted — a new entry here needs a matching decision at every \
          anonymous-provider consumer (wallet's guest starter-grant filter)"
     );
@@ -368,13 +412,7 @@ async fn serve_jwks(body: String) -> String {
     format!("http://{addr}/jwks")
 }
 
-fn token_with_kid(
-    enc: &jsonwebtoken::EncodingKey,
-    issuer: &str,
-    audience: &str,
-    kid: &str,
-    subject: &str,
-) -> String {
+fn token_with_kid(enc: &jsonwebtoken::EncodingKey, issuer: &str, audience: &str, kid: &str, subject: &str) -> String {
     let exp = (std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -434,7 +472,10 @@ fn reject_google_jwks_url_without_client_ids() {
 fn reject_google_client_ids_with_empty_entries() {
     for raw in ["a,,b", "a, ", ",", " "] {
         let msg = err_msg(&[("GOOGLE_CLIENT_IDS", raw)]);
-        assert!(msg.contains("GOOGLE_CLIENT_IDS"), "input {raw:?}: message did not name the var: {msg}");
+        assert!(
+            msg.contains("GOOGLE_CLIENT_IDS"),
+            "input {raw:?}: message did not name the var: {msg}"
+        );
         assert!(
             msg.contains("empty entry"),
             "input {raw:?}: message did not describe the empty-entry rule: {msg}"
@@ -452,8 +493,14 @@ fn google_client_ids_trims_whitespace() {
 #[test]
 fn reject_set_but_empty_google_var() {
     let msg = err_msg(&[("GOOGLE_CLIENT_IDS", "")]);
-    assert!(msg.contains("GOOGLE_CLIENT_IDS"), "message did not name the offending var: {msg}");
-    assert!(msg.contains("set but empty"), "message did not describe the empty-value rule: {msg}");
+    assert!(
+        msg.contains("GOOGLE_CLIENT_IDS"),
+        "message did not name the offending var: {msg}"
+    );
+    assert!(
+        msg.contains("set but empty"),
+        "message did not describe the empty-value rule: {msg}"
+    );
 }
 
 #[test]
@@ -474,8 +521,14 @@ fn google_client_secret_enables_the_flow_on_the_documented_defaults() {
     let oauth = google.oauth.expect("client secret set => oauth present");
     assert_eq!(oauth.client.client_id, "ios");
     assert_eq!(oauth.client.client_secret, "shh");
-    assert_eq!(oauth.client.redirect_uri, "http://localhost:8080/accounts/oidc/google/callback");
-    assert_eq!(oauth.client.authorize_url, "https://accounts.google.com/o/oauth2/v2/auth");
+    assert_eq!(
+        oauth.client.redirect_uri,
+        "http://localhost:8080/accounts/oidc/google/callback"
+    );
+    assert_eq!(
+        oauth.client.authorize_url,
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    );
     assert_eq!(oauth.client.token_url, "https://oauth2.googleapis.com/token");
     assert_eq!(google.client_ids, vec!["web".to_string(), "ios".to_string()]);
 }
@@ -514,7 +567,10 @@ fn google_flow_accepts_https_and_loopback_http_endpoints() {
 fn reject_google_oauth_var_without_client_secret() {
     for (key, value) in [
         ("GOOGLE_OAUTH_CLIENT_ID", "a"),
-        ("GOOGLE_REDIRECT_URI", "https://game.example/accounts/oidc/google/callback"),
+        (
+            "GOOGLE_REDIRECT_URI",
+            "https://game.example/accounts/oidc/google/callback",
+        ),
         ("GOOGLE_AUTHORIZE_URL", "https://idp.example/auth"),
         ("GOOGLE_TOKEN_URL", "https://idp.example/token"),
     ] {
@@ -550,7 +606,11 @@ fn reject_google_oauth_client_id_outside_client_ids() {
 
 #[test]
 fn reject_google_redirect_uri_wrong_path() {
-    for path in ["/accounts/epic/callback", "/accounts/google/callback", "/accounts/oidc/google/callback/"] {
+    for path in [
+        "/accounts/epic/callback",
+        "/accounts/google/callback",
+        "/accounts/oidc/google/callback/",
+    ] {
         let msg = err_msg(&[
             ("GOOGLE_CLIENT_IDS", "a"),
             ("GOOGLE_CLIENT_SECRET", "shh"),
@@ -568,7 +628,10 @@ fn reject_google_redirect_uri_wrong_path() {
 fn reject_epic_redirect_uri_on_the_google_callback_path() {
     let msg = err_msg(&[
         ("EPIC_CLIENT_ID", "client-1"),
-        ("EPIC_REDIRECT_URI", "https://game.example/accounts/oidc/google/callback"),
+        (
+            "EPIC_REDIRECT_URI",
+            "https://game.example/accounts/oidc/google/callback",
+        ),
     ]);
     assert!(
         msg.contains("invalid EPIC_REDIRECT_URI: path must be /accounts/epic/callback"),
@@ -596,7 +659,10 @@ fn reject_set_but_empty_google_oauth_vars() {
 #[test]
 fn reject_google_http_endpoint_off_loopback() {
     for (key, value) in [
-        ("GOOGLE_REDIRECT_URI", "http://game.example/accounts/oidc/google/callback"),
+        (
+            "GOOGLE_REDIRECT_URI",
+            "http://game.example/accounts/oidc/google/callback",
+        ),
         ("GOOGLE_AUTHORIZE_URL", "http://idp.example/auth"),
         ("GOOGLE_TOKEN_URL", "http://idp.example/token"),
     ] {
@@ -619,7 +685,10 @@ fn reject_google_http_endpoint_off_loopback() {
 fn malformed_google_endpoint_fails_on_its_own_rule_without_client_ids_or_secret() {
     for key in ["GOOGLE_REDIRECT_URI", "GOOGLE_AUTHORIZE_URL", "GOOGLE_TOKEN_URL"] {
         let msg = err_msg(&[(key, "hunter2")]);
-        assert!(msg.contains(&format!("invalid {key}")), "{key}: message did not name the var: {msg}");
+        assert!(
+            msg.contains(&format!("invalid {key}")),
+            "{key}: message did not name the var: {msg}"
+        );
     }
 }
 
@@ -665,8 +734,7 @@ async fn resolved_google_verifier_from_from_vars_verifies_a_real_token() {
     };
 
     let subject = "sub-account-1234567890";
-    let token =
-        token_with_exact_claims(&enc, "https://accounts.google.com", "ios-client", "g-kid", subject);
+    let token = token_with_exact_claims(&enc, "https://accounts.google.com", "ios-client", "g-kid", subject);
     let verified = verifier.verify(&token).await.unwrap();
     assert_eq!(verified.subject, subject);
     assert_eq!(verified.display_name, format!("google:{}", &subject[..8]));

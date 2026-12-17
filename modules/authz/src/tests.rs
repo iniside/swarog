@@ -9,14 +9,16 @@ use crate::service::{
     decode_resources_cursor, encode_cursor, grants_cursor, page_limit, Explanation, GrantEntry, GrantsPage,
     GLOBAL_CURSOR, GRANTS_CURSOR, HOLDERS_CURSOR, HOLDERS_OF_KIND_CURSOR, MALFORMED_CURSOR, RESOURCES_CURSOR,
 };
-use crate::store::{client_lock_key, user_lock_key, resource_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store};
-use bus::{AnyTx, Delivery, TxHandler};
-use authzapi::{
-    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CREATOR_ROLE, FULL_CATALOG_ROLE, KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID, MAX_ACTIONS,
-    MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT, MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES,
-    CLIENT_DELETED, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND, UNKNOWN_ROLE, UNKNOWN_USER,
-    USER_DELETED,
+use crate::store::{
+    client_lock_key, resource_lock_key, user_lock_key, HeldRole, KindEntry, KindRow, Lock, RoleEntry, Store,
 };
+use authzapi::{
+    Actions, Holder, HoldersPage, Principal, PrincipalKind, Resources, CLIENT_DELETED, CREATOR_ROLE, FULL_CATALOG_ROLE,
+    KIND_OWNED_ELSEWHERE, MALFORMED_USER_ID, MAX_ACTIONS, MAX_CURSOR_BYTES, MAX_NAME_BYTES, MAX_PAGE_LIMIT,
+    MAX_PRINCIPAL_ID_BYTES, MAX_RESOURCE_BYTES, RESOURCE_DROPPED, UNKNOWN_ACTION, UNKNOWN_CLIENT, UNKNOWN_KIND,
+    UNKNOWN_ROLE, UNKNOWN_USER, USER_DELETED,
+};
+use bus::{AnyTx, Delivery, TxHandler};
 use opsapi::{Error, Status};
 use sqlx::{PgConnection, PgPool};
 use std::time::Duration;
@@ -42,12 +44,18 @@ impl accountsapi::Directory for FakeDirectory {
         Ok(ids
             .into_iter()
             .filter(|id| known.contains(id))
-            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary {
+                user_id,
+                ..Default::default()
+            })
             .collect())
     }
 
     async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
-        self.0.as_ref().map(|_| None).ok_or_else(|| Error::internal("directory offline"))
+        self.0
+            .as_ref()
+            .map(|_| None)
+            .ok_or_else(|| Error::internal("directory offline"))
     }
 }
 
@@ -58,10 +66,14 @@ struct FakeClients(Option<Vec<String>>);
 #[async_trait]
 impl accountsapi::ClientDirectory for FakeClients {
     async fn find_client(&self, client_id: String) -> Result<Option<accountsapi::ClientSummary>, Error> {
-        let known = self.0.as_ref().ok_or_else(|| Error::internal("client directory offline"))?;
-        Ok(known
-            .contains(&client_id)
-            .then(|| accountsapi::ClientSummary { client_id, ..Default::default() }))
+        let known = self
+            .0
+            .as_ref()
+            .ok_or_else(|| Error::internal("client directory offline"))?;
+        Ok(known.contains(&client_id).then(|| accountsapi::ClientSummary {
+            client_id,
+            ..Default::default()
+        }))
     }
 }
 
@@ -95,7 +107,10 @@ async fn wired_with_clients(
 }
 
 async fn random_suffix(pool: &PgPool) -> String {
-    sqlx::query_scalar("SELECT substr(md5(random()::text), 1, 12)").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT substr(md5(random()::text), 1, 12)")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// A kind no other test or run declares.
@@ -105,15 +120,24 @@ async fn unique_kind(pool: &PgPool, tag: &str) -> String {
 
 /// A fresh canonical user id.
 async fn unique_user(pool: &PgPool) -> String {
-    sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 fn user(id: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: id.to_string() }
+    Principal {
+        kind: PrincipalKind::User,
+        id: id.to_string(),
+    }
 }
 
 fn client(id: &str) -> Principal {
-    Principal { kind: PrincipalKind::Client, id: id.to_string() }
+    Principal {
+        kind: PrincipalKind::Client,
+        id: id.to_string(),
+    }
 }
 
 fn strings(v: &[&str]) -> Vec<String> {
@@ -133,11 +157,14 @@ fn expect_invalid<T: std::fmt::Debug>(r: Result<T, Error>) {
 }
 
 async fn declare(svc: &Service, kind: &str, actions: &[&str]) {
-    svc.declare_kind(kind.into(), OWNER.into(), strings(actions)).await.unwrap();
+    svc.declare_kind(kind.into(), OWNER.into(), strings(actions))
+        .await
+        .unwrap();
 }
 
 async fn grant(svc: &Service, kind: &str, resource: &str, user_id: &str, role: &str) -> Result<(), Error> {
-    svc.grant(kind.into(), resource.into(), user(user_id), role.into()).await
+    svc.grant(kind.into(), resource.into(), user(user_id), role.into())
+        .await
 }
 
 /// The kind's (owner, actions, creator_role, revision).
@@ -219,14 +246,12 @@ async fn client_global_of(pool: &PgPool, kind: &str, client_id: &str) -> Option<
 }
 
 async fn is_dropped(pool: &PgPool, kind: &str, resource: &str) -> bool {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM authz.dropped_resources WHERE kind = $1 AND resource = $2)",
-    )
-    .bind(kind)
-    .bind(resource)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM authz.dropped_resources WHERE kind = $1 AND resource = $2)")
+        .bind(kind)
+        .bind(resource)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// Records the user as deleted, as the tombstone subscription does.
@@ -254,11 +279,20 @@ async fn row_versions(pool: &PgPool, kind: &str) -> (String, String) {
 /// through the service.
 async fn cleanup(pool: &PgPool, kinds: &[&str], users: &[&str]) {
     for kind in kinds {
-        for table in ["resource_servers", "grants", "global_roles", "dropped_resources", "kinds", "roles"] {
-            let _ = sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE kind = $1")))
-                .bind(kind)
-                .execute(pool)
-                .await;
+        for table in [
+            "resource_servers",
+            "grants",
+            "global_roles",
+            "dropped_resources",
+            "kinds",
+            "roles",
+        ] {
+            let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM authz.{table} WHERE kind = $1"
+            )))
+            .bind(kind)
+            .execute(pool)
+            .await;
         }
     }
     for user in users {
@@ -270,7 +304,10 @@ async fn cleanup(pool: &PgPool, kinds: &[&str], users: &[&str]) {
 }
 
 async fn backend_pid(conn: &mut PgConnection) -> i32 {
-    sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *conn).await.unwrap()
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap()
 }
 
 /// Polls until a backend waits on a lock held by `holder` and answers the query it runs;
@@ -351,7 +388,12 @@ async fn the_first_declaration_creates_the_creator_role_with_the_full_catalog() 
     declare(&svc, &kind, &["write", "read"]).await;
     assert_eq!(
         kind_state(&pool, &kind).await,
-        Some((OWNER.to_string(), strings(&["read", "write"]), CREATOR_ROLE.to_string(), 1))
+        Some((
+            OWNER.to_string(),
+            strings(&["read", "write"]),
+            CREATOR_ROLE.to_string(),
+            1
+        ))
     );
     assert_eq!(role_state(&pool, &kind, CREATOR_ROLE).await, Some((vec![], true, 1)));
     let roles: i64 = sqlx::query_scalar("SELECT count(*) FROM authz.roles WHERE kind = $1")
@@ -374,7 +416,11 @@ async fn an_unchanged_redeclare_writes_nothing() {
     let before = row_versions(&pool, &kind).await;
     declare(&svc, &kind, &["write", "read"]).await;
     declare(&svc, &kind, &["read", "write"]).await;
-    assert_eq!(row_versions(&pool, &kind).await, before, "an unchanged redeclare wrote a row");
+    assert_eq!(
+        row_versions(&pool, &kind).await,
+        before,
+        "an unchanged redeclare wrote a row"
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -391,9 +437,17 @@ async fn a_changed_redeclare_replaces_the_set_and_keeps_the_revision() {
     declare(&svc, &kind, &["delete", "write"]).await;
     assert_eq!(
         kind_state(&pool, &kind).await,
-        Some((OWNER.to_string(), strings(&["delete", "write"]), CREATOR_ROLE.to_string(), 1))
+        Some((
+            OWNER.to_string(),
+            strings(&["delete", "write"]),
+            CREATOR_ROLE.to_string(),
+            1
+        ))
     );
-    assert_eq!(role_state(&pool, &kind, "viewer").await, Some((strings(&["read"]), false, 1)));
+    assert_eq!(
+        role_state(&pool, &kind, "viewer").await,
+        Some((strings(&["read"]), false, 1))
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -428,15 +482,27 @@ async fn declare_kind_refuses_bad_names_and_caps() {
     for bad in ["", "Upper", "-lead", "a/b", "a b", long_name.as_str()] {
         expect_invalid(svc.declare_kind(bad.into(), OWNER.into(), strings(&["read"])).await);
         expect_invalid(svc.declare_kind(kind.clone(), bad.into(), strings(&["read"])).await);
-        expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), vec![bad.to_string()]).await);
+        expect_invalid(
+            svc.declare_kind(kind.clone(), OWNER.into(), vec![bad.to_string()])
+                .await,
+        );
     }
     let too_many: Vec<String> = (0..=MAX_ACTIONS).map(|i| format!("a{i}")).collect();
     expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), too_many.clone()).await);
-    expect_invalid(svc.declare_kind(kind.clone(), OWNER.into(), strings(&["read", "read"])).await);
-    assert_eq!(kind_state(&pool, &kind).await, None, "an Invalid declaration wrote the kind");
+    expect_invalid(
+        svc.declare_kind(kind.clone(), OWNER.into(), strings(&["read", "read"]))
+            .await,
+    );
+    assert_eq!(
+        kind_state(&pool, &kind).await,
+        None,
+        "an Invalid declaration wrote the kind"
+    );
 
     let at_cap = format!("{kind}{}", "x".repeat(MAX_NAME_BYTES - kind.len()));
-    svc.declare_kind(at_cap.clone(), OWNER.into(), too_many[..MAX_ACTIONS].to_vec()).await.unwrap();
+    svc.declare_kind(at_cap.clone(), OWNER.into(), too_many[..MAX_ACTIONS].to_vec())
+        .await
+        .unwrap();
     assert_eq!(kind_state(&pool, &at_cap).await.unwrap().1.len(), MAX_ACTIONS);
     cleanup(&pool, &[&at_cap], &[]).await;
 }
@@ -457,13 +523,19 @@ async fn racing_first_declarations_leave_one_kind() {
         let kind = unique_kind(&pool, tag).await;
         let mut holder = pool.begin().await.unwrap();
         let holder_pid = backend_pid(&mut holder).await;
-        store.insert_role_tx(&mut holder, &kind, CREATOR_ROLE, &[], true).await.unwrap().unwrap();
+        store
+            .insert_role_tx(&mut holder, &kind, CREATOR_ROLE, &[], true)
+            .await
+            .unwrap()
+            .unwrap();
 
         let winner = tokio::spawn({
             let (svc, kind) = (svc.clone(), kind.clone());
             async move { svc.declare_kind(kind, OWNER.into(), strings(&["read"])).await }
         });
-        let winner_pid = blocked_pid(&pool, holder_pid).await.expect("the winner never waited on the role row");
+        let winner_pid = blocked_pid(&pool, holder_pid)
+            .await
+            .expect("the winner never waited on the role row");
         let loser = tokio::spawn({
             let (svc, kind) = (svc.clone(), kind.clone());
             let owner = loser_owner.to_string();
@@ -507,16 +579,31 @@ async fn every_op_on_an_undeclared_kind_is_unknown_kind() {
     nf(svc.revoke(k(), r(), p()).await);
     nf(svc.grant_creator(k(), r(), p()).await);
     nf(svc.drop_resource(k(), r()).await);
-    expect_err(svc.create_role(&kind, "viewer", strings(&["read"])).await, Status::NotFound, UNKNOWN_KIND);
-    expect_err(svc.update_role(&kind, "viewer", strings(&["read"]), 1).await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(
+        svc.create_role(&kind, "viewer", strings(&["read"])).await,
+        Status::NotFound,
+        UNKNOWN_KIND,
+    );
+    expect_err(
+        svc.update_role(&kind, "viewer", strings(&["read"]), 1).await,
+        Status::NotFound,
+        UNKNOWN_KIND,
+    );
     nf(svc.delete_role(&kind, "viewer").await);
     nf(svc.set_global_role(&kind, &p(), "viewer").await);
     nf(svc.clear_global_role(&kind, &p()).await);
-    expect_err(svc.set_creator_role(&kind, "viewer", 1).await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(
+        svc.set_creator_role(&kind, "viewer", 1).await,
+        Status::NotFound,
+        UNKNOWN_KIND,
+    );
 
     assert_eq!(kind_state(&pool, &kind).await, None);
     assert_eq!(role_state(&pool, &kind, "viewer").await, None);
-    assert!(!is_dropped(&pool, &kind, "res").await, "drop_resource marked a resource of an undeclared kind");
+    assert!(
+        !is_dropped(&pool, &kind, "res").await,
+        "drop_resource marked a resource of an undeclared kind"
+    );
 }
 
 /// A grant's principal: an unknown user, a malformed id, an unknown `Client` and an id over
@@ -532,12 +619,24 @@ async fn grant_checks_its_principal() {
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    expect_err(grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await, Status::NotFound, UNKNOWN_USER);
+    expect_err(
+        grant(&svc, &kind, "r", &stranger, CREATOR_ROLE).await,
+        Status::NotFound,
+        UNKNOWN_USER,
+    );
     let moved_hyphen = format!("{}-{}{}", &user[..7], &user[7..8], &user[9..]);
     let too_long = format!("{user}0");
     for bad in ["not-a-uuid", "", moved_hyphen.as_str(), too_long.as_str()] {
-        expect_err(grant(&svc, &kind, "r", bad, CREATOR_ROLE).await, Status::Invalid, MALFORMED_USER_ID);
-        expect_err(svc.revoke(kind.clone(), "r".into(), self::user(bad)).await, Status::Invalid, MALFORMED_USER_ID);
+        expect_err(
+            grant(&svc, &kind, "r", bad, CREATOR_ROLE).await,
+            Status::Invalid,
+            MALFORMED_USER_ID,
+        );
+        expect_err(
+            svc.revoke(kind.clone(), "r".into(), self::user(bad)).await,
+            Status::Invalid,
+            MALFORMED_USER_ID,
+        );
     }
     let oversized = "a".repeat(MAX_PRINCIPAL_ID_BYTES + 1);
     let e = grant(&svc, &kind, "r", &oversized, CREATOR_ROLE).await.unwrap_err();
@@ -553,20 +652,37 @@ async fn grant_checks_its_principal() {
     assert_eq!(grants_on(&pool, &kind, "r").await, 0);
     assert_eq!(principal_rows(&pool, &kind, "client", "svc-a").await, 0);
 
-    grant(&svc, &kind, "r", &user.to_uppercase(), CREATOR_ROLE).await.unwrap();
+    grant(&svc, &kind, "r", &user.to_uppercase(), CREATOR_ROLE)
+        .await
+        .unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user).await.as_deref(), Some(CREATOR_ROLE));
     grant(&svc, &kind, "r", &user.replace('-', ""), "viewer").await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user).await.as_deref(), Some("viewer"));
-    assert_eq!(grants_on(&pool, &kind, "r").await, 1, "two spellings of one uuid made two principals");
+    assert_eq!(
+        grants_on(&pool, &kind, "r").await,
+        1,
+        "two spellings of one uuid made two principals"
+    );
 
-    let r = down.grant(kind.clone(), "r2".into(), self::user(&user), CREATOR_ROLE.into()).await;
+    let r = down
+        .grant(kind.clone(), "r2".into(), self::user(&user), CREATOR_ROLE.into())
+        .await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
     let r = down.grant_creator(kind.clone(), "r2".into(), self::user(&user)).await;
     assert_eq!(r.unwrap_err().status, Status::Unavailable);
-    let e = down.grant(kind.clone(), "r2".into(), bot(), CREATOR_ROLE.into()).await.unwrap_err();
+    let e = down
+        .grant(kind.clone(), "r2".into(), bot(), CREATOR_ROLE.into())
+        .await
+        .unwrap_err();
     assert_eq!(e.status, Status::Unavailable);
     assert!(e.msg.starts_with("client directory unavailable: "), "{}", e.msg);
-    assert_eq!(down.set_global_role(&kind, &bot(), CREATOR_ROLE).await.unwrap_err().status, Status::Unavailable);
+    assert_eq!(
+        down.set_global_role(&kind, &bot(), CREATOR_ROLE)
+            .await
+            .unwrap_err()
+            .status,
+        Status::Unavailable
+    );
     assert_eq!(grants_on(&pool, &kind, "r2").await, 0);
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -585,13 +701,17 @@ async fn client_writes_bind_the_client_principal() {
     let grant_role = |resource: &'static str| client_grant_of(&pool, &kind, resource, &id);
     let global_role = || client_global_of(&pool, &kind, &id);
 
-    svc.grant(kind.clone(), "r1".into(), bot.clone(), "viewer".into()).await.unwrap();
+    svc.grant(kind.clone(), "r1".into(), bot.clone(), "viewer".into())
+        .await
+        .unwrap();
     svc.grant_creator(kind.clone(), "r2".into(), bot.clone()).await.unwrap();
     svc.set_global_role(&kind, &bot, "viewer").await.unwrap();
     assert_eq!(grant_role("r1").await.as_deref(), Some("viewer"));
     assert_eq!(grant_role("r2").await.as_deref(), Some(CREATOR_ROLE));
     assert_eq!(global_role().await.as_deref(), Some("viewer"));
-    svc.change_global_role(&kind, &bot, "viewer", CREATOR_ROLE).await.unwrap();
+    svc.change_global_role(&kind, &bot, "viewer", CREATOR_ROLE)
+        .await
+        .unwrap();
     assert_eq!(global_role().await.as_deref(), Some(CREATOR_ROLE));
     assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 3);
     assert_eq!(principal_rows(&pool, &kind, "user", &id).await, 0);
@@ -600,7 +720,11 @@ async fn client_writes_bind_the_client_principal() {
     assert_eq!(grant_role("r1").await, None);
     svc.clear_global_role(&kind, &bot).await.unwrap();
     assert_eq!(global_role().await, None);
-    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 1, "the creator grant on r2 stays");
+    assert_eq!(
+        principal_rows(&pool, &kind, "client", &id).await,
+        1,
+        "the creator grant on r2 stays"
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -658,7 +782,10 @@ async fn grant_refuses_bad_resources_and_role_names() {
     expect_invalid(grant(&svc, &kind, "r", &user, "Viewer").await);
     let at_cap = "r".repeat(MAX_RESOURCE_BYTES);
     grant(&svc, &kind, &at_cap, &user, CREATOR_ROLE).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, &at_cap, &user).await.as_deref(), Some(CREATOR_ROLE));
+    assert_eq!(
+        grant_of(&pool, &kind, &at_cap, &user).await.as_deref(),
+        Some(CREATOR_ROLE)
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -673,13 +800,22 @@ async fn grant_replaces_the_role() {
     declare(&svc, &kind, &["read", "write"]).await;
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
-    svc.grant_creator(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some(CREATOR_ROLE));
+    svc.grant_creator(kind.clone(), "r".into(), user(&user_id))
+        .await
+        .unwrap();
+    assert_eq!(
+        grant_of(&pool, &kind, "r", &user_id).await.as_deref(),
+        Some(CREATOR_ROLE)
+    );
     grant(&svc, &kind, "r", &user_id, "viewer").await.unwrap();
     grant(&svc, &kind, "r", &user_id, "viewer").await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("viewer"));
     assert_eq!(grants_on(&pool, &kind, "r").await, 1);
-    expect_err(grant(&svc, &kind, "r", &user_id, "editor").await, Status::NotFound, UNKNOWN_ROLE);
+    expect_err(
+        grant(&svc, &kind, "r", &user_id, "editor").await,
+        Status::NotFound,
+        UNKNOWN_ROLE,
+    );
     assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("viewer"));
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -698,10 +834,15 @@ async fn revoke_is_idempotent() {
     svc.revoke(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
     grant(&svc, &kind, "r", &user_id, CREATOR_ROLE).await.unwrap();
     grant(&svc, &kind, "r2", &user_id, CREATOR_ROLE).await.unwrap();
-    down.revoke(kind.clone(), "r".into(), user(&user_id.to_uppercase())).await.unwrap();
+    down.revoke(kind.clone(), "r".into(), user(&user_id.to_uppercase()))
+        .await
+        .unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user_id).await, None);
     svc.revoke(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
-    assert_eq!(grant_of(&pool, &kind, "r2", &user_id).await.as_deref(), Some(CREATOR_ROLE));
+    assert_eq!(
+        grant_of(&pool, &kind, "r2", &user_id).await.as_deref(),
+        Some(CREATOR_ROLE)
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -724,7 +865,11 @@ async fn drop_resource_deletes_its_grants_and_refuses_later_ones() {
     assert!(is_dropped(&pool, &kind, "r").await, "the drop planted no tombstone");
     assert_eq!(grants_on(&pool, &kind, "kept").await, 1);
 
-    expect_err(grant(&svc, &kind, "r", &a, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
+    expect_err(
+        grant(&svc, &kind, "r", &a, CREATOR_ROLE).await,
+        Status::Conflict,
+        RESOURCE_DROPPED,
+    );
     let r = svc.grant_creator(kind.clone(), "r".into(), user(&b)).await;
     expect_err(r, Status::Conflict, RESOURCE_DROPPED);
     svc.drop_resource(kind.clone(), "r".into()).await.unwrap();
@@ -781,15 +926,38 @@ async fn a_deleted_principal_holds_nothing_in_the_action_reads() {
     for (pk, id) in [("user", gone.as_str()), ("client", gone_client.as_str())] {
         let (_, global, on_r) = store.actions(&kind, pk, id, Some("r")).await.unwrap().unwrap();
         assert_eq!((global, on_r), (None, None), "{pk}: actions answered a role");
-        assert_eq!(store.action_scope(&kind, "read", pk, id).await.unwrap(), Some((true, false)), "{pk}");
-        assert!(store.resources_page(&kind, "read", pk, id, None, 10).await.unwrap().is_empty(), "{pk}");
+        assert_eq!(
+            store.action_scope(&kind, "read", pk, id).await.unwrap(),
+            Some((true, false)),
+            "{pk}"
+        );
+        assert!(
+            store
+                .resources_page(&kind, "read", pk, id, None, 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{pk}"
+        );
     }
     let (_, global, on_r) = store.actions(&kind, "user", &alive, Some("r")).await.unwrap().unwrap();
     assert!(global.is_some() && on_r.is_some());
-    assert_eq!(store.action_scope(&kind, "read", "user", &alive).await.unwrap(), Some((true, true)));
-    assert_eq!(store.resources_page(&kind, "read", "user", &alive, None, 10).await.unwrap(), strings(&["r"]));
+    assert_eq!(
+        store.action_scope(&kind, "read", "user", &alive).await.unwrap(),
+        Some((true, true))
+    );
+    assert_eq!(
+        store
+            .resources_page(&kind, "read", "user", &alive, None, 10)
+            .await
+            .unwrap(),
+        strings(&["r"])
+    );
 
-    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1").bind(&gone_client).execute(&pool).await;
+    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1")
+        .bind(&gone_client)
+        .execute(&pool)
+        .await;
     cleanup(&pool, &[&kind], &[&gone]).await;
 }
 
@@ -809,11 +977,27 @@ async fn grant_answers_its_refusals_in_order() {
         .unwrap();
     plant_purged(&pool, &user).await;
 
-    expect_err(grant(&svc, &kind, "r", &user, "ghost").await, Status::NotFound, UNKNOWN_KIND);
+    expect_err(
+        grant(&svc, &kind, "r", &user, "ghost").await,
+        Status::NotFound,
+        UNKNOWN_KIND,
+    );
     declare(&svc, &kind, &["read"]).await;
-    expect_err(grant(&svc, &kind, "r", &user, "ghost").await, Status::NotFound, UNKNOWN_ROLE);
-    expect_err(grant(&svc, &kind, "r", &user, CREATOR_ROLE).await, Status::Conflict, RESOURCE_DROPPED);
-    expect_err(grant(&svc, &kind, "r2", &user, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
+    expect_err(
+        grant(&svc, &kind, "r", &user, "ghost").await,
+        Status::NotFound,
+        UNKNOWN_ROLE,
+    );
+    expect_err(
+        grant(&svc, &kind, "r", &user, CREATOR_ROLE).await,
+        Status::Conflict,
+        RESOURCE_DROPPED,
+    );
+    expect_err(
+        grant(&svc, &kind, "r2", &user, CREATOR_ROLE).await,
+        Status::Conflict,
+        USER_DELETED,
+    );
     cleanup(&pool, &[&kind], &[&user]).await;
 }
 
@@ -843,14 +1027,27 @@ async fn a_grant_racing_drop_resource_leaves_no_grant() {
     for (resource, drop_first) in [("drop-first", true), ("grant-first", false)] {
         let mut holder = pool.begin().await.unwrap();
         let holder_pid = backend_pid(&mut holder).await;
-        store.lock_tx(&mut holder, resource_lock_key(&kind, resource)).await.unwrap();
+        store
+            .lock_tx(&mut holder, resource_lock_key(&kind, resource))
+            .await
+            .unwrap();
         let spawn = |drop: bool| {
-            if drop { spawn_drop(&svc, &kind, resource) } else { spawn_grant(&svc, &kind, resource, &user) }
+            if drop {
+                spawn_drop(&svc, &kind, resource)
+            } else {
+                spawn_grant(&svc, &kind, resource, &user)
+            }
         };
         let first = spawn(drop_first);
-        assert!(waiters(&pool, holder_pid, 1).await, "{resource}: the first op never waited on the lock");
+        assert!(
+            waiters(&pool, holder_pid, 1).await,
+            "{resource}: the first op never waited on the lock"
+        );
         let second = spawn(!drop_first);
-        assert!(waiters(&pool, holder_pid, 2).await, "{resource}: the second op never queued behind it");
+        assert!(
+            waiters(&pool, holder_pid, 2).await,
+            "{resource}: the second op never queued behind it"
+        );
         holder.commit().await.unwrap();
 
         let (first, second) = (first.await.unwrap(), second.await.unwrap());
@@ -861,7 +1058,11 @@ async fn a_grant_racing_drop_resource_leaves_no_grant() {
         } else {
             granted.unwrap();
         }
-        assert_eq!(grants_on(&pool, &kind, resource).await, 0, "{resource}: a grant survived the drop");
+        assert_eq!(
+            grants_on(&pool, &kind, resource).await,
+            0,
+            "{resource}: a grant survived the drop"
+        );
         assert!(is_dropped(&pool, &kind, resource).await);
     }
     cleanup(&pool, &[&kind], &[]).await;
@@ -880,21 +1081,41 @@ async fn role_edits_check_the_catalog_and_compare_the_revision() {
     declare(&svc, &kind, &["read", "write"]).await;
 
     assert_eq!(svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap(), 1);
-    expect_err(svc.create_role(&kind, "viewer", strings(&["write"])).await, Status::Conflict, ROLE_EXISTS);
-    expect_err(svc.create_role(&kind, CREATOR_ROLE, vec![]).await, Status::Conflict, ROLE_EXISTS);
+    expect_err(
+        svc.create_role(&kind, "viewer", strings(&["write"])).await,
+        Status::Conflict,
+        ROLE_EXISTS,
+    );
+    expect_err(
+        svc.create_role(&kind, CREATOR_ROLE, vec![]).await,
+        Status::Conflict,
+        ROLE_EXISTS,
+    );
     let r = svc.create_role(&kind, "editor", strings(&["read", "admin"])).await;
     expect_err(r, Status::Invalid, UNKNOWN_ACTION);
     assert_eq!(role_state(&pool, &kind, "editor").await, None);
     expect_invalid(svc.create_role(&kind, "Editor", strings(&["read"])).await);
     expect_invalid(svc.create_role(&kind, "editor", strings(&["read", "read"])).await);
 
-    assert_eq!(svc.update_role(&kind, "viewer", strings(&["write", "read"]), 1).await.unwrap(), 2);
+    assert_eq!(
+        svc.update_role(&kind, "viewer", strings(&["write", "read"]), 1)
+            .await
+            .unwrap(),
+        2
+    );
     let r = svc.update_role(&kind, "viewer", strings(&["read"]), 1).await;
     expect_err(r, Status::Conflict, STALE_REVISION);
     let r = svc.update_role(&kind, "viewer", strings(&["admin"]), 1).await;
     expect_err(r, Status::Invalid, UNKNOWN_ACTION);
-    assert_eq!(role_state(&pool, &kind, "viewer").await, Some((strings(&["read", "write"]), false, 2)));
-    expect_err(svc.update_role(&kind, "ghost", strings(&["read"]), 1).await, Status::NotFound, UNKNOWN_ROLE);
+    assert_eq!(
+        role_state(&pool, &kind, "viewer").await,
+        Some((strings(&["read", "write"]), false, 2))
+    );
+    expect_err(
+        svc.update_role(&kind, "ghost", strings(&["read"]), 1).await,
+        Status::NotFound,
+        UNKNOWN_ROLE,
+    );
 
     let r = svc.update_role(&kind, CREATOR_ROLE, strings(&["read"]), 1).await;
     expect_err(r, Status::Invalid, FULL_CATALOG_ROLE);
@@ -903,7 +1124,10 @@ async fn role_edits_check_the_catalog_and_compare_the_revision() {
     declare(&svc, &kind, &["write"]).await;
     let r = svc.update_role(&kind, "viewer", strings(&["read"]), 2).await;
     expect_err(r, Status::Invalid, UNKNOWN_ACTION);
-    assert_eq!(svc.update_role(&kind, "viewer", strings(&["write"]), 2).await.unwrap(), 3);
+    assert_eq!(
+        svc.update_role(&kind, "viewer", strings(&["write"]), 2).await.unwrap(),
+        3
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -917,14 +1141,24 @@ async fn set_creator_role_compares_the_kind_revision() {
     declare(&svc, &kind, &["read"]).await;
     svc.create_role(&kind, "editor", strings(&["read"])).await.unwrap();
 
-    expect_err(svc.set_creator_role(&kind, "ghost", 1).await, Status::NotFound, UNKNOWN_ROLE);
+    expect_err(
+        svc.set_creator_role(&kind, "ghost", 1).await,
+        Status::NotFound,
+        UNKNOWN_ROLE,
+    );
     assert_eq!(svc.set_creator_role(&kind, "editor", 1).await.unwrap(), 2);
-    expect_err(svc.set_creator_role(&kind, CREATOR_ROLE, 1).await, Status::Conflict, STALE_REVISION);
+    expect_err(
+        svc.set_creator_role(&kind, CREATOR_ROLE, 1).await,
+        Status::Conflict,
+        STALE_REVISION,
+    );
     assert_eq!(
         kind_state(&pool, &kind).await,
         Some((OWNER.to_string(), strings(&["read"]), "editor".to_string(), 2))
     );
-    svc.grant_creator(kind.clone(), "r".into(), user(&user_id)).await.unwrap();
+    svc.grant_creator(kind.clone(), "r".into(), user(&user_id))
+        .await
+        .unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user_id).await.as_deref(), Some("editor"));
     cleanup(&pool, &[&kind], &[]).await;
 }
@@ -954,7 +1188,11 @@ async fn delete_role_refuses_a_held_or_creator_role() {
     svc.clear_global_role(&kind, &user(&user_id)).await.unwrap();
     svc.delete_role(&kind, "keeper").await.unwrap();
 
-    expect_err(svc.delete_role(&kind, CREATOR_ROLE).await, Status::Invalid, FULL_CATALOG_ROLE);
+    expect_err(
+        svc.delete_role(&kind, CREATOR_ROLE).await,
+        Status::Invalid,
+        FULL_CATALOG_ROLE,
+    );
     svc.set_creator_role(&kind, "editor", 1).await.unwrap();
     expect_err(svc.delete_role(&kind, "editor").await, Status::Conflict, ROLE_IN_USE);
     assert!(role_state(&pool, &kind, "editor").await.is_some());
@@ -976,7 +1214,9 @@ async fn set_global_role_replaces_and_clear_is_idempotent() {
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
 
     svc.set_global_role(&kind, &self::user(&user), "viewer").await.unwrap();
-    svc.set_global_role(&kind, &self::user(&user.to_uppercase()), CREATOR_ROLE).await.unwrap();
+    svc.set_global_role(&kind, &self::user(&user.to_uppercase()), CREATOR_ROLE)
+        .await
+        .unwrap();
     assert_eq!(global_of(&pool, &kind, &user).await.as_deref(), Some(CREATOR_ROLE));
     let r = svc.set_global_role(&kind, &self::user(&user), "ghost").await;
     expect_err(r, Status::NotFound, UNKNOWN_ROLE);
@@ -1011,20 +1251,40 @@ async fn delete_role_racing_set_creator_role_never_deletes_the_creator() {
     let mut holder = pool.begin().await.unwrap();
     let holder_pid = backend_pid(&mut holder).await;
     store.kind_tx(&mut holder, &kind, Lock::Update).await.unwrap().unwrap();
-    store.role_tx(&mut holder, &kind, "editor", Lock::KeyShare).await.unwrap().unwrap();
-    assert_eq!(store.set_creator_role_tx(&mut holder, &kind, "editor", 1).await.unwrap(), Some(2));
+    store
+        .role_tx(&mut holder, &kind, "editor", Lock::KeyShare)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .set_creator_role_tx(&mut holder, &kind, "editor", 1)
+            .await
+            .unwrap(),
+        Some(2)
+    );
     let delete = tokio::spawn({
         let (svc, kind) = (svc.clone(), kind.clone());
         async move { svc.delete_role(&kind, "editor").await }
     });
-    assert!(blocked_query(&pool, holder_pid).await.is_some(), "the delete never waited on the creator change");
+    assert!(
+        blocked_query(&pool, holder_pid).await.is_some(),
+        "the delete never waited on the creator change"
+    );
     holder.commit().await.unwrap();
     expect_err(delete.await.unwrap(), Status::Conflict, ROLE_IN_USE);
-    assert!(role_state(&pool, &kind, "editor").await.is_some(), "the creator role was deleted");
+    assert!(
+        role_state(&pool, &kind, "editor").await.is_some(),
+        "the creator role was deleted"
+    );
 
     let mut holder = pool.begin().await.unwrap();
     let holder_pid = backend_pid(&mut holder).await;
-    store.role_tx(&mut holder, &kind, "writer", Lock::Update).await.unwrap().unwrap();
+    store
+        .role_tx(&mut holder, &kind, "writer", Lock::Update)
+        .await
+        .unwrap()
+        .unwrap();
     store.kind_tx(&mut holder, &kind, Lock::None).await.unwrap().unwrap();
     assert!(!store.role_held_tx(&mut holder, &kind, "writer").await.unwrap());
     store.delete_role_tx(&mut holder, &kind, "writer").await.unwrap();
@@ -1032,7 +1292,10 @@ async fn delete_role_racing_set_creator_role_never_deletes_the_creator() {
         let (svc, kind) = (svc.clone(), kind.clone());
         async move { svc.set_creator_role(&kind, "writer", 2).await }
     });
-    assert!(blocked_query(&pool, holder_pid).await.is_some(), "the creator change never waited on the delete");
+    assert!(
+        blocked_query(&pool, holder_pid).await.is_some(),
+        "the creator change never waited on the delete"
+    );
     holder.commit().await.unwrap();
     expect_err(change.await.unwrap(), Status::NotFound, UNKNOWN_ROLE);
     assert_eq!(
@@ -1066,12 +1329,14 @@ async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
         sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap();
     }
     for table in ["now", "later"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {schema}.{table}_refs VALUES ($1, $2)")))
-            .bind(&kind)
-            .bind(table)
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {schema}.{table}_refs VALUES ($1, $2)"
+        )))
+        .bind(&kind)
+        .bind(table)
+        .execute(&pool)
+        .await
+        .unwrap();
     }
 
     let now = svc.delete_role(&kind, "now").await;
@@ -1079,8 +1344,14 @@ async fn a_foreign_key_violation_on_delete_role_is_role_in_use() {
     // The roles lock first: a parallel delete of roles rows locks roles, then these fk tables,
     // so a drop that locked the tables first could deadlock with it.
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("LOCK TABLE authz.roles IN ACCESS EXCLUSIVE MODE").execute(&mut *tx).await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&mut *tx).await.unwrap();
+    sqlx::query("LOCK TABLE authz.roles IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     expect_err(now, Status::Conflict, ROLE_IN_USE);
     expect_err(later, Status::Conflict, ROLE_IN_USE);
@@ -1126,7 +1397,11 @@ async fn plant_client_global_role(pool: &PgPool, kind: &str, client_id: &str, ro
 }
 
 fn holder(p: Principal, role: &str, global: bool) -> Holder {
-    Holder { principal: p, role: role.to_string(), global }
+    Holder {
+        principal: p,
+        role: role.to_string(),
+        global,
+    }
 }
 
 #[tokio::test]
@@ -1137,7 +1412,9 @@ async fn actions_answer_the_global_and_the_resource_role() {
     let kind = unique_kind(&pool, "qa").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     svc.set_global_role(&kind, &user(&p), "reader").await.unwrap();
     grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
     svc.grant_creator(kind.clone(), "r2".into(), user(&p)).await.unwrap();
@@ -1145,22 +1422,43 @@ async fn actions_answer_the_global_and_the_resource_role() {
     let ask = |principal: Principal, resource: Option<&str>| {
         svc.actions(principal, kind.clone(), resource.map(str::to_string))
     };
-    assert_eq!(ask(user(&p), None).await.unwrap(), Actions { global: strings(&["read"]), resource: vec![] });
+    assert_eq!(
+        ask(user(&p), None).await.unwrap(),
+        Actions {
+            global: strings(&["read"]),
+            resource: vec![]
+        }
+    );
     assert_eq!(
         ask(user(&p), Some("r1")).await.unwrap(),
-        Actions { global: strings(&["read"]), resource: strings(&["read", "write"]) }
+        Actions {
+            global: strings(&["read"]),
+            resource: strings(&["read", "write"])
+        }
     );
     // The creator role is full_catalog: the whole catalog, in catalog order.
-    assert_eq!(ask(user(&p), Some("r2")).await.unwrap().resource, strings(&["delete", "read", "write"]));
+    assert_eq!(
+        ask(user(&p), Some("r2")).await.unwrap().resource,
+        strings(&["delete", "read", "write"])
+    );
     assert_eq!(ask(user(&p), Some("r3")).await.unwrap().resource, Vec::<String>::new());
     // Another spelling of the same uuid is the same principal.
-    assert_eq!(ask(user(&p.to_ascii_uppercase()), Some("r1")).await.unwrap().resource, strings(&["read", "write"]));
+    assert_eq!(
+        ask(user(&p.to_ascii_uppercase()), Some("r1")).await.unwrap().resource,
+        strings(&["read", "write"])
+    );
     expect_err(ask(user("not-a-uuid"), None).await, Status::Invalid, MALFORMED_USER_ID);
     // A client principal matches only its own rows: none, then the planted one.
-    let none = Actions { global: vec![], resource: vec![] };
+    let none = Actions {
+        global: vec![],
+        resource: vec![],
+    };
     assert_eq!(ask(client("svc-a"), Some("r1")).await.unwrap(), none);
     plant_client_grant(&pool, &kind, "r1", "svc-a", "reader").await;
-    assert_eq!(ask(client("svc-a"), Some("r1")).await.unwrap().resource, strings(&["read"]));
+    assert_eq!(
+        ask(client("svc-a"), Some("r1")).await.unwrap().resource,
+        strings(&["read"])
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -1171,7 +1469,9 @@ async fn a_redeclare_reshapes_every_answer_through_the_catalog() {
     let (_ctx, svc) = wired(&pool, Some(&[&p])).await;
     let kind = unique_kind(&pool, "qr").await;
     declare(&svc, &kind, &["read", "write"]).await;
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
     svc.grant_creator(kind.clone(), "r2".into(), user(&p)).await.unwrap();
 
@@ -1199,7 +1499,9 @@ async fn resources_for_is_all_for_a_global_holder_and_pages_otherwise() {
     let kind = unique_kind(&pool, "qp").await;
     declare(&svc, &kind, &["read", "write"]).await;
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     svc.set_global_role(&kind, &user(&p), "reader").await.unwrap();
     for r in ["c", "a", "b"] {
         grant(&svc, &kind, r, &p, "editor").await.unwrap();
@@ -1209,20 +1511,33 @@ async fn resources_for_is_all_for_a_global_holder_and_pages_otherwise() {
     };
     assert_eq!(rf("read", None, 2).await.unwrap(), Resources::All);
 
-    let Resources::Only { resources, next: Some(next) } = rf("write", None, 2).await.unwrap() else {
+    let Resources::Only {
+        resources,
+        next: Some(next),
+    } = rf("write", None, 2).await.unwrap()
+    else {
         panic!("expected a first page with a next cursor");
     };
     assert_eq!(resources, strings(&["a", "b"]));
     assert_eq!(
         rf("write", Some(next), 2).await.unwrap(),
-        Resources::Only { resources: strings(&["c"]), next: None }
+        Resources::Only {
+            resources: strings(&["c"]),
+            next: None
+        }
     );
     expect_invalid(rf("write", None, 0).await);
-    expect_err(rf("write", Some("!!".into()), 2).await, Status::Invalid, MALFORMED_CURSOR);
+    expect_err(
+        rf("write", Some("!!".into()), 2).await,
+        Status::Invalid,
+        MALFORMED_CURSOR,
+    );
     // A cursor minted by another op names another order.
     let foreign = encode_cursor(HOLDERS_CURSOR, &["user", &p]);
     expect_err(rf("write", Some(foreign), 2).await, Status::Invalid, MALFORMED_CURSOR);
-    let over = rf("write", Some("a".repeat(MAX_CURSOR_BYTES + 1)), 2).await.expect_err("over the cap");
+    let over = rf("write", Some("a".repeat(MAX_CURSOR_BYTES + 1)), 2)
+        .await
+        .expect_err("over the cap");
     assert_eq!(over.status, Status::Invalid);
     assert_ne!(over.msg, MALFORMED_CURSOR);
     cleanup(&pool, &[&kind], &[]).await;
@@ -1251,7 +1566,11 @@ async fn resources_for_is_all_for_a_global_full_catalog_role_after_a_redeclare()
 async fn holders_page_by_principal_and_leave_out_a_deleted_user() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let users = [unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await];
+    let users = [
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+    ];
     let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "qh").await;
@@ -1271,10 +1590,19 @@ async fn holders_page_by_principal_and_leave_out_a_deleted_user() {
     // "client" sorts before "user".
     assert_eq!(
         first.holders,
-        vec![holder(client("svc-a"), "reader", false), holder(user(&live[0]), "reader", false)]
+        vec![
+            holder(client("svc-a"), "reader", false),
+            holder(user(&live[0]), "reader", false)
+        ]
     );
     let second = page(first.next.clone()).await.unwrap();
-    assert_eq!(second, HoldersPage { holders: vec![holder(user(&live[1]), "reader", false)], next: None });
+    assert_eq!(
+        second,
+        HoldersPage {
+            holders: vec![holder(user(&live[1]), "reader", false)],
+            next: None
+        }
+    );
     expect_err(page(Some(B64_GARBAGE.into())).await, Status::Invalid, MALFORMED_CURSOR);
     expect_invalid(svc.holders(kind.clone(), "r1".into(), None, 0).await);
     cleanup(&pool, &[&kind], &ids).await;
@@ -1287,12 +1615,18 @@ const B64_GARBAGE: &str = "bm90LWEtY3Vyc29y";
 async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
     let Some(pool) = test_pool().await else { return };
     let _purge = PURGE_LOCK.lock().await;
-    let users = [unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await];
+    let users = [
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+    ];
     let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "qk").await;
     declare(&svc, &kind, &["read", "write"]).await;
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     svc.create_role(&kind, "viewer", strings(&["read"])).await.unwrap();
     // ids[0]: editor globally and on two resources (one resource row), viewer on a third.
     svc.set_global_role(&kind, &user(ids[0]), "editor").await.unwrap();
@@ -1329,7 +1663,10 @@ async fn holders_of_kind_has_a_row_per_principal_role_and_scope() {
     let cut = want.iter().position(|h| h.global).unwrap() + 1;
     let head = svc.holders_of_kind(kind.clone(), None, cut as u32).await.unwrap();
     assert_eq!(head.holders, want[..cut]);
-    assert_eq!(svc.holders_of_kind(kind.clone(), head.next, 500).await.unwrap().holders, want[cut..]);
+    assert_eq!(
+        svc.holders_of_kind(kind.clone(), head.next, 500).await.unwrap().holders,
+        want[cut..]
+    );
     expect_err(
         svc.holders_of_kind(kind.clone(), Some(B64_GARBAGE.into()), 1).await,
         Status::Invalid,
@@ -1355,16 +1692,33 @@ async fn an_exactly_full_last_page_has_no_next_cursor() {
     grant(&svc, &kind, "r2", ids[0], "reader").await.unwrap();
 
     assert_eq!(
-        svc.resources_for(user(ids[0]), kind.clone(), "read".into(), None, 2).await.unwrap(),
-        Resources::Only { resources: strings(&["r1", "r2"]), next: None }
+        svc.resources_for(user(ids[0]), kind.clone(), "read".into(), None, 2)
+            .await
+            .unwrap(),
+        Resources::Only {
+            resources: strings(&["r1", "r2"]),
+            next: None
+        }
     );
     // Two grants on r1, and two (principal, role) rows on the kind.
-    let both: Vec<Holder> = sorted(users.to_vec()).iter().map(|p| holder(user(p), "reader", false)).collect();
+    let both: Vec<Holder> = sorted(users.to_vec())
+        .iter()
+        .map(|p| holder(user(p), "reader", false))
+        .collect();
     assert_eq!(
         svc.holders(kind.clone(), "r1".into(), None, 2).await.unwrap(),
-        HoldersPage { holders: both.clone(), next: None }
+        HoldersPage {
+            holders: both.clone(),
+            next: None
+        }
     );
-    assert_eq!(svc.holders_of_kind(kind.clone(), None, 2).await.unwrap(), HoldersPage { holders: both, next: None });
+    assert_eq!(
+        svc.holders_of_kind(kind.clone(), None, 2).await.unwrap(),
+        HoldersPage {
+            holders: both,
+            next: None
+        }
+    );
     expect_invalid(svc.holders_of_kind(kind.clone(), None, 0).await);
     cleanup(&pool, &[&kind], &ids).await;
 }
@@ -1378,7 +1732,11 @@ async fn every_query_on_an_undeclared_kind_is_unknown_kind() {
     let unknown = |r: Result<(), Error>| expect_err(r, Status::NotFound, UNKNOWN_KIND);
     unknown(svc.actions(user(&p), kind.clone(), None).await.map(drop));
     unknown(svc.actions(user(&p), kind.clone(), Some("r".into())).await.map(drop));
-    unknown(svc.resources_for(user(&p), kind.clone(), "read".into(), None, 1).await.map(drop));
+    unknown(
+        svc.resources_for(user(&p), kind.clone(), "read".into(), None, 1)
+            .await
+            .map(drop),
+    );
     unknown(svc.holders(kind.clone(), "r".into(), None, 1).await.map(drop));
     unknown(svc.holders_of_kind(kind.clone(), None, 1).await.map(drop));
 }
@@ -1386,14 +1744,16 @@ async fn every_query_on_an_undeclared_kind_is_unknown_kind() {
 #[test]
 fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
     let id = "00000000-0000-4000-8000-000000000001";
-    assert_eq!(decode_resources_cursor(&encode_cursor(RESOURCES_CURSOR, &["a|b"])).unwrap(), "a|b");
+    assert_eq!(
+        decode_resources_cursor(&encode_cursor(RESOURCES_CURSOR, &["a|b"])).unwrap(),
+        "a|b"
+    );
     assert_eq!(
         decode_holders_cursor(&encode_cursor(HOLDERS_CURSOR, &["client", "x|y"])).unwrap(),
         ("client".to_string(), "x|y".to_string())
     );
     assert_eq!(
-        decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "g", "editor", id]))
-            .unwrap(),
+        decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "g", "editor", id])).unwrap(),
         ("user".to_string(), id.to_string(), true, "editor".to_string())
     );
     let malformed = |r: Result<(), Error>| expect_err(r, Status::Invalid, MALFORMED_CURSOR);
@@ -1402,8 +1762,12 @@ fn cursors_round_trip_and_refuse_what_this_module_did_not_mint() {
     malformed(decode_resources_cursor(&encode_cursor(HOLDERS_CURSOR, &["user", id])).map(drop));
     malformed(decode_holders_cursor(&encode_cursor(HOLDERS_CURSOR, &["group", id])).map(drop));
     malformed(decode_holders_cursor(&encode_cursor(HOLDERS_CURSOR, &["user"])).map(drop));
-    malformed(decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "x", "editor", id])).map(drop));
-    malformed(decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "g", "Editor", id])).map(drop));
+    malformed(
+        decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "x", "editor", id])).map(drop),
+    );
+    malformed(
+        decode_holders_of_kind_cursor(&encode_cursor(HOLDERS_OF_KIND_CURSOR, &["user", "g", "Editor", id])).map(drop),
+    );
     let over = decode_resources_cursor(&"a".repeat(MAX_CURSOR_BYTES + 1)).unwrap_err();
     assert_eq!(over.status, Status::Invalid);
     assert_ne!(over.msg, MALFORMED_CURSOR);
@@ -1497,12 +1861,20 @@ async fn the_tombstone_only_plants_and_never_resets_swept_at() {
 
     plant_tombstone(&svc, &pool, &user_id).await;
     assert_eq!(tombstone(&pool, &user_id).await, Some(false));
-    assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 2, "planting deletes nothing");
+    assert_eq!(
+        principal_rows(&pool, &kind, "user", &user_id).await,
+        2,
+        "planting deletes nothing"
+    );
 
     sweep(&svc, &pool).await;
     assert_eq!(tombstone(&pool, &user_id).await, Some(true));
     plant_tombstone(&svc, &pool, &user_id.to_uppercase()).await;
-    assert_eq!(tombstone(&pool, &user_id).await, Some(true), "a redelivery must not reset swept_at");
+    assert_eq!(
+        tombstone(&pool, &user_id).await,
+        Some(true),
+        "a redelivery must not reset swept_at"
+    );
     cleanup(&pool, &[&kind], &[&user_id]).await;
 }
 
@@ -1531,7 +1903,11 @@ async fn the_sweep_deletes_the_users_rows_and_leaves_the_rest() {
     assert_eq!(tombstone(&pool, &gone).await, Some(true));
     assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
     assert_eq!(tombstone(&pool, &kept).await, None);
-    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "client rows are not a user's");
+    assert_eq!(
+        principal_rows(&pool, &kind, "client", &gone).await,
+        2,
+        "client rows are not a user's"
+    );
 
     sweep(&svc, &pool).await;
     assert_eq!(principal_rows(&pool, &kind, "user", &kept).await, 3);
@@ -1586,10 +1962,17 @@ async fn the_sweep_handler_ignores_a_foreign_schedule_name() {
 
     for (name, rows, swept) in [("some-other-job", 1, false), (projection::PURGE_SCHEDULE_NAME, 0, true)] {
         let mut tx = pool.begin().await.unwrap();
-        let delivery = Delivery { event_id: "authz:test", tx: AnyTx::new(&mut *tx) };
+        let delivery = Delivery {
+            event_id: "authz:test",
+            tx: AnyTx::new(&mut *tx),
+        };
         handler.call(delivery, fired(name)).await.unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(principal_rows(&pool, &kind, "user", &user).await, rows, "after a {name} fire");
+        assert_eq!(
+            principal_rows(&pool, &kind, "user", &user).await,
+            rows,
+            "after a {name} fire"
+        );
         assert_eq!(tombstone(&pool, &user).await, Some(swept), "after a {name} fire");
     }
     cleanup(&pool, &[&kind], &[&user]).await;
@@ -1683,7 +2066,9 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     .await
     .unwrap();
     let racer = spawn_grant(&svc, &kind, "r", &user);
-    let granter = blocked_pid(&pool, holder).await.expect("the grant must park on the uncommitted row");
+    let granter = blocked_pid(&pool, holder)
+        .await
+        .expect("the grant must park on the uncommitted row");
 
     plant_tombstone(&svc, &pool, &user).await;
     let sweeper = tokio::spawn({
@@ -1701,7 +2086,11 @@ async fn a_grant_in_flight_when_the_sweep_starts_is_swept() {
     sweeper.await.unwrap();
     assert_eq!(grant_of(&pool, &kind, "r", &user).await, None);
     assert_eq!(tombstone(&pool, &user).await, Some(true));
-    expect_err(grant(&svc, &kind, "r", &user, CREATOR_ROLE).await, Status::Conflict, USER_DELETED);
+    expect_err(
+        grant(&svc, &kind, "r", &user, CREATOR_ROLE).await,
+        Status::Conflict,
+        USER_DELETED,
+    );
     cleanup(&pool, &[&kind], &[&user]).await;
 }
 
@@ -1773,10 +2162,12 @@ fn fixed_client(tag: &str) -> String {
 /// client purge tests use, so a red earlier run cannot starve this one's fire.
 async fn clear_fixed_clients(pool: &PgPool) {
     for table in ["grants", "global_roles"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM authz.{table} WHERE principal_id LIKE '!purge-%'")))
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM authz.{table} WHERE principal_id LIKE '!purge-%'"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
     }
     sqlx::query("DELETE FROM authz.purged_clients WHERE client_id LIKE '!purge-%'")
         .execute(pool)
@@ -1800,7 +2191,13 @@ async fn plant_client_tombstone(svc: &Service, pool: &PgPool, client_id: &str) {
 }
 
 async fn client_grant(svc: &Service, kind: &str, resource: &str, client_id: &str) -> Result<(), Error> {
-    svc.grant(kind.to_string(), resource.to_string(), client(client_id), CREATOR_ROLE.to_string()).await
+    svc.grant(
+        kind.to_string(),
+        resource.to_string(),
+        client(client_id),
+        CREATOR_ROLE.to_string(),
+    )
+    .await
 }
 
 /// A client authz recorded as deleted, which the ClientDirectory still knows, is refused every
@@ -1821,9 +2218,16 @@ async fn a_deleted_client_is_refused() {
     deleted(client_grant(&svc, &kind, "r", &gone).await);
     deleted(svc.grant_creator(kind.clone(), "r".into(), client(&gone)).await);
     deleted(svc.set_global_role(&kind, &client(&gone), CREATOR_ROLE).await);
-    deleted(svc.change_global_role(&kind, &client(&gone), CREATOR_ROLE, CREATOR_ROLE).await);
+    deleted(
+        svc.change_global_role(&kind, &client(&gone), CREATOR_ROLE, CREATOR_ROLE)
+            .await,
+    );
     assert_eq!(client_grant_of(&pool, &kind, "r", &gone).await, None);
-    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 1, "only the global role set before");
+    assert_eq!(
+        principal_rows(&pool, &kind, "client", &gone).await,
+        1,
+        "only the global role set before"
+    );
 
     client_grant(&svc, &kind, "r", &alive).await.unwrap();
     cleanup(&pool, &[&kind], &[]).await;
@@ -1843,9 +2247,15 @@ async fn an_operator_sets_a_client_global_role_without_the_directory() {
         Err(OperatorGrantError::NotDeclared(e)) => assert_eq!((e.status, e.msg.as_str()), (Status::NotFound, msg)),
         other => panic!("expected NotDeclared {msg}, got {other:?}"),
     };
-    not_declared(svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await, UNKNOWN_KIND);
+    not_declared(
+        svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await,
+        UNKNOWN_KIND,
+    );
     declare(&svc, &kind, &["read", "write"]).await;
-    not_declared(svc.set_client_global_role_unchecked(&kind, &bot, "ghost").await, UNKNOWN_ROLE);
+    not_declared(
+        svc.set_client_global_role_unchecked(&kind, &bot, "ghost").await,
+        UNKNOWN_ROLE,
+    );
     match svc.set_client_global_role_unchecked(&kind, &bot, "").await {
         Err(OperatorGrantError::Refused(e)) => assert_eq!(e.status, Status::Invalid),
         other => panic!("expected Refused Invalid, got {other:?}"),
@@ -1854,8 +2264,12 @@ async fn an_operator_sets_a_client_global_role_without_the_directory() {
     let unknown = svc.set_global_role(&kind, &client(&bot), CREATOR_ROLE).await;
     expect_err(unknown, Status::NotFound, UNKNOWN_CLIENT);
 
-    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await.unwrap();
-    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE).await.unwrap();
+    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE)
+        .await
+        .unwrap();
+    svc.set_client_global_role_unchecked(&kind, &bot, CREATOR_ROLE)
+        .await
+        .unwrap();
     assert_eq!(principal_rows(&pool, &kind, "client", &bot).await, 1);
     let actions = svc.actions(client(&bot), kind.clone(), None).await.unwrap();
     assert_eq!(actions.global, strings(&["read", "write"]));
@@ -1936,12 +2350,20 @@ async fn a_redelivered_client_tombstone_changes_nothing() {
     plant_client_tombstone(&svc, &pool, &id).await;
     plant_client_tombstone(&svc, &pool, &id).await;
     assert_eq!(client_tombstone(&pool, &id).await, Some(false));
-    assert_eq!(principal_rows(&pool, &kind, "client", &id).await, 2, "planting deletes nothing");
+    assert_eq!(
+        principal_rows(&pool, &kind, "client", &id).await,
+        2,
+        "planting deletes nothing"
+    );
 
     sweep(&svc, &pool).await;
     assert_eq!(client_tombstone(&pool, &id).await, Some(true));
     plant_client_tombstone(&svc, &pool, &id).await;
-    assert_eq!(client_tombstone(&pool, &id).await, Some(true), "a redelivery must not reset swept_at");
+    assert_eq!(
+        client_tombstone(&pool, &id).await,
+        Some(true),
+        "a redelivery must not reset swept_at"
+    );
     cleanup(&pool, &[&kind], &[]).await;
     clear_fixed_clients(&pool).await;
 }
@@ -1968,13 +2390,23 @@ async fn holder_listings_leave_out_a_deleted_client() {
     let of_kind = svc.holders_of_kind(kind.clone(), None, 10).await.unwrap();
     assert_eq!(
         of_kind.holders,
-        vec![holder(client(&kept), CREATOR_ROLE, true), holder(client(&kept), CREATOR_ROLE, false)]
+        vec![
+            holder(client(&kept), CREATOR_ROLE, true),
+            holder(client(&kept), CREATOR_ROLE, false)
+        ]
     );
     let global = svc.global_holders_page(&kind, None, 10).await.unwrap();
     assert_eq!(global.holders, vec![holder(client(&kept), CREATOR_ROLE, true)]);
     let grants = svc.grants_page(&kind, None, None, None, 10).await.unwrap();
-    assert_eq!(grants.grants.into_iter().map(|g| g.principal).collect::<Vec<_>>(), vec![client(&kept)]);
-    assert_eq!(principal_rows(&pool, &kind, "client", &gone).await, 2, "the rows stay until the sweep");
+    assert_eq!(
+        grants.grants.into_iter().map(|g| g.principal).collect::<Vec<_>>(),
+        vec![client(&kept)]
+    );
+    assert_eq!(
+        principal_rows(&pool, &kind, "client", &gone).await,
+        2,
+        "the rows stay until the sweep"
+    );
     cleanup(&pool, &[&kind], &[]).await;
     clear_fixed_clients(&pool).await;
 }
@@ -2017,7 +2449,11 @@ async fn the_sweep_deletes_the_clients_rows_and_leaves_the_rest() {
     assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
     assert_eq!(client_tombstone(&pool, &kept).await, None);
     assert_eq!(principal_rows(&pool, &kind, "user", &user_id).await, 2);
-    assert_eq!(principal_rows(&pool, &kind, "user", &gone).await, 1, "a user row is not a client's");
+    assert_eq!(
+        principal_rows(&pool, &kind, "user", &gone).await,
+        1,
+        "a user row is not a client's"
+    );
 
     sweep(&svc, &pool).await;
     assert_eq!(principal_rows(&pool, &kind, "client", &kept).await, 3);
@@ -2131,12 +2567,27 @@ async fn kinds_lists_every_declared_kind_with_its_role_count() {
     declare(&svc, &b, &["read"]).await;
     svc.create_role(&b, "reader", strings(&["read"])).await.unwrap();
 
-    let listed: Vec<KindEntry> = svc.kinds().await.unwrap().into_iter().filter(|e| e.kind == a || e.kind == b).collect();
+    let listed: Vec<KindEntry> = svc
+        .kinds()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == a || e.kind == b)
+        .collect();
     let mut expected = Vec::new();
     for (kind, roles) in [(&a, 1), (&b, 2)] {
         let (owner, actions, creator_role, revision) = kind_state(&pool, kind).await.unwrap();
-        let row = KindRow { owner, actions, creator_role, revision };
-        expected.push(KindEntry { kind: kind.clone(), row, roles });
+        let row = KindRow {
+            owner,
+            actions,
+            creator_role,
+            revision,
+        };
+        expected.push(KindEntry {
+            kind: kind.clone(),
+            row,
+            roles,
+        });
     }
     expected.sort_by(|x, y| x.kind.as_bytes().cmp(y.kind.as_bytes()));
     assert_eq!(listed, expected);
@@ -2144,7 +2595,13 @@ async fn kinds_lists_every_declared_kind_with_its_role_count() {
 }
 
 fn role_entry(name: &str, actions: &[&str], full_catalog: bool, revision: i64, holders: i64) -> RoleEntry {
-    RoleEntry { name: name.to_string(), actions: strings(actions), full_catalog, revision, holders }
+    RoleEntry {
+        name: name.to_string(),
+        actions: strings(actions),
+        full_catalog,
+        revision,
+        holders,
+    }
 }
 
 #[tokio::test]
@@ -2154,7 +2611,9 @@ async fn roles_show_what_holders_get_and_count_every_holder_row() {
     let (_ctx, svc) = wired(&pool, Some(&[&p, &q])).await;
     let kind = unique_kind(&pool, "roles").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     svc.create_role(&kind, "writer", strings(&["write"])).await.unwrap();
     svc.set_global_role(&kind, &user(&p), "editor").await.unwrap();
     grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
@@ -2175,14 +2634,21 @@ async fn roles_show_what_holders_get_and_count_every_holder_row() {
     ];
     expected.sort_by(|x, y| x.name.as_bytes().cmp(y.name.as_bytes()));
     assert_eq!(svc.roles_of_kind(&kind).await.unwrap(), expected);
-    assert_eq!(role_state(&pool, &kind, "editor").await.unwrap().0, strings(&["read", "write"]));
+    assert_eq!(
+        role_state(&pool, &kind, "editor").await.unwrap().0,
+        strings(&["read", "write"])
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
 #[tokio::test]
 async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
     let Some(pool) = test_pool().await else { return };
-    let users = sorted(vec![unique_user(&pool).await, unique_user(&pool).await, unique_user(&pool).await]);
+    let users = sorted(vec![
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+        unique_user(&pool).await,
+    ]);
     let ids: Vec<&str> = users.iter().map(String::as_str).collect();
     let (_ctx, svc) = wired(&pool, Some(&ids)).await;
     let kind = unique_kind(&pool, "pages").await;
@@ -2192,17 +2658,45 @@ async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
         svc.set_global_role(&kind, &user(p), "reader").await.unwrap();
     }
     // Bytewise: "a|b" < "r1" < "r2".
-    let planted = [("r1", ids[0]), ("r1", ids[1]), ("r2", ids[0]), ("r2", ids[2]), ("a|b", ids[1])];
+    let planted = [
+        ("r1", ids[0]),
+        ("r1", ids[1]),
+        ("r2", ids[0]),
+        ("r2", ids[2]),
+        ("a|b", ids[1]),
+    ];
     for (resource, p) in planted {
         grant(&svc, &kind, resource, p, "reader").await.unwrap();
     }
-    let entry = |resource: &str, p: &str| GrantEntry { resource: resource.into(), principal: user(p), role: "reader".into() };
-    let all = vec![entry("a|b", ids[1]), entry("r1", ids[0]), entry("r1", ids[1]), entry("r2", ids[0]), entry("r2", ids[2])];
+    let entry = |resource: &str, p: &str| GrantEntry {
+        resource: resource.into(),
+        principal: user(p),
+        role: "reader".into(),
+    };
+    let all = vec![
+        entry("a|b", ids[1]),
+        entry("r1", ids[0]),
+        entry("r1", ids[1]),
+        entry("r2", ids[0]),
+        entry("r2", ids[2]),
+    ];
 
     let first = svc.global_holders_page(&kind, None, 2).await.unwrap();
-    assert_eq!(first.holders, vec![holder(user(ids[0]), "reader", true), holder(user(ids[1]), "reader", true)]);
+    assert_eq!(
+        first.holders,
+        vec![
+            holder(user(ids[0]), "reader", true),
+            holder(user(ids[1]), "reader", true)
+        ]
+    );
     let second = svc.global_holders_page(&kind, first.next.as_deref(), 2).await.unwrap();
-    assert_eq!(second, HoldersPage { holders: vec![holder(user(ids[2]), "reader", true)], next: None });
+    assert_eq!(
+        second,
+        HoldersPage {
+            holders: vec![holder(user(ids[2]), "reader", true)],
+            next: None
+        }
+    );
     let full = svc.global_holders_page(&kind, None, 3).await.unwrap();
     assert_eq!((full.holders.len(), full.next), (3, None));
 
@@ -2219,20 +2713,38 @@ async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
         }
     }
     assert_eq!((pages, &paged), (3, &all));
-    assert_eq!(svc.grants_page(&kind, None, None, None, 5).await.unwrap(), GrantsPage { grants: all.clone(), next: None });
+    assert_eq!(
+        svc.grants_page(&kind, None, None, None, 5).await.unwrap(),
+        GrantsPage {
+            grants: all.clone(),
+            next: None
+        }
+    );
 
     let filtered = |resource: Option<&'static str>, p: Option<&str>| {
         let principal = p.map(user);
         let svc = svc.clone();
         let kind = kind.clone();
-        async move { svc.grants_page(&kind, resource, principal.as_ref(), None, 10).await.unwrap().grants }
+        async move {
+            svc.grants_page(&kind, resource, principal.as_ref(), None, 10)
+                .await
+                .unwrap()
+                .grants
+        }
     };
     assert_eq!(filtered(Some("r1"), None).await, vec![all[1].clone(), all[2].clone()]);
     assert_eq!(filtered(None, Some(ids[0])).await, vec![all[1].clone(), all[3].clone()]);
     assert_eq!(filtered(Some("r2"), Some(ids[2])).await, vec![all[4].clone()]);
     assert_eq!(filtered(Some("a|b"), Some(ids[0])).await, vec![]);
-    assert_eq!(filtered(None, Some(&ids[1].to_ascii_uppercase())).await, vec![all[0].clone(), all[2].clone()]);
-    expect_err(svc.grants_page(&kind, None, Some(&user("not-a-uuid")), None, 1).await, Status::Invalid, MALFORMED_USER_ID);
+    assert_eq!(
+        filtered(None, Some(&ids[1].to_ascii_uppercase())).await,
+        vec![all[0].clone(), all[2].clone()]
+    );
+    expect_err(
+        svc.grants_page(&kind, None, Some(&user("not-a-uuid")), None, 1).await,
+        Status::Invalid,
+        MALFORMED_USER_ID,
+    );
     expect_invalid(svc.grants_page(&kind, Some(""), None, None, 1).await);
     expect_invalid(svc.grants_page(&kind, None, None, None, 0).await);
     expect_invalid(svc.global_holders_page(&kind, None, 0).await);
@@ -2241,10 +2753,18 @@ async fn global_and_grants_pages_page_filter_and_refuse_a_foreign_cursor() {
     let malformed = |r: Result<(), Error>| expect_err(r, Status::Invalid, MALFORMED_CURSOR);
     let holders_cursor = encode_cursor(HOLDERS_CURSOR, &["user", ids[0]]);
     malformed(svc.global_holders_page(&kind, Some(&holders_cursor), 2).await.map(drop));
-    malformed(svc.grants_page(&kind, None, None, first.next.as_deref(), 2).await.map(drop));
+    malformed(
+        svc.grants_page(&kind, None, None, first.next.as_deref(), 2)
+            .await
+            .map(drop),
+    );
     let grants_next = svc.grants_page(&kind, None, None, None, 2).await.unwrap().next.unwrap();
     malformed(svc.global_holders_page(&kind, Some(&grants_next), 2).await.map(drop));
-    malformed(svc.holders(kind.clone(), "r1".into(), first.next.clone(), 2).await.map(drop));
+    malformed(
+        svc.holders(kind.clone(), "r1".into(), first.next.clone(), 2)
+            .await
+            .map(drop),
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -2265,7 +2785,10 @@ async fn every_operator_read_of_an_undeclared_kind_is_unknown_kind() {
 #[test]
 fn the_operator_cursors_round_trip_and_refuse_a_foreign_tag() {
     let id = "00000000-0000-4000-8000-000000000001";
-    assert_eq!(decode_global_cursor(&encode_cursor(GLOBAL_CURSOR, &["client", "x|y"])).unwrap(), ("client".into(), "x|y".into()));
+    assert_eq!(
+        decode_global_cursor(&encode_cursor(GLOBAL_CURSOR, &["client", "x|y"])).unwrap(),
+        ("client".into(), "x|y".into())
+    );
     assert_eq!(
         decode_grants_cursor(&grants_cursor("a|b", "client", "x|y")).unwrap(),
         ("a|b".to_string(), "client".to_string(), "x|y".to_string())
@@ -2292,32 +2815,53 @@ fn every_cursor_at_its_longest_fits_the_cap_and_decodes() {
     let fits = |cursor: &str| assert!(cursor.len() <= MAX_CURSOR_BYTES, "a {}-byte cursor", cursor.len());
     let grants = grants_cursor(&resource, "client", &id);
     fits(&grants);
-    assert_eq!(decode_grants_cursor(&grants).unwrap(), (resource.clone(), "client".to_string(), id.clone()));
+    assert_eq!(
+        decode_grants_cursor(&grants).unwrap(),
+        (resource.clone(), "client".to_string(), id.clone())
+    );
     let global = encode_cursor(GLOBAL_CURSOR, &["client", &id]);
     fits(&global);
-    assert_eq!(decode_global_cursor(&global).unwrap(), ("client".to_string(), id.clone()));
+    assert_eq!(
+        decode_global_cursor(&global).unwrap(),
+        ("client".to_string(), id.clone())
+    );
     let holders = encode_cursor(HOLDERS_CURSOR, &["client", &id]);
     fits(&holders);
-    assert_eq!(decode_holders_cursor(&holders).unwrap(), ("client".to_string(), id.clone()));
+    assert_eq!(
+        decode_holders_cursor(&holders).unwrap(),
+        ("client".to_string(), id.clone())
+    );
     let of_kind = encode_cursor(HOLDERS_OF_KIND_CURSOR, &["client", "r", &role, &id]);
     fits(&of_kind);
-    assert_eq!(decode_holders_of_kind_cursor(&of_kind).unwrap(), ("client".to_string(), id.clone(), false, role));
+    assert_eq!(
+        decode_holders_of_kind_cursor(&of_kind).unwrap(),
+        ("client".to_string(), id.clone(), false, role)
+    );
     let resources = encode_cursor(RESOURCES_CURSOR, &[&resource]);
     fits(&resources);
     assert_eq!(decode_resources_cursor(&resources).unwrap(), resource);
 }
 
 fn held_role(role: &str, actions: &[&str]) -> Option<HeldRole> {
-    Some(HeldRole { role: role.to_string(), actions: strings(actions) })
+    Some(HeldRole {
+        role: role.to_string(),
+        actions: strings(actions),
+    })
 }
 
 /// The explanation of `(principal, resource)`, after checking that its two action lists are
 /// exactly `AuthzQuery::actions`' answer.
 async fn explained(svc: &Service, kind: &str, principal: Principal, resource: Option<&str>) -> Explanation {
     let explanation = svc.explain(&principal, kind, resource).await.unwrap();
-    let answer = svc.actions(principal, kind.to_string(), resource.map(str::to_string)).await.unwrap();
+    let answer = svc
+        .actions(principal, kind.to_string(), resource.map(str::to_string))
+        .await
+        .unwrap();
     let half = |h: &Option<HeldRole>| h.as_ref().map(|h| h.actions.clone()).unwrap_or_default();
-    let named = Actions { global: half(&explanation.global), resource: half(&explanation.resource) };
+    let named = Actions {
+        global: half(&explanation.global),
+        resource: half(&explanation.resource),
+    };
     assert_eq!(named, answer, "explain and actions disagree on {resource:?}");
     explanation
 }
@@ -2330,40 +2874,69 @@ async fn explain_names_the_role_behind_each_half_of_the_answer() {
     let kind = unique_kind(&pool, "explain").await;
     declare(&svc, &kind, &["delete", "read", "write"]).await;
     svc.create_role(&kind, "reader", strings(&["read"])).await.unwrap();
-    svc.create_role(&kind, "editor", strings(&["read", "write"])).await.unwrap();
+    svc.create_role(&kind, "editor", strings(&["read", "write"]))
+        .await
+        .unwrap();
     svc.set_global_role(&kind, &user(&p), "reader").await.unwrap();
     grant(&svc, &kind, "r1", &p, "editor").await.unwrap();
     svc.grant_creator(kind.clone(), "r2".into(), user(&p)).await.unwrap();
     grant(&svc, &kind, "r1", &q, "reader").await.unwrap();
     plant_client_grant(&pool, &kind, "r1", "svc-a", "editor").await;
 
-    let e = |global, resource| Explanation { global, resource, purged: false };
+    let e = |global, resource| Explanation {
+        global,
+        resource,
+        purged: false,
+    };
     let all = ["delete", "read", "write"];
     let fixtures = [
         (user(&p), None, e(held_role("reader", &["read"]), None)),
-        (user(&p), Some("r1"), e(held_role("reader", &["read"]), held_role("editor", &["read", "write"]))),
-        (user(&p), Some("r2"), e(held_role("reader", &["read"]), held_role(CREATOR_ROLE, &all))),
+        (
+            user(&p),
+            Some("r1"),
+            e(held_role("reader", &["read"]), held_role("editor", &["read", "write"])),
+        ),
+        (
+            user(&p),
+            Some("r2"),
+            e(held_role("reader", &["read"]), held_role(CREATOR_ROLE, &all)),
+        ),
         (user(&p), Some("r3"), e(held_role("reader", &["read"]), None)),
         (user(&q), None, e(None, None)),
         (user(&q), Some("r1"), e(None, held_role("reader", &["read"]))),
         (user(&q), Some("r2"), e(None, None)),
-        (client("svc-a"), Some("r1"), e(None, held_role("editor", &["read", "write"]))),
+        (
+            client("svc-a"),
+            Some("r1"),
+            e(None, held_role("editor", &["read", "write"])),
+        ),
     ];
     for (principal, resource, expected) in &fixtures {
-        assert_eq!(explained(&svc, &kind, principal.clone(), *resource).await, *expected, "{principal:?} {resource:?}");
+        assert_eq!(
+            explained(&svc, &kind, principal.clone(), *resource).await,
+            *expected,
+            "{principal:?} {resource:?}"
+        );
     }
     // A redeclare reshapes both answers through the catalog; the role names stay.
     declare(&svc, &kind, &["read", "write"]).await;
     assert_eq!(
         explained(&svc, &kind, user(&p), Some("r2")).await,
-        e(held_role("reader", &["read"]), held_role(CREATOR_ROLE, &["read", "write"]))
+        e(
+            held_role("reader", &["read"]),
+            held_role(CREATOR_ROLE, &["read", "write"])
+        )
     );
     declare(&svc, &kind, &["delete"]).await;
     assert_eq!(
         explained(&svc, &kind, user(&p), Some("r1")).await,
         e(held_role("reader", &[]), held_role("editor", &[]))
     );
-    expect_err(svc.explain(&user("not-a-uuid"), &kind, None).await, Status::Invalid, MALFORMED_USER_ID);
+    expect_err(
+        svc.explain(&user("not-a-uuid"), &kind, None).await,
+        Status::Invalid,
+        MALFORMED_USER_ID,
+    );
     cleanup(&pool, &[&kind], &[]).await;
 }
 
@@ -2386,34 +2959,64 @@ async fn a_purge_pending_user_is_answered_flagged_and_counted_until_the_sweep() 
     plant_tombstone(&svc, &pool, &gone).await;
 
     let reader = || held_role("reader", &["read"]);
-    let flagged = Explanation { global: None, resource: None, purged: true };
+    let flagged = Explanation {
+        global: None,
+        resource: None,
+        purged: true,
+    };
     assert_eq!(explained(&svc, &kind, user(&gone), Some("r1")).await, flagged);
-    let alive = Explanation { global: reader(), resource: reader(), purged: false };
+    let alive = Explanation {
+        global: reader(),
+        resource: reader(),
+        purged: false,
+    };
     assert_eq!(explained(&svc, &kind, user(&kept), Some("r1")).await, alive);
     let holders = |svc: Arc<Service>, kind: String| async move {
-        svc.roles_of_kind(&kind).await.unwrap().into_iter().find(|r| r.name == "reader").unwrap().holders
+        svc.roles_of_kind(&kind)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.name == "reader")
+            .unwrap()
+            .holders
     };
     assert_eq!(holders(svc.clone(), kind.clone()).await, 4);
     expect_err(svc.delete_role(&kind, "reader").await, Status::Conflict, ROLE_IN_USE);
     let globals = svc.global_holders_page(&kind, None, 10).await.unwrap();
     assert_eq!(globals.holders, vec![holder(user(&kept), "reader", true)]);
     let grants = svc.grants_page(&kind, None, None, None, 10).await.unwrap().grants;
-    assert_eq!(grants, vec![GrantEntry { resource: "r1".into(), principal: user(&kept), role: "reader".into() }]);
-    assert!(svc.grants_page(&kind, None, Some(&user(&gone)), None, 10).await.unwrap().grants.is_empty());
+    assert_eq!(
+        grants,
+        vec![GrantEntry {
+            resource: "r1".into(),
+            principal: user(&kept),
+            role: "reader".into()
+        }]
+    );
+    assert!(svc
+        .grants_page(&kind, None, Some(&user(&gone)), None, 10)
+        .await
+        .unwrap()
+        .grants
+        .is_empty());
 
     sweep(&svc, &pool).await;
-    let swept = Explanation { global: None, resource: None, purged: true };
+    let swept = Explanation {
+        global: None,
+        resource: None,
+        purged: true,
+    };
     assert_eq!(explained(&svc, &kind, user(&gone), Some("r1")).await, swept);
     assert_eq!(holders(svc.clone(), kind.clone()).await, 2);
     cleanup(&pool, &[&kind], &[&gone]).await;
 }
 
-#[path = "resource_servers_tests.rs"]
-mod resource_servers_tests;
-#[path = "grants_of_tests.rs"]
-mod grants_of_tests;
 #[path = "checked_grant_tests.rs"]
 mod checked_grant_tests;
+#[path = "grants_of_tests.rs"]
+mod grants_of_tests;
+#[path = "resource_servers_tests.rs"]
+mod resource_servers_tests;
 #[path = "role_decl_tests.rs"]
 mod role_decl_tests;
 #[path = "wire_tests.rs"]

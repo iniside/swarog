@@ -7,9 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum_extra::extract::CookieJar;
-use controlplane::{
-    ActionPoint, ContributionDecl, EntityRef, Manifest, PanelBody, PanelQuery, Point, Primitive,
-};
+use controlplane::{ActionPoint, ContributionDecl, EntityRef, Manifest, PanelBody, PanelQuery, Point, Primitive};
 
 use crate::engine::actions::{self, Chrome, StoredSpec};
 use crate::engine::columns;
@@ -18,15 +16,13 @@ use crate::engine::labels;
 use crate::engine::panels::{self, PanelState, PanelView};
 use crate::engine::search;
 use crate::render::{
-    self, Crumb, DashboardView, EntityView, FormInstance, LayoutRow, MenuView, ModalSpec, PageView,
-    PanelInput, SearchGroupView, SearchView, SlotView, TabView,
+    self, Crumb, DashboardView, EntityView, FormInstance, LayoutRow, MenuView, ModalSpec, PageView, PanelInput,
+    SearchGroupView, SearchView, SlotView, TabView,
 };
 
 use super::replies::{html, missing_page, not_found, screen, toast, Missing};
 use super::views::{action_items, action_url, in_tiles, nav_sections, section_crumb, shell};
-use super::{
-    action_item, authorize, nav_key, panel_form_save, panel_url, panel_tools, slot, Ctx, Portal,
-};
+use super::{action_item, authorize, nav_key, panel_form_save, panel_tools, panel_url, slot, Ctx, Portal};
 
 /// `GET /admin?range=`.
 pub(super) async fn dashboard(
@@ -43,8 +39,12 @@ pub(super) async fn dashboard(
     let range = match panels::parse_range(query.get(panels::QUERY_RANGE).map(String::as_str)) {
         Ok(range) => range,
         Err(detail) => {
-            let miss =
-                Missing { status: StatusCode::BAD_REQUEST, what: "/admin".to_string(), title: "Bad request", detail };
+            let miss = Missing {
+                status: StatusCode::BAD_REQUEST,
+                what: "/admin".to_string(),
+                title: "Bad request",
+                detail,
+            };
             return missing_page(&p, &ctx, &snapshot, &headers, &query, miss).await;
         }
     };
@@ -59,7 +59,10 @@ pub(super) async fn dashboard(
             })
             .collect::<Vec<_>>()
     };
-    let crumbs = vec![Crumb { label: "Dashboard".to_string(), href: None }];
+    let crumbs = vec![Crumb {
+        label: "Dashboard".to_string(),
+        href: None,
+    }];
     let view = DashboardView {
         shell: shell(&p, &ctx, &snapshot, &query, None, crumbs).await,
         subtitle: crate::dashboard_subtitle(p.st.deployment.as_deref()),
@@ -132,10 +135,7 @@ pub(super) async fn page(
         .into_iter()
         .map(|(layout, ids)| LayoutRow {
             layout,
-            columns: ids
-                .into_iter()
-                .map(&mut slots)
-                .collect(),
+            columns: ids.into_iter().map(&mut slots).collect(),
         })
         .collect();
     let head_actions = decl
@@ -147,8 +147,14 @@ pub(super) async fn page(
         .collect();
     let entry = snapshot.nav.iter().find(|n| n.module == module && n.page == page_id);
     let sections = nav_sections(&snapshot);
-    let mut crumbs: Vec<Crumb> = entry.and_then(|n| section_crumb(&sections, &n.section)).into_iter().collect();
-    crumbs.push(Crumb { label: decl.title.clone(), href: None });
+    let mut crumbs: Vec<Crumb> = entry
+        .and_then(|n| section_crumb(&sections, &n.section))
+        .into_iter()
+        .collect();
+    crumbs.push(Crumb {
+        label: decl.title.clone(),
+        href: None,
+    });
     let active = entry.map(|n| nav_key(&n.module, &n.id));
     let view = PageView {
         shell: shell(&p, &ctx, &snapshot, &query, active, crumbs).await,
@@ -185,7 +191,10 @@ pub(super) async fn entity(
         };
         return missing_page(&p, &ctx, &snapshot, &headers, &query, miss).await;
     };
-    let entity = EntityRef { kind: kind.clone(), id: id.clone() };
+    let entity = EntityRef {
+        kind: kind.clone(),
+        id: id.clone(),
+    };
     let op = &ctx.operator;
     let headers = snapshot
         .contributions(|pt| matches!(pt, Point::EntityHeader(k) if *k == kind))
@@ -210,14 +219,24 @@ pub(super) async fn entity(
                 None => {
                     let url = render::entity_tab_url(&entity, tab, &BTreeMap::new());
                     let counts = Vec::new();
-                    tabs.push(TabView { id: tab.clone(), label: tab_label.clone(), url, counts, down, readonly });
+                    tabs.push(TabView {
+                        id: tab.clone(),
+                        label: tab_label.clone(),
+                        url,
+                        counts,
+                        down,
+                        readonly,
+                    });
                 }
             }
         }
     }
     for (m, c) in snapshot.contributions(|pt| matches!(pt, Point::EntityTabCount { kind: k, .. } if *k == kind)) {
         if let Point::EntityTabCount { tab, .. } = &c.point {
-            if let Some(t) = tabs.iter_mut().find(|t| &t.id == tab && !(t.down && !snapshot.module_ok(m))) {
+            if let Some(t) = tabs
+                .iter_mut()
+                .find(|t| &t.id == tab && !(t.down && !snapshot.module_ok(m)))
+            {
                 t.counts.push(slot(op, m, c, Some(&entity), false));
             }
         }
@@ -243,7 +262,11 @@ pub(super) async fn entity(
             if let Point::EntityTab { params, .. } = &c.point {
                 let entity_key = ("entity".to_string(), render::entity_param(&entity));
                 let forwarded: Vec<(String, String)> = std::iter::once(entity_key)
-                    .chain(params.iter().filter_map(|key| query.get(key).map(|value| (key.clone(), value.clone()))))
+                    .chain(
+                        params
+                            .iter()
+                            .filter_map(|key| query.get(key).map(|value| (key.clone(), value.clone()))),
+                    )
                     .collect();
                 s.url = render::with_param(&panel_url(m, &c.id), &forwarded, "", None);
             }
@@ -256,8 +279,12 @@ pub(super) async fn entity(
         .into_iter()
         .map(|(m, c)| slot(op, m, c, Some(&entity), false))
         .collect();
-    let header_actions =
-        action_items(&snapshot, &ctx, Some(&entity), |pt| matches!(pt, ActionPoint::HeaderAction(k) if *k == kind));
+    let header_actions = action_items(
+        &snapshot,
+        &ctx,
+        Some(&entity),
+        |pt| matches!(pt, ActionPoint::HeaderAction(k) if *k == kind),
+    );
     let has_menu = snapshot
         .modules
         .values()
@@ -265,11 +292,20 @@ pub(super) async fn entity(
         .any(|a| matches!(&a.point, ActionPoint::RowAction(k) if *k == kind));
     let entry = snapshot.nav.iter().find(|n| n.module == owner);
     let sections = nav_sections(&snapshot);
-    let mut crumbs: Vec<Crumb> = entry.and_then(|n| section_crumb(&sections, &n.section)).into_iter().collect();
+    let mut crumbs: Vec<Crumb> = entry
+        .and_then(|n| section_crumb(&sections, &n.section))
+        .into_iter()
+        .collect();
     if let Some(n) = entry {
-        crumbs.push(Crumb { label: n.label.clone(), href: Some(render::page_url(&n.module, &n.page)) });
+        crumbs.push(Crumb {
+            label: n.label.clone(),
+            href: Some(render::page_url(&n.module, &n.page)),
+        });
     }
-    crumbs.push(Crumb { label: id.clone(), href: None });
+    crumbs.push(Crumb {
+        label: id.clone(),
+        href: None,
+    });
     let active = entry.map(|n| nav_key(&n.module, &n.id));
     let view = EntityView {
         shell: shell(&p, &ctx, &snapshot, &query, active, crumbs).await,
@@ -315,7 +351,11 @@ pub(super) async fn panel(
         _ => None,
     };
     if let Some(drawn_by) = drawn_by {
-        return toast(&p, StatusCode::NOT_FOUND, format!("{module}/{contribution} is {drawn_by}"));
+        return toast(
+            &p,
+            StatusCode::NOT_FOUND,
+            format!("{module}/{contribution} is {drawn_by}"),
+        );
     }
     let raw_entity = query.remove("entity");
     let entity = match &raw_entity {
@@ -343,7 +383,11 @@ pub(super) async fn panel(
         (render::QUERY_BEFORE, &before),
         (render::QUERY_STATE, &queue_state),
     ];
-    kept.extend(typed.into_iter().filter_map(|(key, value)| value.clone().map(|v| (key.to_string(), v))));
+    kept.extend(
+        typed
+            .into_iter()
+            .filter_map(|(key, value)| value.clone().map(|v| (key.to_string(), v))),
+    );
     let mut url_query: Vec<(String, String)> = raw_entity.into_iter().map(|e| ("entity".to_string(), e)).collect();
     url_query.extend(kept);
     let range = if panels::is_dashboard(&decl.point) {
@@ -369,7 +413,15 @@ pub(super) async fn panel(
     let mut view: PanelView = panels::resolve(&p.engine, &snapshot, &ctx.operator, &module, decl, req).await;
     let mut form = None;
     let form_body = match (view.state, &view.body) {
-        (PanelState::Ok, Some(body @ PanelBody { primitive: Primitive::Form(_), .. })) => Some(body.clone()),
+        (
+            PanelState::Ok,
+            Some(
+                body @ PanelBody {
+                    primitive: Primitive::Form(_),
+                    ..
+                },
+            ),
+        ) => Some(body.clone()),
         _ => None,
     };
     if let Some(mut body) = form_body {
@@ -455,7 +507,10 @@ pub(super) async fn panel(
         }),
     };
     let rendered = render::panel(&input);
-    html(StatusCode::OK, render::fragment(&p.st.env, "primitives.html", "panel_fragment", &rendered))
+    html(
+        StatusCode::OK,
+        render::fragment(&p.st.env, "primitives.html", "panel_fragment", &rendered),
+    )
 }
 
 /// The form instance an `ok` Form panel's `body` posts as, storing the form with its
@@ -480,7 +535,9 @@ pub(super) async fn panel_form_instance(
     let action = if spec.modes.is_empty() {
         let saves = manifest.actions.iter().filter(|a| a.point == point).count();
         if saves > 1 {
-            return Err(format!("Form unavailable: {saves} PanelForm actions and the form names no mode"));
+            return Err(format!(
+                "Form unavailable: {saves} PanelForm actions and the form names no mode"
+            ));
         }
         let Some((action, _)) = panel_form_save(&ctx.operator, module, manifest, &decl.id) else {
             return Ok(None);
@@ -499,7 +556,10 @@ pub(super) async fn panel_form_instance(
         if actions::admit_modes(&ctx.operator, manifest, spec).is_err() {
             return Ok(None);
         }
-        let first = spec.modes.first().and_then(|m| manifest.actions.iter().find(|a| a.id == m.action));
+        let first = spec
+            .modes
+            .first()
+            .and_then(|m| manifest.actions.iter().find(|a| a.id == m.action));
         let Some(action) = first else {
             return Ok(None);
         };
@@ -508,7 +568,10 @@ pub(super) async fn panel_form_instance(
     };
     let post_url = action_url(module, &action.id);
     let form = spec.clone();
-    let stored = StoredSpec::Form { form: Box::new(form), chrome: Chrome::of(body) };
+    let stored = StoredSpec::Form {
+        form: Box::new(form),
+        chrome: Chrome::of(body),
+    };
     let mint = forms::Mint {
         login: &ctx.operator.login,
         module,
@@ -529,21 +592,32 @@ pub(super) async fn panel_form_instance(
 }
 
 /// `GET /admin/_menu/{kind}/{id}` — the row actions for one entity, grouped by module.
-pub(super) async fn menu(State(p): State<Portal>, jar: CookieJar, Path((kind, id)): Path<(String, String)>) -> Response {
+pub(super) async fn menu(
+    State(p): State<Portal>,
+    jar: CookieJar,
+    Path((kind, id)): Path<(String, String)>,
+) -> Response {
     let ctx = match authorize(&p, &jar, false).await {
         Ok(c) => c,
         Err(r) => return *r,
     };
     let snapshot = p.engine.snapshot();
     let entity = EntityRef { kind: kind.clone(), id };
-    let items =
-        action_items(&snapshot, &ctx, Some(&entity), |pt| matches!(pt, ActionPoint::RowAction(k) if *k == kind));
+    let items = action_items(
+        &snapshot,
+        &ctx,
+        Some(&entity),
+        |pt| matches!(pt, ActionPoint::RowAction(k) if *k == kind),
+    );
     let view = MenuView {
         entity,
         groups: render::menu_groups(items, |m| !snapshot.module_ok(m)),
         complete: snapshot.complete(),
     };
-    html(StatusCode::OK, render::fragment(&p.st.env, "primitives.html", "menu", &view))
+    html(
+        StatusCode::OK,
+        render::fragment(&p.st.env, "primitives.html", "menu", &view),
+    )
 }
 
 /// `GET /admin/_search?q=&kind=`; with `pick=1` the JSON `search::Picks` of one kind.
@@ -558,7 +632,11 @@ pub(super) async fn search_route(
     let q = query.get("q").cloned().unwrap_or_default();
     let kind = query.get("kind").cloned().unwrap_or_default();
     if q.len() > search::MAX_QUERY_BYTES {
-        return toast(&p, StatusCode::BAD_REQUEST, format!("q exceeds {} bytes", search::MAX_QUERY_BYTES));
+        return toast(
+            &p,
+            StatusCode::BAD_REQUEST,
+            format!("q exceeds {} bytes", search::MAX_QUERY_BYTES),
+        );
     }
     let snapshot = p.engine.snapshot();
     if query.get("pick").is_some_and(|v| v == "1") {
@@ -580,7 +658,10 @@ pub(super) async fn search_route(
         })
         .collect();
     let view = SearchView::new(q, kind, groups);
-    html(StatusCode::OK, render::fragment(&p.st.env, "primitives.html", "search", &view))
+    html(
+        StatusCode::OK,
+        render::fragment(&p.st.env, "primitives.html", "search", &view),
+    )
 }
 
 pub(super) fn modal_spec(spec: &StoredSpec) -> Option<ModalSpec<'_>> {

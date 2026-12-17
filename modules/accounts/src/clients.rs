@@ -66,8 +66,19 @@ pub(crate) struct ClientRow {
     pub(crate) created: String,
 }
 
-type ClientTuple =
-    (String, String, Vec<String>, String, Option<String>, Vec<String>, Vec<String>, Vec<String>, bool, i32, String);
+type ClientTuple = (
+    String,
+    String,
+    Vec<String>,
+    String,
+    Option<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    bool,
+    i32,
+    String,
+);
 
 fn client_row(row: ClientTuple) -> ClientRow {
     let (
@@ -139,7 +150,10 @@ pub(crate) fn canonical_scopes(picked: &[String]) -> Vec<String> {
 }
 
 fn canonical(all: &[&str], picked: &[String]) -> Vec<String> {
-    all.iter().filter(|v| picked.iter().any(|p| p == *v)).map(|v| (*v).to_string()).collect()
+    all.iter()
+        .filter(|v| picked.iter().any(|p| p == *v))
+        .map(|v| (*v).to_string())
+        .collect()
 }
 
 /// The non-blank lines of `raw`, trimmed, each kept once in first-seen order.
@@ -185,12 +199,20 @@ pub(crate) fn listed_items(items: &[String]) -> Vec<String> {
 
 /// `secs` as a Duration field value: whole minutes in `m`, else seconds in `s`.
 pub(crate) fn lifetime(secs: i32) -> String {
-    if secs % 60 == 0 { format!("{}m", secs / 60) } else { format!("{secs}s") }
+    if secs % 60 == 0 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
+    }
 }
 
 /// Why a device code lifetime is refused: it is outside the bounds.
 pub(crate) fn device_code_ttl_bounds() -> String {
-    format!("must be from {} to {}", lifetime(MIN_DEVICE_CODE_TTL_SECS), lifetime(MAX_DEVICE_CODE_TTL_SECS))
+    format!(
+        "must be from {} to {}",
+        lifetime(MIN_DEVICE_CODE_TTL_SECS),
+        lifetime(MAX_DEVICE_CODE_TTL_SECS)
+    )
 }
 
 pub(crate) fn device_code_ttl_within(secs: i32) -> bool {
@@ -262,7 +284,10 @@ impl From<sqlx::Error> for ClientRefusal {
 }
 
 fn invalid(field: ClientField, reason: impl Into<String>) -> ClientRefusal {
-    ClientRefusal::Invalid { field, reason: reason.into() }
+    ClientRefusal::Invalid {
+        field,
+        reason: reason.into(),
+    }
 }
 
 /// Checks `spec` and stores it under a generated id. Grants and scopes are stored in their
@@ -298,7 +323,10 @@ pub(crate) async fn create(
         ));
     }
     if !confidential && grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
-        return Err(invalid(Grants, "only a confidential client may hold client_credentials"));
+        return Err(invalid(
+            Grants,
+            "only a confidential client may hold client_credentials",
+        ));
     }
     let audience = spec.audience.trim();
     let audience = if audience.is_empty() { SWAROG_AUDIENCE } else { audience };
@@ -306,9 +334,16 @@ pub(crate) async fn create(
         return Err(invalid(Audience, format!("at most {MAX_AUDIENCE_BYTES} bytes")));
     }
     if is_web_audience(audience) {
-        return Err(invalid(Audience, "an http:// or https:// audience belongs to a resource server"));
+        return Err(invalid(
+            Audience,
+            "an http:// or https:// audience belongs to a resource server",
+        ));
     }
-    let default_audience = spec.default_audience.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let default_audience = spec
+        .default_audience
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty());
     if let Some(default) = default_audience {
         if !grants.iter().any(|g| g == grant_types::CLIENT_CREDENTIALS) {
             return Err(invalid(
@@ -331,7 +366,10 @@ pub(crate) async fn create(
         return Err(invalid(RedirectUris, refusal));
     }
     if redirect_uris.is_empty() && grants.iter().any(|g| g == grant_types::AUTHORIZATION_CODE) {
-        return Err(invalid(RedirectUris, "authorization_code needs at least one redirect URI"));
+        return Err(invalid(
+            RedirectUris,
+            "authorization_code needs at least one redirect URI",
+        ));
     }
     let root_domains = listed_items(&spec.root_domains);
     if root_domains.len() > MAX_ROOT_DOMAINS {
@@ -354,8 +392,10 @@ pub(crate) async fn create(
             return Err(invalid(DefaultAudience, format!("{default:?} is {why}")));
         }
     }
-    let longest =
-        tokens.longest_token_bytes(&mut conn, audience, &root_domains).await.map_err(ClientRefusal::Failed)?;
+    let longest = tokens
+        .longest_token_bytes(&mut conn, audience, &root_domains)
+        .await
+        .map_err(ClientRefusal::Failed)?;
     drop(conn);
     if longest > MAX_ACCESS_TOKEN_BYTES {
         let field = if root_domains.is_empty() { Audience } else { RootDomains };
@@ -378,7 +418,10 @@ pub(crate) async fn create(
         device_code_ttl_secs,
     };
     let client_id = store.insert_client(&new).await?;
-    Ok(CreatedClient { client_id, client_secret })
+    Ok(CreatedClient {
+        client_id,
+        client_secret,
+    })
 }
 
 /// The issuer's token signer outside a running module, for an operator tool. It signs with the
@@ -394,7 +437,12 @@ impl TokenSigner {
         }
         let issuer = signing_keys::oidc_issuer(issuer)?;
         let kek = signing_keys::required_kek(kek)?;
-        Ok(TokenSigner(Tokens::new(pool, crate::SIGNING_KEYS_SCHEMA, issuer, Arc::new(OnceLock::from(kek)))))
+        Ok(TokenSigner(Tokens::new(
+            pool,
+            crate::SIGNING_KEYS_SCHEMA,
+            issuer,
+            Arc::new(OnceLock::from(kek)),
+        )))
     }
 }
 
@@ -410,7 +458,10 @@ pub async fn create_client(
 /// The audience of the tokens of the client `client_id`, `None` when no such client exists; for an
 /// operator tool, which reports a client created with another audience instead of editing it.
 pub async fn client_audience(pool: &PgPool, client_id: &str) -> sqlx::Result<Option<String>> {
-    Ok(Store { pool: pool.clone() }.client(client_id).await?.map(|row| row.audience))
+    Ok(Store { pool: pool.clone() }
+        .client(client_id)
+        .await?
+        .map(|row| row.audience))
 }
 
 /// Inserts the dev clients when absent; an existing row, operator edits included, is kept.
@@ -514,10 +565,7 @@ impl Store {
 
     /// The [`accountsapi::ClientSummary`] of `client_id`, `None` when no row names it (a deleted
     /// client's row is gone).
-    pub(crate) async fn client_summary(
-        &self,
-        client_id: &str,
-    ) -> sqlx::Result<Option<accountsapi::ClientSummary>> {
+    pub(crate) async fn client_summary(&self, client_id: &str) -> sqlx::Result<Option<accountsapi::ClientSummary>> {
         let row: Option<(String, String, bool)> = sqlx::query_as(
             "SELECT client_id, display_name, secret_digest IS NOT NULL \
              FROM accounts.oidc_clients WHERE client_id = $1",
@@ -525,11 +573,13 @@ impl Store {
         .bind(client_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(client_id, display_name, confidential)| accountsapi::ClientSummary {
-            client_id,
-            display_name,
-            confidential,
-        }))
+        Ok(
+            row.map(|(client_id, display_name, confidential)| accountsapi::ClientSummary {
+                client_id,
+                display_name,
+                confidential,
+            }),
+        )
     }
 
     pub(crate) async fn token_client(&self, client_id: &str) -> sqlx::Result<Option<TokenClient>> {
@@ -540,13 +590,15 @@ impl Store {
         .bind(client_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(client_id, grant_types, secret_digest, audience, default_audience)| TokenClient {
-            client_id,
-            grant_types,
-            secret_digest,
-            audience,
-            default_audience,
-        }))
+        Ok(row.map(
+            |(client_id, grant_types, secret_digest, audience, default_audience)| TokenClient {
+                client_id,
+                grant_types,
+                secret_digest,
+                audience,
+                default_audience,
+            },
+        ))
     }
 
     /// A new client under a generated id, which it returns.
@@ -655,7 +707,11 @@ impl Store {
         .bind(grant)
         .fetch_optional(&mut *conn)
         .await?;
-        Ok(row.map(|(client_id, confidential, lists_grant)| FamilyClient { client_id, confidential, lists_grant }))
+        Ok(row.map(|(client_id, confidential, lists_grant)| FamilyClient {
+            client_id,
+            confidential,
+            lists_grant,
+        }))
     }
 
     /// Whether a row was deleted. Lock order: the client row first, so no login adds a

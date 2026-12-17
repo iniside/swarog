@@ -28,18 +28,27 @@ pub struct Env {
 
 impl Env {
     pub fn from_process() -> Self {
-        let vars = std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+        let vars =
+            std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
         Env { vars: vars.collect() }
     }
 
     #[cfg(test)]
     pub fn from_pairs(pairs: &[(&str, &str)]) -> Self {
-        Env { vars: pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect() }
+        Env {
+            vars: pairs
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        }
     }
 
     /// The variable's value; an empty value counts as unset.
     pub fn get(&self, name: &str) -> Option<&str> {
-        self.vars.get(name).map(String::as_str).filter(|value| !value.is_empty())
+        self.vars
+            .get(name)
+            .map(String::as_str)
+            .filter(|value| !value.is_empty())
     }
 }
 
@@ -49,7 +58,11 @@ pub fn root(env: &Env) -> Result<PathBuf, Fail> {
     if let Some(dir) = env.get("TRACKER_CONFIG_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    let appdata = if cfg!(windows) { env.get("APPDATA").map(PathBuf::from) } else { None };
+    let appdata = if cfg!(windows) {
+        env.get("APPDATA").map(PathBuf::from)
+    } else {
+        None
+    };
     appdata
         .or_else(|| env.get("XDG_CONFIG_HOME").map(PathBuf::from))
         .or_else(|| env.get("HOME").map(|home| Path::new(home).join(".config")))
@@ -154,7 +167,10 @@ impl Store {
 
     pub fn profile_names(&self) -> Result<Vec<String>, Fail> {
         let paths = json_files(&self.root.join("profiles"))?;
-        Ok(paths.iter().filter_map(|path| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string)).collect())
+        Ok(paths
+            .iter()
+            .filter_map(|path| path.file_stem().and_then(|stem| stem.to_str()).map(str::to_string))
+            .collect())
     }
 }
 
@@ -167,7 +183,9 @@ fn json_files(dir: &Path) -> Result<Vec<PathBuf>, Fail> {
     };
     let mut paths = Vec::new();
     for entry in entries {
-        let path = entry.map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?.path();
+        let path = entry
+            .map_err(|err| Fail::failed(format!("{}: {err}", dir.display())))?
+            .path();
         if path.extension().is_some_and(|ext| ext == "json") {
             paths.push(path);
         }
@@ -179,7 +197,9 @@ fn json_files(dir: &Path) -> Result<Vec<PathBuf>, Fail> {
 /// The parsed file, or `None` when it does not exist.
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Fail> {
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|err| Fail::failed(format!("{}: {err}", path.display()))),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|err| Fail::failed(format!("{}: {err}", path.display()))),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(Fail::failed(format!("{}: {err}", path.display()))),
     }
@@ -217,11 +237,15 @@ pub fn create_dirs(dir: &Path) -> std::io::Result<()> {
 pub fn valid_name(name: &str) -> Result<(), Fail> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
     if name.is_empty() || name.starts_with('.') || !name.chars().all(allowed) {
-        return Err(Fail::usage(format!("bad profile name `{name}`: use letters, digits, '.', '_' and '-'")));
+        return Err(Fail::usage(format!(
+            "bad profile name `{name}`: use letters, digits, '.', '_' and '-'"
+        )));
     }
     // `tokens/<x>.lore.json` is profile `x`'s Lore slot.
     if name.ends_with(".lore") {
-        return Err(Fail::usage(format!("bad profile name `{name}`: a name may not end in `.lore`")));
+        return Err(Fail::usage(format!(
+            "bad profile name `{name}`: a name may not end in `.lore`"
+        )));
     }
     Ok(())
 }
@@ -232,22 +256,30 @@ pub fn select(ctx: &Ctx, store: &Store) -> Result<(String, Profile), Fail> {
     let name = match ctx.profile.as_deref().or_else(|| ctx.env.get("TRACKER_PROFILE")) {
         Some(name) => name.to_string(),
         None => store.settings()?.default_profile.ok_or_else(|| {
-            Fail::failed("no profile chosen: pass --profile <name>, set TRACKER_PROFILE or run `tracker profile use <name>`")
+            Fail::failed(
+                "no profile chosen: pass --profile <name>, set TRACKER_PROFILE or run `tracker profile use <name>`",
+            )
         })?,
     };
     valid_name(&name)?;
     match store.profile(&name)? {
         Some(profile) => Ok((name, profile)),
-        None => Err(Fail::failed(format!("no profile `{name}`: run `tracker profile add {name} --gateway <origin> --api-key-file <path>`"))),
+        None => Err(Fail::failed(format!(
+            "no profile `{name}`: run `tracker profile add {name} --gateway <origin> --api-key-file <path>`"
+        ))),
     }
 }
 
 fn origin(value: &str) -> Result<String, Fail> {
     let origin = value.trim().trim_end_matches('/');
-    let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
+    let host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
     match host {
         Some(host) if !host.is_empty() => Ok(origin.to_string()),
-        _ => Err(Fail::usage(format!("`--gateway {value}`: expected an http:// or https:// origin"))),
+        _ => Err(Fail::usage(format!(
+            "`--gateway {value}`: expected an http:// or https:// origin"
+        ))),
     }
 }
 
@@ -259,7 +291,10 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     let key_file = args.require("api-key-file")?;
     let client_id = args.value("client-id")?.unwrap_or(DEFAULT_CLIENT_ID).to_string();
     let project = args.value("project")?.map(str::to_string);
-    let api_key = fs::read_to_string(key_file).map_err(|err| Fail::failed(format!("{key_file}: {err}")))?.trim().to_string();
+    let api_key = fs::read_to_string(key_file)
+        .map_err(|err| Fail::failed(format!("{key_file}: {err}")))?
+        .trim()
+        .to_string();
     if api_key.is_empty() {
         return Err(Fail::failed(format!("{key_file}: empty api key file")));
     }
@@ -267,7 +302,16 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     if store.profile(name)?.is_some() {
         return Err(Fail::failed(format!("profile `{name}` exists")));
     }
-    let profile = Profile { gateway, api_key, client_id, project, projects: BTreeMap::new(), on_behalf_of: None, lore_client_id: String::new(), api_key_inherited: false };
+    let profile = Profile {
+        gateway,
+        api_key,
+        client_id,
+        project,
+        projects: BTreeMap::new(),
+        on_behalf_of: None,
+        lore_client_id: String::new(),
+        api_key_inherited: false,
+    };
     store.save_profile(name, &profile)?;
     let mut settings = store.settings()?;
     let default = settings.default_profile.is_none();
@@ -275,7 +319,11 @@ pub fn profile_add(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
         settings.default_profile = Some(name.to_string());
         store.save_settings(&settings)?;
     }
-    let text = if default { format!("profile `{name}` added (default)") } else { format!("profile `{name}` added") };
+    let text = if default {
+        format!("profile `{name}` added (default)")
+    } else {
+        format!("profile `{name}` added")
+    };
     emit(ctx, out, &text, &json!({ "profile": name, "default": default }))
 }
 
@@ -305,7 +353,11 @@ pub fn profile_list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) 
             "logged_in": logged_in,
         }));
     }
-    let text = if lines.is_empty() { "no profiles: run `tracker profile add`".to_string() } else { lines.join("\n") };
+    let text = if lines.is_empty() {
+        "no profiles: run `tracker profile add`".to_string()
+    } else {
+        lines.join("\n")
+    };
     emit(ctx, out, &text, &json!({ "default": default, "profiles": rows }))
 }
 
@@ -320,7 +372,12 @@ pub fn profile_use(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -
     let mut settings = store.settings()?;
     settings.default_profile = Some(name.to_string());
     store.save_settings(&settings)?;
-    emit(ctx, out, &format!("default profile: {name}"), &json!({ "default": name }))
+    emit(
+        ctx,
+        out,
+        &format!("default profile: {name}"),
+        &json!({ "default": name }),
+    )
 }
 
 /// Refuses a profile whose key was inherited from another profile, before an op that acts as
@@ -337,13 +394,21 @@ pub fn profile_set_key(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
     set_key_from(ctx, args, rest, &mut std::io::stdin().lock(), out)
 }
 
-pub fn set_key_from(ctx: &Ctx, args: &Args, rest: &[&str], input: &mut dyn std::io::BufRead, out: &mut dyn Write) -> Result<(), Fail> {
+pub fn set_key_from(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    input: &mut dyn std::io::BufRead,
+    out: &mut dyn Write,
+) -> Result<(), Fail> {
     args.only(&[])?;
     args::no_words(rest)?;
     let store = Store::open(ctx.env)?;
     let (name, mut profile) = select(ctx, &store)?;
     let mut line = String::new();
-    input.read_line(&mut line).map_err(|err| Fail::failed(format!("stdin: {err}")))?;
+    input
+        .read_line(&mut line)
+        .map_err(|err| Fail::failed(format!("stdin: {err}")))?;
     let key = line.trim();
     if key.is_empty() {
         return Err(Fail::failed("no key on stdin: pipe the api key as one line"));
@@ -351,7 +416,12 @@ pub fn set_key_from(ctx: &Ctx, args: &Args, rest: &[&str], input: &mut dyn std::
     profile.api_key = key.to_string();
     profile.api_key_inherited = false;
     store.save_profile(&name, &profile)?;
-    emit(ctx, out, &format!("profile `{name}`: key set"), &json!({ "profile": name }))
+    emit(
+        ctx,
+        out,
+        &format!("profile `{name}`: key set"),
+        &json!({ "profile": name }),
+    )
 }
 
 #[cfg(test)]

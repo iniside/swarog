@@ -39,12 +39,11 @@ async fn insert_refresh(pool: &PgPool, user_id: &str, family_id: &str, offset_da
 
 /// Whether a refresh token `token` still exists.
 async fn refresh_exists(pool: &PgPool, token: &str) -> bool {
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*)::int8 FROM accounts.refresh_tokens WHERE token = $1")
-            .bind(token)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*)::int8 FROM accounts.refresh_tokens WHERE token = $1")
+        .bind(token)
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n == 1
 }
 
@@ -71,7 +70,10 @@ async fn prune_deletes_only_expired_refresh_tokens_for_prune_name() {
 
     // A real user (register mints one) supplies the refresh tokens' FK targets.
     let email = format!("prune-{}@test.local", suffix());
-    let sess = svc.register(email, "pw".into(), "Prune".into(), test_client()).await.unwrap();
+    let sess = svc
+        .register(email, "pw".into(), "Prune".into(), test_client())
+        .await
+        .unwrap();
     let pid = sess.user_id.clone();
     let family = family_of(&pool, &sess.refresh_token).await;
 
@@ -93,10 +95,7 @@ async fn prune_deletes_only_expired_refresh_tokens_for_prune_name() {
         !refresh_exists(&pool, &expired).await,
         "expired refresh token survived prune"
     );
-    assert!(
-        refresh_exists(&pool, &live).await,
-        "live refresh token was pruned"
-    );
+    assert!(refresh_exists(&pool, &live).await, "live refresh token was pruned");
 
     cleanup_user(&pool, &pid).await;
 }
@@ -110,11 +109,21 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
     let (_ctx, svc) = wired(&pool).await;
 
     let expired_sess = svc
-        .register(format!("prune-ticket-exp-{}@test.local", suffix()), "pw".into(), "PruneTickExp".into(), test_client())
+        .register(
+            format!("prune-ticket-exp-{}@test.local", suffix()),
+            "pw".into(),
+            "PruneTickExp".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let live_sess = svc
-        .register(format!("prune-ticket-live-{}@test.local", suffix()), "pw".into(), "PruneTickLive".into(), test_client())
+        .register(
+            format!("prune-ticket-live-{}@test.local", suffix()),
+            "pw".into(),
+            "PruneTickLive".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let expired_pid = expired_sess.user_id.clone();
@@ -135,24 +144,22 @@ async fn prune_deletes_expired_delete_ticket_keeps_live_one() {
     let handler = PruneHandler { svc: svc.clone() };
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
 
-    let (expired_n,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2",
-    )
-    .bind(&expired_pid)
-    .bind(&expired_ticket)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (expired_n,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2")
+            .bind(&expired_pid)
+            .bind(&expired_ticket)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(expired_n, 0, "an expired delete ticket must be pruned");
 
-    let (live_n,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2",
-    )
-    .bind(&live_pid)
-    .bind(&live_ticket)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (live_n,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM accounts.delete_tickets WHERE user_id = $1::uuid AND ticket = $2")
+            .bind(&live_pid)
+            .bind(&live_ticket)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(live_n, 1, "a live delete ticket must survive the prune");
 
     cleanup_user(&pool, &expired_pid).await;
@@ -168,7 +175,10 @@ async fn foreign_schedule_name_is_a_committed_noop() {
     let (_ctx, svc) = wired(&pool).await;
 
     let email = format!("noop-{}@test.local", suffix());
-    let sess = svc.register(email, "pw".into(), "Noop".into(), test_client()).await.unwrap();
+    let sess = svc
+        .register(email, "pw".into(), "Noop".into(), test_client())
+        .await
+        .unwrap();
     let pid = sess.user_id.clone();
     let family = family_of(&pool, &sess.refresh_token).await;
     let expired = insert_refresh(&pool, &pid, &family, -1).await;
@@ -191,7 +201,11 @@ async fn prune_deletes_expired_browser_session_keeps_live_one() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prune-browser-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "PruneBrowser".into(), test_client()).await.unwrap().user_id;
+    let pid = svc
+        .register(email, "pw".into(), "PruneBrowser".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     let expired = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let live = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     sqlx::query(
@@ -206,19 +220,26 @@ async fn prune_deletes_expired_browser_session_keeps_live_one() {
     let expired_read = svc.store.browser_session(&expired.token).await.unwrap();
     let handler = PruneHandler { svc: svc.clone() };
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT csrf_token FROM accounts.browser_sessions WHERE user_id = $1::uuid",
-    )
-    .bind(&pid)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT csrf_token FROM accounts.browser_sessions WHERE user_id = $1::uuid")
+            .bind(&pid)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     let live_read = svc.store.browser_session(&live.token).await.unwrap();
     cleanup_user(&pool, &pid).await;
 
     assert!(expired_read.is_none(), "an expired browser session is not returned");
-    assert_eq!(rows, vec![live.csrf_token.clone()], "the prune removes only the expired row");
-    assert_eq!(live_read.map(|s| s.user_id), Some(pid), "the live session still resolves");
+    assert_eq!(
+        rows,
+        vec![live.csrf_token.clone()],
+        "the prune removes only the expired row"
+    );
+    assert_eq!(
+        live_read.map(|s| s.user_id),
+        Some(pid),
+        "the live session still resolves"
+    );
 }
 
 /// The token-family leg of the prune reaction: a family whose access lapsed and whose
@@ -229,7 +250,10 @@ async fn prune_deletes_a_family_only_once_nothing_in_it_grants_access() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("prune-fam-{}@test.local", suffix());
-    let dead = svc.register(email.clone(), "pw".into(), "PruneFam".into(), test_client()).await.unwrap();
+    let dead = svc
+        .register(email.clone(), "pw".into(), "PruneFam".into(), test_client())
+        .await
+        .unwrap();
     let refreshable = svc.login(email.clone(), "pw".into(), test_client()).await.unwrap();
     let live_access = svc.login(email, "pw".into(), test_client()).await.unwrap();
     let pid = dead.user_id.clone();
@@ -255,13 +279,12 @@ async fn prune_deletes_a_family_only_once_nothing_in_it_grants_access() {
 
     let handler = PruneHandler { svc: svc.clone() };
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
-    let mut left: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM accounts.token_families WHERE user_id = $1::uuid",
-    )
-    .bind(&pid)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
+    let mut left: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(&pid)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     cleanup_user(&pool, &pid).await;
 
     left.sort();
@@ -300,7 +323,10 @@ async fn prune_deletes_only_expired_revocations() {
     let live = insert_revocation(&pool, "1 hour").await;
 
     deliver_prune(&pool, &PruneHandler { svc: svc.clone() }, PRUNE_SCHEDULE_NAME).await;
-    assert!(!revocation_exists(&pool, expired).await, "expired revocation survived prune");
+    assert!(
+        !revocation_exists(&pool, expired).await,
+        "expired revocation survived prune"
+    );
     assert!(revocation_exists(&pool, live).await, "live revocation was pruned");
 
     sqlx::query("DELETE FROM accounts.token_revocations WHERE id = $1")
@@ -313,7 +339,14 @@ async fn prune_deletes_only_expired_revocations() {
 /// The kids `tokens` publishes in `token_state`, read past its JWKS cache window.
 async fn published_kids(tokens: &Tokens, elapsed: &std::sync::Mutex<Duration>) -> Vec<String> {
     *elapsed.lock().unwrap() += crate::signing_keys::JWKS_CACHE_TTL;
-    tokens.snapshot().await.unwrap().keys.into_iter().map(|k| k.kid).collect()
+    tokens
+        .snapshot()
+        .await
+        .unwrap()
+        .keys
+        .into_iter()
+        .map(|k| k.kid)
+        .collect()
 }
 
 /// The `accounts-sessions-prune` fire retires a `retiring` signing key only once the active
@@ -331,8 +364,13 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
         .unwrap()
         .as_nanos();
     let schema = format!("accounts_keys_retire_{}_{nanos}", std::process::id());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
-    crate::signing_keys::migrate_signing_keys(&pool, &schema, &dev_kek()).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
+        .execute(&pool)
+        .await
+        .unwrap();
+    crate::signing_keys::migrate_signing_keys(&pool, &schema, &dev_kek())
+        .await
+        .unwrap();
     let start = Instant::now();
     let elapsed = Arc::new(Mutex::new(Duration::ZERO));
     let clock: crate::signing_keys::Clock = {
@@ -373,7 +411,13 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
              WHERE status = 'active'"
         );
         let pool = pool.clone();
-        async move { sqlx::query(sqlx::AssertSqlSafe(query)).bind(by.as_secs_f64()).execute(&pool).await.unwrap() }
+        async move {
+            sqlx::query(sqlx::AssertSqlSafe(query))
+                .bind(by.as_secs_f64())
+                .execute(&pool)
+                .await
+                .unwrap()
+        }
     };
 
     sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -391,11 +435,20 @@ async fn prune_retires_a_retiring_signing_key_only_past_the_retire_bound() {
     let foreign = status().await;
     deliver_prune(&pool, &handler, PRUNE_SCHEDULE_NAME).await;
     let past = (status().await, published_kids(&svc.tokens, &elapsed).await);
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     assert_eq!(inside.0, "retiring", "retired before RETIRE_AFTER");
-    assert!(inside.1.contains(&rotated.retiring_kid), "token_state dropped the retiring key");
-    assert!(inside.1.contains(&rotated.active_kid), "token_state lacks the active key");
+    assert!(
+        inside.1.contains(&rotated.retiring_kid),
+        "token_state dropped the retiring key"
+    );
+    assert!(
+        inside.1.contains(&rotated.active_kid),
+        "token_state lacks the active key"
+    );
     assert_eq!(foreign, "retiring", "a foreign schedule name retired a key");
     assert_eq!(past.0, "retired", "the retiring key outlived RETIRE_AFTER");
     assert_eq!(past.1, [rotated.active_kid], "token_state still serves a retired key");

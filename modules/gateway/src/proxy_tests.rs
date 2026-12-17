@@ -20,7 +20,10 @@ fn table(routes: &[(&str, &str)]) -> ProxyTable {
         .map(|(p, o)| (p.to_string(), normalize_origin(o)))
         .collect();
     routes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
-    ProxyTable { routes, ..ProxyTable::from_routes(Vec::new()) }
+    ProxyTable {
+        routes,
+        ..ProxyTable::from_routes(Vec::new())
+    }
 }
 
 /// The origin production's matcher (`route_for`) picks for `path`, asserting it is an
@@ -225,10 +228,7 @@ async fn forward_relays_redirect_without_following() {
     // The proxy must NOT follow the redirect — it relays the 302 + Location verbatim so
     // the browser applies the `#token` fragment (which a server-side follow would drop).
     assert_eq!(resp.status(), StatusCode::FOUND);
-    assert_eq!(
-        resp.headers().get("location").unwrap().as_bytes(),
-        b"/#token=abc",
-    );
+    assert_eq!(resp.headers().get("location").unwrap().as_bytes(), b"/#token=abc",);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -304,11 +304,7 @@ async fn forward_strips_connection_named_request_header() {
 /// origin that marks a header connection-scoped on the response side.
 async fn spawn_leaking_response_upstream() -> String {
     async fn leak() -> impl IntoResponse {
-        (
-            StatusCode::OK,
-            [("connection", "x-leak"), ("x-leak", "v")],
-            "ok",
-        )
+        (StatusCode::OK, [("connection", "x-leak"), ("x-leak", "v")], "ok")
     }
     let app = Router::new().fallback(any(leak));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -334,7 +330,10 @@ async fn relay_strips_connection_named_response_header() {
     assert_eq!(resp.status(), StatusCode::OK);
     // Both the `connection` header and the header it scoped must be absent downstream.
     assert!(resp.headers().get("connection").is_none(), "connection header stripped");
-    assert!(resp.headers().get("x-leak").is_none(), "connection-named header stripped");
+    assert!(
+        resp.headers().get("x-leak").is_none(),
+        "connection-named header stripped"
+    );
 }
 
 // ---- read-timeout -----------------------------------------------------------
@@ -486,8 +485,7 @@ async fn spawn_h2_upstream(behaviour: Upstream) -> String {
             };
             let behaviour = behaviour.clone();
             tokio::spawn(async move {
-                let svc =
-                    hyper::service::service_fn(move |req| upstream_call(behaviour.clone(), req));
+                let svc = hyper::service::service_fn(move |req| upstream_call(behaviour.clone(), req));
                 let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
                     .serve_connection(TokioIo::new(stream), svc)
                     .await;
@@ -529,17 +527,23 @@ fn grpc_status_of(headers: &HeaderMap) -> Option<&str> {
 
 #[test]
 fn grpc_routes_match_like_http_routes_and_drop_blank_origins() {
-    let t = ProxyTable::from_routes(vec![("/admin".to_string(), "127.0.0.1:1".to_string())])
-        .with_grpc_routes(vec![
-            ("/lore.user.v1.UserService".to_string(), "127.0.0.1:2".to_string()),
-            ("/lore.user.v1.RepositoryRegistryService".to_string(), " ".to_string()),
-        ]);
+    let t = ProxyTable::from_routes(vec![("/admin".to_string(), "127.0.0.1:1".to_string())]).with_grpc_routes(vec![
+        ("/lore.user.v1.UserService".to_string(), "127.0.0.1:2".to_string()),
+        ("/lore.user.v1.RepositoryRegistryService".to_string(), " ".to_string()),
+    ]);
     assert_eq!(
         t.route_for(USER_GET),
         Some(("/lore.user.v1.UserService", "http://127.0.0.1:2", RouteKind::Grpc))
     );
-    assert_eq!(t.route_for("/lore.user.v1.UserServiceX/UserGet"), None, "no sibling word");
-    assert_eq!(t.route_for("/lore.user.v1.RepositoryRegistryService/RepositoryList"), None);
+    assert_eq!(
+        t.route_for("/lore.user.v1.UserServiceX/UserGet"),
+        None,
+        "no sibling word"
+    );
+    assert_eq!(
+        t.route_for("/lore.user.v1.RepositoryRegistryService/RepositoryList"),
+        None
+    );
     assert_eq!(t.route_for("/admin/x").map(|r| r.2), Some(RouteKind::Http));
     assert_eq!(t.pattern_for(USER_GET).as_deref(), Some("/lore.user.v1.UserService/*"));
 }
@@ -560,7 +564,10 @@ async fn grpc_trailers_and_te_reach_across() {
     let data = next_frame(&mut body).await.unwrap().into_data().unwrap();
     let text = String::from_utf8_lossy(&data);
     assert!(text.contains(&format!("path={USER_GET} ")), "got: {text}");
-    assert!(text.contains("te=trailers "), "te must survive the hop-by-hop strip: {text}");
+    assert!(
+        text.contains("te=trailers "),
+        "te must survive the hop-by-hop strip: {text}"
+    );
     assert!(text.contains("xff=203.0.113.9 "), "got: {text}");
     assert!(text.contains("body=payload"), "got: {text}");
     let trailers = next_frame(&mut body).await.unwrap().into_trailers().unwrap();
@@ -585,7 +592,10 @@ async fn grpc_te_is_kept_only_when_the_client_sent_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn grpc_server_stream_arrives_frame_by_frame() {
     let release = Arc::new(tokio::sync::Notify::new());
-    let origin = spawn_h2_upstream(Upstream::Stream { release: release.clone() }).await;
+    let origin = spawn_h2_upstream(Upstream::Stream {
+        release: release.clone(),
+    })
+    .await;
     let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
     let (parts, body) = grpc_request(true);
     let mut body = t.forward(parts, body, None).await.into_body();
@@ -612,7 +622,10 @@ async fn grpc_unreachable_origin_is_trailers_only_unavailable() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(grpc_status_of(resp.headers()), Some("14"));
     assert_eq!(resp.headers().get("content-type").unwrap(), "application/grpc");
-    assert!(http_body::Body::is_end_stream(resp.body()), "trailers-only: no body follows");
+    assert!(
+        http_body::Body::is_end_stream(resp.body()),
+        "trailers-only: no body follows"
+    );
 }
 
 /// An origin that sends its head and one frame and then stalls ends the stream with an
@@ -629,7 +642,11 @@ async fn grpc_stalled_stream_ends_unavailable() {
     let start = std::time::Instant::now();
     let trailers = next_frame(&mut body).await.unwrap().into_trailers().unwrap();
     assert_eq!(grpc_status_of(&trailers), Some("14"));
-    assert!(start.elapsed() < Duration::from_secs(2), "stall cut late: {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "stall cut late: {:?}",
+        start.elapsed()
+    );
     assert!(next_frame(&mut body).await.is_none());
 }
 
@@ -644,7 +661,11 @@ async fn grpc_origin_without_a_head_is_unavailable() {
     let start = std::time::Instant::now();
     let resp = t.forward(parts, body, None).await;
     assert_eq!(grpc_status_of(resp.headers()), Some("14"));
-    assert!(start.elapsed() < Duration::from_secs(2), "stall cut late: {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "stall cut late: {:?}",
+        start.elapsed()
+    );
 }
 
 /// An h2c prior-knowledge request through the front listener — the front door's router
@@ -693,7 +714,10 @@ async fn grpc_h2c_through_the_front_listener_reaches_the_route() {
     assert_eq!(grpc_status_of(&trailers), Some("0"));
     let text = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
     assert!(text.contains("te=trailers "), "got: {text}");
-    assert!(text.contains("xff=127.0.0.1 "), "the front wires the peer address: {text}");
+    assert!(
+        text.contains("xff=127.0.0.1 "),
+        "the front wires the peer address: {text}"
+    );
 }
 
 /// Mounts a front door's router, so `app::run` serves it under the layers every
@@ -737,7 +761,11 @@ async fn app_request_timeout_answers_a_silent_grpc_origin_with_unavailable() {
         )
         .with_grpc_passthrough(vec![("/lore.user.v1.UserService".to_string(), grpc_origin)]),
     );
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let mut cfg = app::Config::from_env().without_db();
     cfg.listen_addr = format!("127.0.0.1:{port}");
     cfg.http_request_timeout = Some(Duration::from_millis(300));
@@ -908,7 +936,6 @@ async fn grpc_content_length_over_cap_is_resource_exhausted_before_dialling() {
     let resp = t.forward(parts, Body::empty(), None).await;
     assert_eq!(grpc_status_of(resp.headers()), Some("8"));
 }
-
 
 #[tokio::test(flavor = "multi_thread")]
 async fn forward_passes_sec_fetch_site_to_the_origin() {

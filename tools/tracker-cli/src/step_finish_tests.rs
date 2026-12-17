@@ -41,7 +41,10 @@ struct FakeGit {
 
 impl FakeGit {
     fn new(answers: Vec<Result<String, Fail>>) -> Self {
-        FakeGit { answers: RefCell::new(answers.into()), calls: RefCell::new(Vec::new()) }
+        FakeGit {
+            answers: RefCell::new(answers.into()),
+            calls: RefCell::new(Vec::new()),
+        }
     }
 
     fn verbs(&self) -> Vec<String> {
@@ -55,8 +58,13 @@ impl FakeGit {
 
 impl GitRunner for FakeGit {
     fn run(&self, args: &[&str]) -> Result<String, Fail> {
-        self.calls.borrow_mut().push(args.iter().map(|arg| arg.to_string()).collect());
-        self.answers.borrow_mut().pop_front().expect("an unscripted git command")
+        self.calls
+            .borrow_mut()
+            .push(args.iter().map(|arg| arg.to_string()).collect());
+        self.answers
+            .borrow_mut()
+            .pop_front()
+            .expect("an unscripted git command")
     }
 }
 
@@ -70,16 +78,31 @@ fn caller() -> TempDir {
     let mut me = profile("http://unused");
     me.lore_client_id = "lore-cli".into();
     store.save_profile("me", &me).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
-    let lore = Tokens { access_token: "lore-access".into(), refresh_token: None, expires_at: auth::now_secs() + 900 };
+    let lore = Tokens {
+        access_token: "lore-access".into(),
+        refresh_token: None,
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Lore, &lore).unwrap();
     dir
 }
 
 fn env(dir: &TempDir) -> Env {
-    Env::from_pairs(&[("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()), ("TRACKER_SESSION_ID", "s1")])
+    Env::from_pairs(&[
+        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
+        ("TRACKER_SESSION_ID", "s1"),
+    ])
 }
 
 fn item(state: &str) -> &'static str {
@@ -90,7 +113,11 @@ fn item(state: &str) -> &'static str {
 }
 
 fn claims(held: bool) -> &'static str {
-    let items = if held { json!([{ "key": "SWG-74", "claim_expires_at": LIVE, "claim_model": "claude-x" }]) } else { json!([]) };
+    let items = if held {
+        json!([{ "key": "SWG-74", "claim_expires_at": LIVE, "claim_model": "claude-x" }])
+    } else {
+        json!([])
+    };
     leak(json!({ "items": items, "next": "" }))
 }
 
@@ -154,7 +181,10 @@ fn built_message() -> String {
 }
 
 fn recorded_message() -> String {
-    let events: Vec<Value> = REVISION_INFO.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+    let events: Vec<Value> = REVISION_INFO
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
     let message = events.iter().find(|event| event["data"]["key"] == "message").unwrap();
     message["data"]["value"]["data"].as_str().unwrap().to_string()
 }
@@ -196,7 +226,11 @@ fn run(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<
     argv.extend(flags.iter().map(|flag| flag.to_string()));
     let runner = Scripted::new(lore);
     let env = env(dir);
-    let ctx = Ctx { env: &env, json: true, profile: None };
+    let ctx = Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let parsed = args::parse(&argv).unwrap();
     let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
@@ -204,7 +238,12 @@ fn run(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<
         Ok(()) => 0,
         Err(fail) => report(&fail, true, &mut out, &mut err),
     };
-    Ran { code, out: String::from_utf8(out).unwrap(), seen: seen.try_iter().collect(), lore: runner.commands() }
+    Ran {
+        code,
+        out: String::from_utf8(out).unwrap(),
+        seen: seen.try_iter().collect(),
+        lore: runner.commands(),
+    }
 }
 
 const FLAGS: [&str; 4] = ["--co-author", CO, "--agent", "core-implementer"];
@@ -214,28 +253,54 @@ fn pathspecs() -> Vec<String> {
 }
 
 fn expected_add() -> Vec<String> {
-    ["add".to_string(), "--".to_string()].into_iter().chain(pathspecs()).collect()
+    ["add".to_string(), "--".to_string()]
+        .into_iter()
+        .chain(pathspecs())
+        .collect()
 }
 
 fn expected_commit(copy: &str) -> Vec<String> {
-    ["commit", "--cleanup=verbatim", "-m", copy, "--"].iter().map(|word| word.to_string()).chain(pathspecs()).collect()
+    ["commit", "--cleanup=verbatim", "-m", copy, "--"]
+        .iter()
+        .map(|word| word.to_string())
+        .chain(pathspecs())
+        .collect()
 }
 
 #[test]
 fn a_mergeable_step_merges_then_commits_exactly_the_merge_paths_with_the_message_as_one_argument() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", true)), (200, claims(true)), (200, claims(true)), (200, EVENT)];
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(true)),
+        (200, EVENT),
+    ];
     let mut lore = merging(0);
     lore.extend([(0, REVISION_INFO.to_string()), (0, REVISION_DIFF.to_string())]);
     let copy = copy_of(&built_message());
-    let untracked = "?? .claude/launch.json\0?? experiments/jvm-quarkus-sketch/.kotlin/\0 M docs/notes.md\0".to_string();
-    let git = FakeGit::new(vec![Ok(String::new()), Ok(untracked), Ok(String::new()), Ok(String::new()), log_with(&copy)]);
+    let untracked =
+        "?? .claude/launch.json\0?? experiments/jvm-quarkus-sketch/.kotlin/\0 M docs/notes.md\0".to_string();
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(untracked),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
     let ran = run(&dir, &FLAGS, http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(git.verbs(), ["log", "status", "add", "commit", "log"]);
     assert_eq!(git.call("add").unwrap(), expected_add());
     assert_eq!(git.call("commit").unwrap(), expected_commit(&copy));
-    assert!(ran.lore.iter().any(|command| command.starts_with("branch merge start ")), "{:?}", ran.lore);
+    assert!(
+        ran.lore
+            .iter()
+            .any(|command| command.starts_with("branch merge start ")),
+        "{:?}",
+        ran.lore
+    );
     assert_eq!(ran.lore[6], "push");
     assert_eq!(ran.lore[8], format!("--json revision diff {BEFORE} --target {MERGE}"));
     let document = ran.document();
@@ -254,14 +319,34 @@ fn a_mergeable_step_merges_then_commits_exactly_the_merge_paths_with_the_message
 fn an_already_merged_rerun_skips_the_merge_and_copies_from_the_recorded_message() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true)), (200, EVENT)];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_main(4382), (0, REVISION_DIFF.to_string())];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+    ];
     let copy = copy_of(&recorded_message());
-    let git = FakeGit::new(vec![Ok(String::new()), Ok(String::new()), Ok(String::new()), Ok(String::new()), log_with(&copy)]);
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
-    assert!(!ran.lore.iter().any(|command| command.starts_with("branch merge") || command == "push"), "{:?}", ran.lore);
+    assert!(
+        !ran.lore
+            .iter()
+            .any(|command| command.starts_with("branch merge") || command == "push"),
+        "{:?}",
+        ran.lore
+    );
     assert_eq!(git.call("commit").unwrap()[3], copy);
-    assert!(copy.ends_with("Model: sonnet\nCo-Authored-By: Claude X <noreply@anthropic.com>"), "{copy}");
+    assert!(
+        copy.ends_with("Model: sonnet\nCo-Authored-By: Claude X <noreply@anthropic.com>"),
+        "{copy}"
+    );
     assert_eq!(ran.document()["merged"], false);
     assert_eq!(ran.event()["model"], "sonnet");
 }
@@ -271,7 +356,11 @@ fn an_already_copied_rerun_exits_zero_with_the_sha_and_commits_nothing() {
     let dir = caller();
     let http = vec![(200, item("done")), (200, view("merged", true)), (200, EVENT)];
     let copy = copy_of(&recorded_message());
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), (0, REVISION_INFO.to_string())];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        (0, REVISION_INFO.to_string()),
+    ];
     let git = FakeGit::new(vec![log_with(&copy), log_with(&copy)]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
@@ -287,11 +376,22 @@ fn an_already_copied_rerun_exits_zero_with_the_sha_and_commits_nothing() {
 fn a_copy_with_another_message_is_not_taken_for_this_copy() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true)), (200, EVENT)];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_main(4382), (0, REVISION_DIFF.to_string())];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+    ];
     let copy = copy_of(&recorded_message());
     let other = copy.replace("## What changed", "## Something else");
     assert_ne!(other, copy);
-    let git = FakeGit::new(vec![log_with(&other), Ok(String::new()), Ok(String::new()), Ok(String::new()), log_with(&copy)]);
+    let git = FakeGit::new(vec![
+        log_with(&other),
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(git.verbs(), ["log", "status", "add", "commit", "log"]);
@@ -301,10 +401,22 @@ fn a_copy_with_another_message_is_not_taken_for_this_copy() {
 fn a_staged_but_uncommitted_copy_is_finished() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true)), (200, EVENT)];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_main(4382), (0, REVISION_DIFF.to_string())];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+    ];
     let copy = copy_of(&recorded_message());
-    let staged = "M  tools/tracker-cli/src/mr.rs\0M  tools/tracker-cli/src/step.rs\0?? .claude/launch.json\0".to_string();
-    let git = FakeGit::new(vec![Ok(String::new()), Ok(staged), Ok(String::new()), Ok(String::new()), log_with(&copy)]);
+    let staged =
+        "M  tools/tracker-cli/src/mr.rs\0M  tools/tracker-cli/src/step.rs\0?? .claude/launch.json\0".to_string();
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(staged),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(&copy),
+    ]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(git.verbs(), ["log", "status", "add", "commit", "log"]);
@@ -315,7 +427,12 @@ fn a_staged_but_uncommitted_copy_is_finished() {
 fn a_staged_path_outside_the_merge_refuses_the_copy_with_140() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true))];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_main(4382), (0, REVISION_DIFF.to_string())];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_main(4382),
+        (0, REVISION_DIFF.to_string()),
+    ];
     let staged = "M  tools/tracker-cli/src/mr.rs\0A  docs/foreign.md\0R  new.md\0old.md\0".to_string();
     let git = FakeGit::new(vec![Ok(String::new()), Ok(staged)]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
@@ -331,7 +448,11 @@ fn a_staged_path_outside_the_merge_refuses_the_copy_with_140() {
 fn a_working_copy_behind_the_merge_refuses_the_copy() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true))];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_main(4381)];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_main(4381),
+    ];
     let git = FakeGit::new(vec![Ok(String::new())]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 111, "{}", ran.out);
@@ -344,7 +465,11 @@ fn a_working_copy_behind_the_merge_refuses_the_copy() {
 fn a_working_copy_after_the_merge_refuses_the_copy_and_names_the_merge_revision() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true))];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_branch(MAIN, "trunk", 4383)];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_branch(MAIN, "trunk", 4383),
+    ];
     let git = FakeGit::new(vec![Ok(String::new())]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 111, "{}", ran.out);
@@ -358,7 +483,12 @@ fn a_working_copy_after_the_merge_refuses_the_copy_and_names_the_merge_revision(
 fn a_working_copy_on_another_branch_switches_to_the_target_by_name() {
     let dir = caller();
     let http = vec![(200, item("in-progress")), (200, view("merged", true))];
-    let lore = vec![info("swg-74", SOURCE, HEAD), (0, REVISION_INFO.to_string()), on_branch(SOURCE, "swg-74", 4385), info("trunk", MAIN, MERGE)];
+    let lore = vec![
+        info("swg-74", SOURCE, HEAD),
+        (0, REVISION_INFO.to_string()),
+        on_branch(SOURCE, "swg-74", 4385),
+        info("trunk", MAIN, MERGE),
+    ];
     let git = FakeGit::new(vec![Ok(String::new())]);
     let ran = run(&dir, &["--co-author", CO], http, lore, &git);
     assert_eq!(ran.code, 111, "{}", ran.out);
@@ -378,9 +508,22 @@ fn a_revision_that_is_not_the_merge_of_the_source_is_not_copied() {
         let dir = caller();
         let http = vec![(200, item("in-progress")), (200, view("merged", true))];
         let git = FakeGit::new(vec![]);
-        let ran = run(&dir, &["--co-author", CO], http, vec![info("swg-74", SOURCE, HEAD), (0, recorded)], &git);
+        let ran = run(
+            &dir,
+            &["--co-author", CO],
+            http,
+            vec![info("swg-74", SOURCE, HEAD), (0, recorded)],
+            &git,
+        );
         assert_eq!(ran.code, 1, "{}", ran.out);
-        assert!(ran.document()["error"]["message"].as_str().unwrap().contains("is not the merge"), "{}", ran.out);
+        assert!(
+            ran.document()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("is not the merge"),
+            "{}",
+            ran.out
+        );
         assert!(git.verbs().is_empty(), "{:?}", git.verbs());
     }
 }
@@ -389,14 +532,26 @@ fn a_revision_that_is_not_the_merge_of_the_source_is_not_copied() {
 fn a_description_git_would_clean_is_committed_verbatim_and_found_in_the_cleaned_log() {
     let dir = caller();
     let description = "A hard break  \nthen text.\n\n\nAfter two blank lines.\n\nCloses SWG-74";
-    let http = vec![(200, item("in-progress")), (200, view_describing("open", true, description)), (200, claims(true)), (200, claims(true)), (200, EVENT)];
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view_describing("open", true, description)),
+        (200, claims(true)),
+        (200, claims(true)),
+        (200, EVENT),
+    ];
     let mut lore = merging(0);
     lore.extend([(0, REVISION_INFO.to_string()), (0, REVISION_DIFF.to_string())]);
     let copy = copy_of(&format!(
         "Merge swg-74: feat(x): add x (plan step 6)\n\n{description}\n\nTask: SWG-74\nAgent: core-implementer\nModel: claude-x"
     ));
     let stored = "Merge swg-74: feat(x): add x (plan step 6)\n\nA hard break\nthen text.\n\nAfter two blank lines.\n\nCloses SWG-74\n\nTask: SWG-74\nAgent: core-implementer\nModel: claude-x\nCo-Authored-By: Claude X <noreply@anthropic.com>";
-    let git = FakeGit::new(vec![Ok(String::new()), Ok(String::new()), Ok(String::new()), Ok(String::new()), log_with(stored)]);
+    let git = FakeGit::new(vec![
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        Ok(String::new()),
+        log_with(stored),
+    ]);
     let ran = run(&dir, &FLAGS, http, lore, &git);
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(git.call("commit").unwrap(), expected_commit(&copy));
@@ -406,7 +561,12 @@ fn a_description_git_would_clean_is_committed_verbatim_and_found_in_the_cleaned_
 #[test]
 fn a_push_refused_because_main_moved_is_132_with_the_recovery_and_no_sync() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", true)), (200, claims(true)), (200, claims(true))];
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(true)),
+    ];
     let git = FakeGit::new(vec![]);
     let mut lore = merging(41);
     lore.push(info("trunk", MAIN, MERGE));
@@ -415,23 +575,41 @@ fn a_push_refused_because_main_moved_is_132_with_the_recovery_and_no_sync() {
     let document = ran.document();
     assert_eq!(document["state"], "push-refused");
     assert_eq!(document["next"], "tracker lore -- sync trunk@LATEST");
-    assert!(!ran.lore.iter().any(|command| command.starts_with("sync")), "{:?}", ran.lore);
+    assert!(
+        !ran.lore.iter().any(|command| command.starts_with("sync")),
+        "{:?}",
+        ran.lore
+    );
     assert!(git.verbs().is_empty());
 }
 
 #[test]
 fn another_push_failure_is_1_with_the_lore_code() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", true)), (200, claims(true)), (200, claims(true))];
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(true)),
+    ];
     let ran = run(&dir, &FLAGS, http, merging(30), &FakeGit::new(vec![]));
     assert_eq!(ran.code, 1, "{}", ran.out);
-    assert!(ran.document()["error"]["message"].as_str().unwrap().contains("30"), "{}", ran.out);
+    assert!(
+        ran.document()["error"]["message"].as_str().unwrap().contains("30"),
+        "{}",
+        ran.out
+    );
 }
 
 #[test]
 fn a_merge_leaving_main_unchanged_is_130() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", true)), (200, claims(true)), (200, claims(true))];
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(true)),
+    ];
     let mut lore = merging(0);
     lore.truncate(5);
     lore.push(info("main", MAIN, BEFORE));
@@ -439,15 +617,29 @@ fn a_merge_leaving_main_unchanged_is_130() {
     assert_eq!(ran.code, 130, "{}", ran.out);
     assert_eq!(ran.document()["state"], "merge-conflict");
     let message = ran.document()["error"]["message"].as_str().unwrap().to_string();
-    assert!(message.contains("stop and report") && !message.contains("resolve them"), "{message}");
+    assert!(
+        message.contains("stop and report") && !message.contains("resolve them"),
+        "{message}"
+    );
     assert!(!ran.lore.contains(&"push".to_string()), "{:?}", ran.lore);
 }
 
 #[test]
 fn without_a_live_claim_of_its_own_finish_refuses_the_merge_with_114() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", true)), (200, claims(true)), (200, claims(false))];
-    let ran = run(&dir, &FLAGS, http, vec![info("swg-74", SOURCE, HEAD)], &FakeGit::new(vec![]));
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", true)),
+        (200, claims(true)),
+        (200, claims(false)),
+    ];
+    let ran = run(
+        &dir,
+        &FLAGS,
+        http,
+        vec![info("swg-74", SOURCE, HEAD)],
+        &FakeGit::new(vec![]),
+    );
     assert_eq!(ran.code, 114, "{}", ran.out);
     assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
 }
@@ -455,8 +647,18 @@ fn without_a_live_claim_of_its_own_finish_refuses_the_merge_with_114() {
 #[test]
 fn a_blocked_request_merges_only_with_override() {
     let dir = caller();
-    let http = vec![(200, item("in-progress")), (200, view("open", false)), (200, claims(true))];
-    let ran = run(&dir, &["--co-author", CO], http, vec![info("swg-74", SOURCE, HEAD)], &FakeGit::new(vec![]));
+    let http = vec![
+        (200, item("in-progress")),
+        (200, view("open", false)),
+        (200, claims(true)),
+    ];
+    let ran = run(
+        &dir,
+        &["--co-author", CO],
+        http,
+        vec![info("swg-74", SOURCE, HEAD)],
+        &FakeGit::new(vec![]),
+    );
     assert_eq!(ran.code, 120, "{}", ran.out);
     assert_eq!(ran.lore.len(), 1, "{:?}", ran.lore);
 }
@@ -471,7 +673,11 @@ fn finish_needs_a_co_author() {
 #[test]
 fn the_recorded_revision_diff_gives_the_merge_files() {
     let runner = Scripted::new(vec![(0, REVISION_DIFF.to_string())]);
-    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    let steps = LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: "t".into(),
+    };
     assert_eq!(revision_paths(&steps, BEFORE, MERGE).unwrap(), PATHS);
 }
 
@@ -480,6 +686,10 @@ fn a_revision_diff_entry_it_cannot_read_stops_the_copy() {
     let line = json!({ "tagName": "revisionDiffFile", "data": { "path": "a.rs", "action": "keep" } });
     let output = format!("{line}\n{}", json!({ "tagName": "complete", "data": { "status": 0 } }));
     let runner = Scripted::new(vec![(0, output)]);
-    let steps = LoreSteps { runner: &runner, program: "lore".into(), token: "t".into() };
+    let steps = LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: "t".into(),
+    };
     assert!(revision_paths(&steps, BEFORE, MERGE).is_err());
 }

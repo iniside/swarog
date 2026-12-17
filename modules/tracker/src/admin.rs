@@ -13,11 +13,10 @@ use std::collections::{BTreeMap, HashMap};
 use async_trait::async_trait;
 use controlplane::order;
 use controlplane::{
-    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone,
-    ContributionDecl, DataTable, Emphasis, Field, FieldKind, FieldValue, FormSpec, InvokeCall,
-    InvokeOutcome, Layout, Manifest, NavEntry, Noun, PageDecl, PageInfo, PanelBody, PanelQuery,
-    Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row, SearchHit, SearchQuery, Then,
-    Tone, DEFAULT_PANEL_DEADLINE_MS,
+    ActionDecl, ActionPoint, Align, Cell, CellKind, Column, ConfirmSpec, ConfirmTone, ContributionDecl, DataTable,
+    Emphasis, Field, FieldKind, FieldValue, FormSpec, InvokeCall, InvokeOutcome, Layout, Manifest, NavEntry, Noun,
+    PageDecl, PageInfo, PanelBody, PanelQuery, Point, PrepareCall, Primitive, Provider, ReasonReq, Role, Row,
+    SearchHit, SearchQuery, Then, Tone, DEFAULT_PANEL_DEADLINE_MS,
 };
 use opsapi::Error;
 use pgpipe::Pipe;
@@ -106,9 +105,7 @@ pub(crate) fn row_item(name: &str, version: i32) -> String {
 /// The name and version of a row's `item`; the store checks both against the row.
 fn parse_item(item: Option<&str>) -> Result<(String, i32), Error> {
     let refused = || Error::invalid(format!("{MODULE}: this needs a vocabulary row"));
-    let (name, version) = item
-        .and_then(|item| item.rsplit_once('@'))
-        .ok_or_else(refused)?;
+    let (name, version) = item.and_then(|item| item.rsplit_once('@')).ok_or_else(refused)?;
     let version: i32 = version.parse().map_err(|_| refused())?;
     if !vocabulary_store::valid_name(name) || version < 1 {
         return Err(refused());
@@ -136,11 +133,7 @@ impl TrackerAdmin {
     }
 
     /// New value: the three fields checked here as the tables' `CHECK`s do, then one insert.
-    async fn add(
-        &self,
-        kind: Kind,
-        input: &BTreeMap<String, String>,
-    ) -> Result<InvokeOutcome, Error> {
+    async fn add(&self, kind: Kind, input: &BTreeMap<String, String>) -> Result<InvokeOutcome, Error> {
         let name = name_input(input, FIELD_NAME, "Name");
         let rest = edit_input(input);
         let (name, (description, position)) = match (name, rest) {
@@ -212,11 +205,7 @@ fn state(archived: bool) -> Cell {
 
 /// One panel's table: the rows in the order given (`position, name`), every count a cell (0 when no
 /// item holds the value). The panel's meta is the mockup's "n of cap (archived rows count)".
-pub(crate) fn vocabulary_body(
-    kind: Kind,
-    values: &[ValueRow],
-    counts: &HashMap<String, i64>,
-) -> PanelBody {
+pub(crate) fn vocabulary_body(kind: Kind, values: &[ValueRow], counts: &HashMap<String, i64>) -> PanelBody {
     let rows = values
         .iter()
         .map(|v| Row {
@@ -225,10 +214,7 @@ pub(crate) fn vocabulary_body(
                 cell(CellKind::Mono, v.name.clone()),
                 cell(CellKind::Text, v.description.clone()),
                 cell(CellKind::Number, v.position.to_string()),
-                cell(
-                    CellKind::Number,
-                    counts.get(&v.name).copied().unwrap_or(0).to_string(),
-                ),
+                cell(CellKind::Number, counts.get(&v.name).copied().unwrap_or(0).to_string()),
                 state(v.archived),
             ],
             highlight: false,
@@ -261,11 +247,7 @@ pub(crate) fn vocabulary_body(
         item_noun: Some(noun(kind)),
     };
     PanelBody {
-        meta: Some(format!(
-            "{} of {} (archived rows count)",
-            values.len(),
-            kind.cap()
-        )),
+        meta: Some(format!("{} of {} (archived rows count)", values.len(), kind.cap())),
         ..PanelBody::new(Primitive::DataTable(table))
     }
 }
@@ -330,9 +312,7 @@ impl Provider for TrackerAdmin {
             TYPES => self.vocabulary_panel(Kind::Type).await,
             FLAGS => self.vocabulary_panel(Kind::Flag).await,
             PRIORITIES => self.vocabulary_panel(Kind::Priority).await,
-            other => Err(Error::not_found(format!(
-                "{MODULE} has no contribution {other:?}"
-            ))),
+            other => Err(Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
         }
     }
 
@@ -348,10 +328,7 @@ impl Provider for TrackerAdmin {
             )));
         }
         let Some((verb, kind)) = parse_action(&req.action) else {
-            return Err(Error::not_found(format!(
-                "{MODULE} has no action {:?}",
-                req.action
-            )));
+            return Err(Error::not_found(format!("{MODULE} has no action {:?}", req.action)));
         };
         if verb == Verb::Add {
             return self.add(kind, &req.input).await;
@@ -370,18 +347,10 @@ impl Provider for TrackerAdmin {
                     Ok(parsed) => parsed,
                     Err(errors) => return Ok(InvokeOutcome::FieldErrors(errors)),
                 };
-                vocabulary_store::edit(&self.pipe, kind, &name, version, &description, position)
-                    .await
+                vocabulary_store::edit(&self.pipe, kind, &name, version, &description, position).await
             }
             Verb::Archive | Verb::Unarchive => {
-                vocabulary_store::set_archived(
-                    &self.pipe,
-                    kind,
-                    &name,
-                    version,
-                    verb == Verb::Archive,
-                )
-                .await
+                vocabulary_store::set_archived(&self.pipe, kind, &name, version, verb == Verb::Archive).await
             }
             Verb::Delete => vocabulary_store::delete(&self.pipe, kind, &name, version).await,
             Verb::Rename => {
@@ -499,10 +468,7 @@ fn moved(n: i64) -> String {
 /// stale version a `Conflict`, a timed-out remap Unavailable, a rename cut off part way an
 /// Unavailable naming the steps that finish it. A database error or an unexpected status is
 /// logged and answered without its text.
-pub(crate) fn answer(
-    t: &Target<'_>,
-    result: Result<Outcome, pgpipe::Error>,
-) -> Result<InvokeOutcome, Error> {
+pub(crate) fn answer(t: &Target<'_>, result: Result<Outcome, pgpipe::Error>) -> Result<InvokeOutcome, Error> {
     let (kind, name, verb) = (t.kind.as_str(), t.name, t.verb.as_str());
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -541,9 +507,7 @@ pub(crate) fn answer(
                 _ => format!("{name} is unchanged"),
             },
         }),
-        Outcome::InUse => {
-            refuse("Delete refused: items still hold this value. Remap them first.".to_string())
-        }
+        Outcome::InUse => refuse("Delete refused: items still hold this value. Remap them first.".to_string()),
         Outcome::Live => refuse("Archive it first.".to_string()),
         Outcome::NotArchived => refuse(format!("Archive {name} first.")),
         Outcome::BadTarget => refuse(match t.kind {
@@ -624,11 +588,7 @@ fn field_error(key: &str, msg: String) -> BTreeMap<String, String> {
 }
 
 /// A value name, refused as the tables' name `CHECK` refuses it.
-fn name_input(
-    raw: &BTreeMap<String, String>,
-    key: &str,
-    label: &str,
-) -> Result<String, BTreeMap<String, String>> {
+fn name_input(raw: &BTreeMap<String, String>, key: &str, label: &str) -> Result<String, BTreeMap<String, String>> {
     match input(raw, key) {
         "" => Err(field_error(key, format!("{label} is required"))),
         name if vocabulary_store::valid_name(name) => Ok(name.to_string()),
@@ -659,11 +619,7 @@ fn edit_input(raw: &BTreeMap<String, String>) -> Result<(String, i16), BTreeMap<
             if position.is_none() {
                 errors.insert(
                     FIELD_POSITION.to_string(),
-                    format!(
-                        "Position must be a whole number from {} to {}",
-                        i16::MIN,
-                        i16::MAX
-                    ),
+                    format!("Position must be a whole number from {} to {}", i16::MIN, i16::MAX),
                 );
             }
             Err(errors)
@@ -673,10 +629,7 @@ fn edit_input(raw: &BTreeMap<String, String>) -> Result<(String, i16), BTreeMap<
 
 /// The Remap target: a value name, or [`NO_TARGET`] (sent to the store as empty) for a flag or a
 /// priority. Whether the value is live is the store's check.
-fn remap_target(
-    kind: Kind,
-    raw: &BTreeMap<String, String>,
-) -> Result<String, BTreeMap<String, String>> {
+fn remap_target(kind: Kind, raw: &BTreeMap<String, String>) -> Result<String, BTreeMap<String, String>> {
     match input(raw, FIELD_TARGET) {
         "" => Err(field_error(FIELD_TARGET, "Pick a value".to_string())),
         NO_TARGET if kind == Kind::Type => Err(field_error(
@@ -703,13 +656,7 @@ fn field(key: &str, label: &str, kind: FieldKind, required: bool) -> Field {
     }
 }
 
-fn form(
-    title: String,
-    fields: Vec<Field>,
-    submit: &str,
-    revision: Option<i32>,
-    note: Option<String>,
-) -> FormSpec {
+fn form(title: String, fields: Vec<Field>, submit: &str, revision: Option<i32>, note: Option<String>) -> FormSpec {
     FormSpec {
         fields,
         hidden: BTreeMap::new(),
@@ -735,10 +682,7 @@ fn name_field(key: &str, label: &str) -> Field {
 
 fn description_field(default: Option<&str>) -> Field {
     Field {
-        help: Some(format!(
-            "At most {} bytes.",
-            vocabulary_store::MAX_DESCRIPTION_BYTES
-        )),
+        help: Some(format!("At most {} bytes.", vocabulary_store::MAX_DESCRIPTION_BYTES)),
         default: default.map(str::to_string),
         ..field(FIELD_DESCRIPTION, "Description", FieldKind::String, false)
     }
@@ -772,10 +716,7 @@ pub(crate) fn add_form(kind: Kind) -> FormSpec {
 pub(crate) fn edit_form(row: &ValueRow, version: i32) -> FormSpec {
     form(
         format!("Edit {}", row.name),
-        vec![
-            description_field(Some(&row.description)),
-            position_field(row.position),
-        ],
+        vec![description_field(Some(&row.description)), position_field(row.position)],
         "Save",
         Some(version),
         None,
@@ -860,24 +801,23 @@ fn row_verbs(archived: bool) -> &'static [Verb] {
 /// Every write of the page, Operator only. Each row action is `prepare: true`: its modal is
 /// built from the row's item, so the declared spec only fixes the variant.
 fn actions() -> Vec<ActionDecl> {
-    let action =
-        |verb: Verb, kind: Kind, label: &str, icon: &str, order: i32, then: Then| ActionDecl {
-            id: action_id(verb, kind),
-            point: ActionPoint::TableRow(panel_of(kind).to_string()),
-            label: label.to_string(),
-            icon: icon.to_string(),
-            order,
-            danger: false,
-            multi: false,
-            min_role: Role::Operator,
-            then,
-            implemented: true,
-            emphasis: Emphasis::Default,
-            trailing_icon: false,
-            icon_only: false,
-            when_empty: false,
-            prepare: true,
-        };
+    let action = |verb: Verb, kind: Kind, label: &str, icon: &str, order: i32, then: Then| ActionDecl {
+        id: action_id(verb, kind),
+        point: ActionPoint::TableRow(panel_of(kind).to_string()),
+        label: label.to_string(),
+        icon: icon.to_string(),
+        order,
+        danger: false,
+        multi: false,
+        min_role: Role::Operator,
+        then,
+        implemented: true,
+        emphasis: Emphasis::Default,
+        trailing_icon: false,
+        icon_only: false,
+        when_empty: false,
+        prepare: true,
+    };
     Kind::ALL
         .into_iter()
         .flat_map(|kind| {
@@ -887,14 +827,7 @@ fn actions() -> Vec<ActionDecl> {
                     emphasis: Emphasis::Primary,
                     when_empty: true,
                     prepare: false,
-                    ..action(
-                        Verb::Add,
-                        kind,
-                        "New value",
-                        "plus",
-                        10,
-                        Then::Form(add_form(kind)),
-                    )
+                    ..action(Verb::Add, kind, "New value", "plus", 10, Then::Form(add_form(kind)))
                 },
                 action(
                     Verb::Edit,

@@ -121,10 +121,7 @@ impl Store {
         Ok(true)
     }
 
-    pub(crate) async fn active_pat_by_hash(
-        &self,
-        secret_hash: &[u8],
-    ) -> Result<Option<ActivePat>, sqlx::Error> {
+    pub(crate) async fn active_pat_by_hash(&self, secret_hash: &[u8]) -> Result<Option<ActivePat>, sqlx::Error> {
         let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
             "SELECT id::text, user_id::text, scope_access, scope_resource \
                FROM accounts.personal_access_tokens \
@@ -146,12 +143,11 @@ impl Store {
         conn: &mut PgConnection,
         user_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT display_name, discriminator FROM accounts.users WHERE id = $1::uuid FOR KEY SHARE",
-        )
-        .bind(user_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT display_name, discriminator FROM accounts.users WHERE id = $1::uuid FOR KEY SHARE")
+                .bind(user_id)
+                .fetch_optional(&mut *conn)
+                .await?;
         Ok(row.map(|(display_name, discriminator)| render_handle(&display_name, &discriminator)))
     }
 

@@ -204,12 +204,20 @@ pub(crate) struct BranchesPage {
 
 /// The bar width in pixels of a count: none for 0, growing with the count's magnitude up to 60.
 fn bar(count: usize) -> u32 {
-    if count == 0 { 0 } else { (3 + 8 * count.ilog2()).min(60) }
+    if count == 0 {
+        0
+    } else {
+        (3 + 8 * count.ilog2()).min(60)
+    }
 }
 
 /// `count` as the page shows it: "23", or "23+" over a cut listing, which may hold more.
 fn counted(count: usize, cut: bool) -> String {
-    if cut { format!("{count}+") } else { count.to_string() }
+    if cut {
+        format!("{count}+")
+    } else {
+        count.to_string()
+    }
 }
 
 /// The branches list at `base` filtered by `query`, on segment `show`, from its `from`th branch.
@@ -224,7 +232,11 @@ fn branches_href(base: &str, query: &str, show: Show, from: usize) -> String {
     if from > 0 {
         params.push(format!("from={from}"));
     }
-    if params.is_empty() { base.to_string() } else { format!("{base}?{}", params.join("&")) }
+    if params.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", params.join("&"))
+    }
 }
 
 /// The branches page; ahead/behind are "since fork" (D11 Q15) and absent for a branch not forked
@@ -256,7 +268,12 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
                 (String::new(), String::new())
             } else {
                 (
-                    format!("{}/compare?base={}&head={}", repo.href, query_value(&default.name), query_value(name)),
+                    format!(
+                        "{}/compare?base={}&head={}",
+                        repo.href,
+                        query_value(&default.name),
+                        query_value(name)
+                    ),
                     format!("{}/mr/new?head={}", repo.href, query_value(name)),
                 )
             };
@@ -308,9 +325,22 @@ pub(crate) fn branches(input: BranchesInput<'_>) -> BranchesPage {
             on: segment == show,
         })
         .collect();
-    let previous = (from > 0).then(|| branches_href(&base, query, show, from.saturating_sub(crate::pages_history::BRANCH_PAGE)));
-    let next = (from.saturating_add(rows.len()) < total)
-        .then(|| branches_href(&base, query, show, from.saturating_add(crate::pages_history::BRANCH_PAGE)));
+    let previous = (from > 0).then(|| {
+        branches_href(
+            &base,
+            query,
+            show,
+            from.saturating_sub(crate::pages_history::BRANCH_PAGE),
+        )
+    });
+    let next = (from.saturating_add(rows.len()) < total).then(|| {
+        branches_href(
+            &base,
+            query,
+            show,
+            from.saturating_add(crate::pages_history::BRANCH_PAGE),
+        )
+    });
     BranchesPage {
         title: "Branches",
         tab: "branches",

@@ -1,5 +1,5 @@
-use serde::Serialize;
 use super::*;
+use serde::Serialize;
 
 // ---- WorkQueue ----
 
@@ -63,11 +63,13 @@ pub(super) fn queue(q: &controlplane::WorkQueue, ctx: &Ctx<'_>) -> QueueView {
         .map(|it| {
             let state_tone = status_tone(&it.state);
             let attempts = (0..ATTEMPT_SQUARES)
-                .map(|i| match (i < it.attempts, state_tone == "ok" && i + 1 == it.attempts) {
-                    (true, true) => "ok",
-                    (true, false) => "f",
-                    (false, _) => "",
-                })
+                .map(
+                    |i| match (i < it.attempts, state_tone == "ok" && i + 1 == it.attempts) {
+                        (true, true) => "ok",
+                        (true, false) => "f",
+                        (false, _) => "",
+                    },
+                )
                 .collect();
             let actions = it
                 .actions
@@ -96,7 +98,11 @@ pub(super) fn queue(q: &controlplane::WorkQueue, ctx: &Ctx<'_>) -> QueueView {
                 attempts_title: format!("{} attempts", it.attempts),
                 next_attempt: it.next_attempt_at.clone(),
                 last_error: it.last_error.clone(),
-                error_color: if state_tone == "err" { "var(--err)" } else { "var(--text-2)" },
+                error_color: if state_tone == "err" {
+                    "var(--err)"
+                } else {
+                    "var(--text-2)"
+                },
                 payload: it.payload_preview.clone(),
                 actions,
             }
@@ -133,7 +139,11 @@ pub(super) fn queue(q: &controlplane::WorkQueue, ctx: &Ctx<'_>) -> QueueView {
         foot: !items.is_empty() || q.page.next_cursor.is_some(),
         total: total.trim_end().to_string(),
         size: q.page.size,
-        next_url: q.page.next_cursor.as_deref().map(|c| with_param(ctx.path, ctx.query, QUERY_CURSOR, Some(c))),
+        next_url: q
+            .page
+            .next_cursor
+            .as_deref()
+            .map(|c| with_param(ctx.path, ctx.query, QUERY_CURSOR, Some(c))),
         page_label: page_label(&q.page, ctx),
         items,
     }

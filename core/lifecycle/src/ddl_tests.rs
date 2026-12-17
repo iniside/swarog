@@ -49,10 +49,13 @@ impl Schema {
     /// Callers must have ended any open transaction touching the schema first:
     /// `DROP SCHEMA` would otherwise wait on its locks.
     async fn cleanup(&self, pool: &PgPool) {
-        sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name)))
-            .execute(pool)
-            .await
-            .expect("drop test schema");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP SCHEMA IF EXISTS {} CASCADE",
+            self.name
+        )))
+        .execute(pool)
+        .await
+        .expect("drop test schema");
     }
 
     /// The module-shaped DDL under test: a table, a trigger function, an index
@@ -123,10 +126,13 @@ impl Schema {
     /// on the table until the returned transaction ends.
     async fn open_writer(&self, pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
         let mut tx = pool.begin().await.expect("begin writer tx");
-        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {} (id) VALUES (1)", self.table())))
-            .execute(&mut *tx)
-            .await
-            .expect("uncommitted insert");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {} (id) VALUES (1)",
+            self.table()
+        )))
+        .execute(&mut *tx)
+        .await
+        .expect("uncommitted insert");
         tx
     }
 }
@@ -171,11 +177,13 @@ async fn steady_state_run_takes_no_table_lock() {
         .execute(&mut *raw)
         .await
         .unwrap();
-    let raw_err = bounded(sqlx::query(sqlx::AssertSqlSafe(format!(
-        "CREATE INDEX IF NOT EXISTS t_v_idx ON {} (v)",
-        schema.table()
-    )))
-    .execute(&mut *raw))
+    let raw_err = bounded(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE INDEX IF NOT EXISTS t_v_idx ON {} (v)",
+            schema.table()
+        )))
+        .execute(&mut *raw),
+    )
     .await
     .expect_err("raw CREATE INDEX IF NOT EXISTS must wait on the open writer");
     assert!(
@@ -235,9 +243,7 @@ async fn concurrent_first_creation_all_succeed() {
     };
     let schema = Schema::fresh(&pool, "race").await;
 
-    let runs: Vec<_> = (0..8)
-        .map(|_| tokio::spawn(schema.spec(&pool).run()))
-        .collect();
+    let runs: Vec<_> = (0..8).map(|_| tokio::spawn(schema.spec(&pool).run())).collect();
     for run in runs {
         bounded(run).await.unwrap().unwrap();
     }
@@ -259,10 +265,7 @@ async fn sql_step_lock_wait_is_bounded_and_named() {
     bounded(schema.spec(&pool).run()).await.unwrap();
 
     let writer = schema.open_writer(&pool).await;
-    let lock_sql = leak(format!(
-        "LOCK TABLE {} IN ACCESS EXCLUSIVE MODE",
-        schema.table()
-    ));
+    let lock_sql = leak(format!("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE", schema.table()));
     let err = bounded(Ddl::new(&pool).sql(lock_sql).run_with_lock_timeout("300ms"))
         .await
         .expect_err("the lock wait must fail, not hang");
@@ -292,21 +295,14 @@ async fn advisory_lock_wait_is_bounded_and_named() {
 
     // A dedicated connection: dropping it on a panic closes the session and
     // releases the lock, which a pooled connection would not.
-    let mut holder = PgConnection::connect(&testdb::dsn())
-        .await
-        .expect("holder connection");
+    let mut holder = PgConnection::connect(&testdb::dsn()).await.expect("holder connection");
     sqlx::query("SELECT pg_advisory_lock($1)")
         .bind(DDL_LOCK_KEY)
         .execute(&mut holder)
         .await
         .expect("hold DDL lock key");
 
-    let result = bounded(
-        Ddl::new(&pool)
-            .sql("SELECT 1")
-            .run_with_lock_timeout("300ms"),
-    )
-    .await;
+    let result = bounded(Ddl::new(&pool).sql("SELECT 1").run_with_lock_timeout("300ms")).await;
 
     sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(DDL_LOCK_KEY)
@@ -319,9 +315,7 @@ async fn advisory_lock_wait_is_bounded_and_named() {
     let msg = format!("{err:#}");
     assert!(has_lock_timeout_code(&err), "no 55P03 in chain: {msg}");
     assert!(
-        msg.contains(&format!(
-            "lock not acquired within 300ms at {ADVISORY_LOCK_STEP}"
-        )),
+        msg.contains(&format!("lock not acquired within 300ms at {ADVISORY_LOCK_STEP}")),
         "missing advisory step label: {msg}"
     );
 
@@ -403,10 +397,7 @@ async fn unqualified_index_name_panics() {
 #[tokio::test]
 async fn partial_unique_index_form_is_accepted() {
     let ddl = Ddl::new(&lazy_pool().await)
-        .index(
-            "s.u_idx",
-            "CREATE UNIQUE INDEX u_idx ON s.t (v) WHERE v > 0",
-        )
+        .index("s.u_idx", "CREATE UNIQUE INDEX u_idx ON s.t (v) WHERE v > 0")
         .index(
             "s.m_idx",
             "create unique\n    index   m_idx\n  on s.t (v)\n WHERE v > 0",

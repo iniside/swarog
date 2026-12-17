@@ -21,8 +21,16 @@ fn caller(base: &str) -> TempDir {
     let dir = TempDir::new();
     let store = dir.store();
     store.save_profile("me", &profile(base)).unwrap();
-    store.save_settings(&Settings { default_profile: Some("me".into()) }).unwrap();
-    let tokens = Tokens { access_token: "access".into(), refresh_token: Some("refresh".into()), expires_at: auth::now_secs() + 900 };
+    store
+        .save_settings(&Settings {
+            default_profile: Some("me".into()),
+        })
+        .unwrap();
+    let tokens = Tokens {
+        access_token: "access".into(),
+        refresh_token: Some("refresh".into()),
+        expires_at: auth::now_secs() + 900,
+    };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
     dir
 }
@@ -40,7 +48,14 @@ fn file_of(dir: &TempDir, session: &str) -> Vec<Held> {
 }
 
 fn hold(dir: &TempDir, session: &str, claims: &[(&str, &str, u64)]) {
-    let claims = claims.iter().map(|(key, token, expires_at)| Held { key: key.to_string(), token: token.to_string(), expires_at: *expires_at }).collect();
+    let claims = claims
+        .iter()
+        .map(|(key, token, expires_at)| Held {
+            key: key.to_string(),
+            token: token.to_string(),
+            expires_at: *expires_at,
+        })
+        .collect();
     write_json(&dir.store().claim_path("me", session), &ClaimFile { claims }).unwrap();
 }
 
@@ -74,8 +89,18 @@ fn claim_posts_and_keeps_the_token_in_the_session_file() {
     assert_eq!(out.trim(), format!("claimed TRK-5 for Boss#0001 until {LIVE}"));
     let (line, body) = next(&seen);
     assert_eq!(line, "POST /tracker/items/TRK-5/claim HTTP/1.1");
-    assert_eq!(body, json!({ "claimed_for": "Boss#0001", "model": "opus", "ttl_secs": 600 }));
-    assert_eq!(file_of(&dir, "s-1"), vec![Held { key: "TRK-5".into(), token: TOKEN_A.into(), expires_at: live() }]);
+    assert_eq!(
+        body,
+        json!({ "claimed_for": "Boss#0001", "model": "opus", "ttl_secs": 600 })
+    );
+    assert_eq!(
+        file_of(&dir, "s-1"),
+        vec![Held {
+            key: "TRK-5".into(),
+            token: TOKEN_A.into(),
+            expires_at: live()
+        }]
+    );
 }
 
 #[test]
@@ -86,7 +111,10 @@ fn claim_whose_token_is_not_kept_still_prints_it() {
     let env = env(&dir, &[("TRACKER_SESSION_ID", "s-1")]);
     let (code, _, err) = run(&env, &["claim", "TRK-5"]);
     assert_eq!(code, crate::EXIT_FAILED);
-    assert!(err.contains("server holds the claim on TRK-5") && err.contains(TOKEN_A), "{err}");
+    assert!(
+        err.contains("server holds the claim on TRK-5") && err.contains(TOKEN_A),
+        "{err}"
+    );
     let (code, out, _) = run(&env, &["--json", "claim", "TRK-5"]);
     assert_eq!(code, crate::EXIT_FAILED);
     let error: Value = serde_json::from_str(&out).unwrap();
@@ -117,18 +145,49 @@ fn claim_without_a_session_key_refuses_before_calling() {
 fn two_sessions_keep_separate_files() {
     let (base, seen) = stub(vec![(200, CLAIM_ANSWER), (200, CLAIM_ANSWER_B), (200, ITEM_RELEASED)]);
     let dir = caller(&base);
-    assert_eq!(run(&env(&dir, &[("CODEX_THREAD_ID", "codex-1")]), &["claim", "TRK-5"]).0, 0);
-    assert_eq!(run(&env(&dir, &[("CLAUDE_CODE_SESSION_ID", "claude-1")]), &["claim", "TRK-6"]).0, 0);
-    assert_eq!(file_of(&dir, "codex-1").iter().map(|held| held.key.as_str()).collect::<Vec<_>>(), ["TRK-5"]);
-    assert_eq!(file_of(&dir, "claude-1").iter().map(|held| held.key.as_str()).collect::<Vec<_>>(), ["TRK-6"]);
+    assert_eq!(
+        run(&env(&dir, &[("CODEX_THREAD_ID", "codex-1")]), &["claim", "TRK-5"]).0,
+        0
+    );
+    assert_eq!(
+        run(
+            &env(&dir, &[("CLAUDE_CODE_SESSION_ID", "claude-1")]),
+            &["claim", "TRK-6"]
+        )
+        .0,
+        0
+    );
+    assert_eq!(
+        file_of(&dir, "codex-1")
+            .iter()
+            .map(|held| held.key.as_str())
+            .collect::<Vec<_>>(),
+        ["TRK-5"]
+    );
+    assert_eq!(
+        file_of(&dir, "claude-1")
+            .iter()
+            .map(|held| held.key.as_str())
+            .collect::<Vec<_>>(),
+        ["TRK-6"]
+    );
     // Codex inside Claude Code: CODEX_THREAD_ID picks the Codex file, whose one claim is TRK-5.
-    let nested = env(&dir, &[("CODEX_THREAD_ID", "codex-1"), ("CLAUDE_CODE_SESSION_ID", "claude-1")]);
+    let nested = env(
+        &dir,
+        &[("CODEX_THREAD_ID", "codex-1"), ("CLAUDE_CODE_SESSION_ID", "claude-1")],
+    );
     let (code, out, err) = run(&nested, &["unclaim"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim(), "unclaimed TRK-5");
     next(&seen);
     next(&seen);
-    assert_eq!(next(&seen), ("POST /tracker/items/TRK-5/unclaim HTTP/1.1".into(), json!({ "token": TOKEN_A })));
+    assert_eq!(
+        next(&seen),
+        (
+            "POST /tracker/items/TRK-5/unclaim HTTP/1.1".into(),
+            json!({ "token": TOKEN_A })
+        )
+    );
     assert!(file_of(&dir, "codex-1").is_empty());
     assert_eq!(file_of(&dir, "claude-1").len(), 1);
 }
@@ -143,7 +202,10 @@ fn several_live_claims_refuse_and_name_the_flag() {
     for command in ["unclaim", "renew"] {
         let (code, _, err) = run(&env(&dir, &[("TRACKER_SESSION_ID", "s-1")]), &[command]);
         assert_eq!(code, crate::EXIT_USAGE, "{command}");
-        assert!(err.contains("2 live claims") && err.contains("--claim"), "{command}: {err}");
+        assert!(
+            err.contains("2 live claims") && err.contains("--claim"),
+            "{command}: {err}"
+        );
     }
 }
 
@@ -169,8 +231,17 @@ fn the_flag_beats_the_env_and_finds_a_lapsed_token() {
     let (code, out, err) = run(&env, &["renew", "--claim", "TRK-5", "--ttl", "900"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim(), "renewed TRK-5 until 2099-06-01T00:00:00Z");
-    assert_eq!(next(&seen), ("POST /tracker/items/TRK-5/renew HTTP/1.1".into(), json!({ "token": TOKEN_A, "ttl_secs": 900 })));
-    assert_eq!(file_of(&dir, "s-1")[0].expires_at, rfc3339_secs("2099-06-01T00:00:00Z").unwrap());
+    assert_eq!(
+        next(&seen),
+        (
+            "POST /tracker/items/TRK-5/renew HTTP/1.1".into(),
+            json!({ "token": TOKEN_A, "ttl_secs": 900 })
+        )
+    );
+    assert_eq!(
+        file_of(&dir, "s-1")[0].expires_at,
+        rfc3339_secs("2099-06-01T00:00:00Z").unwrap()
+    );
 }
 
 #[test]
@@ -189,7 +260,13 @@ fn unclaim_of_a_key_no_file_holds_sends_no_token() {
     let (base, seen) = stub(vec![(200, ITEM_RELEASED)]);
     let dir = caller(&base);
     assert_eq!(run(&dir.env(), &["unclaim", "--claim", "TRK-9"]).0, 0);
-    assert_eq!(next(&seen), ("POST /tracker/items/TRK-9/unclaim HTTP/1.1".into(), json!({ "token": "" })));
+    assert_eq!(
+        next(&seen),
+        (
+            "POST /tracker/items/TRK-9/unclaim HTTP/1.1".into(),
+            json!({ "token": "" })
+        )
+    );
 }
 
 #[test]
@@ -203,7 +280,10 @@ fn renew_of_a_key_no_file_holds_refuses_before_calling() {
 
 #[test]
 fn a_conflict_is_shown_verbatim_and_keeps_the_entry() {
-    let messages = ["token: not the item's claim token", "tracker: the item holds an unlapsed claim"];
+    let messages = [
+        "token: not the item's claim token",
+        "tracker: the item holds an unlapsed claim",
+    ];
     for message in messages {
         let (base, _seen) = stub(vec![(409, message), (409, message)]);
         let dir = caller(&base);
@@ -213,7 +293,10 @@ fn a_conflict_is_shown_verbatim_and_keeps_the_entry() {
         assert_eq!((code, out.as_str(), err.trim()), (crate::EXIT_FAILED, "", message));
         let (code, out, _) = run(&env, &["--json", "renew"]);
         assert_eq!(code, crate::EXIT_FAILED);
-        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({ "error": { "status": 409, "message": message } }));
+        assert_eq!(
+            serde_json::from_str::<Value>(&out).unwrap(),
+            json!({ "error": { "status": 409, "message": message } })
+        );
         assert_eq!(file_of(&dir, "s-1").len(), 1);
     }
 }
@@ -225,11 +308,23 @@ fn ready_resolves_the_project_once_and_caches_it() {
     let (code, out, err) = run(&dir.env(), &["ready", "--project", "TRK", "--limit", "5"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out.trim(), "TRK-5  high  open  Fix it");
-    assert_eq!(next(&seen), ("POST /tracker/projects/list HTTP/1.1".into(), json!({ "cursor": "", "limit": 0 })));
-    let ready = ("POST /tracker/projects/0b0b0b0b-0000-4000-8000-000000000001/items/ready HTTP/1.1".to_string(), json!({ "limit": 5 }));
+    assert_eq!(
+        next(&seen),
+        (
+            "POST /tracker/projects/list HTTP/1.1".into(),
+            json!({ "cursor": "", "limit": 0 })
+        )
+    );
+    let ready = (
+        "POST /tracker/projects/0b0b0b0b-0000-4000-8000-000000000001/items/ready HTTP/1.1".to_string(),
+        json!({ "limit": 5 }),
+    );
     assert_eq!(next(&seen), ready);
     let mut stored = dir.store().profile("me").unwrap().unwrap();
-    assert_eq!(stored.projects.get("TRK").map(String::as_str), Some("0b0b0b0b-0000-4000-8000-000000000001"));
+    assert_eq!(
+        stored.projects.get("TRK").map(String::as_str),
+        Some("0b0b0b0b-0000-4000-8000-000000000001")
+    );
     stored.project = Some("TRK".into());
     dir.store().save_profile("me", &stored).unwrap();
     let (code, out, _) = run(&dir.env(), &["--json", "ready"]);
@@ -243,7 +338,9 @@ fn ready_resolves_a_stale_cached_project_again() {
     let (base, seen) = stub(vec![(404, "tracker: project not found"), (200, PROJECTS), (200, READY)]);
     let dir = caller(&base);
     let mut stored = profile(&base);
-    stored.projects.insert("TRK".into(), "dead0000-0000-4000-8000-000000000000".into());
+    stored
+        .projects
+        .insert("TRK".into(), "dead0000-0000-4000-8000-000000000000".into());
     dir.store().save_profile("me", &stored).unwrap();
     let (code, _, err) = run(&dir.env(), &["ready", "--project", "TRK"]);
     assert_eq!(code, 0, "{err}");
@@ -268,6 +365,15 @@ fn mine_posts_the_page_and_names_the_next_cursor() {
     let dir = caller(&base);
     let (code, out, err) = run(&dir.env(), &["mine", "--cursor", "c1", "--limit", "10"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(out.trim(), format!("TRK-5  in_progress  (claimed until {LIVE})  for Boss#0001\nmore: tracker mine --limit 10 --cursor c2"));
-    assert_eq!(next(&seen), ("POST /tracker/my-claims HTTP/1.1".into(), json!({ "cursor": "c1", "limit": 10 })));
+    assert_eq!(
+        out.trim(),
+        format!("TRK-5  in_progress  (claimed until {LIVE})  for Boss#0001\nmore: tracker mine --limit 10 --cursor c2")
+    );
+    assert_eq!(
+        next(&seen),
+        (
+            "POST /tracker/my-claims HTTP/1.1".into(),
+            json!({ "cursor": "c1", "limit": 10 })
+        )
+    );
 }

@@ -113,8 +113,16 @@ static SELECTED_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 
 /// One `KEYS_SQL` row: count of all keys, first key, then the matched key's columns, all
 /// `NULL` when nothing matches.
-type KeysTuple =
-    (i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>, Option<String>);
+type KeysTuple = (
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
 
 /// The first `limit` keys whose display key starts with `prefix` (every key when `None`) in
 /// `namespace, key` byte order, the count of all keys and the first key of all, in one
@@ -130,7 +138,14 @@ pub(crate) async fn keys(pool: &PgPool, prefix: Option<&str>, limit: i64) -> Res
     let rows = tuples
         .into_iter()
         .filter_map(|(_, _, namespace, key, value, revision, updated, by)| {
-            Some(KeyRow { namespace: namespace?, key: key?, value: value?, revision: revision?, updated: updated?, by })
+            Some(KeyRow {
+                namespace: namespace?,
+                key: key?,
+                value: value?,
+                revision: revision?,
+                updated: updated?,
+                by,
+            })
         })
         .collect();
     Ok(KeyPage { rows, total, first })
@@ -203,13 +218,35 @@ pub(crate) async fn selected(pool: &PgPool, id: Option<(&str, &str)>) -> Result<
         .fetch_all(pool)
         .await?;
     let Some(first) = tuples.first() else { return Ok(None) };
-    let (namespace, key, value, revision, updated, by) =
-        (first.0.clone(), first.1.clone(), first.2.clone(), first.3, first.4.clone(), first.5.clone());
+    let (namespace, key, value, revision, updated, by) = (
+        first.0.clone(),
+        first.1.clone(),
+        first.2.clone(),
+        first.3,
+        first.4.clone(),
+        first.5.clone(),
+    );
     let revisions = tuples
         .into_iter()
         .filter_map(|(_, _, _, _, _, _, revision, value, operation, by, at)| {
-            Some(Revision { revision: revision?, value, operation: operation?, by: by?, at: at? })
+            Some(Revision {
+                revision: revision?,
+                value,
+                operation: operation?,
+                by: by?,
+                at: at?,
+            })
         })
         .collect();
-    Ok(Some(Selected { row: KeyRow { namespace, key, value, revision, updated, by }, revisions }))
+    Ok(Some(Selected {
+        row: KeyRow {
+            namespace,
+            key,
+            value,
+            revision,
+            updated,
+            by,
+        },
+        revisions,
+    }))
 }

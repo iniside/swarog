@@ -8,14 +8,23 @@ const SECURE: bool = true;
 
 pub(super) async fn serve_web(svc: Arc<Service>, trusted: &str, limiter: Arc<httpmw::IpLimiter>) -> String {
     let trusted = httpmw::parse_cidrs(trusted).unwrap();
-    let hosted = web::Web::new(svc, SECURE, web::LoginLimiter::new(limiter, trusted), web::Flows::default()).unwrap();
+    let hosted = web::Web::new(
+        svc,
+        SECURE,
+        web::LoginLimiter::new(limiter, trusted),
+        web::Flows::default(),
+    )
+    .unwrap();
     let app = web::router(Arc::new(hosted));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     format!("http://{addr}")
 }
@@ -59,7 +68,10 @@ pub(super) fn has_attr(set_cookie: &str, attr: &str) -> bool {
 pub(super) fn assert_pages_security_headers(resp: &reqwest::Response) {
     let h = resp.headers();
     let get = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-    assert!(get("content-security-policy").contains("frame-ancestors 'none'"), "{h:?}");
+    assert!(
+        get("content-security-policy").contains("frame-ancestors 'none'"),
+        "{h:?}"
+    );
     assert_eq!(get("x-frame-options"), "DENY", "{h:?}");
     assert_eq!(get("x-content-type-options"), "nosniff", "{h:?}");
     assert_eq!(get("referrer-policy"), "no-referrer", "{h:?}");
@@ -72,16 +84,31 @@ pub(super) fn location(resp: &reqwest::Response) -> String {
 
 /// GETs the form and returns its login-CSRF token.
 pub(super) async fn login_csrf(base: &str) -> String {
-    let resp = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
+    let resp = client()
+        .get(format!("{base}/accounts/oidc/login"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(resp.status(), 200);
     cookie_value(&set_cookie(&resp, web::LOGIN_CSRF_COOKIE))
 }
 
-pub(super) async fn post_login(base: &str, csrf: &str, email: &str, password: &str, return_to: &str) -> reqwest::Response {
+pub(super) async fn post_login(
+    base: &str,
+    csrf: &str,
+    email: &str,
+    password: &str,
+    return_to: &str,
+) -> reqwest::Response {
     client()
         .post(format!("{base}/accounts/oidc/login"))
         .header("Cookie", format!("{}={csrf}", web::LOGIN_CSRF_COOKIE))
-        .form(&[("email", email), ("password", password), ("csrf", csrf), ("return_to", return_to)])
+        .form(&[
+            ("email", email),
+            ("password", password),
+            ("csrf", csrf),
+            ("return_to", return_to),
+        ])
         .send()
         .await
         .unwrap()
@@ -89,7 +116,11 @@ pub(super) async fn post_login(base: &str, csrf: &str, email: &str, password: &s
 
 pub(super) async fn registered(svc: &Service, tag: &str) -> (String, String) {
     let email = format!("hosted-{tag}-{}@test.local", suffix().to_ascii_lowercase());
-    let pid = svc.register(email.clone(), "pw".into(), "Hosted".into(), test_client()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "Hosted".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     (email, pid)
 }
 
@@ -135,7 +166,11 @@ async fn sign_in_landing_and_logout() {
     let (email, pid) = registered(&svc, "flow").await;
     let base = serve_default(svc.clone()).await;
 
-    let form = client().get(format!("{base}/accounts/oidc/login")).send().await.unwrap();
+    let form = client()
+        .get(format!("{base}/accounts/oidc/login"))
+        .send()
+        .await
+        .unwrap();
     let csrf_cookie = set_cookie(&form, web::LOGIN_CSRF_COOKIE);
     let headers = form.headers().clone();
     let csrf = cookie_value(&csrf_cookie);
@@ -180,11 +215,20 @@ async fn sign_in_landing_and_logout() {
     let after_logout = svc.store.browser_session(&token).await.unwrap();
     cleanup_user(&pool, &pid).await;
 
-    for attr in ["HttpOnly", "SameSite=Strict", "Path=/accounts/oidc", "Max-Age=600", "Secure"] {
+    for attr in [
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/accounts/oidc",
+        "Max-Age=600",
+        "Secure",
+    ] {
         assert!(has_attr(&csrf_cookie, attr), "{attr}: {csrf_cookie}");
     }
     let csp = headers.get("content-security-policy").unwrap().to_str().unwrap();
-    assert!(csp.contains("frame-ancestors 'none'") && !csp.contains("script-src"), "{csp}");
+    assert!(
+        csp.contains("frame-ancestors 'none'") && !csp.contains("script-src"),
+        "{csp}"
+    );
     // form-action would also bind the redirects after the POST, so the 303 to authorize
     // and the client's cross-origin redirect_uri would be blocked.
     assert!(!csp.contains("form-action"), "{csp}");
@@ -192,7 +236,13 @@ async fn sign_in_landing_and_logout() {
 
     assert_eq!(status, 303);
     assert_eq!(to, return_to, "a valid return_to keeps its query");
-    for attr in ["HttpOnly", "SameSite=Lax", "Path=/accounts/oidc", "Max-Age=43200", "Secure"] {
+    for attr in [
+        "HttpOnly",
+        "SameSite=Lax",
+        "Path=/accounts/oidc",
+        "Max-Age=43200",
+        "Secure",
+    ] {
         assert!(has_attr(&session_cookie, attr), "{attr}: {session_cookie}");
     }
     assert_eq!(as_bearer, None, "a browser session token is not an access token");
@@ -225,7 +275,13 @@ async fn a_reused_login_csrf_token_is_set_again() {
     assert_eq!(again.status(), 200);
     let reset = set_cookie(&again, web::LOGIN_CSRF_COOKIE);
     assert_eq!(cookie_value(&reset), csrf, "the browser's token is reused");
-    for attr in ["HttpOnly", "SameSite=Strict", "Path=/accounts/oidc", "Max-Age=600", "Secure"] {
+    for attr in [
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/accounts/oidc",
+        "Max-Age=600",
+        "Secure",
+    ] {
         assert!(has_attr(&reset, attr), "{attr}: {reset}");
     }
 }
@@ -244,8 +300,16 @@ async fn a_second_sign_in_ends_the_browsers_old_session() {
     let csrf = login_csrf(&base).await;
     let second = client()
         .post(format!("{base}/accounts/oidc/login"))
-        .header("Cookie", format!("{}={csrf}; {}={old}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE))
-        .form(&[("email", email.as_str()), ("password", "pw"), ("csrf", &csrf), ("return_to", "")])
+        .header(
+            "Cookie",
+            format!("{}={csrf}; {}={old}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE),
+        )
+        .form(&[
+            ("email", email.as_str()),
+            ("password", "pw"),
+            ("csrf", &csrf),
+            ("return_to", ""),
+        ])
         .send()
         .await
         .unwrap();
@@ -273,7 +337,10 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
     let base = serve_default(svc.clone()).await;
     let csrf = login_csrf(&base).await;
     let mut gate = pool.begin().await.unwrap();
-    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *gate).await.unwrap();
+    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
     sqlx::query("SELECT 1 FROM accounts.identities WHERE user_id = $1::uuid FOR UPDATE")
         .bind(&pid)
         .execute(&mut *gate)
@@ -284,8 +351,16 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
         tokio::spawn(async move {
             client()
                 .post(format!("{base}/accounts/oidc/login"))
-                .header("Cookie", format!("{}={csrf}; {}={held}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE))
-                .form(&[("email", email.as_str()), ("password", "pw"), ("csrf", csrf.as_str()), ("return_to", "")])
+                .header(
+                    "Cookie",
+                    format!("{}={csrf}; {}={held}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE),
+                )
+                .form(&[
+                    ("email", email.as_str()),
+                    ("password", "pw"),
+                    ("csrf", csrf.as_str()),
+                    ("return_to", ""),
+                ])
                 .send()
                 .await
                 .unwrap()
@@ -300,9 +375,11 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
     gate.commit().await.unwrap();
     let resp = login.await.unwrap();
     let status = resp.status();
-    let minted = resp.headers().get_all("set-cookie").iter().any(|v| {
-        v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE))
-    });
+    let minted = resp
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .any(|v| v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE)));
     let held_after = svc.store.browser_session(&held).await.unwrap().map(|s| s.user_id);
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts.browser_sessions WHERE user_id = $1::uuid")
         .bind(&pid)
@@ -318,7 +395,11 @@ async fn a_sign_in_refused_at_the_stamp_keeps_the_browsers_session() {
     );
     assert_eq!(status, 401);
     assert!(!minted, "a refused sign-in sets no session cookie");
-    assert_eq!(held_after, Some(other), "the session the browser held survives the refusal");
+    assert_eq!(
+        held_after,
+        Some(other),
+        "the session the browser held survives the refusal"
+    );
     assert_eq!(rows, 0, "the refused mint leaves no session");
 }
 
@@ -335,8 +416,16 @@ async fn bad_credentials_are_one_generic_error_and_csrf_is_required() {
     let held = svc.store.create_browser_session(&pid).await.unwrap().unwrap().token;
     let wrong = client()
         .post(format!("{base}/accounts/oidc/login"))
-        .header("Cookie", format!("{}={csrf}; {}={held}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE))
-        .form(&[("email", email.as_str()), ("password", "not-it"), ("csrf", csrf.as_str()), ("return_to", "")])
+        .header(
+            "Cookie",
+            format!("{}={csrf}; {}={held}", web::LOGIN_CSRF_COOKIE, web::SESSION_COOKIE),
+        )
+        .form(&[
+            ("email", email.as_str()),
+            ("password", "not-it"),
+            ("csrf", csrf.as_str()),
+            ("return_to", ""),
+        ])
         .send()
         .await
         .unwrap();
@@ -353,9 +442,11 @@ async fn bad_credentials_are_one_generic_error_and_csrf_is_required() {
         .await
         .unwrap();
     let forged_status = forged.status();
-    let forged_minted = forged.headers().get_all("set-cookie").iter().any(|v| {
-        v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE))
-    });
+    let forged_minted = forged
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .any(|v| v.to_str().unwrap().starts_with(&format!("{}=", web::SESSION_COOKIE)));
     let other = crate::store::new_token();
     let mismatched = client()
         .post(format!("{base}/accounts/oidc/login"))
@@ -404,19 +495,37 @@ async fn an_unsafe_return_to_lands_on_the_landing_page() {
 fn the_sign_in_bucket_runs_the_published_burst_and_refill_rate() {
     let ip: std::net::IpAddr = "203.0.113.9".parse().unwrap();
     let admitted = |limiter: &httpmw::IpLimiter, at: std::time::Instant| {
-        (0..accountsapi::LOGIN_LIMIT_BURST * 2).take_while(|_| limiter.allow_at(ip, at)).count()
+        (0..accountsapi::LOGIN_LIMIT_BURST * 2)
+            .take_while(|_| limiter.allow_at(ip, at))
+            .count()
     };
     let t0 = std::time::Instant::now();
     let rate = accountsapi::LOGIN_LIMIT_PER_SEC as usize;
 
     let limiter = crate::login_ip_limiter();
-    assert_eq!(admitted(&limiter, t0), accountsapi::LOGIN_LIMIT_BURST as usize, "the burst at t0");
-    assert_eq!(admitted(&limiter, t0 + std::time::Duration::from_secs(1)), rate, "one second's refill");
+    assert_eq!(
+        admitted(&limiter, t0),
+        accountsapi::LOGIN_LIMIT_BURST as usize,
+        "the burst at t0"
+    );
+    assert_eq!(
+        admitted(&limiter, t0 + std::time::Duration::from_secs(1)),
+        rate,
+        "one second's refill"
+    );
 
     let early = crate::login_ip_limiter();
-    assert_eq!(admitted(&early, t0), accountsapi::LOGIN_LIMIT_BURST as usize, "the burst at t0");
+    assert_eq!(
+        admitted(&early, t0),
+        accountsapi::LOGIN_LIMIT_BURST as usize,
+        "the burst at t0"
+    );
     let just_short = t0 + std::time::Duration::from_secs(1) - std::time::Duration::from_millis(1);
-    assert_eq!(admitted(&early, just_short), rate - 1, "a millisecond short of one second's refill");
+    assert_eq!(
+        admitted(&early, just_short),
+        rate - 1,
+        "a millisecond short of one second's refill"
+    );
 }
 
 /// Behind a trusted proxy each forwarded client gets its own limiter bucket; the proxy's
@@ -461,9 +570,16 @@ async fn the_epic_form_post_is_rate_limited() {
     };
     let first = post().await.unwrap();
     let second = post().await.unwrap();
-    let retry_after = second.headers().get("retry-after").map(|v| v.to_str().unwrap().to_string());
+    let retry_after = second
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().to_string());
 
-    assert_eq!(first.status(), 404, "admitted, then refused: Epic is not configured here");
+    assert_eq!(
+        first.status(),
+        404,
+        "admitted, then refused: Epic is not configured here"
+    );
     assert_eq!(second.status(), 429, "the bucket is empty");
     assert_eq!(retry_after.as_deref(), Some("1"));
 }

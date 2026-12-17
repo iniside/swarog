@@ -11,11 +11,11 @@ use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
 use crate::browse_pages::COUNT_BUDGET;
-use crate::history_pages::gather;
 use crate::gateway::review::{MergeRequest, MergeRequestView, Reviewer};
 use crate::gateway::LOCK_PAGE;
-use crate::lore::browse::{not_found, BrowseError, Repo};
+use crate::history_pages::gather;
 use crate::lock_rows::{changed, held, plural, Held, HeldRow};
+use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Diff, RevisionRef, DIFF_CAP};
 use crate::lore::RepositoryId;
 use crate::pages::encode_path;
@@ -46,7 +46,12 @@ pub(crate) enum Mergeability {
     /// `paths` the conflicting paths of this repository, each once, for display; `own` its conflicts, a conflict
     /// naming no path included; `linked` the conflicts hidden in linked content; `cut` when the diff had more
     /// entries than were read.
-    Conflicts { paths: Vec<String>, own: usize, linked: usize, cut: bool },
+    Conflicts {
+        paths: Vec<String>,
+        own: usize,
+        linked: usize,
+        cut: bool,
+    },
     Unknown(Unknown),
 }
 
@@ -54,7 +59,11 @@ impl Mergeability {
     /// The one place the box decides I8.
     pub(crate) fn of(diff: &Diff) -> Mergeability {
         if diff.conflicts.is_empty() && diff.hidden_conflicts == 0 {
-            return if diff.cut { Mergeability::Unknown(Unknown::Cut) } else { Mergeability::Clean };
+            return if diff.cut {
+                Mergeability::Unknown(Unknown::Cut)
+            } else {
+                Mergeability::Clean
+            };
         }
         let (mut paths, mut unnamed) = (Vec::<String>::new(), 0);
         for conflict in &diff.conflicts {
@@ -65,7 +74,12 @@ impl Mergeability {
             }
         }
         let own = paths.len() + unnamed;
-        Mergeability::Conflicts { paths, own, linked: diff.hidden_conflicts, cut: diff.cut }
+        Mergeability::Conflicts {
+            paths,
+            own,
+            linked: diff.hidden_conflicts,
+            cut: diff.cut,
+        }
     }
 }
 
@@ -89,12 +103,16 @@ pub(crate) struct Reads {
 /// text. Empty when a half is not a file with content, the merge of the text makes no conflict region, or the read
 /// fails.
 async fn kind_of(repo: &Repo<'_>, conflict: &DiffConflict) -> String {
-    let (Some(from), Some(to)) = (&conflict.change_from, &conflict.change_to) else { return String::new() };
+    let (Some(from), Some(to)) = (&conflict.change_from, &conflict.change_to) else {
+        return String::new();
+    };
     let file = NodeType::File as i32;
     if from.node_type != file || to.node_type != file {
         return String::new();
     }
-    let (Some(ours), Some(theirs)) = (from.content_to.clone(), to.content_to.clone()) else { return String::new() };
+    let (Some(ours), Some(theirs)) = (from.content_to.clone(), to.content_to.clone()) else {
+        return String::new();
+    };
     match repo.content_diff(ours, theirs, from.content_from.clone()).await {
         Ok(header) if header.binary => "binary · both sides changed".to_string(),
         Ok(header) if header.has_conflicts && header.conflict_count > 0 => {
@@ -116,7 +134,10 @@ async fn kinds(repo: &Repo<'_>, diff: &Diff, paths: &[String]) -> Vec<String> {
         .iter()
         .take(KIND_CAP)
         .map(|path| {
-            let conflict = diff.conflicts.iter().find(|conflict| conflict_path(conflict) == Some(path));
+            let conflict = diff
+                .conflicts
+                .iter()
+                .find(|conflict| conflict_path(conflict) == Some(path));
             async move {
                 match conflict {
                     Some(conflict) => kind_of(repo, conflict).await,
@@ -144,8 +165,12 @@ async fn mergeability(
     ends: &Ends,
 ) -> (Mergeability, Vec<String>, Option<HashSet<String>>) {
     let read = async {
-        let source = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
-        let target = ends.target.as_ref().ok_or_else(|| not_found("the target branch was not read"))?;
+        let source = unhex(&mr.source_head)
+            .ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+        let target = ends
+            .target
+            .as_ref()
+            .ok_or_else(|| not_found("the target branch was not read"))?;
         let repo = Repo::open(portal, session, repository, Instant::now()).await?;
         let diff = merge_diff(&repo, target.latest.clone(), Bytes::from(source)).await?;
         let mergeability = Mergeability::of(&diff);
@@ -169,7 +194,8 @@ async fn mergeability(
 /// The diff whose conflicts say whether `source` merges into the target branch whose head is `target`: from the target
 /// head to the source head, read as is (I8 is [`Mergeability::of`]).
 pub(crate) async fn merge_diff(repo: &Repo<'_>, target: Bytes, source: Bytes) -> Result<Diff, BrowseError> {
-    repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source)).await
+    repo.diff(RevisionRef::Signature(target), RevisionRef::Signature(source))
+        .await
 }
 
 /// The box's reads for `mr` with its branches `ends`, both at once, the locks kept to the paths the merge changes;
@@ -186,12 +212,21 @@ pub(crate) async fn read(
     if mr.state != "open" {
         return None;
     }
-    let ((mergeability, kinds, changed), locks) =
-        tokio::join!(
+    let ((mergeability, kinds, changed), locks) = tokio::join!(
         mergeability(portal, session, repository, mr, ends),
-        held(portal, session.map(|session| session.user_id.as_str()), bearer, &repository, ends.source.as_ref().map(|branch| branch.name.as_str())),
+        held(
+            portal,
+            session.map(|session| session.user_id.as_str()),
+            bearer,
+            &repository,
+            ends.source.as_ref().map(|branch| branch.name.as_str())
+        ),
     );
-    Some(Reads { mergeability, kinds, locks: locks.map(|held| held.on(changed.as_ref())) })
+    Some(Reads {
+        mergeability,
+        kinds,
+        locks: locks.map(|held| held.on(changed.as_ref())),
+    })
 }
 
 #[derive(Serialize)]
@@ -211,7 +246,8 @@ pub(crate) struct Gate {
 
 impl Gate {
     pub(crate) fn of(view: &MergeRequestView) -> Gate {
-        let active = !view.override_head.is_empty() && view.override_head.eq_ignore_ascii_case(&view.merge_request.source_head);
+        let active =
+            !view.override_head.is_empty() && view.override_head.eq_ignore_ascii_case(&view.merge_request.source_head);
         Gate {
             allowed: view.merge_allowed,
             blockers: view.merge_blockers.clone(),
@@ -292,13 +328,24 @@ pub(crate) struct Mergeable {
 impl From<Mergeability> for Mergeable {
     fn from(mergeability: Mergeability) -> Mergeable {
         match mergeability {
-            Mergeability::Clean => Mergeable { mergeable: "clean", ..Mergeable::default() },
-            Mergeability::Conflicts { paths, own, linked, cut } => {
+            Mergeability::Clean => Mergeable {
+                mergeable: "clean",
+                ..Mergeable::default()
+            },
+            Mergeability::Conflicts {
+                paths,
+                own,
+                linked,
+                cut,
+            } => {
                 let least = if cut { "At least " } else { "" };
                 let conflicts_text = if own == 0 {
                     format!("{least}{} in linked content", plural(linked, "conflict", "conflicts"))
                 } else if linked > 0 {
-                    format!("{least}{} conflicts, plus {linked} in linked content", plural(own, "file has", "files have"))
+                    format!(
+                        "{least}{} conflicts, plus {linked} in linked content",
+                        plural(own, "file has", "files have")
+                    )
                 } else {
                     format!("{least}{} conflicts", plural(own, "file has", "files have"))
                 };
@@ -307,14 +354,25 @@ impl From<Mergeability> for Mergeable {
                 } else {
                     format!("{least}{} changed on both sides.", plural(own, "file", "files"))
                 };
-                Mergeable { mergeable: "conflicts", unknown: "", conflicts: paths, kinds: Vec::new(), conflicts_text, both_sides }
+                Mergeable {
+                    mergeable: "conflicts",
+                    unknown: "",
+                    conflicts: paths,
+                    kinds: Vec::new(),
+                    conflicts_text,
+                    both_sides,
+                }
             }
             Mergeability::Unknown(why) => {
                 let unknown = match why {
                     Unknown::Cut => "cut",
                     Unknown::Failed => "failed",
                 };
-                Mergeable { mergeable: "unknown", unknown, ..Mergeable::default() }
+                Mergeable {
+                    mergeable: "unknown",
+                    unknown,
+                    ..Mergeable::default()
+                }
             }
         }
     }
@@ -322,7 +380,16 @@ impl From<Mergeability> for Mergeable {
 
 /// The words `lore branch merge` reads as its subcommand, not a branch (lore-client's `BranchMergeCommands` and
 /// clap's `help`); `lore branch switch` has no subcommand.
-const MERGE_SUBCOMMANDS: [&str; 8] = ["unresolve", "into", "start", "restart", "resolve", "abort", "conflicts", "help"];
+const MERGE_SUBCOMMANDS: [&str; 8] = [
+    "unresolve",
+    "into",
+    "start",
+    "restart",
+    "resolve",
+    "abort",
+    "conflicts",
+    "help",
+];
 
 /// Whether `word` is one argument, unquoted and unchanged, in sh, cmd.exe and PowerShell, and never an option or a
 /// subcommand: ASCII letters, digits and `/ . _ -`, not empty, with no leading `-` and none of [`MERGE_SUBCOMMANDS`].
@@ -330,7 +397,9 @@ fn shell_safe(word: &str) -> bool {
     !word.is_empty()
         && !word.starts_with('-')
         && !MERGE_SUBCOMMANDS.contains(&word)
-        && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
 }
 
 /// The merge commit message for merging `source` (already [`shell_safe`]): "Merge <source>: <title>", the title
@@ -340,11 +409,27 @@ fn shell_safe(word: &str) -> bool {
 fn merge_message(source: &str, title: &str) -> String {
     let kept: String = title
         .chars()
-        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')' | '#' | '+' | '=') { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | ',' | '(' | ')' | '#' | '+' | '=') {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect();
-    let title: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(72).collect();
+    let title: String = kept
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(72)
+        .collect();
     let title = title.trim_end();
-    if title.is_empty() { format!("Merge {source}") } else { format!("Merge {source}: {title}") }
+    if title.is_empty() {
+        format!("Merge {source}")
+    } else {
+        format!("Merge {source}: {title}")
+    }
 }
 
 fn command(text: String) -> Line {
@@ -358,23 +443,34 @@ fn command(text: String) -> Line {
 /// only safe characters and spaces.
 fn commands(mr: &MergeRequest, ends: &Ends, conflicts: bool) -> Vec<Line> {
     let (Some(source), Some(target)) = (&ends.source, &ends.target) else {
-        return vec![Line { text: "The branches could not be read right now.".to_string(), note: true }];
+        return vec![Line {
+            text: "The branches could not be read right now.".to_string(),
+            note: true,
+        }];
     };
     let (source, target) = (&source.name, &target.name);
     if !shell_safe(source) || !shell_safe(target) {
-        let named_like_a_subcommand = [source, target].iter().any(|name| MERGE_SUBCOMMANDS.contains(&name.as_str()));
+        let named_like_a_subcommand = [source, target]
+            .iter()
+            .any(|name| MERGE_SUBCOMMANDS.contains(&name.as_str()));
         let text = if named_like_a_subcommand {
             "A branch is named like a Lore client subcommand: write these commands by hand."
         } else {
             "Quote the branch names for your shell."
         };
-        return vec![Line { text: text.to_string(), note: true }];
+        return vec![Line {
+            text: text.to_string(),
+            note: true,
+        }];
     }
     if conflicts {
         return vec![
             command(format!("lore branch switch -- {source}")),
             command(format!("lore branch merge -- {target}")),
-            Line { text: "resolve the conflicts".to_string(), note: true },
+            Line {
+                text: "resolve the conflicts".to_string(),
+                note: true,
+            },
             command(format!("lore commit \"Merge {target}\"")),
             command("lore push".to_string()),
         ];
@@ -413,10 +509,18 @@ fn locked_detail(held: &[HeldRow], more: bool) -> String {
     };
     let verb = if one_holder { "holds" } else { "hold" };
     if held.len() == 1 && !more {
-        return format!("{who} {verb} a lock on a changed file. Ask them to release it; the merge push may wait on the lock.");
+        return format!(
+            "{who} {verb} a lock on a changed file. Ask them to release it; the merge push may wait on the lock."
+        );
     }
-    let count = if more { String::new() } else { format!("{} ", held.len()) };
-    format!("{who} {verb} locks on {count}changed files. Ask them to release them; the merge push may wait on the locks.")
+    let count = if more {
+        String::new()
+    } else {
+        format!("{} ", held.len())
+    };
+    format!(
+        "{who} {verb} locks on {count}changed files. Ask them to release them; the merge push may wait on the locks."
+    )
 }
 
 /// What the box draws for `mr` with its branches `ends`, its `reviewers` and `approvals` text, with `reads` for an open one; `when` writes
@@ -439,13 +543,21 @@ pub(crate) fn merge_box(
             .filter(|h| !h.is_empty())
             .collect()
     };
-    let (approved, stale, changes) = (handles("approved", true), handles("approved", false), handles("changes_requested", true));
+    let (approved, stale, changes) = (
+        handles("approved", true),
+        handles("approved", false),
+        handles("changes_requested", true),
+    );
     let change_requests: Vec<ChangeRequest> = reviewers
         .iter()
         .filter(|r| r.state == "changes_requested" && r.current)
         .filter(|r| !r.handle.is_empty() || !r.verdict_comment.trim().is_empty())
         .map(|r| ChangeRequest {
-            handle: if r.handle.is_empty() { "A reviewer".to_string() } else { r.handle.clone() },
+            handle: if r.handle.is_empty() {
+                "A reviewer".to_string()
+            } else {
+                r.handle.clone()
+            },
             comment: r.verdict_comment.trim().to_string(),
         })
         .collect();
@@ -458,7 +570,11 @@ pub(crate) fn merge_box(
         .collect();
     let changes_requested = reviewers.iter().any(|r| r.state == "changes_requested" && r.current);
     let overridden = gate.overridden.as_ref().map(|reason| {
-        let who = if changes.is_empty() { "a reviewer".to_string() } else { changes.join(", ") };
+        let who = if changes.is_empty() {
+            "a reviewer".to_string()
+        } else {
+            changes.join(", ")
+        };
         format!("merged despite changes requested by {who}: {reason}")
     });
     let mut shown = MergeBox {
@@ -472,11 +588,18 @@ pub(crate) fn merge_box(
         revision: None,
         revision_short: String::new(),
         mergeable: Mergeable::default(),
-        approvals: Check { class: if approved.is_empty() { "muted" } else { "ok" }, text: approvals.to_string() },
+        approvals: Check {
+            class: if approved.is_empty() { "muted" } else { "ok" },
+            text: approvals.to_string(),
+        },
         approved,
         pending,
         stale,
-        blockers: if gate.allowed { Vec::new() } else { gate.blockers.clone() },
+        blockers: if gate.allowed {
+            Vec::new()
+        } else {
+            gate.blockers.clone()
+        },
         overridden: overridden.unwrap_or_default(),
         changes,
         change_requests,
@@ -494,7 +617,11 @@ pub(crate) fn merge_box(
             (shown.kind, shown.icon) = ("merged", "merged");
             shown.by = mr.merged_by_handle.clone();
             shown.when = when(&mr.merged_at);
-            let rev = if mr.merge_revision.is_empty() { &mr.source_head } else { &mr.merge_revision };
+            let rev = if mr.merge_revision.is_empty() {
+                &mr.source_head
+            } else {
+                &mr.merge_revision
+            };
             if unhex(rev).is_some() {
                 shown.revision = Some(format!("{repo_href}/rev/{}", encode_path(rev)));
                 shown.revision_short = rev.chars().take(7).collect();
@@ -510,31 +637,65 @@ pub(crate) fn merge_box(
         }
         _ => {}
     }
-    let Some(Reads { mergeability, kinds, locks }) = reads else {
+    let Some(Reads {
+        mergeability,
+        kinds,
+        locks,
+    }) = reads
+    else {
         (shown.kind, shown.icon) = ("unknown", "muted");
         return shown;
     };
     let conflicts = matches!(mergeability, Mergeability::Conflicts { .. });
-    shown.mergeable = Mergeable { kinds, ..Mergeable::from(mergeability) };
+    shown.mergeable = Mergeable {
+        kinds,
+        ..Mergeable::from(mergeability)
+    };
     let locked = match locks {
         None => {
             let text = "The locks on the source branch could not be read right now.".to_string();
             shown.locks = Some(Check { class: "muted", text });
             false
         }
-        Some(Held { others, mine, more, whole_branch }) => {
+        Some(Held {
+            others,
+            mine,
+            more,
+            whole_branch,
+        }) => {
             let (none, one, many, scope) = if whole_branch {
-                ("No files locked by others", "file locked", "files locked", " on the branch; the changed files could not be read")
+                (
+                    "No files locked by others",
+                    "file locked",
+                    "files locked",
+                    " on the branch; the changed files could not be read",
+                )
             } else {
-                ("No changed files locked by others", "changed file locked", "changed files locked", "")
+                (
+                    "No changed files locked by others",
+                    "changed file locked",
+                    "changed files locked",
+                    "",
+                )
             };
             // The whole branch's locks are not the viewer's locks in this merge request: the split counts only the
             // changed files.
-            let yours = if whole_branch || mine.is_empty() { String::new() } else { format!(", {} by you", mine.len()) };
+            let yours = if whole_branch || mine.is_empty() {
+                String::new()
+            } else {
+                format!(", {} by you", mine.len())
+            };
             shown.locks = Some(match others.len() {
-                0 if !more => Check { class: "ok", text: format!("{none}{yours}") },
+                0 if !more => Check {
+                    class: "ok",
+                    text: format!("{none}{yours}"),
+                },
                 n => {
-                    let past = if more { format!("; the branch holds more than the {LOCK_PAGE} locks read") } else { String::new() };
+                    let past = if more {
+                        format!("; the branch holds more than the {LOCK_PAGE} locks read")
+                    } else {
+                        String::new()
+                    };
                     let text = format!("{} by others{yours}{scope}{past}", plural(n, one, many));
                     Check { class: "warn", text }
                 }
@@ -568,7 +729,11 @@ pub(crate) fn merge_box(
     // is current while the gate blocks and no current change request explains it.
     let short = !shown.stale.is_empty() || (shown.approved.is_empty() && !gate.allowed && !changes_requested);
     if shown.mergeable.mergeable != "" && short {
-        let text = if shown.stale.is_empty() || !shown.approved.is_empty() { approvals.to_string() } else { "Not approved at this revision".to_string() };
+        let text = if shown.stale.is_empty() || !shown.approved.is_empty() {
+            approvals.to_string()
+        } else {
+            "Not approved at this revision".to_string()
+        };
         shown.approvals = Check { class: "warn", text };
     }
     if !matches!(shown.kind, "draft" | "changes" | "blocked") {

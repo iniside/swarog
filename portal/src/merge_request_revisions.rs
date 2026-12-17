@@ -15,12 +15,12 @@ use serde::Serialize;
 use tonic::codegen::Bytes;
 
 use crate::branch_names::Ends;
+use crate::browse_pages::COUNT_BUDGET;
 use crate::browse_pages::{now_ms, page, signed_in};
 use crate::gateway::review::MergeRequest;
 use crate::lore::browse::{not_found, BrowseError, Repo};
 use crate::lore::history::{Count, History, HistoryQuery, HISTORY_PAGE};
 use crate::lore::RepositoryId;
-use crate::browse_pages::COUNT_BUDGET;
 use crate::merge_request_files::{changed, diff_pair};
 use crate::merge_request_pages::{counted, files_label, head, read_merge_request, revisions_text, Head, Read};
 use crate::pages::{ago, encode_path};
@@ -86,14 +86,27 @@ pub(crate) fn fork_point(ends: &Ends) -> Option<Bytes> {
 
 /// Where `source` forked from `target`: its first stack entry when that entry is `target`.
 pub(crate) fn fork_of(source: &Branch, target: &Branch) -> Option<Bytes> {
-    source.stack.first().filter(|fork| fork.branch_id == target.id).map(|fork| fork.revision_signature.clone())
+    source
+        .stack
+        .first()
+        .filter(|fork| fork.branch_id == target.id)
+        .map(|fork| fork.revision_signature.clone())
 }
 
 /// One page of the first-parent history from `head`: back to `fork` when there is one, else along `source` (when it was
 /// read) as far as it reaches.
-pub(crate) async fn source_history(repo: &Repo<'_>, source: Option<&Branch>, head: Bytes, fork: Option<Bytes>) -> Result<History, BrowseError> {
+pub(crate) async fn source_history(
+    repo: &Repo<'_>,
+    source: Option<&Branch>,
+    head: Bytes,
+    fork: Option<Bytes>,
+) -> Result<History, BrowseError> {
     let query = HistoryQuery {
-        branch: if fork.is_some() { None } else { source.map(|branch| branch.id.clone()) },
+        branch: if fork.is_some() {
+            None
+        } else {
+            source.map(|branch| branch.id.clone())
+        },
         source: Some(head),
         target: fork,
         limit: HISTORY_PAGE,
@@ -123,15 +136,21 @@ pub(crate) fn rows(history: &History, repo_href: &str, names: &Names, now: u64) 
 
 /// The names of the authors of `history`'s revisions, read once through `accounts`.
 pub(crate) async fn authors(accounts: &Accounts<'_>, history: &History) -> Names {
-    accounts.names(history.revisions.iter().map(|revision| revision.created_by.as_str())).await
+    accounts
+        .names(history.revisions.iter().map(|revision| revision.created_by.as_str()))
+        .await
 }
 
 /// The source's history from its head back to the fork point of its branches `ends`: one history read.
 async fn walk(repo: &Repo<'_>, mr: &MergeRequest, ends: &Ends) -> Result<Walk, BrowseError> {
-    let head = unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
+    let head =
+        unhex(&mr.source_head).ok_or_else(|| not_found(format_args!("source head {:?} is not hex", mr.source_head)))?;
     let fork = fork_point(ends);
     let forked = fork.is_some();
-    Ok(Walk { history: source_history(repo, ends.source.as_ref(), Bytes::from(head), fork).await?, forked })
+    Ok(Walk {
+        history: source_history(repo, ends.source.as_ref(), Bytes::from(head), fork).await?,
+        forked,
+    })
 }
 
 /// The history [`walk`] reads and, by [`COUNT_BUDGET`], the Files changed tab's count of the files diff the Files changed
@@ -145,7 +164,9 @@ async fn read(
 ) -> Result<(Walk, Option<String>), BrowseError> {
     let repo = Repo::open(portal, session, repository, Instant::now()).await?;
     let deadline = tokio::time::Instant::now() + COUNT_BUDGET;
-    let files = counted(deadline, "files", &mr.id, async { changed(&repo, diff_pair(mr, ends)?).await });
+    let files = counted(deadline, "files", &mr.id, async {
+        changed(&repo, diff_pair(mr, ends)?).await
+    });
     let (walked, files) = tokio::join!(walk(&repo, mr, ends), files);
     Ok((walked?, files.map(|(count, cut)| files_label(count, cut))))
 }
@@ -156,7 +177,13 @@ async fn view(
     Path((id, mr)): Path<(String, String)>,
 ) -> Response {
     let session = session.as_deref();
-    let Read { repository, bearer, view, repo_name, ends } = match read_merge_request(&portal, session, &id, &mr, "").await {
+    let Read {
+        repository,
+        bearer,
+        view,
+        repo_name,
+        ends,
+    } = match read_merge_request(&portal, session, &id, &mr, "").await {
         Ok(read) => read,
         Err(response) => return *response,
     };
@@ -167,9 +194,17 @@ async fn view(
     let walked = read(&portal, session, repository, mr, &ends).await;
     let (rows, count, fork_unknown, failed, files_count) = match walked {
         Ok((Walk { history, forked }, files_count)) => {
-            let accounts = Accounts { gateway: &portal.gateway, bearer, repository };
+            let accounts = Accounts {
+                gateway: &portal.gateway,
+                bearer,
+                repository,
+            };
             let rows = rows(&history, &repo_href, &authors(&accounts, &history).await, now);
-            let count = Count { revisions: history.revisions.len(), more: history.more }.label();
+            let count = Count {
+                revisions: history.revisions.len(),
+                more: history.more,
+            }
+            .label();
             (rows, count, !forked, false, files_count)
         }
         Err(error) => {

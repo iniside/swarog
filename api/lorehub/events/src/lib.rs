@@ -198,8 +198,13 @@ pub static LOCK_CHANGED: LazyLock<EventType<LockChanged>> =
     LazyLock::new(|| define("lorehub.lock_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
 
 /// Retention as [`BRANCH_PUSHED`].
-pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> =
-    LazyLock::new(|| define("lorehub.repository_changed", 1, HistoryPolicy::MinRetention { days: 30 }));
+pub static REPOSITORY_CHANGED: LazyLock<EventType<RepositoryChanged>> = LazyLock::new(|| {
+    define(
+        "lorehub.repository_changed",
+        1,
+        HistoryPolicy::MinRetention { days: 30 },
+    )
+});
 
 /// Fully-POPULATED wire sample per defined `(topic, version)`: every field set, so
 /// serde's actual JSON keys land in the golden and a silent `#[serde(rename)]` or a
@@ -248,7 +253,10 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 pushed_by: None,
                 revision_number: None,
                 first_push: false,
-                revisions: vec![PushedRevision { signature: "cc".repeat(32), ..PushedRevision::default() }],
+                revisions: vec![PushedRevision {
+                    signature: "cc".repeat(32),
+                    ..PushedRevision::default()
+                }],
                 revisions_truncated: false,
                 on_default_branch: false,
             })
@@ -287,7 +295,10 @@ pub fn golden_samples() -> Vec<(&'static str, u32, serde_json::Value)> {
                 head: "bb".repeat(32),
                 pushed_by: None,
                 seeded: false,
-                revisions: vec![PushedRevision { signature: "bb".repeat(32), ..PushedRevision::default() }],
+                revisions: vec![PushedRevision {
+                    signature: "bb".repeat(32),
+                    ..PushedRevision::default()
+                }],
                 revisions_truncated: false,
                 on_default_branch: false,
             })
@@ -344,7 +355,11 @@ mod tests {
             head: "aa".repeat(32),
             pushed_by: Some("user-1".into()),
             seeded: true,
-            revisions: vec![PushedRevision { signature: "aa".repeat(32), message: "Start".into(), ..PushedRevision::default() }],
+            revisions: vec![PushedRevision {
+                signature: "aa".repeat(32),
+                message: "Start".into(),
+                ..PushedRevision::default()
+            }],
             revisions_truncated: true,
             on_default_branch: true,
         };
@@ -367,7 +382,10 @@ mod tests {
             on_default_branch: false,
             ..created
         };
-        assert_eq!(read, want, "a payload from before the fields has no pusher, no revisions and is not seeded");
+        assert_eq!(
+            read, want,
+            "a payload from before the fields has no pusher, no revisions and is not seeded"
+        );
     }
 
     #[test]
@@ -381,7 +399,11 @@ mod tests {
             pushed_by: Some("user-1".into()),
             revision_number: Some(3),
             first_push: true,
-            revisions: vec![PushedRevision { signature: "bb".repeat(32), message: "Fix".into(), ..PushedRevision::default() }],
+            revisions: vec![PushedRevision {
+                signature: "bb".repeat(32),
+                message: "Fix".into(),
+                ..PushedRevision::default()
+            }],
             revisions_truncated: true,
             on_default_branch: true,
         };
@@ -402,7 +424,10 @@ mod tests {
             on_default_branch: false,
             ..pushed
         };
-        assert_eq!(read, want, "a payload from before the fields is no first push and carries no revisions");
+        assert_eq!(
+            read, want,
+            "a payload from before the fields is no first push and carries no revisions"
+        );
     }
     #[test]
     fn a_pushed_revision_round_trips_its_metadata_and_reads_an_older_one_as_unread() {
@@ -420,8 +445,15 @@ mod tests {
 
         let older = serde_json::json!({"signature": "cc".repeat(32), "message": "Fix"});
         let read: PushedRevision = serde_json::from_value(older).unwrap();
-        let want = PushedRevision { signature: "cc".repeat(32), message: "Fix".into(), ..PushedRevision::default() };
-        assert_eq!(read, want, "a revision from before the fields has no metadata and was not read");
+        let want = PushedRevision {
+            signature: "cc".repeat(32),
+            message: "Fix".into(),
+            ..PushedRevision::default()
+        };
+        assert_eq!(
+            read, want,
+            "a revision from before the fields has no metadata and was not read"
+        );
         assert!(!read.metadata_read);
     }
 }

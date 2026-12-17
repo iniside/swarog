@@ -109,18 +109,10 @@ impl Provider {
     /// cannot be built from validated configuration alone is a configuration error, and
     /// this runs in `register` so it is a startup failure rather than a per-message one
     /// the drain discovers hours later.
-    pub fn sender(
-        &self,
-        from: &str,
-        connect_timeout: Duration,
-    ) -> anyhow::Result<Arc<dyn Sender>> {
+    pub fn sender(&self, from: &str, connect_timeout: Duration) -> anyhow::Result<Arc<dyn Sender>> {
         match self {
             Provider::Log => Ok(Arc::new(LogSender)),
-            Provider::Smtp(settings) => Ok(Arc::new(SmtpSender::new(
-                settings,
-                from,
-                connect_timeout,
-            )?)),
+            Provider::Smtp(settings) => Ok(Arc::new(SmtpSender::new(settings, from, connect_timeout)?)),
         }
     }
 }

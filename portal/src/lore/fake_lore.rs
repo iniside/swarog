@@ -24,7 +24,7 @@ use lore_wire::lore::storage::v1 as store;
 use lore_wire::lore::storage::v1::storage_service_server::{StorageService, StorageServiceServer};
 use lore_wire::lore::thin_client::v1 as thin;
 use lore_wire::lore::thin_client::v1::thin_client_service_server::{ThinClientService, ThinClientServiceServer};
-use lore_wire::urc::lock as lock;
+use lore_wire::urc::lock;
 use lore_wire::urc::lock::lock_service_server::{LockService, LockServiceServer};
 use lore_wire::urc::model as urc;
 use lore_wire::urc::rpc_legacy::revision_service_server::{
@@ -154,14 +154,22 @@ impl FakeLore {
         let metadata = request.metadata();
         let seen = Seen {
             method,
-            partition: metadata.get_bin(PARTITION_KEY).and_then(|v| v.to_bytes().ok()).map(|b| b.to_vec()),
-            bearer: metadata.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned),
+            partition: metadata
+                .get_bin(PARTITION_KEY)
+                .and_then(|v| v.to_bytes().ok())
+                .map(|b| b.to_vec()),
+            bearer: metadata
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned),
             resources,
         };
         let (stall, refuse) = {
             let mut state = self.state.lock().unwrap();
             state.seen.push(seen);
-            let method_refused = state.refuse_method.and_then(|(refused, code)| (refused == method).then_some(code));
+            let method_refused = state
+                .refuse_method
+                .and_then(|(refused, code)| (refused == method).then_some(code));
             (state.stall, state.refuse.or(method_refused))
         };
         if stall {
@@ -189,7 +197,10 @@ impl FakeLore {
             },
             None => store::GetResponse {
                 address: Some(address),
-                status: Some(ItemStatus { code: Code::NotFound as u32, message: "no such blob".to_string() }),
+                status: Some(ItemStatus {
+                    code: Code::NotFound as u32,
+                    message: "no such blob".to_string(),
+                }),
                 ..Default::default()
             },
         }
@@ -204,11 +215,26 @@ impl FakeLore {
         use lore_wire::urc::lock::lock_service_server::SERVICE_NAME as LOCK;
         use lore_wire::urc::rpc_legacy::revision_service_server::SERVICE_NAME as LEGACY_REVISION;
         let router = axum::Router::new()
-            .route_service(&format!("/{REPOSITORY}/{{*method}}"), RepositoryServiceServer::new(self.clone()))
-            .route_service(&format!("/{REVISION}/{{*method}}"), RevisionServiceServer::new(self.clone()))
-            .route_service(&format!("/{THIN_CLIENT}/{{*method}}"), ThinClientServiceServer::new(self.clone()))
-            .route_service(&format!("/{STORAGE}/{{*method}}"), StorageServiceServer::new(self.clone()))
-            .route_service(&format!("/{LEGACY_REVISION}/{{*method}}"), LegacyRevisionServiceServer::new(self.clone()))
+            .route_service(
+                &format!("/{REPOSITORY}/{{*method}}"),
+                RepositoryServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{REVISION}/{{*method}}"),
+                RevisionServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{THIN_CLIENT}/{{*method}}"),
+                ThinClientServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{STORAGE}/{{*method}}"),
+                StorageServiceServer::new(self.clone()),
+            )
+            .route_service(
+                &format!("/{LEGACY_REVISION}/{{*method}}"),
+                LegacyRevisionServiceServer::new(self.clone()),
+            )
             .route_service(&format!("/{LOCK}/{{*method}}"), LockServiceServer::new(self.clone()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -251,10 +277,7 @@ fn unimplemented<T>() -> Answer<T> {
 impl RepositoryService for FakeLore {
     type RepositoryListStream = Boxed<repo::RepositoryListResponse>;
 
-    async fn repository_list(
-        &self,
-        _: Request<repo::RepositoryListRequest>,
-    ) -> Answer<Self::RepositoryListStream> {
+    async fn repository_list(&self, _: Request<repo::RepositoryListRequest>) -> Answer<Self::RepositoryListStream> {
         unimplemented()
     }
 
@@ -279,15 +302,25 @@ impl RepositoryService for FakeLore {
         unimplemented()
     }
 
-    async fn repository_get(&self, request: Request<repo::RepositoryGetRequest>) -> Answer<repo::RepositoryGetResponse> {
+    async fn repository_get(
+        &self,
+        request: Request<repo::RepositoryGetRequest>,
+    ) -> Answer<repo::RepositoryGetResponse> {
         self.take("RepositoryGet", &request).await?;
         let Some(repo::repository_get_request::Query::Id(id)) = request.into_inner().query else {
             return unimplemented();
         };
         let state = self.state.lock().unwrap();
-        let found = state.repositories.iter().chain(&state.public).find(|r| r.id == id).cloned();
+        let found = state
+            .repositories
+            .iter()
+            .chain(&state.public)
+            .find(|r| r.id == id)
+            .cloned();
         match found {
-            Some(repository) => Ok(Response::new(repo::RepositoryGetResponse { repository: Some(repository) })),
+            Some(repository) => Ok(Response::new(repo::RepositoryGetResponse {
+                repository: Some(repository),
+            })),
             None => Err(Status::not_found("no such repository")),
         }
     }
@@ -330,7 +363,9 @@ impl RevisionService for FakeLore {
     async fn branch_list(&self, request: Request<rev::BranchListRequest>) -> Answer<Self::BranchListStream> {
         self.take("BranchList", &request).await?;
         let branches = self.state.lock().unwrap().branches.clone();
-        let answers = branches.into_iter().map(|b| rev::BranchListResponse { branch: Some(b) });
+        let answers = branches
+            .into_iter()
+            .map(|b| rev::BranchListResponse { branch: Some(b) });
         Ok(Response::new(stream(answers.collect())))
     }
 
@@ -425,7 +460,9 @@ impl ThinClientService for FakeLore {
         let shared = Arc::clone(&self.state);
         let drained = futures::stream::once(async move { shared.lock().unwrap().drained.push(call) })
             .filter_map(|()| async { None });
-        Ok(Response::new(Box::pin(level.chain(drained).chain(futures::stream::pending()))))
+        Ok(Response::new(Box::pin(
+            level.chain(drained).chain(futures::stream::pending()),
+        )))
     }
 
     async fn content_diff(&self, request: Request<thin::ContentDiffRequest>) -> Answer<Self::ContentDiffStream> {
@@ -433,7 +470,12 @@ impl ThinClientService for FakeLore {
         let (header, late) = {
             let mut state = self.state.lock().unwrap();
             state.content_diff_requests.push(request.get_ref().clone());
-            let to = request.get_ref().address_to.as_ref().map(|a| a.hash.to_vec()).unwrap_or_default();
+            let to = request
+                .get_ref()
+                .address_to
+                .as_ref()
+                .map(|a| a.hash.to_vec())
+                .unwrap_or_default();
             (state.content_diffs.get(&to).cloned(), state.late_content_diff)
         };
         if let Some(wait) = late {
@@ -451,9 +493,13 @@ impl ThinClientService for FakeLore {
             return Ok(Response::new(thin::RevisionInfoResponse { revision: None }));
         }
         let wait = match &request.get_ref().query {
-            Some(thin::revision_info_request::Query::Signature(signature)) => {
-                self.state.lock().unwrap().late_revisions.get(signature.as_ref()).copied()
-            }
+            Some(thin::revision_info_request::Query::Signature(signature)) => self
+                .state
+                .lock()
+                .unwrap()
+                .late_revisions
+                .get(signature.as_ref())
+                .copied(),
             _ => None,
         };
         if let Some(wait) = wait {
@@ -465,7 +511,9 @@ impl ThinClientService for FakeLore {
             _ => None,
         };
         match kept.or(state.revision.as_ref()).cloned() {
-            Some(revision) => Ok(Response::new(thin::RevisionInfoResponse { revision: Some(revision) })),
+            Some(revision) => Ok(Response::new(thin::RevisionInfoResponse {
+                revision: Some(revision),
+            })),
             None => Err(Status::not_found("no such revision")),
         }
     }
@@ -500,7 +548,9 @@ impl LegacyRevisionService for FakeLore {
         self.take("BranchRevisionList", &request).await?;
         let asked = request.into_inner();
         let late = self.state.lock().unwrap().late_history.clone();
-        if let Some((_, wait)) = late.filter(|(id, _)| [asked.branch.as_deref(), asked.source.as_deref()].contains(&Some(id.as_slice()))) {
+        if let Some((_, wait)) =
+            late.filter(|(id, _)| [asked.branch.as_deref(), asked.source.as_deref()].contains(&Some(id.as_slice())))
+        {
             tokio::time::sleep(wait).await;
         }
         let mut state = self.state.lock().unwrap();
@@ -515,12 +565,24 @@ impl LegacyRevisionService for FakeLore {
         let start = match (asked.source, &branch) {
             (Some(source), _) => source,
             (None, Some(branch)) => branch.latest.clone(),
-            (None, None) => return Err(Status::invalid_argument("branch is required when source is not provided")),
+            (None, None) => {
+                return Err(Status::invalid_argument(
+                    "branch is required when source is not provided",
+                ))
+            }
         };
         let end = match (asked.target, &branch) {
             (Some(target), _) => target,
-            (None, Some(branch)) => branch.stack.first().map(|f| f.revision_signature.clone()).unwrap_or_default(),
-            (None, None) => return Err(Status::unimplemented("not in the fake: a target from the source's branch")),
+            (None, Some(branch)) => branch
+                .stack
+                .first()
+                .map(|f| f.revision_signature.clone())
+                .unwrap_or_default(),
+            (None, None) => {
+                return Err(Status::unimplemented(
+                    "not in the fake: a target from the source's branch",
+                ))
+            }
         };
         let limit = asked.limit.unwrap_or(100).min(100) as usize;
         let zero = |signature: &Bytes| signature.iter().all(|b| *b == 0);
@@ -640,7 +702,10 @@ impl StorageService for FakeLore {
                     continue;
                 }
                 held.push((hash, answer));
-                while let Some(at) = order.get(next).and_then(|h| held.iter().position(|(waiting, _)| waiting == h)) {
+                while let Some(at) = order
+                    .get(next)
+                    .and_then(|h| held.iter().position(|(waiting, _)| waiting == h))
+                {
                     let _ = send.send(Ok(held.remove(at).1));
                     next += 1;
                 }
@@ -653,17 +718,11 @@ impl StorageService for FakeLore {
         unimplemented()
     }
 
-    async fn get_resolved(
-        &self,
-        _: Request<Streaming<store::GetResolvedRequest>>,
-    ) -> Answer<Self::GetResolvedStream> {
+    async fn get_resolved(&self, _: Request<Streaming<store::GetResolvedRequest>>) -> Answer<Self::GetResolvedStream> {
         unimplemented()
     }
 
-    async fn put_resolved(
-        &self,
-        _: Request<Streaming<store::PutResolvedRequest>>,
-    ) -> Answer<Self::PutResolvedStream> {
+    async fn put_resolved(&self, _: Request<Streaming<store::PutResolvedRequest>>) -> Answer<Self::PutResolvedStream> {
         unimplemented()
     }
 
@@ -708,7 +767,11 @@ impl LockService for FakeLore {
         let owner = state.lock_owner.clone();
         let taken: Vec<lock::Lock> = resources
             .into_iter()
-            .map(|resource| lock::Lock { resource: Some(resource), owner: owner.clone(), locked_at: None })
+            .map(|resource| lock::Lock {
+                resource: Some(resource),
+                owner: owner.clone(),
+                locked_at: None,
+            })
             .collect();
         state.locks.extend(taken.iter().cloned());
         Ok(Response::new(lock::LockResponse { locks: taken }))
@@ -730,7 +793,10 @@ impl LockService for FakeLore {
                 let resource = held.resource.clone().unwrap_or_default();
                 query.branch.as_ref().is_none_or(|branch| *branch == resource.branch)
                     && query.owner.as_ref().is_none_or(|owner| *owner == held.owner)
-                    && query.description.as_ref().is_none_or(|description| *description == resource.description)
+                    && query
+                        .description
+                        .as_ref()
+                        .is_none_or(|description| *description == resource.description)
             })
             .cloned()
             .collect();
@@ -745,11 +811,16 @@ impl LockService for FakeLore {
         let resources = request.get_ref().resources.clone();
         self.take_holding("Unlock", &request, resources.clone()).await?;
         let mut state = self.state.lock().unwrap();
-        let (released, kept): (Vec<lock::Lock>, Vec<lock::Lock>) = std::mem::take(&mut state.locks)
-            .into_iter()
-            .partition(|held| held.resource.as_ref().is_some_and(|resource| resources.contains(resource)));
+        let (released, kept): (Vec<lock::Lock>, Vec<lock::Lock>) =
+            std::mem::take(&mut state.locks).into_iter().partition(|held| {
+                held.resource
+                    .as_ref()
+                    .is_some_and(|resource| resources.contains(resource))
+            });
         state.locks = kept;
-        Ok(Response::new(lock::UnlockResponse { resources: released.into_iter().filter_map(|held| held.resource).collect() }))
+        Ok(Response::new(lock::UnlockResponse {
+            resources: released.into_iter().filter_map(|held| held.resource).collect(),
+        }))
     }
 
     async fn admin_lock(&self, _: Request<lock::AdminLockRequest>) -> Answer<lock::AdminLockResponse> {

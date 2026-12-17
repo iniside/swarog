@@ -96,18 +96,13 @@ fn queued(queue: &ConnQueue) -> Vec<String> {
         .reply
         .iter()
         .map(|reply| match reply {
-            Reply::Frame(text) | Reply::Rejection(text) | Reply::Result(text, _) => {
-                text.to_string()
-            }
+            Reply::Frame(text) | Reply::Rejection(text) | Reply::Result(text, _) => text.to_string(),
         })
         .collect();
-    let mut lanes: Vec<VecDeque<Arc<str>>> =
-        state.events.iter().map(|(_, frames)| frames.clone()).collect();
+    let mut lanes: Vec<VecDeque<Arc<str>>> = state.events.iter().map(|(_, frames)| frames.clone()).collect();
     let count = lanes.len();
     let mut next = state.next;
-    while let Some(lane) =
-        (0..count).map(|o| (next + o) % count).find(|l| !lanes[*l].is_empty())
-    {
+    while let Some(lane) = (0..count).map(|o| (next + o) % count).find(|l| !lanes[*l].is_empty()) {
         out.push(lanes[lane].pop_front().expect("lane is non-empty").to_string());
         next = (lane + 1) % count;
     }
@@ -117,7 +112,11 @@ fn queued(queue: &ConnQueue) -> Vec<String> {
 /// The hub name and length of every event lane, in lane order (index 0 is always `""`).
 fn lane_lens(queue: &ConnQueue) -> Vec<(String, usize)> {
     let state = queue.state.lock().unwrap();
-    state.events.iter().map(|(name, frames)| (name.to_string(), frames.len())).collect()
+    state
+        .events
+        .iter()
+        .map(|(name, frames)| (name.to_string(), frames.len()))
+        .collect()
 }
 
 /// The decoded payloads of the frames in event lane `hub`, front (next served) first.
@@ -155,10 +154,7 @@ fn queued_topics(queue: &ConnQueue) -> Vec<String> {
         .iter()
         .map(|frame| {
             let v: serde_json::Value = serde_json::from_str(frame).expect("a frame is JSON");
-            v.get("topic")
-                .and_then(|t| t.as_str())
-                .unwrap_or_default()
-                .to_string()
+            v.get("topic").and_then(|t| t.as_str()).unwrap_or_default().to_string()
         })
         .collect()
 }
@@ -201,10 +197,10 @@ impl FakeKeys {
 #[async_trait::async_trait]
 impl KeyVerifier for FakeKeys {
     async fn lookup(&self, key: &str) -> Result<Option<KeyRecord>, LookupUnavailable> {
-        Ok(self
-            .keys
-            .get(key)
-            .map(|policy| KeyRecord { name: key.to_string(), policy: policy.clone() }))
+        Ok(self.keys.get(key).map(|policy| KeyRecord {
+            name: key.to_string(),
+            policy: policy.clone(),
+        }))
     }
 }
 
@@ -248,10 +244,7 @@ struct RevokingSessions {
 }
 
 impl RevokingSessions {
-    fn new(
-        user: &str,
-        later: fn(&str) -> Result<Option<String>, VerifyUnavailable>,
-    ) -> Arc<RevokingSessions> {
+    fn new(user: &str, later: fn(&str) -> Result<Option<String>, VerifyUnavailable>) -> Arc<RevokingSessions> {
         Arc::new(RevokingSessions {
             user: user.to_string(),
             later,
@@ -272,15 +265,8 @@ impl SessionVerifier for RevokingSessions {
 
 /// A front door with no operations at all: `/push` is a FIXED route, so nothing in the
 /// route table is involved in any assertion here.
-fn front_with(
-    limits: PushLimits,
-    verifier: Arc<dyn SessionVerifier>,
-    keys: Arc<dyn KeyVerifier>,
-) -> Arc<FrontDoor> {
-    Arc::new(
-        FrontDoor::new(Arc::new(Slots::new()), verifier, keys, Vec::new())
-            .with_push_limits(limits),
-    )
+fn front_with(limits: PushLimits, verifier: Arc<dyn SessionVerifier>, keys: Arc<dyn KeyVerifier>) -> Arc<FrontDoor> {
+    Arc::new(FrontDoor::new(Arc::new(Slots::new()), verifier, keys, Vec::new()).with_push_limits(limits))
 }
 
 fn dev_front(limits: PushLimits) -> Arc<FrontDoor> {
@@ -295,11 +281,7 @@ async fn serve(front: &Arc<FrontDoor>) -> (SocketAddr, tokio::task::JoinHandle<(
     let addr = listener.local_addr().expect("local addr");
     let router = front.router();
     let task = tokio::spawn(async move {
-        let _ = axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await;
+        let _ = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await;
     });
     (addr, task)
 }
@@ -328,9 +310,12 @@ async fn dial(addr: SocketAddr, headers: &[(&str, &str)]) -> Result<Client, u16>
 
 /// Dials with a full header credential set (the browser-less shape).
 async fn dial_authed(addr: SocketAddr, token: &str, key: &str) -> Client {
-    dial(addr, &[("authorization", &format!("Bearer {token}")), ("x-api-key", key)])
-        .await
-        .unwrap_or_else(|status| panic!("dial refused with HTTP {status}"))
+    dial(
+        addr,
+        &[("authorization", &format!("Bearer {token}")), ("x-api-key", key)],
+    )
+    .await
+    .unwrap_or_else(|status| panic!("dial refused with HTTP {status}"))
 }
 
 /// The next TEXT frame, skipping the protocol pings the re-verify tick writes.
@@ -362,7 +347,9 @@ async fn next_json(ws: &mut Client) -> serde_json::Value {
 async fn expect_ack(ws: &mut Client) -> u64 {
     let ack = next_json(ws).await;
     assert_eq!(ack["type"], "ack", "the first server frame is the ack: {ack}");
-    ack["connection_id"].as_u64().expect("the ack carries a numeric connection id")
+    ack["connection_id"]
+        .as_u64()
+        .expect("the ack carries a numeric connection id")
 }
 
 /// Reads until the typed close frame and returns `(code, retryable)`. The PROTOCOL close
@@ -481,8 +468,7 @@ fn push_limits_liveness_timeout_derives_from_the_effective_interval() {
         .expect("a blank timeout is an unset timeout");
     assert_eq!(blank.liveness_timeout, Duration::from_secs(180));
 
-    let explicit =
-        PushLimits::from_values(values(&[(LIVENESS_MS, "61000")])).expect("above the 60s default");
+    let explicit = PushLimits::from_values(values(&[(LIVENESS_MS, "61000")])).expect("above the 60s default");
     assert_eq!(explicit.liveness_timeout, Duration::from_secs(61));
     let explicit = PushLimits::from_values(values(&[(LIVENESS_MS, "2000"), (REVERIFY_MS, "1000")]))
         .expect("above a custom interval");
@@ -498,8 +484,7 @@ fn push_limits_reject_a_liveness_timeout_at_or_below_the_interval() {
     }
     assert!(PushLimits::from_values(values(&[(LIVENESS_MS, "60000")])).is_err());
     for bad in ["0", "garbage"] {
-        let err = PushLimits::from_values(values(&[(LIVENESS_MS, bad)]))
-            .expect_err("0 and garbage fail startup");
+        let err = PushLimits::from_values(values(&[(LIVENESS_MS, bad)])).expect_err("0 and garbage fail startup");
         assert!(err.to_string().contains(LIVENESS_MS), "names the variable: {err}");
     }
 }
@@ -549,8 +534,8 @@ fn push_presence_parses_its_own_bool_grammar() {
         assert!(!limits.presence, "PUSH_PRESENCE={off} is OFF");
     }
     for bad in ["enabled", "2", "y", "maybe"] {
-        let err = PushLimits::from_values(values(&[(PRESENCE, bad)]))
-            .expect_err("garbage in PUSH_PRESENCE fails startup");
+        let err =
+            PushLimits::from_values(values(&[(PRESENCE, bad)])).expect_err("garbage in PUSH_PRESENCE fails startup");
         let msg = format!("{err:#}");
         assert!(msg.contains(PRESENCE) && msg.contains(bad), "must name both: {msg}");
     }
@@ -598,7 +583,10 @@ fn every_unavailable_denial_is_a_retryable_close_never_a_verdict() {
     assert_eq!(close_for(&AdmissionDenial::InvalidSession), CloseCode::Unauthorized);
     assert_eq!(close_for(&AdmissionDenial::Key(KeyDenial::Missing)), CloseCode::ApiKey);
     assert_eq!(close_for(&AdmissionDenial::Key(KeyDenial::Invalid)), CloseCode::ApiKey);
-    assert_eq!(close_for(&AdmissionDenial::Key(KeyDenial::Forbidden)), CloseCode::ApiKey);
+    assert_eq!(
+        close_for(&AdmissionDenial::Key(KeyDenial::Forbidden)),
+        CloseCode::ApiKey
+    );
     assert!(!CloseCode::Unauthorized.retryable());
     assert!(!CloseCode::ApiKey.retryable());
 }
@@ -623,8 +611,7 @@ fn close_codes_carry_their_retry_and_protocol_contract() {
     ] {
         assert_eq!(code.retryable(), retryable, "{code:?} retryable");
         assert_eq!(code.ws_code(), ws, "{code:?} ws code");
-        let frame: serde_json::Value =
-            serde_json::from_str(&code.frame()).expect("the close frame is JSON");
+        let frame: serde_json::Value = serde_json::from_str(&code.frame()).expect("the close frame is JSON");
         assert_eq!(frame["type"], "close");
         assert_eq!(frame["retryable"], retryable);
         assert_eq!(frame["reason"], code.reason());
@@ -689,7 +676,10 @@ async fn presence_only_admits_the_policyless_key_that_an_operation_forbids() {
 /// producing module's tables and a push frame only says "refetch".
 #[tokio::test]
 async fn the_queue_drops_the_oldest_and_keeps_the_newest_window_in_order() {
-    let hub = hub_with(PushLimits { queue_depth: 2, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 2,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     for n in 0..5 {
@@ -735,7 +725,10 @@ fn topic_msg(topic: &str, payload: &str) -> Message {
 }
 
 fn to_alice(hub: &Arc<PushHub>, topic: &str, payload: &str) {
-    assert_eq!(hub.deliver(&Target::User("alice".into()), &topic_msg(topic, payload)), 1);
+    assert_eq!(
+        hub.deliver(&Target::User("alice".into()), &topic_msg(topic, payload)),
+        1
+    );
 }
 
 /// One chatty hub must not starve another: with a single shared drop-oldest ring, the `b`
@@ -744,7 +737,10 @@ fn to_alice(hub: &Arc<PushHub>, topic: &str, payload: &str) {
 /// its own (longest) lane.
 #[tokio::test]
 async fn a_flooded_hub_does_not_evict_another_hubs_frame() {
-    let hub = hub_with(PushLimits { queue_depth: 64, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 64,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     to_alice(&hub, "b.tick", "b0");
@@ -758,8 +754,14 @@ async fn a_flooded_hub_does_not_evict_another_hubs_frame() {
         "b keeps its one frame; the flood is held to depth minus b's frame in its own lane"
     );
     let payloads = queued_payloads(&slot.queue);
-    assert!(payloads.contains(&"b0".to_string()), "the oldest frame overall survived");
-    assert!(!payloads.contains(&"a0".to_string()), "the flood evicted its own oldest");
+    assert!(
+        payloads.contains(&"b0".to_string()),
+        "the oldest frame overall survived"
+    );
+    assert!(
+        !payloads.contains(&"a0".to_string()),
+        "the flood evicted its own oldest"
+    );
     assert!(payloads.contains(&"a199".to_string()), "the flood's newest is queued");
     assert_eq!(event_total(&slot.queue), 64, "depth is the total across event lanes");
 }
@@ -768,7 +770,10 @@ async fn a_flooded_hub_does_not_evict_another_hubs_frame() {
 /// lowest lane index.
 #[tokio::test]
 async fn eviction_takes_from_the_longest_lane_and_the_lowest_index_on_a_tie() {
-    let hub = hub_with(PushLimits { queue_depth: 4, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 4,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     // Lanes: "" (0), a (1), b (2).
@@ -805,7 +810,10 @@ async fn eviction_takes_from_the_longest_lane_and_the_lowest_index_on_a_tie() {
 /// any "evict the globally oldest" rule) evicts `b1` instead.
 #[tokio::test]
 async fn eviction_takes_the_longest_lane_even_when_another_lane_holds_the_oldest_frame() {
-    let hub = hub_with(PushLimits { queue_depth: 4, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 4,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     to_alice(&hub, "b.x", "b1");
@@ -826,8 +834,14 @@ async fn eviction_takes_the_longest_lane_even_when_another_lane_holds_the_oldest
         ]
     );
     let payloads = queued_payloads(&slot.queue);
-    assert!(payloads.contains(&"b1".to_string()), "the globally oldest frame survived");
-    assert!(!payloads.contains(&"a1".to_string()), "the longest lane lost its oldest");
+    assert!(
+        payloads.contains(&"b1".to_string()),
+        "the globally oldest frame survived"
+    );
+    assert!(
+        !payloads.contains(&"a1".to_string()),
+        "the longest lane lost its oldest"
+    );
     assert!(payloads.contains(&"c1".to_string()), "the new frame was queued");
 }
 
@@ -835,7 +849,10 @@ async fn eviction_takes_the_longest_lane_even_when_another_lane_holds_the_oldest
 /// lane 0 and the lane count never grows.
 #[tokio::test]
 async fn hubs_past_the_lane_cap_share_lane_zero() {
-    let hub = hub_with(PushLimits { queue_depth: 64, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 64,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     // 15 named hubs fill indices 1..=15.
@@ -850,7 +867,11 @@ async fn hubs_past_the_lane_cap_share_lane_zero() {
     to_alice(&hub, "another.x", "o2");
     let lanes = lane_lens(&slot.queue);
     assert_eq!(lanes.len(), MAX_HUBS_PER_CONN, "lane count never exceeds the cap");
-    assert_eq!(lanes[0], ("".to_string(), 2), "overflow hubs share lane \"\" at index 0");
+    assert_eq!(
+        lanes[0],
+        ("".to_string(), 2),
+        "overflow hubs share lane \"\" at index 0"
+    );
     assert!(lanes.iter().skip(1).all(|(_, n)| *n == 1));
 }
 
@@ -858,7 +879,10 @@ async fn hubs_past_the_lane_cap_share_lane_zero() {
 /// event lanes alternate.
 #[tokio::test]
 async fn recv_serves_close_then_reply_then_events_round_robin() {
-    let hub = hub_with(PushLimits { queue_depth: 16, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 16,
+        ..test_limits()
+    });
     let (slot, mut wake) = bound(&hub, local(), "alice");
     let text = |o: Outbound| match o {
         Outbound::Text(t) | Outbound::Result(t, _) => t.to_string(),
@@ -894,7 +918,10 @@ async fn recv_serves_close_then_reply_then_events_round_robin() {
 /// The reply lane is never evicted: filling the event lanes past depth leaves the ack.
 #[tokio::test]
 async fn the_reply_lane_survives_event_lane_eviction() {
-    let hub = hub_with(PushLimits { queue_depth: 2, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 2,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     assert!(slot.queue.push_reply(Reply::Frame(Arc::from("ack"))));
@@ -922,7 +949,10 @@ async fn the_message_frame_carries_its_hub() {
         .map(|f| serde_json::from_str(f).unwrap())
         .collect();
     let by_topic = |topic: &str| {
-        frames.iter().find(|f| f["topic"] == topic).unwrap_or_else(|| panic!("no {topic}"))
+        frames
+            .iter()
+            .find(|f| f["topic"] == topic)
+            .unwrap_or_else(|| panic!("no {topic}"))
     };
     assert_eq!(by_topic("party.state")["hub"], "party");
     assert_eq!(
@@ -943,7 +973,10 @@ async fn the_message_frame_carries_its_hub() {
 /// production `recv`, from a non-zero round-robin cursor, and compare.
 #[tokio::test]
 async fn the_queued_helper_lists_frames_in_the_order_recv_yields_them() {
-    let hub = hub_with(PushLimits { queue_depth: 32, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 32,
+        ..test_limits()
+    });
     let (slot, mut wake) = bound(&hub, local(), "alice");
 
     for (n, topic) in ["a.x", "a.x", "a.x", "b.x", "c.x", "c.x", "nodot"].iter().enumerate() {
@@ -966,7 +999,10 @@ async fn the_queued_helper_lists_frames_in_the_order_recv_yields_them() {
         }
     }
     assert_eq!(listed, drained);
-    assert!(queued(&slot.queue).is_empty(), "the drain consumed exactly what was listed");
+    assert!(
+        queued(&slot.queue).is_empty(),
+        "the drain consumed exactly what was listed"
+    );
 }
 
 /// The handshake ack is queued by the production `enqueue_ack` on the reply lane. Case 1
@@ -978,7 +1014,10 @@ async fn the_queued_helper_lists_frames_in_the_order_recv_yields_them() {
 /// discriminate there, since the cursor is still on lane 0).
 #[tokio::test]
 async fn the_ack_is_the_first_frame_even_behind_queued_events_and_a_flood() {
-    let hub = hub_with(PushLimits { queue_depth: 4, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 4,
+        ..test_limits()
+    });
     let ack_is = |frame: &str, id: ConnId| {
         let v: serde_json::Value = serde_json::from_str(frame).unwrap();
         assert_eq!(v["type"], "ack", "the first frame is the ack: {v}");
@@ -1034,19 +1073,22 @@ async fn no_target_variant_reaches_an_accepted_but_unbound_connection() {
     // Accepted, never bound — and a member of a group, which a client can only reach
     // after binding but which the hub must refuse to address regardless.
     let (unbound, _wake) = accept(&hub, local());
-    assert!(hub.join(unbound.id, "raid"), "the registry entry exists, so the join lands");
+    assert!(
+        hub.join(unbound.id, "raid"),
+        "the registry entry exists, so the join lands"
+    );
 
     // A bound connection under the SAME user name and group, so each target below
     // resolves to a non-empty set and the assertion is about WHICH connections it names.
     let (member, _wake2) = bound(&hub, local(), "alice");
     assert!(hub.join(member.id, "raid"));
 
-    for target in [
-        Target::User("alice".into()),
-        Target::Group("raid".into()),
-        Target::All,
-    ] {
-        assert_eq!(hub.deliver(&target, &msg("hello")), 1, "{target:?} reaches the bound one");
+    for target in [Target::User("alice".into()), Target::Group("raid".into()), Target::All] {
+        assert_eq!(
+            hub.deliver(&target, &msg("hello")),
+            1,
+            "{target:?} reaches the bound one"
+        );
     }
     assert_eq!(queued(&member.queue).len(), 3);
     assert!(
@@ -1073,7 +1115,11 @@ async fn an_oversize_payload_is_refused_before_any_connection_is_touched() {
     assert!(queued(&slot.queue).is_empty(), "nothing is enqueued anywhere");
 
     let at_cap = Message::new("test.topic", vec![b'x'; MAX_PAYLOAD_BYTES]);
-    assert_eq!(hub.deliver(&Target::All, &at_cap), 1, "exactly at the cap still delivers");
+    assert_eq!(
+        hub.deliver(&Target::All, &at_cap),
+        1,
+        "exactly at the cap still delivers"
+    );
 }
 
 /// `Delivered::Local(n)` counts connections the frame REACHED: zero when nobody addressed
@@ -1121,7 +1167,10 @@ async fn group_join_is_idempotent_and_leave_removes_membership() {
     assert_eq!(hub.deliver(&Target::Group("raid".into()), &msg("m")), 1);
 
     assert!(hub.leave(slot.id, "raid"));
-    assert!(!hub.leave(slot.id, "raid"), "a leave for a group not held is not an error");
+    assert!(
+        !hub.leave(slot.id, "raid"),
+        "a leave for a group not held is not an error"
+    );
     assert!(!hub.leave(slot.id, "never-joined"));
     assert_eq!(hub.deliver(&Target::Group("raid".into()), &msg("m")), 0);
     assert_eq!(queued(&slot.queue).len(), 1, "only the frame from before the leave");
@@ -1136,8 +1185,14 @@ async fn group_join_refuses_an_overlong_name_and_an_over_quota_connection() {
     let (slot, _wake) = bound(&hub, local(), "alice");
 
     assert!(!hub.join(slot.id, ""), "an empty name is refused");
-    assert!(hub.join(slot.id, &"g".repeat(MAX_GROUP_NAME_BYTES)), "exactly at the cap");
-    assert!(!hub.join(slot.id, &"g".repeat(MAX_GROUP_NAME_BYTES + 1)), "one byte over");
+    assert!(
+        hub.join(slot.id, &"g".repeat(MAX_GROUP_NAME_BYTES)),
+        "exactly at the cap"
+    );
+    assert!(
+        !hub.join(slot.id, &"g".repeat(MAX_GROUP_NAME_BYTES + 1)),
+        "one byte over"
+    );
     assert!(PushHub::conformance_group_name_rejected(MAX_GROUP_NAME_BYTES + 1));
     assert!(!PushHub::conformance_group_name_rejected(MAX_GROUP_NAME_BYTES));
 
@@ -1147,7 +1202,10 @@ async fn group_join_refuses_an_overlong_name_and_an_over_quota_connection() {
         assert!(hub.join(slot.id, &format!("g{n}")), "join {n} is within quota");
     }
     assert!(!hub.join(slot.id, "one-too-many"), "the quota refuses a NEW group");
-    assert!(hub.join(slot.id, "g1"), "a re-join of a held group still succeeds at quota");
+    assert!(
+        hub.join(slot.id, "g1"),
+        "a re-join of a held group still succeeds at quota"
+    );
 }
 
 /// Membership dies with the connection and is NOT restored on a reconnect: it is
@@ -1186,14 +1244,20 @@ async fn group_membership_dies_with_the_connection_and_is_not_restored() {
 /// would wedge the front at its cap forever, and a doubled one would let it over.
 #[tokio::test]
 async fn the_global_cap_refuses_at_the_boundary_and_releases_on_disconnect() {
-    let hub = hub_with(PushLimits { max_connections: 2, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        max_connections: 2,
+        ..test_limits()
+    });
     let (first, _w1) = accept(&hub, local());
     let (second, _w2) = accept(&hub, local());
     assert!(matches!(hub.accept(local()), Err(AcceptError::Full)));
 
     drop(second);
     let (third, _w3) = accept(&hub, local());
-    assert!(matches!(hub.accept(local()), Err(AcceptError::Full)), "released exactly one");
+    assert!(
+        matches!(hub.accept(local()), Err(AcceptError::Full)),
+        "released exactly one"
+    );
 
     drop(first);
     drop(third);
@@ -1208,7 +1272,10 @@ async fn the_global_cap_refuses_at_the_boundary_and_releases_on_disconnect() {
 /// bucket when its last connection leaves.
 #[tokio::test]
 async fn the_per_ip_cap_refuses_at_the_boundary_and_releases_its_bucket() {
-    let hub = hub_with(PushLimits { max_per_ip: 1, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        max_per_ip: 1,
+        ..test_limits()
+    });
     let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7));
 
     let (first, _w1) = accept(&hub, local());
@@ -1228,18 +1295,27 @@ async fn the_per_ip_cap_refuses_at_the_boundary_and_releases_its_bucket() {
 /// address keys alone.
 #[tokio::test]
 async fn the_per_ip_cap_keys_ipv6_per_64_and_ipv4_alone() {
-    let hub = hub_with(PushLimits { max_per_ip: 1, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        max_per_ip: 1,
+        ..test_limits()
+    });
     let v6 = |s: &str| s.parse::<IpAddr>().unwrap();
 
     let (first, _w1) = accept(&hub, v6("2001:db8:1:2::1"));
-    assert!(matches!(hub.accept(v6("2001:db8:1:2:ffff::9")), Err(AcceptError::IpFull)));
+    assert!(matches!(
+        hub.accept(v6("2001:db8:1:2:ffff::9")),
+        Err(AcceptError::IpFull)
+    ));
     let (_other_64, _w2) = accept(&hub, v6("2001:db8:1:3::1"));
     let (_v4, _w3) = accept(&hub, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)));
     let (_v4_next, _w4) = accept(&hub, IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2)));
 
     drop(first);
     let emptied = httpmw::bucket_key(v6("2001:db8:1:2::1"));
-    assert!(!hub.state.lock().unwrap().per_ip.contains_key(&emptied), "the emptied /64 entry is removed");
+    assert!(
+        !hub.state.lock().unwrap().per_ip.contains_key(&emptied),
+        "the emptied /64 entry is removed"
+    );
     let (_back, _w5) = accept(&hub, v6("2001:db8:1:2:ffff::9"));
 }
 
@@ -1248,7 +1324,10 @@ async fn the_per_ip_cap_keys_ipv6_per_64_and_ipv4_alone() {
 /// that victim's task ends.
 #[tokio::test]
 async fn the_per_user_cap_evicts_the_longest_bound_device_and_releases_it() {
-    let hub = hub_with(PushLimits { max_per_user: 2, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        max_per_user: 2,
+        ..test_limits()
+    });
 
     let (a, _wa) = accept(&hub, local());
     let bound_a = hub.bind(a.id, "alice").expect("first device binds");
@@ -1271,12 +1350,20 @@ async fn the_per_user_cap_evicts_the_longest_bound_device_and_releases_it() {
     );
     assert_eq!(queued_close(&b.queue), None);
 
-    assert_eq!(hub.deliver(&Target::User("alice".into()), &msg("m")), 2, "the two live ones");
+    assert_eq!(
+        hub.deliver(&Target::User("alice".into()), &msg("m")),
+        2,
+        "the two live ones"
+    );
 
     // The counterfactual first: still at the cap, so a fourth device evicts the
     // now-longest-bound one. Without it the release assertion below would be vacuous.
     let (d, _wd) = accept(&hub, local());
-    let evicted_b = hub.bind(d.id, "alice").expect("binds").evicted.expect("still at the cap");
+    let evicted_b = hub
+        .bind(d.id, "alice")
+        .expect("binds")
+        .evicted
+        .expect("still at the cap");
     assert!(
         Arc::ptr_eq(&evicted_b, &b.queue),
         "the eviction walks the deque in bind order"
@@ -1309,7 +1396,10 @@ async fn the_per_user_cap_evicts_the_longest_bound_device_and_releases_it() {
 // ---------------------------------------------------------------------------
 
 fn presence_hub() -> Arc<PushHub> {
-    hub_with(PushLimits { presence: true, ..test_limits() })
+    hub_with(PushLimits {
+        presence: true,
+        ..test_limits()
+    })
 }
 
 /// The transitions an observer sees: `online` on a user's FIRST device only, nothing on
@@ -1493,7 +1583,9 @@ async fn shutdown_aborts_a_connection_that_attached_its_handle_after_closing() {
         async move { hub.shutdown().await }
     });
 
-    attached_rx.await.expect("the stuck task attached its handle after `closing`");
+    attached_rx
+        .await
+        .expect("the stuck task attached its handle after `closing`");
     // Only now can the grace elapse, so the attach is provably inside the window the fix
     // exists for.
     tokio::time::advance(PUSH_STOP_GRACE * 2).await;
@@ -1507,7 +1599,9 @@ async fn shutdown_aborts_a_connection_that_attached_its_handle_after_closing() {
         .await
         .expect("the aborted task must end");
     assert!(
-        outcome.expect_err("the task was aborted, never completed").is_cancelled(),
+        outcome
+            .expect_err("the task was aborted, never completed")
+            .is_cancelled(),
         "a task that ignored its queue is force-stopped after the grace"
     );
     assert_eq!(hub.live(), 0, "and its slot is released by the abort");
@@ -1536,13 +1630,17 @@ async fn deliver_batch_replays_every_target_variant_in_order() {
     let (slot, _wake) = bound(&hub, local(), "alice");
     assert!(hub.join(slot.id, "raid"));
 
-    let batch = push::encode_batch(1, 1, &[
-        push::Envelope::new(Target::User("alice".into()), msg("one")),
-        push::Envelope::new(Target::User("nobody".into()), msg("skipped")),
-        push::Envelope::new(Target::Group("raid".into()), msg("two")),
-        push::Envelope::new(Target::Group("empty".into()), msg("skipped")),
-        push::Envelope::new(Target::All, msg("three")),
-    ])
+    let batch = push::encode_batch(
+        1,
+        1,
+        &[
+            push::Envelope::new(Target::User("alice".into()), msg("one")),
+            push::Envelope::new(Target::User("nobody".into()), msg("skipped")),
+            push::Envelope::new(Target::Group("raid".into()), msg("two")),
+            push::Envelope::new(Target::Group("empty".into()), msg("skipped")),
+            push::Envelope::new(Target::All, msg("three")),
+        ],
+    )
     .expect("encode");
 
     deliver_batch(&hub, &batch).expect("a well-formed batch is replayed");
@@ -1559,20 +1657,25 @@ async fn deliver_batch_replays_every_target_variant_in_order() {
 /// concurrently) puts a hub's frames out of order.
 #[tokio::test]
 async fn deliver_batch_keeps_each_hubs_order_across_a_mixed_hub_batch() {
-    let hub = hub_with(PushLimits { queue_depth: 32, ..test_limits() });
+    let hub = hub_with(PushLimits {
+        queue_depth: 32,
+        ..test_limits()
+    });
     let (slot, _wake) = bound(&hub, local(), "alice");
-    let to = |topic: &str, payload: &str| {
-        push::Envelope::new(Target::User("alice".into()), topic_msg(topic, payload))
-    };
+    let to = |topic: &str, payload: &str| push::Envelope::new(Target::User("alice".into()), topic_msg(topic, payload));
 
-    let batch = push::encode_batch(1, 1, &[
-        to("a.x", "a1"),
-        to("b.x", "b1"),
-        to("a.x", "a2"),
-        to("c.x", "c1"),
-        to("b.x", "b2"),
-        to("a.x", "a3"),
-    ])
+    let batch = push::encode_batch(
+        1,
+        1,
+        &[
+            to("a.x", "a1"),
+            to("b.x", "b1"),
+            to("a.x", "a2"),
+            to("c.x", "c1"),
+            to("b.x", "b2"),
+            to("a.x", "a3"),
+        ],
+    )
     .expect("encode");
     deliver_batch(&hub, &batch).expect("a well-formed batch is replayed");
 
@@ -1714,11 +1817,7 @@ async fn a_held_origin_entry_is_never_evicted() {
 async fn deliver_batch_rejects_a_bare_envelope_array() {
     let hub = hub_with(test_limits());
     let (slot, _wake) = bound(&hub, local(), "alice");
-    let bare = serde_json::to_vec(&vec![push::Envelope::new(
-        Target::User("alice".into()),
-        msg("x"),
-    )])
-    .expect("encode");
+    let bare = serde_json::to_vec(&vec![push::Envelope::new(Target::User("alice".into()), msg("x"))]).expect("encode");
 
     assert!(deliver_batch(&hub, &bare).is_err());
     assert!(queued(&slot.queue).is_empty());
@@ -1775,10 +1874,7 @@ fn a_forwarded_address_is_honoured_only_from_a_trusted_peer() {
     );
     // No `ConnectInfo` collapses every such connection into ONE bucket rather than
     // exempting them from the cap.
-    assert_eq!(
-        client_ip(&headers, None, &[]),
-        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-    );
+    assert_eq!(client_ip(&headers, None, &[]), IpAddr::V4(Ipv4Addr::UNSPECIFIED));
 }
 
 // ---------------------------------------------------------------------------
@@ -1826,7 +1922,9 @@ async fn a_hello_frame_dial_binds_when_no_headers_were_set() {
 
     let mut ws = dial(addr, &[]).await.expect("the upgrade itself needs no credentials");
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "hello", "token": "dev-alice", "api_key": KEY}).to_string().into(),
+        serde_json::json!({"type": "hello", "token": "dev-alice", "api_key": KEY})
+            .to_string()
+            .into(),
     ))
     .await
     .expect("send hello");
@@ -1884,7 +1982,10 @@ async fn an_unavailable_credential_authority_closes_retryably_at_bind() {
     let (addr, server) = serve(&front).await;
     let mut ws = dial_authed(addr, "dev-alice", KEY).await;
     let (code, retryable) = expect_close(&mut ws).await;
-    assert_eq!(code, "unavailable", "an unavailable key check is not an api-key verdict");
+    assert_eq!(
+        code, "unavailable",
+        "an unavailable key check is not an api-key verdict"
+    );
     assert!(retryable);
     server.abort();
 }
@@ -1979,7 +2080,10 @@ async fn a_revoked_session_closes_the_live_socket_as_session_expired() {
     expect_ack(&mut ws).await;
     let (code, retryable) = expect_close(&mut ws).await;
     assert_eq!(code, "session_expired");
-    assert!(retryable, "the client cannot tell an expiry from a revocation, so it retries");
+    assert!(
+        retryable,
+        "the client cannot tell an expiry from a revocation, so it retries"
+    );
     assert!(
         sessions.calls.load(AtomicOrdering::SeqCst) >= 2,
         "the close came from a re-verification, not from the bind"
@@ -2038,7 +2142,10 @@ async fn an_unavailable_reverification_holds_the_connection_until_max_stale() {
     let bound_at = std::time::Instant::now();
 
     let (code, retryable) = expect_close(&mut ws).await;
-    assert_eq!(code, "unavailable", "an outage is never a session verdict, even at max stale");
+    assert_eq!(
+        code, "unavailable",
+        "an outage is never a session verdict, even at max stale"
+    );
     assert!(retryable);
     assert!(
         bound_at.elapsed() >= max_stale,
@@ -2192,7 +2299,8 @@ async fn group_verbs_over_the_socket_address_and_then_release_a_connection() {
     // follows it on the SAME connection still working.
     ws.send(ClientMessage::Text(
         serde_json::json!({"type": "join", "group": "g".repeat(MAX_GROUP_NAME_BYTES + 1)})
-            .to_string().into(),
+            .to_string()
+            .into(),
     ))
     .await
     .expect("send");
@@ -2203,7 +2311,9 @@ async fn group_verbs_over_the_socket_address_and_then_release_a_connection() {
     .expect("send");
     // An unknown verb from a newer client is ignored too.
     ws.send(ClientMessage::Text(
-        serde_json::json!({"type": "subscribe", "what": "everything"}).to_string().into(),
+        serde_json::json!({"type": "subscribe", "what": "everything"})
+            .to_string()
+            .into(),
     ))
     .await
     .expect("send");
@@ -2275,15 +2385,15 @@ async fn await_group_size(hub: &Arc<PushHub>, name: &str, want: usize) {
 /// carry a typed close.
 #[tokio::test]
 async fn a_capacity_refusal_is_an_http_status_before_the_upgrade() {
-    let front = dev_front(PushLimits { max_connections: 1, ..test_limits() });
+    let front = dev_front(PushLimits {
+        max_connections: 1,
+        ..test_limits()
+    });
     let (addr, server) = serve(&front).await;
 
     let mut first = dial_authed(addr, "dev-alice", KEY).await;
     expect_ack(&mut first).await;
-    assert_eq!(
-        dial(addr, &[]).await.expect_err("the second dial is over the cap"),
-        503
-    );
+    assert_eq!(dial(addr, &[]).await.expect_err("the second dial is over the cap"), 503);
 
     // The RELEASE path: the first connection leaves and the slot comes back. A missing
     // decrement wedges the front at its cap until a restart.
@@ -2301,7 +2411,10 @@ async fn a_capacity_refusal_is_an_http_status_before_the_upgrade() {
 /// peer is allowed to set it.
 #[tokio::test]
 async fn a_forged_forwarded_header_cannot_evade_the_per_ip_cap() {
-    let untrusting = dev_front(PushLimits { max_per_ip: 1, ..test_limits() });
+    let untrusting = dev_front(PushLimits {
+        max_per_ip: 1,
+        ..test_limits()
+    });
     let (addr, server) = serve(&untrusting).await;
 
     let mut first = dial(
@@ -2362,7 +2475,10 @@ async fn a_forged_forwarded_header_cannot_evade_the_per_ip_cap() {
 /// broadcast is for.
 #[tokio::test]
 async fn presence_transitions_are_observed_by_another_connection() {
-    let front = dev_front(PushLimits { presence: true, ..test_limits() });
+    let front = dev_front(PushLimits {
+        presence: true,
+        ..test_limits()
+    });
     let (addr, server) = serve(&front).await;
 
     let mut observer = dial_authed(addr, "dev-observer", KEY).await;
@@ -2431,9 +2547,7 @@ async fn await_live(hub: &Arc<PushHub>, want: usize) {
 // stored credentials, the typed closes, the permit released only after the socket write,
 // the shutdown abort — is proven over a real bound listener.
 
-use opsapi::{
-    AuthReq, DecodeFn, EncodeFn, Identity, LocalInvoker, LocalOp, OpBinding, Operation, RetryMode,
-};
+use opsapi::{AuthReq, DecodeFn, EncodeFn, Identity, LocalInvoker, LocalOp, OpBinding, Operation, RetryMode};
 
 /// What a fake backend op records, and the gate it can hold a call on. `calls` counts every
 /// dispatch that reached the op, so "zero backend calls" is an assertion on the fake and not
@@ -2505,7 +2619,12 @@ fn gated_invoker(probe: Arc<Probe>) -> LocalInvoker {
             probe.calls.fetch_add(1, AtomicOrdering::SeqCst);
             probe.entered.notify_one();
             let _guard = DropGuard(probe.clone());
-            probe.release.acquire().await.expect("the gate is never closed").forget();
+            probe
+                .release
+                .acquire()
+                .await
+                .expect("the gate is never closed")
+                .forget();
             echo_response(&ident, &req)
         })
     })
@@ -2524,9 +2643,7 @@ fn domain_code_panics() -> opsapi::Error {
 
 /// A Local op whose domain code panics inside the invoke task.
 fn panicking_invoker() -> LocalInvoker {
-    Arc::new(|_ident: Identity, _req: Vec<u8>| {
-        Box::pin(async move { Err::<Vec<u8>, _>(domain_code_panics()) })
-    })
+    Arc::new(|_ident: Identity, _req: Vec<u8>| Box::pin(async move { Err::<Vec<u8>, _>(domain_code_panics()) }))
 }
 
 /// Slots carrying each `(method, invoker)` as a full user op (`Operation` + binding +
@@ -2549,9 +2666,19 @@ fn ops_slots(ops: Vec<(&str, LocalInvoker)>) -> Arc<Slots> {
         let encode: EncodeFn = Arc::new(|resp: &[u8]| Ok((Some(resp.to_vec()), Status::Ok)));
         slots.contribute(
             opsapi::BINDING_SLOT,
-            OpBinding { method: method.into(), decode, encode },
+            OpBinding {
+                method: method.into(),
+                decode,
+                encode,
+            },
         );
-        slots.contribute(opsapi::LOCAL_SLOT, LocalOp { method: method.into(), invoke });
+        slots.contribute(
+            opsapi::LOCAL_SLOT,
+            LocalOp {
+                method: method.into(),
+                invoke,
+            },
+        );
     }
     slots
 }
@@ -2577,15 +2704,15 @@ fn ops_front(limits: PushLimits, ops: Vec<(&str, LocalInvoker)>) -> Arc<FrontDoo
 
 fn invoke_frame(id: i64, method: &str, payload: Option<&str>) -> String {
     match payload {
-        Some(payload) => format!(
-            r#"{{"type":"invoke","id":{id},"method":"{method}","payload":{payload}}}"#
-        ),
+        Some(payload) => format!(r#"{{"type":"invoke","id":{id},"method":"{method}","payload":{payload}}}"#),
         None => format!(r#"{{"type":"invoke","id":{id},"method":"{method}"}}"#),
     }
 }
 
 async fn send(ws: &mut Client, text: String) {
-    ws.send(ClientMessage::Text(text.into())).await.expect("the socket accepts a client frame");
+    ws.send(ClientMessage::Text(text.into()))
+        .await
+        .expect("the socket accepts a client frame");
 }
 
 /// The next server frame, which must be a `result`: `(id, response)`.
@@ -2624,7 +2751,15 @@ fn rig(front: Arc<FrontDoor>) -> (Rig, mpsc::Receiver<()>) {
     let hub = front.push_hub();
     let limits = hub.limits().clone();
     let (slot, wake) = accept(&hub, local());
-    (Rig { front, hub, slot, limits }, wake)
+    (
+        Rig {
+            front,
+            hub,
+            slot,
+            limits,
+        },
+        wake,
+    )
 }
 
 impl Rig {
@@ -2645,19 +2780,14 @@ impl Rig {
 
 /// The next outbound item as JSON, with the permit a `result` carries (the writer's job to
 /// drop after the socket write; the test drops it where `serve` would).
-async fn take(
-    rig: &Rig,
-    wake: &mut mpsc::Receiver<()>,
-) -> (serde_json::Value, Option<OwnedSemaphorePermit>) {
+async fn take(rig: &Rig, wake: &mut mpsc::Receiver<()>) -> (serde_json::Value, Option<OwnedSemaphorePermit>) {
     let out = tokio::time::timeout(GUARD, rig.slot.queue.recv(wake))
         .await
         .expect("an outbound item within the hang guard")
         .expect("the queue is open");
     match out {
         Outbound::Text(text) => (serde_json::from_str(&text).expect("a frame is JSON"), None),
-        Outbound::Result(text, permit) => {
-            (serde_json::from_str(&text).expect("a frame is JSON"), Some(permit))
-        }
+        Outbound::Result(text, permit) => (serde_json::from_str(&text).expect("a frame is JSON"), Some(permit)),
         Outbound::Close(code) => panic!("unexpected close {code:?}"),
     }
 }
@@ -2674,7 +2804,9 @@ async fn settle(inbound: &mut Inbound<'_>) {
 }
 
 fn status_of(response: &serde_json::Value) -> &str {
-    response["status"].as_str().unwrap_or_else(|| panic!("no status in {response}"))
+    response["status"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no status in {response}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -2694,7 +2826,11 @@ async fn an_invoke_with_an_object_payload_is_dispatched_and_the_socket_stays_ope
     let mut ws = dial_authed(addr, "dev-alice", KEY).await;
     expect_ack(&mut ws).await;
 
-    send(&mut ws, invoke_frame(7, "demo.echo", Some(r#"{"n":1,"nested":{"a":[1,2]}}"#))).await;
+    send(
+        &mut ws,
+        invoke_frame(7, "demo.echo", Some(r#"{"n":1,"nested":{"a":[1,2]}}"#)),
+    )
+    .await;
     let (id, response) = next_result(&mut ws).await;
     assert_eq!(id, 7);
     assert_eq!(status_of(&response), "Ok");
@@ -2751,9 +2887,16 @@ async fn the_result_envelope_equals_handle_client_planes_output_for_the_same_inp
             )
             .await;
         let direct: serde_json::Value = serde_json::from_slice(&direct).expect("an envelope");
-        assert_eq!(response, direct, "{method}: the socket answers handle_client_plane's envelope");
+        assert_eq!(
+            response, direct,
+            "{method}: the socket answers handle_client_plane's envelope"
+        );
         if method == "demo.gone" {
-            assert_eq!(status_of(&response), "NotFound", "the error arm is a real non-Ok envelope");
+            assert_eq!(
+                status_of(&response),
+                "NotFound",
+                "the error arm is a real non-Ok envelope"
+            );
         }
     }
 
@@ -2770,7 +2913,10 @@ async fn invoking_a_wire_only_method_is_not_found_and_never_reaches_the_backend(
     let slots = ops_slots(vec![("demo.echo", echo_invoker(Probe::new()))]);
     slots.contribute(
         opsapi::LOCAL_SLOT,
-        LocalOp { method: "characters.ownerOf".into(), invoke: echo_invoker(owner.clone()) },
+        LocalOp {
+            method: "characters.ownerOf".into(),
+            invoke: echo_invoker(owner.clone()),
+        },
     );
     let front = front_over(
         slots,
@@ -2910,7 +3056,10 @@ async fn the_17th_concurrent_invoke_is_refused_and_a_written_result_frees_a_slot
 async fn a_panicking_local_op_answers_internal_returns_its_permit_and_keeps_the_socket() {
     let probe = Probe::new();
     let front = ops_front(
-        PushLimits { invoke_max_in_flight: 1, ..test_limits() },
+        PushLimits {
+            invoke_max_in_flight: 1,
+            ..test_limits()
+        },
         vec![
             ("demo.boom", panicking_invoker()),
             ("demo.echo", echo_invoker(probe.clone())),
@@ -2923,10 +3072,7 @@ async fn a_panicking_local_op_answers_internal_returns_its_permit_and_keeps_the_
     send(&mut ws, invoke_frame(5, "demo.boom", Some("{}"))).await;
     let (id, response) = next_result(&mut ws).await;
     assert_eq!(id, 5);
-    assert_eq!(
-        response,
-        serde_json::json!({"status":"Internal","err":"invoke failed"})
-    );
+    assert_eq!(response, serde_json::json!({"status":"Internal","err":"invoke failed"}));
 
     // The one in-flight permit came back: the next invoke is admitted, not refused.
     send(&mut ws, invoke_frame(6, "demo.echo", Some("{}"))).await;
@@ -2946,14 +3092,17 @@ async fn a_panicking_local_op_answers_internal_returns_its_permit_and_keeps_the_
 #[tokio::test]
 async fn the_per_ip_invoke_limiter_is_shared_across_connections_from_one_ip() {
     let probe = Probe::new();
-    let limits = PushLimits { invoke_ip_rps: 0, invoke_ip_burst: 1, ..test_limits() }
-        .with_trusted_proxies("127.0.0.1")
-        .expect("a valid CIDR");
+    let limits = PushLimits {
+        invoke_ip_rps: 0,
+        invoke_ip_burst: 1,
+        ..test_limits()
+    }
+    .with_trusted_proxies("127.0.0.1")
+    .expect("a valid CIDR");
     let front = ops_front(limits, vec![("demo.echo", echo_invoker(probe.clone()))]);
     let (addr, server) = serve(&front).await;
-    let limited = |response: &serde_json::Value| {
-        *response == serde_json::json!({"status":"Unavailable","err":"rate limited"})
-    };
+    let limited =
+        |response: &serde_json::Value| *response == serde_json::json!({"status":"Unavailable","err":"rate limited"});
 
     let mut a = dial_authed(addr, "dev-alice", KEY).await;
     expect_ack(&mut a).await;
@@ -2963,10 +3112,16 @@ async fn the_per_ip_invoke_limiter_is_shared_across_connections_from_one_ip() {
     let mut b = dial_authed(addr, "dev-bob", KEY).await;
     expect_ack(&mut b).await;
     send(&mut b, invoke_frame(2, "demo.echo", Some("{}"))).await;
-    assert!(limited(&next_result(&mut b).await.1), "a second connection shares the bucket");
+    assert!(
+        limited(&next_result(&mut b).await.1),
+        "a second connection shares the bucket"
+    );
 
     send(&mut a, invoke_frame(3, "demo.echo", Some("{}"))).await;
-    assert!(limited(&next_result(&mut a).await.1), "so does the first connection's next invoke");
+    assert!(
+        limited(&next_result(&mut a).await.1),
+        "so does the first connection's next invoke"
+    );
     assert_eq!(probe.calls(), 1, "a limited invoke never reaches the backend");
 
     // Another client IP, forwarded by the trusted proxy, has a fresh bucket.
@@ -3003,7 +3158,10 @@ async fn an_idle_connection_survives_reverify_ticks_and_answers_a_later_invoke()
     let probe = Probe::new();
     let front = front_over(
         ops_slots(vec![("demo.echo", echo_invoker(probe.clone()))]),
-        PushLimits { reverify_interval: Duration::from_millis(20), ..test_limits() },
+        PushLimits {
+            reverify_interval: Duration::from_millis(20),
+            ..test_limits()
+        },
         sessions.clone(),
         FakeKeys::demo(),
     );
@@ -3098,7 +3256,11 @@ async fn an_over_cap_frame_closes_frame_too_large_retryably() {
     expect_ack(&mut ws).await;
     let under = format!(r#"{{"pad":"{}"}}"#, "x".repeat(cap / 2));
     send(&mut ws, invoke_frame(1, "demo.echo", Some(&under))).await;
-    assert_eq!(status_of(&next_result(&mut ws).await.1), "Ok", "a frame under the cap is served");
+    assert_eq!(
+        status_of(&next_result(&mut ws).await.1),
+        "Ok",
+        "a frame under the cap is served"
+    );
 
     // `send` flushed the client's own buffer, so these bytes start a fresh frame.
     let MaybeTlsStream::Plain(tcp) = ws.get_mut() else {
@@ -3162,7 +3324,11 @@ async fn shutdown_aborts_an_in_flight_invoke_and_the_close_is_written() {
 
     send(&mut ws, invoke_frame(1, "demo.hold", Some("{}"))).await;
     wait_calls(&probe, 1).await;
-    assert_eq!(probe.dropped.load(AtomicOrdering::SeqCst), 0, "the call is held, not finished");
+    assert_eq!(
+        probe.dropped.load(AtomicOrdering::SeqCst),
+        0,
+        "the call is held, not finished"
+    );
 
     front.push_hub().shutdown().await;
 
@@ -3228,7 +3394,11 @@ async fn sixteen_unwritten_rejections_close_capacity_on_the_next() {
         Some(CloseCode::Capacity)
     );
     assert!(CloseCode::Capacity.retryable());
-    assert_eq!(rig.slot.queue.unwritten_rejections(), cap, "the closing refusal queued nothing");
+    assert_eq!(
+        rig.slot.queue.unwritten_rejections(),
+        cap,
+        "the closing refusal queued nothing"
+    );
 }
 
 /// The false-positive branch: 16 unwritten PERMIT-BACKED results are not rejections. With
@@ -3360,14 +3530,27 @@ async fn invokes_do_not_consume_the_verb_budget_but_group_verbs_still_do() {
         );
     }
     assert_eq!(probe.calls(), MAX_VERBS_PER_INTERVAL as usize + 1);
-    assert_eq!(inbound.verbs, MAX_VERBS_PER_INTERVAL, "invokes spent none of the verb budget");
+    assert_eq!(
+        inbound.verbs, MAX_VERBS_PER_INTERVAL,
+        "invokes spent none of the verb budget"
+    );
 
     let members = |name: &str| {
-        rig.hub.state.lock().unwrap().groups.get(name).map_or(0, |members| members.len())
+        rig.hub
+            .state
+            .lock()
+            .unwrap()
+            .groups
+            .get(name)
+            .map_or(0, |members| members.len())
     };
     assert_eq!(inbound.frame(br#"{"type":"join","group":"g"}"#), None);
     assert_eq!(members("g"), 1);
-    assert_eq!(inbound.verbs, MAX_VERBS_PER_INTERVAL - 1, "a group verb spends the budget");
+    assert_eq!(
+        inbound.verbs,
+        MAX_VERBS_PER_INTERVAL - 1,
+        "a group verb spends the budget"
+    );
     for n in 0..MAX_VERBS_PER_INTERVAL - 1 {
         let leave = format!(r#"{{"type":"leave","group":"other{n}"}}"#);
         assert_eq!(inbound.frame(leave.as_bytes()), None);
@@ -3383,13 +3566,19 @@ async fn invokes_do_not_consume_the_verb_budget_but_group_verbs_still_do() {
 #[tokio::test(start_paused = true)]
 async fn a_held_invoke_past_the_timeout_answers_unavailable_and_returns_its_permit() {
     let probe = Probe::new();
-    let limits = PushLimits { invoke_timeout: Duration::from_secs(1), ..test_limits() };
+    let limits = PushLimits {
+        invoke_timeout: Duration::from_secs(1),
+        ..test_limits()
+    };
     let (rig, mut wake) = rig(ops_front(limits, vec![("demo.hold", gated_invoker(probe.clone()))]));
     let mut inbound = rig.inbound(KEY);
 
     assert_eq!(inbound.frame(invoke_frame(9, "demo.hold", None).as_bytes()), None);
     wait_calls(&probe, 1).await;
-    assert_eq!(inbound.in_flight.available_permits(), rig.limits.invoke_max_in_flight - 1);
+    assert_eq!(
+        inbound.in_flight.available_permits(),
+        rig.limits.invoke_max_in_flight - 1
+    );
     assert_eq!(probe.dropped.load(AtomicOrdering::SeqCst), 0);
 
     tokio::time::advance(Duration::from_millis(1100)).await;
@@ -3401,7 +3590,11 @@ async fn a_held_invoke_past_the_timeout_answers_unavailable_and_returns_its_perm
         frame["response"],
         serde_json::json!({"status":"Unavailable","err":"invoke timed out"})
     );
-    assert_eq!(probe.dropped.load(AtomicOrdering::SeqCst), 1, "the backend call was cancelled");
+    assert_eq!(
+        probe.dropped.load(AtomicOrdering::SeqCst),
+        1,
+        "the backend call was cancelled"
+    );
     drop(permit);
     assert_eq!(
         inbound.in_flight.available_permits(),
@@ -3415,8 +3608,7 @@ async fn a_held_invoke_past_the_timeout_answers_unavailable_and_returns_its_perm
 /// client cannot correlate.
 #[test]
 fn a_non_json_backend_response_becomes_an_internal_result_with_the_same_id() {
-    let ok: serde_json::Value =
-        serde_json::from_str(&result_frame(-4, br#"{"status":"Ok","v":1}"#)).unwrap();
+    let ok: serde_json::Value = serde_json::from_str(&result_frame(-4, br#"{"status":"Ok","v":1}"#)).unwrap();
     assert_eq!(ok["type"], "result");
     assert_eq!(ok["id"], -4);
     assert_eq!(ok["response"], serde_json::json!({"status":"Ok","v":1}));
@@ -3520,11 +3712,19 @@ fn invoke_knobs_default_when_blank_and_each_parse_onto_its_own_field() {
 #[tokio::test]
 async fn non_invoke_frames_never_touch_the_per_ip_invoke_limiter() {
     let probe = Probe::new();
-    let limits = PushLimits { invoke_ip_rps: 0, invoke_ip_burst: 1, ..test_limits() };
+    let limits = PushLimits {
+        invoke_ip_rps: 0,
+        invoke_ip_burst: 1,
+        ..test_limits()
+    };
     let (rig, mut wake) = rig(ops_front(limits, vec![("demo.echo", echo_invoker(probe.clone()))]));
     let mut inbound = rig.inbound(KEY);
 
-    for frame in [r#"{"type":"join","group":"g"}"#, r#"{"type":"future_verb"}"#, "not json"] {
+    for frame in [
+        r#"{"type":"join","group":"g"}"#,
+        r#"{"type":"future_verb"}"#,
+        "not json",
+    ] {
         assert_eq!(inbound.frame(frame.as_bytes()), None);
     }
     assert_eq!(inbound.frame(invoke_frame(1, "demo.echo", None).as_bytes()), None);
@@ -3533,7 +3733,11 @@ async fn non_invoke_frames_never_touch_the_per_ip_invoke_limiter() {
     let (frame, permit) = take(&rig, &mut wake).await;
     drop(permit);
     assert_eq!(frame["type"], "result");
-    assert_eq!(status_of(&frame["response"]), "Ok", "the token was still there: {frame}");
+    assert_eq!(
+        status_of(&frame["response"]),
+        "Ok",
+        "the token was still there: {frame}"
+    );
     assert_eq!(probe.calls(), 1);
     assert!(
         !rig.hub.invoke_limiter.allow(local()),
@@ -3548,13 +3752,16 @@ async fn non_invoke_frames_never_touch_the_per_ip_invoke_limiter() {
 fn the_hub_registers_its_limiter_series_as_push_invoke() {
     let _hub = hub_with(test_limits());
     let families = httpmw::table_saturation_collector().collect();
-    let labelled = families
-        .iter()
-        .flat_map(|family| family.get_metric())
-        .any(|metric| {
-            metric.get_label().iter().any(|l| l.get_name() == "limiter" && l.get_value() == "push_invoke")
-        });
-    assert!(labelled, "no limiter=\"push_invoke\" series after constructing a PushHub");
+    let labelled = families.iter().flat_map(|family| family.get_metric()).any(|metric| {
+        metric
+            .get_label()
+            .iter()
+            .any(|l| l.get_name() == "limiter" && l.get_value() == "push_invoke")
+    });
+    assert!(
+        labelled,
+        "no limiter=\"push_invoke\" series after constructing a PushHub"
+    );
 }
 
 /// Drives `Gateway::start`/`stop` on `gw` (whose FrontDoor is `front`) and checks the invoke
@@ -3566,16 +3773,27 @@ async fn assert_limiter_reaper_lifecycle(gw: &crate::Gateway, front: &Arc<crate:
     use lifecycle::Module as _;
 
     let hub = front.push_hub();
-    assert_eq!(Arc::strong_count(&hub.invoke_limiter), 1, "fixture: no task holds the limiter yet");
+    assert_eq!(
+        Arc::strong_count(&hub.invoke_limiter),
+        1,
+        "fixture: no task holds the limiter yet"
+    );
 
     let ctx = lifecycle::Context::new();
     gw.start(&ctx).await.expect("start");
-    assert!(gw.limiter_eviction.lock().unwrap().is_some(), "start keeps the eviction handle");
+    assert!(
+        gw.limiter_eviction.lock().unwrap().is_some(),
+        "start keeps the eviction handle"
+    );
     assert_eq!(Arc::strong_count(&hub.invoke_limiter), 2, "the task holds the limiter");
 
     gw.stop(&ctx).await.expect("stop");
     assert!(gw.limiter_eviction.lock().unwrap().is_none(), "stop takes the handle");
-    assert_eq!(Arc::strong_count(&hub.invoke_limiter), 1, "the aborted task released it");
+    assert_eq!(
+        Arc::strong_count(&hub.invoke_limiter),
+        1,
+        "the aborted task released it"
+    );
 }
 
 /// Slots-only (monolith/standalone) `start` branch: `describe_routing == false`.
@@ -3583,7 +3801,10 @@ async fn assert_limiter_reaper_lifecycle(gw: &crate::Gateway, front: &Arc<crate:
 async fn gateway_start_spawns_the_invoke_limiter_eviction_and_stop_aborts_it() {
     let front = ops_front(test_limits(), vec![("demo.echo", echo_invoker(Probe::new()))]);
     let gw = crate::Gateway::with_verifier(Arc::new(DevSessionVerifier::new()));
-    assert!(gw.front_door.set(front.clone()).is_ok(), "fixture: the front door was unset");
+    assert!(
+        gw.front_door.set(front.clone()).is_ok(),
+        "fixture: the front door was unset"
+    );
     assert_limiter_reaper_lifecycle(&gw, &front).await;
 }
 
@@ -3597,8 +3818,17 @@ async fn gateway_start_spawns_the_invoke_limiter_eviction_and_stop_aborts_it() {
 async fn gateway_start_spawns_the_invoke_limiter_eviction_on_the_describe_routing_front() {
     let front = ops_front(test_limits(), vec![("demo.echo", echo_invoker(Probe::new()))]);
     let gw = crate::Gateway::with_verifier(Arc::new(DevSessionVerifier::new())).with_describe_routing();
-    assert!(gw.front_door.set(front.clone()).is_ok(), "fixture: the front door was unset");
+    assert!(
+        gw.front_door.set(front.clone()).is_ok(),
+        "fixture: the front door was unset"
+    );
     assert_limiter_reaper_lifecycle(&gw, &front).await;
-    assert!(gw.task.lock().unwrap().is_none(), "stop joined the describe refresh task");
-    assert!(gw.stop_tx.lock().unwrap().is_none(), "stop took the describe stop sender");
+    assert!(
+        gw.task.lock().unwrap().is_none(),
+        "stop joined the describe refresh task"
+    );
+    assert!(
+        gw.stop_tx.lock().unwrap().is_none(),
+        "stop took the describe stop sender"
+    );
 }

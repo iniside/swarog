@@ -27,7 +27,6 @@
 //! the payload type: the handler still parses `name` out of the raw JSON), and prunes
 //! in its own schema inside the handed tx.
 
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -152,11 +151,7 @@ struct RecordHandler {
 }
 
 impl TxHandler for RecordHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             // Bind event_id before the downcast consumes `delivery.tx` (a &str, cheap).
             let event_id = delivery.event_id;
@@ -164,15 +159,13 @@ impl TxHandler for RecordHandler {
             // The bus JSON-encoded the payload, so it is valid UTF-8; bind as text so
             // `::jsonb` parses it (a bytea bind would cast raw bytes).
             let text = std::str::from_utf8(&payload).map_err(BusError::transport)?;
-            sqlx::query(
-                "INSERT INTO audit.log (topic, payload, event_id) VALUES ($1, $2::jsonb, $3)",
-            )
-            .bind(&self.topic)
-            .bind(text)
-            .bind(event_id)
-            .execute(&mut *conn)
-            .await
-            .map_err(BusError::transport)?;
+            sqlx::query("INSERT INTO audit.log (topic, payload, event_id) VALUES ($1, $2::jsonb, $3)")
+                .bind(&self.topic)
+                .bind(text)
+                .bind(event_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(BusError::transport)?;
             Ok(())
         })
     }
@@ -196,11 +189,7 @@ struct FiredName {
 }
 
 impl TxHandler for PruneHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), BusError>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), BusError>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(BusError::from)?;
@@ -260,15 +249,10 @@ impl Module for Audit {
 
     /// Creates this module's own schema. Idempotent.
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("audit requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("audit requires a DB pool"))?;
         Ddl::new(pool)
             .sql(SCHEMA_DDL)
-            .index(
-                "audit.log_at_idx",
-                "CREATE INDEX log_at_idx ON audit.log(at)",
-            )
+            .index("audit.log_at_idx", "CREATE INDEX log_at_idx ON audit.log(at)")
             .run()
             .await?;
         Ok(())
@@ -321,8 +305,7 @@ impl Module for Audit {
         // the handler parses `name` and prunes only for "audit-prune", inside the handed
         // delivery tx.
         let prune: Arc<dyn TxHandler> = Arc::new(PruneHandler { retention_days });
-        ctx.bus()
-            .on_tx_raw(PRUNE_SUB, schedulerevents::FIRED.topic(), prune);
+        ctx.bus().on_tx_raw(PRUNE_SUB, schedulerevents::FIRED.topic(), prune);
         Ok(())
     }
 }

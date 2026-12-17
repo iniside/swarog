@@ -33,7 +33,9 @@ async fn start_ephemeral(fake: &FakeLore) -> (String, tokio::task::JoinHandle<()
 
 fn with_partition<T>(message: T, repository: &[u8]) -> Request<T> {
     let mut request = Request::new(message);
-    request.metadata_mut().insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
+    request
+        .metadata_mut()
+        .insert_bin(PARTITION_KEY, BinaryMetadataValue::from_bytes(repository));
     request
 }
 
@@ -103,7 +105,9 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let mut repo_client = RepositoryServiceClient::new(channel.clone());
     let got_repo = repo_client
         .repository_get(with_partition(
-            RepositoryGetRequest { query: Some(repository_get_request::Query::Id(Bytes::copy_from_slice(&repo_id))) },
+            RepositoryGetRequest {
+                query: Some(repository_get_request::Query::Id(Bytes::copy_from_slice(&repo_id))),
+            },
             &repo_id,
         ))
         .await
@@ -117,7 +121,9 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let other_repo = id("unit-test-other");
     let missing_repo = repo_client
         .repository_get(with_partition(
-            RepositoryGetRequest { query: Some(repository_get_request::Query::Id(Bytes::copy_from_slice(&other_repo))) },
+            RepositoryGetRequest {
+                query: Some(repository_get_request::Query::Id(Bytes::copy_from_slice(&other_repo))),
+            },
             &other_repo,
         ))
         .await
@@ -128,7 +134,9 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let mut rev_client = RevisionServiceClient::new(channel.clone());
     let listed = rev_client
         .revision_list(with_partition(
-            RevisionListRequest { start: Some(revision_list_request::Start::Signature(Bytes::copy_from_slice(&rev.0))) },
+            RevisionListRequest {
+                start: Some(revision_list_request::Start::Signature(Bytes::copy_from_slice(&rev.0))),
+            },
             &repo_id,
         ))
         .await
@@ -140,10 +148,20 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     // StorageService::get serves stored metadata_blobs and per-item NOT_FOUND for unknown hashes.
     let mut storage_client = StorageServiceClient::new(channel.clone());
     let req_stream = futures::stream::iter(vec![
-        Address { hash: Bytes::copy_from_slice(&meta_hash), context: Bytes::new() },
-        Address { hash: Bytes::copy_from_slice(&missing_hash), context: Bytes::new() },
+        Address {
+            hash: Bytes::copy_from_slice(&meta_hash),
+            context: Bytes::new(),
+        },
+        Address {
+            hash: Bytes::copy_from_slice(&missing_hash),
+            context: Bytes::new(),
+        },
     ]);
-    let mut resp_stream = storage_client.get(with_partition(req_stream, &repo_id)).await.unwrap().into_inner();
+    let mut resp_stream = storage_client
+        .get(with_partition(req_stream, &repo_id))
+        .await
+        .unwrap()
+        .into_inner();
     let first = resp_stream.message().await.unwrap().unwrap();
     assert_eq!(first.status.as_ref().unwrap().code, Code::Ok as u32);
     assert_eq!(first.fragment.unwrap().size_payload, meta_payload.len() as u32);
@@ -155,19 +173,27 @@ async fn fake_lore_serves_storage_repository_metadata_and_push_notifications() {
     let mut notif_client = NotificationServiceClient::new(channel);
     let mut events = notif_client
         .subscribe(with_partition(
-            SubscribeRequest { repository: Bytes::copy_from_slice(&repo_id) },
+            SubscribeRequest {
+                repository: Bytes::copy_from_slice(&repo_id),
+            },
             &repo_id,
         ))
         .await
         .unwrap()
         .into_inner();
     assert!(
-        tokio::time::timeout(Duration::from_millis(50), events.message()).await.is_err(),
+        tokio::time::timeout(Duration::from_millis(50), events.message())
+            .await
+            .is_err(),
         "stream must stay idle before notify_push"
     );
     assert!(fake.has_subscriber(&repo_id));
     fake.notify_push(&repo_id, &branch_id, &rev.0, "00000000-0000-0000-0000-000000000099");
-    let event = tokio::time::timeout(Duration::from_secs(2), events.message()).await.unwrap().unwrap().unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(2), events.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(event.repository.as_ref(), repo_id.as_slice());
     match event.event {
         Some(event::Event::BranchPushed(pushed)) => {

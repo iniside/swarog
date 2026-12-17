@@ -1,6 +1,6 @@
+use super::*;
 use controlplane::{ServiceState, Tone};
 use serde::Serialize;
-use super::*;
 
 // ---- PropertyList ----
 
@@ -74,7 +74,11 @@ fn spark(values: &[f64], color: controlplane::Palette) -> Option<SparkView> {
         line.push_str(&format!("{}{x:.1},{y:.1}", if i == 0 { 'M' } else { 'L' }));
     }
     let area = format!("{line}L{w},{h}L0,{h}Z");
-    Some(SparkView { line, area, color: palette(color) })
+    Some(SparkView {
+        line,
+        area,
+        color: palette(color),
+    })
 }
 
 pub(super) fn kpi(k: &controlplane::KpiTile) -> KpiView {
@@ -85,7 +89,13 @@ pub(super) fn kpi(k: &controlplane::KpiTile) -> KpiView {
         delta_value: k.delta.as_ref().map(|d| d.value.clone()),
         delta_class: k.delta.as_ref().map(delta_class).unwrap_or("flat"),
         delta_period: k.delta.as_ref().map(|d| d.period.clone()).unwrap_or_default(),
-        bar: k.capacity.map(|(used, total)| if total > 0.0 { (used / total * 100.0).clamp(0.0, 100.0) } else { 0.0 }),
+        bar: k.capacity.map(|(used, total)| {
+            if total > 0.0 {
+                (used / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            }
+        }),
         spark: spark(&k.series, k.spark),
         href: k.link.as_ref().map(link_url),
     }
@@ -121,14 +131,19 @@ pub(crate) struct TimelineView {
     pub(crate) older_url: Option<String>,
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 /// `("2026-10-20", "Oct 20", "17:44")` from an RFC 3339 timestamp or Postgres timestamptz
 /// text (`2026-10-20 17:44:05+01`); unparseable `at` gives `("", "", at)`.
 pub(crate) fn day_and_time(at: &str) -> (String, String, String) {
     let date = at.get(0..10).unwrap_or("");
     let time = at.get(11..16).unwrap_or(at);
-    let month = date.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m));
+    let month = date
+        .get(5..7)
+        .and_then(|m| m.parse::<usize>().ok())
+        .filter(|m| (1..=12).contains(m));
     let day = date.get(8..10).and_then(|d| d.parse::<u32>().ok());
     match (month, day) {
         (Some(m), Some(d)) => (date.to_string(), format!("{} {d}", MONTHS[m - 1]), time.to_string()),
@@ -141,8 +156,16 @@ pub(super) fn timeline(t: &controlplane::Timeline, ctx: &Ctx<'_>) -> TimelineVie
     for e in &t.entries {
         let (key, label, time) = day_and_time(&e.at);
         let item = TimelineItem {
-            time: if t.date_only && !label.is_empty() { label.clone() } else { time },
-            icon: if e.icon.is_empty() { "activity".to_string() } else { e.icon.clone() },
+            time: if t.date_only && !label.is_empty() {
+                label.clone()
+            } else {
+                time
+            },
+            icon: if e.icon.is_empty() {
+                "activity".to_string()
+            } else {
+                e.icon.clone()
+            },
             tone: e.tone.map(tone).unwrap_or(""),
             actor: e.actor.as_ref().map(|a| cell(a, Some(ctx.input.labels))),
             title: e.title.clone(),
@@ -175,13 +198,22 @@ pub(super) fn timeline(t: &controlplane::Timeline, ctx: &Ctx<'_>) -> TimelineVie
                 day.label = label;
                 day.items.push(item);
             }
-            _ => days.push((key, TimelineDay { label, items: vec![item] })),
+            _ => days.push((
+                key,
+                TimelineDay {
+                    label,
+                    items: vec![item],
+                },
+            )),
         }
     }
     TimelineView {
         days: days.into_iter().map(|(_, d)| d).collect(),
         labels: t.days,
-        older_url: t.cursor_before.as_deref().map(|c| with_param(ctx.path, ctx.query, QUERY_BEFORE, Some(c))),
+        older_url: t
+            .cursor_before
+            .as_deref()
+            .map(|c| with_param(ctx.path, ctx.query, QUERY_BEFORE, Some(c))),
     }
 }
 
@@ -235,7 +267,11 @@ pub(crate) fn service_items(items: &[controlplane::ServiceItem]) -> Vec<ServiceV
 }
 
 pub(super) fn services(s: &controlplane::ServiceStatus) -> ServicesView {
-    ServicesView { items: service_items(&s.items), columns: s.columns, value_label: s.value_label.clone() }
+    ServicesView {
+        items: service_items(&s.items),
+        columns: s.columns,
+        value_label: s.value_label.clone(),
+    }
 }
 
 // ---- TimeSeriesChart ----
@@ -282,7 +318,6 @@ pub(crate) struct ChartView {
 
 const CHART_COLORS: [&str; 2] = ["var(--chart-1)", "var(--chart-2)"];
 
-
 /// The mockup's `chart` geometry (`bundle.js:244-260`), with each axis's max computed.
 pub(super) fn chart(c: &controlplane::TimeSeriesChart) -> ChartView {
     let (w, h, l, t, b) = (640.0_f64, 220.0_f64, 38.0_f64, 12.0_f64, 24.0_f64);
@@ -312,7 +347,11 @@ pub(super) fn chart(c: &controlplane::TimeSeriesChart) -> ChartView {
         .enumerate()
         .map(|(i, s)| {
             seen::record(&s.axis);
-            let max = if s.axis == controlplane::Axis::Right { right_max } else { left_max };
+            let max = if s.axis == controlplane::Axis::Right {
+                right_max
+            } else {
+                left_max
+            };
             let mut path = String::new();
             let mut dots = Vec::new();
             for (j, v) in s.values.iter().enumerate().take(xs.len()) {
@@ -321,10 +360,20 @@ pub(super) fn chart(c: &controlplane::TimeSeriesChart) -> ChartView {
                 dots.push(ChartDot {
                     x: format!("{px:.1}"),
                     y: format!("{py:.1}"),
-                    title: format!("{}: {} {}", c.buckets.get(j).map(String::as_str).unwrap_or(""), fixed1(*v), s.unit),
+                    title: format!(
+                        "{}: {} {}",
+                        c.buckets.get(j).map(String::as_str).unwrap_or(""),
+                        fixed1(*v),
+                        s.unit
+                    ),
                 });
             }
-            ChartSeries { label: s.label.clone(), color: CHART_COLORS[i % CHART_COLORS.len()], path, dots }
+            ChartSeries {
+                label: s.label.clone(),
+                color: CHART_COLORS[i % CHART_COLORS.len()],
+                path,
+                dots,
+            }
         })
         .collect();
     let grid = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -340,9 +389,20 @@ pub(super) fn chart(c: &controlplane::TimeSeriesChart) -> ChartView {
         .buckets
         .iter()
         .zip(&xs)
-        .map(|(text, x)| ChartLabel { x: format!("{x:.1}"), text: text.clone() })
+        .map(|(text, x)| ChartLabel {
+            x: format!("{x:.1}"),
+            text: text.clone(),
+        })
         .collect();
-    ChartView { left: l, right: w - r, left_text_x: l - 6.0, right_text_x: w - r + 6.0, grid, labels, series }
+    ChartView {
+        left: l,
+        right: w - r,
+        left_text_x: l - 6.0,
+        right_text_x: w - r + 6.0,
+        grid,
+        labels,
+        series,
+    }
 }
 
 // ---- AttentionItems / EntityHeader ----

@@ -31,7 +31,10 @@ impl Service {
 
     /// The lorehub actions `caller` holds on `repository`, globally or on the repository.
     pub(crate) async fn held_actions(&self, caller: &str, repository: &str) -> Result<Vec<String>, Error> {
-        let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: caller.to_string(),
+        };
         let held = self
             .query()
             .actions(principal, AUTHZ_KIND.into(), Some(repository.to_string()))
@@ -42,19 +45,29 @@ impl Service {
 
     /// Whether `caller` holds `read` on `repository`, globally or on the repository.
     pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
-        Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == READ_ACTION))
+        Ok(self
+            .held_actions(caller, repository)
+            .await?
+            .iter()
+            .any(|action| action == READ_ACTION))
     }
 
     /// Whether `caller` holds `write` on `repository`, globally or on the repository.
     pub(crate) async fn may_write(&self, caller: &str, repository: &str) -> Result<bool, Error> {
-        Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == WRITE_ACTION))
+        Ok(self
+            .held_actions(caller, repository)
+            .await?
+            .iter()
+            .any(|action| action == WRITE_ACTION))
     }
 
     /// Whether `caller` may review on `repository`: it holds `write` or `review` there, globally or
     /// on the repository.
     pub(crate) async fn may_review(&self, caller: &str, repository: &str) -> Result<bool, Error> {
         let held = self.held_actions(caller, repository).await?;
-        Ok(held.iter().any(|action| action == WRITE_ACTION || action == REVIEW_ACTION))
+        Ok(held
+            .iter()
+            .any(|action| action == WRITE_ACTION || action == REVIEW_ACTION))
     }
 
     /// Whether `caller` is `merge_request`'s author or holds `write` on its repository.
@@ -76,7 +89,10 @@ impl Service {
     /// The repositories `caller` may read: `None` when its global role holds `read`, else every one
     /// it holds `read` on, paged to the end.
     pub(crate) async fn readable_repositories(&self, caller: &str) -> Result<Option<Vec<String>>, Error> {
-        let principal = Principal { kind: PrincipalKind::User, id: caller.to_string() };
+        let principal = Principal {
+            kind: PrincipalKind::User,
+            id: caller.to_string(),
+        };
         let mut repositories = Vec::new();
         let mut cursor = None;
         loop {
@@ -116,7 +132,9 @@ impl Service {
         handles: &[String],
     ) -> Result<Vec<(String, String)>, Error> {
         let lookups = handles.iter().map(|h| self.directory().find_by_handle(h.clone()));
-        let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
+        let found = futures::future::try_join_all(lookups)
+            .await
+            .map_err(directory_unavailable)?;
         let mut seen = HashSet::new();
         let mut reviewers = Vec::with_capacity(found.len());
         for summary in found {
@@ -129,7 +147,8 @@ impl Service {
             }
             reviewers.push((summary.user_id, summary.handle));
         }
-        let may = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_review(id, repository))).await?;
+        let may =
+            futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_review(id, repository))).await?;
         if may.contains(&false) {
             return Err(Error::invalid(UNKNOWN_REVIEWER));
         }
@@ -140,13 +159,22 @@ impl Service {
     /// the actor's own and a repeated user are left out. A body without a mention calls nobody.
     /// The user-id dedup is the authority for "once": the directory folds handle case its own way
     /// (Postgres `lower`), not like `str::to_lowercase`, so two distinct handles can name one user.
-    pub(crate) async fn resolve_mentions(&self, actor: &str, repository: &str, body: &str) -> Result<Vec<String>, Error> {
+    pub(crate) async fn resolve_mentions(
+        &self,
+        actor: &str,
+        repository: &str,
+        body: &str,
+    ) -> Result<Vec<String>, Error> {
         let handles = mentioned_handles(body);
         if handles.is_empty() {
             return Ok(Vec::new());
         }
-        let lookups = handles.into_iter().map(|h| self.directory().find_by_handle(h.to_string()));
-        let found = futures::future::try_join_all(lookups).await.map_err(directory_unavailable)?;
+        let lookups = handles
+            .into_iter()
+            .map(|h| self.directory().find_by_handle(h.to_string()));
+        let found = futures::future::try_join_all(lookups)
+            .await
+            .map_err(directory_unavailable)?;
         let mut seen = HashSet::new();
         let users: Vec<String> = found
             .into_iter()
@@ -155,7 +183,11 @@ impl Service {
             .filter(|id| !id.eq_ignore_ascii_case(actor) && seen.insert(id.to_ascii_lowercase()))
             .collect();
         let reads = futures::future::try_join_all(users.iter().map(|id| self.may_read(id, repository))).await?;
-        Ok(users.into_iter().zip(reads).filter_map(|(id, read)| read.then_some(id)).collect())
+        Ok(users
+            .into_iter()
+            .zip(reads)
+            .filter_map(|(id, read)| read.then_some(id))
+            .collect())
     }
 
     /// The merge request when it exists and `reader` may read its repository; the same NotFound
@@ -217,11 +249,24 @@ impl Service {
     ) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.lock_users(&mut tx, writer, named, NO_MERGE_REQUEST).await?;
-        self.store.lock_repository_tx(&mut tx, &merge_request.repository).await.map_err(internal)?;
-        if self.store.repository_purged_tx(&mut tx, &merge_request.repository).await.map_err(internal)? {
+        self.store
+            .lock_repository_tx(&mut tx, &merge_request.repository)
+            .await
+            .map_err(internal)?;
+        if self
+            .store
+            .repository_purged_tx(&mut tx, &merge_request.repository)
+            .await
+            .map_err(internal)?
+        {
             return Err(Error::not_found(NO_MERGE_REQUEST));
         }
-        match self.store.lock_state_tx(&mut tx, &merge_request.id).await.map_err(internal)? {
+        match self
+            .store
+            .lock_state_tx(&mut tx, &merge_request.id)
+            .await
+            .map_err(internal)?
+        {
             None => Err(Error::not_found(NO_MERGE_REQUEST)),
             Some(state) if state == required => Ok(tx),
             Some(_) if required == STATE_OPEN => Err(Error::conflict(NOT_OPEN)),
@@ -238,7 +283,12 @@ impl Service {
         merge_request_id: &str,
         comment_id: &str,
     ) -> Result<String, Error> {
-        match self.store.is_reply_tx(tx, merge_request_id, comment_id).await.map_err(internal)? {
+        match self
+            .store
+            .is_reply_tx(tx, merge_request_id, comment_id)
+            .await
+            .map_err(internal)?
+        {
             None => Err(Error::invalid(NO_THREAD)),
             Some((true, _)) => Err(Error::invalid(REPLY_IS_NOT_A_THREAD)),
             Some((false, author_id)) => Ok(author_id),
@@ -258,13 +308,27 @@ impl Service {
     ) -> Result<Transaction<'static, Postgres>, Error> {
         let mut tx = self.store.pool.begin().await.map_err(internal)?;
         self.lock_users(&mut tx, Some(author), named, NO_REPOSITORY).await?;
-        self.store.lock_repository_tx(&mut tx, repository).await.map_err(internal)?;
-        match self.store.repository_tombstone_tx(&mut tx, repository).await.map_err(internal)? {
+        self.store
+            .lock_repository_tx(&mut tx, repository)
+            .await
+            .map_err(internal)?;
+        match self
+            .store
+            .repository_tombstone_tx(&mut tx, repository)
+            .await
+            .map_err(internal)?
+        {
             Some((true, false)) => return Err(Error::not_found(NO_REPOSITORY)),
             Some(_) => return Err(Error::unavailable(REPOSITORY_PURGING)),
             None => {}
         }
-        if self.store.registration_generation(&mut *tx, repository).await.map_err(internal)? != generation {
+        if self
+            .store
+            .registration_generation(&mut *tx, repository)
+            .await
+            .map_err(internal)?
+            != generation
+        {
             return Err(Error::unavailable(REPOSITORY_PURGING));
         }
         Ok(tx)

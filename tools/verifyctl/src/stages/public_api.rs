@@ -29,22 +29,14 @@ pub fn run(ctx: &mut Context<'_>) -> Result<Outcome> {
     let mut failed = expected != existing;
     for package in crates {
         let label = format!("public-api-{package}");
-        let args = [
-            "+nightly",
-            "public-api",
-            "-p",
-            package.as_str(),
-            "-s",
-            "--color=never",
-        ];
+        let args = ["+nightly", "public-api", "-p", package.as_str(), "-s", "--color=never"];
         if ctx.cargo(&label, &args)? != Outcome::Pass {
             failed = true;
             continue;
         }
         let current = std::fs::read_to_string(ctx.stage_log(&label, "out"))?;
         let committed =
-            std::fs::read_to_string(ctx.root.join(BASELINE).join(format!("{package}.txt")))
-                .unwrap_or_default();
+            std::fs::read_to_string(ctx.root.join(BASELINE).join(format!("{package}.txt"))).unwrap_or_default();
         let committed = committed
             .lines()
             .filter(|line| !line.starts_with("# cargo-public-api"))
@@ -131,29 +123,18 @@ pub fn bless(root: &Path) -> Result<Exit> {
     for package in &crates {
         let output = Command::new("cargo")
             .current_dir(root)
-            .args([
-                "+nightly",
-                "public-api",
-                "-p",
-                package,
-                "-s",
-                "--color=never",
-            ])
+            .args(["+nightly", "public-api", "-p", package, "-s", "--color=never"])
             .output()?;
         if !output.status.success() {
             let _ = std::fs::remove_dir_all(&temp);
             return Ok(Exit::Failed);
         }
         let path = temp.join(format!("{package}.txt"));
-        let mut text = format!(
-            "# cargo-public-api {version} -- regenerate via cargo run -p verifyctl -- --bless-public-api\n"
-        );
+        let mut text =
+            format!("# cargo-public-api {version} -- regenerate via cargo run -p verifyctl -- --bless-public-api\n");
         text.push_str(&String::from_utf8(output.stdout)?);
         std::fs::write(&path, text)?;
-        proposals.push((
-            PathBuf::from(BASELINE).join(format!("{package}.txt")),
-            Some(path),
-        ));
+        proposals.push((PathBuf::from(BASELINE).join(format!("{package}.txt")), Some(path)));
     }
     let live = crates.into_iter().collect::<BTreeSet<_>>();
     for orphan in baseline_stems(&root.join(BASELINE))?.difference(&live) {
@@ -272,19 +253,10 @@ mod tests {
         std::fs::write(root.join("zeta.txt"), "z").unwrap();
         std::fs::write(root.join("alpha.txt"), "a").unwrap();
         let actual = baseline_stems(&root).unwrap();
-        assert_eq!(
-            actual.iter().cloned().collect::<Vec<_>>(),
-            ["alpha", "zeta"]
-        );
+        assert_eq!(actual.iter().cloned().collect::<Vec<_>>(), ["alpha", "zeta"]);
         let live = BTreeSet::from(["alpha".to_owned(), "beta".to_owned()]);
-        assert_eq!(
-            live.difference(&actual).cloned().collect::<Vec<_>>(),
-            ["beta"]
-        );
-        assert_eq!(
-            actual.difference(&live).cloned().collect::<Vec<_>>(),
-            ["zeta"]
-        );
+        assert_eq!(live.difference(&actual).cloned().collect::<Vec<_>>(), ["beta"]);
+        assert_eq!(actual.difference(&live).cloned().collect::<Vec<_>>(), ["zeta"]);
         let _ = std::fs::remove_dir_all(root);
     }
 }

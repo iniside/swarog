@@ -30,9 +30,7 @@ apikeysapi::apikeys_keys_meta!(rpc_macro::generate_glue);
 ///     adapter resolves so per-request key checks cross the mTLS edge to apikeys-svc.
 ///     Wire-only (no `#[http]` route bindings — the gateway never fronts a key op).
 pub fn remote_factories() -> Vec<remote::RemoteFactory> {
-    vec![Box::new(|ctx, caller| {
-        keys_rpc::provide_remote(ctx.registry(), caller)
-    })]
+    vec![Box::new(|ctx, caller| keys_rpc::provide_remote(ctx.registry(), caller))]
 }
 
 /// The apikeys provider's CAPABILITY-ONLY client-registration closure for a data-driven
@@ -44,9 +42,7 @@ pub fn remote_factories() -> Vec<remote::RemoteFactory> {
 /// happened to already be routeless". It provides `apikeys.keys` (the [`Keys`] client the
 /// gateway's key-verifier adapter `require`s) and contributes NO route bindings.
 pub fn provide_factories() -> Vec<remote::RemoteFactory> {
-    vec![Box::new(|ctx, caller| {
-        keys_rpc::provide_remote(ctx.registry(), caller)
-    })]
+    vec![Box::new(|ctx, caller| keys_rpc::provide_remote(ctx.registry(), caller))]
 }
 
 #[cfg(test)]

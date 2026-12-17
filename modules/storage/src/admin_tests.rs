@@ -20,7 +20,10 @@ fn query(contribution: &str, kind: &str, id: &str, cursor: Option<&str>) -> Pane
     PanelQuery {
         module: "storage".into(),
         contribution: contribution.into(),
-        entity: Some(EntityRef { kind: kind.into(), id: id.into() }),
+        entity: Some(EntityRef {
+            kind: kind.into(),
+            id: id.into(),
+        }),
         search: None,
         cursor: cursor.map(String::from),
         before: None,
@@ -85,36 +88,55 @@ fn meta_counts_against_the_object_cap_with_the_owner_size() {
 
 #[test]
 fn saves_body_maps_columns_cells_and_meta() {
-    let rows = [object("saves", "autosave", 214, 18_400_000), object("settings", "ui", 1, 64)];
+    let rows = [
+        object("saves", "autosave", 214, 18_400_000),
+        object("settings", "ui", 1, 64),
+    ];
     let body = admin::saves_body(&rows, 2, 18_400_064, None);
     assert_eq!(body.meta.as_deref(), Some("2 of 10,000 slots · 18.4 MB"));
     let t = table(&body);
-    let cols: Vec<_> = t.columns.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.kind, c.align)).collect();
-    assert_eq!(cols, vec![
-        ("slot", "Slot", CellKind::Mono, Align::Left),
-        ("size", "Size", CellKind::Bytes, Align::Right),
-        ("updated", "Updated", CellKind::Text, Align::Left),
-        ("version", "Version", CellKind::Ref, Align::Left),
-        ("checksum", "Checksum", CellKind::MonoMuted, Align::Left),
-    ]);
+    let cols: Vec<_> = t
+        .columns
+        .iter()
+        .map(|c| (c.key.as_str(), c.label.as_str(), c.kind, c.align))
+        .collect();
+    assert_eq!(
+        cols,
+        vec![
+            ("slot", "Slot", CellKind::Mono, Align::Left),
+            ("size", "Size", CellKind::Bytes, Align::Right),
+            ("updated", "Updated", CellKind::Text, Align::Left),
+            ("version", "Version", CellKind::Ref, Align::Left),
+            ("checksum", "Checksum", CellKind::MonoMuted, Align::Left),
+        ]
+    );
     // No sort arrow: the mockup draws none.
     assert!(t.columns.iter().all(|c| c.sorted.is_none() && !c.sortable));
-    assert_eq!((t.page.total, t.page.next_cursor.as_deref(), t.page.size), (None, None, 25));
+    assert_eq!(
+        (t.page.total, t.page.next_cursor.as_deref(), t.page.size),
+        (None, None, 25)
+    );
     assert!(t.filters.is_empty() && t.search_placeholder.is_none() && !t.selectable);
     let noun = t.item_noun.as_ref().expect("a counted noun");
     assert_eq!((noun.one.as_str(), noun.many.as_str()), ("slot", "slots"));
     let first = &t.rows[0];
     assert!(first.entity.is_none(), "rows are not clickable");
-    assert!(first.item.is_none() && first.actions.is_empty(), "a row carries no action");
+    assert!(
+        first.item.is_none() && first.actions.is_empty(),
+        "a row carries no action"
+    );
     let cells: Vec<_> = first.cells.iter().map(|c| (c.kind, c.value.as_str())).collect();
     let checksum = format!("sha256:{}", "ab".repeat(32));
-    assert_eq!(cells, vec![
-        (CellKind::Mono, "saves/autosave"),
-        (CellKind::Bytes, "18.4 MB"),
-        (CellKind::Text, "4 min ago"),
-        (CellKind::Ref, "v214"),
-        (CellKind::MonoMuted, checksum.as_str()),
-    ]);
+    assert_eq!(
+        cells,
+        vec![
+            (CellKind::Mono, "saves/autosave"),
+            (CellKind::Bytes, "18.4 MB"),
+            (CellKind::Text, "4 min ago"),
+            (CellKind::Ref, "v214"),
+            (CellKind::MonoMuted, checksum.as_str()),
+        ]
+    );
     assert_eq!(t.rows[1].cells[1].value, "64 B");
 
     let next = admin::saves_body(&rows, 30, 0, Some("c".into()));
@@ -125,16 +147,26 @@ fn saves_body_maps_columns_cells_and_meta() {
 #[test]
 fn tile_draws_the_byte_sum_and_the_cap_delta_with_no_series() {
     let body = admin::tile_body(1_820_000_000_000);
-    let Primitive::KpiTile(tile) = &body.primitive else { panic!("a KPI tile, got {:?}", body.primitive) };
-    assert_eq!((tile.label.as_str(), tile.value.as_str(), tile.unit.as_deref()), ("Cloud saves used", "1.8", Some("TB")));
+    let Primitive::KpiTile(tile) = &body.primitive else {
+        panic!("a KPI tile, got {:?}", body.primitive)
+    };
+    assert_eq!(
+        (tile.label.as_str(), tile.value.as_str(), tile.unit.as_deref()),
+        ("Cloud saves used", "1.8", Some("TB"))
+    );
     let delta = tile.delta.as_ref().expect("the cap delta");
-    assert_eq!((delta.value.as_str(), delta.period.as_str(), delta.tone), ("", "10,000 slots / user", None));
+    assert_eq!(
+        (delta.value.as_str(), delta.period.as_str(), delta.tone),
+        ("", "10,000 slots / user", None)
+    );
     assert_eq!(tile.spark, Palette::Chart2);
     assert!(tile.series.is_empty(), "storage keeps no history of its byte total");
     assert!(tile.link.is_none() && tile.capacity.is_none());
 
     let zero = admin::tile_body(0);
-    let Primitive::KpiTile(zero) = &zero.primitive else { panic!("a KPI tile") };
+    let Primitive::KpiTile(zero) = &zero.primitive else {
+        panic!("a KPI tile")
+    };
     assert_eq!((zero.value.as_str(), zero.unit.as_deref()), ("0", Some("B")));
 }
 
@@ -161,8 +193,10 @@ fn manifest_is_readonly_and_declares_no_action() {
     let find = |id: &str| m.contributions.iter().find(|c| c.id == id).expect(id);
     let tab = find(admin::SAVES);
     assert_eq!(tab.order, order::user_tab::STORAGE);
-    assert!(matches!(&tab.point, Point::EntityTab { kind, tab, tab_label, params, .. }
-        if kind == "user" && tab == "saves" && tab_label == "Cloud saves" && params.is_empty()));
+    assert!(
+        matches!(&tab.point, Point::EntityTab { kind, tab, tab_label, params, .. }
+        if kind == "user" && tab == "saves" && tab_label == "Cloud saves" && params.is_empty())
+    );
     assert_eq!(tab.title, "Cloud saves");
     assert_eq!(
         tab.readonly.as_deref(),
@@ -170,15 +204,31 @@ fn manifest_is_readonly_and_declares_no_action() {
     );
     assert_eq!(tab.cache_ttl_s, None);
     let tile = find(admin::TILE_USED);
-    assert_eq!((tile.order, &tile.point, tile.cache_ttl_s), (order::dashboard_tile::STORAGE, &Point::DashboardTile, Some(300)));
+    assert_eq!(
+        (tile.order, &tile.point, tile.cache_ttl_s),
+        (order::dashboard_tile::STORAGE, &Point::DashboardTile, Some(300))
+    );
     let purges = find(admin::ATTENTION_PURGES);
-    assert_eq!((purges.order, &purges.point), (order::dashboard_attention::STORAGE_PURGES, &Point::DashboardAttention));
+    assert_eq!(
+        (purges.order, &purges.point),
+        (order::dashboard_attention::STORAGE_PURGES, &Point::DashboardAttention)
+    );
     // No tab count: the mockup's tab draws none.
-    assert!(!m.contributions.iter().any(|c| matches!(c.point, Point::EntityTabCount { .. })));
+    assert!(!m
+        .contributions
+        .iter()
+        .any(|c| matches!(c.point, Point::EntityTabCount { .. })));
     assert!(m.contributions.iter().all(|c| c.min_role == Role::Viewer));
-    assert!(m.contributions.iter().filter(|c| c.id != admin::SAVES).all(|c| c.readonly.is_none()));
+    assert!(m
+        .contributions
+        .iter()
+        .filter(|c| c.id != admin::SAVES)
+        .all(|c| c.readonly.is_none()));
 
-    assert!(m.actions.is_empty(), "no download carrier exists, so storage declares no action");
+    assert!(
+        m.actions.is_empty(),
+        "no download carrier exists, so storage declares no action"
+    );
 }
 
 /// Over a live Postgres: 27 objects for one owner and one for another; the tab walks two
@@ -216,20 +266,38 @@ async fn saves_tab_pages_one_owner_newest_first_with_the_owner_totals() {
     assert_eq!(t.rows[0].cells[3].value, "v1");
     let cursor = t.page.next_cursor.clone().expect("a second page");
 
-    let second = provider.panel(query(admin::SAVES, "user", &owner, Some(&cursor))).await.unwrap();
+    let second = provider
+        .panel(query(admin::SAVES, "user", &owner, Some(&cursor)))
+        .await
+        .unwrap();
     assert_eq!(second.meta.as_deref(), Some(meta.as_str()));
     let t2 = table(&second);
     let items: Vec<_> = t2.rows.iter().map(|r| r.cells[0].value.clone()).collect();
     assert_eq!(items, vec!["saves/slot-25", "saves/slot-26"]);
     assert_eq!(t2.page.next_cursor, None);
 
-    rejected(provider.panel(query(admin::SAVES, "user", &owner, Some("!!"))).await, Status::Invalid);
-    rejected(provider.panel(query(admin::SAVES, "user", "not-a-uuid", None)).await, Status::Invalid);
-    rejected(provider.panel(query(admin::SAVES, "group", &owner, None)).await, Status::Invalid);
+    rejected(
+        provider.panel(query(admin::SAVES, "user", &owner, Some("!!"))).await,
+        Status::Invalid,
+    );
+    rejected(
+        provider.panel(query(admin::SAVES, "user", "not-a-uuid", None)).await,
+        Status::Invalid,
+    );
+    rejected(
+        provider.panel(query(admin::SAVES, "group", &owner, None)).await,
+        Status::Invalid,
+    );
 
     // An owner with nothing stored: no rows, a zero meta.
-    let nobody: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(f.pool()).await.unwrap();
-    let empty = provider.panel(query(admin::SAVES, "user", &nobody, None)).await.unwrap();
+    let nobody: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(f.pool())
+        .await
+        .unwrap();
+    let empty = provider
+        .panel(query(admin::SAVES, "user", &nobody, None))
+        .await
+        .unwrap();
     assert_eq!(empty.meta.as_deref(), Some("0 of 10,000 slots · 0 B"));
     assert!(table(&empty).rows.is_empty());
 
@@ -246,7 +314,10 @@ async fn tile_and_purges_item_read_the_live_tables() {
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
     let used = f.svc.store.admin_used_bytes().await.unwrap();
     assert!(used > 0);
-    let tile = provider.panel(query(admin::TILE_USED, "user", &f.owners[0], None)).await.unwrap();
+    let tile = provider
+        .panel(query(admin::TILE_USED, "user", &f.owners[0], None))
+        .await
+        .unwrap();
     assert_eq!(tile, admin::tile_body(used));
 
     sqlx::query("INSERT INTO storage.purged_users (user_id, handle) VALUES ($1::uuid, 'Gone#0001')")
@@ -254,9 +325,15 @@ async fn tile_and_purges_item_read_the_live_tables() {
         .execute(f.pool())
         .await
         .unwrap();
-    let item = provider.panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None)).await.unwrap();
+    let item = provider
+        .panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None))
+        .await
+        .unwrap();
     assert!(matches!(&item.primitive, Primitive::AttentionItems(items) if items.len() == 1));
-    rejected(provider.panel(query("nope", "user", &f.owners[0], None)).await, Status::NotFound);
+    rejected(
+        provider.panel(query("nope", "user", &f.owners[0], None)).await,
+        Status::NotFound,
+    );
     f.cleanup().await;
 }
 
@@ -289,13 +366,18 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
     let zoned = sqlx::postgres::PgPoolOptions::new()
         .after_connect(|conn, _| {
             Box::pin(async move {
-                sqlx::query("SET TimeZone = 'Pacific/Kiritimati'").execute(&mut *conn).await?;
+                sqlx::query("SET TimeZone = 'Pacific/Kiritimati'")
+                    .execute(&mut *conn)
+                    .await?;
                 Ok(())
             })
         })
         .connect_lazy(&testdb::dsn())
         .unwrap();
-    let zone: String = sqlx::query_scalar("SELECT current_setting('TimeZone')").fetch_one(&zoned).await.unwrap();
+    let zone: String = sqlx::query_scalar("SELECT current_setting('TimeZone')")
+        .fetch_one(&zoned)
+        .await
+        .unwrap();
     assert_eq!(zone, "Pacific/Kiritimati");
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(zoned, f.svc.store.pipe.clone())));
     sqlx::query(
@@ -316,8 +398,15 @@ async fn purges_item_names_the_oldest_unswept_tombstone_over_the_live_table() {
         .fetch_one(f.pool())
         .await
         .unwrap();
-    let users = if pending == 1 { "1 user".to_string() } else { format!("{pending} users") };
-    let item = provider.panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None)).await.unwrap();
+    let users = if pending == 1 {
+        "1 user".to_string()
+    } else {
+        format!("{pending} users")
+    };
+    let item = provider
+        .panel(query(admin::ATTENTION_PURGES, "user", &f.owners[0], None))
+        .await
+        .unwrap();
     match &item.primitive {
         Primitive::AttentionItems(items) => {
             assert_eq!(items.len(), 1);
@@ -337,11 +426,19 @@ async fn invoke_refuses_any_action_and_leaves_the_object() {
     let f = Fixture::new().await;
     f.put(0, "slot-1", "{\"a\": 1}", 0, ACL_PRIVATE).await.unwrap();
     let provider = admin::StorageAdmin::new(Arc::new(Service::new(f.pool().clone(), f.svc.store.pipe.clone())));
-    for action in ["saves.download-all", "saves.delete", "save.download", "user.download-saves"] {
+    for action in [
+        "saves.download-all",
+        "saves.delete",
+        "save.download",
+        "user.download-saves",
+    ] {
         let call = InvokeCall {
             module: "storage".into(),
             action: action.into(),
-            entity: Some(EntityRef { kind: "user".into(), id: f.owners[0].clone() }),
+            entity: Some(EntityRef {
+                kind: "user".into(),
+                id: f.owners[0].clone(),
+            }),
             input: Default::default(),
             expected_revision: None,
             reason: None,

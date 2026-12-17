@@ -7,8 +7,7 @@ use std::path::PathBuf;
 use crate::{PemFiles, TlsFront, TlsFronts};
 
 fn parse(vars: &[(&str, &str)]) -> anyhow::Result<Option<TlsFront>> {
-    let map: HashMap<String, String> =
-        vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let map: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     TlsFronts::from_values(|k| map.get(k).cloned()).map(|fronts| fronts.https)
 }
 
@@ -139,20 +138,25 @@ fn tls_paths_ignore_acme_vars_and_vice_versa() {
 }
 
 fn parse_fronts(vars: &[(&str, &str)]) -> anyhow::Result<TlsFronts> {
-    let map: HashMap<String, String> =
-        vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let map: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     TlsFronts::from_values(|k| map.get(k).cloned())
 }
 
 fn pem_files(cert: &str, key: &str) -> PemFiles {
-    PemFiles { cert: PathBuf::from(cert), key: PathBuf::from(key) }
+    PemFiles {
+        cert: PathBuf::from(cert),
+        key: PathBuf::from(key),
+    }
 }
 
 #[test]
 fn client_files_are_both_or_neither() {
     assert_eq!(parse_fronts(&[]).unwrap(), TlsFronts::default());
-    let both = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "/p/k.pem")])
-        .unwrap();
+    let both = parse_fronts(&[
+        ("CLIENT_TLS_CERT_PATH", "/p/c.pem"),
+        ("CLIENT_TLS_KEY_PATH", "/p/k.pem"),
+    ])
+    .unwrap();
     assert_eq!(both.client_files, Some(pem_files("/p/c.pem", "/p/k.pem")));
     assert_eq!(both.https, None);
 
@@ -160,8 +164,7 @@ fn client_files_are_both_or_neither() {
     assert!(err.to_string().contains("CLIENT_TLS_KEY_PATH"), "{err}");
     let err = parse_fronts(&[("CLIENT_TLS_KEY_PATH", "/p/k.pem")]).unwrap_err();
     assert!(err.to_string().contains("CLIENT_TLS_CERT_PATH"), "{err}");
-    let err = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "  ")])
-        .unwrap_err();
+    let err = parse_fronts(&[("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "  ")]).unwrap_err();
     assert!(err.to_string().contains("CLIENT_TLS_KEY_PATH"), "blank is unset: {err}");
     let blank = parse_fronts(&[("CLIENT_TLS_CERT_PATH", ""), ("CLIENT_TLS_KEY_PATH", " ")]).unwrap();
     assert_eq!(blank, TlsFronts::default());
@@ -171,7 +174,11 @@ fn client_files_are_both_or_neither() {
 fn one_half_of_the_client_files_fails_under_every_tls_mode() {
     let modes: [&[(&str, &str)]; 3] = [
         &[],
-        &[("TLS_MODE", "files"), ("TLS_CERT_PATH", "c.pem"), ("TLS_KEY_PATH", "k.pem")],
+        &[
+            ("TLS_MODE", "files"),
+            ("TLS_CERT_PATH", "c.pem"),
+            ("TLS_KEY_PATH", "k.pem"),
+        ],
         &[("TLS_MODE", "acme"), ("ACME_DOMAINS", "example.com")],
     ];
     for mode in modes {
@@ -184,11 +191,20 @@ fn one_half_of_the_client_files_fails_under_every_tls_mode() {
 
 #[test]
 fn client_files_ride_alongside_each_https_mode() {
-    let client = [("CLIENT_TLS_CERT_PATH", "/p/c.pem"), ("CLIENT_TLS_KEY_PATH", "/p/k.pem")];
+    let client = [
+        ("CLIENT_TLS_CERT_PATH", "/p/c.pem"),
+        ("CLIENT_TLS_KEY_PATH", "/p/k.pem"),
+    ];
     let expected = Some(pem_files("/p/c.pem", "/p/k.pem"));
 
     let off = parse_fronts(&[client[0], client[1], ("TLS_MODE", "off")]).unwrap();
-    assert_eq!(off, TlsFronts { https: None, client_files: expected.clone() });
+    assert_eq!(
+        off,
+        TlsFronts {
+            https: None,
+            client_files: expected.clone()
+        }
+    );
 
     let files = parse_fronts(&[
         client[0],
@@ -201,13 +217,21 @@ fn client_files_ride_alongside_each_https_mode() {
     assert_eq!(
         files,
         TlsFronts {
-            https: Some(TlsFront::Files { cert: PathBuf::from("c.pem"), key: PathBuf::from("k.pem") }),
+            https: Some(TlsFront::Files {
+                cert: PathBuf::from("c.pem"),
+                key: PathBuf::from("k.pem")
+            }),
             client_files: expected.clone(),
         }
     );
 
-    let acme = parse_fronts(&[client[0], client[1], ("TLS_MODE", "acme"), ("ACME_DOMAINS", "example.com")])
-        .unwrap();
+    let acme = parse_fronts(&[
+        client[0],
+        client[1],
+        ("TLS_MODE", "acme"),
+        ("ACME_DOMAINS", "example.com"),
+    ])
+    .unwrap();
     assert_eq!(
         acme,
         TlsFronts {
@@ -234,13 +258,19 @@ fn mint(dir: &std::path::Path, name: &str) -> Minted {
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    ca_params.distinguished_name.push(DnType::CommonName, "app tls_front test CA");
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "app tls_front test CA");
     let ca = ca_params.self_signed(&ca_key).unwrap();
     let leaf_key = KeyPair::generate().unwrap();
     let mut leaf_params = CertificateParams::new(vec![name.to_string()]).unwrap();
     leaf_params.distinguished_name.push(DnType::CommonName, name);
     let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).unwrap();
-    let minted = Minted { ca: dir.join("ca.pem"), cert: dir.join("cert.pem"), key: dir.join("key.pem") };
+    let minted = Minted {
+        ca: dir.join("ca.pem"),
+        cert: dir.join("cert.pem"),
+        key: dir.join("key.pem"),
+    };
     std::fs::write(&minted.ca, ca.pem()).unwrap();
     std::fs::write(&minted.cert, leaf.pem()).unwrap();
     std::fs::write(&minted.key, leaf_key.serialize_pem()).unwrap();
@@ -262,10 +292,15 @@ const DIAL_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
 /// Binds a client QUIC server on `tls` and dials it as a client trusting `trust` and
 /// verifying `name`.
 async fn dial(tls: edge::ClientPlaneTlsConfig, name: &str, trust: &edge::TrustAnchor) -> Result<(), edge::Error> {
-    let running = edge::ClientPlaneServer::new().listen("127.0.0.1:0".parse().unwrap(), tls).unwrap();
-    let dial = tokio::time::timeout(DIAL_GUARD, edge::ClientPlaneClient::dial(running.local_addr(), name, trust))
-        .await
-        .expect("dial hang-guard");
+    let running = edge::ClientPlaneServer::new()
+        .listen("127.0.0.1:0".parse().unwrap(), tls)
+        .unwrap();
+    let dial = tokio::time::timeout(
+        DIAL_GUARD,
+        edge::ClientPlaneClient::dial(running.local_addr(), name, trust),
+    )
+    .await
+    .expect("dial hang-guard");
     running.close();
     dial.map(|_client| ())
 }
@@ -287,7 +322,10 @@ fn assert_certificate_rejected(res: Result<(), edge::Error>, what: &str) {
 }
 
 fn files_front(m: &Minted) -> TlsFront {
-    TlsFront::Files { cert: m.cert.clone(), key: m.key.clone() }
+    TlsFront::Files {
+        cert: m.cert.clone(),
+        key: m.key.clone(),
+    }
 }
 
 #[tokio::test]
@@ -295,10 +333,16 @@ async fn client_files_beat_the_https_certificate() {
     let https = mint(&fresh_dir("beat-https"), "https.test");
     let client = mint(&fresh_dir("beat-client"), "client.test");
     let (_, https_certs) = crate::resolve_https_tls(Some(&files_front(&https))).unwrap();
-    let files = PemFiles { cert: client.cert.clone(), key: client.key.clone() };
+    let files = PemFiles {
+        cert: client.cert.clone(),
+        key: client.key.clone(),
+    };
 
     let tls = crate::resolve_client_tls(Some(&files), https_certs.clone()).unwrap();
-    assert!(handshakes(tls, "client.test", &anchor(&client.ca)).await, "own files must be served");
+    assert!(
+        handshakes(tls, "client.test", &anchor(&client.ca)).await,
+        "own files must be served"
+    );
     let tls = crate::resolve_client_tls(Some(&files), https_certs).unwrap();
     assert_certificate_rejected(
         dial(tls, "https.test", &anchor(&https.ca)).await,
@@ -323,7 +367,10 @@ async fn off_mode_serves_the_dev_ca_leaf_and_not_a_minted_certificate() {
     let dev = edge::shared_dev_ca().unwrap();
 
     let tls = crate::resolve_client_tls(None, None).unwrap();
-    assert!(handshakes(tls, "localhost", &dev.trust_anchor()).await, "off keeps the dev CA leaf");
+    assert!(
+        handshakes(tls, "localhost", &dev.trust_anchor()).await,
+        "off keeps the dev CA leaf"
+    );
 }
 
 #[tokio::test]
@@ -331,10 +378,15 @@ async fn bad_client_files_fail_instead_of_falling_back() {
     let dir = fresh_dir("bad");
     let https = mint(&dir, "https.test");
     let (_, https_certs) = crate::resolve_https_tls(Some(&files_front(&https))).unwrap();
-    let missing = PemFiles { cert: dir.join("missing-cert.pem"), key: https.key.clone() };
+    let missing = PemFiles {
+        cert: dir.join("missing-cert.pem"),
+        key: https.key.clone(),
+    };
 
     for fallback in [https_certs, None] {
-        let err = crate::resolve_client_tls(Some(&missing), fallback).err().expect("must fail");
+        let err = crate::resolve_client_tls(Some(&missing), fallback)
+            .err()
+            .expect("must fail");
         let msg = format!("{err:#}");
         assert!(msg.contains("client front certificate"), "{msg}");
         assert!(msg.contains("missing-cert.pem"), "{msg}");
@@ -369,8 +421,14 @@ async fn acme_mode_client_front_refuses_handshakes_until_a_certificate_exists() 
     let res = dial(tls, "localhost", &dev.trust_anchor()).await;
     match res {
         Err(edge::Error::Connection(text)) => {
-            assert!(!text.contains("invalid peer certificate"), "the server presented a certificate: {text}");
-            assert!(text.contains("error 49"), "not the access_denied abort of a resolver with no certificate: {text}");
+            assert!(
+                !text.contains("invalid peer certificate"),
+                "the server presented a certificate: {text}"
+            );
+            assert!(
+                text.contains("error 49"),
+                "not the access_denied abort of a resolver with no certificate: {text}"
+            );
         }
         other => panic!("an empty ACME resolver must fail the handshake, got {other:?}"),
     }

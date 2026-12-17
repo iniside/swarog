@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use accountsapi::grant_types::{AUTHORIZATION_CODE, PASSWORD};
 use sqlx::PgConnection;
 
-use super::hosted_login::{client, cookie_value, location, login_csrf, post_login, registered, serve_default, set_cookie};
+use super::hosted_login::{
+    client, cookie_value, location, login_csrf, post_login, registered, serve_default, set_cookie,
+};
 use super::*;
 use crate::codes::{NewCode, CODE_TTL_SECS, REPLAY_WINDOW_SECS};
 use crate::web;
@@ -63,7 +65,9 @@ fn set(mut params: Params, name: &str, value: Option<&str>) -> Params {
 }
 
 async fn get(base: &str, params: &Params, session: Option<&str>) -> reqwest::Response {
-    let query = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(params).finish();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(params)
+        .finish();
     let mut req = client().get(format!("{base}{AUTHORIZE}?{query}"));
     if let Some(session) = session {
         req = req.header("Cookie", format!("{}={session}", web::SESSION_COOKIE));
@@ -72,7 +76,9 @@ async fn get(base: &str, params: &Params, session: Option<&str>) -> reqwest::Res
 }
 
 fn query_of(location: &str) -> HashMap<String, String> {
-    let url = url::Url::parse(location).or_else(|_| url::Url::parse(&format!("http://x{location}"))).unwrap();
+    let url = url::Url::parse(location)
+        .or_else(|_| url::Url::parse(&format!("http://x{location}")))
+        .unwrap();
     url.query_pairs().into_owned().collect()
 }
 
@@ -109,7 +115,11 @@ async fn issue_bound(svc: &Service, client_id: &str, pid: &str) -> (String, Vec<
     let session = svc.store.create_browser_session(pid).await.unwrap().unwrap();
     let code = store::new_token();
     let digest = web::session::digest(&session.token);
-    assert!(svc.store.insert_oidc_code(&code, &digest, &new_code(client_id)).await.unwrap());
+    assert!(svc
+        .store
+        .insert_oidc_code(&code, &digest, &new_code(client_id))
+        .await
+        .unwrap());
     (code, digest)
 }
 
@@ -191,15 +201,51 @@ async fn every_redirect_error_carries_state() {
 
     let ok = valid(&client_id, CALLBACK);
     let cases = [
-        ("no authorization_code grant", valid(&no_code, CALLBACK), "unauthorized_client"),
-        ("response_type token", set(ok.clone(), "response_type", Some("token")), "unsupported_response_type"),
-        ("no response_type", set(ok.clone(), "response_type", None), "invalid_request"),
-        ("no code_challenge", set(ok.clone(), "code_challenge", None), "invalid_request"),
-        ("no method", set(ok.clone(), "code_challenge_method", None), "invalid_request"),
-        ("plain method", set(ok.clone(), "code_challenge_method", Some("plain")), "invalid_request"),
-        ("non-base64url challenge", set(ok.clone(), "code_challenge", Some(&"=".repeat(43))), "invalid_request"),
-        ("unregistered scope", set(ok.clone(), "scope", Some("openid offline_access")), "invalid_scope"),
-        ("prompt none, no session", set(ok.clone(), "prompt", Some("none")), "login_required"),
+        (
+            "no authorization_code grant",
+            valid(&no_code, CALLBACK),
+            "unauthorized_client",
+        ),
+        (
+            "response_type token",
+            set(ok.clone(), "response_type", Some("token")),
+            "unsupported_response_type",
+        ),
+        (
+            "no response_type",
+            set(ok.clone(), "response_type", None),
+            "invalid_request",
+        ),
+        (
+            "no code_challenge",
+            set(ok.clone(), "code_challenge", None),
+            "invalid_request",
+        ),
+        (
+            "no method",
+            set(ok.clone(), "code_challenge_method", None),
+            "invalid_request",
+        ),
+        (
+            "plain method",
+            set(ok.clone(), "code_challenge_method", Some("plain")),
+            "invalid_request",
+        ),
+        (
+            "non-base64url challenge",
+            set(ok.clone(), "code_challenge", Some(&"=".repeat(43))),
+            "invalid_request",
+        ),
+        (
+            "unregistered scope",
+            set(ok.clone(), "scope", Some("openid offline_access")),
+            "invalid_scope",
+        ),
+        (
+            "prompt none, no session",
+            set(ok.clone(), "prompt", Some("none")),
+            "login_required",
+        ),
     ];
     for (case, params, error) in cases {
         assert_error(get(&base, &params, None).await, CALLBACK, error, Some(STATE), case).await;
@@ -229,12 +275,31 @@ async fn oversized_or_repeated_parameters_are_invalid_request() {
         ("state over the cap", set(ok.clone(), "state", Some(&long_state)), None),
         ("repeated state", two_states, None),
         ("repeated nonce", repeated, Some(STATE)),
-        ("nonce over the cap", set(ok.clone(), "nonce", Some(&long_nonce)), Some(STATE)),
-        ("challenge of 42", set(ok.clone(), "code_challenge", Some(&CHALLENGE[..42])), Some(STATE)),
-        ("challenge of 44", set(ok.clone(), "code_challenge", Some(&format!("{CHALLENGE}A"))), Some(STATE)),
+        (
+            "nonce over the cap",
+            set(ok.clone(), "nonce", Some(&long_nonce)),
+            Some(STATE),
+        ),
+        (
+            "challenge of 42",
+            set(ok.clone(), "code_challenge", Some(&CHALLENGE[..42])),
+            Some(STATE),
+        ),
+        (
+            "challenge of 44",
+            set(ok.clone(), "code_challenge", Some(&format!("{CHALLENGE}A"))),
+            Some(STATE),
+        ),
     ];
     for (case, params, state) in cases {
-        assert_error(get(&base, &params, None).await, CALLBACK, "invalid_request", state, case).await;
+        assert_error(
+            get(&base, &params, None).await,
+            CALLBACK,
+            "invalid_request",
+            state,
+            case,
+        )
+        .await;
     }
 
     // At the caps the request is valid: no session sends it to the login.
@@ -255,9 +320,19 @@ async fn oversized_or_repeated_parameters_are_invalid_request() {
         Some(&slashes[..MAX_NONCE_BYTES]),
     );
     let resp = get(&base, &long, None).await;
-    assert_error(resp, &long_callback, "invalid_request", Some(&slashes), "return URL over the cap").await;
+    assert_error(
+        resp,
+        &long_callback,
+        "invalid_request",
+        Some(&slashes),
+        "return URL over the cap",
+    )
+    .await;
     let resp = get(&base, &set(long, "nonce", None), None).await;
-    assert!(location(&resp).starts_with("/accounts/oidc/login?return_to="), "the same request under the cap");
+    assert!(
+        location(&resp).starts_with("/accounts/oidc/login?return_to="),
+        "the same request under the cap"
+    );
 
     delete_client(&pool, &client_id).await;
 }
@@ -279,7 +354,11 @@ async fn without_a_session_login_returns_to_the_same_request() {
     let to_login = location(&resp);
     assert!(to_login.starts_with("/accounts/oidc/login?return_to="), "{to_login}");
     let return_to = query_of(&to_login)["return_to"].clone();
-    assert_eq!(web::safe_return_to(Some(&return_to)), return_to, "the login would drop the request");
+    assert_eq!(
+        web::safe_return_to(Some(&return_to)),
+        return_to,
+        "the login would drop the request"
+    );
 
     let csrf = login_csrf(&base).await;
     let resp = post_login(&base, &csrf, &email, "pw", &return_to).await;
@@ -300,7 +379,12 @@ async fn without_a_session_login_returns_to_the_same_request() {
     assert_eq!(q["state"], "xyz");
     let redeemed = svc.store.redeem_oidc_code(&pool, &q["code"]).await.unwrap().unwrap();
     assert_eq!(
-        (redeemed.client_id.as_str(), redeemed.user_id.as_str(), redeemed.redirect_uri.as_str(), redeemed.scope.as_str()),
+        (
+            redeemed.client_id.as_str(),
+            redeemed.user_id.as_str(),
+            redeemed.redirect_uri.as_str(),
+            redeemed.scope.as_str()
+        ),
         (client_id.as_str(), pid.as_str(), CALLBACK, "openid"),
     );
 
@@ -324,7 +408,15 @@ async fn a_session_issues_a_code_bound_to_the_client_redirect_challenge_nonce_an
     .unwrap();
     let base = serve_default(svc.clone()).await;
 
-    let params = set(set(valid(&client_id, QUERIED_CALLBACK), "scope", Some("profile openid openid")), "nonce", Some("n-1"));
+    let params = set(
+        set(
+            valid(&client_id, QUERIED_CALLBACK),
+            "scope",
+            Some("profile openid openid"),
+        ),
+        "nonce",
+        Some("n-1"),
+    );
     let resp = get(&base, &params, Some(&session.token)).await;
     assert_eq!(resp.status(), 303);
     let back = location(&resp);
@@ -333,14 +425,26 @@ async fn a_session_issues_a_code_bound_to_the_client_redirect_challenge_nonce_an
     assert_eq!((q["x"].as_str(), q["state"].as_str()), ("1", STATE));
     let code = &q["code"];
     let mut conn = pool.acquire().await.unwrap();
-    assert_eq!(code_rows(&mut conn, code).await, 1, "the row is keyed by the code's digest");
+    assert_eq!(
+        code_rows(&mut conn, code).await,
+        1,
+        "the row is keyed by the code's digest"
+    );
 
     let r = svc.store.redeem_oidc_code(&pool, code).await.unwrap().unwrap();
     assert_eq!(
-        (r.client_id.as_str(), r.user_id.as_str(), r.redirect_uri.as_str(), r.code_challenge.as_str()),
+        (
+            r.client_id.as_str(),
+            r.user_id.as_str(),
+            r.redirect_uri.as_str(),
+            r.code_challenge.as_str()
+        ),
         (client_id.as_str(), pid.as_str(), QUERIED_CALLBACK, CHALLENGE),
     );
-    assert_eq!((r.scope.as_str(), r.nonce.as_deref(), r.auth_time), ("openid profile", Some("n-1"), signed_in));
+    assert_eq!(
+        (r.scope.as_str(), r.nonce.as_deref(), r.auth_time),
+        ("openid profile", Some("n-1"), signed_in)
+    );
     assert!(store::is_canonical_uuid(&r.family_id));
 
     cleanup_user(&pool, &pid).await;
@@ -353,18 +457,30 @@ async fn a_code_redeems_once_and_not_once_its_ttl_has_passed() {
     let (_ctx, svc) = wired(&pool).await;
     let client_id = code_client(&pool, &[AUTHORIZATION_CODE], &[CALLBACK]).await;
     let (_, pid) = registered(&svc, "ttl").await;
-    let (once, fresh, stale) =
-        (issue(&svc, &client_id, &pid).await, issue(&svc, &client_id, &pid).await, issue(&svc, &client_id, &pid).await);
+    let (once, fresh, stale) = (
+        issue(&svc, &client_id, &pid).await,
+        issue(&svc, &client_id, &pid).await,
+        issue(&svc, &client_id, &pid).await,
+    );
 
     assert!(svc.store.redeem_oidc_code(&pool, &once).await.unwrap().is_some());
-    assert!(svc.store.redeem_oidc_code(&pool, &once).await.unwrap().is_none(), "a code redeemed twice");
+    assert!(
+        svc.store.redeem_oidc_code(&pool, &once).await.unwrap().is_none(),
+        "a code redeemed twice"
+    );
 
     // One transaction, so every `now()` below is the same instant.
     let mut tx = pool.begin().await.unwrap();
     age(&mut tx, &fresh, f64::from(CODE_TTL_SECS) - 0.001).await;
     age(&mut tx, &stale, f64::from(CODE_TTL_SECS)).await;
-    assert!(svc.store.redeem_oidc_code(&mut *tx, &fresh).await.unwrap().is_some(), "inside the TTL");
-    assert!(svc.store.redeem_oidc_code(&mut *tx, &stale).await.unwrap().is_none(), "at the TTL");
+    assert!(
+        svc.store.redeem_oidc_code(&mut *tx, &fresh).await.unwrap().is_some(),
+        "inside the TTL"
+    );
+    assert!(
+        svc.store.redeem_oidc_code(&mut *tx, &stale).await.unwrap().is_none(),
+        "at the TTL"
+    );
     tx.rollback().await.unwrap();
 
     cleanup_user(&pool, &pid).await;
@@ -406,7 +522,12 @@ async fn a_password_reset_and_revoke_all_delete_the_users_codes() {
 
     issue(&svc, &client_id, &pid).await;
     let mut tx = pool.begin().await.unwrap();
-    assert!(svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap().is_some());
+    assert!(svc
+        .store
+        .revoke_user_families_tx(&mut tx, &pid)
+        .await
+        .unwrap()
+        .is_some());
     tx.commit().await.unwrap();
     assert_eq!(codes_of(&pool, &pid).await, 0, "Revoke all left the user's codes");
 
@@ -427,17 +548,29 @@ async fn a_logout_ends_the_sessions_unredeemed_code_and_keeps_a_redeemed_one() {
     let digest = web::session::digest(&session.token);
     let (unredeemed, redeemed) = (store::new_token(), store::new_token());
     for code in [&unredeemed, &redeemed] {
-        assert!(svc.store.insert_oidc_code(code, &digest, &new_code(&client_id)).await.unwrap());
+        assert!(svc
+            .store
+            .insert_oidc_code(code, &digest, &new_code(&client_id))
+            .await
+            .unwrap());
     }
     assert!(svc.store.redeem_oidc_code(&pool, &redeemed).await.unwrap().is_some());
     let mut conn = pool.acquire().await.unwrap();
-    assert!(svc.store.delete_browser_session_digest_tx(&mut conn, &digest).await.unwrap());
+    assert!(svc
+        .store
+        .delete_browser_session_digest_tx(&mut conn, &digest)
+        .await
+        .unwrap());
     drop(conn);
     assert!(
         svc.store.redeem_oidc_code(&pool, &unredeemed).await.unwrap().is_none(),
         "a code redeemed after its session's logout"
     );
-    assert_eq!(code_state(&pool, &redeemed).await, Some((true, true)), "the logout dropped the redeemed code");
+    assert_eq!(
+        code_state(&pool, &redeemed).await,
+        Some((true, true)),
+        "the logout dropped the redeemed code"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -478,16 +611,35 @@ async fn a_reset_racing_a_code_insert_leaves_no_code() {
     let session = svc.store.create_browser_session(&pid).await.unwrap().unwrap();
     let digest = web::session::digest(&session.token);
     let mut reset = pool.begin().await.unwrap();
-    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
+    let reset_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *reset)
+        .await
+        .unwrap();
     assert!(svc.store.lock_user_row_tx(&mut reset, &pid).await.unwrap());
-    assert!(svc.store.delete_user_browser_sessions_tx(&mut reset, &pid).await.unwrap() > 0);
+    assert!(
+        svc.store
+            .delete_user_browser_sessions_tx(&mut reset, &pid)
+            .await
+            .unwrap()
+            > 0
+    );
     let insert = tokio::spawn({
         let (svc, client_id) = (svc.clone(), client_id.clone());
-        async move { svc.store.insert_oidc_code(&store::new_token(), &digest, &new_code(&client_id)).await }
+        async move {
+            svc.store
+                .insert_oidc_code(&store::new_token(), &digest, &new_code(&client_id))
+                .await
+        }
     });
-    assert!(blocked_query(&pool, reset_pid).await.is_some(), "the insert never waited on the reset");
+    assert!(
+        blocked_query(&pool, reset_pid).await.is_some(),
+        "the insert never waited on the reset"
+    );
     reset.commit().await.unwrap();
-    assert!(!insert.await.unwrap().unwrap(), "a code was issued under a session the reset ended");
+    assert!(
+        !insert.await.unwrap().unwrap(),
+        "a code was issued under a session the reset ended"
+    );
     assert_eq!(codes_of(&pool, &pid).await, 0, "a code outlived the reset");
     cleanup_user(&pool, &pid).await;
 
@@ -495,7 +647,12 @@ async fn a_reset_racing_a_code_insert_leaves_no_code() {
     let code = issue(&svc, &client_id, &pid).await;
     let mut reset = pool.begin().await.unwrap();
     assert!(svc.store.lock_user_row_tx(&mut reset, &pid).await.unwrap());
-    assert!(svc.store.kill_user_families_tx(&mut reset, &pid).await.unwrap().is_some());
+    assert!(svc
+        .store
+        .kill_user_families_tx(&mut reset, &pid)
+        .await
+        .unwrap()
+        .is_some());
     assert_eq!(code_rows(&mut reset, &code).await, 0, "the reset left the code");
     reset.commit().await.unwrap();
     cleanup_user(&pool, &pid).await;
@@ -516,34 +673,66 @@ async fn a_session_delete_racing_a_redemption_redeems_first_or_not_at_all() {
 
     let (code, digest) = issue_bound(&svc, &client_id, &pid).await;
     let mut logout = pool.begin().await.unwrap();
-    let logout_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *logout).await.unwrap();
-    assert!(svc.store.delete_browser_session_digest_tx(&mut logout, &digest).await.unwrap());
+    let logout_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *logout)
+        .await
+        .unwrap();
+    assert!(svc
+        .store
+        .delete_browser_session_digest_tx(&mut logout, &digest)
+        .await
+        .unwrap());
     let redeem = tokio::spawn({
         let (svc, code) = (svc.clone(), code.clone());
         async move { svc.store.redeem_oidc_code(&svc.store.pool, &code).await }
     });
-    assert!(blocked_query(&pool, logout_pid).await.is_some(), "the redemption never waited on the session delete");
+    assert!(
+        blocked_query(&pool, logout_pid).await.is_some(),
+        "the redemption never waited on the session delete"
+    );
     logout.commit().await.unwrap();
-    assert!(redeem.await.unwrap().unwrap().is_none(), "a code redeemed behind its session's delete");
+    assert!(
+        redeem.await.unwrap().unwrap().is_none(),
+        "a code redeemed behind its session's delete"
+    );
     assert_eq!(code_state(&pool, &code).await, Some((false, true)));
 
     let (code, digest) = issue_bound(&svc, &client_id, &pid).await;
     let mut redeemer = pool.begin().await.unwrap();
-    let redeemer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *redeemer).await.unwrap();
-    assert!(svc.store.redeem_oidc_code(&mut *redeemer, &code).await.unwrap().is_some());
+    let redeemer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *redeemer)
+        .await
+        .unwrap();
+    assert!(svc
+        .store
+        .redeem_oidc_code(&mut *redeemer, &code)
+        .await
+        .unwrap()
+        .is_some());
     let logout = tokio::spawn({
         let svc = svc.clone();
         async move {
             let mut tx = svc.store.pool.begin().await.unwrap();
-            let deleted = svc.store.delete_browser_session_digest_tx(&mut tx, &digest).await.unwrap();
+            let deleted = svc
+                .store
+                .delete_browser_session_digest_tx(&mut tx, &digest)
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             deleted
         }
     });
-    assert!(blocked_query(&pool, redeemer_pid).await.is_some(), "the session delete never waited on the redemption");
+    assert!(
+        blocked_query(&pool, redeemer_pid).await.is_some(),
+        "the session delete never waited on the redemption"
+    );
     redeemer.commit().await.unwrap();
     assert!(logout.await.unwrap());
-    assert_eq!(code_state(&pool, &code).await, Some((true, true)), "the session delete dropped the redeemed code");
+    assert_eq!(
+        code_state(&pool, &code).await,
+        Some((true, true)),
+        "the session delete dropped the redeemed code"
+    );
 
     cleanup_user(&pool, &pid).await;
     delete_client(&pool, &client_id).await;
@@ -556,20 +745,36 @@ async fn a_session_delete_racing_a_redemption_redeems_first_or_not_at_all() {
 async fn boot_refusal_fires_on_a_codes_table_without_a_session_digest() {
     let Some(pool) = test_pool().await else { return };
     ensure_schema(&pool).await;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let schema = format!("accounts_stalecodes_{}_{nanos}", std::process::id());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(&pool).await.unwrap();
-    let absent = crate::refuse_stale_codes(&pool, &schema).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {schema}.oidc_codes (code_digest bytea PRIMARY KEY)")))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .execute(&pool)
         .await
         .unwrap();
+    let absent = crate::refuse_stale_codes(&pool, &schema).await;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TABLE {schema}.oidc_codes (code_digest bytea PRIMARY KEY)"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
     let refused = crate::refuse_stale_codes(&pool, &schema).await;
-    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(&pool).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE")))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     absent.expect("an absent codes table must pass");
-    let err = refused.expect_err("a codes table without session_digest must refuse boot").to_string();
-    assert!(err.contains(&format!("{schema}.oidc_codes has no session_digest column")), "{err}");
+    let err = refused
+        .expect_err("a codes table without session_digest must refuse boot")
+        .to_string();
+    assert!(
+        err.contains(&format!("{schema}.oidc_codes has no session_digest column")),
+        "{err}"
+    );
     assert!(err.contains(&format!("DROP SCHEMA {schema} CASCADE;")), "{err}");
     crate::refuse_stale_codes(&pool, "accounts").await.unwrap();
 }
@@ -585,21 +790,38 @@ async fn a_user_delete_during_redemption_ends_the_code_without_a_deadlock() {
     let (_, pid) = registered(&svc, "del-first").await;
     let code = issue(&svc, &client_id, &pid).await;
     let mut deleter = pool.begin().await.unwrap();
-    let deleter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *deleter).await.unwrap();
+    let deleter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *deleter)
+        .await
+        .unwrap();
     assert!(svc.store.delete_user_tx(&mut deleter, &pid).await.unwrap());
     let redeem = tokio::spawn({
         let svc = svc.clone();
         async move { svc.store.redeem_oidc_code(&svc.store.pool, &code).await }
     });
-    assert!(blocked_query(&pool, deleter_pid).await.is_some(), "the redemption never waited on the delete");
+    assert!(
+        blocked_query(&pool, deleter_pid).await.is_some(),
+        "the redemption never waited on the delete"
+    );
     deleter.commit().await.unwrap();
-    assert!(redeem.await.unwrap().unwrap().is_none(), "a deleted user's code redeemed");
+    assert!(
+        redeem.await.unwrap().unwrap().is_none(),
+        "a deleted user's code redeemed"
+    );
 
     let (_, pid) = registered(&svc, "redeem-first").await;
     let code = issue(&svc, &client_id, &pid).await;
     let mut redeemer = pool.begin().await.unwrap();
-    let redeemer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *redeemer).await.unwrap();
-    assert!(svc.store.redeem_oidc_code(&mut *redeemer, &code).await.unwrap().is_some());
+    let redeemer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *redeemer)
+        .await
+        .unwrap();
+    assert!(svc
+        .store
+        .redeem_oidc_code(&mut *redeemer, &code)
+        .await
+        .unwrap()
+        .is_some());
     let delete = tokio::spawn({
         let (svc, pid) = (svc.clone(), pid.clone());
         async move {
@@ -609,7 +831,10 @@ async fn a_user_delete_during_redemption_ends_the_code_without_a_deadlock() {
             deleted
         }
     });
-    assert!(blocked_query(&pool, redeemer_pid).await.is_some(), "the delete never waited on the redemption");
+    assert!(
+        blocked_query(&pool, redeemer_pid).await.is_some(),
+        "the delete never waited on the redemption"
+    );
     redeemer.commit().await.unwrap();
     assert!(delete.await.unwrap());
     assert_eq!(codes_of(&pool, &pid).await, 0);

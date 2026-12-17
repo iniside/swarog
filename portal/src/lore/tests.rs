@@ -37,8 +37,9 @@ use crate::session::{random_token, Login, Session};
 use crate::Portal;
 
 const REPO_HEX: &str = "0123456789abcdef0123456789abcdef";
-const REPO: RepositoryId =
-    RepositoryId([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+const REPO: RepositoryId = RepositoryId([
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
+]);
 const TOKEN: &str = "repo-token";
 
 fn http(addr: SocketAddr) -> Url {
@@ -47,7 +48,10 @@ fn http(addr: SocketAddr) -> Url {
 
 /// A tree query of the root level of a pushed revision.
 fn pinned() -> TreeQuery {
-    TreeQuery { revision: Bytes::from_static(&[1; 32]), ..Default::default() }
+    TreeQuery {
+        revision: Bytes::from_static(&[1; 32]),
+        ..Default::default()
+    }
 }
 
 fn lore_at(addr: SocketAddr) -> Lore {
@@ -59,7 +63,10 @@ fn branch(id: &[u8], name: &str) -> Branch {
         id: Bytes::copy_from_slice(id),
         name: name.to_string(),
         latest: Bytes::from_static(b"tip-signature"),
-        stack: vec![BranchPoint { branch_id: Bytes::from_static(b"root"), revision_signature: Bytes::new() }],
+        stack: vec![BranchPoint {
+            branch_id: Bytes::from_static(b"root"),
+            revision_signature: Bytes::new(),
+        }],
         ..Default::default()
     }
 }
@@ -77,15 +84,25 @@ fn stocked() -> FakeLore {
             default_branch_name: "main".to_string(),
             ..Default::default()
         },
-        Repository { id: Bytes::from_static(b"short"), name: "broken".to_string(), ..Default::default() },
+        Repository {
+            id: Bytes::from_static(b"short"),
+            name: "broken".to_string(),
+            ..Default::default()
+        },
     ];
     state.public = state.repositories.clone();
     state.branches = vec![branch(b"main-id", "main"), branch(b"feature-id", "feature")];
-    let identifier = RevisionIdentifier { branch_id: Bytes::from_static(b"main-id"), number: 7 };
+    let identifier = RevisionIdentifier {
+        branch_id: Bytes::from_static(b"main-id"),
+        number: 7,
+    };
     let node = |path: &str, node_type: NodeType, size: u64| TreeNode {
         path: path.to_string(),
         node_type: node_type as i32,
-        address: Some(Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() }),
+        address: Some(Address {
+            hash: Bytes::from_static(&[7; 32]),
+            context: Bytes::new(),
+        }),
         size,
         last_revision_index: 0,
         ..Default::default()
@@ -111,8 +128,12 @@ fn stocked() -> FakeLore {
                 link_repository_index: 0,
             })),
         },
-        RevisionTreeResponse { payload: Some(Payload::Node(node("docs", NodeType::Directory, 12))) },
-        RevisionTreeResponse { payload: Some(Payload::Node(node("docs/README.md", NodeType::File, 12))) },
+        RevisionTreeResponse {
+            payload: Some(Payload::Node(node("docs", NodeType::Directory, 12))),
+        },
+        RevisionTreeResponse {
+            payload: Some(Payload::Node(node("docs/README.md", NodeType::File, 12))),
+        },
     ];
     drop(state);
     fake
@@ -131,7 +152,12 @@ fn seen(method: &'static str, partition: Option<&RepositoryId>, bearer: &str) ->
 fn a_repository_id_is_32_lowercase_hex_digits() {
     assert_eq!(RepositoryId::parse(REPO_HEX), Some(REPO));
     assert_eq!(REPO.hex(), REPO_HEX);
-    for bad in ["0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef", "0123456789abcdef0123456789abcdeg", ""] {
+    for bad in [
+        "0123456789ABCDEF0123456789ABCDEF",
+        "0123456789abcdef",
+        "0123456789abcdef0123456789abcdeg",
+        "",
+    ] {
         assert_eq!(RepositoryId::parse(bad), None, "{bad}");
     }
 }
@@ -141,7 +167,9 @@ async fn a_branch_get_answer_with_no_branch_is_a_failure_not_a_not_found() {
     let fake = stocked();
     fake.state.lock().unwrap().hollow = Some("BranchGet");
     let lore = lore_at(fake.serve(None).await);
-    let hollow = lore.branch(&REPO, TOKEN, BranchQuery::Name("feature".to_string())).await;
+    let hollow = lore
+        .branch(&REPO, TOKEN, BranchQuery::Name("feature".to_string()))
+        .await;
     assert!(matches!(hollow, Err(LoreError::Failed { .. })), "{hollow:?}");
 }
 
@@ -151,12 +179,25 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     let lore = lore_at(fake.serve(None).await);
 
     let branches = lore.branches(&REPO, TOKEN).await.unwrap().entries;
-    assert_eq!(branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["main", "feature"]);
-    assert_eq!(branches[0].stack[0].branch_id, Bytes::from_static(b"root"), "the fork point arrives");
+    assert_eq!(
+        branches.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(),
+        ["main", "feature"]
+    );
+    assert_eq!(
+        branches[0].stack[0].branch_id,
+        Bytes::from_static(b"root"),
+        "the fork point arrives"
+    );
 
-    let by_name = lore.branch(&REPO, TOKEN, BranchQuery::Name("feature".to_string())).await.unwrap();
+    let by_name = lore
+        .branch(&REPO, TOKEN, BranchQuery::Name("feature".to_string()))
+        .await
+        .unwrap();
     assert_eq!(by_name.id, Bytes::from_static(b"feature-id"));
-    let by_id = lore.branch(&REPO, TOKEN, BranchQuery::Id(Bytes::from_static(b"main-id"))).await.unwrap();
+    let by_id = lore
+        .branch(&REPO, TOKEN, BranchQuery::Id(Bytes::from_static(b"main-id")))
+        .await
+        .unwrap();
     assert_eq!(by_id.name, "main");
     let missing = lore.branch(&REPO, TOKEN, BranchQuery::Name("gone".to_string())).await;
     assert!(matches!(missing, Err(LoreError::NotFound)), "{missing:?}");
@@ -176,8 +217,14 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
             TreeEntry::Link(link) => panic!("no link here: {link:?}"),
         })
         .collect();
-    assert_eq!(paths, [("docs", NodeType::Directory), ("docs/README.md", NodeType::File)]);
-    assert_eq!(tree.revisions[0].revision.as_ref().unwrap().commit_message, "add the readme");
+    assert_eq!(
+        paths,
+        [("docs", NodeType::Directory), ("docs/README.md", NodeType::File)]
+    );
+    assert_eq!(
+        tree.revisions[0].revision.as_ref().unwrap().commit_message,
+        "add the readme"
+    );
 
     let expected: Vec<_> = ["BranchList", "BranchGet", "BranchGet", "BranchGet", "RevisionTree"]
         .into_iter()
@@ -187,7 +234,11 @@ async fn branches_a_branch_and_a_tree_each_carry_the_repository_and_its_token() 
     let asked = fake.state.lock().unwrap().trees[0].clone();
     assert_eq!(asked.path_prefix.as_deref(), Some("docs"));
     assert_eq!(asked.max_depth, Some(1), "one folder level per request");
-    assert_eq!(asked.query, Some(TreeAt::Signature(Bytes::from_static(b"rev-7"))), "the revision itself, never a tip");
+    assert_eq!(
+        asked.query,
+        Some(TreeAt::Signature(Bytes::from_static(b"rev-7"))),
+        "the revision itself, never a tip"
+    );
 }
 
 const LINKED: RepositoryId = RepositoryId([9; 16]);
@@ -197,7 +248,10 @@ fn tree_answer(payload: Payload) -> RevisionTreeResponse {
 }
 
 fn tree_node(path: &str, node_type: NodeType, link_repository_index: u32) -> TreeNode {
-    let address = Address { hash: Bytes::from_static(&[3; 32]), context: Bytes::new() };
+    let address = Address {
+        hash: Bytes::from_static(&[3; 32]),
+        context: Bytes::new(),
+    };
     TreeNode {
         path: path.to_string(),
         node_type: node_type as i32,
@@ -211,11 +265,18 @@ fn tree_node(path: &str, node_type: NodeType, link_repository_index: u32) -> Tre
 async fn a_link_mount_is_a_link_and_nothing_of_a_linked_repository_is_kept_or_read() {
     let fake = FakeLore::default();
     let announce = |index, bytes: &[u8]| {
-        tree_answer(Payload::Partition(DiffPartition { index, link_partition: Bytes::copy_from_slice(bytes) }))
+        tree_answer(Payload::Partition(DiffPartition {
+            index,
+            link_partition: Bytes::copy_from_slice(bytes),
+        }))
     };
     let mut tracked = tree_node("lib", NodeType::Link, 1);
     tracked.tracking = true;
-    let linked_revision = TreeRevision { index: 1, revision: Some(Box::default()), link_repository_index: 1 };
+    let linked_revision = TreeRevision {
+        index: 1,
+        revision: Some(Box::default()),
+        link_repository_index: 1,
+    };
     fake.state.lock().unwrap().tree = vec![
         announce(1, &LINKED.0),
         tree_answer(Payload::Node(tracked)),
@@ -229,19 +290,37 @@ async fn a_link_mount_is_a_link_and_nothing_of_a_linked_repository_is_kept_or_re
     let lore = lore_at(fake.serve(None).await);
 
     let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap();
-    let lib = Link { path: "lib".to_string(), repository: Some(LINKED), tracking: true };
-    let art = Link { path: "art".to_string(), repository: None, tracking: false };
+    let lib = Link {
+        path: "lib".to_string(),
+        repository: Some(LINKED),
+        tracking: true,
+    };
+    let art = Link {
+        path: "art".to_string(),
+        repository: None,
+        tracking: false,
+    };
     let docs = tree_node("docs", NodeType::Directory, 0);
-    assert_eq!(tree.listing.entries, vec![TreeEntry::Link(lib), TreeEntry::Link(art), TreeEntry::Node(docs)]);
+    assert_eq!(
+        tree.listing.entries,
+        vec![TreeEntry::Link(lib), TreeEntry::Link(art), TreeEntry::Node(docs)]
+    );
     assert!(tree.revisions.is_empty(), "a linked repository's revision is dropped");
-    assert_eq!(fake.seen(), vec![seen("RevisionTree", Some(&REPO), TOKEN)], "no call names a linked partition");
+    assert_eq!(
+        fake.seen(),
+        vec![seen("RevisionTree", Some(&REPO), TOKEN)],
+        "no call names a linked partition"
+    );
 }
 
 #[tokio::test]
 async fn only_a_mount_of_the_browsed_repository_is_a_link_and_no_linked_node_is_kept_or_found() {
     let fake = FakeLore::default();
     let announce = |index, bytes: &[u8]| {
-        tree_answer(Payload::Partition(DiffPartition { index, link_partition: Bytes::copy_from_slice(bytes) }))
+        tree_answer(Payload::Partition(DiffPartition {
+            index,
+            link_partition: Bytes::copy_from_slice(bytes),
+        }))
     };
     fake.state.lock().unwrap().tree = vec![
         announce(1, &LINKED.0),
@@ -258,13 +337,23 @@ async fn only_a_mount_of_the_browsed_repository_is_a_link_and_no_linked_node_is_
     let lore = lore_at(fake.serve(None).await);
 
     let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap();
-    let lib = Link { path: "lib".to_string(), repository: Some(LINKED), tracking: false };
-    let zero = Link { path: "zero".to_string(), repository: None, tracking: false };
+    let lib = Link {
+        path: "lib".to_string(),
+        repository: Some(LINKED),
+        tracking: false,
+    };
+    let zero = Link {
+        path: "zero".to_string(),
+        repository: None,
+        tracking: false,
+    };
     let library = tree_node("library", NodeType::Directory, 0);
     let expected = vec![TreeEntry::Link(lib), TreeEntry::Link(zero), TreeEntry::Node(library)];
     assert_eq!(tree.listing.entries, expected);
 
-    let readme = lore.find(&REPO, TOKEN, pinned(), |node| node.path.ends_with("README.md")).await;
+    let readme = lore
+        .find(&REPO, TOKEN, pinned(), |node| node.path.ends_with("README.md"))
+        .await;
     assert!(matches!(readme, Ok(Lookup::Missing)), "{readme:?}");
 }
 
@@ -284,10 +373,18 @@ async fn every_listing_keeps_the_cap_whole_and_cuts_one_more() {
         }
 
         let branches = lore.branches(&REPO, TOKEN).await.unwrap();
-        assert_eq!((branches.entries.len(), branches.cut), (LISTING_CAP, cut), "branches of {count}");
+        assert_eq!(
+            (branches.entries.len(), branches.cut),
+            (LISTING_CAP, cut),
+            "branches of {count}"
+        );
         assert_eq!(branches.entries.last().unwrap().name, format!("b{}", LISTING_CAP - 1));
         let tree = lore.tree(&REPO, TOKEN, pinned()).await.unwrap().listing;
-        assert_eq!((tree.entries.len(), tree.cut), (LISTING_CAP, cut), "a tree level of {count}");
+        assert_eq!(
+            (tree.entries.len(), tree.cut),
+            (LISTING_CAP, cut),
+            "a tree level of {count}"
+        );
     }
 }
 
@@ -306,12 +403,21 @@ async fn permission_denied_and_not_found_are_not_found_and_unavailable_is_the_re
         fake.state.lock().unwrap().refuse = Some(code);
         let answers = [
             lore.branches(&REPO, TOKEN).await.map(drop),
-            lore.branch(&REPO, TOKEN, BranchQuery::Name("main".to_string())).await.map(drop),
-            lore.tree(&REPO, TOKEN, pinned()).await.map(drop),
-            lore.revision(&REPO, TOKEN, RevisionRef::Signature(Bytes::from_static(b"rev-7"))).await.map(drop),
-            lore.diff(&REPO, TOKEN, RevisionRef::Signature(Bytes::new()), RevisionRef::Signature(Bytes::new()))
+            lore.branch(&REPO, TOKEN, BranchQuery::Name("main".to_string()))
                 .await
                 .map(drop),
+            lore.tree(&REPO, TOKEN, pinned()).await.map(drop),
+            lore.revision(&REPO, TOKEN, RevisionRef::Signature(Bytes::from_static(b"rev-7")))
+                .await
+                .map(drop),
+            lore.diff(
+                &REPO,
+                TOKEN,
+                RevisionRef::Signature(Bytes::new()),
+                RevisionRef::Signature(Bytes::new()),
+            )
+            .await
+            .map(drop),
             lore.history(&REPO, TOKEN, HistoryQuery::default()).await.map(drop),
         ];
         for answer in answers {
@@ -331,16 +437,23 @@ async fn a_stalled_server_times_out_into_the_retry_page() {
     let fake = stocked();
     fake.state.lock().unwrap().stall = true;
     let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_millis(300) };
+    let timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_millis(300),
+    };
     let lore = Lore::new(&http(addr), None, timeouts).unwrap();
 
     // The server never answers, so the bound is the only way the call ends.
-    let answer = tokio::time::timeout(Duration::from_secs(30), lore.branches(&REPO, TOKEN)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore.branches(&REPO, TOKEN))
+        .await
+        .expect("bounded");
     let error = answer.expect_err("stalled");
     assert!(matches!(error, LoreError::Timeout), "{error:?}");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
     // A lookup never answered runs into the same bound, never into a folder too large.
-    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore))
+        .await
+        .expect("bounded");
     let error = answer.expect_err("stalled");
     assert!(matches!(error, LoreError::Timeout), "{error:?}");
 }
@@ -367,7 +480,10 @@ async fn under_a_short_request_bound_a_lookup_scans_for_half_of_it_and_says_too_
     let fake = big_level();
     fake.state.lock().unwrap().endless_tree = true;
     let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
+    let timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_secs(2),
+    };
     let lore = Lore::new(&http(addr), None, timeouts).unwrap();
 
     // The stream sends the level and then nothing, never ending; once it has sent the level the
@@ -393,11 +509,16 @@ async fn a_lookup_answered_after_its_scan_time_still_reads_the_level() {
     // Answered past the 2 s scan time, then the level takes another 200 ms.
     fake.state.lock().unwrap().late_tree = Some((Duration::from_millis(2500), Duration::from_millis(200)));
     let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(4) };
+    let timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_secs(4),
+    };
     let lore = Lore::new(&http(addr), None, timeouts).unwrap();
 
     // A scan counted from the call instead of the answer would be over before the level came.
-    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore))
+        .await
+        .expect("bounded");
     assert!(matches!(answer, Ok(Lookup::Missing)), "{answer:?}");
 }
 
@@ -411,10 +532,15 @@ async fn a_lookup_answered_too_late_to_scan_is_the_retry_page_not_a_folder_too_l
         state.late_tree = Some((Duration::from_millis(1500), Duration::ZERO));
     }
     let addr = fake.serve(None).await;
-    let timeouts = Timeouts { connect: Duration::from_secs(10), request: Duration::from_secs(2) };
+    let timeouts = Timeouts {
+        connect: Duration::from_secs(10),
+        request: Duration::from_secs(2),
+    };
     let lore = Lore::new(&http(addr), None, timeouts).unwrap();
 
-    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), big_lookup(&lore))
+        .await
+        .expect("bounded");
     let error = answer.expect_err("the scan was cut by the request bound");
     assert!(matches!(error, LoreError::Unavailable(_)), "{error:?}");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
@@ -425,7 +551,9 @@ async fn a_server_that_is_down_is_the_retry_page() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     drop(listener);
-    let answer = tokio::time::timeout(Duration::from_secs(30), lore_at(addr).branches(&REPO, TOKEN)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore_at(addr).branches(&REPO, TOKEN))
+        .await
+        .expect("bounded");
     let error = answer.expect_err("nobody listens");
     assert!(matches!(BrowseError::from(error), BrowseError::Unavailable(_)));
 }
@@ -445,10 +573,15 @@ async fn a_dial_that_times_out_is_the_retry_page() {
     let ca_file = std::env::temp_dir().join(format!("portal-lore-ca-{}.pem", random_token()));
     std::fs::write(&ca_file, ca).unwrap();
     let url = Url::parse(&format!("https://{addr}")).unwrap();
-    let timeouts = Timeouts { connect: Duration::from_millis(200), request: Duration::from_secs(10) };
+    let timeouts = Timeouts {
+        connect: Duration::from_millis(200),
+        request: Duration::from_secs(10),
+    };
     let lore = Lore::new(&url, Some(&ca_file), timeouts).unwrap();
 
-    let answer = tokio::time::timeout(Duration::from_secs(30), lore.branches(&REPO, TOKEN)).await.expect("bounded");
+    let answer = tokio::time::timeout(Duration::from_secs(30), lore.branches(&REPO, TOKEN))
+        .await
+        .expect("bounded");
     let _ = std::fs::remove_file(&ca_file);
     held.abort();
     let error = answer.expect_err("the handshake never finishes");
@@ -490,8 +623,14 @@ async fn https_is_verified_against_the_configured_ca() {
     std::fs::write(&trusted, ca).unwrap();
     std::fs::write(&untrusted, other_ca).unwrap();
 
-    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT).unwrap().branches(&REPO, TOKEN).await;
-    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT).unwrap().branches(&REPO, TOKEN).await;
+    let read = Lore::new(&url, Some(&trusted), Timeouts::DEFAULT)
+        .unwrap()
+        .branches(&REPO, TOKEN)
+        .await;
+    let refused = Lore::new(&url, Some(&untrusted), Timeouts::DEFAULT)
+        .unwrap()
+        .branches(&REPO, TOKEN)
+        .await;
     let _ = std::fs::remove_file(&trusted);
     let _ = std::fs::remove_file(&untrusted);
     assert_eq!(read.unwrap().entries.len(), 2);
@@ -523,16 +662,31 @@ async fn signed_in(issuer: &FakeIssuer, fake: &FakeLore) -> (Portal, Arc<Session
         refresh_token: None,
         expires: Instant::now() + Duration::from_secs(900),
     };
-    (portal, Session::new(USER_ID.to_string(), HANDLE.to_string(), login), gateway)
+    (
+        portal,
+        Session::new(USER_ID.to_string(), HANDLE.to_string(), login),
+        gateway,
+    )
 }
 
 #[tokio::test]
 async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_exchanged_token() {
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
-    let readme = Fragment { flags: 0, size_payload: 6, size_content: 6 };
-    fake.state.lock().unwrap().blobs.insert(vec![7; 32], (readme, b"# game".to_vec()));
-    let tip = lore_wire::urc::model::Revision { id: Bytes::from_static(b"tip-signature"), ..Default::default() };
+    let readme = Fragment {
+        flags: 0,
+        size_payload: 6,
+        size_content: 6,
+    };
+    fake.state
+        .lock()
+        .unwrap()
+        .blobs
+        .insert(vec![7; 32], (readme, b"# game".to_vec()));
+    let tip = lore_wire::urc::model::Revision {
+        id: Bytes::from_static(b"tip-signature"),
+        ..Default::default()
+    };
     fake.state.lock().unwrap().graph.insert(b"tip-signature".to_vec(), tip);
     fake.state.lock().unwrap().revision = Some(Revision::default());
     let (portal, session, gateway) = signed_in(&issuer, &fake).await;
@@ -540,16 +694,26 @@ async fn a_session_lists_with_its_login_token_and_reads_a_repository_with_its_ex
 
     let listed = repositories(&portal, Some(&*session)).await.unwrap();
     assert_eq!(listed.listing.entries[0].id, REPO);
-    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now())
+        .await
+        .unwrap();
     repo.branches().await.unwrap();
     repo.branch(BranchQuery::Name("main".to_string())).await.unwrap();
     repo.tree(pinned()).await.unwrap();
-    let readme = Address { hash: Bytes::from_static(&[7; 32]), context: Bytes::new() };
+    let readme = Address {
+        hash: Bytes::from_static(&[7; 32]),
+        context: Bytes::new(),
+    };
     assert_eq!(repo.content(readme).await.unwrap(), Content::Bytes(b"# game".to_vec()));
     let rev = || RevisionRef::Signature(Bytes::from_static(b"tip-signature"));
     repo.revision(rev()).await.unwrap();
     repo.diff(rev(), rev()).await.unwrap();
-    repo.history(HistoryQuery { branch: Some(Bytes::from_static(b"main-id")), ..Default::default() }).await.unwrap();
+    repo.history(HistoryQuery {
+        branch: Some(Bytes::from_static(b"main-id")),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let main = branch(b"main-id", "main");
     let mut feature = branch(b"feature-id", "feature");
     feature.stack[0].branch_id = main.id.clone();
@@ -589,8 +753,16 @@ async fn a_repository_the_user_may_not_read_is_not_found_and_loreserver_is_never
 
 /// A lock on `path` of the branch with id `branch`, held by `owner`, as loreserver keeps it.
 fn held(branch: &'static [u8], hash: [u8; 32], path: &str, owner: &str) -> LoreLock {
-    let resource = Resource { branch: Bytes::from_static(branch), hash: Bytes::copy_from_slice(&hash), description: path.to_string() };
-    LoreLock { resource: Some(resource), owner: owner.to_string(), locked_at: None }
+    let resource = Resource {
+        branch: Bytes::from_static(branch),
+        hash: Bytes::copy_from_slice(&hash),
+        description: path.to_string(),
+    };
+    LoreLock {
+        resource: Some(resource),
+        owner: owner.to_string(),
+        locked_at: None,
+    }
 }
 
 #[tokio::test]
@@ -599,7 +771,10 @@ async fn a_lock_sends_the_blake3_hash_of_the_path_and_the_path_as_its_descriptio
     fake.state.lock().unwrap().lock_owner = USER_ID.to_string();
     let lore = lore_at(fake.serve(None).await);
 
-    let taken = lore.lock(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md").await.unwrap();
+    let taken = lore
+        .lock(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md")
+        .await
+        .unwrap();
 
     let expected = Resource {
         branch: Bytes::from_static(b"main-id"),
@@ -622,7 +797,10 @@ async fn a_release_unlocks_the_resource_its_query_answered() {
     fake.state.lock().unwrap().locks = vec![stored.clone(), elsewhere.clone()];
     let lore = lore_at(fake.serve(None).await);
 
-    let released = lore.release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md").await.unwrap();
+    let released = lore
+        .release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "/docs/README.md")
+        .await
+        .unwrap();
 
     let state = fake.state.lock().unwrap();
     let query = QueryRequest {
@@ -635,7 +813,11 @@ async fn a_release_unlocks_the_resource_its_query_answered() {
     unlock.resources = vec![stored.resource.clone().unwrap()];
     assert_eq!(state.seen, vec![seen("Query", Some(&REPO), TOKEN), unlock]);
     assert_eq!(released, vec![stored.resource.clone().unwrap()]);
-    assert_eq!(state.locks, vec![elsewhere], "the other branch's lock on the path stays");
+    assert_eq!(
+        state.locks,
+        vec![elsewhere],
+        "the other branch's lock on the path stays"
+    );
 }
 
 #[tokio::test]
@@ -643,7 +825,10 @@ async fn a_release_of_a_path_nobody_holds_sends_no_unlock() {
     let fake = stocked();
     let lore = lore_at(fake.serve(None).await);
 
-    let released = lore.release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "docs/README.md").await.unwrap();
+    let released = lore
+        .release(&REPO, TOKEN, Bytes::from_static(b"main-id"), "docs/README.md")
+        .await
+        .unwrap();
 
     assert!(released.is_empty());
     assert_eq!(fake.seen(), vec![seen("Query", Some(&REPO), TOKEN)]);
@@ -654,9 +839,14 @@ async fn a_branch_name_becomes_its_id_through_branch_get_and_an_unknown_one_is_n
     let issuer = FakeIssuer::start().await;
     let fake = stocked();
     let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
-    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now())
+        .await
+        .unwrap();
 
-    assert_eq!(repo.branch_id("feature").await.unwrap(), Bytes::from_static(b"feature-id"));
+    assert_eq!(
+        repo.branch_id("feature").await.unwrap(),
+        Bytes::from_static(b"feature-id")
+    );
     let unknown = repo.branch_id("gone").await;
     assert!(matches!(unknown, Err(BrowseError::NotFound)), "{unknown:?}");
     let methods: Vec<_> = fake.seen().iter().map(|call| call.method).collect();
@@ -673,11 +863,24 @@ async fn query_repo_reads_every_lock_of_the_repository_and_holds_ignores_the_own
     let theirs = held(b"feature-id", [2; 32], "docs/other.md", "someone-else");
     fake.state.lock().unwrap().locks = vec![mine.clone(), theirs];
     let (portal, session, _gateway) = signed_in(&issuer, &fake).await;
-    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now()).await.unwrap();
+    let repo = Repo::open(&portal, Some(&*session), REPO, Instant::now())
+        .await
+        .unwrap();
 
     let held = repo.query_repo().await.unwrap();
-    let mine_only: Vec<_> = held.into_iter().filter(|lock| super::locks::holds(lock, USER_ID)).collect();
+    let mine_only: Vec<_> = held
+        .into_iter()
+        .filter(|lock| super::locks::holds(lock, USER_ID))
+        .collect();
     assert_eq!(mine_only, vec![mine]);
     let queries = fake.state.lock().unwrap().lock_queries.clone();
-    assert_eq!(queries, vec![QueryRequest { branch: None, owner: None, description: None }], "no exact owner match");
+    assert_eq!(
+        queries,
+        vec![QueryRequest {
+            branch: None,
+            owner: None,
+            description: None
+        }],
+        "no exact owner match"
+    );
 }

@@ -32,10 +32,7 @@ fn findings(root: &Path) -> Result<Vec<String>> {
 }
 
 fn current_documents(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut documents = ROOT_DOCUMENTS
-        .iter()
-        .map(|name| root.join(name))
-        .collect::<Vec<_>>();
+    let mut documents = ROOT_DOCUMENTS.iter().map(|name| root.join(name)).collect::<Vec<_>>();
     for document in &documents {
         if !document.is_file() {
             bail!("required current document {} is missing", document.display());
@@ -72,17 +69,15 @@ fn workspace_packages(root: &Path) -> Result<BTreeSet<String>> {
     let root_manifest_path = root.join("Cargo.toml");
     let root_manifest_contents = std::fs::read_to_string(&root_manifest_path)
         .with_context(|| format!("read {}", root_manifest_path.display()))?;
-    let root_manifest: toml::Value = toml::from_str(&root_manifest_contents)
-        .with_context(|| format!("parse {}", root_manifest_path.display()))?;
+    let root_manifest: toml::Value =
+        toml::from_str(&root_manifest_contents).with_context(|| format!("parse {}", root_manifest_path.display()))?;
     let members = root_manifest
         .get("workspace")
         .and_then(|workspace| workspace.get("members"))
         .and_then(toml::Value::as_array);
     let mut packages = BTreeSet::new();
     for member in members.into_iter().flatten() {
-        let member = member
-            .as_str()
-            .context("workspace member must be a string")?;
+        let member = member.as_str().context("workspace member must be a string")?;
         if member.contains('*') || member.contains('?') || member.contains('[') {
             bail!("docs-current requires explicit workspace members, found {member}");
         }
@@ -148,15 +143,10 @@ fn check_links(
         let resolved = if portable_target.starts_with('/') {
             root.join(portable_target.trim_start_matches('/'))
         } else {
-            document
-                .parent()
-                .unwrap_or(root)
-                .join(portable_target)
+            document.parent().unwrap_or(root).join(portable_target)
         };
         if retired_root_link(root, &resolved) {
-            findings.insert(format!(
-                "{relative}:{line_number}: retired wrapper link `{target}`"
-            ));
+            findings.insert(format!("{relative}:{line_number}: retired wrapper link `{target}`"));
             continue;
         }
         if !resolved.exists() {
@@ -183,8 +173,7 @@ fn check_current_reference_archival(root: &Path, findings: &mut BTreeSet<String>
     if !document.is_file() {
         return Ok(());
     }
-    let contents = std::fs::read_to_string(&document)
-        .with_context(|| format!("read {}", document.display()))?;
+    let contents = std::fs::read_to_string(&document).with_context(|| format!("read {}", document.display()))?;
     let relative = display_path(root, &document);
     let mut in_section = false;
     let mut section_seen = false;
@@ -193,7 +182,10 @@ fn check_current_reference_archival(root: &Path, findings: &mut BTreeSet<String>
         let line_number = index + 1;
         let trimmed = line.trim();
         if trimmed.starts_with("## ") {
-            in_section = trimmed.trim_start_matches('#').trim().eq_ignore_ascii_case("Current reference");
+            in_section = trimmed
+                .trim_start_matches('#')
+                .trim()
+                .eq_ignore_ascii_case("Current reference");
             section_seen |= in_section;
             continue;
         }
@@ -219,8 +211,8 @@ fn check_current_reference_archival(root: &Path, findings: &mut BTreeSet<String>
                 // Missing-link reporting is check_links's job.
                 continue;
             }
-            let target_contents = std::fs::read_to_string(&resolved)
-                .with_context(|| format!("read {}", resolved.display()))?;
+            let target_contents =
+                std::fs::read_to_string(&resolved).with_context(|| format!("read {}", resolved.display()))?;
             if let Some(first_line) = target_contents.lines().find(|line| !line.trim().is_empty()) {
                 if is_archived_marker(first_line) {
                     findings.insert(format!(
@@ -343,8 +335,7 @@ fn package_token(token: &str) -> Option<&str> {
     let end = token
         .char_indices()
         .find_map(|(index, character)| {
-            (!character.is_ascii_alphanumeric() && character != '-' && character != '_')
-                .then_some(index)
+            (!character.is_ascii_alphanumeric() && character != '-' && character != '_').then_some(index)
         })
         .unwrap_or(token.len());
     (end > 0).then_some(&token[..end])
@@ -356,19 +347,11 @@ fn standalone_inline_code(line: &str) -> Option<&str> {
     (!snippet.contains('`')).then_some(snippet.trim())
 }
 
-fn check_retired_command(
-    relative: &str,
-    line_number: usize,
-    snippet: &str,
-    findings: &mut BTreeSet<String>,
-) {
+fn check_retired_command(relative: &str, line_number: usize, snippet: &str, findings: &mut BTreeSet<String>) {
     if snippet.trim_start().starts_with('#') {
         return;
     }
-    for command in snippet
-        .split_whitespace()
-        .filter_map(retired_command_token)
-    {
+    for command in snippet.split_whitespace().filter_map(retired_command_token) {
         findings.insert(format!(
             "{relative}:{line_number}: retired executable command `{command}`"
         ));
@@ -414,10 +397,7 @@ mod tests {
         let root = fixture_root("document");
         let document = root.join("README.md");
         std::fs::write(&document, contents).unwrap();
-        let packages = packages
-            .iter()
-            .map(|package| (*package).to_owned())
-            .collect();
+        let packages = packages.iter().map(|package| (*package).to_owned()).collect();
         let mut findings = BTreeSet::new();
         check_document(&root, &document, contents, &packages, &mut findings);
         let _ = std::fs::remove_dir_all(root);
@@ -440,8 +420,7 @@ cargo run -p missing-package
             .any(|finding| finding.contains("missing local Markdown link `missing.md`")));
         assert!(findings
             .iter()
-            .any(|finding| finding.contains("unknown workspace package")
-                && finding.contains("missing-package")));
+            .any(|finding| finding.contains("unknown workspace package") && finding.contains("missing-package")));
         assert!(findings
             .iter()
             .any(|finding| finding.contains("retired executable command `./verify.sh`")));
@@ -542,11 +521,7 @@ cargo run `-p` prose-only
     fn full_scan_excludes_plan_and_status_history() {
         let root = fixture_root("history");
         std::fs::create_dir_all(root.join("tools/known")).unwrap();
-        std::fs::write(
-            root.join("Cargo.toml"),
-            "[workspace]\nmembers = ['tools/known']\n",
-        )
-        .unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = ['tools/known']\n").unwrap();
         std::fs::write(
             root.join("tools/known/Cargo.toml"),
             "[package]\nname = 'known-package'\nversion = '0.1.0'\n",
@@ -581,11 +556,7 @@ cargo run `-p` prose-only
             "> **ARCHIVED (JVM/Quarkus-era)** — not current. Current state: CLAUDE.md.\n\n# Retired\n",
         )
         .unwrap();
-        std::fs::write(
-            root.join("docs/reference/live.md"),
-            "# Live\n\nStill current.\n",
-        )
-        .unwrap();
+        std::fs::write(root.join("docs/reference/live.md"), "# Live\n\nStill current.\n").unwrap();
         std::fs::write(
             root.join("docs/README.md"),
             r#"# Documentation map
@@ -604,10 +575,8 @@ cargo run `-p` prose-only
         let mut found = BTreeSet::new();
         check_current_reference_archival(&root, &mut found).unwrap();
         assert_eq!(found.len(), 1, "unexpected findings: {found:?}");
-        assert!(found
-            .iter()
-            .any(|finding| finding.contains("docs/README.md")
-                && finding.contains("archived document `reference/retired.md`")));
+        assert!(found.iter().any(|finding| finding.contains("docs/README.md")
+            && finding.contains("archived document `reference/retired.md`")));
         let _ = std::fs::remove_dir_all(root);
     }
 

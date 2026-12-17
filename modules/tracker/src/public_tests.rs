@@ -14,7 +14,10 @@ async fn a_public_project_is_read_without_a_caller_and_without_authz() {
     let created = f.create(ALICE, "SWG", true).await.unwrap();
     *f.authz.down.lock().unwrap() = Some(Error::unavailable("authz down"));
     let seen = f.projects.public_project(created.id.clone()).await.unwrap();
-    assert_eq!((seen.id.as_str(), seen.key.as_str(), seen.public), (created.id.as_str(), "SWG", true));
+    assert_eq!(
+        (seen.id.as_str(), seen.key.as_str(), seen.public),
+        (created.id.as_str(), "SWG", true)
+    );
     assert!(seen.actions.is_empty(), "the anonymous caller holds nothing");
 }
 
@@ -22,18 +25,41 @@ async fn a_public_project_is_read_without_a_caller_and_without_authz() {
 async fn a_private_or_pending_project_is_not_found_without_a_caller() {
     let f = fixture().await;
     let private = f.create(ALICE, "SWG", false).await.unwrap();
-    assert_refused(f.projects.public_project(private.id.clone()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        f.projects.public_project(private.id.clone()).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 
     let public = f.create(ALICE, "PUB", true).await.unwrap();
     f.projects.public_project(public.id.clone()).await.unwrap();
-    f.projects.set_visibility(who(ALICE), public.id.clone(), false, true).await.unwrap();
-    assert_refused(f.projects.public_project(public.id).await, Status::NotFound, UNKNOWN_PROJECT);
+    f.projects
+        .set_visibility(who(ALICE), public.id.clone(), false, true)
+        .await
+        .unwrap();
+    assert_refused(
+        f.projects.public_project(public.id).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 
     let pending = f.pending("EEE", true).await;
-    assert_refused(f.projects.public_project(pending.id).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        f.projects.public_project(pending.id).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
     let missing = "00000000-0000-4000-8000-000000000999".to_string();
-    assert_refused(f.projects.public_project(missing).await, Status::NotFound, UNKNOWN_PROJECT);
-    assert_refused(f.projects.public_project("not-a-uuid".into()).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        f.projects.public_project(missing).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
+    assert_refused(
+        f.projects.public_project("not-a-uuid".into()).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 }
 
 #[tokio::test]
@@ -72,9 +98,17 @@ async fn public_projects_pages_only_the_granted_public_projects_by_key() {
 #[tokio::test]
 async fn public_projects_refuses_a_negative_limit_and_a_malformed_cursor() {
     let f = fixture().await;
-    assert_refused(f.projects.public_projects(String::new(), -1).await, Status::Invalid, NEGATIVE_LIMIT);
+    assert_refused(
+        f.projects.public_projects(String::new(), -1).await,
+        Status::Invalid,
+        NEGATIVE_LIMIT,
+    );
     for cursor in ["swg", "A", &"A".repeat(300)] {
-        assert_refused(f.projects.public_projects(cursor.to_string(), 0).await, Status::Invalid, MALFORMED_CURSOR);
+        assert_refused(
+            f.projects.public_projects(cursor.to_string(), 0).await,
+            Status::Invalid,
+            MALFORMED_CURSOR,
+        );
     }
 }
 
@@ -92,15 +126,34 @@ async fn item(f: &Fixture, project: &str, title: &str, body: &str) -> Item {
 
 async fn link(f: &Fixture, from: &str, kind: &str, to_kind: &str, to: &str) {
     let none = String::new;
-    items(f).link(who(ALICE), from.into(), kind.into(), to_kind.into(), to.into(), none(), none()).await.unwrap();
+    items(f)
+        .link(
+            who(ALICE),
+            from.into(),
+            kind.into(),
+            to_kind.into(),
+            to.into(),
+            none(),
+            none(),
+        )
+        .await
+        .unwrap();
 }
 
 async fn public_list(f: &Fixture, project: &str, query: &str, cursor: &str, limit: i64) -> Result<ItemPage, Error> {
-    items(f).public_items(project.into(), query.into(), Vec::new(), cursor.into(), limit).await
+    items(f)
+        .public_items(project.into(), query.into(), Vec::new(), cursor.into(), limit)
+        .await
 }
 
 async fn public_keys(f: &Fixture, project: &str, query: &str) -> Vec<String> {
-    public_list(f, project, query, "", 0).await.unwrap().items.into_iter().map(|i| i.key).collect()
+    public_list(f, project, query, "", 0)
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|i| i.key)
+        .collect()
 }
 
 #[tokio::test]
@@ -119,20 +172,51 @@ async fn an_item_of_a_private_or_pending_project_is_not_found_without_a_caller()
     let f = fixture().await;
     let private = f.create(ALICE, "PRV", false).await.unwrap().id;
     let hidden = item(&f, &private, "private numbat", "").await;
-    assert_refused(items(&f).public_item(hidden.key.clone()).await, Status::NotFound, UNKNOWN_ITEM);
-    assert_refused(public_list(&f, &private, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    assert_refused(
+        items(&f).public_item(hidden.key.clone()).await,
+        Status::NotFound,
+        UNKNOWN_ITEM,
+    );
+    assert_refused(
+        public_list(&f, &private, "", "", 0).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 
     let public = f.create(ALICE, "PUB", true).await.unwrap().id;
     let was_public = item(&f, &public, "public wombat", "").await;
     items(&f).public_item(was_public.key.clone()).await.unwrap();
-    f.projects.set_visibility(who(ALICE), public.clone(), false, true).await.unwrap();
-    assert_refused(items(&f).public_item(was_public.key).await, Status::NotFound, UNKNOWN_ITEM);
-    assert_refused(public_list(&f, &public, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
+    f.projects
+        .set_visibility(who(ALICE), public.clone(), false, true)
+        .await
+        .unwrap();
+    assert_refused(
+        items(&f).public_item(was_public.key).await,
+        Status::NotFound,
+        UNKNOWN_ITEM,
+    );
+    assert_refused(
+        public_list(&f, &public, "", "", 0).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
 
     let pending = f.pending("EEE", true).await;
-    assert_refused(public_list(&f, &pending.id, "", "", 0).await, Status::NotFound, UNKNOWN_PROJECT);
-    assert_refused(items(&f).public_item("PUB-99".into()).await, Status::NotFound, UNKNOWN_ITEM);
-    assert_refused(items(&f).public_item("not-a-key".into()).await, Status::NotFound, UNKNOWN_ITEM);
+    assert_refused(
+        public_list(&f, &pending.id, "", "", 0).await,
+        Status::NotFound,
+        UNKNOWN_PROJECT,
+    );
+    assert_refused(
+        items(&f).public_item("PUB-99".into()).await,
+        Status::NotFound,
+        UNKNOWN_ITEM,
+    );
+    assert_refused(
+        items(&f).public_item("not-a-key".into()).await,
+        Status::NotFound,
+        UNKNOWN_ITEM,
+    );
 }
 
 /// A link whose other end is in a private project shows nothing of it to the anonymous caller,
@@ -155,10 +239,22 @@ async fn public_item_hides_a_link_to_or_from_a_private_item() {
     assert_eq!(member.links.len(), 4, "ALICE reads both projects");
     // MAX_SHOWN more hidden links, older than the rest: counted, they would set more_links.
     plant_incoming(&pool().await, &private, &shown.id, MAX_SHOWN, "2 hours").await;
-    assert!(items(&f).get_item(who(ALICE), shown.key.clone()).await.unwrap().more_links);
+    assert!(
+        items(&f)
+            .get_item(who(ALICE), shown.key.clone())
+            .await
+            .unwrap()
+            .more_links
+    );
     let seen = items(&f).public_item(shown.key.clone()).await.unwrap();
     let ends: Vec<(String, String)> = seen.links.iter().map(|l| (l.from.clone(), l.to.clone())).collect();
-    assert_eq!(ends, [(near.key.clone(), shown.key.clone()), (shown.key.clone(), "abc123".to_string())]);
+    assert_eq!(
+        ends,
+        [
+            (near.key.clone(), shown.key.clone()),
+            (shown.key.clone(), "abc123".to_string())
+        ]
+    );
     assert!(!seen.more_links);
 }
 
@@ -176,11 +272,24 @@ async fn public_items_linked_never_matches_through_a_private_item() {
     link(&f, &near.key, "blocks", "", &open.key).await;
 
     let by_hidden = format!("linked:{}", hidden.key);
-    let member = items(&f).list_items(who(ALICE), public.clone(), by_hidden.clone(), Vec::new(), String::new(), 0).await.unwrap();
+    let member = items(&f)
+        .list_items(
+            who(ALICE),
+            public.clone(),
+            by_hidden.clone(),
+            Vec::new(),
+            String::new(),
+            0,
+        )
+        .await
+        .unwrap();
     assert_eq!(member.items.len(), 2, "ALICE reads the private far end");
     *f.authz.down.lock().unwrap() = Some(Error::unavailable("authz down"));
     assert_eq!(public_keys(&f, &public, &by_hidden).await, Vec::<String>::new());
-    assert_eq!(public_keys(&f, &public, &format!("linked:{}", open.key)).await, std::slice::from_ref(&near.key));
+    assert_eq!(
+        public_keys(&f, &public, &format!("linked:{}", open.key)).await,
+        std::slice::from_ref(&near.key)
+    );
 }
 
 #[tokio::test]
@@ -204,7 +313,17 @@ async fn public_items_pages_newest_first_and_refuses_bad_arguments() {
         cursor = page.next;
     }
     assert_eq!(seen, made);
-    assert_refused(public_list(&f, &public, "", "", -1).await, Status::Invalid, NEGATIVE_LIMIT);
-    assert_eq!(public_list(&f, &public, "nofield:x", "", 0).await.unwrap_err().status, Status::Invalid);
-    assert_eq!(public_list(&f, &public, "", "garbage", 0).await.unwrap_err().status, Status::Invalid);
+    assert_refused(
+        public_list(&f, &public, "", "", -1).await,
+        Status::Invalid,
+        NEGATIVE_LIMIT,
+    );
+    assert_eq!(
+        public_list(&f, &public, "nofield:x", "", 0).await.unwrap_err().status,
+        Status::Invalid
+    );
+    assert_eq!(
+        public_list(&f, &public, "", "garbage", 0).await.unwrap_err().status,
+        Status::Invalid
+    );
 }

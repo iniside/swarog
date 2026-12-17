@@ -89,9 +89,18 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Res
     args.only(&[])?;
     let name = args::one_word(rest, "the agent's display name (its role)")?;
     let session = Session::open(ctx)?;
-    let answer = session.call(route("accounts.createAgent"), &[], Some(&json!({ "displayName": name })))?;
+    let answer = session.call(
+        route("accounts.createAgent"),
+        &[],
+        Some(&json!({ "displayName": name })),
+    )?;
     let agent: Agent = parse(answer.clone(), "agent")?;
-    emit(ctx, out, &format!("agent {} created: {}", agent.handle, agent.id), &answer)
+    emit(
+        ctx,
+        out,
+        &format!("agent {} created: {}", agent.handle, agent.id),
+        &answer,
+    )
 }
 
 pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
@@ -100,7 +109,11 @@ pub fn list(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
     let session = Session::open(ctx)?;
     let answer = session.call(route("accounts.listAgents"), &[], None)?;
     let agents: Vec<Agent> = parse(answer.clone(), "agent list")?;
-    let text = if agents.is_empty() { "no agents: run `tracker agent create <role>`".to_string() } else { agents.iter().map(line).collect::<Vec<_>>().join("\n") };
+    let text = if agents.is_empty() {
+        "no agents: run `tracker agent create <role>`".to_string()
+    } else {
+        agents.iter().map(line).collect::<Vec<_>>().join("\n")
+    };
     emit(ctx, out, &text, &json!({ "agents": answer }))
 }
 
@@ -132,7 +145,11 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     if lore_client.as_deref() == Some("") {
         return Err(Fail::usage("`--lore-client` needs a client id"));
     }
-    let caller_ctx = Ctx { env: ctx.env, json: ctx.json, profile: args.value("from")?.map(str::to_string) };
+    let caller_ctx = Ctx {
+        env: ctx.env,
+        json: ctx.json,
+        profile: args.value("from")?.map(str::to_string),
+    };
     let session = Session::open(&caller_ctx)?;
     if session.name() == target {
         return Err(Fail::usage(format!(
@@ -144,10 +161,19 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
     let mut profile = match &existing {
         Some(profile) => {
             if args.value("client-id")?.is_some_and(|id| id != profile.client_id) {
-                return Err(Fail::usage(format!("profile `{target}` exists with client id `{}`", profile.client_id)));
+                return Err(Fail::usage(format!(
+                    "profile `{target}` exists with client id `{}`",
+                    profile.client_id
+                )));
             }
-            if lore_client.as_ref().is_some_and(|id| !profile.lore_client_id.is_empty() && *id != profile.lore_client_id) {
-                return Err(Fail::usage(format!("profile `{target}` exists with Lore client id `{}`", profile.lore_client_id)));
+            if lore_client
+                .as_ref()
+                .is_some_and(|id| !profile.lore_client_id.is_empty() && *id != profile.lore_client_id)
+            {
+                return Err(Fail::usage(format!(
+                    "profile `{target}` exists with Lore client id `{}`",
+                    profile.lore_client_id
+                )));
             }
             if profile.gateway != session.profile().gateway {
                 return Err(Fail::failed(format!(
@@ -163,7 +189,10 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
             gateway: session.profile().gateway.clone(),
             api_key: session.profile().api_key.clone(),
             // The caller's client: on a deployed host it has a generated id, not the dev default.
-            client_id: args.value("client-id")?.unwrap_or(&session.profile().client_id).to_string(),
+            client_id: args
+                .value("client-id")?
+                .unwrap_or(&session.profile().client_id)
+                .to_string(),
             project: session.profile().project.clone(),
             projects: BTreeMap::new(),
             on_behalf_of: None,
@@ -179,12 +208,20 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         )));
     }
     let id = agent_id(&session, agent)?;
-    let answer = session.call(route("accounts.issueAgentSession"), &[], Some(&json!({ "agentId": id, "clientId": profile.client_id })))?;
+    let answer = session.call(
+        route("accounts.issueAgentSession"),
+        &[],
+        Some(&json!({ "agentId": id, "clientId": profile.client_id })),
+    )?;
     let minted: AgentSession = parse(answer, "agent session")?;
     // Both sessions are minted before anything is written, so a refused Lore mint leaves the profile as it was.
     let lore = match &lore_client {
         Some(client) => {
-            let answer = session.call(route("accounts.issueAgentSession"), &[], Some(&json!({ "agentId": id, "clientId": client })))?;
+            let answer = session.call(
+                route("accounts.issueAgentSession"),
+                &[],
+                Some(&json!({ "agentId": id, "clientId": client })),
+            )?;
             let minted: AgentSession = parse(answer, "agent Lore session")?;
             profile.lore_client_id = client.clone();
             Some(minted.tokens())
@@ -199,7 +236,11 @@ pub fn session(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         store.save_profile(&target, &profile)?;
     }
     let user_id = minted.user_id.clone();
-    auth::replace_all(&store, &target, &[(Slot::Main, Some(&minted.tokens())), (Slot::Lore, lore.as_ref())])?;
+    auth::replace_all(
+        &store,
+        &target,
+        &[(Slot::Main, Some(&minted.tokens())), (Slot::Lore, lore.as_ref())],
+    )?;
     let text = format!(
         "profile `{target}` now holds a session{} of agent {agent}{}",
         if lore.is_some() { " and a Lore session" } else { "" },

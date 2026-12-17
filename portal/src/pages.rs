@@ -33,28 +33,58 @@ pub(crate) const TEMPLATES: [(&str, &str); 37] = [
     ("state.html", include_str!("templates/state.html")),
     ("repo-new.html", include_str!("templates/repo-new.html")),
     ("repo-settings.html", include_str!("templates/repo-settings.html")),
-    ("merge-request-lists.html", include_str!("templates/merge-request-lists.html")),
+    (
+        "merge-request-lists.html",
+        include_str!("templates/merge-request-lists.html"),
+    ),
     ("merge-requests.html", include_str!("templates/merge-requests.html")),
-    ("repo-merge-requests.html", include_str!("templates/repo-merge-requests.html")),
+    (
+        "repo-merge-requests.html",
+        include_str!("templates/repo-merge-requests.html"),
+    ),
     ("merge-request.html", include_str!("templates/merge-request.html")),
-    ("merge-request-tabs.html", include_str!("templates/merge-request-tabs.html")),
-    ("merge-request-actions.html", include_str!("templates/merge-request-actions.html")),
-    ("merge-request-revisions.html", include_str!("templates/merge-request-revisions.html")),
-    ("merge-request-files.html", include_str!("templates/merge-request-files.html")),
+    (
+        "merge-request-tabs.html",
+        include_str!("templates/merge-request-tabs.html"),
+    ),
+    (
+        "merge-request-actions.html",
+        include_str!("templates/merge-request-actions.html"),
+    ),
+    (
+        "merge-request-revisions.html",
+        include_str!("templates/merge-request-revisions.html"),
+    ),
+    (
+        "merge-request-files.html",
+        include_str!("templates/merge-request-files.html"),
+    ),
     ("mergeability.html", include_str!("templates/mergeability.html")),
-    ("mergeability-text.html", include_str!("templates/mergeability-text.html")),
+    (
+        "mergeability-text.html",
+        include_str!("templates/mergeability-text.html"),
+    ),
     ("branch-select.html", include_str!("templates/branch-select.html")),
     ("revision-row.html", include_str!("templates/revision-row.html")),
     ("file-diff.html", include_str!("templates/file-diff.html")),
     ("file-row.html", include_str!("templates/file-row.html")),
     ("compare.html", include_str!("templates/compare.html")),
-    ("merge-request-new.html", include_str!("templates/merge-request-new.html")),
-    ("merge-request-pick.html", include_str!("templates/merge-request-pick.html")),
+    (
+        "merge-request-new.html",
+        include_str!("templates/merge-request-new.html"),
+    ),
+    (
+        "merge-request-pick.html",
+        include_str!("templates/merge-request-pick.html"),
+    ),
     ("repo-locks.html", include_str!("templates/repo-locks.html")),
     ("my-locks.html", include_str!("templates/my-locks.html")),
     ("agents.html", include_str!("templates/agents.html")),
     ("notifications.html", include_str!("templates/notifications.html")),
-    ("notification-icon.html", include_str!("templates/notification-icon.html")),
+    (
+        "notification-icon.html",
+        include_str!("templates/notification-icon.html"),
+    ),
     ("home.html", include_str!("templates/home.html")),
 ];
 
@@ -224,11 +254,16 @@ pub(crate) fn rfc3339_ms(text: &str) -> Option<u64> {
         }
         _ => return None,
     };
-    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60
+    {
         return None;
     }
     // Days from the civil date (Howard Hinnant's algorithm), March-based years.
-    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
     let era = y / 400;
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;
@@ -310,7 +345,11 @@ impl RepoView {
             href: format!("/r/{}", repo.id.hex()),
             branch: repo.default_branch.clone(),
             public: repo.public,
-            branches: if branches.cut { format!("{count}+") } else { count.to_string() },
+            branches: if branches.cut {
+                format!("{count}+")
+            } else {
+                count.to_string()
+            },
             clone: format!("lore clone lore://{clone_host}/{}", repo.name),
             device: String::new(),
             settings: repo.manages(),
@@ -480,7 +519,10 @@ fn crumbs(repo: &RepoView, folder: &str) -> Vec<Crumb> {
             so_far.push('/');
         }
         so_far.push_str(segment);
-        out.push(Crumb { name: segment.to_string(), href: repo.link(&format!("/tree/{}", encode_path(&so_far))) });
+        out.push(Crumb {
+            name: segment.to_string(),
+            href: repo.link(&format!("/tree/{}", encode_path(&so_far))),
+        });
     }
     out
 }
@@ -545,7 +587,17 @@ pub(crate) struct FolderInput<'a> {
 
 /// The folder page (`repo-files.html` at the root, `repo-folder.html` below it).
 pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
-    let FolderInput { user, repo, folder, tree, known, readme_node, readme, names, now_ms } = input;
+    let FolderInput {
+        user,
+        repo,
+        folder,
+        tree,
+        known,
+        readme_node,
+        readme,
+        names,
+        now_ms,
+    } = input;
     let mut rows = Vec::new();
     for entry in &tree.listing.entries {
         rows.push(match entry {
@@ -568,7 +620,10 @@ pub(crate) fn files(input: FolderInput<'_>) -> FilesPage {
                 name: base_name(&link.path).to_string(),
                 href: link.repository.map(|r| format!("/r/{}", r.hex())),
                 unnamed_link: link.repository.is_none(),
-                target: link.repository.and_then(|r| known.iter().find(|k| k.id == r)).map(|k| k.name.clone()),
+                target: link
+                    .repository
+                    .and_then(|r| known.iter().find(|k| k.id == r))
+                    .map(|k| k.name.clone()),
                 revision: None,
                 size: None,
             },
@@ -681,8 +736,12 @@ impl LockView {
     pub(crate) fn with_forms(mut self, viewer: Lockable<'_>) -> LockView {
         let lock = viewer.writes && self.state == "free";
         let release = viewer.writes && (self.state == "mine" || (self.state == "other" && viewer.manages));
-        let note = (!viewer.writes && self.state == "free")
-            .then(|| format!("You have read access to {}, so you cannot lock files.", viewer.repository));
+        let note = (!viewer.writes && self.state == "free").then(|| {
+            format!(
+                "You have read access to {}, so you cannot lock files.",
+                viewer.repository
+            )
+        });
         self.forms = Some(LockForms {
             lock,
             release,
@@ -701,12 +760,26 @@ impl LockView {
 /// owner shown is the handle alone, never the id (`lorehub.publicLocks` answers none).
 pub(crate) fn lock_view(held: Option<&[Lock]>, path: &str, user_id: Option<&str>, now_ms: u64) -> LockView {
     let Some(held) = held else {
-        return LockView { state: "unknown", owner: String::new(), since: None, forms: None };
+        return LockView {
+            state: "unknown",
+            owner: String::new(),
+            since: None,
+            forms: None,
+        };
     };
     match held.iter().find(|l| l.path == path) {
-        None => LockView { state: "free", owner: String::new(), since: None, forms: None },
+        None => LockView {
+            state: "free",
+            owner: String::new(),
+            since: None,
+            forms: None,
+        },
         Some(lock) => LockView {
-            state: if user_id.is_some_and(|id| is_mine(lock, id)) { "mine" } else { "other" },
+            state: if user_id.is_some_and(|id| is_mine(lock, id)) {
+                "mine"
+            } else {
+                "other"
+            },
             owner: lock.owner_handle.clone(),
             since: lock.locked_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now_ms)),
             forms: None,
@@ -773,9 +846,16 @@ pub(crate) struct FileInput<'a> {
 impl FileInput<'_> {
     fn parts(&self) -> (Vec<Crumb>, String, String, Option<LastChange>) {
         let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let history = self.repo.branch_link_with_query(&format!("/history?path={}", encode_path(self.path)));
+        let history = self
+            .repo
+            .branch_link_with_query(&format!("/history?path={}", encode_path(self.path)));
         let last = revision_of(self.tree, self.node).map(|r| last_change(r, self.now_ms, &self.repo.href, self.names));
-        (crumbs(&self.repo, folder), base_name(self.path).to_string(), history, last)
+        (
+            crumbs(&self.repo, folder),
+            base_name(self.path).to_string(),
+            history,
+            last,
+        )
     }
 
     /// The link to `route` (`/blob`, `/raw`, `/download`) of the file, on the page's branch or pinned revision.
@@ -799,7 +879,10 @@ pub(crate) fn file_text(input: FileInput<'_>, text: &str, changed: Option<Vec<bo
     let lines: Vec<TextLine> = text
         .lines()
         .enumerate()
-        .map(|(i, line)| TextLine { text: line.to_string(), changed: changed.get(i).copied().unwrap_or(false) })
+        .map(|(i, line)| TextLine {
+            text: line.to_string(),
+            changed: changed.get(i).copied().unwrap_or(false),
+        })
         .collect();
     FileTextPage {
         title: name.clone(),
@@ -885,15 +968,24 @@ pub(crate) fn state(user: Option<User>, kind: StateKind) -> StatePage {
             "There is no public repository with this name.",
             false,
         ),
-        StateKind::NotFound => {
-            ("denied", "Not found", "This page does not exist, or you may not read it.", false)
-        }
-        StateKind::Unavailable => {
-            ("err", "Lore is not answering", "The server did not answer in time. Try again in a moment.", true)
-        }
-        StateKind::Failed => {
-            ("err", "Could not load this page", "Try again, or ask a lead if it persists.", true)
-        }
+        StateKind::NotFound => (
+            "denied",
+            "Not found",
+            "This page does not exist, or you may not read it.",
+            false,
+        ),
+        StateKind::Unavailable => (
+            "err",
+            "Lore is not answering",
+            "The server did not answer in time. Try again in a moment.",
+            true,
+        ),
+        StateKind::Failed => (
+            "err",
+            "Could not load this page",
+            "Try again, or ask a lead if it persists.",
+            true,
+        ),
         StateKind::CannotServe => (
             "denied",
             "The portal cannot serve this file",

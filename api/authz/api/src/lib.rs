@@ -165,9 +165,11 @@ pub fn check_actions(field: &str, actions: &[String]) -> Result<(), Error> {
 /// Every [`ResourceServer::audience`] is one, so a token issuer that keeps its clients' audiences
 /// outside this set never gives a client's token a resource server's audience.
 pub fn is_web_audience(audience: &str) -> bool {
-    ["http://", "https://"]
-        .iter()
-        .any(|scheme| audience.get(..scheme.len()).is_some_and(|head| head.eq_ignore_ascii_case(scheme)))
+    ["http://", "https://"].iter().any(|scheme| {
+        audience
+            .get(..scheme.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+    })
 }
 
 /// Why `domain` cannot be a root domain: it must be a lowercase DNS name within
@@ -178,7 +180,8 @@ pub fn root_domain_refusal(domain: &str) -> Option<String> {
     }
     let label_ok = |l: &str| {
         (1..=63).contains(&l.len())
-            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             && !l.starts_with('-')
             && !l.ends_with('-')
     };
@@ -297,10 +300,17 @@ pub enum ResourceAccess {
     /// [`AuthzQuery::audience_access`] only: the principal holds the server's `required_action`
     /// on at least one resource of its kind, not on every one. A token for it has `aud` `audience`
     /// and `root_domains` and carries no resource: it may list, never read.
-    Listing { audience: String, root_domains: Vec<String> },
+    Listing {
+        audience: String,
+        root_domains: Vec<String>,
+    },
     /// A token for the resource or audience has `aud` `audience` and carries `grant`;
     /// `root_domains` are the server's.
-    Granted { audience: String, root_domains: Vec<String>, grant: ResourceGrant },
+    Granted {
+        audience: String,
+        root_domains: Vec<String>,
+        grant: ResourceGrant,
+    },
 }
 
 /// A role [`AuthzCatalog::declare_roles`] adds to a kind: its name and its actions.
@@ -331,12 +341,7 @@ pub trait AuthzCatalog: Send + Sync {
     /// Conflict [`KIND_OWNED_ELSEWHERE`]. Names over [`MAX_NAME_BYTES`] or outside the name
     /// vocabulary, more than [`MAX_ACTIONS`] actions or a repeated action are Invalid.
     #[retry_safe]
-    async fn declare_kind(
-        &self,
-        kind: String,
-        owner: String,
-        actions: Vec<String>,
-    ) -> Result<(), Error>;
+    async fn declare_kind(&self, kind: String, owner: String, actions: Vec<String>) -> Result<(), Error>;
 
     /// Declares the resource server of `kind` for `owner`, replacing the kind's earlier one
     /// whatever its audience or template. A `kind` or `owner` failing [`check_name`], then a
@@ -350,12 +355,7 @@ pub trait AuthzCatalog: Send + Sync {
     /// is Unavailable. A later `declare_kind` that narrows the catalog leaves the server as
     /// declared.
     #[retry_safe]
-    async fn declare_resource_server(
-        &self,
-        kind: String,
-        owner: String,
-        server: ResourceServer,
-    ) -> Result<(), Error>;
+    async fn declare_resource_server(&self, kind: String, owner: String, server: ResourceServer) -> Result<(), Error>;
 
     /// Adds to `kind`, for its `owner`, each role of `roles` the kind does not have, holding its
     /// `actions`, in one transaction. A role the kind already has keeps its stored actions
@@ -392,23 +392,12 @@ pub trait AuthzWrite: Send + Sync {
     /// [`RESOURCE_DROPPED`]: a resource id is never reusable, so a consumer that re-creates a
     /// resource gives it a new id.
     #[retry_safe]
-    async fn grant(
-        &self,
-        kind: String,
-        resource: String,
-        principal: Principal,
-        role: String,
-    ) -> Result<(), Error>;
+    async fn grant(&self, kind: String, resource: String, principal: Principal, role: String) -> Result<(), Error>;
 
     /// Removes `principal`'s role on `resource`; removing an absent grant is Ok. An undeclared
     /// kind is NotFound [`UNKNOWN_KIND`]. It asks accounts nothing.
     #[retry_safe]
-    async fn revoke(
-        &self,
-        kind: String,
-        resource: String,
-        principal: Principal,
-    ) -> Result<(), Error>;
+    async fn revoke(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error>;
 
     /// As [`AuthzWrite::grant`], with its checks and answers in the same order, but the write is
     /// checked against the role `principal` holds on `resource`, in the same transaction: with
@@ -484,24 +473,14 @@ pub trait AuthzWrite: Send + Sync {
     /// Conflict [`GRANT_CHANGED`] too. A `shown` failing [`check_name`] is Invalid, checked
     /// before the kind; an undeclared kind is NotFound [`UNKNOWN_KIND`]. It asks accounts
     /// nothing. Not retry-safe, as [`AuthzWrite::grant_checked`].
-    async fn revoke_global_checked(
-        &self,
-        kind: String,
-        principal: Principal,
-        shown: String,
-    ) -> Result<(), Error>;
+    async fn revoke_global_checked(&self, kind: String, principal: Principal, shown: String) -> Result<(), Error>;
 
     /// Gives `principal` the kind's creator role on `resource`, as [`AuthzWrite::grant`] does
     /// with that role, with the same answers: the principal check runs first, so an unknown
     /// user is NotFound [`UNKNOWN_USER`] and an unknown client NotFound [`UNKNOWN_CLIENT`]
     /// (an outage Unavailable) before an undeclared kind is NotFound [`UNKNOWN_KIND`].
     #[retry_safe]
-    async fn grant_creator(
-        &self,
-        kind: String,
-        resource: String,
-        principal: Principal,
-    ) -> Result<(), Error>;
+    async fn grant_creator(&self, kind: String, resource: String, principal: Principal) -> Result<(), Error>;
 
     /// Deletes every grant on `resource` and marks it dropped, in one transaction, under the
     /// lock a grant on it takes, so no grant on it survives or follows the drop. The id is
@@ -521,12 +500,7 @@ pub trait AuthzQuery: Send + Sync {
     /// `resource`, through its role on that resource. An undeclared kind is NotFound
     /// [`UNKNOWN_KIND`].
     #[retry_safe]
-    async fn actions(
-        &self,
-        principal: Principal,
-        kind: String,
-        resource: Option<String>,
-    ) -> Result<Actions, Error>;
+    async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error>;
 
     /// The resources of `kind` on which `principal` holds `action`: [`Resources::All`] when
     /// its global role holds it, else one page of resources. An action outside the kind's
@@ -562,12 +536,7 @@ pub trait AuthzQuery: Send + Sync {
     /// resource row. Ordered by principal kind, id, global rows first, then role. A deleted
     /// user or client is left out.
     #[retry_safe]
-    async fn holders_of_kind(
-        &self,
-        kind: String,
-        cursor: Option<String>,
-        limit: u32,
-    ) -> Result<HoldersPage, Error>;
+    async fn holders_of_kind(&self, kind: String, cursor: Option<String>, limit: u32) -> Result<HoldersPage, Error>;
 
     /// One page of the grants `principal` holds on resources of `kind`, ordered by resource,
     /// bytewise; its global role is not among them. A dropped resource has no grants left, and a
@@ -601,11 +570,7 @@ pub trait AuthzQuery: Send + Sync {
     /// [`MAX_RESOURCE_URL_BYTES`], which no template can produce, and one no template admits,
     /// empty or holding a control character among them, are NotAResource.
     #[retry_safe]
-    async fn resource_access(
-        &self,
-        principal: Principal,
-        resource: String,
-    ) -> Result<ResourceAccess, Error>;
+    async fn resource_access(&self, principal: Principal, resource: String) -> Result<ResourceAccess, Error>;
 
     /// What `principal` may get for every resource of the server whose `audience` is
     /// `audience`, compared in the form the URL parser writes it, as declarations compare
@@ -620,11 +585,7 @@ pub trait AuthzQuery: Send + Sync {
     /// and root domains. Checked first: `principal` as [`AuthzQuery::resource_access`]
     /// checks it, then an `audience` over [`MAX_RESOURCE_AUDIENCE_BYTES`] is Invalid.
     #[retry_safe]
-    async fn audience_access(
-        &self,
-        principal: Principal,
-        audience: String,
-    ) -> Result<ResourceAccess, Error>;
+    async fn audience_access(&self, principal: Principal, audience: String) -> Result<ResourceAccess, Error>;
 }
 
 mod resource_server;

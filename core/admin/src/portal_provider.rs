@@ -2,11 +2,11 @@
 //! value comes from `crate::fakes`.
 
 use async_trait::async_trait;
+use controlplane::order;
 use controlplane::{
     ContributionDecl, InvokeCall, InvokeOutcome, Manifest, PanelBody, PanelQuery, Point, Primitive, Provider, Role,
     SearchHit, SearchQuery, ServiceState, ServiceStatus, DEFAULT_PANEL_DEADLINE_MS,
 };
-use controlplane::order;
 
 use crate::fakes;
 
@@ -58,7 +58,13 @@ impl Provider for PortalProvider {
                     "Service health",
                     "alert",
                 ),
-                contribution(HEALTH, Point::DashboardWide, order::dashboard_wide::PORTAL_HEALTH, "Service health", ""),
+                contribution(
+                    HEALTH,
+                    Point::DashboardWide,
+                    order::dashboard_wide::PORTAL_HEALTH,
+                    "Service health",
+                    "",
+                ),
             ],
             writes: false,
             ..Manifest::default()
@@ -69,7 +75,11 @@ impl Provider for PortalProvider {
         Ok(PanelBody::new(match req.contribution.as_str() {
             HEALTH => return Ok(health()),
             ATTENTION_SERVICES => Primitive::AttentionItems(fakes::attention_services()),
-            other => return Err(opsapi::Error::not_found(format!("{MODULE} has no contribution {other:?}"))),
+            other => {
+                return Err(opsapi::Error::not_found(format!(
+                    "{MODULE} has no contribution {other:?}"
+                )))
+            }
         }))
     }
 
@@ -78,6 +88,9 @@ impl Provider for PortalProvider {
     }
 
     async fn invoke(&self, req: InvokeCall) -> Result<InvokeOutcome, opsapi::Error> {
-        Err(opsapi::Error::not_found(format!("{MODULE} has no action {:?}", req.action)))
+        Err(opsapi::Error::not_found(format!(
+            "{MODULE} has no action {:?}",
+            req.action
+        )))
     }
 }

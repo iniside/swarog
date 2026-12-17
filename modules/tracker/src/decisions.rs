@@ -11,9 +11,9 @@ use pgpipe::tokio_postgres::types::Type;
 use pgpipe::Pipe;
 use trackerapi::{Decision, DecisionPage, MAX_DECISION_BYTES, MAX_HANDLE_BYTES, WRITE};
 
+use crate::decision_store::{self, DecisionFilter, DecisionRow};
 use crate::document_reads::UNKNOWN_DOCUMENT;
 use crate::documents::{is_slug, MALFORMED_SLUG};
-use crate::decision_store::{self, DecisionFilter, DecisionRow};
 use crate::items::{check_handles, check_model, id_of, parse_key, purged, MAY_NOT_WRITE, UNKNOWN_ITEM};
 use crate::link_store::{link_written, LinkWritten, Writer};
 use crate::links::person;
@@ -126,7 +126,9 @@ pub(crate) fn decision_of(row: DecisionRow, project_key: &str, handles: &HashMap
 
 /// The ids of every user `rows` name.
 pub(crate) fn decision_users(rows: &[DecisionRow]) -> impl Iterator<Item = String> + '_ {
-    rows.iter().flat_map(|d| [d.recorded_by.clone(), d.on_behalf_of.clone(), d.decided_by.clone()]).flatten()
+    rows.iter()
+        .flat_map(|d| [d.recorded_by.clone(), d.on_behalf_of.clone(), d.decided_by.clone()])
+        .flatten()
 }
 
 fn what_needed() -> Error {
@@ -156,7 +158,8 @@ async fn record_document(
     what: &str,
     quote: &str,
 ) -> Result<LinkWritten, pgpipe::Error> {
-    let sql = "SELECT out_status, out_detail, out_id, out_at FROM tracker.record_document_decision($1::uuid, $2, $3::uuid, \
+    let sql =
+        "SELECT out_status, out_detail, out_id, out_at FROM tracker.record_document_decision($1::uuid, $2, $3::uuid, \
                NULLIF($4, '')::uuid, $5, $6::uuid, $7, $8)";
     let row = pipe
         .query_one(
@@ -186,7 +189,8 @@ async fn record(
     what: &str,
     quote: &str,
 ) -> Result<LinkWritten, pgpipe::Error> {
-    let sql = "SELECT out_status, out_detail, out_id, out_at FROM tracker.record_decision($1::uuid, $2::uuid, $3::uuid, \
+    let sql =
+        "SELECT out_status, out_detail, out_id, out_at FROM tracker.record_decision($1::uuid, $2::uuid, $3::uuid, \
                NULLIF($4, '')::uuid, $5, $6::uuid, $7, $8)";
     let row = pipe
         .query_one(
@@ -211,13 +215,19 @@ impl Projects {
     /// The id of the user `decided_by` names (holding a role on `project`), else the caller's; for an
     /// agent caller the parent's ([`Self::effective_member`]).
     pub(crate) async fn decider(&self, caller: &Principal, project: &str, decided_by: String) -> Result<String, Error> {
-        Ok(match self.effective_member("decided_by", project, caller, decided_by).await? {
-            Some(named) => named.id,
-            None => caller.id.clone(),
-        })
+        Ok(
+            match self.effective_member("decided_by", project, caller, decided_by).await? {
+                Some(named) => named.id,
+                None => caller.id.clone(),
+            },
+        )
     }
 
-    pub(crate) async fn item_decisions(&self, caller: Option<&Principal>, list: ListDecisions) -> Result<DecisionPage, Error> {
+    pub(crate) async fn item_decisions(
+        &self,
+        caller: Option<&Principal>,
+        list: ListDecisions,
+    ) -> Result<DecisionPage, Error> {
         let parsed = parse_query(&list.query)?;
         check_cursor_cap(&list.cursor)?;
         let limit = page_limit(list.limit)?;
@@ -233,12 +243,19 @@ impl Projects {
             }
             items.push(n);
         }
-        let filter = DecisionFilter { items, docs: parsed.docs, deciders: self.user_ids("decided_by", parsed.deciders).await? };
-        let mut rows =
-            decision_store::of_project(&self.pipe, &row.id, &filter, before, limit + 1).await.map_err(internal)?;
+        let filter = DecisionFilter {
+            items,
+            docs: parsed.docs,
+            deciders: self.user_ids("decided_by", parsed.deciders).await?,
+        };
+        let mut rows = decision_store::of_project(&self.pipe, &row.id, &filter, before, limit + 1)
+            .await
+            .map_err(internal)?;
         let next = if rows.len() as i64 > limit {
             rows.truncate(limit as usize);
-            rows.last().map(|d| encode_cursor(&cursor_scope(&row.id), d.n)).unwrap_or_default()
+            rows.last()
+                .map(|d| encode_cursor(&cursor_scope(&row.id), d.n))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -250,7 +267,11 @@ impl Projects {
         Ok(DecisionPage { decisions, next })
     }
 
-    pub(crate) async fn doc_record_decision(&self, caller: Principal, write: DocumentDecision) -> Result<Decision, Error> {
+    pub(crate) async fn doc_record_decision(
+        &self,
+        caller: Principal,
+        write: DocumentDecision,
+    ) -> Result<Decision, Error> {
         if write.what.is_empty() {
             return Err(what_needed());
         }
@@ -267,27 +288,52 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let decided_by = self.decider(&caller, &project.id, write.decided_by).await?;
         let handles = self.handles(vec![caller.id.clone(), decided_by.clone()]).await?;
         let obo = id_of(&on_behalf_of);
-        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &write.model };
-        let written = record_document(&self.pipe, &project.id, &write.slug, &by, &decided_by, &write.what, &write.quote)
-            .await
-            .map_err(internal)?;
+        let by = Writer {
+            actor: &caller.id,
+            on_behalf_of: &obo,
+            model: &write.model,
+        };
+        let written = record_document(
+            &self.pipe,
+            &project.id,
+            &write.slug,
+            &by,
+            &decided_by,
+            &write.what,
+            &write.quote,
+        )
+        .await
+        .map_err(internal)?;
         let (id, at) = match written {
             LinkWritten::Done { id, at } => (id, at),
             LinkWritten::Purged(user) => {
-                return Err(purged(&user, &caller, &[("on_behalf_of", &obo), ("decided_by", &decided_by)]));
+                return Err(purged(
+                    &user,
+                    &caller,
+                    &[("on_behalf_of", &obo), ("decided_by", &decided_by)],
+                ));
             }
             LinkWritten::Gone => return Err(Error::not_found(UNKNOWN_DOCUMENT)),
             other => {
                 tracing::error!(answer = ?other, "tracker: a document decision write answered an unknown status");
-                return Err(Error::internal("tracker: a document decision write answered an unknown status"));
+                return Err(Error::internal(
+                    "tracker: a document decision write answered an unknown status",
+                ));
             }
         };
         tracing::info!(document = %write.slug, by = %caller.id, decision = %id, "tracker: document decision recorded");
-        let shown = |id: &str| handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+        let shown = |id: &str| {
+            handles
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
+        };
         Ok(Decision {
             id,
             item: String::new(),
@@ -302,7 +348,11 @@ impl Projects {
         })
     }
 
-    pub(crate) async fn item_record_decision(&self, caller: Principal, write: RecordDecision) -> Result<Decision, Error> {
+    pub(crate) async fn item_record_decision(
+        &self,
+        caller: Principal,
+        write: RecordDecision,
+    ) -> Result<Decision, Error> {
         if write.what.is_empty() {
             return Err(what_needed());
         }
@@ -313,18 +363,36 @@ impl Projects {
         if !holds(&held, WRITE) {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
-        let on_behalf_of = self.effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of).await?;
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, write.on_behalf_of)
+            .await?;
         let decided_by = self.decider(&caller, &project.id, write.decided_by).await?;
         let handles = self.handles(vec![caller.id.clone(), decided_by.clone()]).await?;
         let obo = id_of(&on_behalf_of);
-        let by = Writer { actor: &caller.id, on_behalf_of: &obo, model: &write.model };
-        let written = record(&self.pipe, &item.id, &project.id, &by, &decided_by, &write.what, &write.quote)
-            .await
-            .map_err(internal)?;
+        let by = Writer {
+            actor: &caller.id,
+            on_behalf_of: &obo,
+            model: &write.model,
+        };
+        let written = record(
+            &self.pipe,
+            &item.id,
+            &project.id,
+            &by,
+            &decided_by,
+            &write.what,
+            &write.quote,
+        )
+        .await
+        .map_err(internal)?;
         let (id, at) = match written {
             LinkWritten::Done { id, at } => (id, at),
             LinkWritten::Purged(user) => {
-                return Err(purged(&user, &caller, &[("on_behalf_of", &obo), ("decided_by", &decided_by)]));
+                return Err(purged(
+                    &user,
+                    &caller,
+                    &[("on_behalf_of", &obo), ("decided_by", &decided_by)],
+                ));
             }
             LinkWritten::Gone => return Err(Error::not_found(UNKNOWN_ITEM)),
             other => {
@@ -333,7 +401,12 @@ impl Projects {
             }
         };
         tracing::info!(item = %item.key, by = %caller.id, decision = %id, "tracker: decision recorded");
-        let shown = |id: &str| handles.get(id).cloned().unwrap_or_else(|| UNKNOWN_USER_NAME.to_string());
+        let shown = |id: &str| {
+            handles
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| UNKNOWN_USER_NAME.to_string())
+        };
         Ok(Decision {
             id,
             item: item.key,

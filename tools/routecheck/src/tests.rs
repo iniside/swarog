@@ -22,10 +22,17 @@ fn fixture_op(method: &str, verb: &str, path: &str) -> Operation {
 /// real gateway now uses) must catch it statically, without booting anything.
 #[test]
 fn overlap_findings_catches_literal_vs_wildcard_collision() {
-    let ops = vec![fixture_op("x.byId", "GET", "/x/{id}"), fixture_op("x.me", "GET", "/x/me")];
+    let ops = vec![
+        fixture_op("x.byId", "GET", "/x/{id}"),
+        fixture_op("x.me", "GET", "/x/me"),
+    ];
     let findings = overlap_findings("fixture", "test-process", &ops);
     assert_eq!(findings.len(), 1, "exactly one overlapping pair: {findings:?}");
-    assert!(findings[0].contains("x.byId") && findings[0].contains("x.me"), "{}", findings[0]);
+    assert!(
+        findings[0].contains("x.byId") && findings[0].contains("x.me"),
+        "{}",
+        findings[0]
+    );
 }
 
 /// A disjoint-verb pair and a disjoint-literal-prefix pair are both legitimate,
@@ -54,8 +61,7 @@ fn methods(names: &[&str]) -> BTreeSet<String> {
 fn describe_guard_fails_a_http_module_that_forgot_to_contribute() {
     let op = methods(&["characters.create", "characters.delete"]);
     let described = methods(&["characters.create"]); // `delete` was NOT contributed
-    let findings =
-        describe_completeness_findings("fixture", "characters-svc", &op, &described);
+    let findings = describe_completeness_findings("fixture", "characters-svc", &op, &described);
     assert_eq!(findings.len(), 1, "exactly one forgotten op: {findings:?}");
     assert!(
         findings[0].contains("DESCRIBE-FORGOT")
@@ -118,8 +124,7 @@ fn describe_guard_fires_through_the_real_served_http_computation() {
     let forgetful = proc_routes("x-svc", vec![], &[], &["x.foo"], &[], vec![]);
 
     let findings = check("fixture", &[server], &[gateway, forgetful]);
-    let forgot: Vec<&String> =
-        findings.iter().filter(|f| f.contains("DESCRIBE-FORGOT")).collect();
+    let forgot: Vec<&String> = findings.iter().filter(|f| f.contains("DESCRIBE-FORGOT")).collect();
     assert_eq!(
         forgot.len(),
         1,
@@ -146,8 +151,7 @@ fn describe_guard_clean_when_every_http_op_is_described() {
 fn describe_guard_fails_a_stale_describe_entry() {
     let op = methods(&["characters.create"]);
     let described = methods(&["characters.create", "characters.ghost"]);
-    let findings =
-        describe_completeness_findings("fixture", "characters-svc", &op, &described);
+    let findings = describe_completeness_findings("fixture", "characters-svc", &op, &described);
     assert_eq!(findings.len(), 1, "exactly one stale entry: {findings:?}");
     assert!(
         findings[0].contains("DESCRIBE-EXTRA") && findings[0].contains("characters.ghost"),
@@ -254,7 +258,11 @@ fn serve_parity_bites_a_described_but_unserved_method() {
 
     let findings = check("fixture", &[server], &[gateway, x_svc]);
     let serve: Vec<&String> = findings.iter().filter(|f| f.contains("SERVE-PARITY")).collect();
-    assert_eq!(serve.len(), 1, "one SERVE-PARITY finding (described-but-unserved): {findings:?}");
+    assert_eq!(
+        serve.len(),
+        1,
+        "one SERVE-PARITY finding (described-but-unserved): {findings:?}"
+    );
     assert!(serve[0].contains("y.bar"), "{}", serve[0]);
 }
 

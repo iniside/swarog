@@ -25,11 +25,10 @@ use crate::keys::KeyCheck;
 use crate::{front_envelope, FrontDoor};
 
 use super::frame::{
-    ClientFrame, CloseCode, Kind, ServerFrame, close_for, is_frame_too_large, parse_hello,
-    parse_invoke, result_frame,
+    close_for, is_frame_too_large, parse_hello, parse_invoke, result_frame, ClientFrame, CloseCode, Kind, ServerFrame,
 };
 use super::hub::{AcceptError, Slot};
-use super::limits::{MAX_VERBS_PER_INTERVAL, PushLimits};
+use super::limits::{PushLimits, MAX_VERBS_PER_INTERVAL};
 use super::queue::{ConnQueue, InboundBucket, Outbound, Reply};
 
 /// `GET /push`: resolves the client address, takes a connection slot, and upgrades.
@@ -48,12 +47,9 @@ pub(crate) async fn upgrade(
     let ip = client_ip(&headers, peer.map(|c| c.0), &limits.trusted_proxies);
     let (slot, wake) = match hub.accept(ip) {
         Ok(accepted) => accepted,
-        Err(AcceptError::Closing) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, "push is shutting down").into_response()
-        }
+        Err(AcceptError::Closing) => return (StatusCode::SERVICE_UNAVAILABLE, "push is shutting down").into_response(),
         Err(AcceptError::Full) | Err(AcceptError::IpFull) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, CloseCode::Capacity.reason())
-                .into_response()
+            return (StatusCode::SERVICE_UNAVAILABLE, CloseCode::Capacity.reason()).into_response()
         }
     };
 
@@ -85,11 +81,7 @@ pub(crate) async fn upgrade(
 ///
 /// A missing `ConnectInfo` (a test harness calling the router directly) collapses every
 /// such connection into one bucket rather than exempting them from the cap.
-pub(crate) fn client_ip(
-    headers: &HeaderMap,
-    peer: Option<SocketAddr>,
-    trusted: &[IpNet],
-) -> IpAddr {
+pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>, trusted: &[IpNet]) -> IpAddr {
     let remote = peer.map(|p| p.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     httpmw::client_ip(remote, headers, trusted)
 }
@@ -131,14 +123,11 @@ async fn run(
         .await
     {
         Ok(identity) => identity,
-        Err(denial) => {
-            return write_close(&mut socket, close_for(&denial), limits.write_deadline).await
-        }
+        Err(denial) => return write_close(&mut socket, close_for(&denial), limits.write_deadline).await,
     };
     // Admitted against `AuthReq::User`, which denies a missing bearer and resolves an
     // identity only from a verified session, so both are `Some` here.
-    let (Some(user), Some(bearer)) = (identity.user_id().map(str::to_string), creds.bearer)
-    else {
+    let (Some(user), Some(bearer)) = (identity.user_id().map(str::to_string), creds.bearer) else {
         return write_close(&mut socket, CloseCode::Unauthorized, limits.write_deadline).await;
     };
 
@@ -164,8 +153,7 @@ async fn run(
 /// Queues the handshake ack on the reply lane, so no event backlog can evict or delay it.
 pub(crate) fn enqueue_ack(queue: &ConnQueue, id: ConnId) -> bool {
     queue.push_reply(Reply::Frame(Arc::from(
-        serde_json::to_string(&ServerFrame::Ack { connection_id: id })
-            .expect("ack serialization cannot fail"),
+        serde_json::to_string(&ServerFrame::Ack { connection_id: id }).expect("ack serialization cannot fail"),
     )))
 }
 
@@ -233,12 +221,7 @@ pub(crate) async fn handshake(
 
 /// The live connection: outbound frames, inbound frames, invoke completions, and the
 /// re-verification tick.
-async fn serve(
-    mut inbound: Inbound<'_>,
-    wake: &mut mpsc::Receiver<()>,
-    socket: &mut WebSocket,
-    user: &str,
-) {
+async fn serve(mut inbound: Inbound<'_>, wake: &mut mpsc::Receiver<()>, socket: &mut WebSocket, user: &str) {
     let slot = inbound.slot;
     let limits = inbound.limits;
     let mut reverify = tokio::time::interval(limits.reverify_interval);
@@ -381,9 +364,7 @@ impl<'a> Inbound<'a> {
             limits,
             bucket: InboundBucket::new(limits.inbound_rps, limits.inbound_burst),
             verbs: MAX_VERBS_PER_INTERVAL,
-            in_flight: Arc::new(Semaphore::new(
-                limits.invoke_max_in_flight.min(Semaphore::MAX_PERMITS),
-            )),
+            in_flight: Arc::new(Semaphore::new(limits.invoke_max_in_flight.min(Semaphore::MAX_PERMITS))),
             tasks: JoinSet::new(),
         }
     }
@@ -396,8 +377,7 @@ impl<'a> Inbound<'a> {
         if !self.bucket.allow() {
             return None;
         }
-        let is_invoke = serde_json::from_slice::<Kind>(bytes)
-            .is_ok_and(|kind| kind.kind == "invoke");
+        let is_invoke = serde_json::from_slice::<Kind>(bytes).is_ok_and(|kind| kind.kind == "invoke");
         if !is_invoke {
             // Over budget the verb is DROPPED, not fatal: the cost this refuses is the
             // registry lock, and a client that overspends is throttled rather than
@@ -452,7 +432,9 @@ impl<'a> Inbound<'a> {
             return Some(CloseCode::Capacity);
         }
         let response = front_envelope(Status::Unavailable, why);
-        self.slot.queue.push_reply(Reply::Rejection(result_frame(id, &response)));
+        self.slot
+            .queue
+            .push_reply(Reply::Rejection(result_frame(id, &response)));
         None
     }
 }

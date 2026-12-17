@@ -56,7 +56,9 @@ pub fn prepare(doc: &[Node], strip: &[(&str, Strip)], side: &str) -> Result<Elem
 
 /// [`prepare`] from the first element of class `root_class`.
 pub fn prepare_at(doc: &[Node], root_class: &str, strip: &[(&str, Strip)], side: &str) -> Result<Element> {
-    let Some(root) = find_in(doc, &|e| e.has_class(root_class)) else { bail!("{side}: no .{root_class} element") };
+    let Some(root) = find_in(doc, &|e| e.has_class(root_class)) else {
+        bail!("{side}: no .{root_class} element")
+    };
     let mut dead = Vec::new();
     for (class, _) in strip {
         if root.find(&|e| e.has_class(class)).is_none() {
@@ -64,7 +66,10 @@ pub fn prepare_at(doc: &[Node], root_class: &str, strip: &[(&str, Strip)], side:
         }
     }
     if !dead.is_empty() {
-        bail!("{side}: strip entries matching nothing on this page: {}", dead.join(", "));
+        bail!(
+            "{side}: strip entries matching nothing on this page: {}",
+            dead.join(", ")
+        );
     }
     let mut root = root.clone();
     root.children = apply(std::mem::take(&mut root.children), strip);
@@ -140,11 +145,36 @@ pub struct Repeat {
 /// The repeat containers, the only sibling lists that collapse. Each entry must match in
 /// the mockup's pages ([`validate_repeats`]).
 pub const REPEAT: &[Repeat] = &[
-    Repeat { container: Sel::Tag("tbody"), item: Sel::Tag("tr"), shape: Shape::Full, why: "table rows" },
-    Repeat { container: Sel::Tag("ul"), item: Sel::Tag("li"), shape: Shape::Full, why: "list and timeline items" },
-    Repeat { container: Sel::Tag("select"), item: Sel::Tag("option"), shape: Shape::Full, why: "select options" },
-    Repeat { container: Sel::Any, item: Sel::Class("svc"), shape: Shape::Full, why: "service rows" },
-    Repeat { container: Sel::Any, item: Sel::Class("pop-row"), shape: Shape::Full, why: "attention rows" },
+    Repeat {
+        container: Sel::Tag("tbody"),
+        item: Sel::Tag("tr"),
+        shape: Shape::Full,
+        why: "table rows",
+    },
+    Repeat {
+        container: Sel::Tag("ul"),
+        item: Sel::Tag("li"),
+        shape: Shape::Full,
+        why: "list and timeline items",
+    },
+    Repeat {
+        container: Sel::Tag("select"),
+        item: Sel::Tag("option"),
+        shape: Shape::Full,
+        why: "select options",
+    },
+    Repeat {
+        container: Sel::Any,
+        item: Sel::Class("svc"),
+        shape: Shape::Full,
+        why: "service rows",
+    },
+    Repeat {
+        container: Sel::Any,
+        item: Sel::Class("pop-row"),
+        shape: Shape::Full,
+        why: "attention rows",
+    },
     Repeat {
         container: Sel::Class("uptime"),
         item: Sel::Tag("i"),
@@ -154,7 +184,9 @@ pub const REPEAT: &[Repeat] = &[
 ];
 
 fn repeat_of(parent: &Element, child: &Element) -> Option<usize> {
-    REPEAT.iter().position(|r| r.container.matches(parent) && r.item.matches(child))
+    REPEAT
+        .iter()
+        .position(|r| r.container.matches(parent) && r.item.matches(child))
 }
 
 /// Fails when a [`REPEAT`] entry matches no container item in any of `roots`.
@@ -171,8 +203,14 @@ pub fn validate_repeats(roots: &[Element]) -> Result<()> {
 }
 
 fn has_repeat(e: &Element, r: &Repeat) -> bool {
-    let here = r.container.matches(e) && e.children.iter().any(|c| matches!(c, Node::Element(c) if r.item.matches(c)));
-    here || e.children.iter().any(|c| matches!(c, Node::Element(c) if has_repeat(c, r)))
+    let here = r.container.matches(e)
+        && e.children
+            .iter()
+            .any(|c| matches!(c, Node::Element(c) if r.item.matches(c)));
+    here || e
+        .children
+        .iter()
+        .any(|c| matches!(c, Node::Element(c) if has_repeat(c, r)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,9 +232,17 @@ impl Skel {
         let canon = if children.is_empty() {
             head.clone()
         } else {
-            format!("{head}{{{}}}", children.iter().map(|c| c.canon.as_str()).collect::<Vec<_>>().join(","))
+            format!(
+                "{head}{{{}}}",
+                children.iter().map(|c| c.canon.as_str()).collect::<Vec<_>>().join(",")
+            )
         };
-        Skel { head, children, canon, hint: None }
+        Skel {
+            head,
+            children,
+            canon,
+            hint: None,
+        }
     }
 
     fn group(item: Sel, shapes: Vec<Skel>) -> Skel {
@@ -284,19 +330,40 @@ struct Cutter {
 impl Cutter {
     /// Cuts `e` out as a unit and returns its placeholder.
     fn cut(&mut self, e: &Element, text: bool) -> Skel {
-        let kind = if e.find(&|x| x.has_class("kpi-label")).is_some() { UnitKind::Tile } else { UnitKind::Panel };
+        let kind = if e.find(&|x| x.has_class("kpi-label")).is_some() {
+            UnitKind::Tile
+        } else {
+            UnitKind::Panel
+        };
         let position = self.positions.entry(kind).or_insert(0);
         *position += 1;
-        let title_class = if kind == UnitKind::Tile { "kpi-label" } else { "panel-title" };
-        let title = e.find(&|x| x.has_class(title_class)).map(|t| t.own_text()).unwrap_or_default();
-        let title = title.trim_end_matches(|c: char| c == ':' || c.is_whitespace()).to_string();
-        let mut key = if title.is_empty() { format!("#{position}") } else { title };
+        let title_class = if kind == UnitKind::Tile {
+            "kpi-label"
+        } else {
+            "panel-title"
+        };
+        let title = e
+            .find(&|x| x.has_class(title_class))
+            .map(|t| t.own_text())
+            .unwrap_or_default();
+        let title = title
+            .trim_end_matches(|c: char| c == ':' || c.is_whitespace())
+            .to_string();
+        let mut key = if title.is_empty() {
+            format!("#{position}")
+        } else {
+            title
+        };
         let n = self.seen.entry((kind, key.clone())).or_insert(0);
         *n += 1;
         if *n > 1 {
             key = format!("{key} ({n})");
         }
-        let unit = Unit { kind, key, skel: build(e, text, None) };
+        let unit = Unit {
+            kind,
+            key,
+            skel: build(e, text, None),
+        };
         let placeholder = Skel::new(format!("[{}]", unit.label()), Vec::new());
         self.units.push(unit);
         placeholder
@@ -308,7 +375,10 @@ impl Cutter {
 pub fn page(root: &Element, text: bool) -> Page {
     let mut cutter = Cutter::default();
     let frame = build(root, text, Some(&mut cutter));
-    Page { frame, units: cutter.units }
+    Page {
+        frame,
+        units: cutter.units,
+    }
 }
 
 fn build(e: &Element, text: bool, mut cut: Option<&mut Cutter>) -> Skel {
@@ -352,7 +422,10 @@ fn build(e: &Element, text: bool, mut cut: Option<&mut Cutter>) -> Skel {
     for (r, (slot, shapes)) in groups {
         children[slot] = Skel::group(REPEAT[r].item, shapes);
     }
-    Skel { hint: hint(e), ..Skel::new(head(e), children) }
+    Skel {
+        hint: hint(e),
+        ..Skel::new(head(e), children)
+    }
 }
 
 /// The longest [`hint`], in characters.
@@ -363,7 +436,10 @@ const HINT_CHARS: usize = 40;
 /// with neither, its own text. A `"` becomes
 /// `'`, so the printed ` ("…")` suffix never holds one.
 fn hint(e: &Element) -> Option<String> {
-    let badge = e.find(&|x| x.has_class("badge")).map(Element::text).filter(|t| !t.is_empty());
+    let badge = e
+        .find(&|x| x.has_class("badge"))
+        .map(Element::text)
+        .filter(|t| !t.is_empty());
     let cell = e.children.iter().find_map(|c| match c {
         Node::Element(c) => Some(c.text()).filter(|t| !t.is_empty()),
         Node::Text(_) => None,
@@ -492,7 +568,12 @@ pub fn diff_pages(mock: &Page, portal: &Page) -> Outcome {
         lines.insert(format!("portal-only {}", p.label()));
     }
     let (lines, hints) = lines.finish();
-    Outcome { lines, hints, matched_panels, matched_tiles }
+    Outcome {
+        lines,
+        hints,
+        matched_panels,
+        matched_tiles,
+    }
 }
 
 fn diff_root(scope: &str, m: &Skel, p: &Skel, out: &mut Lines) {
@@ -509,8 +590,16 @@ fn diff(path: &str, m: &Skel, p: &Skel, out: &mut Lines) {
     if m.is_group() && p.is_group() {
         let p_canons: HashSet<&str> = p.children.iter().map(|c| c.canon.as_str()).collect();
         let m_canons: HashSet<&str> = m.children.iter().map(|c| c.canon.as_str()).collect();
-        let m_left: Vec<&Skel> = m.children.iter().filter(|c| !p_canons.contains(c.canon.as_str())).collect();
-        let p_left: Vec<&Skel> = p.children.iter().filter(|c| !m_canons.contains(c.canon.as_str())).collect();
+        let m_left: Vec<&Skel> = m
+            .children
+            .iter()
+            .filter(|c| !p_canons.contains(c.canon.as_str()))
+            .collect();
+        let p_left: Vec<&Skel> = p
+            .children
+            .iter()
+            .filter(|c| !m_canons.contains(c.canon.as_str()))
+            .collect();
         let (_, m_un, p_un) = pair_kin(path, &m_left, &p_left, out);
         report_unpaired(path, &m_un, &p_un, out);
     } else {
@@ -539,7 +628,11 @@ fn sequence(path: &str, m: &Skel, p: &Skel, out: &mut Lines) {
     let mut lcs = vec![vec![0usize; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
-            lcs[i][j] = if a[i].canon == b[j].canon { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[i][j] = if a[i].canon == b[j].canon {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
         }
     }
     let (mut m_un, mut p_un): (Vec<&Skel>, Vec<&Skel>) = (Vec::new(), Vec::new());
@@ -597,7 +690,11 @@ fn gap<'a>(
         let mut by_portal = pairs.clone();
         by_portal.sort_unstable_by_key(|&(_, pi)| pi);
         let portal: Vec<String> = by_portal.iter().map(|&(_, pi)| p[pi].label()).collect();
-        out.insert(format!("{path}: order mock [{}] portal [{}]", mock.join(", "), portal.join(", ")));
+        out.insert(format!(
+            "{path}: order mock [{}] portal [{}]",
+            mock.join(", "),
+            portal.join(", ")
+        ));
     }
 }
 
@@ -630,8 +727,18 @@ fn pair_kin<'a>(path: &str, m: &[&'a Skel], p: &[&'a Skel], out: &mut Lines) -> 
         }
         diff(&format!("{path} > {}", a.head), a, b, out);
     }
-    let m_un = m.iter().zip(&m_used).filter(|(_, used)| !**used).map(|(s, _)| *s).collect();
-    let p_un = p.iter().zip(&p_used).filter(|(_, used)| !**used).map(|(s, _)| *s).collect();
+    let m_un = m
+        .iter()
+        .zip(&m_used)
+        .filter(|(_, used)| !**used)
+        .map(|(s, _)| *s)
+        .collect();
+    let p_un = p
+        .iter()
+        .zip(&p_used)
+        .filter(|(_, used)| !**used)
+        .map(|(s, _)| *s)
+        .collect();
     (pairs, m_un, p_un)
 }
 

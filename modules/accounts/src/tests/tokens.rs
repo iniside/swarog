@@ -18,7 +18,10 @@ fn swarog_mint(client_id: &str, iat: i64) -> MintedAccess {
 }
 
 async fn random_uuid(pool: &PgPool) -> String {
-    sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT gen_random_uuid()::text")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 /// How many `token_revocations` rows name `id` in `column` (`family_id`, `user_id` or
@@ -44,7 +47,12 @@ async fn user_count(pool: &PgPool, user_id: &str) -> i64 {
 /// Registers a password user for `tag` and answers its id and refresh token.
 async fn registered(svc: &Service, tag: &str) -> (String, String) {
     let sess = svc
-        .register(format!("{tag}-{}@test.local", suffix()), "pw".into(), tag.into(), test_client())
+        .register(
+            format!("{tag}-{}@test.local", suffix()),
+            "pw".into(),
+            tag.into(),
+            test_client(),
+        )
         .await
         .unwrap();
     (sess.user_id, sess.refresh_token)
@@ -65,17 +73,28 @@ async fn a_signed_token_round_trips_and_one_past_exp_and_leeway_is_refused() {
 
     let stale = tokens.claims(&sub, &sid, &swarog_mint(TEST_CLIENT_ID, now - 3600));
     let expired = tokens.sign(&mut conn, &stale).await.unwrap();
-    assert_eq!(tokens.verify_access(&expired).await.unwrap(), None, "a token an hour old verified");
+    assert_eq!(
+        tokens.verify_access(&expired).await.unwrap(),
+        None,
+        "a token an hour old verified"
+    );
 
     let snapshot = tokens.snapshot().await.unwrap();
     let leeway = accountsapi::ACCESS_EXP_LEEWAY.as_secs() as i64;
-    assert_eq!(Tokens::verify_against(&snapshot, &token, fresh.exp + leeway), Some(fresh.clone()));
+    assert_eq!(
+        Tokens::verify_against(&snapshot, &token, fresh.exp + leeway),
+        Some(fresh.clone())
+    );
     assert_eq!(Tokens::verify_against(&snapshot, &token, fresh.exp + leeway + 1), None);
 
     let mut tampered = token.clone();
     let last = if tampered.ends_with('A') { "B" } else { "A" };
     tampered.replace_range(tampered.len() - 1.., last);
-    assert_eq!(Tokens::verify_against(&snapshot, &tampered, now), None, "a bad signature verified");
+    assert_eq!(
+        Tokens::verify_against(&snapshot, &tampered, now),
+        None,
+        "a bad signature verified"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -83,7 +102,12 @@ async fn a_swarog_clients_token_gains_only_the_users_handle() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let sess = svc
-        .register(format!("swarog-{}@test.local", suffix()), "pw".into(), "Swarog".into(), test_client())
+        .register(
+            format!("swarog-{}@test.local", suffix()),
+            "pw".into(),
+            "Swarog".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     let handle = handle_of(&svc, &sess.user_id).await;
@@ -93,7 +117,17 @@ async fn a_swarog_clients_token_gains_only_the_users_handle() {
     let claims = unverified_claims(&sess.token);
     let mut names: Vec<&str> = claims.as_object().unwrap().keys().map(String::as_str).collect();
     names.sort_unstable();
-    let want = ["aud", "client_id", "exp", "iat", "iss", "jti", "preferred_username", "sid", "sub"];
+    let want = [
+        "aud",
+        "client_id",
+        "exp",
+        "iat",
+        "iss",
+        "jti",
+        "preferred_username",
+        "sid",
+        "sub",
+    ];
     assert_eq!(names, want);
     assert_eq!(claims["aud"], accountsapi::SWAROG_AUDIENCE);
     assert_eq!(claims["preferred_username"], handle.as_str());
@@ -145,14 +179,20 @@ async fn the_boot_size_check_refuses_an_oversized_stored_client() {
 
 /// An answer of `grant` for `audience`, with no root domains.
 fn answer(audience: &str, grant: authzapi::ResourceGrant) -> ResourceAnswer {
-    ResourceAnswer { audience: audience.to_string(), root_domains: Vec::new(), grant: Some(grant) }
+    ResourceAnswer {
+        audience: audience.to_string(),
+        root_domains: Vec::new(),
+        grant: Some(grant),
+    }
 }
 
 /// As many root domains as a resource server declares, as long together as it allows, built here
 /// and not by the worst case under test.
 fn most_domains() -> Vec<String> {
     let each = authzapi::MAX_RESOURCE_ROOT_DOMAINS_BYTES / authzapi::MAX_RESOURCE_ROOT_DOMAINS;
-    (0..authzapi::MAX_RESOURCE_ROOT_DOMAINS).map(|i| format!("lore{i}.{}", "a".repeat(each - 6))).collect()
+    (0..authzapi::MAX_RESOURCE_ROOT_DOMAINS)
+        .map(|i| format!("lore{i}.{}", "a".repeat(each - 6)))
+        .collect()
 }
 
 /// An answer of exactly `bytes` JSON bytes for `audience`, with [`most_domains`].
@@ -171,7 +211,10 @@ fn answer_with_most_domains(audience: &str, bytes: usize) -> ResourceAnswer {
 fn the_worst_case_root_domains_are_the_most_a_resource_server_declares() {
     for domains in [longest_answer(0).root_domains, most_domains()] {
         assert_eq!(domains.len(), authzapi::MAX_RESOURCE_ROOT_DOMAINS);
-        assert_eq!(domains.iter().map(String::len).sum::<usize>(), authzapi::MAX_RESOURCE_ROOT_DOMAINS_BYTES);
+        assert_eq!(
+            domains.iter().map(String::len).sum::<usize>(),
+            authzapi::MAX_RESOURCE_ROOT_DOMAINS_BYTES
+        );
         declarable(domains);
     }
 }
@@ -210,7 +253,11 @@ async fn the_resource_token_worst_case_fits_the_token_cap() {
             root_domains: claims.root_domains.clone(),
             grant: Some(claims.resources[0].clone()),
         };
-        assert_eq!(crate::jwt::answer_json_bytes(&modeled), bytes, "an answer of {bytes} bytes");
+        assert_eq!(
+            crate::jwt::answer_json_bytes(&modeled),
+            bytes,
+            "an answer of {bytes} bytes"
+        );
         claims
     };
     let bound = authzapi::MAX_RESOURCE_ANSWER_JSON_BYTES;
@@ -225,9 +272,16 @@ async fn the_resource_token_worst_case_fits_the_token_cap() {
     let subject = tokens.longest_claims("", &[]);
     let at_bound = answer_with_most_domains("https://lore.example/api", bound);
     let now = i64::MAX - crate::jwt::ACCESS_TTL_SECS;
-    let (token, claims) = tokens.mint_resource(&mut conn, &subject, at_bound.clone(), now).await.unwrap();
+    let (token, claims) = tokens
+        .mint_resource(&mut conn, &subject, at_bound.clone(), now)
+        .await
+        .unwrap();
     assert_eq!(claims.root_domains, at_bound.root_domains);
-    assert_eq!(token.len(), worst_len, "a mint at the bound signs as long as the worst case");
+    assert_eq!(
+        token.len(),
+        worst_len,
+        "a mint at the bound signs as long as the worst case"
+    );
 }
 
 /// The longest service token within authz's answer bound, which the boot size check signs, is an
@@ -258,18 +312,34 @@ async fn the_service_token_worst_case_bounds_every_service_mint() {
     let client_id = "x".repeat(accountsapi::MAX_CLIENT_ID_BYTES);
     let now = i64::MAX - crate::jwt::ACCESS_TTL_SECS;
     let at_bound = answer_with_most_domains(audience, bound);
-    let (token, claims) = tokens.mint_service(&mut conn, &client_id, at_bound.clone(), now).await.unwrap();
+    let (token, claims) = tokens
+        .mint_service(&mut conn, &client_id, at_bound.clone(), now)
+        .await
+        .unwrap();
     assert_eq!(claims.root_domains, at_bound.root_domains);
-    assert_eq!(token.len(), worst_len, "a mint at the bound signs as long as the worst case");
+    assert_eq!(
+        token.len(),
+        worst_len,
+        "a mint at the bound signs as long as the worst case"
+    );
     let rest = bound - serde_json::to_vec(audience).unwrap().len() - "[]".len();
     let bare = answer(audience, crate::jwt::grant_of_bytes(rest));
     let (token, _) = tokens.mint_service(&mut conn, &client_id, bare, now).await.unwrap();
-    assert!(token.len() <= worst_len, "a mint of {} bytes past the worst case's {worst_len}", token.len());
+    assert!(
+        token.len() <= worst_len,
+        "a mint of {} bytes past the worst case's {worst_len}",
+        token.len()
+    );
 
     let mut over = at_bound;
-    over.grant = Some(crate::jwt::grant_of_bytes(serde_json::to_vec(&over.grant).unwrap().len() + 1));
+    over.grant = Some(crate::jwt::grant_of_bytes(
+        serde_json::to_vec(&over.grant).unwrap().len() + 1,
+    ));
     let err = tokens.mint_service(&mut conn, &client_id, over, now).await.unwrap_err();
-    assert!(err.to_string().contains("resource audience, root domains and grant"), "{err}");
+    assert!(
+        err.to_string().contains("resource audience, root domains and grant"),
+        "{err}"
+    );
 }
 
 /// Both mints copy the answer's root domains into the token's `root_domains` claim, and write no
@@ -287,18 +357,44 @@ async fn both_mints_copy_the_answers_root_domains() {
     let mut with = answer("https://lore.example/api", lore_grant());
     with.root_domains = domains.clone();
 
-    let (token, claims) = tokens.mint_resource(&mut conn, &subject, with.clone(), now).await.unwrap();
+    let (token, claims) = tokens
+        .mint_resource(&mut conn, &subject, with.clone(), now)
+        .await
+        .unwrap();
     assert_eq!(claims.root_domains, domains);
-    assert_eq!(unverified_claims(&token)["root_domains"], serde_json::json!(domains), "exchange");
-    let (token, claims) = tokens.mint_service(&mut conn, TEST_CLIENT_ID, with.clone(), now).await.unwrap();
+    assert_eq!(
+        unverified_claims(&token)["root_domains"],
+        serde_json::json!(domains),
+        "exchange"
+    );
+    let (token, claims) = tokens
+        .mint_service(&mut conn, TEST_CLIENT_ID, with.clone(), now)
+        .await
+        .unwrap();
     assert_eq!(claims.root_domains, domains);
-    assert_eq!(unverified_claims(&token)["root_domains"], serde_json::json!(domains), "service");
+    assert_eq!(
+        unverified_claims(&token)["root_domains"],
+        serde_json::json!(domains),
+        "service"
+    );
 
     let without = answer(&with.audience, lore_grant());
-    let (token, _) = tokens.mint_resource(&mut conn, &subject, without.clone(), now).await.unwrap();
-    assert!(unverified_claims(&token).get("root_domains").is_none(), "exchange, none answered");
-    let (token, _) = tokens.mint_service(&mut conn, TEST_CLIENT_ID, without, now).await.unwrap();
-    assert!(unverified_claims(&token).get("root_domains").is_none(), "service, none answered");
+    let (token, _) = tokens
+        .mint_resource(&mut conn, &subject, without.clone(), now)
+        .await
+        .unwrap();
+    assert!(
+        unverified_claims(&token).get("root_domains").is_none(),
+        "exchange, none answered"
+    );
+    let (token, _) = tokens
+        .mint_service(&mut conn, TEST_CLIENT_ID, without, now)
+        .await
+        .unwrap();
+    assert!(
+        unverified_claims(&token).get("root_domains").is_none(),
+        "service, none answered"
+    );
 }
 
 /// The boot size check measures a token exchange's longest token from authz's answer bound: an
@@ -314,8 +410,14 @@ async fn the_boot_size_check_refuses_an_issuer_too_long_for_a_resource_token() {
         format!("https://{}.example/accounts/oidc", "a".repeat(700)),
         Arc::new(OnceLock::from(dev_kek())),
     );
-    let swarog = long.longest_token_bytes(&mut conn, accountsapi::SWAROG_AUDIENCE, &[]).await.unwrap();
-    assert!(swarog <= accountsapi::MAX_ACCESS_TOKEN_BYTES, "the Swarog case alone fails at {swarog} bytes");
+    let swarog = long
+        .longest_token_bytes(&mut conn, accountsapi::SWAROG_AUDIENCE, &[])
+        .await
+        .unwrap();
+    assert!(
+        swarog <= accountsapi::MAX_ACCESS_TOKEN_BYTES,
+        "the Swarog case alone fails at {swarog} bytes"
+    );
 
     let err = long.check_token_size(&mut conn).await.unwrap_err().to_string();
     assert!(err.contains("a token exchange's token"), "{err}");
@@ -350,11 +452,22 @@ async fn a_minted_resource_token_carries_one_grant_and_never_outlives_its_subjec
     let mut conn = pool.acquire().await.unwrap();
 
     let subject = resource_subject(tokens, &sub, &sid, now - 60);
-    let (token, claims) = tokens.mint_resource(&mut conn, &subject, answer(audience, lore_grant()), now).await.unwrap();
+    let (token, claims) = tokens
+        .mint_resource(&mut conn, &subject, answer(audience, lore_grant()), now)
+        .await
+        .unwrap();
     assert_eq!(claims.exp, subject.exp, "the minted token outlives its subject");
-    assert_eq!(tokens.verify_signed(&token, audience).await.unwrap(), Some(claims.clone()));
     assert_eq!(
-        (claims.iss.as_str(), claims.sub.as_str(), claims.aud.as_str(), claims.client_id.as_str()),
+        tokens.verify_signed(&token, audience).await.unwrap(),
+        Some(claims.clone())
+    );
+    assert_eq!(
+        (
+            claims.iss.as_str(),
+            claims.sub.as_str(),
+            claims.aud.as_str(),
+            claims.client_id.as_str()
+        ),
         (tokens.issuer(), sub.as_str(), audience, TEST_CLIENT_ID)
     );
     assert_eq!((claims.sid.as_str(), claims.iat), (sid.as_str(), now));
@@ -365,19 +478,45 @@ async fn a_minted_resource_token_carries_one_grant_and_never_outlives_its_subjec
     let json = unverified_claims(&token);
     let mut names: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
     names.sort_unstable();
-    let want = ["aud", "client_id", "exp", "iat", "iss", "jti", "preferred_username", "resources", "sid", "sub"];
+    let want = [
+        "aud",
+        "client_id",
+        "exp",
+        "iat",
+        "iss",
+        "jti",
+        "preferred_username",
+        "resources",
+        "sid",
+        "sub",
+    ];
     assert_eq!(names, want, "a minted token carries root domains or misses a claim");
     let resources = serde_json::json!([{"resource_id": "urc-0123abcd", "permission": ["read", "write"]}]);
     assert_eq!(json["resources"], resources);
 
     let snapshot = tokens.snapshot().await.unwrap();
-    assert_eq!(tokens.verify_access(&token).await.unwrap(), None, "verify_access took a resource token");
-    assert_eq!(Tokens::verify_against(&snapshot, &token, now), None, "verify_against took a resource token");
+    assert_eq!(
+        tokens.verify_access(&token).await.unwrap(),
+        None,
+        "verify_access took a resource token"
+    );
+    assert_eq!(
+        Tokens::verify_against(&snapshot, &token, now),
+        None,
+        "verify_against took a resource token"
+    );
 
     let mut lasting = subject.clone();
     lasting.exp = now + 10 * crate::jwt::ACCESS_TTL_SECS;
-    let (_, capped) = tokens.mint_resource(&mut conn, &lasting, answer(audience, lore_grant()), now).await.unwrap();
-    assert_eq!(capped.exp, now + crate::jwt::ACCESS_TTL_SECS, "the minted token outlives the access TTL");
+    let (_, capped) = tokens
+        .mint_resource(&mut conn, &lasting, answer(audience, lore_grant()), now)
+        .await
+        .unwrap();
+    assert_eq!(
+        capped.exp,
+        now + crate::jwt::ACCESS_TTL_SECS,
+        "the minted token outlives the access TTL"
+    );
 }
 
 /// The mint refuses an answer whose audience, root domains and grant JSON forms are over authz's
@@ -400,14 +539,22 @@ async fn a_mint_past_a_bound_is_refused() {
 
     let refused = "resource audience, root domains and grant";
     let mut over_grant = at_cap();
-    over_grant.grant = Some(crate::jwt::grant_of_bytes(serde_json::to_vec(&over_grant.grant).unwrap().len() + 1));
-    let err = tokens.mint_resource(&mut conn, &subject, over_grant, now).await.unwrap_err();
+    over_grant.grant = Some(crate::jwt::grant_of_bytes(
+        serde_json::to_vec(&over_grant.grant).unwrap().len() + 1,
+    ));
+    let err = tokens
+        .mint_resource(&mut conn, &subject, over_grant, now)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains(refused), "{err}");
 
     // One root domain byte more than the cap's: the bound counts the domains.
     let mut over_domains = at_cap();
     over_domains.root_domains[0].push('a');
-    let err = tokens.mint_resource(&mut conn, &subject, over_domains, now).await.unwrap_err();
+    let err = tokens
+        .mint_resource(&mut conn, &subject, over_domains, now)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains(refused), "{err}");
 
     // As many raw bytes as `audience`, one more in JSON: the bound counts the escape.
@@ -415,7 +562,10 @@ async fn a_mint_past_a_bound_is_refused() {
     assert_eq!(quoted.len(), audience.len());
     let mut over_escape = at_cap();
     over_escape.audience = quoted.to_string();
-    let err = tokens.mint_resource(&mut conn, &subject, over_escape, now).await.unwrap_err();
+    let err = tokens
+        .mint_resource(&mut conn, &subject, over_escape, now)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains(refused), "{err}");
 
     let long = Tokens::new(
@@ -424,7 +574,10 @@ async fn a_mint_past_a_bound_is_refused() {
         format!("https://{}.example/accounts/oidc", "a".repeat(2500)),
         Arc::new(OnceLock::from(dev_kek())),
     );
-    let err = long.mint_resource(&mut conn, &subject, at_cap(), now).await.unwrap_err();
+    let err = long
+        .mint_resource(&mut conn, &subject, at_cap(), now)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("signed resource token"), "{err}");
 }
 
@@ -465,22 +618,39 @@ async fn an_id_token_is_typ_jwt_and_refused_by_the_access_verifiers() {
     assert_eq!(header.typ.as_deref(), Some(crate::jwt::ID_TOKEN_TYP));
     assert_eq!(header.alg, jsonwebtoken::Algorithm::ES256);
     let snapshot = tokens.snapshot().await.unwrap();
-    let jwk = snapshot.keys.iter().find(|k| Some(&k.kid) == header.kid.as_ref()).expect("signed by a live key");
+    let jwk = snapshot
+        .keys
+        .iter()
+        .find(|k| Some(&k.kid) == header.kid.as_ref())
+        .expect("signed by a live key");
     let key = jsonwebtoken::DecodingKey::from_ec_components(&jwk.x, &jwk.y).unwrap();
     let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::ES256);
     validation.set_issuer(&[&snapshot.issuer]);
     validation.set_audience(&[TEST_CLIENT_ID]);
-    let decoded = jsonwebtoken::decode::<crate::jwt::IdClaims>(&token, &key, &validation).unwrap().claims;
+    let decoded = jsonwebtoken::decode::<crate::jwt::IdClaims>(&token, &key, &validation)
+        .unwrap()
+        .claims;
     assert_eq!(decoded, claims);
     assert_eq!(decoded.exp, now + crate::jwt::ACCESS_TTL_SECS);
 
     let mut names: Vec<String> = unverified_claims(&bare).as_object().unwrap().keys().cloned().collect();
     names.sort_unstable();
-    assert_eq!(names, ["aud", "auth_time", "exp", "iat", "iss", "preferred_username", "sub"]);
+    assert_eq!(
+        names,
+        ["aud", "auth_time", "exp", "iat", "iss", "preferred_username", "sub"]
+    );
 
     for id_token in [&token, &bare] {
-        assert_eq!(tokens.verify_access(id_token).await.unwrap(), None, "verify_access took an id_token");
-        assert_eq!(Tokens::verify_against(&snapshot, id_token, now), None, "verify_against took an id_token");
+        assert_eq!(
+            tokens.verify_access(id_token).await.unwrap(),
+            None,
+            "verify_access took an id_token"
+        );
+        assert_eq!(
+            Tokens::verify_against(&snapshot, id_token, now),
+            None,
+            "verify_against took an id_token"
+        );
     }
 }
 
@@ -498,12 +668,23 @@ async fn access_claims_signed_as_an_id_token_are_refused_on_typ_alone() {
 
     let claims = tokens.claims(&sub, &sid, &swarog_mint(TEST_CLIENT_ID, now));
     let access = tokens.sign(&mut conn, &claims).await.unwrap();
-    let id_typed = tokens.sign_typed(&mut conn, crate::jwt::ID_TOKEN_TYP, &claims).await.unwrap();
+    let id_typed = tokens
+        .sign_typed(&mut conn, crate::jwt::ID_TOKEN_TYP, &claims)
+        .await
+        .unwrap();
     let snapshot = tokens.snapshot().await.unwrap();
     assert_eq!(tokens.verify_access(&access).await.unwrap(), Some(claims.clone()));
     assert_eq!(Tokens::verify_against(&snapshot, &access, now), Some(claims.clone()));
-    assert_eq!(tokens.verify_access(&id_typed).await.unwrap(), None, "verify_access took typ JWT");
-    assert_eq!(Tokens::verify_against(&snapshot, &id_typed, now), None, "verify_against took typ JWT");
+    assert_eq!(
+        tokens.verify_access(&id_typed).await.unwrap(),
+        None,
+        "verify_access took typ JWT"
+    );
+    assert_eq!(
+        Tokens::verify_against(&snapshot, &id_typed, now),
+        None,
+        "verify_against took typ JWT"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -511,12 +692,11 @@ async fn a_refresh_replayed_outside_grace_writes_one_family_revocation() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let (pid, refresh) = registered(&svc, "RevFamily").await;
-    let family: String =
-        sqlx::query_scalar("SELECT family_id::text FROM accounts.refresh_tokens WHERE token = $1")
-            .bind(&refresh)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let family: String = sqlx::query_scalar("SELECT family_id::text FROM accounts.refresh_tokens WHERE token = $1")
+        .bind(&refresh)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     svc.refresh(refresh.clone()).await.unwrap();
     sqlx::query("UPDATE accounts.refresh_tokens SET used_at = now() + make_interval(secs => $2) WHERE token = $1")
@@ -529,8 +709,16 @@ async fn a_refresh_replayed_outside_grace_writes_one_family_revocation() {
 
     let err = svc.refresh(refresh).await.unwrap_err();
     assert_eq!(err.status, opsapi::Status::Unauthorized);
-    assert_eq!(revocations(&pool, "family_id", &family).await, 1, "the replay must revoke its family once");
-    assert_eq!(revocations(&pool, "user_id", &pid).await, 0, "a replay revokes the family, not the user");
+    assert_eq!(
+        revocations(&pool, "family_id", &family).await,
+        1,
+        "the replay must revoke its family once"
+    );
+    assert_eq!(
+        revocations(&pool, "user_id", &pid).await,
+        0,
+        "a replay revokes the family, not the user"
+    );
 
     cleanup_user(&pool, &pid).await;
 }
@@ -542,12 +730,19 @@ async fn reset_password_writes_one_user_revocation_that_outlives_the_user() {
     let (pid, _) = registered(&svc, "RevReset").await;
 
     let reset = svc.reset_password(&pid).await.unwrap();
-    assert!(matches!(reset, PasswordReset::Reset { .. }), "the user has a password to reset");
+    assert!(
+        matches!(reset, PasswordReset::Reset { .. }),
+        "the user has a password to reset"
+    );
     assert_eq!(revocations(&pool, "user_id", &pid).await, 1);
 
     cleanup_user(&pool, &pid).await;
     assert_eq!(user_count(&pool, &pid).await, 0);
-    assert_eq!(revocations(&pool, "user_id", &pid).await, 1, "the user's cascade took its revocation");
+    assert_eq!(
+        revocations(&pool, "user_id", &pid).await,
+        1,
+        "the user's cascade took its revocation"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -559,7 +754,11 @@ async fn delete_account_writes_one_user_revocation_that_outlives_the_user() {
     let ticket = svc.begin_delete(Identity::user(&pid)).await.unwrap().ticket;
     svc.delete_account(Identity::user(&pid), ticket).await.unwrap();
     assert_eq!(user_count(&pool, &pid).await, 0, "delete_account must delete the user");
-    assert_eq!(revocations(&pool, "user_id", &pid).await, 1, "the delete must leave one user revocation");
+    assert_eq!(
+        revocations(&pool, "user_id", &pid).await,
+        1,
+        "the delete must leave one user revocation"
+    );
 
     cleanup_user(&pool, &pid).await;
 }
@@ -586,11 +785,19 @@ async fn revoke_all_writes_one_user_revocation_that_outlives_the_user() {
     let revoked = svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(revoked, Some(2), "both families are revoked");
-    assert_eq!(revocations(&pool, "user_id", &pid).await, 1, "two families must still be one user row");
+    assert_eq!(
+        revocations(&pool, "user_id", &pid).await,
+        1,
+        "two families must still be one user row"
+    );
 
     cleanup_user(&pool, &pid).await;
     assert_eq!(user_count(&pool, &pid).await, 0);
-    assert_eq!(revocations(&pool, "user_id", &pid).await, 1, "the user's cascade took its revocation");
+    assert_eq!(
+        revocations(&pool, "user_id", &pid).await,
+        1,
+        "the user's cascade took its revocation"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -612,11 +819,13 @@ async fn a_client_delete_writes_one_client_revocation() {
 
 /// The rows of `table` (`accounts.oidc_clients` or `accounts.token_families`) naming the client.
 async fn client_rows(pool: &PgPool, table: &str, client_id: &str) -> i64 {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*)::int8 FROM {table} WHERE client_id = $1")))
-        .bind(client_id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*)::int8 FROM {table} WHERE client_id = $1"
+    )))
+    .bind(client_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn client_deleted_events(pool: &PgPool, client_id: &str) -> i64 {
@@ -636,7 +845,10 @@ async fn a_client_delete_appends_one_client_deleted() {
     let _ = asyncevents::testing::cleanup_events(&pool, "client_id", &client).await;
 
     assert!(deleted);
-    assert_eq!(appended, 1, "a client delete must append exactly one client.deleted naming the client");
+    assert_eq!(
+        appended, 1,
+        "a client delete must append exactly one client.deleted naming the client"
+    );
 }
 
 /// The append shares the delete's transaction ([`wired_with_failing_bus`] fails exactly at
@@ -647,7 +859,11 @@ async fn a_client_delete_whose_append_fails_leaves_the_client_its_families_and_n
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("delfail-{}@test.local", suffix());
-    let pid = svc.register(email, "pw".into(), "DelFail".into(), client.clone()).await.unwrap().user_id;
+    let pid = svc
+        .register(email, "pw".into(), "DelFail".into(), client.clone())
+        .await
+        .unwrap()
+        .user_id;
     let families_before = client_rows(&pool, "accounts.token_families", &client).await;
 
     let failing_svc = wired_with_failing_bus(&pool).await;
@@ -661,8 +877,14 @@ async fn a_client_delete_whose_append_fails_leaves_the_client_its_families_and_n
 
     assert_eq!(refused.unwrap_err().status, opsapi::Status::Internal);
     assert_eq!(clients_left, 1, "the client row must survive the rollback");
-    assert_eq!(families_before, 1, "the registration must have opened a family under the client");
-    assert_eq!(families_after, families_before, "the client's families must survive the rollback");
+    assert_eq!(
+        families_before, 1,
+        "the registration must have opened a family under the client"
+    );
+    assert_eq!(
+        families_after, families_before,
+        "the client's families must survive the rollback"
+    );
     assert_eq!(revoked, 0, "no client revocation may survive the rollback");
     assert_eq!(appended, 0, "a rolled-back delete must append nothing");
 }
@@ -680,7 +902,10 @@ async fn deleting_an_unknown_client_appends_nothing() {
     let appended = client_deleted_events(&pool, &unknown).await;
 
     assert!(!deleted, "an unknown client deletes nothing");
-    assert!(!deleted_on_failing_bus.unwrap(), "an unknown client's delete must not reach the append");
+    assert!(
+        !deleted_on_failing_bus.unwrap(),
+        "an unknown client's delete must not reach the append"
+    );
     assert_eq!(appended, 0, "an unknown client's delete must append nothing");
 }
 
@@ -694,10 +919,19 @@ async fn a_user_revocation_waiting_on_a_mint_is_stamped_after_the_mint() {
     let (pid, _) = registered(&svc, "RevRace").await;
 
     let mut revoker = pool.begin().await.unwrap();
-    let revoker_now: String = sqlx::query_scalar("SELECT now()::text").fetch_one(&mut *revoker).await.unwrap();
+    let revoker_now: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(&mut *revoker)
+        .await
+        .unwrap();
     let mut minter = pool.begin().await.unwrap();
-    let mint_now: String = sqlx::query_scalar("SELECT now()::text").fetch_one(&mut *minter).await.unwrap();
-    let minter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *minter).await.unwrap();
+    let mint_now: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(&mut *minter)
+        .await
+        .unwrap();
+    let minter_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *minter)
+        .await
+        .unwrap();
     svc.store
         .insert_family_tx(
             &mut minter,
@@ -716,7 +950,10 @@ async fn a_user_revocation_waiting_on_a_mint_is_stamped_after_the_mint() {
             (revoker, killed)
         }
     });
-    assert!(blocked_query(&pool, minter_pid).await.is_some(), "the revoke never waited on the mint");
+    assert!(
+        blocked_query(&pool, minter_pid).await.is_some(),
+        "the revoke never waited on the mint"
+    );
     minter.commit().await.unwrap();
     let (revoker, killed) = revoke.await.unwrap();
     assert_eq!(killed.unwrap(), Some(2), "the registration family and the minted one");
@@ -741,7 +978,11 @@ async fn a_user_revocation_waiting_on_a_mint_is_stamped_after_the_mint() {
 async fn token_state_serves_the_keys_and_the_live_revocations() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
-    let (family, user, gone) = (random_uuid(&pool).await, random_uuid(&pool).await, random_uuid(&pool).await);
+    let (family, user, gone) = (
+        random_uuid(&pool).await,
+        random_uuid(&pool).await,
+        random_uuid(&pool).await,
+    );
     let client = format!("t-{}", suffix());
     let base = Tokens::unix_now() - 100;
     sqlx::query(
@@ -762,14 +1003,27 @@ async fn token_state_serves_the_keys_and_the_live_revocations() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(state.keys.iter().any(|k| k.kid == active), "the active key {active} is missing");
+    assert!(
+        state.keys.iter().any(|k| k.kid == active),
+        "the active key {active} is missing"
+    );
     assert!(state.revoked_families.contains(&family));
     let cut_off = |list: &[accountsapi::Revoked], id: &str| {
-        list.iter().filter(|r| r.id == id).map(|r| r.revoked_at_unix).collect::<Vec<_>>()
+        list.iter()
+            .filter(|r| r.id == id)
+            .map(|r| r.revoked_at_unix)
+            .collect::<Vec<_>>()
     };
-    assert_eq!(cut_off(&state.revoked_users, &user), [base + 1], "two rows fold into the later, rounded up");
+    assert_eq!(
+        cut_off(&state.revoked_users, &user),
+        [base + 1],
+        "two rows fold into the later, rounded up"
+    );
     assert_eq!(cut_off(&state.revoked_clients, &client), [base]);
-    assert!(cut_off(&state.revoked_users, &gone).is_empty(), "an expired revocation was served");
+    assert!(
+        cut_off(&state.revoked_users, &gone).is_empty(),
+        "an expired revocation was served"
+    );
 
     let tokens = &svc.tokens;
     let sid = random_uuid(&pool).await;
@@ -777,14 +1031,26 @@ async fn token_state_serves_the_keys_and_the_live_revocations() {
     for (sub, client_id, cut) in [(&user, TEST_CLIENT_ID, base + 1), (&sid, client.as_str(), base)] {
         let at_cut = tokens.claims(sub, &sid, &swarog_mint(client_id, cut));
         let refused = tokens.sign(&mut conn, &at_cut).await.unwrap();
-        assert_eq!(Tokens::verify_against(&state, &refused, cut), None, "iat == revoked_at verified");
+        assert_eq!(
+            Tokens::verify_against(&state, &refused, cut),
+            None,
+            "iat == revoked_at verified"
+        );
         let after = tokens.claims(sub, &sid, &swarog_mint(client_id, cut + 1));
         let accepted = tokens.sign(&mut conn, &after).await.unwrap();
-        assert_eq!(Tokens::verify_against(&state, &accepted, cut + 1), Some(after), "iat > revoked_at refused");
+        assert_eq!(
+            Tokens::verify_against(&state, &accepted, cut + 1),
+            Some(after),
+            "iat > revoked_at refused"
+        );
     }
     let in_family = tokens.claims(&sid, &family, &swarog_mint(TEST_CLIENT_ID, base + 10));
     let revoked_family = tokens.sign(&mut conn, &in_family).await.unwrap();
-    assert_eq!(Tokens::verify_against(&state, &revoked_family, base + 10), None, "a revoked family verified");
+    assert_eq!(
+        Tokens::verify_against(&state, &revoked_family, base + 10),
+        None,
+        "a revoked family verified"
+    );
 
     sqlx::query(
         "DELETE FROM accounts.token_revocations           WHERE family_id = $1::uuid OR user_id IN ($2::uuid, $4::uuid) OR client_id = $3",
@@ -841,12 +1107,20 @@ async fn a_mint_and_a_refresh_read_a_stale_signing_key_on_their_own_connection()
     };
 
     let sess = svc
-        .register(format!("one-conn-{}@test.local", suffix()), "pw".into(), "oneconn".into(), test_client())
+        .register(
+            format!("one-conn-{}@test.local", suffix()),
+            "pw".into(),
+            "oneconn".into(),
+            test_client(),
+        )
         .await
         .unwrap();
     elapsed.store(crate::jwt::ACTIVE_KEY_CACHE_TTL.as_secs() + 1, Ordering::SeqCst);
     let next = svc.refresh(sess.refresh_token.clone()).await.unwrap();
-    assert!(svc.tokens.verify_access(&next.token).await.unwrap().is_some(), "the refreshed token did not verify");
+    assert!(
+        svc.tokens.verify_access(&next.token).await.unwrap().is_some(),
+        "the refreshed token did not verify"
+    );
 }
 
 /// Writes a live cut-off for user `user` or client `client` stamped `ahead` seconds past the
@@ -869,7 +1143,10 @@ async fn cut_off(pool: &PgPool, user: Option<&str>, client: Option<&str>, ahead:
 /// Asserts that a login and a refresh after a cut-off `cut` mint tokens that verify, and that
 /// tokens of `sub` and `client_id` issued at or before it stay refused.
 async fn assert_minted_past(svc: &Service, cut: i64, sub: &str, client_id: &str, email: &str) {
-    let login = svc.login(email.to_string(), "pw".into(), client_id.to_string()).await.unwrap();
+    let login = svc
+        .login(email.to_string(), "pw".into(), client_id.to_string())
+        .await
+        .unwrap();
     let refreshed = svc.refresh(login.refresh_token.clone()).await.unwrap();
     for (what, token) in [("login", &login.token), ("refresh", &refreshed.token)] {
         let claims = svc.tokens.verify_access(token).await.unwrap();
@@ -886,14 +1163,21 @@ async fn assert_minted_past(svc: &Service, cut: i64, sub: &str, client_id: &str,
     .await
     .unwrap();
     let refreshed_claims = svc.tokens.verify_access(&refreshed.token).await.unwrap().unwrap();
-    assert_eq!(access_expiry, refreshed_claims.exp, "the family's access expiry is not its token's exp");
+    assert_eq!(
+        access_expiry, refreshed_claims.exp,
+        "the family's access expiry is not its token's exp"
+    );
 
     let mut conn = svc.store.pool.acquire().await.unwrap();
     for iat in [cut - 100, cut] {
         let sid = random_uuid(&svc.store.pool).await;
         let claims = svc.tokens.claims(sub, &sid, &swarog_mint(client_id, iat));
         let before = svc.tokens.sign(&mut conn, &claims).await.unwrap();
-        assert_eq!(svc.tokens.verify_access(&before).await.unwrap(), None, "a token issued at {iat} verified");
+        assert_eq!(
+            svc.tokens.verify_access(&before).await.unwrap(),
+            None,
+            "a token issued at {iat} verified"
+        );
     }
 }
 
@@ -905,7 +1189,11 @@ async fn a_mint_after_a_user_cut_off_verifies_and_one_before_it_stays_refused() 
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-user-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutUser".into(), test_client()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "CutUser".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     let cut = cut_off(&pool, Some(&pid), None, 5.0).await;
     assert_minted_past(&svc, cut, &pid, TEST_CLIENT_ID, &email).await;
     cleanup_user(&pool, &pid).await;
@@ -919,7 +1207,11 @@ async fn a_mint_after_a_client_cut_off_verifies_and_one_before_it_stays_refused(
     let (_ctx, svc) = wired(&pool).await;
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cut-client-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutClient".into(), client.clone()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "CutClient".into(), client.clone())
+        .await
+        .unwrap()
+        .user_id;
     let cut = cut_off(&pool, None, Some(&client), 5.0).await;
     assert_minted_past(&svc, cut, &pid, &client, &email).await;
     cleanup_user(&pool, &pid).await;
@@ -934,13 +1226,22 @@ async fn a_second_user_revocation_refuses_a_token_minted_past_the_first() {
     let Some(pool) = test_pool().await else { return };
     let (_ctx, svc) = wired(&pool).await;
     let email = format!("cut-twice-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CutTwice".into(), test_client()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "CutTwice".into(), test_client())
+        .await
+        .unwrap()
+        .user_id;
     cut_off(&pool, Some(&pid), None, 5.0).await;
     let between = svc.login(email, "pw".into(), test_client()).await.unwrap();
     assert!(svc.tokens.verify_access(&between.token).await.unwrap().is_some());
 
     let mut tx = pool.begin().await.unwrap();
-    assert!(svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap().is_some());
+    assert!(svc
+        .store
+        .revoke_user_families_tx(&mut tx, &pid)
+        .await
+        .unwrap()
+        .is_some());
     tx.commit().await.unwrap();
     assert_eq!(
         svc.tokens.verify_access(&between.token).await.unwrap(),
@@ -979,12 +1280,16 @@ async fn revoke_all_counts_a_family_whose_token_is_inside_the_exp_leeway() {
     let mut prune = pool.begin().await.unwrap();
     svc.store.prune_expired_token_rows(&mut prune).await.unwrap();
     prune.commit().await.unwrap();
-    let families: i64 = sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_families WHERE user_id = $1::uuid")
-        .bind(&pid)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(families, 1, "the prune deleted a family whose access token still verifies");
+    let families: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(&pid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        families, 1,
+        "the prune deleted a family whose access token still verifies"
+    );
 
     let mut tx = pool.begin().await.unwrap();
     let revoked = svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap();
@@ -1013,10 +1318,19 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
 
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-client-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CrossClient".into(), client.clone()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "CrossClient".into(), client.clone())
+        .await
+        .unwrap()
+        .user_id;
     let cut = cut_off(&pool, Some(&pid), None, 600.0).await;
     let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
-    let claims = svc.tokens.verify_access(&raised.token).await.unwrap().expect("the raised login did not verify");
+    let claims = svc
+        .tokens
+        .verify_access(&raised.token)
+        .await
+        .unwrap()
+        .expect("the raised login did not verify");
     assert_eq!(claims.iat, cut + 1, "the user cut-off did not raise the login's iat");
     assert!(svc.delete_client(&client).await.unwrap());
     assert_eq!(
@@ -1028,10 +1342,19 @@ async fn a_revocation_refuses_a_mint_raised_past_the_other_kinds_cut_off() {
 
     let client = insert_client(&pool, &accountsapi::grant_types::ALL[..]).await;
     let email = format!("cross-user-{}@test.local", suffix());
-    let pid = svc.register(email.clone(), "pw".into(), "CrossUser".into(), client.clone()).await.unwrap().user_id;
+    let pid = svc
+        .register(email.clone(), "pw".into(), "CrossUser".into(), client.clone())
+        .await
+        .unwrap()
+        .user_id;
     let cut = cut_off(&pool, None, Some(&client), 600.0).await;
     let raised = svc.login(email, "pw".into(), client.clone()).await.unwrap();
-    let claims = svc.tokens.verify_access(&raised.token).await.unwrap().expect("the raised login did not verify");
+    let claims = svc
+        .tokens
+        .verify_access(&raised.token)
+        .await
+        .unwrap()
+        .expect("the raised login did not verify");
     assert_eq!(claims.iat, cut + 1, "the client cut-off did not raise the login's iat");
     let mut tx = pool.begin().await.unwrap();
     assert!(svc.store.kill_user_families_tx(&mut tx, &pid).await.unwrap().is_some());
@@ -1075,20 +1398,35 @@ async fn revoke_all_counts_a_family_in_the_last_second_of_the_exp_leeway() {
     .await
     .unwrap();
     assert_eq!(now, exp + leeway);
-    let claims = svc.tokens.claims(&pid, &family, &swarog_mint(TEST_CLIENT_ID, exp - crate::jwt::ACCESS_TTL_SECS));
+    let claims = svc.tokens.claims(
+        &pid,
+        &family,
+        &swarog_mint(TEST_CLIENT_ID, exp - crate::jwt::ACCESS_TTL_SECS),
+    );
     let token = svc.tokens.sign(&mut tx, &claims).await.unwrap();
     let snapshot = svc.tokens.snapshot().await.unwrap();
-    assert!(Tokens::verify_against(&snapshot, &token, now).is_some(), "the boundary second's token did not verify");
+    assert!(
+        Tokens::verify_against(&snapshot, &token, now).is_some(),
+        "the boundary second's token did not verify"
+    );
 
     svc.store.prune_expired_token_rows(&mut tx).await.unwrap();
-    let families: i64 = sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_families WHERE user_id = $1::uuid")
-        .bind(&pid)
-        .fetch_one(&mut *tx)
-        .await
-        .unwrap();
-    assert_eq!(families, 1, "the prune deleted a family in the last second its token verifies");
+    let families: i64 =
+        sqlx::query_scalar("SELECT count(*)::int8 FROM accounts.token_families WHERE user_id = $1::uuid")
+            .bind(&pid)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(
+        families, 1,
+        "the prune deleted a family in the last second its token verifies"
+    );
     let revoked = svc.store.revoke_user_families_tx(&mut tx, &pid).await.unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(revoked, Some(1), "Revoke all skipped a family in the last second of the leeway");
+    assert_eq!(
+        revoked,
+        Some(1),
+        "Revoke all skipped a family in the last second of the leeway"
+    );
     cleanup_user(&pool, &pid).await;
 }

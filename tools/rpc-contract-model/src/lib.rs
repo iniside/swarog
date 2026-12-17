@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use syn::{
     parse::{Parse, ParseStream},
     spanned::Spanned,
-    FnArg, GenericArgument, Ident, ItemTrait, LitInt, LitStr, Pat, PathArguments, ReturnType,
-    Signature, Token, TraitItem, Type,
+    FnArg, GenericArgument, Ident, ItemTrait, LitInt, LitStr, Pat, PathArguments, ReturnType, Signature, Token,
+    TraitItem, Type,
 };
 
 /// Every `.rs` file that carries a contract crate's declarations, recursively under
@@ -264,9 +264,7 @@ impl Parse for RpcArgs {
         }
         input.parse::<Token![=]>()?;
         let lit: LitStr = input.parse()?;
-        Ok(Self {
-            prefix: lit.value(),
-        })
+        Ok(Self { prefix: lit.value() })
     }
 }
 
@@ -464,9 +462,7 @@ fn parse_http(attr: &syn::Attribute) -> syn::Result<HttpBind> {
                 "none" => "None".to_owned(),
                 "user" => "User".to_owned(),
                 other => {
-                    return Err(meta.error(format!(
-                        "auth must be \"none\" or \"user\", got {other:?}"
-                    )));
+                    return Err(meta.error(format!("auth must be \"none\" or \"user\", got {other:?}")));
                 }
             };
             seen_auth = true;
@@ -506,20 +502,13 @@ fn parse_http(attr: &syn::Attribute) -> syn::Result<HttpBind> {
     Ok(binding)
 }
 
-fn validate_http_mappings(
-    sig: &Signature,
-    name: &str,
-    args: &[Arg],
-    binding: &HttpBind,
-) -> syn::Result<()> {
+fn validate_http_mappings(sig: &Signature, name: &str, args: &[Arg], binding: &HttpBind) -> syn::Result<()> {
     let parameter_names: HashSet<String> = args.iter().map(|arg| arg.ident.to_string()).collect();
     for key in binding.path_args.keys().chain(binding.body_names.keys()) {
         if !parameter_names.contains(key) {
             return Err(syn::Error::new(
                 sig.span(),
-                format!(
-                    "#[http(...)] path_args/body_names entry {key:?} names no parameter of method `{name}`"
-                ),
+                format!("#[http(...)] path_args/body_names entry {key:?} names no parameter of method `{name}`"),
             ));
         }
     }
@@ -585,10 +574,7 @@ fn result_ok_type(output: &ReturnType) -> syn::Result<Option<Type>> {
         }
     };
     let Type::Path(path) = ty else {
-        return Err(syn::Error::new(
-            ty.span(),
-            "rpc method must return Result<..>",
-        ));
+        return Err(syn::Error::new(ty.span(), "rpc method must return Result<..>"));
     };
     let segment = path
         .path

@@ -34,17 +34,16 @@ mod protocol;
 mod protocol_tests;
 
 pub use lock::{
-    rollout_lock_path, BorrowedChild, BorrowedLease, LeaseError, OwnedLease, RolloutLock,
-    BORROWED_LEASE_ARG, ROLLOUT_LOCK_VERSION,
+    rollout_lock_path, BorrowedChild, BorrowedLease, LeaseError, OwnedLease, RolloutLock, BORROWED_LEASE_ARG,
+    ROLLOUT_LOCK_VERSION,
 };
 pub use process::{
-    observe_process_identity, OutputDestination, OwnedChild, ProcessError, ProcessGroupPolicy,
-    ProcessIdentity, ShutdownOutcome, ShutdownPolicy, SpawnSpec, StartMarker,
+    observe_process_identity, OutputDestination, OwnedChild, ProcessError, ProcessGroupPolicy, ProcessIdentity,
+    ShutdownOutcome, ShutdownPolicy, SpawnSpec, StartMarker,
 };
 pub use state::{
-    validate_private_path, write_private_atomic, FailureRecord, FleetState, FleetStatus,
-    ManagedProcess, ManagedStatus, StateCheckpointError, StateError, StateStore, MAX_STATE_BYTES,
-    STATE_VERSION,
+    validate_private_path, write_private_atomic, FailureRecord, FleetState, FleetStatus, ManagedProcess, ManagedStatus,
+    StateCheckpointError, StateError, StateStore, MAX_STATE_BYTES, STATE_VERSION,
 };
 
 #[cfg(test)]
@@ -76,9 +75,7 @@ pub fn dispatch_guardian_from_current_exe() -> Option<std::process::ExitCode> {
         return None;
     }
     let code = guardian::run();
-    Some(std::process::ExitCode::from(
-        u8::try_from(code).unwrap_or(1),
-    ))
+    Some(std::process::ExitCode::from(u8::try_from(code).unwrap_or(1)))
 }
 
 #[cfg(not(unix))]
@@ -102,20 +99,17 @@ pub(crate) fn fork_flock_serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 pub use fleet::{
-    build_environment, check_pg_session_floor, game_backend_fleet,
-    game_backend_fleet_with_environment, game_backend_monolith, read_pg_session_capacity,
-    require_pg_session_floor, runtime_environment, EnvironmentSnapshot, FleetError, FleetFlavor,
-    FleetInputs, FleetSpec, PgSessionCapacity, PoolBudget, ServiceSpec, BUILD_ENV_ALLOWLIST,
-    DB_PROCESS_DEDICATED_SESSIONS, DEFAULT_DATABASE_URL,
-    HARNESS_RESERVE, PG_SESSION_BUDGET, PG_SESSION_CAPACITY_SQL,
-    proof_lore_grpc_port, proof_oidc_port, PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT,
-    PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS,
-    PROOF_GOOGLE_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET,
-    PROOF_LOREHUB_PUBLIC_CLIENT_ID,
-    PROOF_LOREHUB_BRIDGE_SWEEP_SECS, PROOF_LORE_GRPC_URL, PROOF_LORE_LOGIN_AUDIENCE, PROOF_LORE_RESOURCE_TEMPLATE,
-    PROOF_LORE_ROOT_DOMAINS, PROOF_MAIL_PROVIDER, PROOF_OIDC_CLIENT_ID, PROOF_OIDC_ISSUER, PROOF_OIDC_JWKS_URL,
-    REQUIRED_MAX_CONNECTIONS, SERVICE_ENV_ALLOWLIST, SPLITPROOF_ASSERTION_POOL_MAX,
-    SPLITPROOF_REPLICA_SESSIONS,
+    build_environment, check_pg_session_floor, game_backend_fleet, game_backend_fleet_with_environment,
+    game_backend_monolith, proof_lore_grpc_port, proof_oidc_port, read_pg_session_capacity, require_pg_session_floor,
+    runtime_environment, EnvironmentSnapshot, FleetError, FleetFlavor, FleetInputs, FleetSpec, PgSessionCapacity,
+    PoolBudget, ServiceSpec, BUILD_ENV_ALLOWLIST, DB_PROCESS_DEDICATED_SESSIONS, DEFAULT_DATABASE_URL, HARNESS_RESERVE,
+    PG_SESSION_BUDGET, PG_SESSION_CAPACITY_SQL, PROOF_ACCOUNTS_ISSUER_MONOLITH, PROOF_ACCOUNTS_ISSUER_SPLIT,
+    PROOF_GATEWAY_RATE_LIMIT_BURST, PROOF_GATEWAY_RATE_LIMIT_RPS, PROOF_GOOGLE_CLIENT_ID,
+    PROOF_LOREHUB_BRIDGE_CLIENT_ID, PROOF_LOREHUB_BRIDGE_CLIENT_SECRET, PROOF_LOREHUB_BRIDGE_SWEEP_SECS,
+    PROOF_LOREHUB_PUBLIC_CLIENT_ID, PROOF_LORE_AUDIENCE, PROOF_LORE_GRPC_URL, PROOF_LORE_LOGIN_AUDIENCE,
+    PROOF_LORE_RESOURCE_TEMPLATE, PROOF_LORE_ROOT_DOMAINS, PROOF_MAIL_PROVIDER, PROOF_OIDC_CLIENT_ID,
+    PROOF_OIDC_ISSUER, PROOF_OIDC_JWKS_URL, REQUIRED_MAX_CONNECTIONS, SERVICE_ENV_ALLOWLIST,
+    SPLITPROOF_ASSERTION_POOL_MAX, SPLITPROOF_REPLICA_SESSIONS,
 };
 pub use layout::WorkspaceLayout;
 pub use wipe::{wipe_database, wipe_database_blocking, wipe_schemas, WipeError};

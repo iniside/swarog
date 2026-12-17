@@ -29,7 +29,10 @@ impl ServiceTokens for Served {
 }
 
 fn served(answer: Result<ServiceToken, Error>) -> Arc<Served> {
-    Arc::new(Served { seen: Mutex::new(Vec::new()), answer })
+    Arc::new(Served {
+        seen: Mutex::new(Vec::new()),
+        answer,
+    })
 }
 
 /// The client `remote_factories()` provides under `accounts.service_tokens`, dialed to `served`
@@ -53,24 +56,48 @@ async fn over_edge(served: Arc<Served>) -> (Arc<dyn ServiceTokens>, edge::Runnin
 
 #[tokio::test]
 async fn mint_service_token_round_trips_over_the_edge() {
-    let token = ServiceToken { token: "tok".into(), expires_in_secs: 900 };
+    let token = ServiceToken {
+        token: "tok".into(),
+        expires_in_secs: 900,
+    };
     let peer = served(Ok(token.clone()));
     let (tokens, running) = over_edge(peer.clone()).await;
 
-    let got = tokens.mint_service_token("c_svc".into(), "cs_secret".into(), "https://lore.example".into()).await;
+    let got = tokens
+        .mint_service_token("c_svc".into(), "cs_secret".into(), "https://lore.example".into())
+        .await;
     assert_eq!(got.unwrap(), token);
-    let sent = ("c_svc".to_string(), "cs_secret".to_string(), "https://lore.example".to_string());
-    assert_eq!(*peer.seen.lock().unwrap(), vec![sent], "the peer receives the request as sent");
+    let sent = (
+        "c_svc".to_string(),
+        "cs_secret".to_string(),
+        "https://lore.example".to_string(),
+    );
+    assert_eq!(
+        *peer.seen.lock().unwrap(),
+        vec![sent],
+        "the peer receives the request as sent"
+    );
     running.close();
 }
 
 #[tokio::test]
 async fn mint_service_token_error_comes_back_with_its_status() {
-    for status in [Status::Unauthorized, Status::Forbidden, Status::Invalid, Status::Unavailable] {
-        let error = Error { status, msg: "refused".into() };
+    for status in [
+        Status::Unauthorized,
+        Status::Forbidden,
+        Status::Invalid,
+        Status::Unavailable,
+    ] {
+        let error = Error {
+            status,
+            msg: "refused".into(),
+        };
         let (tokens, running) = over_edge(served(Err(error))).await;
 
-        let err = tokens.mint_service_token("c".into(), "s".into(), "a".into()).await.unwrap_err();
+        let err = tokens
+            .mint_service_token("c".into(), "s".into(), "a".into())
+            .await
+            .unwrap_err();
         assert_eq!(err.status, status);
         assert_eq!(err.msg, "refused");
         running.close();

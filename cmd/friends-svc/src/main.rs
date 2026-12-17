@@ -35,8 +35,7 @@ async fn main() -> anyhow::Result<()> {
     // contributions onto this server after Build, then `listen`s it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    let wiring = ProcessWiring::new()
-        .with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
+    let wiring = ProcessWiring::new().with_peer("accounts", env_addr("ACCOUNTS_EDGE_ADDR", "127.0.0.1:9003"));
     let mods = friends_svc::modules(&wiring);
 
     // Serves friends ops on its own edge (`EDGE_ADDR`, default `:9014` in the run

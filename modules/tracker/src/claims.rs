@@ -8,8 +8,8 @@
 use authzapi::Principal;
 use opsapi::Error;
 use trackerapi::{
-    Claim, Item, ItemPage, ADMIN, CLAIM_SUMMARY_FIELDS, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_TOKEN_BYTES, MAX_CLAIM_TTL_SECS,
-    MIN_CLAIM_TTL_SECS, WRITE,
+    Claim, Item, ItemPage, ADMIN, CLAIM_SUMMARY_FIELDS, DEFAULT_CLAIM_TTL_SECS, MAX_CLAIM_TOKEN_BYTES,
+    MAX_CLAIM_TTL_SECS, MIN_CLAIM_TTL_SECS, WRITE,
 };
 
 use crate::claim_store::{self, Target};
@@ -34,7 +34,9 @@ pub(crate) fn lease_secs(ttl_secs: i64) -> Result<i64, Error> {
     match ttl_secs {
         0 => Ok(DEFAULT_CLAIM_TTL_SECS),
         secs if (MIN_CLAIM_TTL_SECS..=MAX_CLAIM_TTL_SECS).contains(&secs) => Ok(secs),
-        _ => Err(Error::invalid(format!("ttl_secs: 0 or {MIN_CLAIM_TTL_SECS} to {MAX_CLAIM_TTL_SECS}"))),
+        _ => Err(Error::invalid(format!(
+            "ttl_secs: 0 or {MIN_CLAIM_TTL_SECS} to {MAX_CLAIM_TTL_SECS}"
+        ))),
     }
 }
 
@@ -42,7 +44,9 @@ pub(crate) fn lease_secs(ttl_secs: i64) -> Result<i64, Error> {
 /// a uuid on `items_claim_token_idx`; any other value is Invalid before any I/O.
 pub(crate) fn check_token(field: &str, token: &str) -> Result<(), Error> {
     if token.len() > MAX_CLAIM_TOKEN_BYTES {
-        return Err(Error::invalid(format!("{field}: at most {MAX_CLAIM_TOKEN_BYTES} bytes")));
+        return Err(Error::invalid(format!(
+            "{field}: at most {MAX_CLAIM_TOKEN_BYTES} bytes"
+        )));
     }
     if !token.is_empty() && !is_uuid(token) {
         return Err(Error::invalid(format!("{field}: a canonical lowercase uuid")));
@@ -99,16 +103,30 @@ impl Projects {
             handles.insert(named.id.clone(), named.handle.clone());
         }
         let claimed_for = id_of(&claimed_for);
-        let target = Target { item: &item.id, key: &item.key, project: &project.id };
-        let (written, token) = claim_store::claim(&self.pipe, &target, &caller.id, &claimed_for, agent, &model, ttl_secs)
-            .await
-            .map_err(internal)?;
+        let target = Target {
+            item: &item.id,
+            key: &item.key,
+            project: &project.id,
+        };
+        let (written, token) =
+            claim_store::claim(&self.pipe, &target, &caller.id, &claimed_for, agent, &model, ttl_secs)
+                .await
+                .map_err(internal)?;
         let row = landed(written, &caller, &[("claimed_for", &*claimed_for)])?;
         tracing::info!(item = %row.key, by = %caller.id, "tracker: item claimed");
-        Ok(Claim { token, item: item_of(row, &handles) })
+        Ok(Claim {
+            token,
+            item: item_of(row, &handles),
+        })
     }
 
-    pub(crate) async fn item_renew(&self, caller: Principal, key: String, token: String, ttl_secs: i64) -> Result<Item, Error> {
+    pub(crate) async fn item_renew(
+        &self,
+        caller: Principal,
+        key: String,
+        token: String,
+        ttl_secs: i64,
+    ) -> Result<Item, Error> {
         check_token("token", &token)?;
         if token.is_empty() {
             return Err(Error::invalid(TOKEN_NEEDED));
@@ -119,8 +137,14 @@ impl Projects {
             return Err(Error::forbidden(MAY_NOT_WRITE));
         }
         let handles = self.item_handles(&item).await?;
-        let target = Target { item: &item.id, key: &item.key, project: &project.id };
-        let written = claim_store::renew(&self.pipe, &target, &caller.id, &token, ttl_secs).await.map_err(internal)?;
+        let target = Target {
+            item: &item.id,
+            key: &item.key,
+            project: &project.id,
+        };
+        let written = claim_store::renew(&self.pipe, &target, &caller.id, &token, ttl_secs)
+            .await
+            .map_err(internal)?;
         Ok(item_of(landed(written, &caller, &[])?, &handles))
     }
 
@@ -132,10 +156,21 @@ impl Projects {
         }
         let on_behalf_of = self.parent_of(&caller).await?.unwrap_or_default();
         let handles = self.item_handles(&item).await?;
-        let target = Target { item: &item.id, key: &item.key, project: &project.id };
-        let written = claim_store::release(&self.pipe, &target, &caller.id, &on_behalf_of, &token, holds(&held, ADMIN))
-            .await
-            .map_err(internal)?;
+        let target = Target {
+            item: &item.id,
+            key: &item.key,
+            project: &project.id,
+        };
+        let written = claim_store::release(
+            &self.pipe,
+            &target,
+            &caller.id,
+            &on_behalf_of,
+            &token,
+            holds(&held, ADMIN),
+        )
+        .await
+        .map_err(internal)?;
         let row = landed(written, &caller, &[("on_behalf_of", &*on_behalf_of)])?;
         tracing::info!(item = %row.key, by = %caller.id, "tracker: item claim released");
         Ok(item_of(row, &handles))
@@ -149,16 +184,30 @@ impl Projects {
         }
         let rows = claim_store::ready(&self.pipe, &row, limit).await.map_err(internal)?;
         let handles = self.rows_handles(rows.iter()).await?;
-        let items = rows.into_iter().map(|item| summary_of(item_of(item, &handles), &CLAIM_SUMMARY_FIELDS)).collect();
-        Ok(ItemPage { items, next: String::new() })
+        let items = rows
+            .into_iter()
+            .map(|item| summary_of(item_of(item, &handles), &CLAIM_SUMMARY_FIELDS))
+            .collect();
+        Ok(ItemPage {
+            items,
+            next: String::new(),
+        })
     }
 
-    pub(crate) async fn item_my_claims(&self, caller: Principal, cursor: String, limit: i64) -> Result<ItemPage, Error> {
+    pub(crate) async fn item_my_claims(
+        &self,
+        caller: Principal,
+        cursor: String,
+        limit: i64,
+    ) -> Result<ItemPage, Error> {
         check_cursor_cap(&cursor)?;
         let limit = page_limit(limit)?;
         // Only the cursor's cap is checked before I/O, as at list_items.
         let scope = match self.read_grants(&caller).await? {
-            None => Scope { all: true, readable: Vec::new() },
+            None => Scope {
+                all: true,
+                readable: Vec::new(),
+            },
             Some(readable) => Scope { all: false, readable },
         };
         let (after_project, after_n) = match decode_scoped(&cursor)? {
@@ -186,8 +235,10 @@ impl Projects {
             String::new()
         };
         let handles = self.rows_handles(rows.iter().map(|(_, item)| item)).await?;
-        let items =
-            rows.into_iter().map(|(_, item)| summary_of(item_of(item, &handles), &CLAIM_SUMMARY_FIELDS)).collect();
+        let items = rows
+            .into_iter()
+            .map(|(_, item)| summary_of(item_of(item, &handles), &CLAIM_SUMMARY_FIELDS))
+            .collect();
         Ok(ItemPage { items, next })
     }
 }

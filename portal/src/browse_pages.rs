@@ -24,16 +24,18 @@ use crate::gateway::inbox::InboxFilter;
 use crate::gateway::review::{ListFilter, Review, StateCounts, MAX_COUNTED_REPOSITORIES};
 use crate::gateway::tracker_types::Project;
 use crate::gateway::{owned_by, Lock, OpError};
+use crate::history_pages;
+use crate::home_pages;
 use crate::lock_release::{self, Current};
 use crate::lore::browse::{self, not_found, BrowseError, Repo};
 use crate::lore::content::Content;
-use crate::lore::locks::lock_path;
 use crate::lore::history::RevisionRef;
-use crate::lore::{unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP};
-use crate::history_pages;
-use crate::home_pages;
-use crate::notifications_pages;
+use crate::lore::locks::lock_path;
+use crate::lore::{
+    unpushed, BranchQuery, ListedRepository, Listing, Lookup, RepositoryId, Tree, TreeQuery, LISTING_CAP,
+};
 use crate::merge_request_pages::{query_value, token};
+use crate::notifications_pages;
 use crate::pages::{self, FileInput, FolderInput, Lockable, PinView, RepoView, StateKind};
 use crate::pages_history::unhex;
 use crate::read_budget;
@@ -65,14 +67,28 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
 pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Option<User> {
     let session = session?;
     let token = token(session).await;
-    let filter = InboxFilter { unread_only: true, ..InboxFilter::default() };
+    let filter = InboxFilter {
+        unread_only: true,
+        ..InboxFilter::default()
+    };
     let inbox = portal.gateway.inbox(&token);
     let (listed, counts) = tokio::join!(inbox.list(&filter, "", BELL_ROWS), shell::counts(portal, session));
     let (unread, bell) = match listed {
         Ok(listed) => {
             let now = now_ms();
-            let rows = listed.items.into_iter().take(BELL_ROWS as usize).map(|n| notifications_pages::bell(n, now)).collect();
-            (Some(listed.unread), Some(Bell { rows, newest: listed.newest }))
+            let rows = listed
+                .items
+                .into_iter()
+                .take(BELL_ROWS as usize)
+                .map(|n| notifications_pages::bell(n, now))
+                .collect();
+            (
+                Some(listed.unread),
+                Some(Bell {
+                    rows,
+                    newest: listed.newest,
+                }),
+            )
         }
         Err(error) => {
             read_budget::failed(&format!("the unread count of {}", session.user_id), &error);
@@ -89,7 +105,9 @@ pub(crate) async fn signed_in(portal: &Portal, session: Option<&Session>) -> Opt
 }
 
 pub(crate) fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// The page `template` renders over `model`; one that does not render is the Failed state page ([`render_failed`]).
@@ -112,13 +130,23 @@ pub(crate) const STATE_TEMPLATE: &str = "state.html";
 pub(crate) fn render_failed(views: &crate::views::Views, state: &str) -> Response {
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     let request = request_id::current();
-    let id = request.as_ref().map(|tag| format!(" Request id req:{}.", tag.id)).unwrap_or_default();
+    let id = request
+        .as_ref()
+        .map(|tag| format!(" Request id req:{}.", tag.id))
+        .unwrap_or_default();
     let page = pages::state(None, StateKind::Failed).failed_with(status.as_u16(), request);
     match views.render(state, &page) {
         Ok(html) => (status, Html(html)).into_response(),
         Err(error) => {
             tracing::error!("render the error page {state}: {error:#}");
-            (status, format!("This page could not be shown. The request failed with {}.{id}", status.as_u16())).into_response()
+            (
+                status,
+                format!(
+                    "This page could not be shown. The request failed with {}.{id}",
+                    status.as_u16()
+                ),
+            )
+                .into_response()
         }
     }
 }
@@ -186,7 +214,10 @@ async fn repositories(
     match browse::repositories(&portal, session.as_deref()).await {
         Ok(listed) => {
             let filter = filter.as_str();
-            let ids: Vec<String> = pages::matching(&listed.listing, filter).iter().map(|r| r.id.hex()).collect();
+            let ids: Vec<String> = pages::matching(&listed.listing, filter)
+                .iter()
+                .map(|r| r.id.hex())
+                .collect();
             let open = open_counts(&portal, session.as_deref(), &ids).await;
             let model = pages::repositories(
                 signed_in(&portal, session.as_deref()).await,
@@ -273,7 +304,9 @@ pub(crate) async fn open_with_project<'a>(
     session: Option<&Session>,
     id: &str,
 ) -> Result<(Opened<'a>, Project), TrackerOpening> {
-    let (opened, read) = open_reading(portal, session, id, true, true).await.map_err(TrackerOpening::Repository)?;
+    let (opened, read) = open_reading(portal, session, id, true, true)
+        .await
+        .map_err(TrackerOpening::Repository)?;
     match read {
         Ok(Some(project)) if valid_project_key(&project.key) => Ok((opened, project)),
         Ok(Some(project)) => {
@@ -298,7 +331,10 @@ async fn open_reading<'a>(
         tracing::warn!("the repository id {id:?} in the URL is not a repository id");
         return Err(BrowseError::NotFound);
     };
-    let browse::Repositories { listing, visibility_known } = browse::repositories(portal, session).await?;
+    let browse::Repositories {
+        listing,
+        visibility_known,
+    } = browse::repositories(portal, session).await?;
     let known = listing.entries;
     let Some(mut listed) = known.iter().find(|r| r.id == id).cloned() else {
         tracing::warn!(
@@ -328,7 +364,12 @@ async fn open_reading<'a>(
     };
     let linked = async {
         if required {
-            portal.gateway.tracker(token.as_deref()).project_by_repository(&hex).await.map(Some)
+            portal
+                .gateway
+                .tracker(token.as_deref())
+                .project_by_repository(&hex)
+                .await
+                .map(Some)
         } else {
             Ok(linked_project(portal, token.as_deref(), &hex).await)
         }
@@ -337,7 +378,12 @@ async fn open_reading<'a>(
     let branches = branches?;
     let default_branch = repo.branch(BranchQuery::Name(listed.default_branch.clone())).await?;
     let branch = default_branch.clone();
-    let project = read.as_ref().ok().cloned().flatten().filter(|project| valid_project_key(&project.key));
+    let project = read
+        .as_ref()
+        .ok()
+        .cloned()
+        .flatten()
+        .filter(|project| valid_project_key(&project.key));
     let opened = Opened {
         repo,
         known,
@@ -397,7 +443,10 @@ async fn open_files<'a>(
     let mut opened = open_on(portal, session, id, params.branch.as_deref(), "").await?;
     if let Some(signature) = signature {
         let revision = opened.repo.revision(RevisionRef::Signature(signature.clone())).await?;
-        opened.pinned = Some(Pinned { signature, number: revision.number });
+        opened.pinned = Some(Pinned {
+            signature,
+            number: revision.number,
+        });
     }
     Ok(opened)
 }
@@ -407,7 +456,10 @@ async fn open_files<'a>(
 /// renders without a count that misses it.
 pub(crate) const COUNT_BUDGET: Duration = Duration::from_secs(1);
 
-const _: () = assert!(LISTING_CAP <= MAX_COUNTED_REPOSITORIES, "one review.openCounts call names every listed row");
+const _: () = assert!(
+    LISTING_CAP <= MAX_COUNTED_REPOSITORIES,
+    "one review.openCounts call names every listed row"
+);
 
 async fn session_token(session: &Session) -> String {
     session.login.lock().await.access_token.clone()
@@ -422,15 +474,30 @@ pub(crate) async fn open_counts(portal: &Portal, session: Option<&Session>, ids:
     };
     let token = session_token(session).await;
     let review = portal.gateway.review(&token);
-    let counts = read_budget::within(COUNT_BUDGET, "the open merge requests of the listed repositories", review.open_counts(ids)).await;
-    counts.unwrap_or_default().into_iter().map(|c| (c.repository, c.open)).collect()
+    let counts = read_budget::within(
+        COUNT_BUDGET,
+        "the open merge requests of the listed repositories",
+        review.open_counts(ids),
+    )
+    .await;
+    counts
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| (c.repository, c.open))
+        .collect()
 }
 
 /// The open merge requests of repository `hex` the bearer's user may read; none when the read fails or outlasts
 /// [`COUNT_BUDGET`].
 async fn open_merge_requests(portal: &Portal, token: &str, hex: &str) -> Option<i64> {
-    let filter = ListFilter { repository: hex, state: "open", ..ListFilter::default() };
-    budgeted_counts(&portal.gateway.review(token), &filter).await.map(|counts| counts.open + counts.draft)
+    let filter = ListFilter {
+        repository: hex,
+        state: "open",
+        ..ListFilter::default()
+    };
+    budgeted_counts(&portal.gateway.review(token), &filter)
+        .await
+        .map(|counts| counts.open + counts.draft)
 }
 
 /// The state counts of the merge requests `filter` keeps (`review.list`, one row read) within [`COUNT_BUDGET`]; none
@@ -474,7 +541,11 @@ impl Opened<'_> {
     /// Where the page reads the account names it shows, as [`Opened::bearer`]: a page opened with the anonymous
     /// client's token reads none.
     pub(crate) async fn accounts<'p>(&self, portal: &'p Portal, session: Option<&Session>) -> Accounts<'p> {
-        Accounts { gateway: &portal.gateway, bearer: self.bearer(session).await, repository: self.listed.id }
+        Accounts {
+            gateway: &portal.gateway,
+            bearer: self.bearer(session).await,
+            repository: self.listed.id,
+        }
     }
 
     /// Whether the caller pinned the repository (`lorehub.pinned`, one call): none without a session, on a page opened
@@ -484,7 +555,10 @@ impl Opened<'_> {
         match portal.gateway.pinned(&bearer).await {
             Ok(pins) => Some(pins.iter().any(|pin| pin.id == self.listed.id)),
             Err(error) => {
-                read_budget::failed(&format!("the pins of the head of repository {}", self.listed.id.hex()), &error);
+                read_budget::failed(
+                    &format!("the pins of the head of repository {}", self.listed.id.hex()),
+                    &error,
+                );
                 None
             }
         }
@@ -538,7 +612,11 @@ impl Opened<'_> {
         if !self.is_empty() {
             return None;
         }
-        Some(Built::Empty(pages::empty(signed_in(portal, session).await, self.view(portal), &portal.config.clone_host)))
+        Some(Built::Empty(pages::empty(
+            signed_in(portal, session).await,
+            self.view(portal),
+            &portal.config.clone_host,
+        )))
     }
 
     /// Whether the page reads the default branch's head with nothing pushed to it: [`Opened::empty`]'s page.
@@ -564,10 +642,15 @@ impl Opened<'_> {
             });
         }
         if self.unpushed() && self.on_default() {
-            return Err(BrowseError::Failed("a tree query of a default branch nothing was pushed to".into()));
+            return Err(BrowseError::Failed(
+                "a tree query of a default branch nothing was pushed to".into(),
+            ));
         }
         if self.unpushed() {
-            return Err(not_found(format_args!("nothing was pushed to branch {:?}", self.branch.name)));
+            return Err(not_found(format_args!(
+                "nothing was pushed to branch {:?}",
+                self.branch.name
+            )));
         }
         Ok(TreeQuery {
             revision: self.branch.latest.clone(),
@@ -641,7 +724,13 @@ async fn folder(
     }
 }
 
-async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folder: &str, params: &FilesParam) -> Response {
+async fn folder_page(
+    portal: &Portal,
+    session: Option<&Session>,
+    id: &str,
+    folder: &str,
+    params: &FilesParam,
+) -> Response {
     let built: Result<Built, Opening> = async {
         let opened = open_files(portal, session, id, params).await?;
         if let Some(empty) = opened.empty(portal, session).await {
@@ -665,11 +754,24 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
         }
         let accounts = opened.accounts(portal, session).await;
         // The root page's head draws the Pin / Unpin form, so it also reads the caller's pins.
-        let pin_state = async { if folder.is_empty() { opened.pin_state(portal, session).await } else { None } };
+        let pin_state = async {
+            if folder.is_empty() {
+                opened.pin_state(portal, session).await
+            } else {
+                None
+            }
+        };
         let (names, pinned) = tokio::join!(accounts.names(pages::authors(&tree)), pin_state);
-        let route = if folder.is_empty() { String::new() } else { format!("/tree/{}", pages::encode_path(folder)) };
+        let route = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("/tree/{}", pages::encode_path(folder))
+        };
         let mut repo = view_at(&opened, portal, &route);
-        repo.pin = pinned.map(|pinned| PinView { pinned, back: repo.link("") });
+        repo.pin = pinned.map(|pinned| PinView {
+            pinned,
+            back: repo.link(""),
+        });
         let page = pages::files(FolderInput {
             user: signed_in(portal, session).await,
             repo,
@@ -681,7 +783,14 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
             names: &names,
             now_ms: now_ms(),
         });
-        Ok(Built::Files(if folder.is_empty() { "repo-files.html" } else { "repo-folder.html" }, page))
+        Ok(Built::Files(
+            if folder.is_empty() {
+                "repo-files.html"
+            } else {
+                "repo-folder.html"
+            },
+            page,
+        ))
     }
     .await;
     answer(portal, session, built).await
@@ -707,26 +816,41 @@ async fn file(
             // A link's text cannot tell a file from a folder, so a README's `[docs](docs)` names a
             // folder as a file: the folder's own page answers it.
             Located::Folder => {
-                return Ok(Built::Folder(opened.view(&portal).link(&format!("/tree/{}", pages::encode_path(&path)))))
+                return Ok(Built::Folder(
+                    opened
+                        .view(&portal)
+                        .link(&format!("/tree/{}", pages::encode_path(&path))),
+                ))
             }
         };
         let (tree, node) = (&tree, &node);
-        let address = node.address.clone().ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+        let address = node
+            .address
+            .clone()
+            .ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         let route = format!("/blob/{}", pages::encode_path(&path));
         let shown = match opened.repo.content(address).await? {
             Content::Bytes(bytes) => text(bytes).map_err(|_| ("binary, not diffable as text", true)),
             Content::TooLarge { .. } => Err(("larger than 1 MiB, not shown as text", false)),
-            Content::CannotPreview { .. } => Err(("not stored in a form the portal can preview (Oodle, or obliterated)", false)),
+            Content::CannotPreview { .. } => Err((
+                "not stored in a form the portal can preview (Oodle, or obliterated)",
+                false,
+            )),
         };
         // An asset page on a branch reads the locks loreserver holds; a pinned page shows no lockbox: a lock is held
         // on a branch, not on a revision. `None` inside: Query failed or ran late.
         let current = match (&shown, &opened.pinned) {
-            (Err(_), None) => Some(Current::read(opened.repo.query(opened.branch.id.clone(), Some(&path)), HashMap::new()).await),
+            (Err(_), None) => {
+                Some(Current::read(opened.repo.query(opened.branch.id.clone(), Some(&path)), HashMap::new()).await)
+            }
             _ => None,
         };
         // One `lorehub.users` read names the author and the holders of other users' locks.
         let viewer = session.as_deref().map(|s| s.user_id.as_str());
-        let holders = current.iter().flatten().flat_map(|current| current.locks.iter().map(|held| held.owner.as_str()));
+        let holders = current
+            .iter()
+            .flatten()
+            .flat_map(|current| current.locks.iter().map(|held| held.owner.as_str()));
         let holders = holders.filter(|owner| viewer.is_none_or(|id| !owned_by(owner, id)));
         let ids: Vec<&str> = pages::author_of(tree, node).into_iter().chain(holders).collect();
         let names = opened.accounts(&portal, session.as_deref()).await.names(ids).await;
@@ -797,7 +921,10 @@ async fn locate(opened: &Opened<'_>, path: &str) -> Result<Located, BrowseError>
     let (tree, node) = match in_level {
         Some(node) => (level, node),
         None if !level.listing.cut => return Err(not_found(format_args!("no file {path:?} in its folder"))),
-        None => match opened.find(&folder, |node| pages::is_file_or_folder_at(node, path)).await? {
+        None => match opened
+            .find(&folder, |node| pages::is_file_or_folder_at(node, path))
+            .await?
+        {
             Lookup::Found(node) => (Tree::default(), node),
             Lookup::Missing => return Err(not_found(format_args!("no file {path:?} in its folder past the cut"))),
             Lookup::TooLarge => return Err(BrowseError::PastCut),
@@ -839,7 +966,9 @@ async fn serve(
     how: Serve,
 ) -> Response {
     let mut response = content_of(portal, session, id, path, params, how).await;
-    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+        .headers_mut()
+        .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     response
 }
 
@@ -867,7 +996,9 @@ async fn content_of(
             Located::File(_, node) => node,
             Located::Folder => return Err(not_found(format_args!("{path:?} is a folder, not a file")).into()),
         };
-        let address = node.address.ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
+        let address = node
+            .address
+            .ok_or_else(|| BrowseError::Failed("a file node has no address".into()))?;
         Ok(match opened.repo.content(address).await? {
             Content::Bytes(bytes) => Some(match text(bytes) {
                 Ok(text) => file_types::served(how, pages::base_name(&path), text.into_bytes(), true),
@@ -959,20 +1090,20 @@ async fn answer(portal: &Portal, session: Option<&Session>, built: Result<Built,
 }
 
 #[cfg(test)]
-#[path = "browse_pages_tests.rs"]
-pub(crate) mod tests;
-#[cfg(test)]
 #[path = "browse_anonymous_tests.rs"]
 mod anonymous_tests;
 #[cfg(test)]
 #[path = "browse_branch_tests.rs"]
 mod branch_tests;
 #[cfg(test)]
-#[path = "browse_raw_tests.rs"]
-mod raw_tests;
-#[cfg(test)]
 #[path = "browse_highlight_tests.rs"]
 mod highlight_tests;
 #[cfg(test)]
 #[path = "browse_lockbox_tests.rs"]
 mod lockbox_tests;
+#[cfg(test)]
+#[path = "browse_raw_tests.rs"]
+mod raw_tests;
+#[cfg(test)]
+#[path = "browse_pages_tests.rs"]
+pub(crate) mod tests;

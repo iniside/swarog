@@ -45,7 +45,8 @@ impl LoreSteps<'_> {
         if code != 0 {
             return Err(stopped(&words, code));
         }
-        let latest = latest_line(&stdout).ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))?;
+        let latest = latest_line(&stdout)
+            .ok_or_else(|| Fail::failed(format!("`lore branch info {branch}` printed no Latest line")))?;
         Ok((latest, name_line(&stdout)))
     }
 
@@ -54,8 +55,11 @@ impl LoreSteps<'_> {
         if is_lore_id(name) {
             return Ok(name.to_string());
         }
-        self.find(name)?
-            .ok_or_else(|| Fail::failed(format!("unknown branch {name}: `lore branch info {name}` exited {LORE_NOT_FOUND}")))
+        self.find(name)?.ok_or_else(|| {
+            Fail::failed(format!(
+                "unknown branch {name}: `lore branch info {name}` exited {LORE_NOT_FOUND}"
+            ))
+        })
     }
 
     /// The id of branch `name` from `lore branch info <name>`; none when Lore knows no such branch.
@@ -64,9 +68,15 @@ impl LoreSteps<'_> {
         match code {
             0 => {}
             LORE_NOT_FOUND => return Ok(None),
-            _ => return Err(Fail::failed(format!("cannot resolve branch {name}: `lore branch info {name}` exited {code}"))),
+            _ => {
+                return Err(Fail::failed(format!(
+                    "cannot resolve branch {name}: `lore branch info {name}` exited {code}"
+                )))
+            }
         }
-        id_line(&stdout).map(Some).ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
+        id_line(&stdout)
+            .map(Some)
+            .ok_or_else(|| Fail::failed(format!("`lore branch info {name}` printed no ID line")))
     }
 }
 
@@ -74,7 +84,10 @@ impl LoreSteps<'_> {
 pub(crate) const LORE_NOT_FOUND: i32 = 79;
 
 pub(crate) fn stopped(words: &[&str], code: i32) -> Fail {
-    Fail::failed(format!("`lore {}` exited {code}; the merge stopped there", words.join(" ")))
+    Fail::failed(format!(
+        "`lore {}` exited {code}; the merge stopped there",
+        words.join(" ")
+    ))
 }
 
 /// The value of the `  Latest: <revision>` line of `lore branch info` (lore-client
@@ -83,7 +96,11 @@ pub(crate) fn latest_line(output: &str) -> Option<String> {
     output
         .lines()
         .map(without_escapes)
-        .find_map(|line| line.trim().strip_prefix("Latest:").map(|value| value.trim().to_string()))
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("Latest:")
+                .map(|value| value.trim().to_string())
+        })
         .filter(|value| !value.is_empty())
 }
 

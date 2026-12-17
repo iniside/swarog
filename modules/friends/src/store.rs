@@ -10,8 +10,7 @@ pub(crate) fn is_invalid_uuid(e: &sqlx::Error) -> bool {
 /// `created_at` is rendered in SQL because the workspace's `sqlx` carries no date/time
 /// feature: the column arrives as text already in the cursor codec's shape
 /// (`service::is_cursor_time` is pinned to it).
-const CREATED_TEXT: &str =
-    r#"to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#;
+const CREATED_TEXT: &str = r#"to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#;
 
 /// The party an edge statement is read against: the bound `$2`, or the edge's requester
 /// when `$2` is NULL (the operator).
@@ -63,7 +62,11 @@ fn normalized_user(user_id: &str) -> Vec<u8> {
         .filter(u8::is_ascii_hexdigit)
         .map(|b| b.to_ascii_lowercase())
         .collect();
-    if hex.len() == 32 { hex } else { user_id.as_bytes().to_vec() }
+    if hex.len() == 32 {
+        hex
+    } else {
+        user_id.as_bytes().to_vec()
+    }
 }
 
 /// Per-user advisory lock key: FNV-1a over a `friends.user/` namespace plus the
@@ -88,11 +91,7 @@ pub(crate) struct Store {
 impl Store {
     /// Taken ON THE TX CONNECTION — a separate pool connection would lose the
     /// serialization — and released at commit/rollback.
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -101,12 +100,7 @@ impl Store {
     }
 
     /// Locks in ascending normalized-uuid order, the purge sweep's claim order, so the two never deadlock.
-    pub(crate) async fn lock_pair_tx(
-        &self,
-        conn: &mut PgConnection,
-        a: &str,
-        b: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_pair_tx(&self, conn: &mut PgConnection, a: &str, b: &str) -> Result<(), sqlx::Error> {
         let (na, nb) = (normalized_user(a), normalized_user(b));
         let (first, second) = if na <= nb { (a, b) } else { (b, a) };
         self.lock_user_tx(&mut *conn, first).await?;
@@ -218,11 +212,7 @@ impl Store {
     ///
     /// `me = None` is the operator: no party bound, and the edge is seen from its requester's
     /// side, so `other_id` is the addressee.
-    pub(crate) async fn view_edge(
-        &self,
-        edge_id: &str,
-        me: Option<&str>,
-    ) -> Result<Option<EdgeRow>, sqlx::Error> {
+    pub(crate) async fn view_edge(&self, edge_id: &str, me: Option<&str>) -> Result<Option<EdgeRow>, sqlx::Error> {
         let res = sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(format!(
             "SELECT id::text, \
                     CASE WHEN low_id = {VIEWER} THEN high_id ELSE low_id END::text, \
@@ -303,16 +293,11 @@ impl Store {
     /// `true` once this user's deletion tombstone is committed. A plain read: its caller
     /// holds [`Store::lock_user_tx`] first, so the sweep either committed before the read
     /// or waits for the caller's transaction.
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> =
-            sqlx::query_scalar("SELECT 1 FROM friends.purged_users WHERE user_id = $1::uuid")
-                .bind(user_id)
-                .fetch_optional(&mut *conn)
-                .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM friends.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?;
         Ok(found.is_some())
     }
 
@@ -421,26 +406,22 @@ impl Store {
         let res = match after {
             Some((created_at, id)) => {
                 let cut = "AND (created_at, id) < ($2::timestamptz, $3::uuid)";
-                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql(
-                    cut, "$4", "$5",
-                )))
-                .bind(me)
-                .bind(created_at)
-                .bind(id)
-                .bind(state)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
+                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql(cut, "$4", "$5")))
+                    .bind(me)
+                    .bind(created_at)
+                    .bind(id)
+                    .bind(state)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await
             }
             None => {
-                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql(
-                    "", "$2", "$3",
-                )))
-                .bind(me)
-                .bind(state)
-                .bind(limit)
-                .fetch_all(&self.pool)
-                .await
+                sqlx::query_as::<_, EdgeTuple>(sqlx::AssertSqlSafe(page_sql("", "$2", "$3")))
+                    .bind(me)
+                    .bind(state)
+                    .bind(limit)
+                    .fetch_all(&self.pool)
+                    .await
             }
         };
         match res {
@@ -521,7 +502,11 @@ type AdminEdgeTuple = (String, String, String, String, bool, Option<String>);
 fn row_to_admin_edge(row: AdminEdgeTuple) -> AdminEdge {
     let (edge_id, other_id, state, created_at, requester_is_user, since) = row;
     AdminEdge {
-        key: AdminCursor { state, created_at, edge_id },
+        key: AdminCursor {
+            state,
+            created_at,
+            edge_id,
+        },
         other_id,
         requester_is_user,
         since: since.unwrap_or_default(),

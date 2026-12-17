@@ -40,12 +40,24 @@ fn rpc_module_hand_list_matches_filesystem() {
 #[test]
 fn live_lines_cover_events_and_rpc() {
     let lines = live_lines().expect("live lines");
-    assert!(lines.iter().any(|l| l.starts_with("event ")), "no event lines: {lines:?}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("event ")),
+        "no event lines: {lines:?}"
+    );
     assert!(lines.iter().any(|l| l.starts_with("rpc ")), "no rpc lines: {lines:?}");
     assert!(lines.iter().any(|l| l.starts_with("wire ")), "no wire lines: {lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("payload ")), "no payload lines: {lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("rpc-body ")), "no rpc-body lines: {lines:?}");
-    assert!(lines.iter().any(|l| l.starts_with("rpc-arg ")), "no rpc-arg lines: {lines:?}");
+    assert!(
+        lines.iter().any(|l| l.starts_with("payload ")),
+        "no payload lines: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.starts_with("rpc-body ")),
+        "no rpc-body lines: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.starts_with("rpc-arg ")),
+        "no rpc-arg lines: {lines:?}"
+    );
 }
 
 /// The path-wildcard arg mapping — the pre-existing blind spot this closes — must be a
@@ -95,8 +107,14 @@ fn flatten_shape_uses_serde_renamed_key_not_rust_field() {
         "un-renamed Rust field name leaked into the golden: {out:?}"
     );
     assert!(out.contains("payload.count:number"), "number leaf missing: {out:?}");
-    assert!(out.contains("payload.maybe:string"), "populated Option leaf missing: {out:?}");
-    assert!(out.contains("payload.tags[]:string"), "array-element leaf missing: {out:?}");
+    assert!(
+        out.contains("payload.maybe:string"),
+        "populated Option leaf missing: {out:?}"
+    );
+    assert!(
+        out.contains("payload.tags[]:string"),
+        "array-element leaf missing: {out:?}"
+    );
 }
 
 /// The empty container encodings are distinct from a scalar and from each other, so an
@@ -119,8 +137,7 @@ fn event_sample_drift_names_a_defined_topic_with_no_sample() {
     // Execute the real MISSING branch: a defined topic with no sample must produce a
     // drift message that NAMES the topic (proving the failing branch, not asserting its
     // absence).
-    let defined: BTreeSet<(String, u32)> =
-        BTreeSet::from([("a.topic".to_string(), 1), ("b.topic".to_string(), 1)]);
+    let defined: BTreeSet<(String, u32)> = BTreeSet::from([("a.topic".to_string(), 1), ("b.topic".to_string(), 1)]);
     let sampled: BTreeSet<(String, u32)> = BTreeSet::from([("a.topic".to_string(), 1)]);
     let drift = event_sample_drift(&defined, &sampled);
     assert_eq!(drift.len(), 1, "exactly one missing entry: {drift:?}");
@@ -232,8 +249,7 @@ fn option_none_gaps_flags_an_option_field_with_no_null_sample() {
 /// events crates (configevents::Changed.value) has its None sample.
 #[test]
 fn self_check_option_none_samples_passes_on_real_crate() {
-    self_check_option_none_samples()
-        .expect("every Option payload field must have a None-covering golden sample");
+    self_check_option_none_samples().expect("every Option payload field must have a None-covering golden sample");
 }
 
 /// Step 5b, item 1 — the Option-None convention materializes: config.changed carries a

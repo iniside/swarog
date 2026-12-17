@@ -4,12 +4,10 @@ use super::support::*;
 #[tokio::test]
 async fn login_reaper_stops_and_restarts_without_clock_coordination() {
     let admin = Admin::new();
-    assert!(
-        admin
-            .login_limiter
-            .set(httpmw::IpLimiter::new("admin_login", 5.0, 20))
-            .is_ok()
-    );
+    assert!(admin
+        .login_limiter
+        .set(httpmw::IpLimiter::new("admin_login", 5.0, 20))
+        .is_ok());
     let ctx = Context::new();
 
     admin.start_login_reaper().unwrap();
@@ -50,14 +48,13 @@ async fn login_success_mints_session_cookie_and_emits() {
     let token = token_of(&sc);
     assert_eq!(token.len(), 43, "32B base64url token");
 
-    let (n,): (i64,) = sqlx::query_as(
-        "SELECT count(*) FROM admin.sessions WHERE token = $1 AND username = $2 AND expires_at > now()",
-    )
-    .bind(token_digest(&token))
-    .bind(&user)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (n,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM admin.sessions WHERE token = $1 AND username = $2 AND expires_at > now()")
+            .bind(token_digest(&token))
+            .bind(&user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(n, 1, "session row minted");
     let (raw,): (i64,) = sqlx::query_as("SELECT count(*) FROM admin.sessions WHERE token = $1")
         .bind(&token)
@@ -154,19 +151,25 @@ async fn user_locks_at_five_and_unlocks_after_window() {
     // Correct password while locked: same generic 401, no further increment.
     let resp = post_login(&st, "203.0.113.13:9999", &user, "right").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(attempts_row(&pool, &subject).await, Some((5, true)), "no increment while locked");
+    assert_eq!(
+        attempts_row(&pool, &subject).await,
+        Some((5, true)),
+        "no increment while locked"
+    );
 
     // Expire the lock window → the correct password succeeds and resets the rows.
-    sqlx::query(
-        "UPDATE admin.login_attempts SET locked_until = now() - interval '1 second' WHERE subject = $1",
-    )
-    .bind(&subject)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE admin.login_attempts SET locked_until = now() - interval '1 second' WHERE subject = $1")
+        .bind(&subject)
+        .execute(&pool)
+        .await
+        .unwrap();
     let resp = post_login(&st, "203.0.113.13:9999", &user, "right").await;
     assert_eq!(resp.status(), StatusCode::SEE_OTHER, "unlocked after the window");
-    assert_eq!(attempts_row(&pool, &subject).await, None, "attempt rows reset on success");
+    assert_eq!(
+        attempts_row(&pool, &subject).await,
+        None,
+        "attempt rows reset on success"
+    );
 
     cleanup_user(&pool, &user).await;
     cleanup_ip(&pool, "203.0.113.13").await;
@@ -242,7 +245,13 @@ async fn logout_deletes_session_clears_cookie_and_emits() {
     // Without _csrf → 403, session intact.
     let bad = send(
         &st,
-        form_req("POST", "/admin/logout", "203.0.113.19:9999", Some(&cookie), Some(String::new())),
+        form_req(
+            "POST",
+            "/admin/logout",
+            "203.0.113.19:9999",
+            Some(&cookie),
+            Some(String::new()),
+        ),
     )
     .await;
     assert_eq!(bad.status(), StatusCode::FORBIDDEN);
@@ -293,12 +302,24 @@ async fn zero_user_boot_is_allowed() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         admin.init(&ctx).unwrap();
     }
-    assert!(!login_reaper_is_owned(&admin), "init must wire without spawning background work");
+    assert!(
+        !login_reaper_is_owned(&admin),
+        "init must wire without spawning background work"
+    );
     admin.migrate(&ctx).await.unwrap();
-    admin.start(&ctx).await.expect("start must succeed with zero users (warn only)");
-    assert!(login_reaper_is_owned(&admin), "a successful start must own the limiter reaper");
+    admin
+        .start(&ctx)
+        .await
+        .expect("start must succeed with zero users (warn only)");
+    assert!(
+        login_reaper_is_owned(&admin),
+        "a successful start must own the limiter reaper"
+    );
     admin.stop(&ctx).await.unwrap();
-    assert!(!login_reaper_is_owned(&admin), "stop must await and release the limiter reaper");
+    assert!(
+        !login_reaper_is_owned(&admin),
+        "stop must await and release the limiter reaper"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -351,7 +372,10 @@ async fn login_ip_limiter_returns_exact_retry_after() {
         verifier: Arc::new(ArgonVerifier),
     });
     let peer = "203.0.113.82:9999";
-    assert_eq!(post_login(&st, peer, "ghost", "wrong").await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        post_login(&st, peer, "ghost", "wrong").await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     let denied = post_login(&st, peer, "ghost", "wrong").await;
     assert_eq!(denied.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(denied.headers()[header::RETRY_AFTER], "1");
@@ -369,7 +393,9 @@ async fn concurrent_failures_stop_exactly_at_user_threshold_and_emit_once() {
         let st = st.clone();
         let user = user.clone();
         async move {
-            post_login(&st, &format!("{ip}:{}", 9000 + i), &user, "wrong").await.status()
+            post_login(&st, &format!("{ip}:{}", 9000 + i), &user, "wrong")
+                .await
+                .status()
         }
     });
     let statuses = futures::future::join_all(calls).await;
@@ -395,12 +421,20 @@ async fn verifier_runs_exactly_once_for_every_denial_shape() {
     create_user(&pool, &known, "right").await;
     create_user(&pool, &user_locked, "right").await;
     create_user(&pool, &ip_locked_user, "right").await;
-    sqlx::query("INSERT INTO admin.login_attempts(subject,fails,locked_until) VALUES ($1,5,now()+interval '10 minutes')")
-        .bind(format!("user:{user_locked}"))
-        .execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO admin.login_attempts(subject,fails,locked_until) VALUES ($1,20,now()+interval '10 minutes')")
-        .bind("ip:203.0.113.94")
-        .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO admin.login_attempts(subject,fails,locked_until) VALUES ($1,5,now()+interval '10 minutes')",
+    )
+    .bind(format!("user:{user_locked}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO admin.login_attempts(subject,fails,locked_until) VALUES ($1,20,now()+interval '10 minutes')",
+    )
+    .bind("ip:203.0.113.94")
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let invalid_username = "x".repeat(129);
     let cases = [
@@ -411,7 +445,10 @@ async fn verifier_runs_exactly_once_for_every_denial_shape() {
         ("203.0.113.95:1", invalid_username.as_str(), "invalid-secret"),
     ];
     for (peer, user, pass) in cases {
-        assert_eq!(post_login(&st, peer, user, pass).await.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            post_login(&st, peer, user, pass).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
     }
     {
         let calls = verifier.calls.lock().unwrap();
@@ -422,8 +459,16 @@ async fn verifier_runs_exactly_once_for_every_denial_shape() {
         }
     }
 
-    for user in [&known, &user_locked, &ip_locked_user] { cleanup_user(&pool, user).await; }
-    for ip in ["203.0.113.90", "203.0.113.91", "203.0.113.92", "203.0.113.94", "203.0.113.95"] {
+    for user in [&known, &user_locked, &ip_locked_user] {
+        cleanup_user(&pool, user).await;
+    }
+    for ip in [
+        "203.0.113.90",
+        "203.0.113.91",
+        "203.0.113.92",
+        "203.0.113.94",
+        "203.0.113.95",
+    ] {
         cleanup_ip(&pool, ip).await;
     }
 }
@@ -451,7 +496,9 @@ async fn crossed_user_and_ip_lock_orders_do_not_deadlock() {
     let shared_user = uniq("t-two-ip");
     let user_a = uniq("t-one-ip-a");
     let user_b = uniq("t-one-ip-b");
-    for user in [&shared_user, &user_a, &user_b] { create_user(&pool, user, "right").await; }
+    for user in [&shared_user, &user_a, &user_b] {
+        create_user(&pool, user, "right").await;
+    }
 
     let calls = vec![
         post_login(&st, "203.0.113.101:1", &shared_user, "wrong"),
@@ -460,11 +507,16 @@ async fn crossed_user_and_ip_lock_orders_do_not_deadlock() {
         post_login(&st, "203.0.113.103:2", &user_b, "wrong"),
     ];
     let responses = tokio::time::timeout(Duration::from_secs(3), futures::future::join_all(calls))
-        .await.expect("sorted advisory locks must not deadlock");
+        .await
+        .expect("sorted advisory locks must not deadlock");
     assert!(responses.iter().all(|r| r.status() == StatusCode::UNAUTHORIZED));
 
-    for user in [&shared_user, &user_a, &user_b] { cleanup_user(&pool, user).await; }
-    for ip in ["203.0.113.101", "203.0.113.102", "203.0.113.103"] { cleanup_ip(&pool, ip).await; }
+    for user in [&shared_user, &user_a, &user_b] {
+        cleanup_user(&pool, user).await;
+    }
+    for ip in ["203.0.113.101", "203.0.113.102", "203.0.113.103"] {
+        cleanup_ip(&pool, ip).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -477,14 +529,23 @@ async fn login_attempt_gc_removes_only_stale_unlocked_rows() {
     sqlx::query("INSERT INTO admin.login_attempts(subject,fails,updated_at) VALUES ($1,1,now()-interval '25 hours'),($2,5,now()-interval '25 hours'),($3,1,now())")
         .bind(&stale).bind(&locked).bind(&fresh).execute(&pool).await.unwrap();
     sqlx::query("UPDATE admin.login_attempts SET locked_until=now()+interval '1 hour' WHERE subject=$1")
-        .bind(&locked).execute(&pool).await.unwrap();
+        .bind(&locked)
+        .execute(&pool)
+        .await
+        .unwrap();
     st.cleanup_login_attempts().await;
     let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM admin.login_attempts WHERE subject=ANY($1)")
-        .bind([&locked, &fresh]).fetch_one(&pool).await.unwrap();
+        .bind([&locked, &fresh])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(count, 2);
     assert_eq!(attempts_row(&pool, &stale).await, None);
     sqlx::query("DELETE FROM admin.login_attempts WHERE subject=ANY($1)")
-        .bind([stale, locked, fresh]).execute(&pool).await.unwrap();
+        .bind([stale, locked, fresh])
+        .execute(&pool)
+        .await
+        .unwrap();
 }
 
 /// The RAM-cap regression: `spawn_blocking` is NOT cancelled when its JoinHandle
@@ -505,9 +566,7 @@ async fn argon_permit_survives_login_cancellation_until_hash_completes() {
     assert_eq!(st.argon_permits.available_permits(), 2);
 
     let task_st = st.clone();
-    let login = tokio::spawn(async move {
-        post_login(&task_st, "203.0.113.97:1", "unknown-cancelled", "wrong").await
-    });
+    let login = tokio::spawn(async move { post_login(&task_st, "203.0.113.97:1", "unknown-cancelled", "wrong").await });
     // Wait until the login is provably inside the blocking verify.
     tokio::task::spawn_blocking(move || started_rx.recv().expect("verify started"))
         .await
@@ -538,11 +597,23 @@ async fn argon_permit_survives_login_cancellation_until_hash_completes() {
     cleanup_ip(&pool, "203.0.113.97").await;
 }
 
-
-async fn post_login_from(st: &Arc<AdminState>, peer: &str, user: &str, pass: &str, fetch_site: Option<&str>) -> Response {
-    let mut req = form_req("POST", "/admin/login", peer, None, Some(format!("username={user}&password={pass}")));
+async fn post_login_from(
+    st: &Arc<AdminState>,
+    peer: &str,
+    user: &str,
+    pass: &str,
+    fetch_site: Option<&str>,
+) -> Response {
+    let mut req = form_req(
+        "POST",
+        "/admin/login",
+        peer,
+        None,
+        Some(format!("username={user}&password={pass}")),
+    );
     if let Some(site) = fetch_site {
-        req.headers_mut().insert("sec-fetch-site", axum::http::HeaderValue::from_str(site).unwrap());
+        req.headers_mut()
+            .insert("sec-fetch-site", axum::http::HeaderValue::from_str(site).unwrap());
     }
     send(st, req).await
 }
@@ -568,9 +639,23 @@ async fn a_session_row_holding_the_raw_token_does_not_authenticate() {
     }
 
     let peer = "203.0.113.41:9999";
-    let stale = send(&st, form_req("GET", "/admin/login", peer, Some(&format!("admin_session={raw}")), None)).await;
+    let stale = send(
+        &st,
+        form_req("GET", "/admin/login", peer, Some(&format!("admin_session={raw}")), None),
+    )
+    .await;
     assert_eq!(stale.status(), StatusCode::OK, "a raw-token row is not a session");
-    let live = send(&st, form_req("GET", "/admin/login", peer, Some(&format!("admin_session={hashed}")), None)).await;
+    let live = send(
+        &st,
+        form_req(
+            "GET",
+            "/admin/login",
+            peer,
+            Some(&format!("admin_session={hashed}")),
+            None,
+        ),
+    )
+    .await;
     assert_eq!(live.status(), StatusCode::SEE_OTHER, "the digest row is the session");
 
     cleanup_user(&pool, &user).await;
@@ -626,14 +711,19 @@ async fn a_reveal_is_stored_under_its_digest_and_shows_once() {
     use crate::engine::actions::{stash_flash, take_flash, Flash, FlashTone};
     let Some(pool) = test_pool().await else { return };
     let mark = uniq("reveal-digest");
-    let flash = Flash { message: mark.clone(), reveal: None, tone: FlashTone::Info };
+    let flash = Flash {
+        message: mark.clone(),
+        reveal: None,
+        tone: FlashTone::Info,
+    };
     let token = stash_flash(&pool, &flash).await.unwrap();
 
-    let stored: Vec<String> = sqlx::query_scalar("SELECT token FROM admin.reveals WHERE reveal::jsonb ->> 'message' = $1")
-        .bind(&mark)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+    let stored: Vec<String> =
+        sqlx::query_scalar("SELECT token FROM admin.reveals WHERE reveal::jsonb ->> 'message' = $1")
+            .bind(&mark)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
     assert_eq!(stored, vec![token_digest(&token)]);
 
     assert_eq!(take_flash(&pool, &token).await.map(|f| f.message), Some(mark.clone()));

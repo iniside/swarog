@@ -15,19 +15,43 @@ async fn a_search_hit_opens_its_entity_or_its_page() {
         icon: "user".to_string(),
         deadline_ms: 0,
     };
-    let manifest = Manifest { search: vec![decl], ..module("users", Vec::new(), Vec::new(), false) };
+    let manifest = Manifest {
+        search: vec![decl],
+        ..module("users", Vec::new(), Vec::new(), false)
+    };
     let recording = Recording::new(manifest, &[]);
-    let hit = |title: &str, link: Link| SearchHit { link, title: title.to_string(), subtitle: String::new(), badge: None };
+    let hit = |title: &str, link: Link| SearchHit {
+        link,
+        title: title.to_string(),
+        subtitle: String::new(),
+        badge: None,
+    };
     let params = BTreeMap::from([("state".to_string(), "open".to_string())]);
     recording.hits(vec![
-        hit("Anna", Link::Entity(EntityRef { kind: "user".to_string(), id: "p-1".to_string() })),
-        hit("Open tickets", Link::Page { module: "support".to_string(), page: "queue".to_string(), params }),
+        hit(
+            "Anna",
+            Link::Entity(EntityRef {
+                kind: "user".to_string(),
+                id: "p-1".to_string(),
+            }),
+        ),
+        hit(
+            "Open tickets",
+            Link::Page {
+                module: "support".to_string(),
+                page: "queue".to_string(),
+                params,
+            },
+        ),
     ]);
     let engine = Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await);
 
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_search?q=ann").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.contains(r#"href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1""#), "the entity hit opens the entity: {raw}");
+    assert!(
+        raw.contains(r#"href="&#x2f;admin&#x2f;e&#x2f;user&#x2f;p-1""#),
+        "the entity hit opens the entity: {raw}"
+    );
     let page = r#"href="&#x2f;admin&#x2f;p&#x2f;support&#x2f;queue?state=open""#;
     assert!(raw.contains(page), "the page hit opens the page: {raw}");
     assert_eq!(raw.matches(r#"<a class="palette-item"#).count(), 2, "{raw}");
@@ -50,9 +74,15 @@ async fn a_pick_search_answers_the_entities_of_its_kind() {
         icon: "user".to_string(),
         deadline_ms: 0,
     };
-    let manifest = Manifest { search: vec![decl], ..module("users", Vec::new(), Vec::new(), false) };
+    let manifest = Manifest {
+        search: vec![decl],
+        ..module("users", Vec::new(), Vec::new(), false)
+    };
     let recording = Recording::new(manifest, &[]);
-    let entity = |kind: &str, id: &str| EntityRef { kind: kind.to_string(), id: id.to_string() };
+    let entity = |kind: &str, id: &str| EntityRef {
+        kind: kind.to_string(),
+        id: id.to_string(),
+    };
     let hit = |title: &str, subtitle: &str, link: Link| SearchHit {
         link,
         title: title.to_string(),
@@ -61,10 +91,34 @@ async fn a_pick_search_answers_the_entities_of_its_kind() {
     };
     recording.hits(vec![
         hit("Anna#1001", "p-1", Link::Entity(entity("user", "p-1"))),
-        hit("Open tickets", "", Link::Page { module: "support".to_string(), page: "queue".to_string(), params: BTreeMap::new() }),
+        hit(
+            "Open tickets",
+            "",
+            Link::Page {
+                module: "support".to_string(),
+                page: "queue".to_string(),
+                params: BTreeMap::new(),
+            },
+        ),
         hit("Sword", "", Link::Entity(entity("item", "i-1"))),
-        hit("Anna again", "", Link::EntityTab { entity: entity("user", "p-1"), tab: "t".to_string(), params: BTreeMap::new() }),
-        hit("Bob#2002", "p-2", Link::EntityTab { entity: entity("user", "p-2"), tab: "t".to_string(), params: BTreeMap::new() }),
+        hit(
+            "Anna again",
+            "",
+            Link::EntityTab {
+                entity: entity("user", "p-1"),
+                tab: "t".to_string(),
+                params: BTreeMap::new(),
+            },
+        ),
+        hit(
+            "Bob#2002",
+            "p-2",
+            Link::EntityTab {
+                entity: entity("user", "p-2"),
+                tab: "t".to_string(),
+                params: BTreeMap::new(),
+            },
+        ),
     ]);
     let engine = Arc::new(sourced(vec![recording as Arc<dyn controlplane::Provider>]).await);
 
@@ -108,7 +162,10 @@ fn a_ref_field_carries_its_pick_url() {
         mono: false,
     };
     let spec = FormSpec {
-        fields: vec![field("owner", FieldKind::Ref("lore repo".to_string())), field("name", FieldKind::String)],
+        fields: vec![
+            field("owner", FieldKind::Ref("lore repo".to_string())),
+            field("name", FieldKind::String),
+        ],
         hidden: BTreeMap::new(),
         submit_label: "Add".to_string(),
         note: None,
@@ -136,9 +193,16 @@ async fn a_select_filter_draws_an_undeclared_current_value_selected() {
 
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/support/list?region=apac").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    let drawn = r#"<option value="">Region: all</option><option>eu</option><option>us</option><option selected>apac</option>"#;
-    assert!(raw.contains(drawn), "the undeclared current value is the one selected option: {raw}");
-    assert!(!raw.contains("<option selected>eu") && !raw.contains("<option selected>us"), "{raw}");
+    let drawn =
+        r#"<option value="">Region: all</option><option>eu</option><option>us</option><option selected>apac</option>"#;
+    assert!(
+        raw.contains(drawn),
+        "the undeclared current value is the one selected option: {raw}"
+    );
+    assert!(
+        !raw.contains("<option selected>eu") && !raw.contains("<option selected>us"),
+        "{raw}"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -156,7 +220,10 @@ async fn a_select_filter_reads_empty_as_no_filter() {
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/support/list?region=").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let drawn = r#"<option value="">Region: all</option><option>eu</option><option>us</option></select>"#;
-    assert!(raw.contains(drawn), "an empty value draws the declared options only, none selected: {raw}");
+    assert!(
+        raw.contains(drawn),
+        "an empty value draws the declared options only, none selected: {raw}"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -172,7 +239,9 @@ async fn a_text_filter_draws_an_input_bound_to_the_panel_url() {
     let cookie = operator_cookie(&pool, &user).await;
     let form = r#"<form class="input-icon" hx-get="&#x2f;admin&#x2f;_panel&#x2f;support&#x2f;list?region=eu" hx-target="closest .slot" hx-swap="outerHTML">"#;
     let input = |value: &str| {
-        format!(r#"<input class="input" name="owner" style="width:160px" placeholder="Owner" aria-label="Owner" value="{value}">"#)
+        format!(
+            r#"<input class="input" name="owner" style="width:160px" placeholder="Owner" aria-label="Owner" value="{value}">"#
+        )
     };
 
     for (rows, state) in [(vec![table_row(None, "Anna")], "ok"), (Vec::new(), "empty")] {
@@ -181,15 +250,28 @@ async fn a_text_filter_draws_an_input_bound_to_the_panel_url() {
         let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
         assert_eq!(status, StatusCode::OK, "{raw}");
         assert!(raw.contains(&format!(r#"data-state="{state}""#)), "{state}: {raw}");
-        assert!(raw.contains(form), "{state}: the form submits to the panel URL minus owner and cursor: {raw}");
-        assert!(raw.contains(&input("anna")), "{state}: the input holds the current value: {raw}");
+        assert!(
+            raw.contains(form),
+            "{state}: the form submits to the panel URL minus owner and cursor: {raw}"
+        );
+        assert!(
+            raw.contains(&input("anna")),
+            "{state}: the input holds the current value: {raw}"
+        );
         assert!(!raw.contains("filter-chip\">Owner"), "{state}: no inert chip: {raw}");
         let narrowed = raw.contains("No matching rows");
-        assert_eq!(narrowed, state == "empty", "{state}: an empty filtered table says so: {raw}");
+        assert_eq!(
+            narrowed,
+            state == "empty",
+            "{state}: an empty filtered table says so: {raw}"
+        );
 
         let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/support/list?region=eu&owner=").await;
         assert_eq!(status, StatusCode::OK, "{raw}");
-        assert!(raw.contains(form) && raw.contains(&input("")), "{state}: an empty value is no filter: {raw}");
+        assert!(
+            raw.contains(form) && raw.contains(&input("")),
+            "{state}: an empty value is no filter: {raw}"
+        );
     }
 
     cleanup_user(&pool, &user).await;
@@ -225,31 +307,56 @@ async fn only_declared_page_params_reach_the_panel_query() {
     };
     let list = contribution("list", Point::Page("queue".to_string()), Role::Viewer);
     let load = contribution("load", Point::DashboardTile, Role::Viewer);
-    let manifest = Manifest { pages: vec![page, ops], ..module("support", vec![list, load], Vec::new(), false) };
+    let manifest = Manifest {
+        pages: vec![page, ops],
+        ..module("support", vec![list, load], Vec::new(), false)
+    };
     let mut table = users_table(vec![table_row(None, "Anna")]);
     if let Primitive::DataTable(t) = &mut table {
         let kind = controlplane::FilterKind::Select(vec!["eu".to_string(), "us".to_string()]);
         let tier = controlplane::FilterKind::Enum(vec!["gold".to_string()]);
         t.filters = vec![
-            controlplane::FilterDef { key: "region".to_string(), label: "Region".to_string(), kind },
-            controlplane::FilterDef { key: "tier".to_string(), label: "Tier".to_string(), kind: tier },
+            controlplane::FilterDef {
+                key: "region".to_string(),
+                label: "Region".to_string(),
+                kind,
+            },
+            controlplane::FilterDef {
+                key: "tier".to_string(),
+                label: "Tier".to_string(),
+                kind: tier,
+            },
         ];
     }
     let tiles = Primitive::KpiTiles(vec![kpi_tile(vec![1.0], None)]);
     let recording = Recording::new(manifest, &[("list", answer(table)), ("load", answer(tiles))]);
     let engine = Arc::new(sourced(vec![recording.clone() as Arc<dyn controlplane::Provider>]).await);
 
-    let (status, raw) =
-        portal_get(&engine, &st, &cookie, "/admin/p/support/queue?region=eu&undeclared=x&q=ann").await;
+    let (status, raw) = portal_get(
+        &engine,
+        &st,
+        &cookie,
+        "/admin/p/support/queue?region=eu&undeclared=x&q=ann",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{raw}");
-    assert!(raw.contains("region=eu"), "the declared key reaches the page's slots: {raw}");
+    assert!(
+        raw.contains("region=eu"),
+        "the declared key reaches the page's slots: {raw}"
+    );
     assert!(raw.contains("q=ann"), "the search key reaches the page's slots: {raw}");
     assert!(!raw.contains("undeclared"), "an undeclared key reaches no slot: {raw}");
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/p/support/queue?shard=s1").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let list_slot = r#"hx-get="&#x2f;admin&#x2f;_panel&#x2f;support&#x2f;list""#;
-    assert!(raw.contains(list_slot), "the list slot carries no other page's key: {raw}");
-    assert!(!raw.contains("shard"), "another page's key reaches no slot of this page: {raw}");
+    assert!(
+        raw.contains(list_slot),
+        "the list slot carries no other page's key: {raw}"
+    );
+    assert!(
+        !raw.contains("shard"),
+        "another page's key reaches no slot of this page: {raw}"
+    );
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/p/support/ops?shard=s1&region=eu").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let tile_slot = r#"hx-get="&#x2f;admin&#x2f;_panel&#x2f;support&#x2f;load?shard=s1""#;
@@ -262,26 +369,53 @@ async fn only_declared_page_params_reach_the_panel_query() {
     let calls = recording.calls();
     let req = calls.last().expect("the panel reaches its provider");
     let declared = BTreeMap::from([("region".to_string(), "eu".to_string())]);
-    assert_eq!(req.params, declared, "only the declared keys with a narrowing value reach PanelQuery.params");
+    assert_eq!(
+        req.params, declared,
+        "only the declared keys with a narrowing value reach PanelQuery.params"
+    );
     assert_eq!(req.search.as_deref(), Some("ann"));
     assert_eq!(req.queue_state.as_deref(), Some("open"));
     assert_eq!(req.cursor.as_deref(), Some("c"));
     assert_eq!(req.before.as_deref(), Some("b"));
-    assert!(!raw.contains("undeclared"), "an undeclared key stays out of the panel's URLs: {raw}");
-    assert!(!raw.contains("tier="), "an empty value stays out of the panel's URLs: {raw}");
-    assert!(raw.contains(r#"<select class="select""#), "a Select filter draws a select: {raw}");
+    assert!(
+        !raw.contains("undeclared"),
+        "an undeclared key stays out of the panel's URLs: {raw}"
+    );
+    assert!(
+        !raw.contains("tier="),
+        "an empty value stays out of the panel's URLs: {raw}"
+    );
+    assert!(
+        raw.contains(r#"<select class="select""#),
+        "a Select filter draws a select: {raw}"
+    );
     assert!(raw.contains("<option selected>eu</option><option>us</option>"), "{raw}");
-    assert!(raw.contains("Tier: <b>any</b>"), "a blank filter value narrows nothing: {raw}");
-    assert!(raw.contains("q=ann") && raw.contains("state=open"), "the panel's own links keep its typed keys: {raw}");
+    assert!(
+        raw.contains("Tier: <b>any</b>"),
+        "a blank filter value narrows nothing: {raw}"
+    );
+    assert!(
+        raw.contains("q=ann") && raw.contains("state=open"),
+        "the panel's own links keep its typed keys: {raw}"
+    );
 
     let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/support/list?region=any&tier=any").await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let calls = recording.calls();
     let req = calls.last().expect("the panel reaches its provider");
-    let any = BTreeMap::from([("region".to_string(), "any".to_string()), ("tier".to_string(), "any".to_string())]);
+    let any = BTreeMap::from([
+        ("region".to_string(), "any".to_string()),
+        ("tier".to_string(), "any".to_string()),
+    ]);
     assert_eq!(req.params, any, "\"any\" is a real value and reaches the provider");
-    assert!(raw.contains("region=any") && raw.contains("tier=any"), "an any value stays in the panel's URLs: {raw}");
-    assert!(raw.contains("<option>eu</option><option>us</option><option selected>any</option>"), "any is the selected option: {raw}");
+    assert!(
+        raw.contains("region=any") && raw.contains("tier=any"),
+        "an any value stays in the panel's URLs: {raw}"
+    );
+    assert!(
+        raw.contains("<option>eu</option><option>us</option><option selected>any</option>"),
+        "any is the selected option: {raw}"
+    );
     assert!(raw.contains("Tier: <b>any</b>"), "the chip shows the any value: {raw}");
 
     let uri = "/admin/_panel/support/load?shard=s1&region=eu&range=7d";
@@ -291,8 +425,15 @@ async fn only_declared_page_params_reach_the_panel_query() {
     let req = calls.last().expect("the tile reaches its provider");
     assert_eq!(req.contribution, "load");
     let shard = BTreeMap::from([("shard".to_string(), "s1".to_string())]);
-    assert_eq!(req.params, shard, "a tile gets its own page's keys and not another page's");
-    assert_eq!(req.range, Some(controlplane::TimeRange::D7), "the range reaches the typed field");
+    assert_eq!(
+        req.params, shard,
+        "a tile gets its own page's keys and not another page's"
+    );
+    assert_eq!(
+        req.range,
+        Some(controlplane::TimeRange::D7),
+        "the range reaches the typed field"
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -308,7 +449,17 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     let tab = |id: &str, params: &[&str]| {
         let (kind, tab, tab_label) = ("user".to_string(), id.to_string(), id.to_string());
         let params = params.iter().map(|k| k.to_string()).collect();
-        contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params }, Role::Viewer)
+        contribution(
+            id,
+            Point::EntityTab {
+                kind,
+                tab,
+                tab_label,
+                columns: 1,
+                params,
+            },
+            Role::Viewer,
+        )
     };
     let contributions = vec![tab("items", &["owner"]), tab("plain", &[])];
     let manifest = module("inventory", contributions, Vec::new(), false);
@@ -323,9 +474,15 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     let req = calls.last().expect("the tab panel reaches its provider");
     assert_eq!(req.contribution, "items");
     let owner = BTreeMap::from([("owner".to_string(), "c1".to_string())]);
-    assert_eq!(req.params, owner, "the tab's declared key reaches PanelQuery.params, an undeclared one does not");
+    assert_eq!(
+        req.params, owner,
+        "the tab's declared key reaches PanelQuery.params, an undeclared one does not"
+    );
     assert_eq!(req.search.as_deref(), Some("ann"), "the typed keys keep their fields");
-    assert!(!raw.contains("sword"), "an undeclared key stays out of the panel's URLs: {raw}");
+    assert!(
+        !raw.contains("sword"),
+        "an undeclared key stays out of the panel's URLs: {raw}"
+    );
 
     let uri = "/admin/_panel/inventory/plain?entity=user%3Ap1&owner=c1";
     let (status, raw) = portal_get(&engine, &st, &cookie, uri).await;
@@ -333,7 +490,11 @@ async fn only_an_entity_tabs_declared_params_reach_its_panel_query() {
     let calls = recording.calls();
     let req = calls.last().expect("the tab panel reaches its provider");
     assert_eq!(req.contribution, "plain");
-    assert!(req.params.is_empty(), "another tab's declared key does not reach this tab: {:?}", req.params);
+    assert!(
+        req.params.is_empty(),
+        "another tab's declared key does not reach this tab: {:?}",
+        req.params
+    );
 
     cleanup_user(&pool, &user).await;
 }
@@ -350,12 +511,31 @@ async fn an_entity_pages_query_reaches_the_selected_tabs_panel_through_its_decla
     let tab = |id: &str, params: &[&str]| {
         let (kind, tab, tab_label) = ("user".to_string(), id.to_string(), id.to_string());
         let params = params.iter().map(|k| k.to_string()).collect();
-        contribution(id, Point::EntityTab { kind, tab, tab_label, columns: 1, params }, Role::Viewer)
+        contribution(
+            id,
+            Point::EntityTab {
+                kind,
+                tab,
+                tab_label,
+                columns: 1,
+                params,
+            },
+            Role::Viewer,
+        )
     };
-    let kind = EntityKindDecl { kind: "user".to_string(), label: "User".to_string(), icon: String::new() };
+    let kind = EntityKindDecl {
+        kind: "user".to_string(),
+        label: "User".to_string(),
+        icon: String::new(),
+    };
     let manifest = Manifest {
         entity_kinds: vec![kind],
-        ..module("users", vec![tab("items", &["owner"]), tab("notes", &["note"])], Vec::new(), false)
+        ..module(
+            "users",
+            vec![tab("items", &["owner"]), tab("notes", &["note"])],
+            Vec::new(),
+            false,
+        )
     };
     let table = || answer(users_table(vec![table_row(None, "Anna")]));
     let recording = Recording::new(manifest, &[("items", table()), ("notes", table())]);
@@ -364,17 +544,36 @@ async fn an_entity_pages_query_reaches_the_selected_tabs_panel_through_its_decla
     let mut params = BTreeMap::from([("owner".to_string(), "c1".to_string())]);
     params.insert("type".to_string(), "sword".to_string());
     params.insert("note".to_string(), "nzq".to_string());
-    let entity = EntityRef { kind: "user".to_string(), id: "p-1".to_string() };
-    let link = controlplane::Link::EntityTab { entity, tab: "items".to_string(), params };
+    let entity = EntityRef {
+        kind: "user".to_string(),
+        id: "p-1".to_string(),
+    };
+    let link = controlplane::Link::EntityTab {
+        entity,
+        tab: "items".to_string(),
+        params,
+    };
     let uri = crate::render::link_url(&link);
     assert_eq!(uri, "/admin/e/user/p-1?tab=items&note=nzq&owner=c1&type=sword");
     let (status, raw) = portal_get(&engine, &st, &cookie, &uri).await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let panel = "&#x2f;admin&#x2f;_panel&#x2f;users&#x2f;items?entity=user%3Ap-1&amp;owner=c1";
-    assert!(raw.contains(panel), "the tab's declared key reaches its panel URL: {raw}");
-    assert!(!raw.contains("sword") && !raw.contains("nzq"), "an undeclared key reaches no panel URL: {raw}");
+    assert!(
+        raw.contains(panel),
+        "the tab's declared key reaches its panel URL: {raw}"
+    );
+    assert!(
+        !raw.contains("sword") && !raw.contains("nzq"),
+        "an undeclared key reaches no panel URL: {raw}"
+    );
 
-    let (status, raw) = portal_get(&engine, &st, &cookie, "/admin/_panel/users/items?entity=user%3Ap-1&owner=c1").await;
+    let (status, raw) = portal_get(
+        &engine,
+        &st,
+        &cookie,
+        "/admin/_panel/users/items?entity=user%3Ap-1&owner=c1",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{raw}");
     let calls = recording.calls();
     let req = calls.last().expect("the tab panel reaches its provider");
@@ -383,4 +582,3 @@ async fn an_entity_pages_query_reaches_the_selected_tabs_panel_through_its_decla
 
     cleanup_user(&pool, &user).await;
 }
-

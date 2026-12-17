@@ -70,7 +70,14 @@ impl AuthzWrite for Unreachable {
     ) -> Result<(), Error> {
         Err(down())
     }
-    async fn revoke_checked(&self, _: String, _: String, _: Principal, _: String, _: Option<String>) -> Result<(), Error> {
+    async fn revoke_checked(
+        &self,
+        _: String,
+        _: String,
+        _: Principal,
+        _: String,
+        _: Option<String>,
+    ) -> Result<(), Error> {
         Err(down())
     }
     async fn grant_global_checked(&self, _: String, _: Principal, _: Option<String>, _: String) -> Result<(), Error> {
@@ -92,7 +99,14 @@ impl AuthzQuery for Unreachable {
     async fn actions(&self, _: Principal, _: String, _: Option<String>) -> Result<Actions, Error> {
         Err(down())
     }
-    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+    async fn resources_for(
+        &self,
+        _: Principal,
+        _: String,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
         Err(down())
     }
     async fn roles(&self, _: String) -> Result<Vec<RoleInfo>, Error> {
@@ -192,7 +206,17 @@ fn token_filler(len: usize) -> String {
 /// allowed while authz is down).
 #[doc(hidden)]
 pub async fn conformance_authz_outage() -> Result<(), Error> {
-    projects().create(identity(), "AB".into(), "name".into(), String::new(), false, String::new()).await.map(|_| ())
+    projects()
+        .create(
+            identity(),
+            "AB".into(),
+            "name".into(),
+            String::new(),
+            false,
+            String::new(),
+        )
+        .await
+        .map(|_| ())
 }
 
 /// The member ops' hydrate (`Projects::handles`) with the accounts directory unreachable: its
@@ -206,26 +230,38 @@ pub async fn conformance_directory_outage() -> Result<(), Error> {
 /// `trackerapi::MAX_KEY_LEN`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_key_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "A".repeat(len), "name".into(), String::new(), false, String::new()).await })
+    invalid(|svc, id| async move {
+        svc.create(id, "A".repeat(len), "name".into(), String::new(), false, String::new())
+            .await
+    })
 }
 
 /// `trackerapi::MAX_NAME_BYTES`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_name_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "AB".into(), filler(len), String::new(), false, String::new()).await })
+    invalid(|svc, id| async move {
+        svc.create(id, "AB".into(), filler(len), String::new(), false, String::new())
+            .await
+    })
 }
 
 /// `trackerapi::MAX_DESCRIPTION_BYTES`, through `User::create`.
 #[doc(hidden)]
 pub fn conformance_create_description_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), filler(len), false, String::new()).await })
+    invalid(|svc, id| async move {
+        svc.create(id, "AB".into(), "name".into(), filler(len), false, String::new())
+            .await
+    })
 }
 
 /// `ID_HEX_BYTES`, through `User::create`'s `repository` (the filler is lowercase hex): at the one
 /// admitted length it passes the format check and answers Unavailable.
 #[doc(hidden)]
 pub fn conformance_create_repository_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.create(id, "AB".into(), "name".into(), String::new(), false, filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.create(id, "AB".into(), "name".into(), String::new(), false, filler(len))
+            .await
+    })
 }
 
 /// A `User::list` cursor is a project key, so the bound it meets is `trackerapi::MAX_KEY_LEN`.
@@ -243,45 +279,64 @@ pub fn conformance_public_projects_cursor_rejected(len: usize) -> bool {
 /// `trackerapi::MAX_QUERY_BYTES`, through `Items::public_items`: it takes the query of `Items::list_items`.
 #[doc(hidden)]
 pub fn conformance_public_items_query_rejected(len: usize) -> bool {
-    invalid(|svc, _| async move { svc.public_items(NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0).await })
+    invalid(|svc, _| async move {
+        svc.public_items(NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_CURSOR_BYTES`, through `Items::public_items`: it takes the cursor of `Items::list_items`.
 #[doc(hidden)]
 pub fn conformance_public_items_cursor_rejected(len: usize) -> bool {
-    invalid(|svc, _| async move { svc.public_items(NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0).await })
+    invalid(|svc, _| async move {
+        svc.public_items(NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_QUERY_BYTES`, through `Items::list_items`: one word that long is a valid query.
 #[doc(hidden)]
 pub fn conformance_list_items_query_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.list_items(id, NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0).await })
+    invalid(|svc, id| async move {
+        svc.list_items(id, NO_PROJECT.into(), filler(len), Vec::new(), String::new(), 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_CURSOR_BYTES`, through `Items::list_items`: only the cap is checked before the
 /// project is read, so an at-cap filler reaches `visible` and answers NotFound.
 #[doc(hidden)]
 pub fn conformance_list_items_cursor_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.list_items(id, NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0).await })
+    invalid(|svc, id| async move {
+        svc.list_items(id, NO_PROJECT.into(), String::new(), Vec::new(), filler(len), 0)
+            .await
+    })
 }
 
 /// `trackerapi::MAX_HANDLE_BYTES`, through `User::add_member`.
 #[doc(hidden)]
 pub fn conformance_add_member_handle_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.add_member(id, NO_PROJECT.into(), filler(len), "viewer".into()).await })
+    invalid(|svc, id| async move {
+        svc.add_member(id, NO_PROJECT.into(), filler(len), "viewer".into())
+            .await
+    })
 }
 
 /// `trackerapi::MAX_ROLE_BYTES`, through `User::add_member`.
 #[doc(hidden)]
 pub fn conformance_add_member_role_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.add_member(id, NO_PROJECT.into(), "Name#1234".into(), filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.add_member(id, NO_PROJECT.into(), "Name#1234".into(), filler(len))
+            .await
+    })
 }
 
 /// `trackerapi::MAX_ROLE_BYTES` on `role`, through `User::change_member`.
 #[doc(hidden)]
 pub fn conformance_change_member_role_rejected(len: usize) -> bool {
     invalid(|svc, id| async move {
-        svc.change_member(id, NO_PROJECT.into(), "member".into(), filler(len), "viewer".into()).await
+        svc.change_member(id, NO_PROJECT.into(), "member".into(), filler(len), "viewer".into())
+            .await
     })
 }
 
@@ -289,7 +344,8 @@ pub fn conformance_change_member_role_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_change_member_shown_role_rejected(len: usize) -> bool {
     invalid(|svc, id| async move {
-        svc.change_member(id, NO_PROJECT.into(), "member".into(), "viewer".into(), filler(len)).await
+        svc.change_member(id, NO_PROJECT.into(), "member".into(), "viewer".into(), filler(len))
+            .await
     })
 }
 
@@ -297,20 +353,27 @@ pub fn conformance_change_member_shown_role_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_change_member_user_rejected(len: usize) -> bool {
     invalid(|svc, id| async move {
-        svc.change_member(id, NO_PROJECT.into(), filler(len), "viewer".into(), "viewer".into()).await
+        svc.change_member(id, NO_PROJECT.into(), filler(len), "viewer".into(), "viewer".into())
+            .await
     })
 }
 
 /// `trackerapi::MAX_ROLE_BYTES` on `shown_role`, through `User::remove_member`.
 #[doc(hidden)]
 pub fn conformance_remove_member_shown_role_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.remove_member(id, NO_PROJECT.into(), "member".into(), filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.remove_member(id, NO_PROJECT.into(), "member".into(), filler(len))
+            .await
+    })
 }
 
 /// `trackerapi::MAX_USER_ID_BYTES`, through `User::remove_member`.
 #[doc(hidden)]
 pub fn conformance_remove_member_user_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.remove_member(id, NO_PROJECT.into(), filler(len), "viewer".into()).await })
+    invalid(|svc, id| async move {
+        svc.remove_member(id, NO_PROJECT.into(), filler(len), "viewer".into())
+            .await
+    })
 }
 
 /// `trackerapi::MAX_AREA_NAME_BYTES`, through `User::add_area`.
@@ -322,20 +385,29 @@ pub fn conformance_add_area_name_rejected(len: usize) -> bool {
 /// `trackerapi::MAX_AREA_NAME_BYTES`, through `User::rename_area`.
 #[doc(hidden)]
 pub fn conformance_rename_area_name_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.rename_area(id, NO_PROJECT.into(), NO_PROJECT.into(), filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.rename_area(id, NO_PROJECT.into(), NO_PROJECT.into(), filler(len))
+            .await
+    })
 }
 
 /// `ID_HEX_BYTES`, through `User::set_repository`'s `repository` (the filler is lowercase hex) with
 /// `shown_repository` empty: at the one admitted length it passes the format check and answers NotFound.
 #[doc(hidden)]
 pub fn conformance_set_repository_repository_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.set_repository(id, NO_PROJECT.into(), filler(len), String::new()).await })
+    invalid(|svc, id| async move {
+        svc.set_repository(id, NO_PROJECT.into(), filler(len), String::new())
+            .await
+    })
 }
 
 /// `ID_HEX_BYTES`, through `User::set_repository`'s `shown_repository` with `repository` empty.
 #[doc(hidden)]
 pub fn conformance_set_repository_shown_repository_rejected(len: usize) -> bool {
-    invalid(|svc, id| async move { svc.set_repository(id, NO_PROJECT.into(), String::new(), filler(len)).await })
+    invalid(|svc, id| async move {
+        svc.set_repository(id, NO_PROJECT.into(), String::new(), filler(len))
+            .await
+    })
 }
 
 /// `Items::create_item` in `NO_PROJECT` with one field set by `set`; every other field passes its cap.
@@ -357,10 +429,38 @@ fn create_item_rejected(set: impl FnOnce(&mut CreateItem)) -> bool {
     };
     set(&mut new);
     invalid(|svc, id| async move {
-        let CreateItem { project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token } =
-            new;
-        svc.create_item(id, project, title, body, item_type, priority, flags, area, owner, delegate, on_behalf_of, model, distinct_because, claim_token)
-            .await
+        let CreateItem {
+            project,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            on_behalf_of,
+            model,
+            distinct_because,
+            claim_token,
+        } = new;
+        svc.create_item(
+            id,
+            project,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            on_behalf_of,
+            model,
+            distinct_because,
+            claim_token,
+        )
+        .await
     })
 }
 
@@ -412,7 +512,6 @@ pub fn conformance_create_item_distinct_because_rejected(len: usize) -> bool {
     create_item_rejected(|new| new.distinct_because = filler(len))
 }
 
-
 /// An item key no item has: an op past its guards answers NotFound without a statement.
 pub(super) const NO_ITEM: &str = "not-an-item";
 
@@ -436,10 +535,37 @@ fn set_fields_rejected(set: impl FnOnce(&mut SetFields)) -> bool {
     set(&mut write);
     invalid(|svc, id| async move {
         let SetFields {
-            key, expected_version, title, body, item_type, priority, flags, area, owner, delegate, clear, on_behalf_of, model,
+            key,
+            expected_version,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            clear,
+            on_behalf_of,
+            model,
         } = write;
-        svc.set_fields(id, key, expected_version, title, body, item_type, priority, flags, area, owner, delegate, clear, on_behalf_of, model)
-            .await
+        svc.set_fields(
+            id,
+            key,
+            expected_version,
+            title,
+            body,
+            item_type,
+            priority,
+            flags,
+            area,
+            owner,
+            delegate,
+            clear,
+            on_behalf_of,
+            model,
+        )
+        .await
     })
 }
 
@@ -501,8 +627,30 @@ pub(super) fn set_state_rejected(set: impl FnOnce(&mut SetState)) -> bool {
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let SetState { key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model } = write;
-        svc.set_state(id, key, expected_version, state, subject, decided_by, what, quote, on_behalf_of, model).await
+        let SetState {
+            key,
+            expected_version,
+            state,
+            subject,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        } = write;
+        svc.set_state(
+            id,
+            key,
+            expected_version,
+            state,
+            subject,
+            decided_by,
+            what,
+            quote,
+            on_behalf_of,
+            model,
+        )
+        .await
     })
 }
 
@@ -523,7 +671,6 @@ pub fn conformance_set_state_model_rejected(len: usize) -> bool {
 pub fn conformance_set_state_on_behalf_of_rejected(len: usize) -> bool {
     set_state_rejected(|write| write.on_behalf_of = filler(len))
 }
-
 
 /// `Items::comment` on `NO_ITEM` with one field set by `set`; every other field passes its cap.
 fn comment_rejected(set: impl FnOnce(&mut (String, String, String))) -> bool {
@@ -566,11 +713,20 @@ fn link_rejected(unlink: bool, set: impl FnOnce(&mut LinkWrite)) -> bool {
     };
     set(&mut write);
     invalid(|svc, id| async move {
-        let LinkWrite { key, kind, to_kind, to, on_behalf_of, model } = write;
+        let LinkWrite {
+            key,
+            kind,
+            to_kind,
+            to,
+            on_behalf_of,
+            model,
+        } = write;
         if unlink {
             svc.unlink(id, key, kind, to_kind, to, on_behalf_of, model).await
         } else {
-            svc.link(id, key, kind, to_kind, to, on_behalf_of, model).await.map(|_| ())
+            svc.link(id, key, kind, to_kind, to, on_behalf_of, model)
+                .await
+                .map(|_| ())
         }
     })
 }

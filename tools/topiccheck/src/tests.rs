@@ -96,7 +96,10 @@ fn carried_history_mismatch_is_flagged() {
 
 #[test]
 fn one_process_per_id_is_clean() {
-    let s = vec![sub("audit.a.v1", "a", 1, "audit-svc"), sub("audit.b.v1", "b", 1, "audit-svc")];
+    let s = vec![
+        sub("audit.a.v1", "a", 1, "audit-svc"),
+        sub("audit.b.v1", "b", 1, "audit-svc"),
+    ];
     assert!(host_findings(&s).is_empty());
 }
 
@@ -204,14 +207,19 @@ async fn current_tree_has_zero_unsubscribed_in_both_profiles() {
         ("Split", DeploymentProfile::Split),
     ] {
         let obs = observe(&profile).expect("observe should build every process with no I/O");
-        let subscribed: BTreeSet<(String, u32)> =
-            obs.subs.iter().map(|s| (s.topic.clone(), s.version)).collect();
+        let subscribed: BTreeSet<(String, u32)> = obs.subs.iter().map(|s| (s.topic.clone(), s.version)).collect();
         let unsub = unsubscribed(&defined, &subscribed, ALLOW_UNSUBSCRIBED);
-        assert!(unsub.is_empty(), "profile {label}: unexpected unsubscribed topics {unsub:?}");
+        assert!(
+            unsub.is_empty(),
+            "profile {label}: unexpected unsubscribed topics {unsub:?}"
+        );
         per_profile.push(subscribed);
     }
     let stale = stale_allowances(ALLOW_UNSUBSCRIBED, &per_profile);
-    assert!(stale.is_empty(), "ALLOW_UNSUBSCRIBED entries with a subscriber everywhere: {stale:?}");
+    assert!(
+        stale.is_empty(),
+        "ALLOW_UNSUBSCRIBED entries with a subscriber everywhere: {stale:?}"
+    );
 }
 
 // --- Check 5b: stale allowances (seam) ---------------------------------------
@@ -250,20 +258,28 @@ fn allowance_with_no_subscriber_anywhere_is_not_stale() {
 fn defined_topics_matches_every_define_site_on_disk() {
     let on_disk = define_sites::event_define_sites(&workspace_root());
     let drift = define_site_drift(&on_disk, &defined_topics());
-    assert!(drift.is_empty(), "defined_topics() has drifted from the define sites: {drift:#?}");
+    assert!(
+        drift.is_empty(),
+        "defined_topics() has drifted from the define sites: {drift:#?}"
+    );
 }
 
 #[test]
 fn define_site_drift_names_a_missing_and_a_stale_contract() {
-    let on_disk: BTreeSet<(String, u32)> =
-        [("a".to_string(), 1), ("b".to_string(), 2)].into_iter().collect();
+    let on_disk: BTreeSet<(String, u32)> = [("a".to_string(), 1), ("b".to_string(), 2)].into_iter().collect();
     // Green: the same pairs agree.
     assert!(define_site_drift(&on_disk, &[contract("a", 1), contract("b", 2)]).is_empty());
     // Red: b v2 is declared but not listed; c v1 is listed but not declared.
     let drift = define_site_drift(&on_disk, &[contract("a", 1), contract("c", 1)]);
     assert_eq!(drift.len(), 2, "{drift:#?}");
-    assert!(drift[0].starts_with("b v2:") && drift[0].contains("lacks it"), "{drift:#?}");
-    assert!(drift[1].starts_with("c v1:") && drift[1].contains("no `bus::define`"), "{drift:#?}");
+    assert!(
+        drift[0].starts_with("b v2:") && drift[0].contains("lacks it"),
+        "{drift:#?}"
+    );
+    assert!(
+        drift[1].starts_with("c v1:") && drift[1].contains("no `bus::define`"),
+        "{drift:#?}"
+    );
 }
 
 /// The fold `main` uses: drift alone, with no stale allowance, is a run-wide seam and
@@ -278,7 +294,10 @@ fn define_site_drift_fails_the_strict_run() {
     let drifted = run_wide_seams(&on_disk, &defs(&[("a", 1)]), &[], &per_profile);
     assert!(drifted, "a define site missing from defined_topics() must be a seam");
     assert!(fails_run(true, false, drifted, false), "--strict must fail on drift");
-    assert!(fails_run(false, true, drifted, false), "--durability-strict must fail on drift");
+    assert!(
+        fails_run(false, true, drifted, false),
+        "--durability-strict must fail on drift"
+    );
     assert!(!fails_run(false, false, drifted, false), "advisory run exits 0");
 }
 
@@ -290,12 +309,21 @@ fn stale_allowance_alone_fails_the_strict_run() {
     let per_profile = vec![contracts(&[("a", 1)]), contracts(&[("a", 1)])];
     let stale = run_wide_seams(&on_disk, &defs(&[("a", 1), ("b", 2)]), &["a"], &per_profile);
     assert!(stale, "an allowance subscribed in every profile must be a seam");
-    assert!(fails_run(false, true, stale, false), "--durability-strict must fail on it");
+    assert!(
+        fails_run(false, true, stale, false),
+        "--durability-strict must fail on it"
+    );
 }
 
 /// An advisory finding with no seam fails only `--strict`.
 #[test]
 fn advisory_finding_fails_only_the_strict_run() {
-    assert!(fails_run(true, false, false, true), "--strict must fail on an advisory finding");
-    assert!(!fails_run(false, true, false, true), "--durability-strict ignores advisories");
+    assert!(
+        fails_run(true, false, false, true),
+        "--strict must fail on an advisory finding"
+    );
+    assert!(
+        !fails_run(false, true, false, true),
+        "--durability-strict ignores advisories"
+    );
 }

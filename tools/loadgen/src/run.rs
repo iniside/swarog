@@ -16,7 +16,9 @@ use serde_json::{json, Value};
 
 use crate::drive::FrontRatio;
 use crate::fronts::DEFAULT_API_KEY;
-use crate::native::{self, CpuSet, DriveTarget, DriveTiming, Fleet, GeneratorLoad, PgConn, PgSettings, Psql, Role, ServerEnvInputs};
+use crate::native::{
+    self, CpuSet, DriveTarget, DriveTiming, Fleet, GeneratorLoad, PgConn, PgSettings, Psql, Role, ServerEnvInputs,
+};
 use crate::report;
 use crate::stats::unix_ms_now;
 
@@ -94,9 +96,11 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
     while let Some(flag) = rest.next() {
         match flag.as_str() {
             "--smoke-only" => smoke_only = true,
-            "--users" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--api-key" | "--party-hold-secs"
-            | "--server-cpu" | "--generator-cpus" | "--server-bin" | "--psql" => {
-                let value = rest.next().ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
+            "--users" | "--generators" | "--duration-secs" | "--ramp-per-sec" | "--fronts" | "--api-key"
+            | "--party-hold-secs" | "--server-cpu" | "--generator-cpus" | "--server-bin" | "--psql" => {
+                let value = rest
+                    .next()
+                    .ok_or_else(|| format!("loadgen: {flag} needs a value\nusage: {USAGE}"))?;
                 match flag.as_str() {
                     "--users" => users = Some(number(flag, value)?),
                     "--generators" => generators = Some(number(flag, value)?),
@@ -105,10 +109,16 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
                     "--party-hold-secs" => party_hold_secs = number(flag, value)?,
                     "--api-key" => api_key = value.clone(),
                     "--server-cpu" => {
-                        server_cpu = Some(value.trim().parse::<usize>().map_err(|_| format!("loadgen: --server-cpu {value:?} is not a CPU index"))?)
+                        server_cpu = Some(
+                            value
+                                .trim()
+                                .parse::<usize>()
+                                .map_err(|_| format!("loadgen: --server-cpu {value:?} is not a CPU index"))?,
+                        )
                     }
                     "--generator-cpus" => {
-                        let cpus = CpuSet::parse(value).map_err(|err| format!("loadgen: --generator-cpus {value:?}: {err}"))?;
+                        let cpus = CpuSet::parse(value)
+                            .map_err(|err| format!("loadgen: --generator-cpus {value:?}: {err}"))?;
                         if cpus.is_empty() {
                             return Err("loadgen: --generator-cpus names no CPU".to_string());
                         }
@@ -153,7 +163,10 @@ pub fn parse(args: &[String]) -> Result<RunArgs, String> {
         None => default_generators(run.users, ratio),
     };
     if run.generators > run.users {
-        return Err(format!("loadgen: --generators {} is more than --users {}", run.generators, run.users));
+        return Err(format!(
+            "loadgen: --generators {} is more than --users {}",
+            run.generators, run.users
+        ));
     }
     run.ramp_per_sec = match ramp {
         Some(rate) => positive("--ramp-per-sec", Some(rate))?,
@@ -180,14 +193,19 @@ raise --ramp-per-sec or --duration-secs",
 }
 
 fn number(flag: &str, value: &str) -> Result<u64, String> {
-    value.trim().parse().map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
+    value
+        .trim()
+        .parse()
+        .map_err(|_| format!("loadgen: {flag} {value:?} is not a whole number"))
 }
 
 fn positive(flag: &str, value: Option<u64>) -> Result<u64, String> {
     match value {
         Some(value) if value > 0 => Ok(value),
         Some(_) => Err(format!("loadgen: {flag} must be positive")),
-        None => Err(format!("loadgen: {flag} is required without --smoke-only\nusage: {USAGE}")),
+        None => Err(format!(
+            "loadgen: {flag} is required without --smoke-only\nusage: {USAGE}"
+        )),
     }
 }
 
@@ -209,7 +227,11 @@ pub fn live_blockers(listing: &str, windows: bool) -> Vec<String> {
         .lines()
         .filter_map(|line| {
             let line = line.trim();
-            let image = if windows { line.trim_start_matches('"').split('"').next()? } else { line.rsplit('/').next()? };
+            let image = if windows {
+                line.trim_start_matches('"').split('"').next()?
+            } else {
+                line.rsplit('/').next()?
+            };
             let image = image.trim().to_ascii_lowercase();
             let image = image.strip_suffix(".exe").unwrap_or(&image).to_string();
             BLOCKERS.contains(&image.as_str()).then_some(image)
@@ -232,9 +254,13 @@ pub fn utc_stamp(secs: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
-
 
 /// One phase before the load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,16 +274,31 @@ pub enum Setup {
 /// A normal run takes the baseline after the smoke, so smoke traffic and its cold-cache calls (`max_ms` is not a
 /// delta) stay out of the report. With --smoke-only the smoke is the measured traffic, so the baseline comes first.
 pub fn setup_order(smoke_only: bool) -> [Setup; 2] {
-    if smoke_only { [Setup::Baseline, Setup::Smoke] } else { [Setup::Smoke, Setup::Baseline] }
+    if smoke_only {
+        [Setup::Baseline, Setup::Smoke]
+    } else {
+        [Setup::Smoke, Setup::Baseline]
+    }
 }
 
 pub fn redact(environment: &Value) -> Value {
-    let Some(entries) = environment.as_object() else { return environment.clone() };
+    let Some(entries) = environment.as_object() else {
+        return environment.clone();
+    };
     let redacted = entries
         .iter()
         .map(|(key, value)| {
-            let secret = ["PASSWORD", "SECRET", "KEK", "DATABASE_URL"].iter().any(|marker| key.contains(marker));
-            (key.clone(), if secret && !value.is_null() { Value::String("<redacted>".to_string()) } else { value.clone() })
+            let secret = ["PASSWORD", "SECRET", "KEK", "DATABASE_URL"]
+                .iter()
+                .any(|marker| key.contains(marker));
+            (
+                key.clone(),
+                if secret && !value.is_null() {
+                    Value::String("<redacted>".to_string())
+                } else {
+                    value.clone()
+                },
+            )
         })
         .collect();
     Value::Object(redacted)
@@ -274,15 +315,25 @@ pub struct CpuPlan {
 
 /// The CPU layout of a run on a host whose loadgen may use `logical`: `--server-cpu` or the highest logical CPU, and
 /// `--generator-cpus` or every logical CPU off the server's core. The sets are disjoint and inside `logical`.
-pub fn plan_cpus(args: &RunArgs, logical: &CpuSet, siblings: impl Fn(usize) -> std::io::Result<CpuSet>) -> Result<CpuPlan, String> {
+pub fn plan_cpus(
+    args: &RunArgs,
+    logical: &CpuSet,
+    siblings: impl Fn(usize) -> std::io::Result<CpuSet>,
+) -> Result<CpuPlan, String> {
     let server = match args.server_cpu {
         Some(cpu) => cpu,
-        None => logical.iter().last().ok_or_else(|| "loadgen run: loadgen may run on no CPU".to_string())?,
+        None => logical
+            .iter()
+            .last()
+            .ok_or_else(|| "loadgen run: loadgen may run on no CPU".to_string())?,
     };
     if !logical.contains(server) {
-        return Err(format!("loadgen run: --server-cpu {server} is not one of loadgen's CPUs {logical}"));
+        return Err(format!(
+            "loadgen run: --server-cpu {server} is not one of loadgen's CPUs {logical}"
+        ));
     }
-    let server_siblings = siblings(server).map_err(|err| format!("loadgen run: read the SMT siblings of CPU {server}: {err}"))?;
+    let server_siblings =
+        siblings(server).map_err(|err| format!("loadgen run: read the SMT siblings of CPU {server}: {err}"))?;
     let generators = match &args.generator_cpus {
         Some(list) => CpuSet::parse(list).map_err(|err| format!("loadgen run: --generator-cpus {list:?}: {err}"))?,
         None => logical.difference(&server_siblings),
@@ -291,12 +342,20 @@ pub fn plan_cpus(args: &RunArgs, logical: &CpuSet, siblings: impl Fn(usize) -> s
         return Err(format!("loadgen run: no CPU is left for the generators off the server's core {server_siblings}; name them with --generator-cpus"));
     }
     if !generators.is_subset(logical) {
-        return Err(format!("loadgen run: --generator-cpus {generators} is not inside loadgen's CPUs {logical}"));
+        return Err(format!(
+            "loadgen run: --generator-cpus {generators} is not inside loadgen's CPUs {logical}"
+        ));
     }
     if generators.contains(server) {
-        return Err(format!("loadgen run: --generator-cpus {generators} includes the server CPU {server}"));
+        return Err(format!(
+            "loadgen run: --generator-cpus {generators} includes the server CPU {server}"
+        ));
     }
-    Ok(CpuPlan { server, server_siblings, generators })
+    Ok(CpuPlan {
+        server,
+        server_siblings,
+        generators,
+    })
 }
 
 /// The server's HTTP port: `LOADGEN_HTTP_PORT`, else 18080.
@@ -326,7 +385,11 @@ pub fn port_guard(http_port: u16, quic_port: u16) -> Result<(), String> {
     };
     let http = SocketAddr::from((Ipv4Addr::LOCALHOST, http_port));
     if TcpStream::connect_timeout(&http, Duration::from_secs(1)).is_ok() {
-        return Err(taken("TCP", http_port, "something accepts connections on it".to_string()));
+        return Err(taken(
+            "TCP",
+            http_port,
+            "something accepts connections on it".to_string(),
+        ));
     }
     TcpListener::bind(http).map_err(|err| taken("TCP", http_port, err.to_string()))?;
     UdpSocket::bind((Ipv4Addr::LOCALHOST, quic_port)).map_err(|err| taken("UDP", quic_port, err.to_string()))?;
@@ -341,21 +404,36 @@ struct Http {
 
 impl Http {
     fn new(port: u16) -> Result<Http, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|err| format!("loadgen run: start the runtime: {err}"))?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|err| format!("loadgen run: start the runtime: {err}"))?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|err| format!("loadgen run: build the HTTP client: {err}"))?;
-        Ok(Http { runtime, client, base: format!("http://127.0.0.1:{port}") })
+        Ok(Http {
+            runtime,
+            client,
+            base: format!("http://127.0.0.1:{port}"),
+        })
     }
 
     fn get(&self, path: &str) -> Result<(u16, String), String> {
         let url = format!("{}{path}", self.base);
         self.runtime.block_on(async {
-            let response = self.client.get(&url).send().await.map_err(|err| format!("GET {url}: {err}"))?;
+            let response = self
+                .client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|err| format!("GET {url}: {err}"))?;
             let status = response.status().as_u16();
-            let body = response.text().await.map_err(|err| format!("GET {url}: read the body: {err}"))?;
+            let body = response
+                .text()
+                .await
+                .map_err(|err| format!("GET {url}: read the body: {err}"))?;
             Ok((status, body))
         })
     }
@@ -378,7 +456,10 @@ impl Http {
             };
             alive()?;
             if start.elapsed() >= READY_TIMEOUT {
-                return Err(format!("loadgen run: /readyz did not answer 200 within {}s; last: {last}", READY_TIMEOUT.as_secs()));
+                return Err(format!(
+                    "loadgen run: /readyz did not answer 200 within {}s; last: {last}",
+                    READY_TIMEOUT.as_secs()
+                ));
             }
             std::thread::sleep(Duration::from_secs(1));
         }
@@ -418,13 +499,19 @@ fn refuse_live_toolchain() -> Result<(), String> {
     }
     .map_err(|err| format!("loadgen run: read the process list: {err}"))?;
     if !output.status.success() {
-        return Err(format!("loadgen run: the process list command exited with {}", output.status));
+        return Err(format!(
+            "loadgen run: the process list command exited with {}",
+            output.status
+        ));
     }
     let live = live_blockers(&String::from_utf8_lossy(&output.stdout), windows);
     if live.is_empty() {
         Ok(())
     } else {
-        Err(format!("loadgen run: {} is running; one rollout at a time, so wait until it ends", live.join(", ")))
+        Err(format!(
+            "loadgen run: {} is running; one rollout at a time, so wait until it ends",
+            live.join(", ")
+        ))
     }
 }
 
@@ -435,13 +522,23 @@ fn ensure_ca(dir: &Path) -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|err| format!("loadgen run: create {}: {err}", dir.display()))?;
-    let path = |path: &Path| path.to_str().map(str::to_string).ok_or_else(|| format!("loadgen run: {} is not UTF-8", path.display()));
+    let path = |path: &Path| {
+        path.to_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("loadgen run: {} is not UTF-8", path.display()))
+    };
     let ca = edge::DevCA::generate().map_err(|err| format!("loadgen run: mint the dev CA: {err}"))?;
-    ca.write_pem(&path(&cert)?, &path(&key)?).map_err(|err| format!("loadgen run: write the dev CA in {}: {err}", dir.display()))
+    ca.write_pem(&path(&cert)?, &path(&key)?)
+        .map_err(|err| format!("loadgen run: write the dev CA in {}: {err}", dir.display()))
 }
 
 fn now_stamp() -> String {
-    utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs()).unwrap_or_default())
+    utc_stamp(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default(),
+    )
 }
 
 fn rename_free(from: &Path, parent: &Path, name: &str) -> Result<PathBuf, String> {
@@ -451,7 +548,8 @@ fn rename_free(from: &Path, parent: &Path, name: &str) -> Result<PathBuf, String
         target = parent.join(format!("{name}-{attempt}"));
         attempt += 1;
     }
-    std::fs::rename(from, &target).map_err(|err| format!("loadgen run: move {} to {}: {err}", from.display(), target.display()))?;
+    std::fs::rename(from, &target)
+        .map_err(|err| format!("loadgen run: move {} to {}: {err}", from.display(), target.display()))?;
     Ok(target)
 }
 
@@ -465,22 +563,26 @@ fn prepare_current(current: &Path, out_root: &Path) -> Result<(), String> {
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(value).map_err(|err| format!("loadgen run: encode {}: {err}", path.display()))?;
+    let text =
+        serde_json::to_string_pretty(value).map_err(|err| format!("loadgen run: encode {}: {err}", path.display()))?;
     std::fs::write(path, text).map_err(|err| format!("loadgen run: write {}: {err}", path.display()))
 }
 
 fn snapshot(pg: &Psql, http: &Http, dir: &Path, phase: &str) -> Result<Value, String> {
     let metrics = http.metrics()?;
-    std::fs::write(dir.join(format!("metrics-{phase}.txt")), metrics).map_err(|err| format!("loadgen run: write metrics-{phase}.txt: {err}"))?;
+    std::fs::write(dir.join(format!("metrics-{phase}.txt")), metrics)
+        .map_err(|err| format!("loadgen run: write metrics-{phase}.txt: {err}"))?;
     let snapshot = pg.query(PG_SNAPSHOT_SQL)?;
-    let snapshot: Value = serde_json::from_str(snapshot.trim()).map_err(|err| format!("loadgen run: the pg snapshot is not JSON: {err}"))?;
+    let snapshot: Value = serde_json::from_str(snapshot.trim())
+        .map_err(|err| format!("loadgen run: the pg snapshot is not JSON: {err}"))?;
     write_json(&dir.join(format!("pg-{phase}.json")), &snapshot)?;
     Ok(snapshot)
 }
 
 /// Appends this tick's backend wait counts, stamped with the seconds since the drive started.
 fn sample_waits(pg: &Psql, at: f64, out: &mut File) -> Result<(), String> {
-    let rows: Value = serde_json::from_str(pg.query(PG_WAIT_SQL)?.trim()).map_err(|err| format!("loadgen run: the wait sample is not JSON: {err}"))?;
+    let rows: Value = serde_json::from_str(pg.query(PG_WAIT_SQL)?.trim())
+        .map_err(|err| format!("loadgen run: the wait sample is not JSON: {err}"))?;
     append_line(out, &json!({"t": at, "rows": rows}))
 }
 
@@ -511,7 +613,6 @@ fn append_line(file: &mut std::fs::File, value: &Value) -> Result<(), String> {
     writeln!(file, "{value}").map_err(|err| format!("loadgen run: append a sample: {err}"))
 }
 
-
 fn sample_metrics(http: &Http, out: &mut std::fs::File) -> Result<(), String> {
     let requests = report::counter_sum(&report::parse_prometheus(&http.metrics()?), report::HTTP_REQUESTS);
     let mut sample = serde_json::Map::new();
@@ -521,15 +622,23 @@ fn sample_metrics(http: &Http, out: &mut std::fs::File) -> Result<(), String> {
 }
 
 fn open_append(path: &Path) -> Result<std::fs::File, String> {
-    OpenOptions::new().create(true).append(true).open(path).map_err(|err| format!("loadgen run: open {}: {err}", path.display()))
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|err| format!("loadgen run: open {}: {err}", path.display()))
 }
 
 fn finish(dir: &Path) -> Result<PathBuf, String> {
     let report = report::load(dir)?;
     write_json(&dir.join("report.json"), &report)?;
-    let title = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let title = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let markdown = dir.join("report.md");
-    std::fs::write(&markdown, report::markdown(&title, &report)).map_err(|err| format!("loadgen run: write {}: {err}", markdown.display()))?;
+    std::fs::write(&markdown, report::markdown(&title, &report))
+        .map_err(|err| format!("loadgen run: write {}: {err}", markdown.display()))?;
     Ok(markdown)
 }
 
@@ -537,7 +646,10 @@ fn finish(dir: &Path) -> Result<PathBuf, String> {
 pub fn server_binary(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> {
     let path = match explicit {
         Some(path) => root.join(path),
-        None => root.join("target").join("release").join(format!("server{}", std::env::consts::EXE_SUFFIX)),
+        None => root
+            .join("target")
+            .join("release")
+            .join(format!("server{}", std::env::consts::EXE_SUFFIX)),
     };
     if path.is_file() {
         Ok(path)
@@ -548,13 +660,22 @@ pub fn server_binary(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, St
 
 /// `config.json`'s record of one binary: its path and modification time.
 fn binary_json(path: &Path) -> Value {
-    let mtime = std::fs::metadata(path).and_then(|meta| meta.modified()).ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map(|at| at.as_secs());
+    let mtime = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map(|at| at.as_secs());
     json!({"path": path.display().to_string(), "mtime_unix": mtime, "mtime_utc": mtime.map(utc_stamp)})
 }
 
 /// The commit checked out at `root`, or why it could not be read.
 fn git_head(root: &Path) -> String {
-    match Command::new("git").args(["rev-parse", "HEAD"]).current_dir(root).stdin(Stdio::null()).output() {
+    match Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+    {
         Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).trim().to_string(),
         Ok(output) => format!("unknown: git rev-parse HEAD exited with {}", output.status),
         Err(err) => format!("unknown: start git: {err}"),
@@ -565,7 +686,9 @@ fn git_head(root: &Path) -> String {
 fn udp_buffers() -> Value {
     if cfg!(target_os = "linux") {
         let read = |name: &str| {
-            std::fs::read_to_string(format!("/proc/sys/net/core/{name}")).map(|text| text.trim().to_string()).unwrap_or_else(|err| format!("unread: {err}"))
+            std::fs::read_to_string(format!("/proc/sys/net/core/{name}"))
+                .map(|text| text.trim().to_string())
+                .unwrap_or_else(|err| format!("unread: {err}"))
         };
         json!({"rmem_max": read("rmem_max"), "wmem_max": read("wmem_max")})
     } else {
@@ -592,7 +715,11 @@ pub struct RunConfig<'a> {
 /// `config.json`: the run's arguments, the CPU layout (`stack`), the binaries and the commit, the worker threads,
 /// what the Postgres preflight read and the server's env with its secrets redacted.
 pub fn config_json(config: &RunConfig) -> Value {
-    let env: serde_json::Map<String, Value> = config.server_env.iter().map(|(key, value)| (key.to_string(), Value::String(value.clone()))).collect();
+    let env: serde_json::Map<String, Value> = config
+        .server_env
+        .iter()
+        .map(|(key, value)| (key.to_string(), Value::String(value.clone())))
+        .collect();
     json!({
         "args": config.args,
         "stack": {
@@ -618,7 +745,10 @@ fn logged(mut command: Command, root: &Path, dir: &Path, name: &str) -> Result<C
         let path = dir.join(format!("{name}.{suffix}.txt"));
         File::create(&path).map_err(|err| format!("loadgen run: create {}: {err}", path.display()))
     };
-    command.current_dir(root).stdout(open("stdout")?).stderr(open("stderr")?);
+    command
+        .current_dir(root)
+        .stdout(open("stdout")?)
+        .stderr(open("stderr")?);
     Ok(command)
 }
 
@@ -626,10 +756,16 @@ fn logged(mut command: Command, root: &Path, dir: &Path, name: &str) -> Result<C
 fn server_command(program: &Path, env: &[(&'static str, String)], root: &Path, dir: &Path) -> Result<Command, String> {
     let path = dir.join(SERVER_LOG);
     let log = File::create(&path).map_err(|err| format!("loadgen run: create {}: {err}", path.display()))?;
-    let log_err = log.try_clone().map_err(|err| format!("loadgen run: share {}: {err}", path.display()))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|err| format!("loadgen run: share {}: {err}", path.display()))?;
     let mut command = Command::new(program);
     native::set_child_env(&mut command, env);
-    command.current_dir(root).stdin(Stdio::null()).stdout(log).stderr(log_err);
+    command
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(log_err);
     Ok(command)
 }
 
@@ -637,7 +773,10 @@ fn server_command(program: &Path, env: &[(&'static str, String)], root: &Path, d
 fn server_alive(fleet: &mut Fleet, log: &Path, when: &str) -> Result<(), String> {
     match fleet.server_exit()? {
         None => Ok(()),
-        Some(status) => Err(format!("loadgen run: the server exited ({status}) {when}; see {}", log.display())),
+        Some(status) => Err(format!(
+            "loadgen run: the server exited ({status}) {when}; see {}",
+            log.display()
+        )),
     }
 }
 
@@ -657,7 +796,10 @@ fn smoke_failed(status: impl fmt::Display, server_exit: Option<impl fmt::Display
 pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let root = std::env::current_dir().map_err(|err| format!("loadgen run: read the working directory: {err}"))?;
     if !root.join("Cargo.toml").is_file() {
-        return Err(format!("loadgen run: start it from the repo root; Cargo.toml is missing in {}", root.display()));
+        return Err(format!(
+            "loadgen run: start it from the repo root; Cargo.toml is missing in {}",
+            root.display()
+        ));
     }
     let out_root = root.join("run").join("loadgen");
     std::fs::create_dir_all(&out_root).map_err(|err| format!("loadgen run: create {}: {err}", out_root.display()))?;
@@ -668,10 +810,14 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     let (ca_cert, ca_key) = (ca_dir.join("edge-ca.crt"), ca_dir.join("edge-ca.key"));
     let http_port = http_port(std::env::var(HTTP_PORT_VAR).ok().as_deref())?;
     let server_bin = server_binary(&root, args.server_bin.as_deref())?;
-    let loadgen_bin = std::env::current_exe().map_err(|err| format!("loadgen run: find loadgen's own binary: {err}"))?;
+    let loadgen_bin =
+        std::env::current_exe().map_err(|err| format!("loadgen run: find loadgen's own binary: {err}"))?;
     let logical = native::logical_cpus().map_err(|err| format!("loadgen run: read loadgen's CPUs: {err}"))?;
     let cpus = plan_cpus(args, &logical, native::core_siblings)?;
-    let dsn = std::env::var(native::PG_DSN_VAR).ok().filter(|dsn| !dsn.trim().is_empty()).unwrap_or_else(|| native::DEFAULT_PG_DSN.to_string());
+    let dsn = std::env::var(native::PG_DSN_VAR)
+        .ok()
+        .filter(|dsn| !dsn.trim().is_empty())
+        .unwrap_or_else(|| native::DEFAULT_PG_DSN.to_string());
     let conn = PgConn::parse(&dsn)?;
     let database_url = conn.server_database_url()?;
     let psql = native::find_psql(args.psql.as_deref())?;
@@ -680,24 +826,48 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     port_guard(http_port, quic_port()?)?;
     let current = out_root.join("current");
     prepare_current(&current, &out_root)?;
-    let server_env = native::server_env(&ServerEnvInputs { database_url: &database_url, http_port, ca_cert: &ca_cert, ca_key: &ca_key })?;
+    let server_env = native::server_env(&ServerEnvInputs {
+        database_url: &database_url,
+        http_port,
+        ca_cert: &ca_cert,
+        ca_key: &ca_key,
+    })?;
     let server_log = current.join(SERVER_LOG);
 
     let mut fleet = Fleet::new()?;
-    let server = fleet.spawn(Role::Server, "server", server_command(&server_bin, &server_env, &root, &current)?, &CpuSet::single(cpus.server))?;
+    let server = fleet.spawn(
+        Role::Server,
+        "server",
+        server_command(&server_bin, &server_env, &root, &current)?,
+        &CpuSet::single(cpus.server),
+    )?;
     let http = Http::new(http_port)?;
     http.wait_ready(|| server_alive(&mut fleet, &server_log, "before /readyz answered 200"))?;
     // A 200 from a server this run did not start would pass /readyz; the port guard and this check rule that out.
     server_alive(&mut fleet, &server_log, "after /readyz answered 200")?;
 
-    let target = DriveTarget { http_port, ca: ca_cert.clone(), fronts: args.fronts.clone(), api_key: args.api_key.clone() };
+    let target = DriveTarget {
+        http_port,
+        ca: ca_cert.clone(),
+        fronts: args.fronts.clone(),
+        api_key: args.api_key.clone(),
+    };
     let head = git_head(&root);
     let mut before_pg = Value::Null;
-    let smoke_dir = if args.smoke_only { current.clone() } else { current.join("smoke") };
+    let smoke_dir = if args.smoke_only {
+        current.clone()
+    } else {
+        current.join("smoke")
+    };
     for setup in setup_order(args.smoke_only) {
         match setup {
             Setup::Smoke => {
-                let smoke = logged(native::smoke_command(&loadgen_bin, &target, &smoke_dir), &root, &current, "smoke")?;
+                let smoke = logged(
+                    native::smoke_command(&loadgen_bin, &target, &smoke_dir),
+                    &root,
+                    &current,
+                    "smoke",
+                )?;
                 let spawned = fleet.spawn(Role::Smoke, "smoke", smoke, &cpus.generators)?;
                 let config = RunConfig {
                     args,
@@ -743,14 +913,23 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
         };
         for index in 0..args.generators {
             let name = format!("gen-{index}");
-            let command = logged(native::generator_command(&loadgen_bin, &target, load, &current), &root, &current, &name)?;
+            let command = logged(
+                native::generator_command(&loadgen_bin, &target, load, &current),
+                &root,
+                &current,
+                &name,
+            )?;
             fleet.spawn(Role::Generator, &name, command, &cpus.generators)?;
         }
         let outcome = {
             let mut stats = open_append(&current.join(report::PROCESS_STATS_FILE))?;
             let mut samples = open_append(&current.join("metrics-samples.jsonl"))?;
             let mut waits = open_append(&current.join("wait-samples.jsonl"))?;
-            let timing = DriveTiming { duration: Duration::from_secs(args.duration_secs), drain_grace: DRAIN_GRACE, sample_every: SAMPLE_EVERY };
+            let timing = DriveTiming {
+                duration: Duration::from_secs(args.duration_secs),
+                drain_grace: DRAIN_GRACE,
+                sample_every: SAMPLE_EVERY,
+            };
             fleet.drive(timing, &mut stats, |elapsed| {
                 if let Err(err) = sample_metrics(&http, &mut samples) {
                     eprintln!("{err}");
@@ -777,7 +956,10 @@ pub fn execute(args: &RunArgs) -> Result<PathBuf, String> {
     }
     write_json(&current.join("generators.json"), &exits)?;
     for exit in exits.iter().filter(|exit| exit.exit_code != Some(0)) {
-        eprintln!("loadgen run: generator {} ended {} with exit code {:?}", exit.name, exit.state, exit.exit_code);
+        eprintln!(
+            "loadgen run: generator {} ended {} with exit code {:?}",
+            exit.name, exit.state, exit.exit_code
+        );
     }
     drop(fleet);
     let dir = rename_free(&current, &out_root, &now_stamp())?;

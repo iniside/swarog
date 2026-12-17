@@ -27,7 +27,9 @@ fn main() {
     });
 
     if manifests.is_empty() {
-        println!("admincheck: 0 control-plane manifests — no monolith module contributes to controlplane::PROVIDER_SLOT");
+        println!(
+            "admincheck: 0 control-plane manifests — no monolith module contributes to controlplane::PROVIDER_SLOT"
+        );
     } else {
         let mut modules: Vec<&str> = manifests.iter().map(|m| m.module.as_str()).collect();
         modules.sort_unstable();
@@ -38,11 +40,10 @@ fn main() {
         );
     }
 
-    let split = checkmodules::control_planes(&checkmodules::DeploymentProfile::Split)
-        .unwrap_or_else(|error| {
-            eprintln!("admincheck: build the split processes: {error:#}");
-            std::process::exit(1);
-        });
+    let split = checkmodules::control_planes(&checkmodules::DeploymentProfile::Split).unwrap_or_else(|error| {
+        eprintln!("admincheck: build the split processes: {error:#}");
+        std::process::exit(1);
+    });
     let hosts: Vec<String> = split
         .iter()
         .filter(|p| !p.manifests.is_empty())

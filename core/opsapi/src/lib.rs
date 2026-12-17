@@ -491,8 +491,7 @@ pub type PathArgs = HashMap<String, String>;
 /// wire request both LocalBackend (which the generated invoker deserialises) and
 /// RemoteBackend (which relays them over the edge) consume — Local == Remote by
 /// construction.
-pub type DecodeFn =
-    Arc<dyn Fn(Option<&[u8]>, &PathArgs) -> Result<Vec<u8>, Error> + Send + Sync>;
+pub type DecodeFn = Arc<dyn Fn(Option<&[u8]>, &PathArgs) -> Result<Vec<u8>, Error> + Send + Sync>;
 
 /// Reduces a WIRE RESPONSE PAYLOAD (the `{status, err, <domain>}` envelope the
 /// `#[rpc]` macro emits) to the EXTERNAL HTTP body plus the operation [`Status`].
@@ -507,8 +506,7 @@ pub type EncodeFn = Arc<dyn Fn(&[u8]) -> Result<(Option<Vec<u8>>, Status), Error
 /// RESPONSE PAYLOAD. A dispatch/transport failure is an `Err(Error)` carrying a
 /// [`Status`]. Bytes-based twin of Go's `LocalInvoker func(ctx, req, resp any)`
 /// (see the crate-level "Bytes, not any" note).
-pub type LocalInvoker =
-    Arc<dyn Fn(Identity, Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>, Error>> + Send + Sync>;
+pub type LocalInvoker = Arc<dyn Fn(Identity, Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>, Error>> + Send + Sync>;
 
 /// Pairs an operation's method name with its in-process invoker. Kept SEPARATE from
 /// [`Operation`] (pure comparable data) so `Operation` stays comparable while the

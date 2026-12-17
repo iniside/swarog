@@ -43,7 +43,11 @@ tokio::task_local! {
 
 /// `count` as a badge: "100+" past [`COUNT_CAP`].
 fn capped(count: usize) -> String {
-    if count > COUNT_CAP { format!("{COUNT_CAP}+") } else { count.to_string() }
+    if count > COUNT_CAP {
+        format!("{COUNT_CAP}+")
+    } else {
+        count.to_string()
+    }
 }
 
 /// The three counts of `session`'s user, read together.
@@ -51,17 +55,37 @@ async fn read(portal: &Portal, session: &Session) -> ShellCounts {
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
     let me = session.user_id.as_str();
-    let asked = ListFilter { state: "open", reviewer_id: me, ..ListFilter::default() };
-    let mine = ListFilter { state: "open", author_id: me, ..ListFilter::default() };
+    let asked = ListFilter {
+        state: "open",
+        reviewer_id: me,
+        ..ListFilter::default()
+    };
+    let mine = ListFilter {
+        state: "open",
+        author_id: me,
+        ..ListFilter::default()
+    };
     // One row of each list: its counts carry the total. One page of locks: a next cursor says there are more.
     let (asked, mine, locks) = tokio::join!(
-        within(COUNT_BUDGET, "the shell's review requested count", review.list(&asked, "", 1)),
+        within(
+            COUNT_BUDGET,
+            "the shell's review requested count",
+            review.list(&asked, "", 1)
+        ),
         within(COUNT_BUDGET, "the shell's mine count", review.list(&mine, "", 1)),
-        within(COUNT_BUDGET, "the shell's my locks count", portal.gateway.my_locks(&token, "", COUNT_CAP as u32)),
+        within(
+            COUNT_BUDGET,
+            "the shell's my locks count",
+            portal.gateway.my_locks(&token, "", COUNT_CAP as u32)
+        ),
     );
     let open = |page: crate::gateway::review::MergeRequestPage| capped(usize::try_from(page.counts.open).unwrap_or(0));
     let locks = locks.and_then(|page| held(page.locks.len(), !page.next.is_empty()));
-    ShellCounts { review: asked.map(open), mine: mine.map(open), locks }
+    ShellCounts {
+        review: asked.map(open),
+        mine: mine.map(open),
+        locks,
+    }
 }
 
 /// The My locks badge of one page of `count` locks, `more` when lorehub holds more past it: "3", "3+", "100+"; none for an

@@ -48,7 +48,9 @@ pub fn conformance_lookup_key_rejected(len: usize) -> bool {
         .expect("current-thread runtime");
     let svc = {
         let _guard = rt.enter();
-        Service { store: Store { pool: dead_pool() } }
+        Service {
+            store: Store { pool: dead_pool() },
+        }
     };
     matches!(rt.block_on(svc.lookup_key("a".repeat(len))), Ok(None))
 }
@@ -68,7 +70,9 @@ pub fn conformance_cp_invoke_input_rejected(len: usize) -> bool {
         .expect("current-thread runtime");
     let admin = {
         let _guard = rt.enter();
-        ApiKeysAdmin::new(Arc::new(Service { store: Store { pool: dead_pool() } }))
+        ApiKeysAdmin::new(Arc::new(Service {
+            store: Store { pool: dead_pool() },
+        }))
     };
     let input = BTreeMap::from([
         (FIELD_NAME.to_string(), "conformance-key".to_string()),

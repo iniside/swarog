@@ -22,7 +22,10 @@ pub(crate) fn role_decls() -> Vec<RoleDecl> {
         name: name.to_string(),
         actions: actions.iter().map(|action| action.to_string()).collect(),
     };
-    let mut roles: Vec<RoleDecl> = DEFAULT_ROLES.iter().map(|(name, actions)| role(name, actions)).collect();
+    let mut roles: Vec<RoleDecl> = DEFAULT_ROLES
+        .iter()
+        .map(|(name, actions)| role(name, actions))
+        .collect();
     roles.push(role(PROJECT_CREATOR_ROLE, &[CREATE_PROJECT]));
     roles
 }
@@ -32,7 +35,9 @@ pub(crate) struct CatalogState(Mutex<Result<(), String>>);
 
 impl CatalogState {
     pub(crate) fn new() -> CatalogState {
-        CatalogState(Mutex::new(Err("tracker resource kind and roles not declared yet".into())))
+        CatalogState(Mutex::new(Err(
+            "tracker resource kind and roles not declared yet".into()
+        )))
     }
 
     pub(crate) fn get(&self) -> Result<(), String> {
@@ -64,14 +69,24 @@ where
     let roles = role_decls();
     let mut backoff = FIRST_BACKOFF;
     loop {
-        let declared = match catalog.declare_kind(AUTHZ_KIND.into(), OWNER.into(), actions.clone()).await {
-            Ok(()) => catalog.declare_roles(AUTHZ_KIND.into(), OWNER.into(), roles.clone()).await,
+        let declared = match catalog
+            .declare_kind(AUTHZ_KIND.into(), OWNER.into(), actions.clone())
+            .await
+        {
+            Ok(()) => {
+                catalog
+                    .declare_roles(AUTHZ_KIND.into(), OWNER.into(), roles.clone())
+                    .await
+            }
             Err(e) => Err(e),
         };
         match declared {
             Ok(()) => {
                 state.set(Ok(()));
-                tracing::info!(kind = AUTHZ_KIND, "tracker: resource kind and roles declared with authz");
+                tracing::info!(
+                    kind = AUTHZ_KIND,
+                    "tracker: resource kind and roles declared with authz"
+                );
                 return;
             }
             Err(e) => {

@@ -47,11 +47,19 @@ impl Drop for ServerProcess {
 }
 
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("probe tcp port").local_addr().expect("tcp local addr").port()
+    TcpListener::bind("127.0.0.1:0")
+        .expect("probe tcp port")
+        .local_addr()
+        .expect("tcp local addr")
+        .port()
 }
 
 fn free_udp_port() -> u16 {
-    std::net::UdpSocket::bind("127.0.0.1:0").expect("probe udp port").local_addr().expect("udp local addr").port()
+    std::net::UdpSocket::bind("127.0.0.1:0")
+        .expect("probe udp port")
+        .local_addr()
+        .expect("udp local addr")
+        .port()
 }
 
 fn nanos() -> u128 {
@@ -119,7 +127,10 @@ async fn wait_ready(server: &mut ServerProcess, http: &reqwest::Client, origin: 
     let deadline = Instant::now() + BOOT_HANG_GUARD;
     loop {
         if let Some(exit) = server.child.try_wait().expect("poll server child") {
-            panic!("server exited before it was ready ({exit}); log:\n{}", server.log_text());
+            panic!(
+                "server exited before it was ready ({exit}); log:\n{}",
+                server.log_text()
+            );
         }
         let last = match http.get(format!("{origin}/readyz")).send().await {
             Ok(resp) if resp.status().is_success() => return,
@@ -127,7 +138,10 @@ async fn wait_ready(server: &mut ServerProcess, http: &reqwest::Client, origin: 
             Err(e) => e.to_string(),
         };
         if Instant::now() >= deadline {
-            panic!("{origin}/readyz not 200 within {BOOT_HANG_GUARD:?} (last: {last}); log:\n{}", server.log_text());
+            panic!(
+                "{origin}/readyz not 200 within {BOOT_HANG_GUARD:?} (last: {last}); log:\n{}",
+                server.log_text()
+            );
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -178,15 +192,24 @@ impl Cli {
             .unwrap_or_else(|e| panic!("run {}: {e}", self.bin.display()));
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let json = serde_json::from_str(stdout.trim())
-            .unwrap_or_else(|e| panic!("tracker {args:?}: stdout is not one JSON document ({e}): {stdout:?}; stderr: {stderr}"));
-        Ran { code: output.status.code().unwrap_or(-1), json, stderr }
+        let json = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+            panic!("tracker {args:?}: stdout is not one JSON document ({e}): {stdout:?}; stderr: {stderr}")
+        });
+        Ran {
+            code: output.status.code().unwrap_or(-1),
+            json,
+            stderr,
+        }
     }
 
     /// Runs and expects exit `code`.
     fn expect(&self, code: i32, args: &[&str]) -> Value {
         let ran = self.run(args);
-        assert_eq!(ran.code, code, "tracker {args:?}: exit {} (want {code}); stdout {}; stderr {}", ran.code, ran.json, ran.stderr);
+        assert_eq!(
+            ran.code, code,
+            "tracker {args:?}: exit {} (want {code}); stdout {}; stderr {}",
+            ran.code, ran.json, ran.stderr
+        );
         ran.json
     }
 
@@ -204,7 +227,10 @@ impl Cli {
 }
 
 fn str_of<'a>(value: &'a Value, path: &str) -> &'a str {
-    value.pointer(path).and_then(Value::as_str).unwrap_or_else(|| panic!("no string at {path} in {value}"))
+    value
+        .pointer(path)
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("no string at {path} in {value}"))
 }
 
 /// The parent's global `project-creator` role on `tracker`, as `authzctl grant-global` writes a
@@ -224,7 +250,10 @@ async fn grant_project_creator(pool: &PgPool, user: &str, server: &ServerProcess
         match done {
             Ok(_) => return,
             Err(e) if Instant::now() >= deadline => {
-                panic!("no tracker project-creator role within {DECLARE_HANG_GUARD:?} ({e}); log:\n{}", server.log_text())
+                panic!(
+                    "no tracker project-creator role within {DECLARE_HANG_GUARD:?} ({e}); log:\n{}",
+                    server.log_text()
+                )
             }
             Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
         }
@@ -237,7 +266,11 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     let bin = PathBuf::from(std::env::var("TRACKER_CLI_BIN").unwrap_or_else(|_| {
         panic!("TRACKER_CLI_BIN is unset: run `cargo build -p tracker-cli` and set it to target/debug/tracker(.exe)")
     }));
-    assert!(bin.is_file(), "TRACKER_CLI_BIN={} is no file: run `cargo build -p tracker-cli`", bin.display());
+    assert!(
+        bin.is_file(),
+        "TRACKER_CLI_BIN={} is no file: run `cargo build -p tracker-cli`",
+        bin.display()
+    );
     let Some(pool) = testdb::test_pool().await else {
         return;
     };
@@ -247,7 +280,10 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     let port = free_port();
     let origin = format!("http://127.0.0.1:{port}");
     let mut server = spawn_server(&dir, port);
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().expect("http client");
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .expect("http client");
     wait_ready(&mut server, &http, &origin).await;
 
     // The dev key every CLI call sends must admit the accounts and tracker ops.
@@ -262,7 +298,8 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     // The parent: registered and signed in by password as dev-game.
     let email = format!("tracker-cli-e2e-{}@example.test", nanos());
     let password = "tracker cli e2e password 1";
-    let register = json!({ "email": email, "password": password, "displayName": "CLI Parent", "clientId": PARENT_CLIENT });
+    let register =
+        json!({ "email": email, "password": password, "displayName": "CLI Parent", "clientId": PARENT_CLIENT });
     let (status, answer) = post(&http, format!("{origin}/accounts/register"), None, register).await;
     assert_eq!(status, 201, "register: {answer}");
     let login = json!({ "email": email, "password": password, "clientId": PARENT_CLIENT });
@@ -271,7 +308,10 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     let parent_id = str_of(&signed_in, "/user_id").to_string();
     let login_token = str_of(&signed_in, "/token").to_string();
     let login_refresh = str_of(&signed_in, "/refresh_token").to_string();
-    assert!(!login_refresh.is_empty(), "dev-game must hold the refresh grant: {signed_in}");
+    assert!(
+        !login_refresh.is_empty(),
+        "dev-game must hold the refresh grant: {signed_in}"
+    );
 
     grant_project_creator(&pool, &parent_id, &server).await;
     let key = project_key();
@@ -282,7 +322,10 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
 
     // The parent's profile and tokens in the CLI's documented files. The access token is
     // written as expired, so the first call refreshes at /accounts/oidc/token under the lock.
-    let cli = Cli { bin, root: dir.join("tracker") };
+    let cli = Cli {
+        bin,
+        root: dir.join("tracker"),
+    };
     cli.write(
         "profiles/parent.json",
         &json!({ "gateway": origin, "api_key": API_KEY, "client_id": PARENT_CLIENT, "project": key }),
@@ -293,12 +336,35 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     );
 
     // The parent files the item the agent picks up; the profile's project key resolves to its id.
-    let seeded = cli.expect(0, &["--profile", "parent", "--json", "create", TITLE, "--type", "chore", "--no-claim"]);
+    let seeded = cli.expect(
+        0,
+        &[
+            "--profile",
+            "parent",
+            "--json",
+            "create",
+            TITLE,
+            "--type",
+            "chore",
+            "--no-claim",
+        ],
+    );
     let seeded_key = str_of(&seeded, "/created/key").to_string();
     let rotated = cli.read("tokens/parent.json");
-    assert_ne!(str_of(&rotated, "/refresh_token"), login_refresh, "the expired parent token was not refreshed: {rotated}");
-    assert!(rotated["expires_at"].as_u64().expect("expires_at") > now_secs(), "refreshed expiry: {rotated}");
-    assert_eq!(cli.read("profiles/parent.json")["projects"][&key], json!(project_id), "the key->uuid cache");
+    assert_ne!(
+        str_of(&rotated, "/refresh_token"),
+        login_refresh,
+        "the expired parent token was not refreshed: {rotated}"
+    );
+    assert!(
+        rotated["expires_at"].as_u64().expect("expires_at") > now_secs(),
+        "refreshed expiry: {rotated}"
+    );
+    assert_eq!(
+        cli.read("profiles/parent.json")["projects"][&key],
+        json!(project_id),
+        "the key->uuid cache"
+    );
 
     // The parent creates its agent and issues it a session into profile "agent".
     let agent = cli.expect(0, &["--profile", "parent", "--json", "agent", "create", "reviewer"]);
@@ -306,51 +372,150 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     let agent_handle = str_of(&agent, "/handle").to_string();
     let listed = cli.expect(0, &["--profile", "parent", "--json", "agent", "list"]);
     assert!(
-        listed["agents"].as_array().expect("agents").iter().any(|known| known["id"] == json!(agent_id)),
+        listed["agents"]
+            .as_array()
+            .expect("agents")
+            .iter()
+            .any(|known| known["id"] == json!(agent_id)),
         "agent list: {listed}"
     );
     let parent_bearer = str_of(&cli.read("tokens/parent.json"), "/access_token").to_string();
     let member = json!({ "handle": agent_handle, "role": CONTRIBUTOR_ROLE });
-    let (status, answer) = post(&http, format!("{origin}/tracker/projects/{project_id}/members"), Some(&parent_bearer), member).await;
+    let (status, answer) = post(
+        &http,
+        format!("{origin}/tracker/projects/{project_id}/members"),
+        Some(&parent_bearer),
+        member,
+    )
+    .await;
     assert_eq!(status, 201, "add the agent as contributor: {answer}");
     let issued = cli.expect(
         0,
-        &["--json", "agent", "session", &agent_handle, "--profile", "agent", "--from", "parent", "--client-id", AGENT_CLIENT],
+        &[
+            "--json",
+            "agent",
+            "session",
+            &agent_handle,
+            "--profile",
+            "agent",
+            "--from",
+            "parent",
+            "--client-id",
+            AGENT_CLIENT,
+        ],
     );
-    assert_eq!(issued, json!({ "profile": "agent", "agent": agent_id, "profile_created": true }), "agent session");
+    assert_eq!(
+        issued,
+        json!({ "profile": "agent", "agent": agent_id, "profile_created": true }),
+        "agent session"
+    );
     let agent_profile = cli.read("profiles/agent.json");
-    assert_eq!(agent_profile["client_id"], json!(AGENT_CLIENT), "agent profile: {agent_profile}");
-    assert_eq!(agent_profile["gateway"], json!(origin), "agent profile: {agent_profile}");
+    assert_eq!(
+        agent_profile["client_id"],
+        json!(AGENT_CLIENT),
+        "agent profile: {agent_profile}"
+    );
+    assert_eq!(
+        agent_profile["gateway"],
+        json!(origin),
+        "agent profile: {agent_profile}"
+    );
     let agent_tokens = cli.read("tokens/agent.json");
-    assert_ne!(str_of(&agent_tokens, "/access_token"), parent_bearer, "the agent profile holds the parent's token");
+    assert_ne!(
+        str_of(&agent_tokens, "/access_token"),
+        parent_bearer,
+        "the agent profile holds the parent's token"
+    );
 
     // The agent: ready, claim, create (a duplicate, then distinct, linked to the claim), comment,
     // renew, mine, unclaim; then claim its own item and move it out of in-progress.
     let ready = cli.expect(0, &["--profile", "agent", "--json", "ready", "--project", &key]);
     assert!(
-        ready["items"].as_array().expect("items").iter().any(|item| item["key"] == json!(seeded_key)),
+        ready["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["key"] == json!(seeded_key)),
         "ready: {ready}"
     );
-    let claimed = cli.expect(0, &["--profile", "agent", "--json", "claim", &seeded_key, "--model", "e2e-model"]);
+    let claimed = cli.expect(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "claim",
+            &seeded_key,
+            "--model",
+            "e2e-model",
+        ],
+    );
     assert_eq!(str_of(&claimed, "/item/key"), seeded_key, "claim: {claimed}");
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
-    assert_eq!(claim_file["claims"][0]["key"], json!(seeded_key), "claim file: {claim_file}");
-    assert_eq!(claim_file["claims"][0]["token"], claimed["token"], "claim file: {claim_file}");
+    assert_eq!(
+        claim_file["claims"][0]["key"],
+        json!(seeded_key),
+        "claim file: {claim_file}"
+    );
+    assert_eq!(
+        claim_file["claims"][0]["token"], claimed["token"],
+        "claim file: {claim_file}"
+    );
 
-    let dup = cli.expect(3, &["--profile", "agent", "--json", "create", TITLE, "--type", "chore", "--project", &key]);
+    let dup = cli.expect(
+        3,
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "create",
+            TITLE,
+            "--type",
+            "chore",
+            "--project",
+            &key,
+        ],
+    );
     assert!(dup["created"].is_null(), "duplicate create created: {dup}");
     assert!(
-        dup["candidates"].as_array().expect("candidates").iter().any(|c| c["key"] == json!(seeded_key)),
+        dup["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .any(|c| c["key"] == json!(seeded_key)),
         "duplicate candidates: {dup}"
     );
     let distinct = cli.expect(
         0,
-        &["--profile", "agent", "--json", "create", TITLE, "--type", "chore", "--project", &key, "--distinct-because", DISTINCT_BECAUSE],
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "create",
+            TITLE,
+            "--type",
+            "chore",
+            "--project",
+            &key,
+            "--distinct-because",
+            DISTINCT_BECAUSE,
+        ],
     );
     let distinct_key = str_of(&distinct, "/created/key").to_string();
     assert_ne!(distinct_key, seeded_key);
 
-    cli.expect(0, &["--profile", "agent", "--json", "comment", &seeded_key, "--body", "picked up by the e2e agent"]);
+    cli.expect(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "comment",
+            &seeded_key,
+            "--body",
+            "picked up by the e2e agent",
+        ],
+    );
     let renewed = cli.expect(0, &["--profile", "agent", "--json", "renew", "--ttl", "1200"]);
     assert_eq!(str_of(&renewed, "/key"), seeded_key, "renew: {renewed}");
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
@@ -359,25 +524,57 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
         "claim file after renew: {claim_file}"
     );
     let mine = cli.expect(0, &["--profile", "agent", "--json", "mine"]);
-    let held: Vec<&str> = mine["items"].as_array().expect("items").iter().map(|item| str_of(item, "/key")).collect();
+    let held: Vec<&str> = mine["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| str_of(item, "/key"))
+        .collect();
     assert_eq!(held, [seeded_key.as_str()], "mine: {mine}");
     let released = cli.expect(0, &["--profile", "agent", "--json", "unclaim"]);
     assert_eq!(str_of(&released, "/key"), seeded_key, "unclaim: {released}");
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
-    assert_eq!(claim_file["claims"], json!([]), "claim file after unclaim: {claim_file}");
+    assert_eq!(
+        claim_file["claims"],
+        json!([]),
+        "claim file after unclaim: {claim_file}"
+    );
 
     // Leaving in-progress releases the claim on the server and in the claim file.
     cli.expect(0, &["--profile", "agent", "--json", "claim", &distinct_key]);
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
-    assert_eq!(claim_file["claims"][0]["key"], json!(distinct_key), "claim file: {claim_file}");
-    let moved = cli.expect(0, &["--profile", "agent", "--json", "state", &distinct_key, "needs-check", "--current"]);
+    assert_eq!(
+        claim_file["claims"][0]["key"],
+        json!(distinct_key),
+        "claim file: {claim_file}"
+    );
+    let moved = cli.expect(
+        0,
+        &[
+            "--profile",
+            "agent",
+            "--json",
+            "state",
+            &distinct_key,
+            "needs-check",
+            "--current",
+        ],
+    );
     assert_eq!(moved["state"], json!("needs-check"), "state: {moved}");
     let claim_file = cli.read(&format!("claims/agent/{SESSION_ID}.json"));
-    assert_eq!(claim_file["claims"], json!([]), "claim file after leaving in-progress: {claim_file}");
+    assert_eq!(
+        claim_file["claims"],
+        json!([]),
+        "claim file after leaving in-progress: {claim_file}"
+    );
 
     // The database: every agent write is the agent's, on behalf of the parent.
     let item_of = |key: &str| {
-        let n: i64 = key.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("item key {key}"));
+        let n: i64 = key
+            .rsplit('-')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("item key {key}"));
         n
     };
     let row: (Option<String>, Option<String>, String) = sqlx::query_as(
@@ -389,7 +586,15 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .fetch_one(&pool)
     .await
     .expect("the agent's item");
-    assert_eq!(row, (Some(agent_id.clone()), Some(parent_id.clone()), "needs-check".to_string()), "the agent's item");
+    assert_eq!(
+        row,
+        (
+            Some(agent_id.clone()),
+            Some(parent_id.clone()),
+            "needs-check".to_string()
+        ),
+        "the agent's item"
+    );
 
     let seeded_row: (Option<String>, Option<String>, String) = sqlx::query_as(
         "SELECT i.created_by::text, i.claimed_by::text, i.state FROM tracker.items i WHERE i.project_id = $1::uuid AND i.n = $2",
@@ -399,7 +604,11 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .fetch_one(&pool)
     .await
     .expect("the seeded item");
-    assert_eq!(seeded_row, (Some(parent_id.clone()), None, "open".to_string()), "seeded item after unclaim");
+    assert_eq!(
+        seeded_row,
+        (Some(parent_id.clone()), None, "open".to_string()),
+        "seeded item after unclaim"
+    );
 
     let comment: (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT c.author::text, c.on_behalf_of::text FROM tracker.comments c \
@@ -424,7 +633,11 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .fetch_all(&pool)
     .await
     .expect("the distinct item's links");
-    assert_eq!(linked, [(LINK_DISCOVERED_FROM.to_string(), SOURCE_DISCOVERED.to_string())], "links: {linked:?}");
+    assert_eq!(
+        linked,
+        [(LINK_DISCOVERED_FROM.to_string(), SOURCE_DISCOVERED.to_string())],
+        "links: {linked:?}"
+    );
     let because: Option<String> = sqlx::query_scalar(
         "SELECT h.changes -> 'distinct_because' ->> 1 FROM tracker.item_history h \
          JOIN tracker.items i ON i.id = h.item_id WHERE i.project_id = $1::uuid AND i.n = $2 AND h.version = 1",
@@ -434,7 +647,11 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .fetch_one(&pool)
     .await
     .expect("the distinct item's history row 1");
-    assert_eq!(because.as_deref(), Some(DISTINCT_BECAUSE), "distinct_because in history row 1");
+    assert_eq!(
+        because.as_deref(),
+        Some(DISTINCT_BECAUSE),
+        "distinct_because in history row 1"
+    );
 
     // Every history row past the parent's create: the claim and unclaim of the seeded item, the
     // agent's create, claim and state change of its own.
@@ -450,10 +667,22 @@ async fn the_cli_runs_an_agent_through_a_project_on_behalf_of_its_parent() {
     .await
     .expect("the items' history");
     let reasons: Vec<&str> = history.iter().map(|(_, _, reason)| reason.as_str()).collect();
-    assert_eq!(reasons, ["claim", "unclaim", "create", "claim", "set-state"], "history: {history:?}");
+    assert_eq!(
+        reasons,
+        ["claim", "unclaim", "create", "claim", "set-state"],
+        "history: {history:?}"
+    );
     for (actor, on_behalf_of, reason) in &history {
-        assert_eq!(actor.as_deref(), Some(agent_id.as_str()), "history row {reason}: {history:?}");
-        assert_eq!(on_behalf_of.as_deref(), Some(parent_id.as_str()), "history row {reason}: {history:?}");
+        assert_eq!(
+            actor.as_deref(),
+            Some(agent_id.as_str()),
+            "history row {reason}: {history:?}"
+        );
+        assert_eq!(
+            on_behalf_of.as_deref(),
+            Some(parent_id.as_str()),
+            "history row {reason}: {history:?}"
+        );
     }
     drop(server);
     let _ = std::fs::remove_dir_all(&dir);

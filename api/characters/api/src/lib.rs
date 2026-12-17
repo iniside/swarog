@@ -74,7 +74,13 @@ pub trait User: Send + Sync {
     /// Delete one of the caller's characters; deleting a non-owned/absent character
     /// is `Status::NotFound` (→ 404). The `{id}` path wildcard rides into the wire
     /// field `character_id`. 204 (no body) on success.
-    #[http(verb = "DELETE", path = "/characters/{id}", auth = "user", success = 204, path_args(character_id = "id"))]
+    #[http(
+        verb = "DELETE",
+        path = "/characters/{id}",
+        auth = "user",
+        success = 204,
+        path_args(character_id = "id")
+    )]
     async fn delete(&self, identity: Identity, character_id: String) -> Result<(), Error>;
 }
 

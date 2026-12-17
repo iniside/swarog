@@ -36,9 +36,7 @@ impl Serialize for FailingValue {
     where
         S: Serializer,
     {
-        Err(serde::ser::Error::custom(
-            "intentional failing Serialize fixture",
-        ))
+        Err(serde::ser::Error::custom("intentional failing Serialize fixture"))
     }
 }
 
@@ -52,8 +50,7 @@ impl Serialize for FailingValue {
 pub trait Sample: Send + Sync {
     /// HTTP-bound, needs identity, returns a Vec (a body arg + identity).
     #[http(verb = "POST", path = "/sample/grant", auth = "user", success = 200)]
-    async fn grant(&self, caller: Identity, item_id: String, qty: i64)
-        -> Result<Vec<Holding>, Error>;
+    async fn grant(&self, caller: Identity, item_id: String, qty: i64) -> Result<Vec<Holding>, Error>;
 
     /// HTTP-bound with a PATH arg + identity; a good Err-branch probe.
     #[http(
@@ -64,11 +61,7 @@ pub trait Sample: Send + Sync {
         path_args(character_id = "id")
     )]
     #[retry_safe]
-    async fn list_character(
-        &self,
-        caller: Identity,
-        character_id: String,
-    ) -> Result<Vec<Holding>, Error>;
+    async fn list_character(&self, caller: Identity, character_id: String) -> Result<Vec<Holding>, Error>;
 
     /// HTTP-bound with BOTH a PATH wildcard arg AND a body arg carrying a `body_names`
     /// rename — no real op in the tree combines them today, so this fixture pins that
@@ -83,12 +76,7 @@ pub trait Sample: Send + Sync {
         path_args(character_id = "id"),
         body_names(note_text = "Note")
     )]
-    async fn annotate(
-        &self,
-        caller: Identity,
-        character_id: String,
-        note_text: String,
-    ) -> Result<(), Error>;
+    async fn annotate(&self, caller: Identity, character_id: String, note_text: String) -> Result<(), Error>;
 
     /// Wire-only (no `#[http]`), unauthenticated: no identity param, marshals all
     /// args. Mirrors characters' `OwnerOf`.

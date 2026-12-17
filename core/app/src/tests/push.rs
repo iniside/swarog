@@ -39,6 +39,3 @@ fn two_contributed_push_sinks_fail_startup_naming_the_count() {
     assert!(msg.contains('2'), "the failure names how many were contributed: {msg}");
     assert!(msg.contains("push::SINK_SLOT"), "{msg}");
 }
-
-
-

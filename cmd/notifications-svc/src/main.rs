@@ -45,8 +45,7 @@ async fn main() -> anyhow::Result<()> {
     // legitimate topology knowledge — the modules never see it.
     let edge_server = Arc::new(Mutex::new(edge::Server::new()));
 
-    let wiring = ProcessWiring::new()
-        .with_peer("gateway", env_addr("GATEWAY_EDGE_ADDR", "127.0.0.1:9013"));
+    let wiring = ProcessWiring::new().with_peer("gateway", env_addr("GATEWAY_EDGE_ADDR", "127.0.0.1:9013"));
     let mods = notifications_svc::modules(&wiring);
 
     // No user front: notifications-svc is fronted by gateway-svc, never directly

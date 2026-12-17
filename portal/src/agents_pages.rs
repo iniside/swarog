@@ -69,9 +69,19 @@ impl Row {
             (true, SuspendedBy::Operator) => ("operator", None),
             (true, SuspendedBy::None) => ("held", None),
         };
-        let created = rfc3339_ms(&agent.created_at).map(|ms| format!("{} {} UTC", date(ms), clock(ms))).unwrap_or(agent.created_at);
+        let created = rfc3339_ms(&agent.created_at)
+            .map(|ms| format!("{} {} UTC", date(ms), clock(ms)))
+            .unwrap_or(agent.created_at);
         let command = session_command(&agent.id);
-        Row { id: agent.id, display_name: agent.display_name, handle: agent.handle, created, status, action, command }
+        Row {
+            id: agent.id,
+            display_name: agent.display_name,
+            handle: agent.handle,
+            created,
+            status,
+            action,
+            command,
+        }
     }
 }
 
@@ -132,13 +142,20 @@ fn refusal(error: &OpError, doing: &str) -> Option<(StatusCode, Banner)> {
         OpError::Conflict(reason) => (
             StatusCode::CONFLICT,
             match reason.as_str() {
-                LIMIT_REACHED => Banner::err(format!("Limit reached. You already own {MAX_AGENTS_PER_PARENT} agents; delete one first.")),
-                NO_FREE_HANDLE => Banner::err("No free handle: every handle for that display name is taken. Choose a different display name."),
+                LIMIT_REACHED => Banner::err(format!(
+                    "Limit reached. You already own {MAX_AGENTS_PER_PARENT} agents; delete one first."
+                )),
+                NO_FREE_HANDLE => Banner::err(
+                    "No free handle: every handle for that display name is taken. Choose a different display name.",
+                ),
                 other => Banner::err(format!("{doing} was refused: {other}")),
             },
         ),
         OpError::NotFound => (StatusCode::NOT_FOUND, not_yours()),
-        OpError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, Banner::err(format!("{doing} is unavailable right now. Try again later."))),
+        OpError::Unavailable(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Banner::err(format!("{doing} is unavailable right now. Try again later.")),
+        ),
         OpError::Unauthorized | OpError::Failed(_) => return None,
     })
 }
@@ -149,11 +166,29 @@ fn not_yours() -> Banner {
 }
 
 /// The page with `banner` over it, answered with `status` (a refused list answers its own).
-async fn render(portal: &Portal, session: &Session, banner: Option<Banner>, status: StatusCode, kept: Kept) -> Response {
+async fn render(
+    portal: &Portal,
+    session: &Session,
+    banner: Option<Banner>,
+    status: StatusCode,
+    kept: Kept,
+) -> Response {
     let token = token(session).await;
     let agents = portal.gateway.agents(&token);
     let (listed, user) = tokio::join!(agents.list(), signed_in(portal, Some(session)));
-    listed_page(portal, session, Listed { listed, user, listing: "Listing your agents" }, banner, status, kept).await
+    listed_page(
+        portal,
+        session,
+        Listed {
+            listed,
+            user,
+            listing: "Listing your agents",
+        },
+        banner,
+        status,
+        kept,
+    )
+    .await
 }
 
 /// A list already read: its outcome, the signed-in user, and what a refusal of it says was being done.
@@ -164,7 +199,14 @@ struct Listed<'a> {
 }
 
 /// The page over the list `read`, with `banner` over it, answered with `status` (a refused list answers its own).
-async fn listed_page(portal: &Portal, session: &Session, read: Listed<'_>, banner: Option<Banner>, status: StatusCode, kept: Kept) -> Response {
+async fn listed_page(
+    portal: &Portal,
+    session: &Session,
+    read: Listed<'_>,
+    banner: Option<Banner>,
+    status: StatusCode,
+    kept: Kept,
+) -> Response {
     let Listed { listed, user, listing } = read;
     let mut banners: Vec<Banner> = banner.into_iter().collect();
     let mut status = status;
@@ -209,7 +251,13 @@ async fn agents(State(portal): State<Arc<Portal>>, Extension(session): Extension
 
 /// 303 to the page when the op went through; else the page with the refusal's banner and `kept`, or the error page.
 /// The op is never sent again.
-async fn answered<T>(portal: &Portal, session: &Session, sent: Result<T, OpError>, doing: &str, kept: Kept) -> Response {
+async fn answered<T>(
+    portal: &Portal,
+    session: &Session,
+    sent: Result<T, OpError>,
+    doing: &str,
+    kept: Kept,
+) -> Response {
     let error = match sent {
         Ok(_) => return Redirect::to("/agents").into_response(),
         Err(error) => error,
@@ -252,17 +300,28 @@ fn csrf_refused(session: &Session, csrf: Option<&str>, doing: &str) -> Option<Re
     Some(StatusCode::FORBIDDEN.into_response())
 }
 
-async fn create(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<CreateForm>) -> Response {
+async fn create(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Form(form): Form<CreateForm>,
+) -> Response {
     if let Some(refused) = csrf_refused(&session, form.csrf.as_deref(), "creating an agent") {
         return refused;
     }
     let token = token(&session).await;
     let sent = portal.gateway.agents(&token).create(&form.display_name).await;
-    let kept = Kept { display_name: form.display_name, ..Kept::default() };
+    let kept = Kept {
+        display_name: form.display_name,
+        ..Kept::default()
+    };
     answered(&portal, &session, sent, "Creating an agent", kept).await
 }
 
-async fn disable(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<AgentForm>) -> Response {
+async fn disable(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Form(form): Form<AgentForm>,
+) -> Response {
     if let Some(refused) = csrf_refused(&session, form.csrf.as_deref(), "disabling an agent") {
         return refused;
     }
@@ -271,7 +330,11 @@ async fn disable(State(portal): State<Arc<Portal>>, Extension(session): Extensio
     answered(&portal, &session, sent, "Disabling the agent", Kept::default()).await
 }
 
-async fn enable(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<AgentForm>) -> Response {
+async fn enable(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Form(form): Form<AgentForm>,
+) -> Response {
     if let Some(refused) = csrf_refused(&session, form.csrf.as_deref(), "enabling an agent") {
         return refused;
     }
@@ -283,7 +346,11 @@ async fn enable(State(portal): State<Arc<Portal>>, Extension(session): Extension
 /// Deletes the agent the form names once the typed handle is its handle, read from the caller's list; a mismatch is
 /// the page with the delete form still open. A refusal before the delete is sent shows that one list read, never a
 /// second one.
-async fn delete(State(portal): State<Arc<Portal>>, Extension(session): Extension<Arc<Session>>, Form(form): Form<DeleteForm>) -> Response {
+async fn delete(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Form(form): Form<DeleteForm>,
+) -> Response {
     if let Some(refused) = csrf_refused(&session, form.csrf.as_deref(), "deleting an agent") {
         return refused;
     }
@@ -291,26 +358,45 @@ async fn delete(State(portal): State<Arc<Portal>>, Extension(session): Extension
     let agents = portal.gateway.agents(&token);
     let doing = "Deleting the agent";
     let (listed, user) = tokio::join!(agents.list(), signed_in(&portal, Some(&session)));
-    let found = listed.as_ref().ok().and_then(|rows| rows.iter().find(|agent| agent.id == form.agent_id));
+    let found = listed
+        .as_ref()
+        .ok()
+        .and_then(|rows| rows.iter().find(|agent| agent.id == form.agent_id));
     let (id, handle) = match found {
         Some(agent) => (agent.id.clone(), agent.handle.clone()),
         None => {
             let (banner, status) = match &listed {
                 Ok(_) => {
-                    tracing::warn!("{doing} for {} refused: agent {} is not listed", session.user_id, form.agent_id);
+                    tracing::warn!(
+                        "{doing} for {} refused: agent {} is not listed",
+                        session.user_id,
+                        form.agent_id
+                    );
                     (Some(not_yours()), StatusCode::NOT_FOUND)
                 }
                 Err(_) => (None, StatusCode::OK),
             };
-            let read = Listed { listed, user, listing: doing };
+            let read = Listed {
+                listed,
+                user,
+                listing: doing,
+            };
             return listed_page(&portal, &session, read, banner, status, Kept::default()).await;
         }
     };
     if form.confirm_name != handle {
         tracing::warn!("the delete of agent {id} refused: the typed handle is not its handle");
         let banner = Banner::err(format!("Type the handle {handle} exactly to delete this agent."));
-        let kept = Kept { deleting: id, confirm: form.confirm_name, ..Kept::default() };
-        let read = Listed { listed, user, listing: "Listing your agents" };
+        let kept = Kept {
+            deleting: id,
+            confirm: form.confirm_name,
+            ..Kept::default()
+        };
+        let read = Listed {
+            listed,
+            user,
+            listing: "Listing your agents",
+        };
         return listed_page(&portal, &session, read, Some(banner), StatusCode::BAD_REQUEST, kept).await;
     }
     let sent = agents.delete(&id).await;

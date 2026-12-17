@@ -58,12 +58,20 @@ async fn refresh_applies_only_newer_revisions() {
     // A STALE snapshot (revision 3) is ignored despite different contents.
     source.set(3, vec![setting("game", "name", "v3")]);
     cached.refresh().await.unwrap();
-    assert_eq!(cached.get("game", "name").as_deref(), Some("v5"), "stale revision must not apply");
+    assert_eq!(
+        cached.get("game", "name").as_deref(),
+        Some("v5"),
+        "stale revision must not apply"
+    );
 
     // A DUPLICATE (revision 5) is also a no-op.
     source.set(5, vec![setting("game", "name", "dup")]);
     cached.refresh().await.unwrap();
-    assert_eq!(cached.get("game", "name").as_deref(), Some("v5"), "duplicate revision must not apply");
+    assert_eq!(
+        cached.get("game", "name").as_deref(),
+        Some("v5"),
+        "duplicate revision must not apply"
+    );
 
     // A newer revision applies and swaps the whole map (removed keys disappear).
     source.set(6, vec![setting("game", "region", "eu")]);

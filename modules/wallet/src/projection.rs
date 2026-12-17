@@ -21,10 +21,7 @@ impl Service {
     /// second cache: the reader is itself a replica-local cache kept fresh by the app-owned
     /// broadcast invalidation plane, so another one would only add a staleness window.
     fn starter_spec(&self) -> (String, i64) {
-        let cfg = self
-            .config
-            .get()
-            .expect("wallet.init must resolve config before use");
+        let cfg = self.config.get().expect("wallet.init must resolve config before use");
         (
             cfg.get_string("wallet", "starter_currency", STARTER_CURRENCY),
             cfg.get_int("wallet", "starter_amount", STARTER_AMOUNT),
@@ -64,11 +61,7 @@ impl Service {
     /// than trusted from `accounts`: the wire paths must keep answering 400 for a malformed
     /// id, but on this path a 400 is an `Err` is a fault, and one producer's bad payload would
     /// cost every later user their grant.
-    pub(crate) async fn grant_starter(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), bus::Error> {
+    pub(crate) async fn grant_starter(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), bus::Error> {
         let (currency, amount) = self.starter_spec();
         if currency.is_empty() || amount <= 0 {
             return Ok(());
@@ -109,11 +102,7 @@ impl Service {
             amount,
             reason: REASON.to_string(),
         };
-        match self
-            .apply_on(conn, &movement, 1)
-            .await
-            .map_err(bus::Error::transport)?
-        {
+        match self.apply_on(conn, &movement, 1).await.map_err(bus::Error::transport)? {
             Outcome::Applied(_) | Outcome::Duplicate(_) => Ok(()),
             Outcome::Conflict => {
                 tracing::warn!(
@@ -124,10 +113,7 @@ impl Service {
                 Ok(())
             }
             Outcome::Purged => {
-                tracing::info!(
-                    user_id,
-                    "wallet: starter grant skipped — the user's account is deleted"
-                );
+                tracing::info!(user_id, "wallet: starter grant skipped — the user's account is deleted");
                 Ok(())
             }
         }
@@ -174,10 +160,7 @@ impl Service {
     /// deleted and their ledger rows re-owned to `Store::PURGE_SENTINEL`. Every write, every
     /// `swept_at` stamp and the subscription checkpoint commit together on the handed
     /// delivery tx.
-    pub(crate) async fn sweep_purged_users(
-        &self,
-        conn: &mut PgConnection,
-    ) -> Result<(), bus::Error> {
+    pub(crate) async fn sweep_purged_users(&self, conn: &mut PgConnection) -> Result<(), bus::Error> {
         let started = std::time::Instant::now();
         // `ORDER BY` names the TABLE's `user_id`: unqualified it binds to the
         // `user_id::text` output column, which `purged_users_pending_idx` can serve as
@@ -202,13 +185,11 @@ impl Service {
                 .purge_user_tx(&mut *conn, user_id)
                 .await
                 .map_err(bus::Error::transport)?;
-            sqlx::query(
-                "UPDATE wallet.purged_users SET swept_at = now() WHERE user_id = $1::uuid",
-            )
-            .bind(user_id)
-            .execute(&mut *conn)
-            .await
-            .map_err(bus::Error::transport)?;
+            sqlx::query("UPDATE wallet.purged_users SET swept_at = now() WHERE user_id = $1::uuid")
+                .bind(user_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(bus::Error::transport)?;
             // The budget is spent only at a user boundary — after the stamp, never
             // between a user's writes and its stamp.
             if started.elapsed() >= SWEEP_BUDGET {
@@ -228,11 +209,7 @@ pub(crate) struct PurgeSweepHandler {
 }
 
 impl TxHandler for PurgeSweepHandler {
-    fn call<'a>(
-        &'a self,
-        mut delivery: Delivery<'a>,
-        payload: Vec<u8>,
-    ) -> BoxFuture<'a, Result<(), bus::Error>> {
+    fn call<'a>(&'a self, mut delivery: Delivery<'a>, payload: Vec<u8>) -> BoxFuture<'a, Result<(), bus::Error>> {
         Box::pin(async move {
             let conn = delivery.tx.downcast::<PgConnection>()?;
             let fired: FiredName = serde_json::from_slice(&payload).map_err(bus::Error::from)?;

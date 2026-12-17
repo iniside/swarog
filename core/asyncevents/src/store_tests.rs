@@ -4,8 +4,7 @@ use sqlx::{PgPool, Row};
 use std::time::Duration;
 
 /// Fallback DSN when `DATABASE_URL` is unset — the same default `core/app` uses.
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// Pins the exact case [`split_sql_statements`] exists to get right: a `;`
 /// inside a bare `$$...$$` PL/pgSQL function body must NOT be treated as a
@@ -53,8 +52,7 @@ CREATE TABLE IF NOT EXISTS asyncevents.t (id int);
 /// lock-taking await on ANOTHER connection, or (b) takes a lock on the shared
 /// `asyncevents.events` table that conflicts with concurrent writers (trigger
 /// DDL's ACCESS EXCLUSIVE), must take this guard.
-pub(crate) static WRITER_LOCK_CHOREOGRAPHY: tokio::sync::Mutex<()> =
-    tokio::sync::Mutex::const_new(());
+pub(crate) static WRITER_LOCK_CHOREOGRAPHY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Keeps every migrate out of the window in which a test holds an uncommitted
 /// change to the `plane_meta` row. Each migrate takes the migrate advisory lock and
@@ -65,17 +63,14 @@ pub(crate) static WRITER_LOCK_CHOREOGRAPHY: tokio::sync::Mutex<()> =
 /// `plane_meta` row lock (open UPDATE) takes `.write()` from before that UPDATE
 /// until it ends. Lock order: `WRITER_LOCK_CHOREOGRAPHY` first, then this guard,
 /// and call `test_pool()` BEFORE taking `.write()` (the read would self-deadlock).
-pub(crate) static PLANE_META_MIGRATE_GUARD: tokio::sync::RwLock<()> =
-    tokio::sync::RwLock::const_new(());
+pub(crate) static PLANE_META_MIGRATE_GUARD: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
 /// The plane's V2 schema on top of the shared pool. Guards run only in their dedicated
 /// test — a guard failure mid-suite must not silently skip unrelated tests.
 async fn test_pool() -> Option<PgPool> {
     let pool = testdb::test_pool().await?;
     let _migrate = PLANE_META_MIGRATE_GUARD.read().await;
-    ensure_schema(&pool)
-        .await
-        .expect("migrate the asyncevents V2 schema");
+    ensure_schema(&pool).await.expect("migrate the asyncevents V2 schema");
     Some(pool)
 }
 
@@ -196,10 +191,18 @@ async fn tie_breaker_orders_events_within_one_tx() {
     let xid0 = parse_xid8(&rows[0].get::<String, _>("xid")).unwrap();
     let mut last_tie = i64::MIN;
     for (i, row) in rows.iter().enumerate() {
-        assert_eq!(row.get::<String, _>("event_id"), appended[i], "log order != append order");
+        assert_eq!(
+            row.get::<String, _>("event_id"),
+            appended[i],
+            "log order != append order"
+        );
         assert_eq!(row.get::<String, _>("n"), i.to_string());
         assert_eq!(row.get::<i32, _>("contract_version"), 1);
-        assert_eq!(parse_xid8(&row.get::<String, _>("xid")).unwrap(), xid0, "one tx, one xid");
+        assert_eq!(
+            parse_xid8(&row.get::<String, _>("xid")).unwrap(),
+            xid0,
+            "one tx, one xid"
+        );
         let tie = row.get::<i64, _>("tie_breaker");
         assert!(tie > last_tie, "tie_breaker not strictly increasing");
         last_tie = tie;
@@ -222,7 +225,9 @@ async fn frontier_never_exposes_gap_behind_inflight_earlier_xid() {
     // Seed the contract up front and commit it: `append` seeds on the producer's tx,
     // so with no row yet B's seed would wait on A's uncommitted one, and A commits last.
     let mut seed = pool.acquire().await.unwrap();
-    ensure_history_contract(&mut seed, c.topic, c.version, c.history).await.unwrap();
+    ensure_history_contract(&mut seed, c.topic, c.version, c.history)
+        .await
+        .unwrap();
     drop(seed);
 
     // A appends first — earlier xid — and stays open.
@@ -262,7 +267,11 @@ async fn frontier_never_exposes_gap_behind_inflight_earlier_xid() {
 
     // A commits; the frontier passes both and they become eligible together.
     tx_a.commit().await.unwrap();
-    assert_eq!(poll_eligible(&pool, topic, 2).await, 2, "both rows eligible after A commits");
+    assert_eq!(
+        poll_eligible(&pool, topic, 2).await,
+        2,
+        "both rows eligible after A commits"
+    );
 
     cleanup_topic(&pool, topic).await;
 }
@@ -277,11 +286,10 @@ async fn exclusive_bump_blocks_while_shared_writer_in_flight() {
     let topic = unique_topic("store.bump");
     let c = contract(topic);
 
-    let gen_before: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let gen_before: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     // A writer holds the shared lock until its tx ends.
     let mut tx = pool.begin().await.unwrap();
@@ -290,16 +298,18 @@ async fn exclusive_bump_blocks_while_shared_writer_in_flight() {
     let bump_pool = pool.clone();
     let bump = tokio::spawn(async move { bump_generation(&bump_pool).await });
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!bump.is_finished(), "bump completed while a shared writer was in flight");
+    assert!(
+        !bump.is_finished(),
+        "bump completed while a shared writer was in flight"
+    );
 
     tx.commit().await.unwrap();
     let gen_after = bump.await.unwrap().unwrap();
     assert!(gen_after > gen_before, "bump did not advance the generation");
-    let recorded: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let recorded: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(recorded >= gen_after);
 
     cleanup_topic(&pool, topic).await;
@@ -332,7 +342,10 @@ async fn history_contract_conflict_fails_emit() {
         .await
         .expect_err("a policy conflict must fail loudly");
     assert!(err.to_string().contains("history_contracts"), "unexpected error: {err}");
-    assert!(err.to_string().contains("immutable"), "must name the immutability rule: {err}");
+    assert!(
+        err.to_string().contains("immutable"),
+        "must name the immutability rule: {err}"
+    );
 
     // The native-writer emit path surfaces the same failure — and does NOT append.
     let t = crate::LogTransport::new();
@@ -341,7 +354,10 @@ async fn history_contract_conflict_fails_emit() {
         .enqueue_tx(AnyTx::new(&mut *tx), &c, br#"{"a":1}"#)
         .await
         .expect_err("emit must fail on a drifted history policy");
-    assert!(emit_err.to_string().contains("immutable"), "unexpected emit error: {emit_err}");
+    assert!(
+        emit_err.to_string().contains("immutable"),
+        "unexpected emit error: {emit_err}"
+    );
     tx.rollback().await.unwrap();
     assert_eq!(
         count_topic(&pool, topic).await,
@@ -397,8 +413,12 @@ async fn history_contract_seeds_and_is_idempotent() {
     let c = contract(topic);
     let mut conn = pool.acquire().await.unwrap();
 
-    ensure_history_contract(&mut conn, c.topic, c.version, c.history).await.unwrap();
-    ensure_history_contract(&mut conn, c.topic, c.version, c.history).await.unwrap(); // idempotent
+    ensure_history_contract(&mut conn, c.topic, c.version, c.history)
+        .await
+        .unwrap();
+    ensure_history_contract(&mut conn, c.topic, c.version, c.history)
+        .await
+        .unwrap(); // idempotent
 
     let (policy, days): (String, i32) = sqlx::query_as(
         "SELECT policy, min_retention_days FROM asyncevents.history_contracts \
@@ -429,12 +449,10 @@ async fn identity_mismatch_guard_fails_startup() {
     startup_guards(&pool).await.expect("guards must pass on a healthy DB");
 
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query(
-        "UPDATE asyncevents.plane_meta SET system_identifier = system_identifier + 1 WHERE singleton",
-    )
-    .execute(&mut *tx)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE asyncevents.plane_meta SET system_identifier = system_identifier + 1 WHERE singleton")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let err = startup_guards_on(&mut tx)
         .await
         .expect_err("guards must fail on a cluster-identity mismatch");
@@ -544,11 +562,10 @@ async fn plane_meta_seed_wait_is_bounded_by_lock_timeout() {
         .await
         .expect("test_pool connected, so a second pool must too");
 
-    let gen_before: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let gen_before: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
 
     let mut blocker = pool.acquire().await.unwrap();
     sqlx::raw_sql("BEGIN;").execute(&mut *blocker).await.unwrap();
@@ -569,7 +586,10 @@ async fn plane_meta_seed_wait_is_bounded_by_lock_timeout() {
         .expect("the plane_meta seed wait was not bounded by lock_timeout (hang-guard fired)")
         .expect_err("a held plane_meta row must fail the seed, not succeed");
     let msg = format!("{err:#}");
-    assert!(msg.contains("plane_meta seed waited"), "error must carry the seed label: {msg}");
+    assert!(
+        msg.contains("plane_meta seed waited"),
+        "error must carry the seed label: {msg}"
+    );
     assert!(
         !msg.contains("plane lock (relation or catalog row)"),
         "the seed must not fall through to the generic relation label: {msg}"
@@ -590,12 +610,14 @@ async fn plane_meta_seed_wait_is_bounded_by_lock_timeout() {
     ensure_schema_with_lock_timeout(&small_pool, "5s")
         .await
         .expect("the migrate must succeed once the plane_meta row is free");
-    let gen_after: i64 =
-        sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(gen_after, gen_before, "the rolled-back blocker and the seed must not change generation");
+    let gen_after: i64 = sqlx::query_scalar("SELECT generation FROM asyncevents.plane_meta WHERE singleton")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        gen_after, gen_before,
+        "the rolled-back blocker and the seed must not change generation"
+    );
 }
 
 /// [`V2_DDL_TEMPLATE`] rendered and split exactly as
@@ -677,22 +699,39 @@ async fn do_blocks_recreate_missing_scan_index_and_notify_trigger() {
                   WHERE tgrelid = 'asyncevents.events'::regclass \
                     AND tgname = 'events_notify' AND NOT tgisinternal), \
                  coalesce(to_regclass('asyncevents.events_scan')::oid::text, '')";
-    let (has_index, triggers, _): (bool, i64, String) =
-        sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
+    let (has_index, triggers, _): (bool, i64, String) = sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
     assert!(!has_index && triggers == 0, "the drops must have removed both objects");
 
-    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str())).execute(&mut *tx).await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str())).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let (has_index, triggers, index_oid): (bool, i64, String) =
         sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
     assert!(has_index, "the index DO block must create events_scan when missing");
-    assert_eq!(triggers, 1, "the trigger DO block must create events_notify when missing");
+    assert_eq!(
+        triggers, 1,
+        "the trigger DO block must create events_notify when missing"
+    );
 
-    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str())).execute(&mut *tx).await.unwrap();
-    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str())).execute(&mut *tx).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(index_block.as_str()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(trigger_block.as_str()))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     let (has_index, triggers, index_oid_again): (bool, i64, String) =
         sqlx::query_as(state).fetch_one(&mut *tx).await.unwrap();
-    assert!(has_index && triggers == 1, "a second run must leave both objects in place");
+    assert!(
+        has_index && triggers == 1,
+        "a second run must leave both objects in place"
+    );
     assert_eq!(index_oid, index_oid_again, "a second run must not rebuild the index");
 
     tx.rollback().await.unwrap();
@@ -717,7 +756,10 @@ fn lock_timeout_message_names_a_relation_wait_for_append_event_not_the_advisory_
     let msg = lock_timeout_message(&stmt, "60s");
     assert!(!msg.contains("V2 plane advisory lock"), "{msg}");
     assert!(msg.contains("plane lock (relation or catalog row)"), "{msg}");
-    assert!(msg.contains("CREATE OR REPLACE FUNCTION asyncevents.append_event"), "{msg}");
+    assert!(
+        msg.contains("CREATE OR REPLACE FUNCTION asyncevents.append_event"),
+        "{msg}"
+    );
 }
 
 #[test]

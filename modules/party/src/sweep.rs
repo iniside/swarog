@@ -43,8 +43,7 @@ const PARTY_WORST_SECS: u64 = SWEEP_ACQUIRE_DEADLINE.as_secs()
 
 /// The pass's two bounded single-statement transactions (expired-party pick, expired-invite
 /// delete): each a checkout, the timeout `SET`, the statement and the commit.
-const SETUP_WORST_SECS: u64 =
-    2 * (SWEEP_ACQUIRE_DEADLINE.as_secs() + 3 * SWEEP_STATEMENT_TIMEOUT.as_secs());
+const SETUP_WORST_SECS: u64 = 2 * (SWEEP_ACQUIRE_DEADLINE.as_secs() + 3 * SWEEP_STATEMENT_TIMEOUT.as_secs());
 
 /// A pass's worst case: the budget is checked between parties, so the last party started
 /// inside it may run its full worst case past it.
@@ -52,8 +51,7 @@ const PASS_WORST_SECS: u64 = SETUP_WORST_SECS + SWEEP_PASS_BUDGET.as_secs() + PA
 
 /// `/readyz` turns red past this age of the last fully healthy pass: the longest gap between
 /// two healthy stamps is one tick plus one worst-case pass.
-pub(crate) const STALL_MAX: Duration =
-    Duration::from_secs(SWEEP_INTERVAL.as_secs() + PASS_WORST_SECS);
+pub(crate) const STALL_MAX: Duration = Duration::from_secs(SWEEP_INTERVAL.as_secs() + PASS_WORST_SECS);
 
 /// Sweep health for the `"party"` readiness check.
 #[derive(Clone)]
@@ -88,18 +86,14 @@ impl Liveness {
         let last = self.last_ok_secs.load(Ordering::SeqCst);
         let stopping = self.stopping.load(Ordering::SeqCst);
         if !stopping && last != 0 && self.now_secs().saturating_sub(last) > stall_max.as_secs() {
-            return Err(format!(
-                "no healthy party sweep pass in >{}s",
-                stall_max.as_secs()
-            ));
+            return Err(format!("no healthy party sweep pass in >{}s", stall_max.as_secs()));
         }
         Ok(())
     }
 
     /// `max(1)` because `0` is the never-seeded sentinel.
     pub(crate) fn mark_pass_ok(&self) {
-        self.last_ok_secs
-            .store(self.now_secs().max(1), Ordering::SeqCst);
+        self.last_ok_secs.store(self.now_secs().max(1), Ordering::SeqCst);
     }
 
     pub(crate) fn set_stopping(&self) {
@@ -154,21 +148,12 @@ pub(crate) async fn run_loop(
 
 /// Spawns the loop under a supervision wrapper: a panicking pass, or the loop exiting while
 /// the module is running, flips the liveness to dead so `/readyz` goes red.
-pub(crate) fn spawn(
-    svc: Arc<Service>,
-    liveness: Liveness,
-    stop: watch::Receiver<bool>,
-) -> JoinHandle<()> {
+pub(crate) fn spawn(svc: Arc<Service>, liveness: Liveness, stop: watch::Receiver<bool>) -> JoinHandle<()> {
     use futures::FutureExt;
     tokio::spawn(async move {
-        let result = std::panic::AssertUnwindSafe(run_loop(
-            svc,
-            liveness.clone(),
-            SWEEP_INTERVAL,
-            stop,
-        ))
-        .catch_unwind()
-        .await;
+        let result = std::panic::AssertUnwindSafe(run_loop(svc, liveness.clone(), SWEEP_INTERVAL, stop))
+            .catch_unwind()
+            .await;
         if !liveness.stopping.load(Ordering::SeqCst) {
             if result.is_err() {
                 tracing::error!("party sweep loop panicked while the module was running");

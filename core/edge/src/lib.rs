@@ -31,22 +31,19 @@ mod tls;
 mod wire;
 
 pub use client::Client;
-pub use quic_metrics::collectors as quic_collectors;
-pub use reg::{EdgeReg, EDGE_SLOT};
-pub use codec::{default_codec, Codec, JsonCodec};
-pub use frame::{frame_bytes, read_frame, read_frame_max, write_frame, MAX_FRAME};
 pub use client_plane::{
     ClientPlaneClient, ClientPlaneHandler, ClientPlaneRequest, ClientPlaneRequestLimits, ClientPlaneServer,
-    DEFAULT_CLIENT_CONN_RATE_LIMIT_BURST, DEFAULT_CLIENT_CONN_RATE_LIMIT_RPS, DEFAULT_CLIENT_MAX_CONNS,
-    DEFAULT_CLIENT_MAX_CONNS_PER_IP, DEFAULT_CLIENT_RATE_LIMIT_BURST, DEFAULT_CLIENT_RATE_LIMIT_RPS,
-    MAX_CLIENT_FRAME, CLIENT_CONN_BYTE_BUDGET,
+    CLIENT_CONN_BYTE_BUDGET, DEFAULT_CLIENT_CONN_RATE_LIMIT_BURST, DEFAULT_CLIENT_CONN_RATE_LIMIT_RPS,
+    DEFAULT_CLIENT_MAX_CONNS, DEFAULT_CLIENT_MAX_CONNS_PER_IP, DEFAULT_CLIENT_RATE_LIMIT_BURST,
+    DEFAULT_CLIENT_RATE_LIMIT_RPS, MAX_CLIENT_FRAME,
 };
-pub use server::{
-    ForwardHandler, Handler, HandlerResult, IdentityHandler, InvalidRequestBody, RunningServer,
-    Server,
-};
+pub use codec::{default_codec, Codec, JsonCodec};
+pub use frame::{frame_bytes, read_frame, read_frame_max, write_frame, MAX_FRAME};
+pub use quic_metrics::collectors as quic_collectors;
+pub use reg::{EdgeReg, EDGE_SLOT};
+pub use server::{ForwardHandler, Handler, HandlerResult, IdentityHandler, InvalidRequestBody, RunningServer, Server};
 pub use tls::{
-    dev_ca_from_env, pem_cert_resolver, shared_dev_ca, DevCA, ClientPlaneTlsConfig, TrustAnchor, ALPN,
+    dev_ca_from_env, pem_cert_resolver, shared_dev_ca, ClientPlaneTlsConfig, DevCA, TrustAnchor, ALPN,
     CLIENT_PLANE_ALPN,
 };
 pub use wire::{Response, ResponseCode};
@@ -183,10 +180,7 @@ mod e2e_tests {
         let ca = DevCA::generate().unwrap();
 
         let mut srv = Server::new();
-        srv.handle(
-            "echo",
-            handler(|payload| Box::pin(async move { Ok(payload) })),
-        );
+        srv.handle("echo", handler(|payload| Box::pin(async move { Ok(payload) })));
         srv.handle_identity(
             "whoami",
             id_handler(|identity, _payload| {
@@ -215,10 +209,7 @@ mod e2e_tests {
 
         // Identity threads through: the server sees the exact user_id the client
         // stamped — the crux of the auth trust boundary.
-        let resp = client
-            .call_raw_id("whoami", Some("user-42"), b"null")
-            .await
-            .unwrap();
+        let resp = client.call_raw_id("whoami", Some("user-42"), b"null").await.unwrap();
         assert_eq!(resp, br#""user-42""#);
 
         // No identity → the adapter sees none.
@@ -238,13 +229,7 @@ mod e2e_tests {
 
         // The Caller trait routes identically (bytes in/out), proving the generated
         // client (Step 5) can compose over this exact seam.
-        let resp = opsapi::Caller::call(
-            &client,
-            "echo",
-            None,
-            br#"{"n":2}"#,
-            opsapi::RetryMode::Never,
-        )
+        let resp = opsapi::Caller::call(&client, "echo", None, br#"{"n":2}"#, opsapi::RetryMode::Never)
             .await
             .unwrap();
         assert_eq!(resp, br#"{"n":2}"#);
@@ -467,10 +452,10 @@ mod client_plane_e2e_tests {
                 let token = token.unwrap_or("<none>".into());
                 let api_key = api_key.unwrap_or("<none>".into());
                 let payload = String::from_utf8_lossy(&payload).into_owned();
-                Ok(format!(
-                    r#"{{"method":"{method}","token":"{token}","api_key":"{api_key}","payload":{payload}}}"#
+                Ok(
+                    format!(r#"{{"method":"{method}","token":"{token}","api_key":"{api_key}","payload":{payload}}}"#)
+                        .into_bytes(),
                 )
-                .into_bytes())
             })
         }));
         srv
@@ -483,12 +468,21 @@ mod client_plane_e2e_tests {
     #[tokio::test]
     async fn client_plane_roundtrip_with_and_without_token_and_api_key() {
         let ca = DevCA::generate().unwrap();
-        let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+        let running = reflecting_server()
+            .listen(loopback(), ca.server_tls_public().unwrap())
+            .unwrap();
 
-        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap();
 
         let resp = client
-            .call("characters.create", Some("dev-alice"), Some("dev-key-client"), br#"{"name":"hero"}"#)
+            .call(
+                "characters.create",
+                Some("dev-alice"),
+                Some("dev-key-client"),
+                br#"{"name":"hero"}"#,
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -497,7 +491,10 @@ mod client_plane_e2e_tests {
         );
 
         // No token, no key: the pre-key AuthNone shape — must dispatch, handler sees none.
-        let resp = client.call("leaderboard.top", None, None, br#"{"n":10}"#).await.unwrap();
+        let resp = client
+            .call("leaderboard.top", None, None, br#"{"n":10}"#)
+            .await
+            .unwrap();
         assert_eq!(
             resp,
             br#"{"method":"leaderboard.top","token":"<none>","api_key":"<none>","payload":{"n":10}}"#
@@ -521,12 +518,16 @@ mod client_plane_e2e_tests {
             .unwrap();
 
         let server_ca = DevCA::load(cert.to_str().unwrap(), key.to_str().unwrap()).unwrap();
-        let running = reflecting_server().listen(loopback(), server_ca.server_tls_public().unwrap()).unwrap();
+        let running = reflecting_server()
+            .listen(loopback(), server_ca.server_tls_public().unwrap())
+            .unwrap();
 
         // The client side: cert only, key gone.
         std::fs::remove_file(&key).unwrap();
         let anchor = DevCA::load_cert_only(cert.to_str().unwrap()).unwrap();
-        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &anchor).await.unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &anchor)
+            .await
+            .unwrap();
         let resp = client.call("echo", None, None, br#"{"anchor":true}"#).await.unwrap();
         assert_eq!(
             resp,
@@ -547,9 +548,12 @@ mod client_plane_e2e_tests {
         let ca = DevCA::generate().unwrap();
 
         // Sanity: the same client shape IS served on the client plane.
-        let client_plane_running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-        let ok_client =
-            ClientPlaneClient::dial(client_plane_running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let client_plane_running = reflecting_server()
+            .listen(loopback(), ca.server_tls_public().unwrap())
+            .unwrap();
+        let ok_client = ClientPlaneClient::dial(client_plane_running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap();
         ok_client.call("echo", None, None, b"null").await.unwrap();
         ok_client.close();
         client_plane_running.close();
@@ -563,7 +567,10 @@ mod client_plane_e2e_tests {
             Err(_) => { /* rejected at handshake — the expected path */ }
             Ok(client) => {
                 let r = client.call("echo", None, None, b"null").await;
-                assert!(r.is_err(), "a client-plane client must not be served on the mTLS plane, got {r:?}");
+                assert!(
+                    r.is_err(),
+                    "a client-plane client must not be served on the mTLS plane, got {r:?}"
+                );
             }
         }
         running.close();
@@ -574,14 +581,19 @@ mod client_plane_e2e_tests {
     #[tokio::test]
     async fn internal_client_is_rejected_by_the_client_plane_server() {
         let ca = DevCA::generate().unwrap();
-        let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
+        let running = reflecting_server()
+            .listen(loopback(), ca.server_tls_public().unwrap())
+            .unwrap();
         let addr = running.local_addr();
 
         match Client::dial(addr, &ca).await {
             Err(_) => { /* rejected at handshake — the expected path */ }
             Ok(client) => {
                 let r = client.call_raw("echo", b"null").await;
-                assert!(r.is_err(), "an internal client must not be served on the client plane, got {r:?}");
+                assert!(
+                    r.is_err(),
+                    "an internal client must not be served on the client plane, got {r:?}"
+                );
             }
         }
         running.close();
@@ -594,8 +606,12 @@ mod client_plane_e2e_tests {
     #[tokio::test]
     async fn oversize_client_frame_is_rejected_without_killing_the_connection() {
         let ca = DevCA::generate().unwrap();
-        let running = reflecting_server().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let running = reflecting_server()
+            .listen(loopback(), ca.server_tls_public().unwrap())
+            .unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap();
 
         // A 2 MiB JSON string payload — well over MAX_CLIENT_FRAME but under the
         // internal MAX_FRAME, so only the client-plane cap can be what rejects it.
@@ -627,11 +643,18 @@ mod client_plane_e2e_tests {
     #[tokio::test]
     async fn unwired_client_plane_server_reports_front_not_wired() {
         let ca = DevCA::generate().unwrap();
-        let running = ClientPlaneServer::new().listen(loopback(), ca.server_tls_public().unwrap()).unwrap();
-        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor()).await.unwrap();
+        let running = ClientPlaneServer::new()
+            .listen(loopback(), ca.server_tls_public().unwrap())
+            .unwrap();
+        let client = ClientPlaneClient::dial(running.local_addr(), "localhost", &ca.trust_anchor())
+            .await
+            .unwrap();
 
         let err = client.call("anything", None, None, b"null").await.unwrap_err();
-        assert!(matches!(&err, Error::Remote(msg) if msg.contains("not wired")), "{err:?}");
+        assert!(
+            matches!(&err, Error::Remote(msg) if msg.contains("not wired")),
+            "{err:?}"
+        );
 
         client.close();
         running.close();

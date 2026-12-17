@@ -12,8 +12,7 @@ use bus::{AnyTx, Delivery, TxHandler};
 use sqlx::PgPool;
 
 use crate::projection::{
-    enqueue_conflicts, enqueue_rejected, PruneHandler, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB,
-    SEND_REQUESTED_SUB,
+    enqueue_conflicts, enqueue_rejected, PruneHandler, PRUNE_BATCH, PRUNE_SCHEDULE_NAME, PRUNE_SUB, SEND_REQUESTED_SUB,
 };
 use crate::store::{STATE_CANCELLED, STATE_PARKED, STATE_PENDING, STATE_SENT};
 use crate::tests::{cleanup, ensure_schema, on_drop, test_pool, unique_key, DbGuard, DB_LOCK};
@@ -33,9 +32,7 @@ async fn reset_subscription(pool: &PgPool, id: &str) {
 /// The trailing `deliver_all` is ordering-critical rather than a warm-up: both subscriptions
 /// start at `Genesis`, so this pass consumes whatever the shared log already holds. Its
 /// return value is NOT asserted for that reason.
-async fn wired_for_delivery(
-    pool: &PgPool,
-) -> (Context, Arc<Service>, asyncevents::testing::TestTransport) {
+async fn wired_for_delivery(pool: &PgPool) -> (Context, Arc<Service>, asyncevents::testing::TestTransport) {
     ensure_schema(pool).await;
     reset_subscription(pool, SEND_REQUESTED_SUB.id).await;
     reset_subscription(pool, PRUNE_SUB.id).await;
@@ -186,7 +183,10 @@ async fn a_durable_request_becomes_one_outbox_row() {
     emit_send_requested(&ctx, &pool, &key, "user@example.com", "hello").await;
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
 
-    assert_eq!(rows_for(&pool, &key).await, vec![(STATE_PENDING.to_string(), "hello".to_string())]);
+    assert_eq!(
+        rows_for(&pool, &key).await,
+        vec![(STATE_PENDING.to_string(), "hello".to_string())]
+    );
     assert_unpoisoned(&pool, SEND_REQUESTED_SUB.id).await;
 }
 
@@ -258,7 +258,10 @@ async fn an_unroutable_request_is_refused_counted_and_skipped() {
     assert_eq!(transport.deliver_all().await.unwrap(), 1);
 
     assert_eq!(enqueue_rejected().get(), before + 1);
-    assert!(rows_for(&pool, &key).await.is_empty(), "a refused request writes no row");
+    assert!(
+        rows_for(&pool, &key).await.is_empty(),
+        "a refused request writes no row"
+    );
     assert_unpoisoned(&pool, SEND_REQUESTED_SUB.id).await;
 }
 
@@ -483,7 +486,11 @@ async fn a_foreign_schedule_name_prunes_nothing() {
         1,
         "the foreign fire IS delivered to this subscription — the guard is in the handler"
     );
-    assert_eq!(states_of(&pool, &[&key]).await.len(), 1, "another module's schedule must not prune mail");
+    assert_eq!(
+        states_of(&pool, &[&key]).await.len(),
+        1,
+        "another module's schedule must not prune mail"
+    );
 
     // The positive control on the SAME row: this module's own name does prune it.
     emit_fired(&ctx, &pool, PRUNE_SCHEDULE_NAME).await;
@@ -577,12 +584,11 @@ async fn one_fire_loops_batched_deletes_and_never_exceeds_the_batch_per_statemen
         counts.iter().sum::<i64>() >= seeded,
         "every stale row must be swept in the one fire; got {counts:?} for {seeded} rows"
     );
-    let (left,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE idempotency_key LIKE $1 || '-%'")
-            .bind(&tag)
-            .fetch_one(&mut *tx)
-            .await
-            .unwrap();
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM mail.outbox WHERE idempotency_key LIKE $1 || '-%'")
+        .bind(&tag)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
     assert_eq!(left, 0, "the fire must leave no stale row behind");
 
     tx.rollback().await.unwrap();
@@ -625,6 +631,9 @@ async fn a_payload_without_a_schedule_name_faults_rather_than_pruning() {
         )
         .await;
     tx.rollback().await.unwrap();
-    assert!(result.is_err(), "a payload with no name must not be silently swept over");
+    assert!(
+        result.is_err(),
+        "a payload with no name must not be silently swept over"
+    );
     assert_eq!(states_of(&pool, &[&key]).await.len(), 1);
 }

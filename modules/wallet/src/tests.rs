@@ -6,14 +6,10 @@ use sqlx::PgPool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use walletapi::{
-    Movement, MAX_CURRENCY_CODE_BYTES, MAX_IDEMPOTENCY_KEY_BYTES, MAX_MOVEMENT_AMOUNT,
-    MAX_REASON_BYTES,
-};
+use walletapi::{Movement, MAX_CURRENCY_CODE_BYTES, MAX_IDEMPOTENCY_KEY_BYTES, MAX_MOVEMENT_AMOUNT, MAX_REASON_BYTES};
 
 /// Fallback DSN for the live tests (which otherwise read `DATABASE_URL`).
-const DEFAULT_DSN: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+const DEFAULT_DSN: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 // ---- Live Postgres integration (the local DB is the test DB) ----------
 
@@ -66,12 +62,18 @@ impl accountsapi::Directory for FakeDirectory {
         Ok(ids
             .into_iter()
             .filter(|id| known.contains(id))
-            .map(|user_id| accountsapi::UserSummary { user_id, ..Default::default() })
+            .map(|user_id| accountsapi::UserSummary {
+                user_id,
+                ..Default::default()
+            })
             .collect())
     }
 
     async fn find_by_handle(&self, _handle: String) -> Result<Option<accountsapi::UserSummary>, Error> {
-        self.0.as_ref().map(|_| None).ok_or_else(|| Error::internal("directory offline"))
+        self.0
+            .as_ref()
+            .map(|_| None)
+            .ok_or_else(|| Error::internal("directory offline"))
     }
 }
 
@@ -371,16 +373,18 @@ async fn concurrent_same_key_credits_apply_once() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(rows, 1, "exactly one ledger row despite two concurrent callers sharing a key");
+    assert_eq!(
+        rows, 1,
+        "exactly one ledger row despite two concurrent callers sharing a key"
+    );
 
-    let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (balance,): (i64,) =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(balance, 77, "the balance must reflect a SINGLE application, not two");
 
     cleanup(&pool, &[&pid], &[&currency]).await;
@@ -418,14 +422,13 @@ async fn apply_on_rejects_a_negative_or_zero_amount() {
         .unwrap();
     assert_eq!(rows, 0, "a rejected movement must write no ledger row");
 
-    let balance: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_optional(&pool)
-    .await
-    .unwrap();
+    let balance: Option<(i64,)> =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
     assert!(
         balance.is_none(),
         "the balance must be untouched (no row at all) by a rejected movement"
@@ -549,14 +552,13 @@ async fn concurrent_first_ever_credits_both_land_via_do_update() {
          total (the DO UPDATE arm); got b1={b1} b2={b2}"
     );
 
-    let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (balance,): (i64,) =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         balance, 100,
         "both concurrent first-ever credits must land in the row — neither lost"
@@ -638,14 +640,13 @@ async fn debit_below_zero_against_an_existing_row_is_409() {
         "a debit that would take an EXISTING row negative must be Conflict (409)"
     );
 
-    let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (balance,): (i64,) =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(balance, 100, "the balance must be untouched by the rejected debit");
 
     let (rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM wallet.ledger WHERE idempotency_key = $1")
@@ -679,14 +680,12 @@ async fn credit_past_the_ceiling_is_409() {
     let currency = unique_currency(&pool).await;
     let pid = unique_user(&pool).await;
 
-    sqlx::query(
-        "INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, 1000000000000000)",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO wallet.balances (user_id, currency, amount) VALUES ($1::uuid, $2, 1000000000000000)")
+        .bind(&pid)
+        .bind(&currency)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let key = unique_key("ceiling");
     let err = svc
@@ -699,14 +698,13 @@ async fn credit_past_the_ceiling_is_409() {
         "a credit past balances_amount_check's ceiling must be Conflict (409), never Internal"
     );
 
-    let (balance,): (i64,) = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (balance,): (i64,) =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(
         balance, 1_000_000_000_000_000,
         "the balance must be untouched by the rejected credit"
@@ -731,7 +729,13 @@ async fn unknown_currency_is_400() {
     let pid = unique_user(&pool).await;
 
     let err = svc
-        .credit(movement(&unique_key("unknown-cur"), &pid, "no-such-currency", 10, "test"))
+        .credit(movement(
+            &unique_key("unknown-cur"),
+            &pid,
+            "no-such-currency",
+            10,
+            "test",
+        ))
         .await
         .unwrap_err();
     assert_eq!(err.status, Status::Invalid);
@@ -756,7 +760,13 @@ async fn debit_with_an_unknown_currency_is_400() {
     let pid = unique_user(&pool).await;
 
     let err = svc
-        .debit(movement(&unique_key("debit-unknown-cur"), &pid, "no-such-currency", 10, "test"))
+        .debit(movement(
+            &unique_key("debit-unknown-cur"),
+            &pid,
+            "no-such-currency",
+            10,
+            "test",
+        ))
         .await
         .unwrap_err();
     assert_eq!(
@@ -868,23 +878,29 @@ async fn event_append_failure_rolls_back_the_balance() {
         .credit(movement(&key, &pid, &currency, 10, "emit-fail-test"))
         .await
         .expect_err("emit_tx append failed, so credit must return Err");
-    assert_eq!(err.status, Status::Internal, "a durable-append failure surfaces as Internal");
+    assert_eq!(
+        err.status,
+        Status::Internal,
+        "a durable-append failure surfaces as Internal"
+    );
 
     let (ledger_rows,): (i64,) = sqlx::query_as("SELECT count(*) FROM wallet.ledger WHERE idempotency_key = $1")
         .bind(&key)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(ledger_rows, 0, "the failed durable append must roll back the ledger insert too");
+    assert_eq!(
+        ledger_rows, 0,
+        "the failed durable append must roll back the ledger insert too"
+    );
 
-    let balance: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(&pid)
-    .bind(&currency)
-    .fetch_optional(&pool)
-    .await
-    .unwrap();
+    let balance: Option<(i64,)> =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(&pid)
+            .bind(&currency)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
     assert!(balance.is_none(), "no balance row must survive a rolled-back movement");
 
     cleanup(&pool, &[&pid], &[&currency]).await;
@@ -962,7 +978,10 @@ fn validate_movement_rejects_oversized_fields() {
     }
 
     // The boundary itself must pass.
-    let at_cap = Movement { amount: MAX_MOVEMENT_AMOUNT, ..base.clone() };
+    let at_cap = Movement {
+        amount: MAX_MOVEMENT_AMOUNT,
+        ..base.clone()
+    };
     assert!(validate_movement(&at_cap).is_ok());
 }
 
@@ -1143,11 +1162,7 @@ async fn emit_registered_as(ctx: &Context, pool: &PgPool, user_id: &str, provide
         provider: provider.into(),
     };
     ctx.bus()
-        .emit_tx(
-            AnyTx::new(&mut *tx),
-            &accountsevents::USER_REGISTERED,
-            &registered,
-        )
+        .emit_tx(AnyTx::new(&mut *tx), &accountsevents::USER_REGISTERED, &registered)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -1155,13 +1170,7 @@ async fn emit_registered_as(ctx: &Context, pool: &PgPool, user_id: &str, provide
 
 /// Appends a durable `user.promoted` in its own committed transaction — the Step 11
 /// counterpart of [`emit_registered_as`].
-async fn emit_promoted(
-    ctx: &Context,
-    pool: &PgPool,
-    user_id: &str,
-    from_provider: &str,
-    to_provider: &str,
-) {
+async fn emit_promoted(ctx: &Context, pool: &PgPool, user_id: &str, from_provider: &str, to_provider: &str) {
     let mut tx = pool.begin().await.unwrap();
     let promoted = accountsevents::UserPromoted {
         user_id: user_id.into(),
@@ -1176,16 +1185,15 @@ async fn emit_promoted(
 }
 
 async fn balance_of(pool: &PgPool, user_id: &str, currency: &str) -> Option<i64> {
-    let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2",
-    )
-    .bind(user_id)
-    .bind(currency)
-    .fetch_all(pool)
-    .await
-    .unwrap()
-    .into_iter()
-    .next();
+    let row: Option<(i64,)> =
+        sqlx::query_as("SELECT amount FROM wallet.balances WHERE user_id = $1::uuid AND currency = $2")
+            .bind(user_id)
+            .bind(currency)
+            .fetch_all(pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .next();
     row.map(|(amount,)| amount)
 }
 
@@ -1237,12 +1245,7 @@ async fn assert_named_subscription_unpoisoned(pool: &PgPool, subscription_id: &s
 /// `(matching events, of those already behind the cursor)` for the `topic` rows whose
 /// payload carries `user_id`. The user id is minted per test, so neither number can
 /// be moved by what another crate's tests append to the shared log.
-async fn checkpoint_progress(
-    pool: &PgPool,
-    subscription_id: &str,
-    topic: &str,
-    user_id: &str,
-) -> (i64, i64) {
+async fn checkpoint_progress(pool: &PgPool, subscription_id: &str, topic: &str, user_id: &str) -> (i64, i64) {
     sqlx::query_as(
         "SELECT count(*), \
                 count(*) FILTER (WHERE (s.cursor_generation, s.cursor_xid, s.cursor_tie) \
@@ -1281,8 +1284,7 @@ async fn deliver_until_consumed(
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         transport.deliver_all().await.unwrap();
-        let (appended, consumed) =
-            checkpoint_progress(pool, subscription_id, topic, user_id).await;
+        let (appended, consumed) = checkpoint_progress(pool, subscription_id, topic, user_id).await;
         assert_eq!(
             appended, copies,
             "{user_id} must have exactly {copies} {topic} event(s) in the log"
@@ -1318,11 +1320,7 @@ async fn deliver_registrations(
 }
 
 /// [`deliver_until_consumed`] for `PROMOTED_SUB`'s topic.
-async fn deliver_promotion(
-    transport: &asyncevents::testing::TestTransport,
-    pool: &PgPool,
-    user_id: &str,
-) {
+async fn deliver_promotion(transport: &asyncevents::testing::TestTransport, pool: &PgPool, user_id: &str) {
     deliver_until_consumed(
         transport,
         pool,
@@ -1575,8 +1573,7 @@ async fn starter_grant_skips_a_malformed_user_id_without_poisoning() {
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
     let currency = unique_currency(&pool).await;
-    let (ctx, _svc, transport) =
-        wired_for_delivery(&pool, FakeConfig::new(&currency, 90) as Arc<dyn Config>).await;
+    let (ctx, _svc, transport) = wired_for_delivery(&pool, FakeConfig::new(&currency, 90) as Arc<dyn Config>).await;
     // Unique per run, and still not uuid-shaped: a fixed literal would leave this test
     // reading log rows its own earlier runs appended.
     let malformed = format!("not-a-uuid-{}", unique_user(&pool).await);
@@ -1585,12 +1582,11 @@ async fn starter_grant_skips_a_malformed_user_id_without_poisoning() {
 
     emit_registered(&ctx, &pool, malformed).await;
     deliver_registrations(&transport, &pool, malformed, 1).await;
-    let (balances,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM wallet.balances WHERE user_id::text = $1")
-            .bind(malformed)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (balances,): (i64,) = sqlx::query_as("SELECT count(*) FROM wallet.balances WHERE user_id::text = $1")
+        .bind(malformed)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(balances, 0, "a non-uuid user_id must grant nothing");
     assert!(starter_ledger_rows(&pool, malformed).await.is_empty());
     assert_subscription_unpoisoned(&pool).await;
@@ -1621,8 +1617,7 @@ async fn starter_grant_is_idempotent_across_redelivery() {
     let _serialized = STARTER_SUB_LOCK.lock().await;
     let _purge_tables = DB_LOCK.lock().await;
     let currency = unique_currency(&pool).await;
-    let (ctx, _svc, transport) =
-        wired_for_delivery(&pool, FakeConfig::new(&currency, 120) as Arc<dyn Config>).await;
+    let (ctx, _svc, transport) = wired_for_delivery(&pool, FakeConfig::new(&currency, 120) as Arc<dyn Config>).await;
     let pid = unique_user(&pool).await;
 
     emit_registered(&ctx, &pool, &pid).await;
@@ -1642,10 +1637,7 @@ async fn starter_grant_is_idempotent_across_redelivery() {
     let changed = asyncevents::testing::events_count(&pool, "wallet.changed", "user_id", &pid)
         .await
         .unwrap();
-    assert_eq!(
-        changed, 1,
-        "the redelivery must not append a second wallet.changed"
-    );
+    assert_eq!(changed, 1, "the redelivery must not append a second wallet.changed");
     assert_subscription_unpoisoned(&pool).await;
 
     cleanup(&pool, &[&pid], &[&currency]).await;
@@ -1711,13 +1703,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     let first = unique_user(&pool).await;
     emit_registered(&ctx, &pool, &first).await;
     deliver_registrations(&transport, &pool, &first, 1).await;
-    let (_, decoyed) = checkpoint_progress(
-        &pool,
-        DECOY_SUB,
-        accountsevents::USER_REGISTERED.topic(),
-        &first,
-    )
-    .await;
+    let (_, decoyed) = checkpoint_progress(&pool, DECOY_SUB, accountsevents::USER_REGISTERED.topic(), &first).await;
     assert_eq!(
         decoyed, 0,
         "one event, two subscriptions: wallet's Ok delivery moved its checkpoint past it \
@@ -1746,13 +1732,7 @@ async fn a_faulting_handler_does_not_advance_its_checkpoint_and_backs_off() {
     let second = unique_user(&pool).await;
     emit_registered(&ctx, &pool, &second).await;
     deliver_registrations(&transport, &pool, &second, 1).await;
-    let (_, decoyed) = checkpoint_progress(
-        &pool,
-        DECOY_SUB,
-        accountsevents::USER_REGISTERED.topic(),
-        &second,
-    )
-    .await;
+    let (_, decoyed) = checkpoint_progress(&pool, DECOY_SUB, accountsevents::USER_REGISTERED.topic(), &second).await;
     assert_eq!(
         decoyed, 0,
         "the SECOND user reaches wallet but NOT the decoy, still stuck on the event it \
@@ -2021,7 +2001,10 @@ async fn seed_ledger(pool: &PgPool, pid: &str, prefix: &str, n: i64) {
 }
 
 fn one_user(pid: &str) -> crate::store::LedgerFilter<'_> {
-    crate::store::LedgerFilter { user: Some(pid), ..Default::default() }
+    crate::store::LedgerFilter {
+        user: Some(pid),
+        ..Default::default()
+    }
 }
 
 /// Exactly one page of rows: the arm that must NOT offer a next page. `ledger` asks
@@ -2063,11 +2046,18 @@ async fn ledger_keyset_pages_cover_the_history_once_newest_first() {
         .unwrap();
 
     let first = svc.store.ledger(&one_user(&pid), None).await.unwrap();
-    assert_eq!(first.rows.len(), LEDGER_PAGE_SIZE as usize, "the surplus row must be dropped");
+    assert_eq!(
+        first.rows.len(),
+        LEDGER_PAGE_SIZE as usize,
+        "the surplus row must be dropped"
+    );
     let last_seq = first.rows[LEDGER_PAGE_SIZE as usize - 1].seq;
     assert!(first.rows[0].seq > last_seq, "newest first");
     assert_eq!(first.next_after, Some(last_seq), "the cursor is the last drawn row");
-    assert!(!first.rows.iter().any(|r| r.seq == oldest), "the first page drops the OLDEST row");
+    assert!(
+        !first.rows.iter().any(|r| r.seq == oldest),
+        "the first page drops the OLDEST row"
+    );
 
     let second = svc.store.ledger(&one_user(&pid), first.next_after).await.unwrap();
     let seqs: Vec<i64> = second.rows.iter().map(|r| r.seq).collect();
@@ -2111,12 +2101,11 @@ async fn dev_seed_migrate_preserves_an_operator_edit() {
         .unwrap();
     module.migrate(&ctx).await.unwrap();
 
-    let (original,): (String,) =
-        sqlx::query_as("SELECT display_name FROM wallet.currencies WHERE code = $1")
-            .bind(seeded)
-            .fetch_one(&pool)
-            .await
-            .expect("the dev seed must have created the row");
+    let (original,): (String,) = sqlx::query_as("SELECT display_name FROM wallet.currencies WHERE code = $1")
+        .bind(seeded)
+        .fetch_one(&pool)
+        .await
+        .expect("the dev seed must have created the row");
 
     let edited = format!("Edited by an operator {}", std::process::id());
     sqlx::query("UPDATE wallet.currencies SET display_name = $2 WHERE code = $1")
@@ -2127,12 +2116,11 @@ async fn dev_seed_migrate_preserves_an_operator_edit() {
         .unwrap();
     module.migrate(&ctx).await.unwrap();
 
-    let (after,): (String,) =
-        sqlx::query_as("SELECT display_name FROM wallet.currencies WHERE code = $1")
-            .bind(seeded)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (after,): (String,) = sqlx::query_as("SELECT display_name FROM wallet.currencies WHERE code = $1")
+        .bind(seeded)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE wallet.currencies SET display_name = $2 WHERE code = $1")
         .bind(seeded)
         .bind(&original)
@@ -2247,14 +2235,12 @@ async fn catalog_columns_reject_oversized_values() {
 // ============================================================================
 
 async fn purge_swept_at(pool: &PgPool, user_id: &str) -> Option<Option<String>> {
-    sqlx::query_as::<_, (Option<String>,)>(
-        "SELECT swept_at::text FROM wallet.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap()
-    .map(|(s,)| s)
+    sqlx::query_as::<_, (Option<String>,)>("SELECT swept_at::text FROM wallet.purged_users WHERE user_id = $1::uuid")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .map(|(s,)| s)
 }
 
 async fn stamp_purge_swept(pool: &PgPool, user_id: &str) {
@@ -2343,12 +2329,7 @@ async fn finish<T>(what: &str, handle: tokio::task::JoinHandle<T>) -> T {
 /// (`true`), or `racer` finished without ever parking (`false`). The second answer is how an
 /// unserialized racer shows itself; a racer parked on any OTHER lock reaches the deadline,
 /// which is a hang guard, not a timing bound.
-async fn wait_advisory_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    key: i64,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_advisory_parked<T>(pool: &PgPool, app: &str, key: i64, racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -2404,19 +2385,27 @@ async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
     let pid = unique_user(&pool).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
 
-    let (n,): (i64,) =
-        sqlx::query_as("SELECT count(*) FROM wallet.purged_users WHERE user_id = $1::uuid")
-            .bind(&pid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM wallet.purged_users WHERE user_id = $1::uuid")
+        .bind(&pid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
     stamp_purge_swept(&pool, &pid).await;
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+        .await
+        .unwrap();
     assert!(
         purge_swept_at(&pool, &pid).await.flatten().is_some(),
         "a redelivery after the sweep stamped swept_at must NOT reset it"
@@ -2445,7 +2434,10 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
     assert_eq!(ledger_owner(&pool, &key).await.as_deref(), Some(pid.as_str()));
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Sentinel#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Sentinel#0001")
+        .await
+        .unwrap();
     drop(conn);
     assert_claimed_by_the_next_fire(&pool, &pid).await;
 
@@ -2453,14 +2445,24 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
 
     // Negative: a foreign schedule name sweeps nothing.
     let mut tx = pool.begin().await.unwrap();
-    let delivery = Delivery { event_id: "wallet:test", tx: AnyTx::new(&mut *tx) };
+    let delivery = Delivery {
+        event_id: "wallet:test",
+        tx: AnyTx::new(&mut *tx),
+    };
     handler.call(delivery, purge_payload("some-other-job")).await.unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(balance_count(&pool, &pid).await, 1, "a foreign schedule name must not sweep");
+    assert_eq!(
+        balance_count(&pool, &pid).await,
+        1,
+        "a foreign schedule name must not sweep"
+    );
 
     // Positive control, same row: the real name drains it.
     let mut tx2 = pool.begin().await.unwrap();
-    let delivery2 = Delivery { event_id: "wallet:test", tx: AnyTx::new(&mut *tx2) };
+    let delivery2 = Delivery {
+        event_id: "wallet:test",
+        tx: AnyTx::new(&mut *tx2),
+    };
     handler
         .call(delivery2, purge_payload(crate::projection::PURGE_SCHEDULE_NAME))
         .await
@@ -2468,7 +2470,11 @@ async fn sweep_clears_balances_reassigns_ledger_to_sentinel_key_stays_claimed() 
     tx2.commit().await.unwrap();
 
     assert_eq!(balance_count(&pool, &pid).await, 0, "balances must be cleared");
-    assert_eq!(ledger_row_count(&pool, &key).await, 1, "the ledger row must SURVIVE, never deleted");
+    assert_eq!(
+        ledger_row_count(&pool, &key).await,
+        1,
+        "the ledger row must SURVIVE, never deleted"
+    );
     assert_eq!(
         ledger_owner(&pool, &key).await.as_deref(),
         Some(crate::store::Store::PURGE_SENTINEL),
@@ -2499,7 +2505,10 @@ async fn apply_on_purged_user_claims_no_key_so_a_live_user_can_reuse_it() {
     let key = unique_key("purged-guard");
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &purged, "Purged#0001")
+        .await
+        .unwrap();
     drop(conn);
 
     let e = svc
@@ -2541,11 +2550,18 @@ async fn grant_starter_skips_a_purged_user_on_first_and_redelivered_calls() {
     let _ = svc.config.set(FakeConfig::new(&currency, 100));
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Purged#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Purged#0001")
+        .await
+        .unwrap();
 
     svc.grant_starter(&mut conn, &pid).await.unwrap();
     let starter_key = format!("starter:{pid}");
-    assert_eq!(ledger_row_count(&pool, &starter_key).await, 0, "the first call must grant nothing");
+    assert_eq!(
+        ledger_row_count(&pool, &starter_key).await,
+        0,
+        "the first call must grant nothing"
+    );
 
     // Redelivery: same user, same handler — still nothing.
     svc.grant_starter(&mut conn, &pid).await.unwrap();
@@ -2588,7 +2604,11 @@ async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(
+        keys.len(),
+        1,
+        "lock_user_tx must hold exactly one advisory lock, got {keys:?}"
+    );
     keys[0]
 }
 
@@ -2626,7 +2646,11 @@ async fn user_lock_key_is_stable_namespaced_and_spelling_invariant() {
         taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &hex).await,
+        "hyphenation must not change the key"
+    );
     assert_ne!(
         key,
         taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
@@ -2656,12 +2680,23 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
         .apply_on(&mut movement_tx, &movement(&key, &pid, &currency, 100, "test"), 1)
         .await
         .unwrap();
-    assert_eq!(outcome, Outcome::Applied(100), "the credit must pass the guard before the tombstone");
+    assert_eq!(
+        outcome,
+        Outcome::Applied(100),
+        "the credit must pass the guard before the tombstone"
+    );
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0001").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Race#0001")
+        .await
+        .unwrap();
     drop(conn);
-    assert_eq!(purge_swept_at(&pool, &pid).await, Some(None), "the tombstone must be committed, unswept");
+    assert_eq!(
+        purge_swept_at(&pool, &pid).await,
+        Some(None),
+        "the tombstone must be committed, unswept"
+    );
     assert_claimed_by_the_next_fire(&pool, &pid).await;
 
     let app = format!("wallet-{}", unique_key("race1-sweep"));
@@ -2670,7 +2705,10 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
         let racer = racer_pool(&app);
         async move {
             let mut tx = racer.begin().await.unwrap();
-            let delivery = Delivery { event_id: "wallet:race1", tx: AnyTx::new(&mut *tx) };
+            let delivery = Delivery {
+                event_id: "wallet:race1",
+                tx: AnyTx::new(&mut *tx),
+            };
             handler
                 .call(delivery, purge_payload(crate::projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -2693,7 +2731,10 @@ async fn sweep_waits_for_an_in_flight_first_credit_and_purges_it() {
         Some(crate::store::Store::PURGE_SENTINEL),
         "the in-flight credit's ledger row must be re-owned to the sentinel"
     );
-    assert!(purge_swept_at(&pool, &pid).await.flatten().is_some(), "the fire must stamp swept_at");
+    assert!(
+        purge_swept_at(&pool, &pid).await.flatten().is_some(),
+        "the fire must stamp swept_at"
+    );
     assert!(parked, "the sweep must have parked on the user's advisory lock");
 
     let _ = sqlx::query("DELETE FROM wallet.ledger WHERE idempotency_key = $1")
@@ -2722,18 +2763,20 @@ async fn credit_parks_behind_an_open_sweep_then_answers_user_deleted() {
     let lock_key = taken_user_key(&pool, &svc, &pid).await;
 
     let mut conn = pool.acquire().await.unwrap();
-    svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0002").await.unwrap();
+    svc.store
+        .plant_purged_user_tx(&mut conn, &pid, "Race#0002")
+        .await
+        .unwrap();
     drop(conn);
 
     let mut sweep_tx = pool.begin().await.unwrap();
     svc.sweep_purged_users(&mut sweep_tx).await.unwrap();
-    let stamped: bool = sqlx::query_scalar(
-        "SELECT swept_at IS NOT NULL FROM wallet.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(&pid)
-    .fetch_one(&mut *sweep_tx)
-    .await
-    .unwrap();
+    let stamped: bool =
+        sqlx::query_scalar("SELECT swept_at IS NOT NULL FROM wallet.purged_users WHERE user_id = $1::uuid")
+            .bind(&pid)
+            .fetch_one(&mut *sweep_tx)
+            .await
+            .unwrap();
     assert!(stamped, "the open sweep must have locked and swept this user");
 
     let app = format!("wallet-{}", unique_key("race2-credit"));
@@ -2743,14 +2786,25 @@ async fn credit_parks_behind_an_open_sweep_then_answers_user_deleted() {
         async move { racer.credit(m).await }
     });
     let parked = wait_advisory_parked(&pool, &app, lock_key, &credit).await;
-    assert!(parked, "the credit must park on the user's lock while the sweep is open");
+    assert!(
+        parked,
+        "the credit must park on the user's lock while the sweep is open"
+    );
 
     sweep_tx.commit().await.unwrap();
     let e = finish("race-2 credit", credit).await.unwrap_err();
     assert_eq!(e.status, Status::Conflict);
     assert_eq!(e.msg, crate::service::USER_DELETED);
-    assert_eq!(ledger_row_count(&pool, &key).await, 0, "the refused credit must claim no key");
-    assert_eq!(balance_count(&pool, &pid).await, 0, "the refused credit must write no balance");
+    assert_eq!(
+        ledger_row_count(&pool, &key).await,
+        0,
+        "the refused credit must claim no key"
+    );
+    assert_eq!(
+        balance_count(&pool, &pid).await,
+        0,
+        "the refused credit must write no balance"
+    );
 
     cleanup(&pool, &[&pid], &[&currency]).await;
     cleanup_purge_row(&pool, &pid).await;
@@ -2825,13 +2879,11 @@ async fn one_sweep_fire_stamps_at_most_64_users() {
         let _ = (&mut body).await;
     }
     if !matches!(outcome, Ok(Ok(()))) {
-        sqlx::query(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-        )
-        .bind(&app)
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1")
+            .bind(&app)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     clear_tombstones(&pool, &ids).await;
     match outcome {

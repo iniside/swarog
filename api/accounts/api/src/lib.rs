@@ -170,8 +170,15 @@ pub mod grant_types {
     /// service token of the client itself for one resource server.
     pub const CLIENT_CREDENTIALS: &str = "client_credentials";
     /// Every grant type, in the order a client stores and the portal offers them.
-    pub const ALL: [&str; 7] =
-        [PASSWORD, GUEST, AUTHORIZATION_CODE, REFRESH_TOKEN, DEVICE_CODE, TOKEN_EXCHANGE, CLIENT_CREDENTIALS];
+    pub const ALL: [&str; 7] = [
+        PASSWORD,
+        GUEST,
+        AUTHORIZATION_CODE,
+        REFRESH_TOKEN,
+        DEVICE_CODE,
+        TOKEN_EXCHANGE,
+        CLIENT_CREDENTIALS,
+    ];
 }
 
 /// The OIDC scopes a client may list and an authorization request may ask for.
@@ -525,7 +532,13 @@ pub trait Auth: Send + Sync {
     /// (404) unless the deployment opened registration; missing email/password →
     /// `Invalid` (400); an email already registered, compared trimmed and
     /// ASCII-case-insensitively → `Conflict` (409). 201.
-    #[http(verb = "POST", path = "/accounts/register", auth = "none", success = 201, body_names(display_name = "displayName", client_id = "clientId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/register",
+        auth = "none",
+        success = 201,
+        body_names(display_name = "displayName", client_id = "clientId")
+    )]
     async fn register(
         &self,
         email: String,
@@ -538,7 +551,13 @@ pub trait Auth: Send + Sync {
     /// credentials — an unknown email or a wrong password, deliberately
     /// indistinguishable so the endpoint does not leak which emails exist — are
     /// `Unauthorized` (401). 200.
-    #[http(verb = "POST", path = "/accounts/login", auth = "none", success = 200, body_names(client_id = "clientId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/login",
+        auth = "none",
+        success = 200,
+        body_names(client_id = "clientId")
+    )]
     async fn login(&self, email: String, password: String, client_id: String) -> Result<Session, Error>;
 
     /// Federated (external identity provider) login: verifies `credential` with the
@@ -549,7 +568,13 @@ pub trait Auth: Send + Sync {
     /// provider this build can verify but this deployment did not configure, or an
     /// identity-provider outage → `Unavailable` (503); a rejected credential →
     /// `Unauthorized` (401). 200.
-    #[http(verb = "POST", path = "/accounts/login/federated", auth = "none", success = 200, body_names(client_id = "clientId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/login/federated",
+        auth = "none",
+        success = 200,
+        body_names(client_id = "clientId")
+    )]
     async fn login_federated(&self, provider: String, credential: String, client_id: String) -> Result<Session, Error>;
 
     /// Mints a brand-new guest user: provisions the user + its `guest` identity,
@@ -558,7 +583,13 @@ pub trait Auth: Send + Sync {
     /// no later read can return it). Takes only the client — a guest has nothing to
     /// present yet; the returning device replays the ticket through
     /// [`Auth::login_federated`] under the `"guest"` provider. 201.
-    #[http(verb = "POST", path = "/accounts/guest", auth = "none", success = 201, body_names(client_id = "clientId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/guest",
+        auth = "none",
+        success = 201,
+        body_names(client_id = "clientId")
+    )]
     async fn create_guest(&self, client_id: String) -> Result<GuestSession, Error>;
 
     /// Rotates a refresh token: consumes the presented one and answers with its
@@ -658,7 +689,13 @@ pub trait AgentAccounts: Send + Sync {
     /// [`MAX_DISPLAY_NAME_BYTES`] (`Invalid`, 400); a caller owning
     /// [`MAX_AGENTS_PER_PARENT`] agents is `Conflict` (409), as is a display name with no free
     /// handle left; a suspended caller is `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
-    #[http(verb = "POST", path = "/accounts/agents", auth = "user", success = 201, body_names(display_name = "displayName"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/agents",
+        auth = "user",
+        success = 201,
+        body_names(display_name = "displayName")
+    )]
     async fn create_agent(&self, identity: Identity, display_name: String) -> Result<AgentSummary, Error>;
 
     /// The caller's agents, ordered by id. 200.
@@ -669,29 +706,58 @@ pub trait AgentAccounts: Send + Sync {
     /// Suspends the caller's agent, cutting its live access tokens; its sessions are kept for
     /// [`AgentAccounts::enable_agent`]. An agent already suspended, by its parent or an
     /// operator, is left as it is. Answers the agent's summary. 200.
-    #[http(verb = "POST", path = "/accounts/agents/disable", auth = "user", success = 200, body_names(agent_id = "agentId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/agents/disable",
+        auth = "user",
+        success = 200,
+        body_names(agent_id = "agentId")
+    )]
     #[retry_safe]
     async fn disable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error>;
 
     /// Lifts the suspension the caller placed on its agent; an agent not suspended is left as
     /// it is. An operator's suspension of the agent is `Forbidden` (403); a suspended caller is
     /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. Answers the agent's summary. 200.
-    #[http(verb = "POST", path = "/accounts/agents/enable", auth = "user", success = 200, body_names(agent_id = "agentId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/agents/enable",
+        auth = "user",
+        success = 200,
+        body_names(agent_id = "agentId")
+    )]
     #[retry_safe]
     async fn enable_agent(&self, identity: Identity, agent_id: String) -> Result<AgentSummary, Error>;
 
     /// Deletes the caller's agent in one transaction, as `Auth::delete_account` deletes a user:
     /// its handle reserved for good, a receipt, a user revocation, its token families and
     /// `user.deleted`. Not `#[retry_safe]`: a repeat finds no agent and is `NotFound`. 204.
-    #[http(verb = "POST", path = "/accounts/agents/delete", auth = "user", success = 204, body_names(agent_id = "agentId"))]
+    #[http(
+        verb = "POST",
+        path = "/accounts/agents/delete",
+        auth = "user",
+        success = 204,
+        body_names(agent_id = "agentId")
+    )]
     async fn delete_agent(&self, identity: Identity, agent_id: String) -> Result<(), Error>;
 
     /// Mints a session for the caller's agent under `client_id`, a public client listing
     /// `refresh_token`; any other client is `Invalid` (400). Each call is a new token family,
     /// independent of the agent's other sessions. A suspended agent or caller is
     /// `Unauthorized` (401) with [`ACCOUNT_SUSPENDED`]. 201.
-    #[http(verb = "POST", path = "/accounts/agents/session", auth = "user", success = 201, body_names(agent_id = "agentId", client_id = "clientId"))]
-    async fn issue_agent_session(&self, identity: Identity, agent_id: String, client_id: String) -> Result<Session, Error>;
+    #[http(
+        verb = "POST",
+        path = "/accounts/agents/session",
+        auth = "user",
+        success = 201,
+        body_names(agent_id = "agentId", client_id = "clientId")
+    )]
+    async fn issue_agent_session(
+        &self,
+        identity: Identity,
+        agent_id: String,
+        client_id: String,
+    ) -> Result<Session, Error>;
 }
 
 /// Result of a session or Personal Access Token revocation.

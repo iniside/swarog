@@ -23,8 +23,14 @@ fn both_flows() -> ProviderConfig {
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
     let config = ProviderConfig::from_vars(&vars).unwrap();
-    assert!(config.epic.as_ref().is_some_and(|epic| epic.oauth.is_some()), "the secret enables Epic's flow");
-    assert!(config.google.as_ref().is_some_and(|google| google.oauth.is_some()), "the secret enables Google's flow");
+    assert!(
+        config.epic.as_ref().is_some_and(|epic| epic.oauth.is_some()),
+        "the secret enables Epic's flow"
+    );
+    assert!(
+        config.google.as_ref().is_some_and(|google| google.oauth.is_some()),
+        "the secret enables Google's flow"
+    );
     config
 }
 
@@ -37,14 +43,19 @@ async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
     let accounts = Accounts::new();
     accounts.register(&ctx).unwrap();
     let issuer = "http://127.0.0.1:8082/accounts/oidc";
-    accounts.init_with(&ctx, both_flows(), false, Vec::new(), issuer).unwrap();
+    accounts
+        .init_with(&ctx, both_flows(), false, Vec::new(), issuer)
+        .unwrap();
     let app = ctx.take_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     let bucket = accounts.web_limiter.get().expect("init sets the sign-in bucket");
     // Drained as of an hour ahead: `allow_at` saturates the elapsed time and parks `last` there, so a
@@ -60,7 +71,11 @@ async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
     let mut callbacks = Vec::new();
     for path in ["/accounts/oidc/google/callback", "/accounts/epic/callback"] {
         drain();
-        let resp = client().get(format!("{base}{path}?code=c&state=no-such-state")).send().await.unwrap();
+        let resp = client()
+            .get(format!("{base}{path}?code=c&state=no-such-state"))
+            .send()
+            .await
+            .unwrap();
         callbacks.push((path, resp));
     }
 
@@ -79,7 +94,11 @@ async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
         ("token_endpoint", "/token"),
         ("revocation_endpoint", "/revoke"),
     ] {
-        assert_eq!(discovery[field], format!("{issuer}{suffix}"), "the discovery document's {field}");
+        assert_eq!(
+            discovery[field],
+            format!("{issuer}{suffix}"),
+            "the discovery document's {field}"
+        );
     }
     assert_eq!(discovery["issuer"], *issuer);
     // A form-less POST reaches the handlers, so the hosted router serves both endpoints; with
@@ -92,11 +111,25 @@ async fn init_mounts_both_callbacks_outside_the_bucket_with_the_page_headers() {
     }
     assert_eq!(jwks.status(), 200, "init mounts the JWKS");
     let jwks: serde_json::Value = jwks.json().await.unwrap();
-    assert!(!jwks["keys"].as_array().unwrap().is_empty(), "the JWKS lists the active key: {jwks}");
-    assert_eq!(epic_start.status(), 429, "init mounts the Epic start on the sign-in bucket");
+    assert!(
+        !jwks["keys"].as_array().unwrap().is_empty(),
+        "the JWKS lists the active key: {jwks}"
+    );
+    assert_eq!(
+        epic_start.status(),
+        429,
+        "init mounts the Epic start on the sign-in bucket"
+    );
     for (path, resp) in &callbacks {
-        assert_eq!(resp.status(), 400, "{path} reaches its handler with the bucket empty: unknown state");
-        assert!(resp.headers().contains_key("content-security-policy"), "{path} carries the page headers");
+        assert_eq!(
+            resp.status(),
+            400,
+            "{path} reaches its handler with the bucket empty: unknown state"
+        );
+        assert!(
+            resp.headers().contains_key("content-security-policy"),
+            "{path} carries the page headers"
+        );
         assert_eq!(
             resp.headers().get("cache-control").and_then(|v| v.to_str().ok()),
             Some("no-store"),

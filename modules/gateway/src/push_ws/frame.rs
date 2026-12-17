@@ -157,14 +157,9 @@ impl CloseCode {
     /// that reads only that (a browser's `CloseEvent`).
     pub(crate) fn ws_code(self) -> u16 {
         match self {
-            CloseCode::Unauthorized
-            | CloseCode::ApiKey
-            | CloseCode::Protocol
-            | CloseCode::BadFrame => 1008,
+            CloseCode::Unauthorized | CloseCode::ApiKey | CloseCode::Protocol | CloseCode::BadFrame => 1008,
             CloseCode::FrameTooLarge => 1009,
-            CloseCode::Replaced | CloseCode::SessionExpired | CloseCode::LivenessTimeout => {
-                1000
-            }
+            CloseCode::Replaced | CloseCode::SessionExpired | CloseCode::LivenessTimeout => 1000,
             CloseCode::Unavailable | CloseCode::HandshakeTimeout | CloseCode::Capacity => 1013,
             CloseCode::Shutdown => 1001,
         }
@@ -207,25 +202,18 @@ pub(crate) fn close_for(denial: &AdmissionDenial) -> CloseCode {
             KeyDenial::Unavailable => CloseCode::Unavailable,
             _ => CloseCode::ApiKey,
         },
-        AdmissionDenial::MissingBearer | AdmissionDenial::InvalidSession => {
-            CloseCode::Unauthorized
-        }
+        AdmissionDenial::MissingBearer | AdmissionDenial::InvalidSession => CloseCode::Unauthorized,
         AdmissionDenial::SessionUnavailable | AdmissionDenial::Timeout => CloseCode::Unavailable,
     }
 }
 
 pub(crate) fn parse_hello(bytes: &[u8]) -> Result<Credentials, Option<CloseCode>> {
     match serde_json::from_slice::<ClientFrame>(bytes) {
-        Ok(ClientFrame::Hello { token, api_key }) => Ok(Credentials {
-            bearer: token,
-            api_key,
-        }),
+        Ok(ClientFrame::Hello { token, api_key }) => Ok(Credentials { bearer: token, api_key }),
         // A group verb before the handshake is as wrong as an unknown one: the first frame
         // is the one place a client must speak this build's grammar, and nothing can be
         // joined by a connection with no identity.
-        Ok(ClientFrame::Join { .. }) | Ok(ClientFrame::Leave { .. }) => {
-            Err(Some(CloseCode::Protocol))
-        }
+        Ok(ClientFrame::Join { .. }) | Ok(ClientFrame::Leave { .. }) => Err(Some(CloseCode::Protocol)),
         Ok(ClientFrame::Other) | Err(_) => Err(Some(CloseCode::Protocol)),
     }
 }
@@ -259,7 +247,6 @@ pub(crate) fn result_frame(id: i64, response: &[u8]) -> Arc<str> {
         }
     };
     Arc::from(
-        serde_json::to_string(&ServerFrame::Result { id, response })
-            .expect("result frame serialization cannot fail"),
+        serde_json::to_string(&ServerFrame::Result { id, response }).expect("result frame serialization cannot fail"),
     )
 }

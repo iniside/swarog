@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
-use controlplane::{EntityRef, PanelBody, Point, Primitive, Severity};
-use serde::Serialize;
+use super::*;
 use crate::engine::columns::{ColumnOutcome, ListColumn};
 use crate::engine::labels::Labels;
 use crate::engine::panels::{self, LastValue, PanelState};
-use super::*;
+use controlplane::{EntityRef, PanelBody, Point, Primitive, Severity};
+use serde::Serialize;
+use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // Panels
@@ -140,9 +140,18 @@ pub(crate) fn age_text(secs: u64) -> String {
 }
 
 pub(crate) fn panel(input: &PanelInput<'_>) -> PanelRender {
-    let paging: Vec<(String, String)> =
-        input.query.iter().filter(|(k, _)| k != QUERY_CURSOR && k != QUERY_BEFORE).cloned().collect();
-    let ctx = Ctx { path: input.path, query: &paging, params: input.query, input };
+    let paging: Vec<(String, String)> = input
+        .query
+        .iter()
+        .filter(|(k, _)| k != QUERY_CURSOR && k != QUERY_BEFORE)
+        .cloned()
+        .collect();
+    let ctx = Ctx {
+        path: input.path,
+        query: &paging,
+        params: input.query,
+        input,
+    };
     let primitive = input.body.map(|b| &b.primitive);
     let body = primitive.map(|p| prim(p, &ctx));
     let shown = input
@@ -177,14 +186,17 @@ pub(crate) fn panel(input: &PanelInput<'_>) -> PanelRender {
         foot: input.body.and_then(|b| b.foot.clone()),
         tag: input.body.and_then(|b| b.tag.clone()),
         readonly_text: input.readonly.map(str::to_string),
-        banner: panels::module_banner(input.state, input.body.and_then(|b| b.banner.as_ref()))
-            .map(|b| BannerView { tone: tone(b.tone), text: b.text.clone() }),
+        banner: panels::module_banner(input.state, input.body.and_then(|b| b.banner.as_ref())).map(|b| BannerView {
+            tone: tone(b.tone),
+            text: b.text.clone(),
+        }),
         error: input.error.map(str::to_string),
         age: input.age_s.map(age_text),
         age_short: input.age_s.map(|s| age_text(s).replace(" min", "m").replace(' ', "")),
-        last_value: input
-            .last_value
-            .map(|last| LastValueView { value: last.value.clone(), age: age_text(last.age_s) }),
+        last_value: input.last_value.map(|last| LastValueView {
+            value: last.value.clone(),
+            age: age_text(last.age_s),
+        }),
         min_role: input.min_role,
         fallback_title: input.fallback_title.to_string(),
         flush,
@@ -195,7 +207,10 @@ pub(crate) fn panel(input: &PanelInput<'_>) -> PanelRender {
             .iter()
             .filter(|c| matches!(c.outcome, ColumnOutcome::Failed(_)))
             .map(|c| {
-                format!("{} column unavailable — {} module did not answer. Other columns are live.", c.label, c.module)
+                format!(
+                    "{} column unavailable — {} module did not answer. Other columns are live.",
+                    c.label, c.module
+                )
             })
             .collect(),
     }
@@ -248,13 +263,22 @@ fn prim(p: &Primitive, ctx: &Ctx<'_>) -> PrimView {
         Primitive::DataTable(t) => PrimView::Table(table(t, ctx)),
         Primitive::PropertyList(p) => PrimView::Props(PropsView {
             columns: p.columns.max(1),
-            items: p.items.iter().map(|(k, v)| (k.clone(), cell(v, Some(ctx.input.labels)))).collect(),
+            items: p
+                .items
+                .iter()
+                .map(|(k, v)| (k.clone(), cell(v, Some(ctx.input.labels))))
+                .collect(),
             code: p.code.clone(),
         }),
         // `panels::resolve` turns a ColumnCells body into the error state, so no panel draws one.
-        Primitive::ColumnCells(_) => PrimView::Empty { title: String::new(), detail: String::new() },
+        Primitive::ColumnCells(_) => PrimView::Empty {
+            title: String::new(),
+            detail: String::new(),
+        },
         Primitive::KpiTile(k) => PrimView::Kpi(kpi(k)),
-        Primitive::KpiTiles(tiles) => PrimView::Kpis { tiles: tiles.iter().map(kpi).collect() },
+        Primitive::KpiTiles(tiles) => PrimView::Kpis {
+            tiles: tiles.iter().map(kpi).collect(),
+        },
         Primitive::Timeline(t) => PrimView::Timeline(timeline(t, ctx)),
         Primitive::Form(f) => PrimView::Form(panel_form(f, ctx.input)),
         Primitive::WorkQueue(q) => PrimView::Queue(queue(q, ctx)),
@@ -265,7 +289,11 @@ fn prim(p: &Primitive, ctx: &Ctx<'_>) -> PrimView {
                 .iter()
                 .map(|a| AttentionRow {
                     tone: severity(a.severity),
-                    icon: if ctx.input.icon.is_empty() { "alert".to_string() } else { ctx.input.icon.to_string() },
+                    icon: if ctx.input.icon.is_empty() {
+                        "alert".to_string()
+                    } else {
+                        ctx.input.icon.to_string()
+                    },
                     title: a.title.clone(),
                     text: a.text.clone(),
                     href: link_url(&a.link),
@@ -283,6 +311,9 @@ fn prim(p: &Primitive, ctx: &Ctx<'_>) -> PrimView {
             color: avatar_color(&h.avatar_seed),
             initials: initials(&h.title),
         }),
-        Primitive::Empty { title, detail } => PrimView::Empty { title: title.clone(), detail: detail.clone() },
+        Primitive::Empty { title, detail } => PrimView::Empty {
+            title: title.clone(),
+            detail: detail.clone(),
+        },
     }
 }

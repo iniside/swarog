@@ -51,10 +51,7 @@ impl ProcessWiring {
     /// The resolved edge address for `provider`, or `default` when `main.rs` never
     /// set one (checker mode, via an empty `ProcessWiring`).
     pub fn peer_or(&self, provider: &str, default: &str) -> String {
-        self.peers
-            .get(provider)
-            .cloned()
-            .unwrap_or_else(|| default.to_string())
+        self.peers.get(provider).cloned().unwrap_or_else(|| default.to_string())
     }
 
     /// Records the resolved edge address SET for `provider` — ALL its live instances

@@ -29,11 +29,18 @@ fn resource_audience() -> String {
 }
 
 fn grant() -> ResourceGrant {
-    ResourceGrant { resource_id: "urc-0123abcd".to_string(), permission: vec!["read".to_string(), "write".to_string()] }
+    ResourceGrant {
+        resource_id: "urc-0123abcd".to_string(),
+        permission: vec!["read".to_string(), "write".to_string()],
+    }
 }
 
 fn granted(audience: &str) -> Answer {
-    Answer::Access(ResourceAccess::Granted { audience: audience.to_string(), root_domains: Vec::new(), grant: grant() })
+    Answer::Access(ResourceAccess::Granted {
+        audience: audience.to_string(),
+        root_domains: Vec::new(),
+        grant: grant(),
+    })
 }
 
 /// The root domains a Granted answer of [`a_granted_resource_mints_its_token_for_the_subject`] carries.
@@ -42,7 +49,11 @@ const ROOT_DOMAINS: [&str; 2] = ["lore.example", "example.net"];
 /// An answer of [`grant`] for Swarog's own audience, which only a direct mint can carry.
 fn swarog_answer() -> ResourceAnswer {
     let audience = accountsapi::SWAROG_AUDIENCE.to_string();
-    ResourceAnswer { audience, root_domains: Vec::new(), grant: Some(grant()) }
+    ResourceAnswer {
+        audience,
+        root_domains: Vec::new(),
+        grant: Some(grant()),
+    }
 }
 
 /// What the fake answers.
@@ -115,7 +126,14 @@ impl AuthzQuery for FakeAuthz {
         unreachable!("the token endpoint asks only resource_access and audience_access")
     }
 
-    async fn resources_for(&self, _: Principal, _: String, _: String, _: Option<String>, _: u32) -> Result<Resources, Error> {
+    async fn resources_for(
+        &self,
+        _: Principal,
+        _: String,
+        _: String,
+        _: Option<String>,
+        _: u32,
+    ) -> Result<Resources, Error> {
         unreachable!("the token endpoint asks only resource_access and audience_access")
     }
 
@@ -171,14 +189,22 @@ async fn setup(pool: &PgPool, answer: Answer) -> Setup {
     assert!(svc.authz.set(query).is_ok(), "a fresh service holds no authz query");
     let base = serve_default(svc.clone()).await;
     let client_id = insert_client(pool, &[PASSWORD, REFRESH_TOKEN, TOKEN_EXCHANGE]).await;
-    Setup { _ctx: ctx, svc, base, fake, client_id }
+    Setup {
+        _ctx: ctx,
+        svc,
+        base,
+        fake,
+        client_id,
+    }
 }
 
 /// A new user registered through `client_id`: its session's access token is a subject of
 /// that client.
 async fn subject(svc: &Service, client_id: &str) -> Session {
     let email = format!("exchange-{}@test.local", suffix().to_ascii_lowercase());
-    svc.register(email, "pw".into(), "Exchange".into(), client_id.to_string()).await.unwrap()
+    svc.register(email, "pw".into(), "Exchange".into(), client_id.to_string())
+        .await
+        .unwrap()
 }
 
 fn exchange_form<'a>(client_id: &'a str, subject: &'a str) -> Vec<(&'a str, &'a str)> {
@@ -192,7 +218,10 @@ fn exchange_form<'a>(client_id: &'a str, subject: &'a str) -> Vec<(&'a str, &'a 
 }
 
 fn user(user_id: &str) -> Principal {
-    Principal { kind: PrincipalKind::User, id: user_id.to_string() }
+    Principal {
+        kind: PrincipalKind::User,
+        id: user_id.to_string(),
+    }
 }
 
 async fn access_expires_at(pool: &PgPool, family_id: &str) -> String {
@@ -212,7 +241,11 @@ async fn a_granted_resource_mints_its_token_for_the_subject() {
     let Some(pool) = test_pool().await else { return };
     let audience = resource_audience();
     let root_domains = ROOT_DOMAINS.map(String::from).to_vec();
-    let answer = ResourceAccess::Granted { audience: audience.clone(), root_domains, grant: grant() };
+    let answer = ResourceAccess::Granted {
+        audience: audience.clone(),
+        root_domains,
+        grant: grant(),
+    };
     let s = setup(&pool, Answer::Access(answer)).await;
     let session = subject(&s.svc, &s.client_id).await;
     let subject_claims = unverified_claims(&session.token);
@@ -231,17 +264,40 @@ async fn a_granted_resource_mints_its_token_for_the_subject() {
     let token = body["access_token"].as_str().unwrap();
     let claims = unverified_claims(token);
     assert_eq!(claims["aud"], audience.as_str());
-    assert_eq!(claims["resources"], serde_json::json!([{ "resource_id": "urc-0123abcd", "permission": ["read", "write"] }]));
+    assert_eq!(
+        claims["resources"],
+        serde_json::json!([{ "resource_id": "urc-0123abcd", "permission": ["read", "write"] }])
+    );
     for same in ["iss", "sub", "client_id", "sid", "preferred_username"] {
         assert_eq!(claims[same], subject_claims[same], "{same}");
     }
-    assert_eq!(claims["root_domains"], serde_json::json!(ROOT_DOMAINS), "authz's root domains, not the subject's");
-    assert!(claims["exp"].as_i64().unwrap() <= subject_claims["exp"].as_i64().unwrap(), "never past the subject");
-    assert_eq!(body["expires_in"].as_i64().unwrap(), claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap());
+    assert_eq!(
+        claims["root_domains"],
+        serde_json::json!(ROOT_DOMAINS),
+        "authz's root domains, not the subject's"
+    );
+    assert!(
+        claims["exp"].as_i64().unwrap() <= subject_claims["exp"].as_i64().unwrap(),
+        "never past the subject"
+    );
+    assert_eq!(
+        body["expires_in"].as_i64().unwrap(),
+        claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap()
+    );
     assert_eq!(s.fake.asked(), [(user(&session.user_id), RESOURCE.to_string())]);
-    assert!(s.svc.tokens.verify_access(token).await.unwrap().is_none(), "never a Swarog bearer");
-    assert!(!refresh_used(&pool, &session.refresh_token).await, "the refresh token is untouched");
-    assert_eq!(access_expires_at(&pool, &family).await, expiry, "the family's access expiry is untouched");
+    assert!(
+        s.svc.tokens.verify_access(token).await.unwrap().is_none(),
+        "never a Swarog bearer"
+    );
+    assert!(
+        !refresh_used(&pool, &session.refresh_token).await,
+        "the refresh token is untouched"
+    );
+    assert_eq!(
+        access_expires_at(&pool, &family).await,
+        expiry,
+        "the family's access expiry is untouched"
+    );
 
     cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
@@ -257,19 +313,44 @@ async fn authz_is_asked_outside_any_accounts_transaction() {
     let session = subject(&s.svc, &s.client_id).await;
     let family = unverified_claims(&session.token)["sid"].as_str().unwrap().to_string();
     let probes: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (probe_pool, seen, user, client_id) = (pool.clone(), probes.clone(), session.user_id.clone(), s.client_id.clone());
+    let (probe_pool, seen, user, client_id) = (
+        pool.clone(),
+        probes.clone(),
+        session.user_id.clone(),
+        s.client_id.clone(),
+    );
     s.fake.during(Arc::new(move || {
-        let (pool, seen, user, family, client_id) =
-            (probe_pool.clone(), seen.clone(), user.clone(), family.clone(), client_id.clone());
+        let (pool, seen, user, family, client_id) = (
+            probe_pool.clone(),
+            seen.clone(),
+            user.clone(),
+            family.clone(),
+            client_id.clone(),
+        );
         Box::pin(async move {
             let mut tx = pool.begin().await.unwrap();
             for (what, sql, id) in [
-                ("client", "SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE NOWAIT", client_id),
-                ("user", "SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE NOWAIT", user),
-                ("family", "SELECT 1 FROM accounts.token_families WHERE id = $1::uuid FOR UPDATE NOWAIT", family),
+                (
+                    "client",
+                    "SELECT 1 FROM accounts.oidc_clients WHERE client_id = $1 FOR UPDATE NOWAIT",
+                    client_id,
+                ),
+                (
+                    "user",
+                    "SELECT 1 FROM accounts.users WHERE id = $1::uuid FOR UPDATE NOWAIT",
+                    user,
+                ),
+                (
+                    "family",
+                    "SELECT 1 FROM accounts.token_families WHERE id = $1::uuid FOR UPDATE NOWAIT",
+                    family,
+                ),
             ] {
                 let taken = sqlx::query(sql).bind(id).execute(&mut *tx).await;
-                seen.lock().unwrap().push(format!("{what}: {}", taken.map_or_else(|e| e.to_string(), |_| "free".to_string())));
+                seen.lock().unwrap().push(format!(
+                    "{what}: {}",
+                    taken.map_or_else(|e| e.to_string(), |_| "free".to_string())
+                ));
                 if seen.lock().unwrap().last().is_some_and(|p| !p.ends_with("free")) {
                     break;
                 }
@@ -295,15 +376,43 @@ async fn each_authz_answer_maps_to_its_token_error() {
     let s = setup(&pool, Answer::Access(ResourceAccess::NotAResource)).await;
     let session = subject(&s.svc, &s.client_id).await;
     let form = exchange_form(&s.client_id, &session.token);
-    let listing = ResourceAccess::Listing { audience: resource_audience(), root_domains: Vec::new() };
+    let listing = ResourceAccess::Listing {
+        audience: resource_audience(),
+        root_domains: Vec::new(),
+    };
     let cases: [(Answer, u16, &str, &str); 7] = [
-        (Answer::Access(ResourceAccess::NotAResource), 400, "invalid_target", "not a resource"),
+        (
+            Answer::Access(ResourceAccess::NotAResource),
+            400,
+            "invalid_target",
+            "not a resource",
+        ),
         (Answer::Access(ResourceAccess::Denied), 400, "access_denied", "denied"),
         (Answer::Access(listing), 500, "server_error", "list-only"),
-        (Answer::Fail(|| Error::unavailable("authz down")), 503, "temporarily_unavailable", "unavailable"),
-        (Answer::Fail(|| Error::internal("authz broke")), 503, "temporarily_unavailable", "internal"),
-        (Answer::Fail(|| Error::not_found("no such kind")), 503, "temporarily_unavailable", "not found"),
-        (Answer::Fail(|| Error::invalid("refused")), 503, "temporarily_unavailable", "invalid"),
+        (
+            Answer::Fail(|| Error::unavailable("authz down")),
+            503,
+            "temporarily_unavailable",
+            "unavailable",
+        ),
+        (
+            Answer::Fail(|| Error::internal("authz broke")),
+            503,
+            "temporarily_unavailable",
+            "internal",
+        ),
+        (
+            Answer::Fail(|| Error::not_found("no such kind")),
+            503,
+            "temporarily_unavailable",
+            "not found",
+        ),
+        (
+            Answer::Fail(|| Error::invalid("refused")),
+            503,
+            "temporarily_unavailable",
+            "invalid",
+        ),
     ];
     for (n, (answer, status, error, case)) in cases.into_iter().enumerate() {
         s.fake.answer(answer);
@@ -313,7 +422,13 @@ async fn each_authz_answer_maps_to_its_token_error() {
 
     let (_ctx, no_authz) = wired(&pool).await;
     let base = serve_default(no_authz).await;
-    assert_error(post(&base, &form, None).await, 503, "temporarily_unavailable", "no authz query").await;
+    assert_error(
+        post(&base, &form, None).await,
+        503,
+        "temporarily_unavailable",
+        "no authz query",
+    )
+    .await;
 
     cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
@@ -328,15 +443,31 @@ async fn an_audience_a_client_carries_is_never_minted() {
     let s = setup(&pool, granted(accountsapi::SWAROG_AUDIENCE)).await;
     let session = subject(&s.svc, &s.client_id).await;
     let form = exchange_form(&s.client_id, &session.token);
-    assert_error(post(&s.base, &form, None).await, 503, "temporarily_unavailable", "the Swarog audience").await;
+    assert_error(
+        post(&s.base, &form, None).await,
+        503,
+        "temporarily_unavailable",
+        "the Swarog audience",
+    )
+    .await;
 
     let audience = resource_audience();
     let relying_party = insert_client_for(&pool, &[AUTHORIZATION_CODE], &audience, &[]).await;
     s.fake.answer(granted(&audience));
-    assert_error(post(&s.base, &form, None).await, 503, "temporarily_unavailable", "a client's audience").await;
+    assert_error(
+        post(&s.base, &form, None).await,
+        503,
+        "temporarily_unavailable",
+        "a client's audience",
+    )
+    .await;
 
     delete_client(&pool, &relying_party).await;
-    assert_eq!(post(&s.base, &form, None).await.status(), 200, "the same audience once no client carries it");
+    assert_eq!(
+        post(&s.base, &form, None).await.status(),
+        200,
+        "the same audience once no client carries it"
+    );
 
     cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
@@ -350,7 +481,13 @@ async fn an_audience_that_is_not_web_is_never_minted() {
     let s = setup(&pool, granted(&format!("lore-{}", suffix()))).await;
     let session = subject(&s.svc, &s.client_id).await;
     let form = exchange_form(&s.client_id, &session.token);
-    assert_error(post(&s.base, &form, None).await, 503, "temporarily_unavailable", "not a web audience").await;
+    assert_error(
+        post(&s.base, &form, None).await,
+        503,
+        "temporarily_unavailable",
+        "not a web audience",
+    )
+    .await;
 
     s.fake.answer(granted(&resource_audience()));
     assert_eq!(post(&s.base, &form, None).await.status(), 200, "a web audience mints");
@@ -372,10 +509,26 @@ async fn a_malformed_request_is_refused_before_authz() {
     let mut two_resources = form();
     two_resources.push(("resource", "https://lore.example/repos/abcd"));
     let cases = [
-        (set(form(), "subject_token_type", Some(id_token)), "invalid_request", "an id_token subject type"),
-        (set(form(), "subject_token_type", None), "invalid_request", "no subject type"),
-        (set(form(), "requested_token_type", Some(id_token)), "invalid_request", "an id_token requested"),
-        (set(form(), "subject_token", None), "invalid_request", "no subject token"),
+        (
+            set(form(), "subject_token_type", Some(id_token)),
+            "invalid_request",
+            "an id_token subject type",
+        ),
+        (
+            set(form(), "subject_token_type", None),
+            "invalid_request",
+            "no subject type",
+        ),
+        (
+            set(form(), "requested_token_type", Some(id_token)),
+            "invalid_request",
+            "an id_token requested",
+        ),
+        (
+            set(form(), "subject_token", None),
+            "invalid_request",
+            "no subject token",
+        ),
         (set(form(), "scope", Some("openid")), "invalid_scope", "a scope"),
         (set(form(), "resource", None), "invalid_target", "no resource"),
         (two_resources, "invalid_request", "two resources"),
@@ -386,7 +539,11 @@ async fn a_malformed_request_is_refused_before_authz() {
     assert!(s.fake.asked().is_empty(), "authz never asked: {:?}", s.fake.asked());
 
     let requested = set(form(), "requested_token_type", Some(TOKEN_TYPE_ACCESS));
-    assert_eq!(post(&s.base, &requested, None).await.status(), 200, "an access token requested");
+    assert_eq!(
+        post(&s.base, &requested, None).await.status(),
+        200,
+        "an access token requested"
+    );
 
     cleanup_user(&pool, &session.user_id).await;
     delete_client(&pool, &s.client_id).await;
@@ -415,7 +572,11 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
         .await
         .unwrap();
     let family = unverified_claims(&revoked.token)["sid"].as_str().unwrap().to_string();
-    s.svc.store.insert_revocation_tx(&mut conn, Revocation::Family(&family)).await.unwrap();
+    s.svc
+        .store
+        .insert_revocation_tx(&mut conn, Revocation::Family(&family))
+        .await
+        .unwrap();
     drop(conn);
     cleanup_user(&pool, &deleted.user_id).await;
 
@@ -425,7 +586,13 @@ async fn a_subject_that_may_not_be_exchanged_is_invalid_grant() {
         (revoked.token.as_str(), "a revoked family"),
         ("not-a-jwt", "not a token"),
     ] {
-        assert_error(post(&s.base, &exchange_form(&s.client_id, token), None).await, 400, "invalid_grant", case).await;
+        assert_error(
+            post(&s.base, &exchange_form(&s.client_id, token), None).await,
+            400,
+            "invalid_grant",
+            case,
+        )
+        .await;
     }
     assert!(s.fake.asked().is_empty(), "refused before authz: {:?}", s.fake.asked());
     let form = exchange_form(&s.client_id, &deleted.token);
@@ -446,7 +613,11 @@ async fn a_subject_at_its_exp_is_refused() {
     let s = setup(&pool, granted(&resource_audience())).await;
     let session = subject(&s.svc, &s.client_id).await;
     let exp = unverified_claims(&session.token)["exp"].as_i64().unwrap();
-    let verify = |now| s.svc.tokens.verify_subject(&session.token, accountsapi::SWAROG_AUDIENCE, now);
+    let verify = |now| {
+        s.svc
+            .tokens
+            .verify_subject(&session.token, accountsapi::SWAROG_AUDIENCE, now)
+    };
     assert!(verify(exp - 1).await.unwrap().is_some(), "a second before its exp");
     assert!(verify(exp).await.unwrap().is_none(), "at its exp");
     assert!(verify(exp + 1).await.unwrap().is_none(), "past its exp");
@@ -465,7 +636,11 @@ async fn only_a_client_listing_the_grant_exchanges() {
     let session = subject(&s.svc, &s.client_id).await;
 
     let confidential = token_client(&pool, &[AUTHORIZATION_CODE], true).await;
-    let form = set(exchange_form(&confidential, &session.token), "client_secret", Some(SECRET));
+    let form = set(
+        exchange_form(&confidential, &session.token),
+        "client_secret",
+        Some(SECRET),
+    );
     let resp = post(&s.base, &form, None).await;
     assert_error(resp, 400, "unauthorized_client", "a confidential client not listing it").await;
     let unlisted = insert_client(&pool, &[PASSWORD]).await;
@@ -500,30 +675,70 @@ async fn a_confidential_client_exchanges_its_own_token_with_its_secret() {
     let confidential = token_client(&pool, &[AUTHORIZATION_CODE, PASSWORD, TOKEN_EXCHANGE], true).await;
     let code = issue(&s.svc, &confidential, &others.user_id, "openid", None).await;
     let resp = post(&s.base, &code_form(&confidential, &code), Some((&confidential, SECRET))).await;
-    assert_eq!(resp.status(), 200, "the code grant mints the confidential client's own token");
+    assert_eq!(
+        resp.status(),
+        200,
+        "the code grant mints the confidential client's own token"
+    );
     let own = json(resp).await["access_token"].as_str().unwrap().to_string();
 
     let wrong = set(exchange_form(&confidential, &own), "client_secret", Some("cs_wrong"));
-    assert_error(post(&s.base, &wrong, None).await, 401, "invalid_client", "a wrong secret").await;
-    let foreign = set(exchange_form(&confidential, &others.token), "client_secret", Some(SECRET));
-    assert_error(post(&s.base, &foreign, None).await, 400, "invalid_grant", "another client's token").await;
+    assert_error(
+        post(&s.base, &wrong, None).await,
+        401,
+        "invalid_client",
+        "a wrong secret",
+    )
+    .await;
+    let foreign = set(
+        exchange_form(&confidential, &others.token),
+        "client_secret",
+        Some(SECRET),
+    );
+    assert_error(
+        post(&s.base, &foreign, None).await,
+        400,
+        "invalid_grant",
+        "another client's token",
+    )
+    .await;
     assert!(s.fake.asked().is_empty(), "authz never asked: {:?}", s.fake.asked());
 
     let body = set(exchange_form(&confidential, &own), "client_secret", Some(SECRET));
     let resp = post(&s.base, &body, None).await;
-    assert_eq!(resp.status(), 200, "a confidential client exchanges with its secret in the body");
+    assert_eq!(
+        resp.status(),
+        200,
+        "a confidential client exchanges with its secret in the body"
+    );
     let claims = unverified_claims(json(resp).await["access_token"].as_str().unwrap());
     assert_eq!(claims["aud"], audience.as_str());
     assert_eq!(claims["client_id"], confidential.as_str());
     assert_eq!(claims["sub"], others.user_id.as_str());
-    let resp = post(&s.base, &exchange_form(&confidential, &own), Some((&confidential, SECRET))).await;
+    let resp = post(
+        &s.base,
+        &exchange_form(&confidential, &own),
+        Some((&confidential, SECRET)),
+    )
+    .await;
     assert_eq!(resp.status(), 200, "and by Basic");
     let user = user(&others.user_id);
-    assert_eq!(s.fake.asked(), [(user.clone(), RESOURCE.to_string()), (user, RESOURCE.to_string())]);
+    assert_eq!(
+        s.fake.asked(),
+        [(user.clone(), RESOURCE.to_string()), (user, RESOURCE.to_string())]
+    );
 
     let email = format!("exchange-conf-{}@test.local", suffix().to_ascii_lowercase());
-    let e = s.svc.register(email, "pw".into(), "Conf".into(), confidential.clone()).await.unwrap_err();
-    assert_eq!(e.status, opsapi::Status::Unauthorized, "no op-path login for a confidential client");
+    let e = s
+        .svc
+        .register(email, "pw".into(), "Conf".into(), confidential.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e.status,
+        opsapi::Status::Unauthorized,
+        "no op-path login for a confidential client"
+    );
 
     cleanup_user(&pool, &others.user_id).await;
     delete_client(&pool, &confidential).await;
@@ -539,19 +754,25 @@ async fn init_takes_the_authz_query_the_exchange_asks() {
     let transport = asyncevents::testing::transport(pool.clone());
     let ctx = Context::with_db_and_transport(pool.clone(), transport.handle());
     let fake = FakeAuthz::answering(granted(&resource_audience()));
-    ctx.registry().provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, fake.clone());
+    ctx.registry()
+        .provide::<dyn AuthzQuery>(authzapi::authz_query_rpc::REGISTRY_KEY, fake.clone());
     let accounts = Accounts::with_signing_kek(dev_kek());
     accounts.register(&ctx).unwrap();
     let providers = ProviderConfig::from_vars(&BTreeMap::new()).unwrap();
-    accounts.init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER).unwrap();
+    accounts
+        .init_with(&ctx, providers, false, Vec::new(), accountsapi::DEFAULT_OIDC_ISSUER)
+        .unwrap();
     assert!(accounts.svc().authz.get().is_some(), "init took the authz query");
     let app = ctx.take_router();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-            .await
-            .unwrap();
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
     });
     let client_id = insert_client(&pool, &[PASSWORD, TOKEN_EXCHANGE]).await;
     let session = subject(&minter, &client_id).await;

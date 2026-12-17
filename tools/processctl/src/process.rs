@@ -94,9 +94,7 @@ pub enum ProcessError {
     },
     #[error("unsupported process-control platform: {0}")]
     UnsupportedPlatform(&'static str),
-    #[error(
-        "cannot verify process identity for {label}: expected {expected:?}, observed {observed:?}"
-    )]
+    #[error("cannot verify process identity for {label}: expected {expected:?}, observed {observed:?}")]
     IdentityMismatch {
         label: String,
         expected: ProcessIdentity,
@@ -216,10 +214,7 @@ impl OwnedChild {
         if let Some(status) = self.try_wait()? {
             return Ok(ShutdownOutcome::AlreadyExited(status));
         }
-        let inner = self
-            .inner
-            .as_mut()
-            .expect("live process has a platform handle");
+        let inner = self.inner.as_mut().expect("live process has a platform handle");
         if inner.graceful().is_ok() {
             if let Some(status) = self.wait_for(policy.graceful_timeout)? {
                 let forced_remainder = self
@@ -234,10 +229,7 @@ impl OwnedChild {
             }
         }
 
-        let inner = self
-            .inner
-            .as_mut()
-            .expect("live process has a platform handle");
+        let inner = self.inner.as_mut().expect("live process has a platform handle");
         inner.force().map_err(|source| ProcessError::Io {
             operation: "force owned process group",
             source,

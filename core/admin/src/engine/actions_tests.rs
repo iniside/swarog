@@ -39,22 +39,56 @@ fn manifest(writes: bool, readonly: Option<&str>, actions: Vec<ActionDecl>) -> M
         deadline_ms: 0,
         readonly: readonly.map(str::to_string),
     };
-    Manifest { module: "m".to_string(), contributions: vec![load], actions, writes, ..Manifest::default() }
+    Manifest {
+        module: "m".to_string(),
+        contributions: vec![load],
+        actions,
+        writes,
+        ..Manifest::default()
+    }
 }
 
 fn operator(role: Role) -> Operator {
-    Operator { login: "ops".to_string(), role }
+    Operator {
+        login: "ops".to_string(),
+        role,
+    }
 }
 
 /// Role first, then `implemented`, then the module's writes and the contribution's
 /// read-only text; a link never writes, so it is admitted on a read-only module.
 #[test]
 fn admit_checks_role_then_implemented_then_writes() {
-    let refused = ActionDecl { min_role: Role::Admin, implemented: false, ..decl("ban", Then::Invoke) };
+    let refused = ActionDecl {
+        min_role: Role::Admin,
+        implemented: false,
+        ..decl("ban", Then::Invoke)
+    };
     let cases = [
-        ("role below", Role::Operator, refused.clone(), false, None, Err(Refusal::Denied)),
-        ("not implemented", Role::Admin, refused.clone(), false, None, Err(Refusal::NotImplemented)),
-        ("no writes", Role::Admin, decl("ban", Then::Invoke), false, None, Err(Refusal::ReadOnly(None))),
+        (
+            "role below",
+            Role::Operator,
+            refused.clone(),
+            false,
+            None,
+            Err(Refusal::Denied),
+        ),
+        (
+            "not implemented",
+            Role::Admin,
+            refused.clone(),
+            false,
+            None,
+            Err(Refusal::NotImplemented),
+        ),
+        (
+            "no writes",
+            Role::Admin,
+            decl("ban", Then::Invoke),
+            false,
+            None,
+            Err(Refusal::ReadOnly(None)),
+        ),
         (
             "read-only contribution",
             Role::Admin,
@@ -67,7 +101,13 @@ fn admit_checks_role_then_implemented_then_writes() {
         (
             "a link on a read-only module",
             Role::Viewer,
-            decl("open", Then::Link(Link::Entity(EntityRef { kind: "user".to_string(), id: "p-1".to_string() }))),
+            decl(
+                "open",
+                Then::Link(Link::Entity(EntityRef {
+                    kind: "user".to_string(),
+                    id: "p-1".to_string(),
+                })),
+            ),
             false,
             None,
             Ok(()),
@@ -98,11 +138,21 @@ fn a_timed_out_invoke_releases_the_claim() {
 }
 
 fn field(key: &str, kind: FieldKind, required: bool) -> Field {
-    Field { kind, required, ..form(key).fields.remove(0) }
+    Field {
+        kind,
+        required,
+        ..form(key).fields.remove(0)
+    }
 }
 
 fn form_spec(fields: Vec<Field>) -> StoredSpec {
-    StoredSpec::Form { form: Box::new(FormSpec { fields, ..form("unused") }), chrome: Chrome::default() }
+    StoredSpec::Form {
+        form: Box::new(FormSpec {
+            fields,
+            ..form("unused")
+        }),
+        chrome: Chrome::default(),
+    }
 }
 
 fn posted(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -132,12 +182,19 @@ fn blank_typed_fields_are_left_out_when_optional_and_required_otherwise() {
         ("price__currency", "gold"),
     ]);
     let optional = form_spec(kinds.iter().map(|(k, kind)| field(k, kind.clone(), false)).collect());
-    let Ok(submission) = build_submission(&optional, &body) else { panic!("blank optional fields are no error") };
+    let Ok(submission) = build_submission(&optional, &body) else {
+        panic!("blank optional fields are no error")
+    };
     assert!(submission.input.is_empty(), "{:?}", submission.input);
 
     let required = form_spec(kinds.iter().map(|(k, kind)| field(k, kind.clone(), true)).collect());
-    let Err(errors) = build_submission(&required, &body) else { panic!("blank required fields are errors") };
-    let want: BTreeMap<String, String> = kinds.iter().map(|(k, _)| (k.to_string(), "required".to_string())).collect();
+    let Err(errors) = build_submission(&required, &body) else {
+        panic!("blank required fields are errors")
+    };
+    let want: BTreeMap<String, String> = kinds
+        .iter()
+        .map(|(k, _)| (k.to_string(), "required".to_string()))
+        .collect();
     assert_eq!(errors, want);
 }
 
@@ -145,7 +202,10 @@ fn blank_typed_fields_are_left_out_when_optional_and_required_otherwise() {
 /// posted as "" is "required"; an optional String posted as "" reaches the input as "".
 #[test]
 fn the_blank_rule_skips_readonly_then_keeps_an_optional_empty_string() {
-    let readonly = Field { readonly: true, ..field("shown", FieldKind::String, true) };
+    let readonly = Field {
+        readonly: true,
+        ..field("shown", FieldKind::String, true)
+    };
     let name = field("name", FieldKind::String, true);
     let spec = form_spec(vec![readonly, name, field("note", FieldKind::String, false)]);
     let Err(errors) = build_submission(&spec, &posted(&[("shown", "x"), ("name", ""), ("note", "")])) else {
@@ -156,8 +216,14 @@ fn the_blank_rule_skips_readonly_then_keeps_an_optional_empty_string() {
     let Ok(submission) = build_submission(&spec, &posted(&[("name", "Anna"), ("note", "")])) else {
         panic!("a filled required String and an empty optional one submit")
     };
-    let want = BTreeMap::from([("name".to_string(), "Anna".to_string()), ("note".to_string(), String::new())]);
-    assert_eq!(submission.input, want, "the read-only field without a default is left out");
+    let want = BTreeMap::from([
+        ("name".to_string(), "Anna".to_string()),
+        ("note".to_string(), String::new()),
+    ]);
+    assert_eq!(
+        submission.input, want,
+        "the read-only field without a default is left out"
+    );
 }
 
 /// A bound element id of 256 bytes is accepted; 257 bytes, an empty id and one with a
@@ -217,14 +283,29 @@ fn prepared_spec_stores_the_prepared_variant_and_maps_each_failure() {
     let declared_confirm = Then::Confirm(confirm(None));
     let declared_form = Then::Form(form("name"));
 
-    let stored = prepared_spec(&declared_confirm, Prepared::Then(Then::Confirm(confirm(Some("evt-12905")))));
+    let stored = prepared_spec(
+        &declared_confirm,
+        Prepared::Then(Then::Confirm(confirm(Some("evt-12905")))),
+    );
     assert_eq!(stored, Ok(StoredSpec::Confirm(confirm(Some("evt-12905")))));
     let stored = prepared_spec(&declared_form, Prepared::Then(Then::Form(form("level"))));
-    assert_eq!(stored, Ok(StoredSpec::Form { form: Box::new(form("level")), chrome: Chrome::default() }));
+    assert_eq!(
+        stored,
+        Ok(StoredSpec::Form {
+            form: Box::new(form("level")),
+            chrome: Chrome::default()
+        })
+    );
 
     let status = |r: Result<StoredSpec, (StatusCode, String)>| r.map(|_| ()).unwrap_err();
-    assert_eq!(status(prepared_spec(&declared_confirm, Prepared::TimedOut)).0, StatusCode::GATEWAY_TIMEOUT);
-    let (code, text) = status(prepared_spec(&declared_confirm, Prepared::Failed(opsapi::Error::not_found("no such event"))));
+    assert_eq!(
+        status(prepared_spec(&declared_confirm, Prepared::TimedOut)).0,
+        StatusCode::GATEWAY_TIMEOUT
+    );
+    let (code, text) = status(prepared_spec(
+        &declared_confirm,
+        Prepared::Failed(opsapi::Error::not_found("no such event")),
+    ));
     assert_eq!(code, StatusCode::NOT_FOUND);
     assert!(text.contains("no such event"), "{text}");
     let wrong = [
@@ -286,7 +367,10 @@ async fn prepare_times_out_at_the_invoke_deadline_and_passes_an_error_through() 
         operator: "ops".to_string(),
     };
     let started = tokio::time::Instant::now();
-    assert!(matches!(prepare(&PrepareFace { hang: true }, req()).await, Prepared::TimedOut));
+    assert!(matches!(
+        prepare(&PrepareFace { hang: true }, req()).await,
+        Prepared::TimedOut
+    ));
     assert_eq!(started.elapsed(), INVOKE_DEADLINE);
     match prepare(&PrepareFace { hang: false }, req()).await {
         Prepared::Failed(error) => assert_eq!(error.status, opsapi::Status::Unavailable),

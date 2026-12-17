@@ -24,11 +24,10 @@ pub(crate) async fn test_pool() -> Option<PgPool> {
 
 /// A fresh, per-test-unique `test-…` name base.
 pub(crate) async fn unique_name(pool: &PgPool) -> String {
-    let (n,): (String,) =
-        sqlx::query_as("SELECT 'test-' || replace(gen_random_uuid()::text, '-', '')")
-            .fetch_one(pool)
-            .await
-            .unwrap();
+    let (n,): (String,) = sqlx::query_as("SELECT 'test-' || replace(gen_random_uuid()::text, '-', '')")
+        .fetch_one(pool)
+        .await
+        .unwrap();
     n
 }
 
@@ -77,7 +76,10 @@ async fn revoked_at(pool: &PgPool, name: &str) -> Option<String> {
 }
 
 fn assert_taken<T: std::fmt::Debug>(result: Result<T, WriteError>) {
-    assert!(matches!(result, Err(WriteError::Taken)), "expected WriteError::Taken, got {result:?}");
+    assert!(
+        matches!(result, Err(WriteError::Taken)),
+        "expected WriteError::Taken, got {result:?}"
+    );
 }
 
 fn assert_conflict<T: std::fmt::Debug>(result: Result<T, WriteError>) {
@@ -116,7 +118,10 @@ async fn lookup_known_unknown_revoked() {
     // Known → the record with the resolved ROLE policy.
     assert_eq!(
         store.lookup(&secret).await.unwrap(),
-        Some(apikeysapi::KeyRecord { name: key.clone(), policy: "full".into() })
+        Some(apikeysapi::KeyRecord {
+            name: key.clone(),
+            policy: "full".into()
+        })
     );
     // Unknown → None.
     assert_eq!(store.lookup(&format!("{base}-nope")).await.unwrap(), None);
@@ -167,7 +172,11 @@ async fn stale_revision_set_role_policy_conflicts_without_writing() {
     // A wrong (stale) expected revision → Conflict, and the row is unchanged.
     assert_conflict(store.set_role_policy(&role, rev + 999, "full").await);
     assert_eq!(role_policy(&store, &role).await.unwrap(), "accounts.login");
-    assert_eq!(role_revision(&pool, &role).await.unwrap(), rev, "no write on a stale CAS");
+    assert_eq!(
+        role_revision(&pool, &role).await.unwrap(),
+        rev,
+        "no write on a stale CAS"
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -323,7 +332,11 @@ async fn key_and_role_read_one_row_or_none() {
     assert_eq!(k.created.len(), "YYYY-MM-DD".len());
     // A revoked key still counts against its role and still reads back.
     assert_eq!(store.revoke_key(&key).await.unwrap(), Revoke::Revoked);
-    assert_eq!(store.role(&role).await.unwrap().unwrap().keys, 1, "revoked keys included");
+    assert_eq!(
+        store.role(&role).await.unwrap().unwrap().keys,
+        1,
+        "revoked keys included"
+    );
     assert!(store.key(&key).await.unwrap().unwrap().revoked);
     assert_eq!(store.role(&format!("{base}-nope")).await.unwrap(), None);
     assert_eq!(store.key(&format!("{base}-nope")).await.unwrap(), None);
@@ -414,7 +427,11 @@ async fn a_duplicate_role_or_key_name_is_taken() {
     let key = format!("{base}-key");
     let (secret, _) = store.create_key(&key, &role, "tester").await.unwrap();
     assert_taken(store.create_key(&key, &role, "tester").await);
-    assert_eq!(store.lookup(&secret).await.unwrap().unwrap().name, key, "first secret kept");
+    assert_eq!(
+        store.lookup(&secret).await.unwrap().unwrap().name,
+        key,
+        "first secret kept"
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -433,7 +450,11 @@ async fn create_key_returns_secret_once_and_reads_never_hold_it() {
     let (secret, prefix) = store.create_key(&key, &role, "tester").await.unwrap();
 
     assert!(secret.starts_with("ak_"), "secret shape: {secret}");
-    assert_eq!(prefix, secret.chars().take(12).collect::<String>(), "prefix is the first 12 chars");
+    assert_eq!(
+        prefix,
+        secret.chars().take(12).collect::<String>(),
+        "prefix is the first 12 chars"
+    );
     assert!(secret.len() <= apikeysapi::MAX_KEY_BYTES);
 
     // The stored column holds the DIGEST, never the plaintext.
@@ -443,7 +464,11 @@ async fn create_key_returns_secret_once_and_reads_never_hold_it() {
         .await
         .unwrap();
     assert_ne!(stored_hash, secret, "secret is never stored in cleartext");
-    assert_eq!(stored_hash, crate::store::secret_hash(&secret), "stored digest == sha256(secret)");
+    assert_eq!(
+        stored_hash,
+        crate::store::secret_hash(&secret),
+        "stored digest == sha256(secret)"
+    );
 
     // The list summary is structurally secret-free (only the prefix), and resolves.
     let row = key_summary(&store, &key).await.unwrap();
@@ -461,14 +486,33 @@ async fn invalid_policy_rejected() {
     let base = unique_name(&pool).await;
     let role = format!("{base}-role");
 
-    assert!(matches!(store.create_role(&role, "   ").await, Err(WriteError::Invalid(_))));
-    assert!(matches!(store.create_role(&role, "a,,b").await, Err(WriteError::Invalid(_))));
-    assert!(matches!(store.create_role(&role, "match.report,full").await, Err(WriteError::Invalid(_))));
-    assert!(role_policy(&store, &role).await.is_none(), "no role written on invalid policy");
+    assert!(matches!(
+        store.create_role(&role, "   ").await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.create_role(&role, "a,,b").await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.create_role(&role, "match.report,full").await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert!(
+        role_policy(&store, &role).await.is_none(),
+        "no role written on invalid policy"
+    );
     store.create_role(&role, "a,b").await.unwrap();
     let revision = role_revision(&pool, &role).await.unwrap();
-    assert!(matches!(store.set_role_policy(&role, revision, "a,a").await, Err(WriteError::Invalid(_))));
-    assert_eq!(role_policy(&store, &role).await.as_deref(), Some("a,b"), "an invalid edit writes nothing");
+    assert!(matches!(
+        store.set_role_policy(&role, revision, "a,a").await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert_eq!(
+        role_policy(&store, &role).await.as_deref(),
+        Some("a,b"),
+        "an invalid edit writes nothing"
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -494,7 +538,10 @@ fn only_canonical_policies_are_valid() {
         ("match.report,full", "listed full"),
         ("full,full", "full twice"),
     ] {
-        assert!(matches!(crate::store::validate_policy(bad), Err(WriteError::Invalid(_))), "{bad:?}: {why}");
+        assert!(
+            matches!(crate::store::validate_policy(bad), Err(WriteError::Invalid(_))),
+            "{bad:?}: {why}"
+        );
     }
 }
 
@@ -503,7 +550,10 @@ fn only_canonical_policies_are_valid() {
 #[test]
 fn every_dev_seed_policy_is_canonical() {
     for (name, policy) in DEV_SEED_ROLES {
-        assert!(crate::store::validate_policy(policy).is_ok(), "seed role {name}: {policy:?}");
+        assert!(
+            crate::store::validate_policy(policy).is_ok(),
+            "seed role {name}: {policy:?}"
+        );
     }
 }
 
@@ -522,14 +572,27 @@ async fn over_cap_policy_rejected_without_writing() {
     let huge = "a".repeat(9000);
 
     // create_role rejects it and creates no row.
-    assert!(matches!(store.create_role(&role, &huge).await, Err(WriteError::Invalid(_))));
-    assert!(role_policy(&store, &role).await.is_none(), "no role written on over-cap policy");
+    assert!(matches!(
+        store.create_role(&role, &huge).await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert!(
+        role_policy(&store, &role).await.is_none(),
+        "no role written on over-cap policy"
+    );
 
     // set_role_policy rejects it and preserves the existing policy.
     store.create_role(&role, "full").await.unwrap();
     let rev = role_revision(&pool, &role).await.unwrap();
-    assert!(matches!(store.set_role_policy(&role, rev, &huge).await, Err(WriteError::Invalid(_))));
-    assert_eq!(role_policy(&store, &role).await.unwrap(), "full", "policy unchanged on over-cap edit");
+    assert!(matches!(
+        store.set_role_policy(&role, rev, &huge).await,
+        Err(WriteError::Invalid(_))
+    ));
+    assert_eq!(
+        role_policy(&store, &role).await.unwrap(),
+        "full",
+        "policy unchanged on over-cap edit"
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -556,12 +619,24 @@ async fn over_cap_name_rejected_on_every_writer_without_writing() {
     // Inserted values.
     assert_invalid(store.create_role(&huge, "full").await, "role name");
     assert_invalid(store.create_key(&huge, &role, "tester").await, "key name");
-    assert_invalid(store.create_key(&format!("{base}-k2"), &huge, "tester").await, "role name");
+    assert_invalid(
+        store.create_key(&format!("{base}-k2"), &huge, "tester").await,
+        "role name",
+    );
     let huge_creator = "a".repeat(crate::store::KEY_CREATOR.max_bytes + 1);
-    assert_invalid(store.create_key(&format!("{base}-k3"), &role, &huge_creator).await, "key creator");
+    assert_invalid(
+        store.create_key(&format!("{base}-k3"), &role, &huge_creator).await,
+        "key creator",
+    );
     assert_invalid(store.create_key(&format!("{base}-k4"), &role, " ").await, "key creator");
-    assert!(key_summary(&store, &format!("{base}-k3")).await.is_none(), "no key written under an over-cap creator");
-    assert!(key_summary(&store, &format!("{base}-k4")).await.is_none(), "no key written under a blank creator");
+    assert!(
+        key_summary(&store, &format!("{base}-k3")).await.is_none(),
+        "no key written under an over-cap creator"
+    );
+    assert!(
+        key_summary(&store, &format!("{base}-k4")).await.is_none(),
+        "no key written under a blank creator"
+    );
     // Updated values.
     assert_invalid(store.set_key_role(&key, key_rev, &huge).await, "role name");
     // `WHERE` predicates.
@@ -570,11 +645,25 @@ async fn over_cap_name_rejected_on_every_writer_without_writing() {
     assert_invalid(store.revoke_key(&huge).await, "key name");
     assert_invalid(store.set_key_role(&huge, key_rev, &role).await, "key name");
 
-    assert!(role_policy(&store, &huge).await.is_none(), "no role written under an over-cap name");
-    assert!(key_summary(&store, &huge).await.is_none(), "no key written under an over-cap name");
+    assert!(
+        role_policy(&store, &huge).await.is_none(),
+        "no role written under an over-cap name"
+    );
+    assert!(
+        key_summary(&store, &huge).await.is_none(),
+        "no key written under an over-cap name"
+    );
     let row = key_summary(&store, &key).await.unwrap();
-    assert_eq!((row.role.as_str(), row.revision), (role.as_str(), key_rev), "the live key is untouched");
-    assert_eq!(role_revision(&pool, &role).await.unwrap(), role_rev, "the live role is untouched");
+    assert_eq!(
+        (row.role.as_str(), row.revision),
+        (role.as_str(), key_rev),
+        "the live key is untouched"
+    );
+    assert_eq!(
+        role_revision(&pool, &role).await.unwrap(),
+        role_rev,
+        "the live role is untouched"
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -590,7 +679,10 @@ async fn at_cap_name_is_accepted_end_to_end() {
     let pad = crate::store::MAX_NAME_BYTES - base.len();
     let role = format!("{base}{}", "r".repeat(pad));
     let key = format!("{base}{}", "k".repeat(pad));
-    assert_eq!((role.len(), key.len()), (crate::store::MAX_NAME_BYTES, crate::store::MAX_NAME_BYTES));
+    assert_eq!(
+        (role.len(), key.len()),
+        (crate::store::MAX_NAME_BYTES, crate::store::MAX_NAME_BYTES)
+    );
 
     store.create_role(&role, "full").await.unwrap();
     let (secret, _prefix) = store.create_key(&key, &role, "tester").await.unwrap();
@@ -628,14 +720,20 @@ async fn column_checks_backstop_the_caps_and_map_to_the_same_verdict() {
         .upsert_seed_role(&base, &huge_policy)
         .await
         .expect_err("roles_policy_len_check must reject an over-cap policy");
-    assert_eq!(err.as_database_error().unwrap().constraint(), Some("roles_policy_len_check"));
+    assert_eq!(
+        err.as_database_error().unwrap().constraint(),
+        Some("roles_policy_len_check")
+    );
     assert_invalid(Err::<(), _>(WriteError::from_db(err, "unused")), "role policy");
 
     let err = store
         .upsert_seed_key(&huge_name, "s", &base)
         .await
         .expect_err("keys_name_len_check must reject an over-cap name");
-    assert_eq!(err.as_database_error().unwrap().constraint(), Some("keys_name_len_check"));
+    assert_eq!(
+        err.as_database_error().unwrap().constraint(),
+        Some("keys_name_len_check")
+    );
     assert_invalid(Err::<(), _>(WriteError::from_db(err, "unused")), "key name");
 
     // A 23514 from a constraint the cap table does not name stays store trouble.
@@ -651,12 +749,18 @@ async fn column_checks_backstop_the_caps_and_map_to_the_same_verdict() {
         .execute(&mut *conn)
         .await
         .expect_err("the probe CHECK must reject 0");
-    assert_eq!(err.as_database_error().unwrap().constraint(), Some("probe_unmapped_check"));
+    assert_eq!(
+        err.as_database_error().unwrap().constraint(),
+        Some("probe_unmapped_check")
+    );
     assert!(
         matches!(WriteError::from_db(err, "unused"), WriteError::Db(_)),
         "an unmapped 23514 must stay store trouble"
     );
-    sqlx::raw_sql("DROP TABLE apikeys_unmapped_probe").execute(&mut *conn).await.unwrap();
+    sqlx::raw_sql("DROP TABLE apikeys_unmapped_probe")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
 
     assert!(role_policy(&store, &huge_name).await.is_none());
     cleanup(&pool, &base).await;
@@ -677,18 +781,27 @@ async fn seed_upsert_roles_and_keys_self_heal() {
     store.upsert_seed_role(&role, "full").await.unwrap();
     store.upsert_seed_key(&key, &secret, &role).await.unwrap();
     assert_eq!(store.lookup(&secret).await.unwrap().unwrap().policy, "full");
-    assert_eq!(key_summary(&store, &key).await.unwrap().created_by, crate::store::DEV_SEED_CREATOR);
+    assert_eq!(
+        key_summary(&store, &key).await.unwrap().created_by,
+        crate::store::DEV_SEED_CREATOR
+    );
     assert_eq!(crate::store::DEV_SEED_CREATOR, "dev seed");
 
     // A seed over an operator-created key of the same name takes the key over, creator included.
     let taken = format!("{base}-taken");
     store.create_key(&taken, &role, "tester").await.unwrap();
-    store.upsert_seed_key(&taken, &format!("{base}-taken-secret"), &role).await.unwrap();
+    store
+        .upsert_seed_key(&taken, &format!("{base}-taken-secret"), &role)
+        .await
+        .unwrap();
     assert_eq!(key_summary(&store, &taken).await.unwrap().created_by, "dev seed");
 
     // A stray revoke + role drift on the shared dev DB, then re-seed self-heals.
     assert_eq!(store.revoke_key(&key).await.unwrap(), Revoke::Revoked);
-    store.set_role_policy(&role, role_revision(&pool, &role).await.unwrap(), "accounts.login").await.unwrap();
+    store
+        .set_role_policy(&role, role_revision(&pool, &role).await.unwrap(), "accounts.login")
+        .await
+        .unwrap();
     assert!(store.lookup(&secret).await.unwrap().is_none(), "revoked before re-seed");
 
     // Capture the CAS tokens right before the re-seed to prove they advance.
@@ -733,7 +846,13 @@ async fn walk_pages(store: &Store, needle: &str, page: i64) -> Vec<crate::store:
     let mut after: Option<(i64, String)> = None;
     loop {
         let rows = store
-            .keys_page(Some(needle), None, None, after.as_ref().map(|(us, n)| (*us, n.as_str())), page)
+            .keys_page(
+                Some(needle),
+                None,
+                None,
+                after.as_ref().map(|(us, n)| (*us, n.as_str())),
+                page,
+            )
             .await
             .unwrap();
         let done = (rows.len() as i64) < page;
@@ -754,15 +873,20 @@ async fn keys_page_keyset_walks_every_key_once_newest_first() {
     let role = format!("{base}-role");
     store.create_role(&role, "full").await.unwrap();
     for i in 0..27 {
-        store.create_key(&format!("{base}-k{i:02}"), &role, "tester").await.unwrap();
+        store
+            .create_key(&format!("{base}-k{i:02}"), &role, "tester")
+            .await
+            .unwrap();
     }
     // k16 shares k17's created_at, so k17 ends page 1 and k16 starts page 2 only via the name half of the cursor.
-    sqlx::query("UPDATE apikeys.keys SET created_at = (SELECT created_at FROM apikeys.keys WHERE name = $1) WHERE name = $2")
-        .bind(format!("{base}-k17"))
-        .bind(format!("{base}-k16"))
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE apikeys.keys SET created_at = (SELECT created_at FROM apikeys.keys WHERE name = $1) WHERE name = $2",
+    )
+    .bind(format!("{base}-k17"))
+    .bind(format!("{base}-k16"))
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let walked = walk_pages(&store, &base, 10).await;
     let mut expected: Vec<(i64, String)> = sqlx::query_as(
@@ -781,7 +905,11 @@ async fn keys_page_keyset_walks_every_key_once_newest_first() {
     assert!(!first.revoked);
     assert!(first.revision >= 0);
     let c = first.created.as_bytes();
-    assert!(c.len() == 10 && c[4] == b'-' && c[7] == b'-', "YYYY-MM-DD: {}", first.created);
+    assert!(
+        c.len() == 10 && c[4] == b'-' && c[7] == b'-',
+        "YYYY-MM-DD: {}",
+        first.created
+    );
 
     cleanup(&pool, &base).await;
 }
@@ -811,27 +939,50 @@ async fn keys_page_filters_by_status_role_and_literal_needle() {
     };
     let page = |status, role: Option<String>, needle: String| {
         let store = &store;
-        async move { store.keys_page(Some(&needle), status, role.as_deref(), None, 100).await.unwrap() }
+        async move {
+            store
+                .keys_page(Some(&needle), status, role.as_deref(), None, 100)
+                .await
+                .unwrap()
+        }
     };
     let mut all = vec![gone.clone(), live.clone(), other.clone()];
     all.sort();
     assert_eq!(names(page(None, None, base.clone()).await), all);
-    assert_eq!(names(page(Some(KeyStatus::Revoked), None, base.clone()).await), vec![gone.clone()]);
+    assert_eq!(
+        names(page(Some(KeyStatus::Revoked), None, base.clone()).await),
+        vec![gone.clone()]
+    );
     assert_eq!(
         names(page(Some(KeyStatus::Active), None, base.clone()).await),
         vec![live.clone(), other.clone()]
     );
-    assert_eq!(names(page(None, Some(role_b.clone()), base.clone()).await), vec![other.clone()]);
+    assert_eq!(
+        names(page(None, Some(role_b.clone()), base.clone()).await),
+        vec![other.clone()]
+    );
     assert_eq!(
         names(page(Some(KeyStatus::Active), Some(role_a.clone()), base.clone()).await),
         vec![live.clone()]
     );
     // % and _ are literal: a LIKE would match every key here.
-    assert_eq!(names(page(None, None, format!("{base}-LIVE%_")).await), vec![live.clone()]);
-    assert!(page(None, None, format!("{base}-%")).await.is_empty(), "% is not a wildcard");
-    assert!(page(None, None, format!("{base}_")).await.is_empty(), "_ is not a wildcard");
+    assert_eq!(
+        names(page(None, None, format!("{base}-LIVE%_")).await),
+        vec![live.clone()]
+    );
+    assert!(
+        page(None, None, format!("{base}-%")).await.is_empty(),
+        "% is not a wildcard"
+    );
+    assert!(
+        page(None, None, format!("{base}_")).await.is_empty(),
+        "_ is not a wildcard"
+    );
     // The prefix matches too, case-insensitively.
-    let by_prefix = store.keys_page(Some(&live_prefix.to_uppercase()), None, None, None, 100).await.unwrap();
+    let by_prefix = store
+        .keys_page(Some(&live_prefix.to_uppercase()), None, None, None, 100)
+        .await
+        .unwrap();
     assert!(by_prefix.iter().any(|r| r.name == live && r.prefix == live_prefix));
 
     cleanup(&pool, &base).await;
@@ -861,7 +1012,11 @@ async fn role_counts_include_revoked_keys_and_key_counts_split_active() {
         .filter(|r| r.name.starts_with(&base))
         .collect();
     let got: Vec<(&str, i64)> = roles.iter().map(|r| (r.name.as_str(), r.keys)).collect();
-    assert_eq!(got, vec![(empty.as_str(), 0), (used.as_str(), 2)], "name-ordered, revoked counted");
+    assert_eq!(
+        got,
+        vec![(empty.as_str(), 0), (used.as_str(), 2)],
+        "name-ordered, revoked counted"
+    );
     assert_eq!(roles[1].revision, role_revision(&pool, &used).await.unwrap());
     assert_eq!(roles[1].policy, "full");
     assert_eq!(store.key_counts().await.unwrap(), (total0 + 2, active0 + 1));
@@ -939,9 +1094,7 @@ fn every_len_check_in_the_ddl_is_mapped_by_a_column_cap() {
     assert!(!declared.is_empty(), "SCHEMA_DDL declares no length CHECK");
     for name in declared {
         assert!(
-            crate::store::COLUMN_CAPS
-                .iter()
-                .any(|cap| cap.constraint == name),
+            crate::store::COLUMN_CAPS.iter().any(|cap| cap.constraint == name),
             "SCHEMA_DDL declares `CONSTRAINT {name}` that store::COLUMN_CAPS does not name — \
              its 23514 stays an unmapped Db error instead of the operator-input verdict"
         );

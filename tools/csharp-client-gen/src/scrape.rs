@@ -22,10 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context as _, Result};
-use syn::{
-    Attribute, Fields, GenericArgument, Item, ItemStruct, ItemTrait, LitStr, PathArguments,
-    ReturnType, Type,
-};
+use syn::{Attribute, Fields, GenericArgument, Item, ItemStruct, ItemTrait, LitStr, PathArguments, ReturnType, Type};
 
 use crate::model::{ArgDef, DtoDef, FieldDef, Manifest, MethodDef, TypeRef};
 
@@ -34,8 +31,17 @@ use crate::model::{ArgDef, DtoDef, FieldDef, Manifest, MethodDef, TypeRef};
 /// [`phase_a`]. Adding an `#[http]` method to an EXISTING provider needs no edit; adding
 /// a NEW provider module without editing this list is caught by the completeness gate.
 const PROVIDERS: &[&str] = &[
-    "characters", "inventory", "accounts", "match", "leaderboard", "wallet", "notifications",
-    "friends", "groups", "storage", "party",
+    "characters",
+    "inventory",
+    "accounts",
+    "match",
+    "leaderboard",
+    "wallet",
+    "notifications",
+    "friends",
+    "groups",
+    "storage",
+    "party",
 ];
 
 /// Phase A: the authoritative reachable set + transport facts, straight from the
@@ -62,9 +68,7 @@ fn phase_a() -> Vec<(&'static str, Vec<opsapi::RouteBinding>)> {
 /// (`tools/csharp-client-gen/` → up two). The tool is a dev/verify tool always run
 /// in-repo, exactly like `topiccheck`, so the source tree is present at this path.
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
 // ---------------------------------------------------------------------------
@@ -179,7 +183,11 @@ pub fn scrape() -> Result<Manifest> {
     // The `Status` variant names, in declaration order.
     let statuses = parse_status_variants(&root)?;
 
-    Ok(Manifest { methods, dtos, statuses })
+    Ok(Manifest {
+        methods,
+        dtos,
+        statuses,
+    })
 }
 
 /// The provider prefixes the completeness gate is answerable for: every parsed `#[http]`-
@@ -260,9 +268,7 @@ pub fn check_drift(runtime: &BTreeSet<String>, parsed: &BTreeSet<String>) -> Res
 fn discover_api_sources(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let api_dir = root.join("api");
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(&api_dir)
-        .with_context(|| format!("read api dir {}", api_dir.display()))?
-    {
+    for entry in std::fs::read_dir(&api_dir).with_context(|| format!("read api dir {}", api_dir.display()))? {
         let entry = entry?;
         if !entry.path().is_dir() {
             continue;
@@ -290,8 +296,7 @@ fn discover_api_sources(root: &Path) -> Result<Vec<(String, PathBuf)>> {
 fn parse_all_api_crates(root: &Path) -> Result<Parsed> {
     let mut files = Vec::new();
     for (domain, file) in discover_api_sources(root)? {
-        let src = std::fs::read_to_string(&file)
-            .with_context(|| format!("read {}", file.display()))?;
+        let src = std::fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
         files.push((domain, file, src));
     }
     parse_sources(&files)
@@ -310,17 +315,17 @@ pub(crate) fn parse_sources(files: &[(String, PathBuf, String)]) -> Result<Parse
     let mut struct_provenance: BTreeMap<String, PathBuf> = BTreeMap::new();
 
     for (domain, file, src) in files {
-        let ast =
-            syn::parse_file(src).with_context(|| format!("parse {}", file.display()))?;
+        let ast = syn::parse_file(src).with_context(|| format!("parse {}", file.display()))?;
         for item in ast.items {
             match item {
                 Item::Trait(t) => {
                     let prefix = rpc_contract_model::trait_prefix(&t)
                         .with_context(|| format!("parse #[rpc] on {} in {}", t.ident, file.display()))?;
                     if let Some(prefix) = prefix {
-                        traits.push(parse_trait(&t, &prefix, domain.clone()).with_context(
-                            || format!("parse trait {} in {}", t.ident, file.display()),
-                        )?);
+                        traits.push(
+                            parse_trait(&t, &prefix, domain.clone())
+                                .with_context(|| format!("parse trait {} in {}", t.ident, file.display()))?,
+                        );
                     }
                 }
                 Item::Struct(s) => {
@@ -348,8 +353,8 @@ pub(crate) fn parse_sources(files: &[(String, PathBuf, String)]) -> Result<Parse
 /// Parses a `#[rpc]` trait's `#[http]` methods (wire-only methods are skipped).
 fn parse_trait(t: &ItemTrait, prefix: &str, domain: String) -> Result<ParsedTrait> {
     let mut syntax = t.clone();
-    let methods = rpc_contract_model::build_methods(&mut syntax)
-        .with_context(|| format!("parse RPC methods of {}", t.ident))?;
+    let methods =
+        rpc_contract_model::build_methods(&mut syntax).with_context(|| format!("parse RPC methods of {}", t.ident))?;
     let mut http_methods = Vec::new();
     for method in methods {
         if method.http.is_none() {
@@ -370,11 +375,14 @@ fn parse_trait(t: &ItemTrait, prefix: &str, domain: String) -> Result<ParsedTrai
             })
             .collect::<Result<Vec<_>>>()
             .with_context(|| format!("parse args of {name}"))?;
-        let ret = result_ok_type(&method.sig.output)
-            .with_context(|| format!("parse return of {name}"))?;
+        let ret = result_ok_type(&method.sig.output).with_context(|| format!("parse return of {name}"))?;
         http_methods.push(ParsedHttpMethod { wire, args, ret });
     }
-    Ok(ParsedTrait { prefix: prefix.to_string(), domain, http_methods })
+    Ok(ParsedTrait {
+        prefix: prefix.to_string(),
+        domain,
+        http_methods,
+    })
 }
 
 /// Parses a `pub struct Name { ... }` into (name, [(field, wire key, type)]). Returns
@@ -429,8 +437,7 @@ fn serde_rename(attrs: &[Attribute]) -> Option<String> {
 /// through to `Struct(name)` and dying in `collect_dtos` as a missing-DTO error — which sends
 /// the reader hunting a struct that was never meant to exist.
 const UNMODELLED_SCALARS: &[&str] = &[
-    "bool", "char", "f32", "f64", "i8", "i16", "i128", "isize", "u8", "u16", "u32", "u64",
-    "u128", "usize",
+    "bool", "char", "f32", "f64", "i8", "i16", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
 ];
 
 /// Maps a `syn::Type` into the minimal [`TypeRef`] lattice. `String`/`i64`/`i32`/`Vec<T>`/`()`
@@ -440,19 +447,15 @@ pub(crate) fn map_type(ty: &Type) -> Result<TypeRef> {
     match ty {
         Type::Tuple(t) if t.elems.is_empty() => Ok(TypeRef::Unit),
         Type::Path(tp) => {
-            let seg = tp
-                .path
-                .segments
-                .last()
-                .ok_or_else(|| anyhow!("empty type path"))?;
+            let seg = tp.path.segments.last().ok_or_else(|| anyhow!("empty type path"))?;
             let name = seg.ident.to_string();
             match name.as_str() {
                 "String" => Ok(TypeRef::String),
                 "i64" => Ok(TypeRef::I64),
                 "i32" => Ok(TypeRef::I32),
                 "Vec" => {
-                    let inner = first_generic_type(&seg.arguments)
-                        .ok_or_else(|| anyhow!("Vec without a type argument"))?;
+                    let inner =
+                        first_generic_type(&seg.arguments).ok_or_else(|| anyhow!("Vec without a type argument"))?;
                     Ok(TypeRef::Vec(Box::new(map_type(inner)?)))
                 }
                 other if UNMODELLED_SCALARS.contains(&other) => Err(anyhow!(
@@ -486,8 +489,7 @@ fn result_ok_type(output: &ReturnType) -> Result<TypeRef> {
     if seg.ident != "Result" {
         return Err(anyhow!("method must return Result<T, Error>"));
     }
-    let ok = first_generic_type(&seg.arguments)
-        .ok_or_else(|| anyhow!("Result without a type argument"))?;
+    let ok = first_generic_type(&seg.arguments).ok_or_else(|| anyhow!("Result without a type argument"))?;
     map_type(ok)
 }
 
@@ -505,10 +507,7 @@ fn first_generic_type(args: &PathArguments) -> Option<&Type> {
 /// BFS every DTO reachable from a method arg or return type, recursing into struct
 /// fields. Returns them sorted by name for a stable manifest. A referenced struct absent
 /// from the registry is an error (a type we cannot describe to the emitter).
-fn collect_dtos(
-    methods: &[MethodDef],
-    structs: &BTreeMap<String, StructFields>,
-) -> Result<Vec<DtoDef>> {
+fn collect_dtos(methods: &[MethodDef], structs: &BTreeMap<String, StructFields>) -> Result<Vec<DtoDef>> {
     let mut queue: VecDeque<String> = VecDeque::new();
     for m in methods {
         for a in &m.args {
@@ -528,12 +527,15 @@ fn collect_dtos(
             .ok_or_else(|| anyhow!("DTO {name:?} referenced but no pub struct found in api crates"))?;
         let mut fields = Vec::new();
         for (fname, wire, ty) in raw_fields {
-            let ty_ref = map_type(ty)
-                .with_context(|| format!("field {name}.{fname}"))?;
+            let ty_ref = map_type(ty).with_context(|| format!("field {name}.{fname}"))?;
             let mut nested: VecDeque<String> = VecDeque::new();
             collect_struct_names(&ty_ref, &mut nested);
             queue.extend(nested);
-            fields.push(FieldDef { name: fname.clone(), wire_name: wire.clone(), ty: ty_ref });
+            fields.push(FieldDef {
+                name: fname.clone(),
+                wire_name: wire.clone(),
+                ty: ty_ref,
+            });
         }
         out.push(DtoDef { name, fields });
     }
@@ -559,8 +561,7 @@ fn collect_struct_names(ty: &TypeRef, into: &mut VecDeque<String>) {
 /// order (the taxonomy the C# client throws on).
 fn parse_status_variants(root: &Path) -> Result<Vec<String>> {
     let path = root.join("core").join("opsapi").join("src").join("lib.rs");
-    let src = std::fs::read_to_string(&path)
-        .with_context(|| format!("read {}", path.display()))?;
+    let src = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let ast = syn::parse_file(&src).with_context(|| format!("parse {}", path.display()))?;
     for item in ast.items {
         if let Item::Enum(e) = item {
@@ -582,11 +583,7 @@ fn auth_str(a: opsapi::AuthReq) -> String {
 
 /// `owner_of` → `OwnerOf` (reimplements the macro's rule, `tools/rpc-macro:993`).
 fn to_pascal(snake: &str) -> String {
-    snake
-        .split('_')
-        .filter(|s| !s.is_empty())
-        .map(capitalize)
-        .collect()
+    snake.split('_').filter(|s| !s.is_empty()).map(capitalize).collect()
 }
 
 /// `owner_of` → `ownerOf` (reimplements the macro's rule, `tools/rpc-macro:1002`).

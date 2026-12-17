@@ -28,7 +28,11 @@ pub(crate) struct Entry {
 impl Entry {
     /// The fragments `detail` lacks; empty when the detail carries the whole signature.
     pub(crate) fn missing(&self, detail: &str) -> Vec<String> {
-        self.fragments.iter().filter(|f| !detail.contains(f.as_str())).cloned().collect()
+        self.fragments
+            .iter()
+            .filter(|f| !detail.contains(f.as_str()))
+            .cloned()
+            .collect()
     }
 }
 
@@ -83,14 +87,20 @@ pub(crate) fn parse(text: &str) -> Result<ExpectedRed> {
         if signature.is_empty() {
             bail!("line {}: {id} has no failure signature", n + 1);
         }
-        let fragments: Vec<String> = signature.split(FRAGMENT_SEPARATOR).map(|f| f.trim().to_string()).collect();
+        let fragments: Vec<String> = signature
+            .split(FRAGMENT_SEPARATOR)
+            .map(|f| f.trim().to_string())
+            .collect();
         if fragments.iter().any(String::is_empty) {
             bail!("line {}: {id} has an empty signature fragment in {signature:?}", n + 1);
         }
         if reason.is_empty() {
             bail!("line {}: {id} has no reason", n + 1);
         }
-        let entry = Entry { fragments, reason: reason.to_string() };
+        let entry = Entry {
+            fragments,
+            reason: reason.to_string(),
+        };
         if out.insert(id.to_string(), entry).is_some() {
             bail!("line {}: {id} is listed twice", n + 1);
         }
@@ -160,7 +170,12 @@ pub(crate) fn sort(expected: &ExpectedRed, names: &Names, failed: &[Failure]) ->
         if missing.is_empty() {
             out.expected.push((name.clone(), entry.reason.clone()));
         } else {
-            out.changed.push(Changed { name: name.clone(), detail: detail.clone(), missing, reason: entry.reason.clone() });
+            out.changed.push(Changed {
+                name: name.clone(),
+                detail: detail.clone(),
+                missing,
+                reason: entry.reason.clone(),
+            });
         }
     }
     out.stale = expected

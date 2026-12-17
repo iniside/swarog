@@ -60,21 +60,7 @@ type PageRow = (
 );
 
 fn page_row_to_notification(row: PageRow) -> Option<Notification> {
-    let (
-        _,
-        id,
-        kind,
-        title,
-        body,
-        created_at,
-        read_at,
-        actor_handle,
-        repository,
-        subject,
-        number,
-        file,
-        line,
-    ) = row;
+    let (_, id, kind, title, body, created_at, read_at, actor_handle, repository, subject, number, file, line) = row;
     Some(Notification {
         id: id?,
         kind: kind?,
@@ -317,11 +303,7 @@ impl Store {
         .await
     }
 
-    pub(crate) async fn lock_user_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<(), sqlx::Error> {
+    pub(crate) async fn lock_user_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(user_lock_key(user_id))
             .execute(&mut *conn)
@@ -332,17 +314,12 @@ impl Store {
     /// `true` once this user's deletion tombstone is committed. A plain read: its caller
     /// holds [`Store::lock_user_tx`] first, so the sweep either committed before the read
     /// or waits for the caller's transaction.
-    pub(crate) async fn is_user_purged_tx(
-        &self,
-        conn: &mut PgConnection,
-        user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let found: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM notifications.purged_users WHERE user_id = $1::uuid",
-        )
-        .bind(user_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+    pub(crate) async fn is_user_purged_tx(&self, conn: &mut PgConnection, user_id: &str) -> Result<bool, sqlx::Error> {
+        let found: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM notifications.purged_users WHERE user_id = $1::uuid")
+                .bind(user_id)
+                .fetch_optional(&mut *conn)
+                .await?;
         Ok(found.is_some())
     }
 

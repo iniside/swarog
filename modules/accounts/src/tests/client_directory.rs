@@ -49,7 +49,11 @@ async fn find_client_answers_a_live_client_and_none_for_an_unknown_or_deleted_on
     );
     assert_eq!(unknown.unwrap(), None, "an unknown id is a miss, not an error");
     assert!(deleted_rows.unwrap(), "the delete removed the client");
-    assert_eq!(deleted.unwrap(), None, "a deleted client is the same miss as an unknown one");
+    assert_eq!(
+        deleted.unwrap(),
+        None,
+        "a deleted client is the same miss as an unknown one"
+    );
 }
 
 /// An id of exactly the cap reaches the store (a miss); one byte more is `Invalid`.

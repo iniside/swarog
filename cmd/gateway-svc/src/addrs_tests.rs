@@ -63,8 +63,7 @@ fn addr(env_key: &str) -> String {
 
 /// An env fake: `key -> value`, with a missing key reading as unset.
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&'static str) -> Option<String> {
-    let owned: Vec<(String, String)> =
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let owned: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     move |key| owned.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
 }
 
@@ -77,9 +76,7 @@ fn env_unset() -> impl Fn(&'static str) -> Option<String> {
 /// asked of any agent", and the only way to prove a call did NOT happen is a
 /// decoy that fails the test if it did.
 fn decoy_agent() -> impl Fn(&'static str, AddrKind) -> std::future::Ready<Answer> {
-    |provider, kind| {
-        panic!("standalone boot asked the agent for ({provider:?}, {kind:?}) — it must ask nobody")
-    }
+    |provider, kind| panic!("standalone boot asked the agent for ({provider:?}, {kind:?}) — it must ask nobody")
 }
 
 /// The mirror of [`decoy_agent`]: managed mode must read no address env either.
@@ -113,7 +110,10 @@ impl FakeAgent {
             (("match", AddrKind::Edge), Ok(vec![addr("MATCH_EDGE_ADDR")])),
             (("leaderboard", AddrKind::Edge), Ok(vec![addr("LEADERBOARD_EDGE_ADDR")])),
             (("wallet", AddrKind::Edge), Ok(vec![addr("WALLET_EDGE_ADDR")])),
-            (("notifications", AddrKind::Edge), Ok(vec![addr("NOTIFICATIONS_EDGE_ADDR")])),
+            (
+                ("notifications", AddrKind::Edge),
+                Ok(vec![addr("NOTIFICATIONS_EDGE_ADDR")]),
+            ),
             (("friends", AddrKind::Edge), Ok(vec![addr("FRIENDS_EDGE_ADDR")])),
             (("groups", AddrKind::Edge), Ok(vec![addr("GROUPS_EDGE_ADDR")])),
             (("storage", AddrKind::Edge), Ok(vec![addr("STORAGE_EDGE_ADDR")])),
@@ -125,7 +125,10 @@ impl FakeAgent {
             (("accounts", AddrKind::Http), Ok(vec![addr("ACCOUNTS_HTTP_ADDR")])),
             (("lorehub", AddrKind::Http), Ok(vec![addr("LOREHUB_HTTP_ADDR")])),
         ];
-        Self { answers, asked: RefCell::new(Vec::new()) }
+        Self {
+            answers,
+            asked: RefCell::new(Vec::new()),
+        }
     }
 
     /// Replaces ONE answer — the failure under test — leaving the others
@@ -164,14 +167,20 @@ fn clone_error(error: &ResolveError) -> ResolveError {
     match error {
         ResolveError::Unreachable(message) => ResolveError::Unreachable(message.clone()),
         ResolveError::Malformed(message) => ResolveError::Malformed(message.clone()),
-        ResolveError::Refused { status, code, message } => {
-            ResolveError::Refused { status: *status, code: *code, message: message.clone() }
-        }
+        ResolveError::Refused { status, code, message } => ResolveError::Refused {
+            status: *status,
+            code: *code,
+            message: message.clone(),
+        },
     }
 }
 
 fn refused(code: ErrorCode) -> Answer {
-    Err(ResolveError::Refused { status: 404, code, message: "prose nothing may parse".into() })
+    Err(ResolveError::Refused {
+        status: 404,
+        code,
+        message: "prose nothing may parse".into(),
+    })
 }
 
 fn managed() -> AddrSource {
@@ -187,7 +196,9 @@ async fn resolve_managed(agent: &FakeAgent) -> anyhow::Result<ResolvedAddrs> {
 /// Resolves in standalone mode from `pairs` — and, by way of [`decoy_agent`],
 /// from no agent at all.
 async fn resolve_env(pairs: &[(&str, &str)]) -> ResolvedAddrs {
-    gateway_addrs(&AddrSource::Env, env_of(pairs), decoy_agent()).await.unwrap()
+    gateway_addrs(&AddrSource::Env, env_of(pairs), decoy_agent())
+        .await
+        .unwrap()
 }
 
 /// The passthrough pairs the gateway module is handed, in registration order.
@@ -243,7 +254,9 @@ fn a_blank_orchestrator_url_fails_startup_instead_of_falling_back() {
 /// that route a 404).
 #[tokio::test]
 async fn standalone_unset_env_is_todays_defaults() {
-    let addrs = gateway_addrs(&AddrSource::Env, env_unset(), decoy_agent()).await.unwrap();
+    let addrs = gateway_addrs(&AddrSource::Env, env_unset(), decoy_agent())
+        .await
+        .unwrap();
     let wiring = addrs.to_wiring();
 
     assert_eq!(wiring.peer_set_or("characters", &["unset"]), vec!["127.0.0.1:9000"]);
@@ -293,7 +306,10 @@ async fn standalone_reads_the_env_var_and_treats_blank_as_unset() {
         vec!["127.0.0.1:9001"],
         "blank means unset"
     );
-    assert_eq!(passthroughs(&addrs)[0], ("/admin".to_string(), "127.0.0.1:8085".to_string()));
+    assert_eq!(
+        passthroughs(&addrs)[0],
+        ("/admin".to_string(), "127.0.0.1:8085".to_string())
+    );
 }
 
 /// THE standalone claim: with `ORCHESTRATOR_URL` unset, nothing is asked of any
@@ -302,7 +318,10 @@ async fn standalone_reads_the_env_var_and_treats_blank_as_unset() {
 #[tokio::test]
 async fn env_mode_asks_no_agent() {
     let addrs = resolve_env(FLEET).await;
-    assert_eq!(addrs.to_wiring().peer_set_or("characters", &["unset"]), vec!["127.0.0.1:9000"]);
+    assert_eq!(
+        addrs.to_wiring().peer_set_or("characters", &["unset"]),
+        vec!["127.0.0.1:9000"]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +340,10 @@ async fn managed_resolves_the_same_pairs_as_env() {
     let from_agent = resolve_managed(&agent).await.unwrap();
     let from_env = resolve_env(FLEET).await;
 
-    assert_eq!(from_agent, from_env, "managed and standalone must agree for the same fleet");
+    assert_eq!(
+        from_agent, from_env,
+        "managed and standalone must agree for the same fleet"
+    );
 
     // ...and the questions were the right ones: one per address, with
     // `accounts` asked twice as its TWO classes (edge 9003 + http 8084). A table
@@ -358,7 +380,10 @@ async fn managed_resolves_the_same_pairs_as_env() {
 async fn the_lorehub_origin_serves_both_user_url_services_as_grpc_routes() {
     let expected = vec![
         ("/lore.user.v1.UserService".to_string(), "127.0.0.1:8101".to_string()),
-        ("/lore.user.v1.RepositoryRegistryService".to_string(), "127.0.0.1:8101".to_string()),
+        (
+            "/lore.user.v1.RepositoryRegistryService".to_string(),
+            "127.0.0.1:8101".to_string(),
+        ),
     ];
     let agent = FakeAgent::healthy();
     let from_agent = resolve_managed(&agent).await.unwrap();
@@ -366,12 +391,13 @@ async fn the_lorehub_origin_serves_both_user_url_services_as_grpc_routes() {
     let from_env = resolve_env(FLEET).await;
     assert_eq!(grpc_passthroughs(&from_env), expected, "standalone");
     assert!(
-        passthroughs(&from_env).iter().all(|(prefix, _)| !prefix.starts_with("/lore.")),
+        passthroughs(&from_env)
+            .iter()
+            .all(|(prefix, _)| !prefix.starts_with("/lore.")),
         "a gRPC service path must never be an HTTP passthrough"
     );
 
-    let refusing =
-        FakeAgent::healthy().with("lorehub", AddrKind::Http, refused(ErrorCode::UnknownPeer));
+    let refusing = FakeAgent::healthy().with("lorehub", AddrKind::Http, refused(ErrorCode::UnknownPeer));
     let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
     assert_eq!(
         grpc_passthroughs(&blanked),
@@ -398,12 +424,15 @@ async fn the_accounts_origin_serves_both_browser_prefixes() {
     let from_agent = resolve_managed(&agent).await.unwrap();
     assert_eq!(passthroughs(&from_agent), expected, "managed");
     assert_eq!(passthroughs(&resolve_env(FLEET).await), expected, "standalone");
-    let http_asks =
-        agent.asked.borrow().iter().filter(|asked| **asked == ("accounts", AddrKind::Http)).count();
+    let http_asks = agent
+        .asked
+        .borrow()
+        .iter()
+        .filter(|asked| **asked == ("accounts", AddrKind::Http))
+        .count();
     assert_eq!(http_asks, 1, "one origin per provider, whatever its prefix count");
 
-    let refusing =
-        FakeAgent::healthy().with("accounts", AddrKind::Http, refused(ErrorCode::UnknownPeer));
+    let refusing = FakeAgent::healthy().with("accounts", AddrKind::Http, refused(ErrorCode::UnknownPeer));
     let blanked = resolve_managed(&refusing).await.expect("a missing origin is not fatal");
     assert_eq!(
         passthroughs(&blanked)[1..],
@@ -423,8 +452,7 @@ async fn the_accounts_origin_serves_both_browser_prefixes() {
 /// `127.0.0.1:9000` would be worse than death: it is an address nobody is on.
 #[tokio::test]
 async fn unknown_peer_on_an_edge_peer_is_fatal() {
-    let agent =
-        FakeAgent::healthy().with("characters", AddrKind::Edge, refused(ErrorCode::UnknownPeer));
+    let agent = FakeAgent::healthy().with("characters", AddrKind::Edge, refused(ErrorCode::UnknownPeer));
     let error = resolve_managed(&agent)
         .await
         .expect_err("an edge peer with no address must not boot")
@@ -459,8 +487,11 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
 
     // Byte-identical to today's blank-default boot, pair for pair: the env fleet
     // WITHOUT an ADMIN_HTTP_ADDR is the same wiring the agent's refusal produces.
-    let env_without_admin: Vec<(&str, &str)> =
-        FLEET.iter().copied().filter(|(key, _)| *key != "ADMIN_HTTP_ADDR").collect();
+    let env_without_admin: Vec<(&str, &str)> = FLEET
+        .iter()
+        .copied()
+        .filter(|(key, _)| *key != "ADMIN_HTTP_ADDR")
+        .collect();
     assert_eq!(from_agent, resolve_env(&env_without_admin).await);
 
     // The OTHER seven are untouched: a fatal-vs-blank decision is per address,
@@ -485,9 +516,11 @@ async fn unknown_peer_on_a_passthrough_is_an_empty_origin() {
 /// answered the question.
 #[tokio::test]
 async fn unknown_route_is_fatal_even_for_a_passthrough() {
-    for (provider, kind) in
-        [("admin", AddrKind::Http), ("accounts", AddrKind::Http), ("lorehub", AddrKind::Http)]
-    {
+    for (provider, kind) in [
+        ("admin", AddrKind::Http),
+        ("accounts", AddrKind::Http),
+        ("lorehub", AddrKind::Http),
+    ] {
         let agent = FakeAgent::healthy().with(provider, kind, refused(ErrorCode::UnknownRoute));
         let error = resolve_managed(&agent)
             .await
@@ -513,9 +546,11 @@ async fn every_other_failure_is_fatal_for_both_classes() {
             Err(ResolveError::Malformed("200 body is not {\"addrs\":[…]}".into())),
         ]
     };
-    for (provider, kind) in
-        [("characters", AddrKind::Edge), ("admin", AddrKind::Http), ("lorehub", AddrKind::Http)]
-    {
+    for (provider, kind) in [
+        ("characters", AddrKind::Edge),
+        ("admin", AddrKind::Http),
+        ("lorehub", AddrKind::Http),
+    ] {
         for answer in cases() {
             let agent = FakeAgent::healthy().with(provider, kind, answer);
             resolve_managed(&agent)
@@ -571,7 +606,9 @@ async fn two_edge_addresses_are_accepted_and_carried_as_a_set() {
         AddrKind::Edge,
         Ok(vec!["127.0.0.1:9000".to_string(), "127.0.0.1:9100".to_string()]),
     );
-    let resolved = resolve_managed(&agent).await.expect("two edge instances are a LIST, not a refusal");
+    let resolved = resolve_managed(&agent)
+        .await
+        .expect("two edge instances are a LIST, not a refusal");
     assert_eq!(
         resolved.to_wiring().peer_set_or("characters", &["unset"]),
         vec!["127.0.0.1:9000".to_string(), "127.0.0.1:9100".to_string()],

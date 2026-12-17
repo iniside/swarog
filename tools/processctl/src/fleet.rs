@@ -7,28 +7,80 @@ use std::time::Duration;
 use thiserror::Error;
 
 pub const BUILD_ENV_ALLOWLIST: &[&str] = &[
-    "ALL_PROXY", "APPDATA", "CARGO_HOME", "CARGO_HTTP_CAINFO", "CARGO_HTTP_PROXY",
-    "CARGO_NET_GIT_FETCH_WITH_CLI", "CARGO_TARGET_DIR", "COMSPEC", "DEVELOPER_DIR", "GIT_SSL_CAINFO",
-    "HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "PATH", "PATHEXT", "RUSTFLAGS",
-    "ProgramFiles", "ProgramFiles(x86)", "RUSTUP_HOME", "SDKROOT", "SSL_CERT_DIR", "SSL_CERT_FILE", "SYSTEMROOT", "TEMP",
-    "TMP", "TMPDIR", "USERPROFILE", "WINDIR", "all_proxy", "http_proxy", "https_proxy", "no_proxy",
+    "ALL_PROXY",
+    "APPDATA",
+    "CARGO_HOME",
+    "CARGO_HTTP_CAINFO",
+    "CARGO_HTTP_PROXY",
+    "CARGO_NET_GIT_FETCH_WITH_CLI",
+    "CARGO_TARGET_DIR",
+    "COMSPEC",
+    "DEVELOPER_DIR",
+    "GIT_SSL_CAINFO",
+    "HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "PATH",
+    "PATHEXT",
+    "RUSTFLAGS",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "RUSTUP_HOME",
+    "SDKROOT",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "WINDIR",
+    "all_proxy",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
 ];
 
 pub const SERVICE_ENV_ALLOWLIST: &[&str] = &[
-    "COMSPEC", "HOME", "PATH", "PATHEXT", "RUST_BACKTRACE", "RUST_LOG", "SYSTEMROOT",
-    "TEMP", "TMP", "TMPDIR", "USERPROFILE", "WINDIR",
+    "COMSPEC",
+    "HOME",
+    "PATH",
+    "PATHEXT",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "USERPROFILE",
+    "WINDIR",
 ];
 
 /// The accounts credential-provider configuration an operator may hand a fleet.
 /// `runtime_environment` is allowlist-filtered, so a value absent from this list is a
 /// value `EPIC_*`/`GOOGLE_*` in the operator's shell can never reach accounts with.
 pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
-    "ACCOUNTS_DEV_SEED", "ACCOUNTS_OPEN_REGISTRATION", "ACCOUNTS_COOKIE_SECURE",
-    "TRUSTED_PROXY_CIDRS", "ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER",
-    "EPIC_CLIENT_ID", "EPIC_JWKS_URL", "EPIC_ISSUER_PREFIX", "EPIC_CLIENT_SECRET",
-    "EPIC_REDIRECT_URI", "EPIC_AUTHORIZE_URL", "EPIC_TOKEN_URL",
-    "GOOGLE_CLIENT_IDS", "GOOGLE_JWKS_URL", "GOOGLE_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_ID",
-    "GOOGLE_REDIRECT_URI", "GOOGLE_AUTHORIZE_URL", "GOOGLE_TOKEN_URL",
+    "ACCOUNTS_DEV_SEED",
+    "ACCOUNTS_OPEN_REGISTRATION",
+    "ACCOUNTS_COOKIE_SECURE",
+    "TRUSTED_PROXY_CIDRS",
+    "ACCOUNTS_SIGNING_KEK",
+    "ACCOUNTS_OIDC_ISSUER",
+    "EPIC_CLIENT_ID",
+    "EPIC_JWKS_URL",
+    "EPIC_ISSUER_PREFIX",
+    "EPIC_CLIENT_SECRET",
+    "EPIC_REDIRECT_URI",
+    "EPIC_AUTHORIZE_URL",
+    "EPIC_TOKEN_URL",
+    "GOOGLE_CLIENT_IDS",
+    "GOOGLE_JWKS_URL",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_REDIRECT_URI",
+    "GOOGLE_AUTHORIZE_URL",
+    "GOOGLE_TOKEN_URL",
 ];
 
 /// Every `MAIL_*` key an operator's shell may reach `mail-svc` with — the SOLE source
@@ -36,9 +88,16 @@ pub(crate) const ACCOUNTS_OVERRIDEABLE_ENV: &[&str] = &[
 /// [`MONOLITH_OVERRIDEABLE_ENV`]) the monolith, so a new mail knob added here reaches
 /// both topologies by construction rather than by remembering to edit two lists.
 const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
-    "MAIL_PROVIDER", "MAIL_FROM", "MAIL_SEND_TIMEOUT_MS", "MAIL_MAX_ATTEMPTS",
-    "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_USERNAME", "MAIL_SMTP_PASSWORD",
-    "MAIL_SMTP_TLS", "MAIL_RETENTION_DAYS",
+    "MAIL_PROVIDER",
+    "MAIL_FROM",
+    "MAIL_SEND_TIMEOUT_MS",
+    "MAIL_MAX_ATTEMPTS",
+    "MAIL_SMTP_HOST",
+    "MAIL_SMTP_PORT",
+    "MAIL_SMTP_USERNAME",
+    "MAIL_SMTP_PASSWORD",
+    "MAIL_SMTP_TLS",
+    "MAIL_RETENTION_DAYS",
 ];
 
 /// The monolith's twin of [`ACCOUNTS_OVERRIDEABLE_ENV`] plus the process-wide knobs
@@ -46,14 +105,32 @@ const MAIL_OVERRIDEABLE_ENV: &[&str; 10] = &[
 /// the same env map. [`MONOLITH_OVERRIDEABLE_ENV`] appends [`MAIL_OVERRIDEABLE_ENV`] to
 /// this at compile time, so the mail keys themselves are written out exactly once.
 const MONOLITH_BASE_ENV: &[&str; 26] = &[
-    "APIKEYS_DEV_SEED", "ACCOUNTS_DEV_SEED", "ACCOUNTS_OPEN_REGISTRATION", "ACCOUNTS_COOKIE_SECURE",
-    "ACCOUNTS_SIGNING_KEK", "ACCOUNTS_OIDC_ISSUER",
-    "INVENTORY_DEV_GRANT", "WALLET_DEV_SEED",
-    "ADMIN_COOKIE_SECURE", "TRUSTED_PROXY_CIDRS", "NOTIFICATIONS_RETENTION_DAYS",
-    "EPIC_CLIENT_ID", "EPIC_JWKS_URL", "EPIC_ISSUER_PREFIX", "EPIC_CLIENT_SECRET",
-    "EPIC_REDIRECT_URI", "EPIC_AUTHORIZE_URL", "EPIC_TOKEN_URL",
-    "GOOGLE_CLIENT_IDS", "GOOGLE_JWKS_URL", "GOOGLE_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_ID",
-    "GOOGLE_REDIRECT_URI", "GOOGLE_AUTHORIZE_URL", "GOOGLE_TOKEN_URL", "ADMIN_DEPLOYMENT_NAME",
+    "APIKEYS_DEV_SEED",
+    "ACCOUNTS_DEV_SEED",
+    "ACCOUNTS_OPEN_REGISTRATION",
+    "ACCOUNTS_COOKIE_SECURE",
+    "ACCOUNTS_SIGNING_KEK",
+    "ACCOUNTS_OIDC_ISSUER",
+    "INVENTORY_DEV_GRANT",
+    "WALLET_DEV_SEED",
+    "ADMIN_COOKIE_SECURE",
+    "TRUSTED_PROXY_CIDRS",
+    "NOTIFICATIONS_RETENTION_DAYS",
+    "EPIC_CLIENT_ID",
+    "EPIC_JWKS_URL",
+    "EPIC_ISSUER_PREFIX",
+    "EPIC_CLIENT_SECRET",
+    "EPIC_REDIRECT_URI",
+    "EPIC_AUTHORIZE_URL",
+    "EPIC_TOKEN_URL",
+    "GOOGLE_CLIENT_IDS",
+    "GOOGLE_JWKS_URL",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_OAUTH_CLIENT_ID",
+    "GOOGLE_REDIRECT_URI",
+    "GOOGLE_AUTHORIZE_URL",
+    "GOOGLE_TOKEN_URL",
+    "ADMIN_DEPLOYMENT_NAME",
 ];
 
 /// Concatenates [`MONOLITH_BASE_ENV`] (26 keys) and [`MAIL_OVERRIDEABLE_ENV`] (10 keys)
@@ -100,9 +177,7 @@ pub(crate) const EPIC_ENV_PREFIX: &str = "EPIC_";
 /// Drops every accounts provider key from a `Proof` service env, by prefix rather than by
 /// list, so a provider key added to the allowlists is cleared here with no other edit.
 fn clear_provider_env(env: &mut BTreeMap<String, String>) {
-    env.retain(|key, _| {
-        !key.starts_with(GOOGLE_ENV_PREFIX) && !key.starts_with(EPIC_ENV_PREFIX)
-    });
+    env.retain(|key, _| !key.starts_with(GOOGLE_ENV_PREFIX) && !key.starts_with(EPIC_ENV_PREFIX));
 }
 
 /// The `MAIL_SMTP_*` group the `Proof` overlay CLEARS from `mail`'s OWN env (never
@@ -114,7 +189,11 @@ fn clear_provider_env(env: &mut BTreeMap<String, String>) {
 /// re-pinned to `log`, fail startup outright (`mail`'s config refuses any `MAIL_SMTP_*`
 /// value set while the provider is not `smtp`).
 const PROOF_CLEARED_MAIL_SMTP_ENV: &[&str] = &[
-    "MAIL_SMTP_HOST", "MAIL_SMTP_PORT", "MAIL_SMTP_USERNAME", "MAIL_SMTP_PASSWORD", "MAIL_SMTP_TLS",
+    "MAIL_SMTP_HOST",
+    "MAIL_SMTP_PORT",
+    "MAIL_SMTP_USERNAME",
+    "MAIL_SMTP_PASSWORD",
+    "MAIL_SMTP_TLS",
 ];
 
 /// The loopback OIDC fixture `tools/splitproof` stands up so a FEDERATED credential is
@@ -288,12 +367,8 @@ pub const SPLITPROOF_REPLICA_SESSIONS: u32 = SPLIT_SERVICE_POOL_MAX + DB_PROCESS
 ///
 /// The assertion-pool, replica and poison-burst terms are the consts the real mechanisms
 /// are built from, so those lines track behavior; the other items are hand-estimated.
-pub const HARNESS_RESERVE: u32 = SPLITPROOF_ASSERTION_POOL_MAX
-    + SPLITPROOF_REPLICA_SESSIONS
-    + 1
-    + 1
-    + AE_TRANSIENT_POISON_SESSIONS
-    + 2;
+pub const HARNESS_RESERVE: u32 =
+    SPLITPROOF_ASSERTION_POOL_MAX + SPLITPROOF_REPLICA_SESSIONS + 1 + 1 + AE_TRANSIENT_POISON_SESSIONS + 2;
 
 /// Sessions a stock cluster withholds from ordinary roles
 /// (`superuser_reserved_connections`, verified against the local cluster 2026-07-29).
@@ -310,8 +385,7 @@ pub const REQUIRED_MAX_CONNECTIONS: u32 = 512;
 /// Postgres sessions the FULL split fleet plus [`HARNESS_RESERVE`] is derived within.
 /// A rollout is charged its OWN reservation rather than this number, so a smaller
 /// topology runs on a smaller cluster.
-pub(crate) const USABLE_PG_SESSIONS: u32 =
-    REQUIRED_MAX_CONNECTIONS - SUPERUSER_RESERVED_CONNECTIONS;
+pub(crate) const USABLE_PG_SESSIONS: u32 = REQUIRED_MAX_CONNECTIONS - SUPERUSER_RESERVED_CONNECTIONS;
 
 /// Usable Postgres sessions the whole fleet + monolith must fit within.
 /// [`HARNESS_RESERVE`] is subtracted so the fleet is charged only its own share.
@@ -347,8 +421,7 @@ pub(crate) const AE_TRANSIENT_POISON_SESSIONS: u32 = 2;
 /// mirror test; what needs a human re-audit is a plane growing a new session CATEGORY
 /// (that is exactly how the transient-poison headroom arose) — a new category means a
 /// new exported const, a new mirror, and a new term here or in the reserve.
-pub(crate) const PLANE_DEDICATED_SESSIONS: u32 =
-    AE_WORKERS + AE_WAKEUP_SESSIONS + INVALIDATION_LISTEN_SESSIONS;
+pub(crate) const PLANE_DEDICATED_SESSIONS: u32 = AE_WORKERS + AE_WAKEUP_SESSIONS + INVALIDATION_LISTEN_SESSIONS;
 
 /// The pgpipe handle `core/app` opens beside the pool in every DB-backed process.
 pub(crate) const PIPE_SESSIONS: u32 = PIPE_CLIENTS + PIPE_TX_CONNECTIONS;
@@ -443,12 +516,16 @@ pub struct EnvironmentSnapshot {
 
 impl EnvironmentSnapshot {
     pub fn capture() -> Self {
-        Self { inherited: std::env::vars().collect() }
+        Self {
+            inherited: std::env::vars().collect(),
+        }
     }
 
     /// Constructs a deterministic snapshot, primarily for tooling tests.
     pub fn from_values(values: impl IntoIterator<Item = (String, String)>) -> Self {
-        Self { inherited: values.into_iter().collect() }
+        Self {
+            inherited: values.into_iter().collect(),
+        }
     }
 
     pub fn value(&self, key: &str) -> Option<&str> {
@@ -473,16 +550,24 @@ impl EnvironmentSnapshot {
     }
 
     fn filtered(&self, allowlist: &[&str]) -> BTreeMap<String, String> {
-        allowlist.iter().filter_map(|key| {
-            self.lookup(key).cloned().map(|value| ((*key).to_string(), value))
-        }).collect()
+        allowlist
+            .iter()
+            .filter_map(|key| self.lookup(key).cloned().map(|value| ((*key).to_string(), value)))
+            .collect()
     }
 
     fn lookup(&self, key: &str) -> Option<&String> {
         #[cfg(windows)]
-        { self.inherited.iter().find(|(candidate, _)| candidate.eq_ignore_ascii_case(key)).map(|(_, value)| value) }
+        {
+            self.inherited
+                .iter()
+                .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+                .map(|(_, value)| value)
+        }
         #[cfg(not(windows))]
-        { self.inherited.get(key) }
+        {
+            self.inherited.get(key)
+        }
     }
 }
 
@@ -527,10 +612,7 @@ pub enum FleetError {
         source: std::io::Error,
     },
     #[error("{}", pg_session_floor_message(*.capacity, *.required))]
-    PgSessionFloor {
-        capacity: PgSessionCapacity,
-        required: u32,
-    },
+    PgSessionFloor { capacity: PgSessionCapacity, required: u32 },
     #[error("read the Postgres session settings from the configured DATABASE_URL: {0}")]
     PgSessionProbe(String),
 }
@@ -559,8 +641,7 @@ impl PgSessionCapacity {
 /// `core/app` itself defaults to, so a fleet spawned without the variable connects HERE.
 /// A preflight that skipped the probe on a missing `DATABASE_URL` would be probing the
 /// one case where the fleet still opens every session it reserved.
-pub const DEFAULT_DATABASE_URL: &str =
-    "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
+pub const DEFAULT_DATABASE_URL: &str = "postgres://gamebackend:gamebackend@localhost:5432/gamebackend?sslmode=disable";
 
 /// How long the probe waits for the cluster to answer before the rollout is refused.
 const PG_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -582,10 +663,7 @@ pub fn require_pg_session_floor(database_url: &str, required: u32) -> Result<(),
 
 /// The verdict over an already-observed capacity, with no I/O of its own, so the
 /// blocking and async callers reach one conclusion carrying one remedy.
-pub fn check_pg_session_floor(
-    capacity: PgSessionCapacity,
-    required: u32,
-) -> Result<(), FleetError> {
+pub fn check_pg_session_floor(capacity: PgSessionCapacity, required: u32) -> Result<(), FleetError> {
     if capacity.usable() >= required {
         return Ok(());
     }
@@ -663,10 +741,7 @@ impl FleetSpec {
                         dependency: (*dependency).to_string(),
                     });
                 }
-                if !services[..index]
-                    .iter()
-                    .any(|candidate| candidate.name == *dependency)
-                {
+                if !services[..index].iter().any(|candidate| candidate.name == *dependency) {
                     return Err(FleetError::DependencyNotEarlier {
                         service: service.name.to_string(),
                         dependency: (*dependency).to_string(),
@@ -679,10 +754,7 @@ impl FleetSpec {
         // be provisioned into connection exhaustion. `pool_max` here is the SAME value
         // injected as `DATABASE_POOL_MAX_CONNECTIONS`, so this invariant and the running
         // pool size are one number.
-        let total: u32 = services
-            .iter()
-            .map(|service| service.pool_budget.sessions())
-            .sum();
+        let total: u32 = services.iter().map(|service| service.pool_budget.sessions()).sum();
         if total > PG_SESSION_BUDGET {
             return Err(FleetError::PoolBudgetExceeded {
                 total,
@@ -701,10 +773,7 @@ impl FleetSpec {
     /// live cluster and what the budget invariant admits are one number. A caller that
     /// also runs the harness adds [`HARNESS_RESERVE`].
     pub fn pg_session_reservation(&self) -> u32 {
-        self.services
-            .iter()
-            .map(|service| service.pool_budget.sessions())
-            .sum()
+        self.services.iter().map(|service| service.pool_budget.sessions()).sum()
     }
 
     pub fn service(&self, name: &str) -> Result<&ServiceSpec, FleetError> {
@@ -726,12 +795,10 @@ impl FleetSpec {
                 source,
             })?;
             let path = entry.path();
-            let file_type = entry
-                .file_type()
-                .map_err(|source| FleetError::ReadEntryType {
-                    path: path.clone(),
-                    source,
-                })?;
+            let file_type = entry.file_type().map_err(|source| FleetError::ReadEntryType {
+                path: path.clone(),
+                source,
+            })?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if file_type.is_dir() && name.ends_with("-svc") {
                 on_disk.push(name);
@@ -740,17 +807,10 @@ impl FleetSpec {
         self.validate_names(on_disk)
     }
 
-    pub fn validate_names(
-        &self,
-        names: impl IntoIterator<Item = String>,
-    ) -> Result<(), FleetError> {
+    pub fn validate_names(&self, names: impl IntoIterator<Item = String>) -> Result<(), FleetError> {
         let mut on_disk: Vec<_> = names.into_iter().collect();
         on_disk.sort();
-        let mut canonical: Vec<_> = self
-            .services
-            .iter()
-            .map(|service| service.name.to_string())
-            .collect();
+        let mut canonical: Vec<_> = self.services.iter().map(|service| service.name.to_string()).collect();
         canonical.sort();
         if on_disk == canonical {
             Ok(())
@@ -774,8 +834,7 @@ fn append_msvc_linker_path(env: &mut BTreeMap<String, String>) {
     // drops must break discovery here too, not only under a sanitised parent (verifyctl).
     let program_files_x86 = env.get("ProgramFiles(x86)").map(PathBuf::from);
     // VS 2022+ IDE editions install under ProgramFiles; Build Tools and older releases under (x86).
-    let visual_studio_roots =
-        [env.get("ProgramFiles").map(PathBuf::from), program_files_x86.clone()];
+    let visual_studio_roots = [env.get("ProgramFiles").map(PathBuf::from), program_files_x86.clone()];
     let mut candidates = Vec::new();
     for root in visual_studio_roots.into_iter().flatten() {
         let Ok(releases) = std::fs::read_dir(root.join("Microsoft Visual Studio")) else {
@@ -804,9 +863,9 @@ fn append_msvc_linker_path(env: &mut BTreeMap<String, String>) {
     let Some((_, msvc_root, linker_dir)) = candidates.pop() else {
         return;
     };
-    let sdk = program_files_x86.map(|root| root.join("Windows Kits/10")).and_then(|sdk_root| {
-        newest_directory(&sdk_root.join("Lib")).map(|version| (sdk_root, version))
-    });
+    let sdk = program_files_x86
+        .map(|root| root.join("Windows Kits/10"))
+        .and_then(|sdk_root| newest_directory(&sdk_root.join("Lib")).map(|version| (sdk_root, version)));
 
     let mut paths = vec![linker_dir];
     if let Some((sdk_root, version)) = &sdk {
@@ -925,20 +984,26 @@ pub fn game_backend_fleet_with_environment(
     let mut lore = service("lorehub-svc", 8101, Some(9019), vec!["authz-svc", "accounts-svc"]);
     peer(&mut lore.env, "AUTHZ", 9018);
     peer(&mut lore.env, "ACCOUNTS", 9003);
-    lore.env.insert("LORE_LOGIN_AUDIENCE".into(), PROOF_LORE_LOGIN_AUDIENCE.into());
+    lore.env
+        .insert("LORE_LOGIN_AUDIENCE".into(), PROOF_LORE_LOGIN_AUDIENCE.into());
     lore.env.insert("LORE_AUDIENCE".into(), PROOF_LORE_AUDIENCE.into());
-    lore.env.insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
-    lore.env.insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
+    lore.env
+        .insert("LORE_RESOURCE_TEMPLATE".into(), PROOF_LORE_RESOURCE_TEMPLATE.into());
+    lore.env
+        .insert("LORE_ROOT_DOMAINS".into(), PROOF_LORE_ROOT_DOMAINS.into());
     // review asks authz-svc for its grants, lorehub-svc for revisions and accounts-svc's
     // directory for reviewer handles.
-    let mut review =
-        service("review-svc", 8103, Some(9020), vec!["authz-svc", "lorehub-svc", "accounts-svc"]);
+    let mut review = service(
+        "review-svc",
+        8103,
+        Some(9020),
+        vec!["authz-svc", "lorehub-svc", "accounts-svc"],
+    );
     peer(&mut review.env, "AUTHZ", 9018);
     peer(&mut review.env, "LOREHUB", 9019);
     peer(&mut review.env, "ACCOUNTS", 9003);
     // tracker asks authz-svc for its project grants and accounts-svc's directory for members.
-    let mut tracker =
-        service("tracker-svc", 8104, Some(9021), vec!["authz-svc", "accounts-svc"]);
+    let mut tracker = service("tracker-svc", 8104, Some(9021), vec!["authz-svc", "accounts-svc"]);
     peer(&mut tracker.env, "AUTHZ", 9018);
     peer(&mut tracker.env, "ACCOUNTS", 9003);
     let mut apikeys = service("apikeys-svc", 8091, Some(9009), vec![]);
@@ -953,12 +1018,7 @@ pub fn game_backend_fleet_with_environment(
     let config = service("config-svc", 8083, Some(9002), vec![]);
     let mut characters = service("characters-svc", 8080, Some(9000), vec!["config-svc"]);
     peer(&mut characters.env, "CONFIG", 9002);
-    let mut inventory = service(
-        "inventory-svc",
-        8081,
-        Some(9001),
-        vec!["characters-svc", "config-svc"],
-    );
+    let mut inventory = service("inventory-svc", 8081, Some(9001), vec!["characters-svc", "config-svc"]);
     peer(&mut inventory.env, "CHARACTERS", 9000);
     peer(&mut inventory.env, "CONFIG", 9002);
     // The `config-svc` dependency is real, not cosmetic: wallet's starter grant reads its
@@ -988,7 +1048,10 @@ pub fn game_backend_fleet_with_environment(
     let mut gateway_env = environment.runtime_environment();
     gateway_env.insert("EDGE_CA_CERT".into(), cert.clone());
     gateway_env.insert("EDGE_CA_KEY".into(), key.clone());
-    gateway_env.insert("PORT".into(), concat!("127.0.0.1:", crate::split_gateway_port!()).into());
+    gateway_env.insert(
+        "PORT".into(),
+        concat!("127.0.0.1:", crate::split_gateway_port!()).into(),
+    );
     // Explicit because this spec is built inline and never goes through `service()`, which
     // is where every other svc gets its `EDGE_ADDR`. Without it `app::run` falls back to
     // its `:9000` default — characters-svc's port.
@@ -1025,16 +1088,30 @@ pub fn game_backend_fleet_with_environment(
         edge_port: Some(GATEWAY_EDGE_PORT),
         client_port: Some(9100),
         dependencies: vec![
-            "characters-svc", "inventory-svc", "accounts-svc", "match-svc",
-            "leaderboard-svc", "apikeys-svc", "wallet-svc", "notifications-svc",
-            "friends-svc", "groups-svc", "storage-svc", "party-svc", "review-svc", "lorehub-svc",
+            "characters-svc",
+            "inventory-svc",
+            "accounts-svc",
+            "match-svc",
+            "leaderboard-svc",
+            "apikeys-svc",
+            "wallet-svc",
+            "notifications-svc",
+            "friends-svc",
+            "groups-svc",
+            "storage-svc",
+            "party-svc",
+            "review-svc",
+            "lorehub-svc",
             "tracker-svc",
         ],
         env: gateway_env,
         overrideable_env: &[],
         // Pure-transport front door: no DB, no pool, no plane — reserves nothing and
         // gets no DATABASE_POOL_MAX_CONNECTIONS (gateway_env never went through base()).
-        pool_budget: PoolBudget { pool_max: 0, dedicated: 0 },
+        pool_budget: PoolBudget {
+            pool_max: 0,
+            dedicated: 0,
+        },
     };
 
     let mut admin = service(
@@ -1042,9 +1119,21 @@ pub fn game_backend_fleet_with_environment(
         8085,
         None,
         vec![
-            "characters-svc", "inventory-svc", "config-svc", "accounts-svc", "audit-svc",
-            "scheduler-svc", "apikeys-svc", "wallet-svc", "notifications-svc", "mail-svc",
-            "friends-svc", "groups-svc", "storage-svc", "authz-svc", "lorehub-svc",
+            "characters-svc",
+            "inventory-svc",
+            "config-svc",
+            "accounts-svc",
+            "audit-svc",
+            "scheduler-svc",
+            "apikeys-svc",
+            "wallet-svc",
+            "notifications-svc",
+            "mail-svc",
+            "friends-svc",
+            "groups-svc",
+            "storage-svc",
+            "authz-svc",
+            "lorehub-svc",
             "tracker-svc",
         ],
     );
@@ -1069,9 +1158,7 @@ pub fn game_backend_fleet_with_environment(
         peer(&mut admin.env, name, port);
     }
     admin.env.insert("ADMIN_COOKIE_SECURE".into(), "0".into());
-    admin
-        .env
-        .insert("TRUSTED_PROXY_CIDRS".into(), "127.0.0.1/32".into());
+    admin.env.insert("TRUSTED_PROXY_CIDRS".into(), "127.0.0.1/32".into());
 
     accounts.overrideable_env = ACCOUNTS_OVERRIDEABLE_ENV;
     apikeys.overrideable_env = &["APIKEYS_DEV_SEED"];
@@ -1090,9 +1177,7 @@ pub fn game_backend_fleet_with_environment(
     accounts
         .env
         .insert("ACCOUNTS_OIDC_ISSUER".into(), DEV_ACCOUNTS_ISSUER_SPLIT.into());
-    accounts
-        .env
-        .insert("TRUSTED_PROXY_CIDRS".into(), "127.0.0.1/32".into());
+    accounts.env.insert("TRUSTED_PROXY_CIDRS".into(), "127.0.0.1/32".into());
     accounts.env.insert("ACCOUNTS_DEV_SEED".into(), "1".into());
     apikeys.env.insert("APIKEYS_DEV_SEED".into(), "1".into());
     inventory.env.insert("INVENTORY_DEV_GRANT".into(), "1".into());
@@ -1102,10 +1187,16 @@ pub fn game_backend_fleet_with_environment(
     mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
     mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
 
-    for service in
-        [&mut accounts, &mut apikeys, &mut scheduler, &mut inventory, &mut admin, &mut wallet,
-         &mut notifications, &mut mail]
-    {
+    for service in [
+        &mut accounts,
+        &mut apikeys,
+        &mut scheduler,
+        &mut inventory,
+        &mut admin,
+        &mut wallet,
+        &mut notifications,
+        &mut mail,
+    ] {
         for key in service.overrideable_env {
             if let Some(value) = environment.value(key) {
                 service.env.insert((*key).to_string(), value.to_string());
@@ -1114,83 +1205,102 @@ pub fn game_backend_fleet_with_environment(
     }
 
     if flavor == FleetFlavor::Proof {
-            // `[PH5]` drives the presence transitions, which ship DEFAULT OFF because each
-            // one is an O(connections) broadcast the front cannot narrow. The proof profile
-            // turns them on for the harness ONLY — never the Development fleet, and never
-            // the module's own default: a knob weakened to make a proof pass would be
-            // proving a configuration nobody runs. The name's authority is
-            // `gateway::PRESENCE`, spelled out here because only the two front composition
-            // roots may depend on the `gateway` crate (archcheck's single-front-door rule).
-            gateway.env.insert("PUSH_PRESENCE".into(), "1".into());
-            gateway
-                .env
-                .insert("RATE_LIMIT_RPS".into(), PROOF_GATEWAY_RATE_LIMIT_RPS.to_string());
-            gateway
-                .env
-                .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
-            clear_provider_env(&mut accounts.env);
-            accounts
-                .env
-                .insert("GOOGLE_CLIENT_IDS".into(), PROOF_GOOGLE_CLIENT_ID.into());
-            accounts
-                .env
-                .insert("GOOGLE_OAUTH_CLIENT_ID".into(), PROOF_GOOGLE_CLIENT_ID.into());
-            accounts
-                .env
-                .insert("GOOGLE_JWKS_URL".into(), PROOF_OIDC_JWKS_URL.into());
-            accounts.env.insert("GOOGLE_CLIENT_SECRET".into(), "test".into());
-            accounts.env.insert(
-                "GOOGLE_REDIRECT_URI".into(),
-                PROOF_GOOGLE_REDIRECT_URI_SPLIT.into(),
-            );
-            accounts
-                .env
-                .insert("GOOGLE_TOKEN_URL".into(), "http://127.0.0.1:1/token".into());
-            accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
-            accounts
-                .env
-                .insert("ACCOUNTS_SIGNING_KEK".into(), DEV_ACCOUNTS_SIGNING_KEK.into());
-            accounts
-                .env
-                .insert("ACCOUNTS_OIDC_ISSUER".into(), PROOF_ACCOUNTS_ISSUER_SPLIT.into());
-            accounts
-                .env
-                .insert("EPIC_CLIENT_ID".into(), PROOF_OIDC_CLIENT_ID.into());
-            accounts
-                .env
-                .insert("EPIC_JWKS_URL".into(), PROOF_OIDC_JWKS_URL.into());
-            accounts
-                .env
-                .insert("EPIC_ISSUER_PREFIX".into(), PROOF_OIDC_ISSUER.into());
-            accounts.env.insert("EPIC_CLIENT_SECRET".into(), "test".into());
-            accounts.env.insert(
-                "EPIC_REDIRECT_URI".into(),
-                PROOF_EPIC_REDIRECT_URI_SPLIT.into(),
-            );
-            accounts
-                .env
-                .insert("EPIC_TOKEN_URL".into(), "http://127.0.0.1:1/token".into());
-            accounts.env.insert("ACCOUNTS_DEV_SEED".into(), "1".into());
-            apikeys.env.insert("APIKEYS_DEV_SEED".into(), "1".into());
-            scheduler.env.insert("SCHEDULER_ENABLED".into(), "1".into());
-            inventory.env.insert("INVENTORY_DEV_GRANT".into(), "1".into());
-            wallet.env.insert("WALLET_DEV_SEED".into(), "1".into());
-            party.env.insert("PARTY_LEASE_SECS".into(), PROOF_PARTY_LEASE_SECS.into());
-            for key in PROOF_CLEARED_MAIL_SMTP_ENV {
-                mail.env.remove(*key);
-            }
-            mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
-            mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
-            for (key, value) in proof_lore_bridge_env() {
-                lore.env.insert(key.into(), value.into());
-            }
-            lore.env.insert("LOREHUB_PUBLIC_CLIENT_ID".into(), PROOF_LOREHUB_PUBLIC_CLIENT_ID.into());
+        // `[PH5]` drives the presence transitions, which ship DEFAULT OFF because each
+        // one is an O(connections) broadcast the front cannot narrow. The proof profile
+        // turns them on for the harness ONLY — never the Development fleet, and never
+        // the module's own default: a knob weakened to make a proof pass would be
+        // proving a configuration nobody runs. The name's authority is
+        // `gateway::PRESENCE`, spelled out here because only the two front composition
+        // roots may depend on the `gateway` crate (archcheck's single-front-door rule).
+        gateway.env.insert("PUSH_PRESENCE".into(), "1".into());
+        gateway
+            .env
+            .insert("RATE_LIMIT_RPS".into(), PROOF_GATEWAY_RATE_LIMIT_RPS.to_string());
+        gateway
+            .env
+            .insert("RATE_LIMIT_BURST".into(), PROOF_GATEWAY_RATE_LIMIT_BURST.to_string());
+        clear_provider_env(&mut accounts.env);
+        accounts
+            .env
+            .insert("GOOGLE_CLIENT_IDS".into(), PROOF_GOOGLE_CLIENT_ID.into());
+        accounts
+            .env
+            .insert("GOOGLE_OAUTH_CLIENT_ID".into(), PROOF_GOOGLE_CLIENT_ID.into());
+        accounts
+            .env
+            .insert("GOOGLE_JWKS_URL".into(), PROOF_OIDC_JWKS_URL.into());
+        accounts.env.insert("GOOGLE_CLIENT_SECRET".into(), "test".into());
+        accounts
+            .env
+            .insert("GOOGLE_REDIRECT_URI".into(), PROOF_GOOGLE_REDIRECT_URI_SPLIT.into());
+        accounts
+            .env
+            .insert("GOOGLE_TOKEN_URL".into(), "http://127.0.0.1:1/token".into());
+        accounts.env.insert("ACCOUNTS_OPEN_REGISTRATION".into(), "1".into());
+        accounts
+            .env
+            .insert("ACCOUNTS_SIGNING_KEK".into(), DEV_ACCOUNTS_SIGNING_KEK.into());
+        accounts
+            .env
+            .insert("ACCOUNTS_OIDC_ISSUER".into(), PROOF_ACCOUNTS_ISSUER_SPLIT.into());
+        accounts
+            .env
+            .insert("EPIC_CLIENT_ID".into(), PROOF_OIDC_CLIENT_ID.into());
+        accounts.env.insert("EPIC_JWKS_URL".into(), PROOF_OIDC_JWKS_URL.into());
+        accounts
+            .env
+            .insert("EPIC_ISSUER_PREFIX".into(), PROOF_OIDC_ISSUER.into());
+        accounts.env.insert("EPIC_CLIENT_SECRET".into(), "test".into());
+        accounts
+            .env
+            .insert("EPIC_REDIRECT_URI".into(), PROOF_EPIC_REDIRECT_URI_SPLIT.into());
+        accounts
+            .env
+            .insert("EPIC_TOKEN_URL".into(), "http://127.0.0.1:1/token".into());
+        accounts.env.insert("ACCOUNTS_DEV_SEED".into(), "1".into());
+        apikeys.env.insert("APIKEYS_DEV_SEED".into(), "1".into());
+        scheduler.env.insert("SCHEDULER_ENABLED".into(), "1".into());
+        inventory.env.insert("INVENTORY_DEV_GRANT".into(), "1".into());
+        wallet.env.insert("WALLET_DEV_SEED".into(), "1".into());
+        party
+            .env
+            .insert("PARTY_LEASE_SECS".into(), PROOF_PARTY_LEASE_SECS.into());
+        for key in PROOF_CLEARED_MAIL_SMTP_ENV {
+            mail.env.remove(*key);
+        }
+        mail.env.insert("MAIL_PROVIDER".into(), PROOF_MAIL_PROVIDER.into());
+        mail.env.insert("MAIL_FROM".into(), PROOF_MAIL_FROM.into());
+        for (key, value) in proof_lore_bridge_env() {
+            lore.env.insert(key.into(), value.into());
+        }
+        lore.env
+            .insert("LOREHUB_PUBLIC_CLIENT_ID".into(), PROOF_LOREHUB_PUBLIC_CLIENT_ID.into());
     }
 
     FleetSpec::new(vec![
-        accounts, authz, lore, review, tracker, apikeys, audit, scheduler, rating, leaderboard, matches,
-        config, characters, inventory, wallet, notifications, mail, friends, groups, storage,
-        party, gateway, admin,
+        accounts,
+        authz,
+        lore,
+        review,
+        tracker,
+        apikeys,
+        audit,
+        scheduler,
+        rating,
+        leaderboard,
+        matches,
+        config,
+        characters,
+        inventory,
+        wallet,
+        notifications,
+        mail,
+        friends,
+        groups,
+        storage,
+        party,
+        gateway,
+        admin,
     ])
     .expect("the built-in game backend fleet is internally valid")
 }
@@ -1233,7 +1343,9 @@ pub fn game_backend_monolith(
         // one loopback address, so both flavors pin a bucket no run can drain.
         ("RATE_LIMIT_RPS", MONOLITH_HARNESS_RATE_LIMIT.into()),
         ("RATE_LIMIT_BURST", MONOLITH_HARNESS_RATE_LIMIT.into()),
-    ] { env.insert(key.into(), value); }
+    ] {
+        env.insert(key.into(), value);
+    }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {
         if let Some(value) = environment.value(key) {
@@ -1267,8 +1379,13 @@ pub fn game_backend_monolith(
         env.insert("LOREHUB_PUBLIC_CLIENT_ID".into(), PROOF_LOREHUB_PUBLIC_CLIENT_ID.into());
     }
     ServiceSpec {
-        name: "monolith", executable_package: "server", http_port,
-        edge_port: None, client_port: Some(client_port), dependencies: vec![], env,
+        name: "monolith",
+        executable_package: "server",
+        http_port,
+        edge_port: None,
+        client_port: Some(client_port),
+        dependencies: vec![],
+        env,
         overrideable_env,
         // One process hosts every module + both planes + pgpipe + the scheduler's fire
         // connection. Fits PG_SESSION_BUDGET by the const assertion in this module.

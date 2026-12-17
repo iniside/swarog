@@ -39,7 +39,10 @@ fn only_the_event_log_emits() {
             }
         }
     }
-    assert!(bare.is_empty(), "emit through event_log::record, which writes the lorehub.events row: {bare:?}");
+    assert!(
+        bare.is_empty(),
+        "emit through event_log::record, which writes the lorehub.events row: {bare:?}"
+    );
     let own = std::fs::read_to_string(&helper).unwrap();
     assert!(own.contains(&needle), "the needle matches the helper's own emit");
 }
@@ -50,7 +53,10 @@ fn lock_times_format_exactly_within_years_1_to_9999() {
     assert_eq!(timestamp(-1), "1969-12-31 23:59:59.999999+00");
     assert_eq!(timestamp(951_782_400_000_000), "2000-02-29 00:00:00.000000+00");
     assert_eq!(timestamp(1_700_000_000_123_456), "2023-11-14 22:13:20.123456+00");
-    let (first, last) = (micros(-62_135_596_800, 0).unwrap(), micros(253_402_300_799, 999_999_999).unwrap());
+    let (first, last) = (
+        micros(-62_135_596_800, 0).unwrap(),
+        micros(253_402_300_799, 999_999_999).unwrap(),
+    );
     assert_eq!(timestamp(first), "0001-01-01 00:00:00.000000+00");
     assert_eq!(timestamp(last), "9999-12-31 23:59:59.999999+00");
     assert_eq!(micros(-62_135_596_801, 0), None);

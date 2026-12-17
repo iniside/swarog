@@ -20,8 +20,7 @@ async fn with_purge_cleanup<Fut>(
     users: Vec<String>,
     tombstones: Vec<String>,
     body: Fut,
-)
-where
+) where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let mut task = tokio::spawn(body);
@@ -32,13 +31,11 @@ where
     }
     if !matches!(outcome, Ok(Ok(()))) {
         for app in &apps {
-            sqlx::query(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1",
-            )
-            .bind(app)
-            .execute(pool)
-            .await
-            .unwrap();
+            sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1")
+                .bind(app)
+                .execute(pool)
+                .await
+                .unwrap();
         }
     }
     let refs: Vec<&str> = users.iter().map(String::as_str).collect();
@@ -55,13 +52,12 @@ where
 }
 
 async fn purge_row(pool: &PgPool, user_id: &str) -> Option<(String, bool)> {
-    let row: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT handle, swept_at::text FROM characters.purged_users WHERE user_id = $1::uuid",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .unwrap();
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT handle, swept_at::text FROM characters.purged_users WHERE user_id = $1::uuid")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap();
     row.map(|(handle, swept_at)| (handle, swept_at.is_some()))
 }
 
@@ -163,12 +159,7 @@ async fn finish<T>(what: &str, handle: tokio::task::JoinHandle<T>) -> T {
 /// (`true`), or `racer` finished without ever parking (`false`). The second answer is how an
 /// unserialized racer shows itself; a racer parked on any OTHER lock reaches the deadline,
 /// which is a hang guard, not a timing bound.
-async fn wait_advisory_parked<T>(
-    pool: &PgPool,
-    app: &str,
-    key: i64,
-    racer: &tokio::task::JoinHandle<T>,
-) -> bool {
+async fn wait_advisory_parked<T>(pool: &PgPool, app: &str, key: i64, racer: &tokio::task::JoinHandle<T>) -> bool {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let parked: i64 = sqlx::query_scalar(
@@ -209,7 +200,11 @@ async fn taken_user_key(pool: &PgPool, svc: &Service, spelling: &str) -> i64 {
     .await
     .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(keys.len(), 1, "lock_user_tx must hold exactly one advisory lock, got {keys:?}");
+    assert_eq!(
+        keys.len(),
+        1,
+        "lock_user_tx must hold exactly one advisory lock, got {keys:?}"
+    );
     keys[0]
 }
 
@@ -229,20 +224,27 @@ async fn plant_purged_user_is_idempotent_and_never_resets_swept_at() {
         let pool = pool.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
 
-            let (n,): (i64,) = sqlx::query_as(
-                "SELECT count(*) FROM characters.purged_users WHERE user_id = $1::uuid",
-            )
-            .bind(&pid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM characters.purged_users WHERE user_id = $1::uuid")
+                .bind(&pid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
             assert_eq!(n, 1, "a redelivered tombstone must not insert a second row");
 
             stamp_swept(&pool, &pid).await;
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Handle#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Handle#0001")
+                .await
+                .unwrap();
             let (_, swept) = purge_row(&pool, &pid).await.unwrap();
             assert!(swept, "a redelivery after the sweep stamped swept_at must NOT reset it");
         }
@@ -267,7 +269,10 @@ async fn plant_purged_user_rollback_leaves_no_row() {
         let pool = pool.clone();
         async move {
             let mut tx = pool.begin().await.unwrap();
-            store.plant_purged_user_tx(&mut tx, &pid, "Rollback#0001").await.unwrap();
+            store
+                .plant_purged_user_tx(&mut tx, &pid, "Rollback#0001")
+                .await
+                .unwrap();
             tx.rollback().await.unwrap();
 
             assert!(
@@ -303,12 +308,21 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
         let target = target.clone();
         let survivor = survivor.clone();
         async move {
-            svc.create(Identity::user(&target), "T1".into(), String::new()).await.unwrap();
-            svc.create(Identity::user(&target), "T2".into(), String::new()).await.unwrap();
-            svc.create(Identity::user(&survivor), "S1".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&target), "T1".into(), String::new())
+                .await
+                .unwrap();
+            svc.create(Identity::user(&target), "T2".into(), String::new())
+                .await
+                .unwrap();
+            svc.create(Identity::user(&survivor), "S1".into(), String::new())
+                .await
+                .unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &target, "Target#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &target, "Target#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -317,7 +331,11 @@ async fn sweep_deletes_target_emits_once_per_row_survivor_untouched_redelivery_n
             svc.sweep_purged_users(&mut tx).await.unwrap();
             tx.commit().await.unwrap();
 
-            assert_eq!(char_count_by_user(&pool, &target).await, 0, "the target's characters must be gone");
+            assert_eq!(
+                char_count_by_user(&pool, &target).await,
+                0,
+                "the target's characters must be gone"
+            );
             assert_eq!(
                 char_count_by_user(&pool, &survivor).await,
                 1,
@@ -363,10 +381,15 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
         let svc = svc.clone();
         let target = target.clone();
         async move {
-            svc.create(Identity::user(&target), "Foreign".into(), String::new()).await.unwrap();
+            svc.create(Identity::user(&target), "Foreign".into(), String::new())
+                .await
+                .unwrap();
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &target, "Foreign#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &target, "Foreign#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &target).await;
 
@@ -374,7 +397,10 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
 
             // Negative: a foreign schedule name must sweep NOTHING.
             let mut tx = pool.begin().await.unwrap();
-            let delivery = Delivery { event_id: "characters:test", tx: AnyTx::new(&mut *tx) };
+            let delivery = Delivery {
+                event_id: "characters:test",
+                tx: AnyTx::new(&mut *tx),
+            };
             handler.call(delivery, deliver_payload("some-other-job")).await.unwrap();
             tx.commit().await.unwrap();
             assert_eq!(
@@ -385,7 +411,10 @@ async fn sweep_handler_ignores_a_foreign_schedule_name_with_positive_control() {
 
             // Positive control, same row: the real name drains it.
             let mut tx2 = pool.begin().await.unwrap();
-            let delivery2 = Delivery { event_id: "characters:test", tx: AnyTx::new(&mut *tx2) };
+            let delivery2 = Delivery {
+                event_id: "characters:test",
+                tx: AnyTx::new(&mut *tx2),
+            };
             handler
                 .call(delivery2, deliver_payload(projection::PURGE_SCHEDULE_NAME))
                 .await
@@ -424,7 +453,10 @@ async fn create_is_blocked_by_tombstone_predicate_not_presence() {
         let other = other.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &purged, "Purged#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &purged, "Purged#0001")
+                .await
+                .unwrap();
             drop(conn);
 
             let e = svc
@@ -471,7 +503,11 @@ async fn user_lock_key_is_one_per_uuid_across_spellings() {
         taken_user_key(&pool, &svc, &format!("{{{canon}}}")).await,
         "braces must not change the key"
     );
-    assert_eq!(key, taken_user_key(&pool, &svc, &hex).await, "hyphenation must not change the key");
+    assert_eq!(
+        key,
+        taken_user_key(&pool, &svc, &hex).await,
+        "hyphenation must not change the key"
+    );
     assert_ne!(
         key,
         taken_user_key(&pool, &svc, "a2b7e8c1-0000-4000-8000-0000000000f2").await,
@@ -515,16 +551,22 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
             let create = tokio::spawn({
                 let racer = racer_service(&svc, &create_app);
                 let pid = pid.clone();
-                async move { racer.create(Identity::user(&pid), "Inflight".into(), String::new()).await }
+                async move {
+                    racer
+                        .create(Identity::user(&pid), "Inflight".into(), String::new())
+                        .await
+                }
             });
             assert!(
-                wait_advisory_parked(&pool, &create_app, asyncevents::store::WRITER_LOCK_KEY, &create)
-                    .await,
+                wait_advisory_parked(&pool, &create_app, asyncevents::store::WRITER_LOCK_KEY, &create).await,
                 "create must be held at its event append, past its guard and INSERT"
             );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Race#0001")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pid).await;
 
@@ -533,7 +575,10 @@ async fn sweep_waits_for_an_in_flight_create_and_purges_it() {
                 let racer = racer_pool(&sweep_app);
                 async move {
                     let mut tx = racer.begin().await.unwrap();
-                    let delivery = Delivery { event_id: "characters:race1", tx: AnyTx::new(&mut *tx) };
+                    let delivery = Delivery {
+                        event_id: "characters:race1",
+                        tx: AnyTx::new(&mut *tx),
+                    };
                     handler
                         .call(delivery, deliver_payload(projection::PURGE_SCHEDULE_NAME))
                         .await
@@ -590,7 +635,10 @@ async fn create_parks_behind_an_open_sweep_then_answers_user_deleted() {
         let pid = pid.clone();
         async move {
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Race#0002").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Race#0002")
+                .await
+                .unwrap();
             drop(conn);
             assert_claimed_by_the_next_fire(&pool, &pid).await;
 
@@ -613,7 +661,10 @@ async fn create_parks_behind_an_open_sweep_then_answers_user_deleted() {
                 async move { racer.create(Identity::user(&pid), "Late".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the user's lock while the sweep is open");
+            assert!(
+                parked,
+                "the create must park on the user's lock while the sweep is open"
+            );
 
             sweep_tx.commit().await.unwrap();
             let e = finish("race-2 create", create).await.unwrap_err();
@@ -657,10 +708,16 @@ async fn create_takes_the_user_lock_before_it_reads_the_tombstone() {
                 async move { racer.create(Identity::user(&pid), "Guard".into(), String::new()).await }
             });
             let parked = wait_advisory_parked(&pool, &create_app, lock_key, &create).await;
-            assert!(parked, "the create must park on the user's lock before its tombstone read");
+            assert!(
+                parked,
+                "the create must park on the user's lock before its tombstone read"
+            );
 
             let mut conn = pool.acquire().await.unwrap();
-            svc.store.plant_purged_user_tx(&mut conn, &pid, "Guard#0001").await.unwrap();
+            svc.store
+                .plant_purged_user_tx(&mut conn, &pid, "Guard#0001")
+                .await
+                .unwrap();
             drop(conn);
             gate.rollback().await.unwrap();
 

@@ -63,14 +63,20 @@ pub(crate) async fn repo_token(
         if exchanged.len() >= MAX_EXCHANGED {
             exchanged.clear();
         }
-        let entry = Exchanged { token: tokens.access_token.clone(), expires };
+        let entry = Exchanged {
+            token: tokens.access_token.clone(),
+            expires,
+        };
         exchanged.insert(repository.to_string(), entry);
     }
     Ok(tokens.access_token)
 }
 
 fn lock(session: &Session) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Exchanged>> {
-    session.exchanged.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    session
+        .exchanged
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The live cached token for `repository`; an expired one is dropped.

@@ -14,10 +14,16 @@ fn ip_literal_addr_dials_its_one_address_as_localhost() {
 #[test]
 fn dns_host_addr_names_the_host_and_keeps_every_resolved_address() {
     let (addrs, name) = resolve("LocalHost:9100").unwrap();
-    assert_eq!(name, "LocalHost", "the default server name must be the host as given, not a fixed localhost");
+    assert_eq!(
+        name, "LocalHost",
+        "the default server name must be the host as given, not a fixed localhost"
+    );
     let expected: Vec<SocketAddr> = ("localhost", 9100).to_socket_addrs().unwrap().collect();
     assert_eq!(addrs, expected, "every resolved address, in resolver order");
-    assert!(addrs.iter().all(|a| a.ip().is_loopback() && a.port() == 9100), "{addrs:?}");
+    assert!(
+        addrs.iter().all(|a| a.ip().is_loopback() && a.port() == 9100),
+        "{addrs:?}"
+    );
 }
 
 #[test]
@@ -26,7 +32,10 @@ fn addr_without_a_port_is_refused() {
 }
 
 fn addrs(ports: &[u16]) -> Vec<SocketAddr> {
-    ports.iter().map(|port| SocketAddr::from(([127, 0, 0, 1], *port))).collect()
+    ports
+        .iter()
+        .map(|port| SocketAddr::from(([127, 0, 0, 1], *port)))
+        .collect()
 }
 
 /// Dials `socket_addrs` through `dial_each` with a fake that connects (to its port)
@@ -62,8 +71,21 @@ async fn first_address_connecting_dials_no_other() {
 #[tokio::test]
 async fn later_address_connecting_returns_earlier_failures_in_order() {
     let (outcome, dialed) = dial_fake(addrs(&[1, 2, 3, 4]), &[3, 4]).await;
-    assert_eq!(outcome, Ok((3, vec!["127.0.0.1:1: refused 1".to_string(), "127.0.0.1:2: refused 2".to_string()])));
-    assert_eq!(dialed, addrs(&[1, 2, 3]), "addresses after the connected one must not be dialed");
+    assert_eq!(
+        outcome,
+        Ok((
+            3,
+            vec![
+                "127.0.0.1:1: refused 1".to_string(),
+                "127.0.0.1:2: refused 2".to_string()
+            ]
+        ))
+    );
+    assert_eq!(
+        dialed,
+        addrs(&[1, 2, 3]),
+        "addresses after the connected one must not be dialed"
+    );
 }
 
 #[tokio::test]
@@ -90,7 +112,10 @@ async fn no_address_is_an_empty_failure() {
 #[test]
 fn dial_target_names_a_dns_host_as_spelled_unless_overridden() {
     let expected: Vec<SocketAddr> = ("localhost", 9100).to_socket_addrs().unwrap().collect();
-    assert_eq!(dial_target("LocalHost:9100", None).unwrap(), (expected.clone(), "LocalHost".to_string()));
+    assert_eq!(
+        dial_target("LocalHost:9100", None).unwrap(),
+        (expected.clone(), "LocalHost".to_string())
+    );
     assert_eq!(
         dial_target("LocalHost:9100", Some("client.test".to_string())).unwrap(),
         (expected, "client.test".to_string())
@@ -100,7 +125,10 @@ fn dial_target_names_a_dns_host_as_spelled_unless_overridden() {
 #[test]
 fn dial_target_names_an_ip_literal_localhost_unless_overridden() {
     let addrs = vec!["127.0.0.1:9100".parse::<SocketAddr>().unwrap()];
-    assert_eq!(dial_target("127.0.0.1:9100", None).unwrap(), (addrs.clone(), "localhost".to_string()));
+    assert_eq!(
+        dial_target("127.0.0.1:9100", None).unwrap(),
+        (addrs.clone(), "localhost".to_string())
+    );
     assert_eq!(
         dial_target("127.0.0.1:9100", Some("client.test".to_string())).unwrap(),
         (addrs, "client.test".to_string())
@@ -109,7 +137,10 @@ fn dial_target_names_an_ip_literal_localhost_unless_overridden() {
 
 #[test]
 fn dial_target_refuses_a_bad_addr_even_with_a_server_name() {
-    assert_eq!(dial_target("localhost", Some("client.test".to_string())).unwrap_err(), "expected host:port");
+    assert_eq!(
+        dial_target("localhost", Some("client.test".to_string())).unwrap_err(),
+        "expected host:port"
+    );
 }
 
 fn strings(list: &[&str]) -> Vec<String> {
@@ -118,7 +149,10 @@ fn strings(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn dial_report_warns_on_failures_before_a_connect() {
-    let (client, lines) = dial_report("play.test:9100", Ok((7u16, strings(&["[::1]:9100: refused", "127.0.0.1:9100: timed out"]))));
+    let (client, lines) = dial_report(
+        "play.test:9100",
+        Ok((7u16, strings(&["[::1]:9100: refused", "127.0.0.1:9100: timed out"]))),
+    );
     assert_eq!(client, Some(7));
     assert_eq!(
         lines,
@@ -135,10 +169,16 @@ fn dial_report_warns_on_failures_before_a_connect() {
 
 #[test]
 fn dial_report_has_no_client_and_reports_every_failure_without_a_connect() {
-    let (client, lines) = dial_report::<u16>("play.test:9100", Err(strings(&["[::1]:9100: refused", "127.0.0.1:9100: timed out"])));
+    let (client, lines) = dial_report::<u16>(
+        "play.test:9100",
+        Err(strings(&["[::1]:9100: refused", "127.0.0.1:9100: timed out"])),
+    );
     assert_eq!(client, None);
     assert_eq!(
         lines,
-        strings(&["clientcli: dial play.test:9100: [::1]:9100: refused", "clientcli: dial play.test:9100: 127.0.0.1:9100: timed out"])
+        strings(&[
+            "clientcli: dial play.test:9100: [::1]:9100: refused",
+            "clientcli: dial play.test:9100: 127.0.0.1:9100: timed out"
+        ])
     );
 }

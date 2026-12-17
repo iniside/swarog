@@ -17,10 +17,7 @@ impl Topology {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
-    Up {
-        topology: Topology,
-        skip_build: bool,
-    },
+    Up { topology: Topology, skip_build: bool },
     Status,
     Down,
     Help,
@@ -65,10 +62,7 @@ fn parse_up(args: &[String]) -> Result<Command> {
         }
         index += 1;
     }
-    Ok(Command::Up {
-        topology,
-        skip_build,
-    })
+    Ok(Command::Up { topology, skip_build })
 }
 
 pub const USAGE: &str = "\
