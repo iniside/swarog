@@ -524,10 +524,10 @@ pub async fn run(
         //    Arc-backed closure still runs live per request.
         let router = base_router.take().expect("router built before start");
 
-        // Rate limiting (Step 13): OPT-IN for module hosts (`RATE_LIMIT_RPS` default 0 = off —
-        // a split peer runs BEHIND the gateway, so limiting here would double-count and
-        // collapse every client into the gateway's single bucket), ALWAYS on for the gateway
-        // front door (`Config::with_rate_limit_default(20, 40)`). Layered UNDER the metrics
+        // Rate limiting (Step 13): OPT-IN for the `*-svc` module hosts (`RATE_LIMIT_RPS` default 0 =
+        // off — a split peer runs BEHIND the gateway, so limiting here would double-count and
+        // collapse every client into the gateway's single bucket), ALWAYS on for the public
+        // fronts, gateway-svc and the monolith (`Config::with_rate_limit_default(20, 40)`). Layered UNDER the metrics
         // layer below so a 429 the limiter issues is still counted (Go's
         // `metrics(ratelimit(mux))` — the last `.layer` added is the outermost). Skips
         // `/healthz|/readyz|/metrics` (`httpmw::skip_infra`); keys per resolved client IP

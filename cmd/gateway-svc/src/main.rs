@@ -168,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
     // exemption lost its rationale once peers stopped fronting HTTP; ops dispatch through
     // the axum fallback, so they record under `path="unmatched"`).
     // `with_rate_limit_default(20.0, 40)`: the front door ALWAYS rate limits (Go's
-    // `cmd/gateway-svc` values), unlike a module host where it is opt-in. `RATE_LIMIT_RPS`
+    // `cmd/gateway-svc` values), as the monolith does, unlike a `*-svc` module host where it is opt-in. `RATE_LIMIT_RPS`
     // / `RATE_LIMIT_BURST` / `TRUSTED_PROXY_CIDRS` env still override. The limiter fronts
     // the HTTP plane (ops + every passthrough alike); the client QUIC
     // front is not rate limited (HTTP-plane concern, Go parity).
