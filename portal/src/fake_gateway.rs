@@ -8,7 +8,7 @@
 //! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
 //! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`), `POST /lorehub/activity`
 //! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
-//! `lorehub.unpin`), the fourteen review ops (`review`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
+//! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
 
 use std::convert::Infallible;

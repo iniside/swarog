@@ -596,3 +596,6 @@ async fn decode<T: DeserializeOwned>(path: &str, response: reqwest::Response) ->
 #[cfg(test)]
 #[path = "gateway_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod policy_tests;

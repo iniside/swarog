@@ -61,8 +61,9 @@ printed. Answers go to `/etc/swarog/install.conf` (mode 600) and are reused on a
    minutes while lorehub has not declared the kind yet, writes `/etc/swarog/bridge.env` (`LORE_GRPC_URL`, the bridge
    client's id and secret, `LORE_GRPC_CA_FILE` when a CA was given, and `LOREHUB_PUBLIC_CLIENT_ID`, the anonymous client's id,
    kept here because `swarog.env` is never rewritten) and restarts Swarog.
-6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy every lorehub and review user op plus
-   `notifications.list`, `markRead` and `markAllRead` (`SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh`, checked against `lorehubapi::User`, `reviewapi::User` and `notificationsapi::User` by `apikeysctl`'s tests).
+6. Creates the API key role `lore-portal` with `apikeysctl create-role`, its policy
+   `SWAROG_PORTAL_API_POLICY` in `scripts/lib/portal.sh` (the ops it names and the tests that check it: the
+   `PORTAL_API_KEY` row of [Lore portal](lore-portal.md)).
    A role that exists with another policy (an install from before an op was added) is set to the portal's with
    `apikeysctl set-policy --from <the stored policy>`, the old one printed; a role edited between the two calls is
    refused and the run stops. Then, only when `portal.env` holds no

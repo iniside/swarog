@@ -68,6 +68,7 @@ pub const ROUTES: &[Route] = &[
     Route { wire: "review.overrideReview", method: Method::Post, path: "/review/merge-requests/{id}/override" },
     Route { wire: "review.byMergeRevisions", method: Method::Post, path: "/review/repositories/{repository}/merge-revisions" },
     Route { wire: "review.timeline", method: Method::Post, path: "/review/merge-requests/{merge_request_id}/timeline" },
+    Route { wire: "review.activity", method: Method::Post, path: "/review/activity" },
     Route { wire: "review.revisionComments", method: Method::Post, path: "/review/repositories/{repository}/revisions/{revision}/comments/list" },
     Route { wire: "review.commentRevision", method: Method::Post, path: "/review/repositories/{repository}/revisions/{revision}/comments" },
 ];

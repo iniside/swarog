@@ -376,9 +376,8 @@ systemctl restart swarog.service
 # the settings printed at the end.
 swarog_wait_http "swarog after the restart" "http://127.0.0.1:8080/readyz" "journalctl -u swarog" || exit 1
 
-# The API key roles: lore-portal for the portal's gateway key (every lore and
-# review user op, the inbox's list, markRead and markAllRead and the five agent
-# account ops, and one key under it, created only when portal.env holds none;
+# The API key roles: lore-portal for the portal's gateway key (its policy is
+# SWAROG_PORTAL_API_POLICY in scripts/lib/portal.sh, and one key under it, created only when portal.env holds none;
 # its secret is shown once, so portal.env carries it over), then tracker,
 # agent-implementer and agent-reviewer with their own policies (scripts/lib/tracker.sh;
 # keys under them are the operator's). A role that exists with another policy
