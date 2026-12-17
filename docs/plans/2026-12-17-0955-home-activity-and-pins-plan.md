@@ -1,5 +1,5 @@
 # LoreHub home: recent activity, pinned repositories and reviewer columns
-Version: 2
+Version: 3
 
 Priority: next
 Area: lore
@@ -263,6 +263,21 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - an agent's approval is `agent` with its parent;
   - accounts down gives `unknown`;
   - the keyset is correct at an equal `created_at`.
+
+### Step 4b (SWG-185): Shared actor labels in accountsapi [core-implementer, opus]
+
+(a) Files:
+- `api/accounts/api`: one pure helper, e.g. a new `actor_labels.rs` re-exported from the crate root. Its input is the page's actor ids, the `parents_of` answer and the `users_by_id` answer (each `Option`, `None` = the lookup failed). Its output is one label per id: kind `agent` / `person` / `unknown`, the handle, and the owner's handle. The actor-kind string constants move there too, as one source.
+- `modules/lorehub/src/activity.rs` and `modules/review/src/activity.rs`: drop their local `Labels` / `labels` logic and call the helper. `api/lorehub/api` and `api/review/api` re-export or alias the accountsapi constants, so the wire strings stay identical.
+- `api/review/api/src/lib.rs:126` and the `User::activity` doc: the limit-0 doc names `DEFAULT_PAGE_LIMIT`, not `MAX_ACTIVITY_LIMIT` (review finding 3 on !87).
+
+(b) This comes before step 5 and the portal steps. Owner, 2026-12-17, after the !87 review, said "ok to tak zrob" to extracting the duplicated invariant 3 rule into one place (core-rules **File Size And Cohesion**: logic repeated across files is extracted and shared, never copied).
+
+(c) How:
+- Behaviour is unchanged. The helper gets unit tests for every branch: agent, person, deleted user, client id, parents lookup down, users lookup down.
+- The existing lorehub and review activity tests stay green unchanged, which proves both modules still agree.
+- No module imports another module: both depend only on `accountsapi`, which they already require.
+- Basic tests only (owner): `cargo test -p accountsapi -p lorehub -p lorehubapi -p review -p reviewapi`, one run.
 
 ### Step 5 (SWG-178): Review state on review.list rows, on request [core-implementer, opus]
 
