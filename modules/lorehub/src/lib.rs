@@ -87,6 +87,7 @@
 
 pub mod conformance;
 
+mod activity;
 mod admin;
 mod admin_reads;
 mod ancestry;
@@ -389,6 +390,7 @@ impl Module for Lorehub {
         let verifier = registry.require::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY);
         let directory = registry.require::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY);
         let clients = registry.require::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY);
+        let agents = registry.require::<dyn accountsapi::Agents>(accountsapi::agents_rpc::REGISTRY_KEY);
         // The config, token cache and lead state are shared with the admin provider; nothing else is.
         let bridge = match bridge {
             Some(config) => {
@@ -461,6 +463,7 @@ impl Module for Lorehub {
             client: client::LazyClient::default(),
             public_client: public_client.clone(),
             users: directory.clone(),
+            agents,
         });
         for op in lorehubapi::user_rpc::operations(user.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);

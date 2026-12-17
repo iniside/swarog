@@ -360,6 +360,7 @@ where
             client: LazyClient::default(),
             public_client: Some("conformance-anonymous".to_string()),
             users: Arc::new(NoAuthz),
+            agents: Arc::new(NoAuthz),
         }
     };
     matches!(rt.block_on(op(user)), Err(e) if e.status == opsapi::Status::Invalid)
@@ -419,6 +420,13 @@ impl Directory for NoAuthz {
     }
 
     async fn find_by_handle(&self, _: String) -> Result<Option<UserSummary>, Error> {
+        Err(Error::unavailable("no accounts in the conformance run"))
+    }
+}
+
+#[async_trait]
+impl accountsapi::Agents for NoAuthz {
+    async fn parents_of(&self, _: Vec<String>) -> Result<Vec<accountsapi::AgentParent>, Error> {
         Err(Error::unavailable("no accounts in the conformance run"))
     }
 }

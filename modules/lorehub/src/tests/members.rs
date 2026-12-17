@@ -332,6 +332,7 @@ fn user_over(pool: &PgPool, store: PgPool, authz: &Arc<MemberAuthz>) -> LorehubU
         client: LazyClient::default(),
         public_client: Some(ANONYMOUS.into()),
         users: authz.clone(),
+        agents: Arc::new(Unused),
     }
 }
 

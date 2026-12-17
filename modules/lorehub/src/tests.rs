@@ -167,6 +167,13 @@ impl TokenVerifier for Unused {
 }
 
 #[async_trait]
+impl accountsapi::Agents for Unused {
+    async fn parents_of(&self, _: Vec<String>) -> Result<Vec<accountsapi::AgentParent>, Error> {
+        unreachable!("no agent is labelled here")
+    }
+}
+
+#[async_trait]
 impl Directory for Unused {
     async fn users_by_id(&self, _: Vec<String>) -> Result<Vec<UserSummary>, Error> {
         unreachable!("the kind loop resolves no user")
@@ -311,6 +318,7 @@ fn init_on(
     registry.provide::<dyn TokenVerifier>(accountsapi::token_verifier_rpc::REGISTRY_KEY, verifier);
     registry.provide::<dyn Directory>(accountsapi::directory_rpc::REGISTRY_KEY, directory);
     registry.provide::<dyn ClientDirectory>(accountsapi::client_directory_rpc::REGISTRY_KEY, Arc::new(Unused));
+    registry.provide::<dyn accountsapi::Agents>(accountsapi::agents_rpc::REGISTRY_KEY, Arc::new(Unused));
     let module = Lorehub::with_env(vars);
     module.register(ctx)?;
     module.init(ctx)?;
@@ -2346,6 +2354,7 @@ async fn the_bridge_without_a_delete_intent_may_not_unregister() {
     assert!(changes(&pool, &row).await.is_empty());
 }
 
+mod activity;
 mod admin;
 mod blobs;
 mod bridge_config;

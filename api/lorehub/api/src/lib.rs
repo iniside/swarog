@@ -70,6 +70,24 @@ pub const MAX_USER_IDS: usize = 256;
 /// The most repositories one user pins; a further [`User::pin`] is Invalid [`reasons::PIN_LIMIT`].
 pub const MAX_PINS: usize = 20;
 
+/// The most rows one [`User::activity`] page holds; a larger `limit` is clamped to it.
+pub const MAX_ACTIVITY_LIMIT: u32 = 50;
+
+/// [`ActivityEvent::kind`] of a head change on a known branch.
+pub const ACTIVITY_PUSHED: &str = "pushed";
+/// [`ActivityEvent::kind`] of a branch seen for the first time.
+pub const ACTIVITY_BRANCH_CREATED: &str = "branch_created";
+/// [`ActivityEvent::kind`] of a branch that is gone.
+pub const ACTIVITY_BRANCH_DELETED: &str = "branch_deleted";
+
+/// [`ActivityEvent::actor_kind`] of an actor accounts names as an agent.
+pub const ACTOR_AGENT: &str = "agent";
+/// [`ActivityEvent::actor_kind`] of an actor accounts names as a user that is not an agent.
+pub const ACTOR_PERSON: &str = "person";
+/// [`ActivityEvent::actor_kind`] when there is no actor, it is a service client, it is no longer a
+/// user, or an accounts lookup failed.
+pub const ACTOR_UNKNOWN: &str = "unknown";
+
 /// Bytes of a branch name, as loreserver caps one (`branch::MAX_NAME_LEN` of `lore-revision`); an
 /// empty or longer one is Invalid.
 pub const MAX_BRANCH_NAME_BYTES: usize = 1000;
@@ -106,6 +124,48 @@ pub struct Repository {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepositoryPage {
     pub repositories: Vec<Repository>,
+    pub next: String,
+}
+
+/// One branch event of [`User::activity`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEvent {
+    /// 32 lowercase hex characters.
+    pub repository: String,
+    pub repository_name: String,
+    /// [`ACTIVITY_PUSHED`], [`ACTIVITY_BRANCH_CREATED`] or [`ACTIVITY_BRANCH_DELETED`].
+    pub kind: String,
+    pub branch_name: String,
+    /// When lorehub recorded the event, RFC3339 in UTC, to the microsecond.
+    pub at: String,
+    /// The user id loreserver's push event named, or `client:<id>`; `None` for a deleted branch and
+    /// a branch first seen without a pusher.
+    pub actor_id: Option<String>,
+    /// The actor's handle as accounts knows it; `None` without an actor, for a client, a user
+    /// accounts no longer knows, and when the lookup failed.
+    pub actor_handle: Option<String>,
+    /// [`ACTOR_AGENT`], [`ACTOR_PERSON`] or [`ACTOR_UNKNOWN`]; a person only after both accounts
+    /// lookups answered.
+    pub actor_kind: String,
+    /// The handle of the user who owns the agent; `None` unless `actor_kind` is [`ACTOR_AGENT`],
+    /// and when accounts no longer knows that user.
+    pub agent_of_handle: Option<String>,
+    /// Lore's number of the new head; `None` when the push hint did not name it, and for a
+    /// created or deleted branch.
+    pub revision_number: Option<u64>,
+    /// The revisions the event carries, newest first; 0 for a deleted branch.
+    pub revision_count: u32,
+    /// True when those revisions may not be all the event put on the branch.
+    pub revisions_truncated: bool,
+    /// The first line of the newest revision's message; `None` without revisions.
+    pub message: Option<String>,
+}
+
+/// One page of [`User::activity`], newest first. `next` is opaque and EMPTY when the page is the
+/// last one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityPage {
+    pub items: Vec<ActivityEvent>,
     pub next: String,
 }
 
@@ -457,6 +517,15 @@ pub trait User: Send + Sync {
     #[http(verb = "POST", path = "/lorehub/pins/list", auth = "user", success = 200)]
     #[retry_safe]
     async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error>;
+
+    /// The branch events (pushes, created and deleted branches) of the registered repositories the
+    /// caller reads now, newest first, from `cursor` (empty for the first page). `limit` 0 is
+    /// Invalid, over [`MAX_ACTIVITY_LIMIT`] is clamped; a malformed cursor is Invalid. Each actor
+    /// is labelled from accounts once per page; a failed lookup labels it [`ACTOR_UNKNOWN`] and
+    /// never fails the page. Needs no loreserver.
+    #[http(verb = "POST", path = "/lorehub/activity", auth = "user", success = 200)]
+    #[retry_safe]
+    async fn activity(&self, identity: Identity, cursor: String, limit: u32) -> Result<ActivityPage, Error>;
 }
 
 #[cfg(test)]
@@ -483,6 +552,12 @@ mod tests {
         assert_eq!(STALE_LOCK_DAYS, 14);
         assert_eq!(MAX_USER_IDS, 256);
         assert_eq!(MAX_PINS, 20);
+        assert_eq!(MAX_ACTIVITY_LIMIT, 50);
+        assert_eq!(
+            [ACTIVITY_PUSHED, ACTIVITY_BRANCH_CREATED, ACTIVITY_BRANCH_DELETED],
+            ["pushed", "branch_created", "branch_deleted"]
+        );
+        assert_eq!([ACTOR_AGENT, ACTOR_PERSON, ACTOR_UNKNOWN], ["agent", "person", "unknown"]);
         assert!(reasons::PIN_LIMIT.contains(&MAX_PINS.to_string()));
     }
 

@@ -9,11 +9,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use accountsapi::Directory;
+use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use lorehubapi::{
-    Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
+    ActivityPage, Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES,
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
@@ -57,6 +57,8 @@ pub(crate) struct LorehubUser {
     pub(crate) public_client: Option<String>,
     /// accounts' user lookups, which name a member by handle.
     pub(crate) users: Arc<dyn Directory>,
+    /// accounts' agent-to-parent relation, which labels an activity actor as an agent.
+    pub(crate) agents: Arc<dyn Agents>,
 }
 
 fn user(identity: &Identity) -> Result<Principal, Error> {
@@ -423,6 +425,10 @@ impl lorehubapi::User for LorehubUser {
 
     async fn pinned(&self, identity: Identity) -> Result<RepositoryPage, Error> {
         self.pinned_for(user(&identity)?).await
+    }
+
+    async fn activity(&self, identity: Identity, cursor: String, limit: u32) -> Result<ActivityPage, Error> {
+        self.activity_for(user(&identity)?, cursor, limit).await
     }
 
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error> {

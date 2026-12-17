@@ -314,6 +314,7 @@ pub(super) async fn ops(loreserver: Loreserver, public: Option<&str>) -> Option<
         client: LazyClient::default(),
         public_client: public.map(str::to_owned),
         users: Arc::new(Unused),
+        agents: Arc::new(Unused),
     };
     Some(Ops { rows: Inserted::new(&pool), pool, authz, fake, user })
 }
