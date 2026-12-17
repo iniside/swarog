@@ -78,6 +78,30 @@ async fn public_twins_answer_without_user_ids() {
     .await;
 }
 
+/// The public filter drops the review state, whose reviewers carry user ids, even from a page that holds it.
+#[tokio::test]
+async fn public_list_answers_no_review_state() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let repository = lore_id();
+    let (author, rex) = (user(), user());
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        changes_requested(&f, &repository, &author, &rex).await;
+
+        let signed_in = f.svc
+            .list(Identity::user(&author), repository.clone(), String::new(), String::new(), String::new(), String::new(), 0, true)
+            .await
+            .unwrap();
+        assert_eq!(signed_in.review_states[0].reviewers[0].user_id, rex);
+        assert!(crate::public_reads::WithoutUserIds::without_user_ids(signed_in).review_states.is_empty());
+        // public_list never asks for the review state, so this holds without the clear above; it guards the
+        // public answer, not the filter.
+        let public = f.svc.public_list(repository.clone(), String::new(), String::new(), 0).await.unwrap();
+        assert!(public.review_states.is_empty());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn public_get_names_a_purged_reviewer_in_the_blockers_unknown_user() {
     let Some(pool) = test_pool().await else { return };
