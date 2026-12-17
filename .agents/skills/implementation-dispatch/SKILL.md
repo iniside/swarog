@@ -151,8 +151,9 @@ scratch.
   4") needs its own `Diagnosis:` section, or its own diagnosed call.
 - Merging a request that already passed review (an issue outside the plan,
   e.g. a review follow-up) has nothing to diagnose: the brief carries a
-  `Finish only: SWG-<n>` line and names `step finish SWG-<n>` for the same key
-  (owner, 2026-12-17). Never relabel such a brief as a plan step to pass the
+  `Finish only: SWG-<n>` line and names `step finish SWG-<n>` for the same key,
+  with no `Change:` line and no other step (owner, 2026-12-17); extra work
+  needs its own `Diagnosis:`. Never relabel such a brief as a plan step to pass the
   guard.
 - An implementer whose brief carries a `Diagnosis:` starts from its anchors
   and `Change:` lines; when the change shows the diagnosis wrong or

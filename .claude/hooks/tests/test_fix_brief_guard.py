@@ -154,10 +154,16 @@ class FixBriefGuard(unittest.TestCase):
         ok = "Finish only: SWG-186 (merge request !91 passed review).\nRun tracker --profile implementer step finish SWG-186."
         self.assertEqual(self.run_hook("core-implementer", ok), "silent")
         self.assertEqual(self.run_hook("mockup-implementer", "- **Finish only:** SWG-9\nstep finish SWG-9"), "silent")
+        for label in ("## Finish only: SWG-9", "1. Finish only: SWG-9", "Finish only: `SWG-9`", "finish only: SWG-9"):
+            self.assertEqual(self.run_hook("core-implementer", label + "\nRun Step finish SWG-9."), "silent", label)
         for prompt in ("Finish only: SWG-186\nRun step finish SWG-187.",
                        "Finish only: SWG-186, no finish command here.",
                        "Run step finish SWG-186 and fix the bug.",
-                       "Please do not Finish only: SWG-186\nstep finish SWG-186"):
+                       "Please do not Finish only: SWG-186\nstep finish SWG-186",
+                       "Finish only: SWG-186\nChange: rewrite core/a.rs:10\nstep finish SWG-186",
+                       "Finish only: SWG-186\nDo not run step finish SWG-186 yet.",
+                       "Finish only: SWG-1\nFinish only: SWG-2\nstep finish SWG-1",
+                       "Finish only: SWG-186\nDo Step 99 of " + PLAN + ", then step finish SWG-186."):
             self.assertEqual(self.run_hook("core-implementer", prompt), "deny", prompt)
 
     def test_diagnosis_without_anchor_or_change_is_denied(self):
