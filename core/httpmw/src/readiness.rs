@@ -24,7 +24,7 @@ type CheckFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 type CheckFn = Arc<dyn Fn() -> CheckFuture + Send + Sync>;
 
 /// A named readiness check a module contributes to [`READINESS_SLOT`]. On failure its
-/// `name` becomes a key in `/readyz`'s `503` JSON body, its `Err(String)` the value.
+/// `name` becomes a key in `/readyz`'s `503` JSON body, valued `"failed"` or `"timed out"`; the `Err(String)` is logged.
 #[derive(Clone)]
 pub struct ReadyCheck {
     name: String,

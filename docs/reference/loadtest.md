@@ -170,7 +170,7 @@ load profile below, and the run's own values: `DATABASE_URL` on
 | --- | --- | --- |
 | `DATABASE_POOL_MAX_CONNECTIONS` | 100 | default 10 (20 in compose) would queue before the CPU does |
 | `CLIENT_MAX_CONNS_PER_IP`, `PUSH_MAX_CONNECTIONS_PER_IP` | 100000 | defaults are 32 / 64; all users share one address |
-| `CLIENT_RATE_LIMIT_RPS/BURST`, `CLIENT_CONN_RATE_LIMIT_RPS/BURST`, `PUSH_INVOKE_IP_RPS/BURST`, `PUSH_INBOUND_RPS/BURST` | 1000000 | per-IP and per-connection limiters would throttle the generators. Large, not 0: `PUSH_*=0` is rejected, and `CLIENT_*=0` removes the limiter, so a huge rate keeps the bucket on the hot path |
+| `RATE_LIMIT_RPS/BURST`, `CLIENT_RATE_LIMIT_RPS/BURST`, `CLIENT_CONN_RATE_LIMIT_RPS/BURST`, `PUSH_INVOKE_IP_RPS/BURST`, `PUSH_INBOUND_RPS/BURST` | 1000000 | per-IP and per-connection limiters would throttle the generators. Large, not 0: `PUSH_*=0` is rejected, and `CLIENT_*=0` removes the limiter, so a huge rate keeps the bucket on the hot path |
 
 The global connection caps are not set: `CLIENT_MAX_CONNS` and the push
 `max_connections` default to 100,000 in the code (`DEFAULT_CLIENT_MAX_CONNS`

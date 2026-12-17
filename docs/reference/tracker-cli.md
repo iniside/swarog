@@ -404,7 +404,7 @@ verdict without a saved head is a usage error.
 Runbook for an implementer and a reviewer agent on one repository:
 
 1. The human account creates two agent accounts (`tracker agent create`).
-2. On the repository, the reviewer agent holds the lorehub role `viewer` and the implementer `developer` or `lead` (`lead`
+2. On the repository, the reviewer agent holds the lorehub role `reviewer` (read, presign, review: it may be named a reviewer and give verdicts, but cannot push or open merge requests) and the implementer `developer` or `lead` (`lead`
    also pushes to protected branches).
 3. One API key per agent role, under the roles `scripts/lore-install.sh` creates (policies in `scripts/lib/tracker.sh`):
    `apikeysctl create-key --name <k> --role agent-implementer --out <file>`, and the same with `agent-reviewer`.

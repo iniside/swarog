@@ -28,9 +28,9 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   `GATEWAY_DEV_VERIFIER` is explicit-only (default OFF); the split proof never sets
   it. `ACCOUNTS_DEV_SEED` (explicit-only, default OFF) inserts the `dev-game` client
   and the public `tracker-cli` client (device code + refresh) when absent. The hosted browser login lives under `/accounts/oidc`
-  (served by accounts); its cookies are `Secure` unless `ACCOUNTS_COOKIE_SECURE` is
+  (served by accounts; the Epic and Google OAuth callbacks carry its security headers); its cookies are `Secure` unless `ACCOUNTS_COOKIE_SECURE` is
   `0`/`false`/`off` (dev/proof opt-out, loud warn), and password self-registration
-  stays behind `ACCOUNTS_OPEN_REGISTRATION` (default OFF). accounts is the OIDC issuer
+  stays behind `ACCOUNTS_OPEN_REGISTRATION` (default OFF). `/token` and `/device_authorization` answer 429 (`Retry-After: 1`) when the per-IP sign-in bucket (`LoginLimiter`) is empty and charge it only for `invalid_client` and `invalid_grant`. accounts is the OIDC issuer
   (`ACCOUNTS_OIDC_ISSUER`, default `accountsapi::DEFAULT_OIDC_ISSUER`): its ES256 signing keys
   live in `accounts.signing_keys` sealed under `ACCOUNTS_SIGNING_KEK`, which is REQUIRED
   (unset, malformed, or a KEK that cannot open a stored key fails startup). It serves
@@ -98,8 +98,8 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   user may do on a kind or resource.
 - **lorehub** — the Swarog side of a Lore server (`modules/lorehub`, `cmd/lorehub-svc`, schema `lorehub`); the user ops below; an
   admin provider in `PROVIDER_SLOT`; it serves the registry and user lookups as `lore.user.v1` gRPC on its router
-  (`modules/lorehub/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `start` declares kind
-  `lorehub` (ten actions, `set-protected` among them, `modules/lorehub/src/catalog.rs`) plus the four preset roles (viewer/developer/lead/admin),
+  (`modules/lorehub/src/grpc.rs`), each caller's bearer token checked by accounts' `TokenVerifier`. `UserGet` and `UserFind` are scoped by the request's `partition`: a repository id answers any user to a caller that reads that repository (or to anyone when it is public), else PERMISSION_DENIED; an empty or all-zero partition answers only the caller's own user. `start` declares kind
+  `lorehub` (eleven actions, `set-protected` and `review` among them, `modules/lorehub/src/catalog.rs`) plus the five preset roles (viewer/reviewer/developer/lead/admin; developer, lead and admin also hold `review`),
   the global `repo-creator` and `public-viewer` (read, presign; never offered in a role choice) via `declare_roles`, each only when absent (a deleted one returns), with authz in the
   background, retrying with a backoff capped at 30 s; the `/readyz` check `lorehub-catalog` is red until both the
   kind and the roles land and `start` never waits. A
@@ -177,17 +177,17 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
   schema `review`; contracts `reviewapi`, `reviewevents`). Twenty-one `#[http]` user ops (`api/review/api/src/lib.rs`) and three `auth = "none"` public twins: under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
-  comment, resolve, review, viewed, viewed_files, close, reopen, override_review (author only, at the current source head,
+  comment, resolve, review, viewed, viewed_files, close, reopen, override_review (author only, and the author must hold `write`, at the current source head,
   with the rules' `override_allowed`; posts the reason as a comment and passes the gate until the next push); under `/review/repositories/{id}/rules` rules (`read`)
   and set_rules (lorehub `admin` or `owner`, compare-and-set on `revision`), one `review.repository_rules` row per
   repository (defaults without one: review required, round limit 2, one approval, override allowed), which `get`
-  turns into `merge_allowed` and `merge_blockers`; the repository purge deletes the row. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
+  turns into `merge_allowed` and `merge_blockers`, counting only the verdicts of reviewers who hold `write` or `review` now; the repository purge deletes the row. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
   empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
   `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. `list` with an empty `repository` reads every repository the caller may read, filtered by `author_id` and `reviewer_id` (user ids). `edit` (author only, open only) replaces the title and description and emits `review.updated`; a comment on a line names its `side` (`old` or `new`). Every user op asks `AuthzQuery` for `read` on the repository (authz kind
-  `lorehub`); a merge request in a repository the caller cannot read is NotFound. The public twins `publicList`, `publicGet`, `publicTimeline` (`/review/public/merge-requests/...`, read only, no `AuthzQuery`) read a repository the anonymous client `LOREHUB_PUBLIC_CLIENT_ID` reads (`Revisions::public_read`, else NotFound), clear every user id and show an unknown user as "unknown user"; `publicList` takes one `repository` (an empty one is Invalid) and has no user filters. `requires` authz, lorehub and accounts:
+  `lorehub`); a merge request in a repository the caller cannot read is NotFound. `create` also needs `write` and `review` needs `write` or `review`, `close` and `reopen` the author or `write`, `resolve` the author, the thread's author or `write`, `set_reviewers` and `override_review` the author holding `write`, else Forbidden; `comment` and `viewed` need only `read`. The public twins `publicList`, `publicGet`, `publicTimeline` (`/review/public/merge-requests/...`, read only; only `publicGet` asks `AuthzQuery`, for `write` or `review` of each reviewer, to count their verdicts) read a repository the anonymous client `LOREHUB_PUBLIC_CLIENT_ID` reads (`Revisions::public_read`, else NotFound), clear every user id and show an unknown user as "unknown user"; `publicList` takes one `repository` (an empty one is Invalid) and has no user filters. `requires` authz, lorehub and accounts:
   `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer handles through
-  `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who lacks
-  `read` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most
+  `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who holds neither
+  `write` nor `review` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most
   10 handles, readers only, never the actor) before the transaction, and the events carry the recipients
   (`reviewer_ids`, `mentioned_ids`) for `notifications`. Each write and its durable `review.*` event
   (`opened/updated/commented/reviewed/closed/reopened/merged`, `MinRetention{30}`; `opened`, `updated` and `merged` carry the description, `merged` also `source_branch` and `into_default_branch`) commit in one transaction under the
@@ -226,7 +226,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
 - **admin** — `core/admin` (a core module, not under `modules/`): GameOps portal at `/admin` (minijinja over the embedded Go-era theme),
   owning schema `admin`. CSRF is checked BEFORE the local/remote editability
   decision; one generic 401 for wrong-pass/unknown-user/locked (no username oracle);
-  `Secure` cookie unless `ADMIN_COOKIE_SECURE=0` (dev opt-out, loud warn). The argon2
+  `Secure` cookie (the logout clearing cookie too) unless `ADMIN_COOKIE_SECURE=0` (dev opt-out, loud warn). Session tokens and reveal keys are stored as SHA-256 hex digests (the CSRF token stays raw); `POST /admin/login` answers 403 to `Sec-Fetch-Site: cross-site` before any attempt row. The events page's raw poison payload is its own Operator-only panel. The argon2
   permit is owned BY the blocking closure (not the async handler frame) so a
   cancelled request can't release it while the hash keeps running; login admission
   (`login_slots`/`IpLimiter`) still releases on cancel by design. The
@@ -272,7 +272,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   errors. `/healthz`, `/metrics` and passthroughs stay keyless. Dev keys
   `dev-key-client` (NO `match.report`) + `dev-key-server` (`full`) seed ONLY when
   `APIKEYS_DEV_SEED` is explicitly truthy; a gateway process without the capability
-  FAILS STARTUP unless `APIKEYS_DEV_ALLOW=1` (allow-all, loud warn). The admin page
+  FAILS STARTUP unless `APIKEYS_DEV_ALLOW=1` (allow-all, loud warn). Role create, edit and delete in the admin page need the Admin role. The admin page
   is a `controlplane::Provider` in `PROVIDER_SLOT`, remotely reachable via the
   `cp.*` face in both topologies.
 - **wallet** — `credit`/`debit` are wire-only (no `#[http]`, no `Identity`): a client
@@ -393,7 +393,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`Gateway::with_grpc_passthrough`): HTTP/2 over h2c to lorehub-svc, frames and trailers streamed, a 5 s
   connect bound and 30 s for the response head and between frames; every failure, and the 30 s
   `HTTP_REQUEST_TIMEOUT_MS` of `core/app` on an `application/grpc` request, answers a trailers-only
-  `grpc-status: 14`, never 502 or 408 (`modules/gateway/src/proxy.rs`). A `/push` hub is
+  `grpc-status: 14`, never 502 or 408, except a request body over `MAX_BODY_BYTES` (1 MiB), which is `grpc-status: 8`; an HTTP passthrough body over it is 413 (`modules/gateway/src/proxy.rs`). Op replies and errors carry `X-Content-Type-Options: nosniff`. The per-IP limiter is always on for gateway-svc and the monolith (20 rps, burst 40, `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` override); `*-svc` module hosts opt in. A `/push` hub is
   just a topic-prefix label (no per-hub subscription or authz); a client may `invoke`
   any `#[http]`-bound user op over the socket under the same API-key policy and
   session check. It contributes the inbound `push.deliver` face to `edge::EDGE_SLOT`

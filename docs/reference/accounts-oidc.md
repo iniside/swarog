@@ -184,6 +184,8 @@ Errors follow RFC 6749 §5.2: `invalid_request`, `invalid_grant`, `unauthorized_
 when the request used Basic). A database outage is 503 `temporarily_unavailable`, never
 `invalid_grant`.
 
+`/token` and `/device_authorization` share the per-IP sign-in limiter: an empty bucket is 429 `invalid_request` with `Retry-After: 1`, answered before any work, and a token is spent only by a failed `invalid_client` or `invalid_grant`.
+
 ## Revocation
 
 `/revoke` takes a refresh token or an access token of the calling client and ends its whole token

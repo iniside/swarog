@@ -26,7 +26,7 @@ Setup notes for a stock loreserver (v0.15.0) using Swarog as its identity provid
 `vendor/lore-wire`, Lore's generated code) on its process router. In the monolith that is the server's own
 router; in the split it is lorehub-svc's HTTP port. Every RPC reads `authorization: Bearer <token>` and has
 accounts' `TokenVerifier` check it for the login audience and, when set, `LORE_AUDIENCE`; a missing, empty or
-refused token is `UNAUTHENTICATED`. `UserFind` by display name answers nobody.
+refused token is `UNAUTHENTICATED`. `UserFind` by display name answers nobody. `UserGet` and `UserFind` are scoped by the request's `partition`: a 16-byte repository id answers any user to a caller that reads that repository (or to anyone when it is public), else `PERMISSION_DENIED`; an empty or all-zero partition answers only the caller's own user (a service client gets nobody); any other length is `INVALID_ARGUMENT`.
 
 `RepositoryRename` (new in v0.15.0; v0.15.0's server does not call it yet) renames a registered repository. The
 caller needs `owner` on it, globally or on the repository, checked first, so a caller without it is
@@ -44,7 +44,7 @@ from the agent). The route is a gRPC passthrough:
 
 - The front accepts HTTP/2 cleartext (h2c) and, under `TLS_MODE=files`, ALPN `h2`; the leg to lorehub-svc is
   h2c, with no TLS.
-- Request and response frames, trailers included, are streamed through.
+- Request and response frames, trailers included, are streamed through. A request body over 1 MiB (`MAX_BODY_BYTES`) answers `grpc-status: 8` (RESOURCE_EXHAUSTED), trailers-only before the origin answered, else in the trailers that close the stream.
 - The connect bound is 5 s; the response head and each gap between frames get 30 s. A dial failure, either
   timeout or a broken upstream answers a trailers-only `grpc-status: 14` (UNAVAILABLE), never 502.
 - The whole-request timeout of `core/app` (`HTTP_REQUEST_TIMEOUT_MS`, default 30 s, in both topologies)
@@ -123,7 +123,7 @@ The CLI dials loreserver by a host in `root_domains`: `lore login lore://<host>`
 ## Authz setup
 
 LoreHub declares these roles with its kind at every start, each only when absent (an edit on the authz page survives
-a restart; a deleted one returns): `viewer` (read, presign), `developer` (viewer + write), `lead` (developer +
+a restart; a deleted one returns): `viewer` (read, presign), `reviewer` (viewer + review), `developer` (viewer + write + review), `lead` (developer +
 push-protected), `admin` (lead + owner, admin, migrate, obliterate, set-protected), the global `repo-creator` (create-repo
 only), and `public-viewer` (read, presign), which only the Visibility panel gives, to the anonymous client. A repository's creator holds authz's `creator` role. `lorehub-catalog` is green once the kind and the roles
 are both declared.
@@ -301,18 +301,18 @@ Limits:
 `review.get` (`tracker mr show`) gives each reviewer their `state`, `reviewed_head` (the source head of their latest
 verdict, empty with none; a later push leaves it), `reviewed_at`, `rounds` (their verdicts; kept when the reviewer list is
 set again, lost when the reviewer is removed) and `current` (`reviewed_head` is the current source head). `approvals`
-counts approved reviewers who are `current`. The repository rules (`review.rules`, `review.setRules`) are
+counts approved reviewers who are `current`; only reviewers who hold `write` or `review` on the repository now count, here and in the blockers below (`get` and `publicGet`). The repository rules (`review.rules`, `review.setRules`) are
 `review_required`, `round_limit` (default 2, at most 20), `approvals_required` (default 1), `override_allowed` and the
 `revision` writes compare against. `merge_allowed` is true when `merge_blockers` is empty: the request is not open or is
 a draft; and, only with `review_required` on, a reviewer requested changes at the current head or there are fewer
-current approvals than required (with it off only not-open and draft block). Those two stop blocking once any reviewer's
+current approvals than required (with it off only not-open and draft block). Those two stop blocking once any counted reviewer's
 `rounds` reaches `round_limit`; an author's override at the current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
 
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`
 override) and keys by the client address resolved over `TRUSTED_PROXY_CIDRS`. loreserver makes its calls from one
-address, so all of them share one bucket. The monolith's limiter is off unless `RATE_LIMIT_RPS` is set.
+address, so all of them share one bucket. The monolith's limiter is on by default with the same values.
 
 ## Proof
 
