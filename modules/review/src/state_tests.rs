@@ -113,6 +113,8 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
                 "approve".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -121,6 +123,8 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
                 Identity::user(&max),
                 mr.id.clone(),
                 "request_changes".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )

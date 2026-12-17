@@ -417,6 +417,8 @@ fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
                 String::new(),
                 input.revision,
                 input.thread_root,
+                String::new(),
+                String::new(),
             )
             .await
         },
@@ -505,8 +507,16 @@ pub fn conformance_resolve_comment_id_rejected(len: usize) -> bool {
 pub fn conformance_review_merge_request_id_rejected(len: usize) -> bool {
     outcome(
         |svc| async move {
-            svc.review(user(), hex(len), "approve".into(), String::new(), String::new())
-                .await
+            svc.review(
+                user(),
+                hex(len),
+                "approve".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+            .await
         },
         invalid,
     )
@@ -521,6 +531,8 @@ pub fn conformance_review_body_rejected(len: usize) -> bool {
                 MERGE_REQUEST_ID.into(),
                 "approve".into(),
                 "b".repeat(len),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await
@@ -539,6 +551,8 @@ pub fn conformance_review_head_rejected(len: usize) -> bool {
                 "approve".into(),
                 String::new(),
                 hex(len),
+                String::new(),
+                String::new(),
             )
             .await
         },

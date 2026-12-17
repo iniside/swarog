@@ -121,6 +121,8 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
                 reviewapi::VERDICT_APPROVE.to_string(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -649,6 +651,8 @@ async fn get_pages_comments_oldest_first() {
                     body.into(),
                     String::new(),
                     0,
+                    String::new(),
+                    String::new(),
                     String::new(),
                     String::new(),
                     String::new(),

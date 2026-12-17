@@ -42,6 +42,14 @@ pub const MAX_DESCRIPTION_BYTES: usize = 16_384;
 /// Byte cap on a comment body and a review body; an empty comment body is Invalid.
 pub const MAX_BODY_BYTES: usize = 8_192;
 
+/// Byte cap on the `model` of [`User::comment`] and [`User::review`]: the model that wrote the
+/// comment or verdict, empty when unnamed.
+pub const MAX_MODEL_BYTES: usize = 64;
+
+/// Byte cap on the `agent_type` of [`User::comment`] and [`User::review`]: the agent type that
+/// wrote the comment or verdict, empty when unnamed.
+pub const MAX_AGENT_TYPE_BYTES: usize = 256;
+
 /// Byte cap on the reason of [`User::override_review`]; an empty reason is Invalid.
 pub const MAX_OVERRIDE_REASON_BYTES: usize = 2_000;
 
@@ -641,6 +649,8 @@ pub trait User: Send + Sync {
         side: String,
         revision: String,
         thread_root: String,
+        model: String,
+        agent_type: String,
     ) -> Result<ReviewComment, Error>;
 
     /// Marks the thread started by `comment_id` resolved; resolving a resolved thread is Ok.
@@ -681,6 +691,8 @@ pub trait User: Send + Sync {
         verdict: String,
         body: String,
         head: String,
+        model: String,
+        agent_type: String,
     ) -> Result<Reviewer, Error>;
 
     /// `viewed` `1` marks `file` viewed by the caller at `revision` (replacing an earlier

@@ -32,6 +32,8 @@ async fn a_reader_without_write_is_forbidden_each_outcome_write_and_a_writer_or_
                 reviewapi::VERDICT_APPROVE.to_string(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
         };
         assert_err(
@@ -221,6 +223,8 @@ async fn a_review_holder_is_named_and_its_verdict_counts_but_it_may_not_open_and
                 reviewapi::VERDICT_APPROVE.to_string(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
         };
         assert_err(
@@ -305,6 +309,8 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
                 reviewapi::VERDICT_APPROVE.to_string(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -350,6 +356,8 @@ async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_pub
                 Identity::user(&rex),
                 limited.id.clone(),
                 reviewapi::VERDICT_REQUEST_CHANGES.to_string(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -419,6 +427,8 @@ async fn get_answers_over_more_walk_in_reviewers_than_max_reviewers_with_at_most
                     reviewapi::VERDICT_APPROVE.to_string(),
                     String::new(),
                     String::new(),
+                    String::new(),
+                    String::new(),
                 )
                 .await
                 .unwrap();
@@ -466,6 +476,8 @@ async fn an_author_without_write_is_forbidden_to_override_or_set_reviewers() {
                 Identity::user(&rex),
                 mr.id.clone(),
                 reviewapi::VERDICT_REQUEST_CHANGES.to_string(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )

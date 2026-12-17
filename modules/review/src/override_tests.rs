@@ -37,6 +37,8 @@ async fn request_changes(f: &Fixture, reviewer: &str, merge_request_id: &str) {
             VERDICT_REQUEST_CHANGES.to_string(),
             String::new(),
             String::new(),
+            String::new(),
+            String::new(),
         )
         .await
         .unwrap();

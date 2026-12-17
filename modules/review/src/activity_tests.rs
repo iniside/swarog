@@ -129,6 +129,8 @@ async fn an_agents_approval_names_the_agent_and_its_owner() {
                 "approve".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -167,6 +169,8 @@ async fn accounts_down_labels_every_actor_unknown() {
                 Identity::user(&agent),
                 mr.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )

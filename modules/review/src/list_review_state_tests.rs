@@ -28,6 +28,8 @@ async fn verdict(f: &Fixture, reviewer: &str, merge_request_id: &str, verdict: &
             verdict.to_string(),
             String::new(),
             String::new(),
+            String::new(),
+            String::new(),
         )
         .await
         .unwrap();

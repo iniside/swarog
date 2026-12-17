@@ -32,6 +32,8 @@ async fn comment_stores_a_thread_and_emits_commented() {
                 "new".into(),
                 rev('c'),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -248,6 +250,8 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
                     side.into(),
                     revision,
                     String::new(),
+                    String::new(),
+                    String::new(),
                 )
                 .await;
             assert_eq!(result.unwrap_err().status, Status::Invalid, "{what}");
@@ -263,6 +267,8 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
                 "old".into(),
                 rev('d'),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .expect("every field at its cap");
@@ -276,6 +282,8 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
                 "src/a.rs".into(),
                 2,
                 "new".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -318,6 +326,8 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
                 "src/a.rs".into(),
                 3,
                 "both".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -380,6 +390,8 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
                 mr.id.clone(),
                 "approve".into(),
                 "Fine".into(),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await;
@@ -480,6 +492,8 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
                     String::new(),
                     String::new(),
                     String::new(),
+                    String::new(),
+                    String::new(),
                 )
                 .await
             })
@@ -529,6 +543,8 @@ async fn a_failing_append_leaves_no_comment_or_review() {
                 mr.id.clone(),
                 "approve".into(),
                 "Fine".into(),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await;
@@ -653,6 +669,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 "approve".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -671,6 +689,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 mr.id.clone(),
                 "request_changes".into(),
                 "Needs tests".into(),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await
@@ -740,6 +760,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 "request_changes".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -764,12 +786,22 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 "approve".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await;
         assert_eq!(own.unwrap_err().status, Status::Invalid, "the author's own review");
         let bad_verdict = f
             .svc
-            .review(who.clone(), mr.id.clone(), "lgtm".into(), String::new(), String::new())
+            .review(
+                who.clone(),
+                mr.id.clone(),
+                "lgtm".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
             .await;
         assert_eq!(bad_verdict.unwrap_err().status, Status::Invalid);
         let long = f
@@ -779,6 +811,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 mr.id.clone(),
                 "approve".into(),
                 "b".repeat(MAX_BODY_BYTES + 1),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await;
@@ -791,6 +825,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 "approve".into(),
                 "a\0b".into(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await;
         assert_eq!(nul.unwrap_err().status, Status::Invalid);
@@ -800,6 +836,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                 Identity::user(&stranger),
                 mr.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -813,6 +851,8 @@ async fn review_records_the_verdict_and_emits_reviewed() {
                     who.clone(),
                     mr.id.clone(),
                     "approve".into(),
+                    String::new(),
+                    String::new(),
                     String::new(),
                     String::new(),
                 )
@@ -849,6 +889,8 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 "approve".into(),
                 String::new(),
                 first_head.clone(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -873,6 +915,8 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 "approve".into(),
                 "Looks fine".into(),
                 rev('f'),
+                String::new(),
+                String::new(),
             )
             .await;
         assert_err(
@@ -934,6 +978,8 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 "approve".into(),
                 String::new(),
                 first_head.clone(),
+                String::new(),
+                String::new(),
             )
             .await;
         assert_err(old, Status::Conflict, HEAD_MOVED, "the head before the push");
@@ -945,6 +991,8 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 "request_changes".into(),
                 String::new(),
                 rev('d'),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -963,6 +1011,8 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
                 Identity::user(&max),
                 mr.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -1007,6 +1057,8 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 "request_changes".into(),
                 "Needs tests".into(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -1032,6 +1084,8 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 "request_changes".into(),
                 "Still needs tests".into(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -1042,6 +1096,8 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
                 Identity::user(&rex),
                 mr.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )

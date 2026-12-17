@@ -822,6 +822,8 @@ async fn comment_on(
             String::new(),
             String::new(),
             thread_root.to_string(),
+            String::new(),
+            String::new(),
         )
         .await
 }

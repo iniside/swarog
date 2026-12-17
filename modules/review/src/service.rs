@@ -399,6 +399,8 @@ impl User for Service {
         side: String,
         revision: String,
         thread_root: String,
+        _model: String,
+        _agent_type: String,
     ) -> Result<ReviewComment, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
@@ -502,6 +504,8 @@ impl User for Service {
         verdict: String,
         body: String,
         head: String,
+        _model: String,
+        _agent_type: String,
     ) -> Result<Reviewer, Error> {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;

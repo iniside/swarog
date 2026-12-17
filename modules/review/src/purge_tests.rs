@@ -303,6 +303,8 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
                 "approve".into(),
                 String::new(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -940,6 +942,8 @@ async fn a_write_by_a_purged_user_is_refused() {
                 Identity::user(&gone),
                 open.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )

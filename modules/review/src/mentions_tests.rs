@@ -325,6 +325,8 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
                     String::new(),
                     String::new(),
                     String::new(),
+                    String::new(),
+                    String::new(),
                 )
                 .await
             })
@@ -368,6 +370,8 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 "request_changes".into(),
                 "@Ann#0001 @Rex#0002 @Nox#0004 @Max#0003 fix".into(),
                 String::new(),
+                String::new(),
+                String::new(),
             )
             .await
             .unwrap();
@@ -376,6 +380,8 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 Identity::user(&rex),
                 mr.id.clone(),
                 "approve".into(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
             )
@@ -401,6 +407,8 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
                 mr.id.clone(),
                 "approve".into(),
                 "@Ann#0001".into(),
+                String::new(),
+                String::new(),
                 String::new(),
             )
             .await;

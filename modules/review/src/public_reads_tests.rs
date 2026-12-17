@@ -19,6 +19,8 @@ async fn changes_requested(f: &Fixture, repository: &str, author: &str, rex: &st
             "request_changes".into(),
             "needs fix".into(),
             mr.source_head.clone(),
+            String::new(),
+            String::new(),
         )
         .await
         .unwrap();
