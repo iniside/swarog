@@ -345,6 +345,8 @@ fn the_native_server_env_is_pinned() {
         ("ADMIN_COOKIE_SECURE", "0".to_string()),
         ("MAIL_PROVIDER", "log".to_string()),
         ("MAIL_FROM", "dev@localhost".to_string()),
+        ("RATE_LIMIT_RPS", "1000000".to_string()),
+        ("RATE_LIMIT_BURST", "1000000".to_string()),
         ("CLIENT_MAX_CONNS_PER_IP", "100000".to_string()),
         ("PUSH_MAX_CONNECTIONS_PER_IP", "100000".to_string()),
         ("CLIENT_RATE_LIMIT_RPS", "1000000".to_string()),

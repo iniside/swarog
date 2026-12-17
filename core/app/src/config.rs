@@ -99,11 +99,11 @@ pub struct Config {
     pub client_edge_addr: String,
     /// The DEFAULT per-IP rate limit `(rps, burst)` applied when `RATE_LIMIT_RPS` is
     /// unset. `None` (the [`Config::from_env`] default) means **opt-in/off** — a
-    /// module-hosting process (the monolith, each `*-svc`) runs behind the gateway, so
-    /// limiting there would double-count and collapse every client into the gateway's
-    /// single bucket; it stays off unless `RATE_LIMIT_RPS` is explicitly set. The
-    /// gateway front door sets `Some((20.0, 40))` via [`Config::with_rate_limit_default`]
-    /// so it is ALWAYS on (Go's `cmd/gateway-svc` values). Either way `RATE_LIMIT_RPS`
+    /// module-hosting `*-svc` runs behind the gateway, so limiting there would
+    /// double-count and collapse every client into the gateway's single bucket; it stays
+    /// off unless `RATE_LIMIT_RPS` is explicitly set. The public fronts (`cmd/gateway-svc`
+    /// and the monolith `cmd/server`) set `Some((20.0, 40))` via
+    /// [`Config::with_rate_limit_default`] so it is ALWAYS on. Either way `RATE_LIMIT_RPS`
     /// and `RATE_LIMIT_BURST` env override the effective values.
     pub rate_limit_default: Option<(f64, u32)>,
     /// How long teardown waits for in-flight QUIC work (both planes) to drain before
@@ -220,8 +220,8 @@ impl Config {
     }
 
     /// Turns per-IP rate limiting ALWAYS on with the given `(rps, burst)` default — the
-    /// gateway front door uses `20.0, 40` (Go's `cmd/gateway-svc`). Module-hosting
-    /// processes leave this unset (opt-in via `RATE_LIMIT_RPS`); `RATE_LIMIT_RPS` /
+    /// public fronts (`cmd/gateway-svc`, the monolith `cmd/server`) use `20.0, 40`.
+    /// Module-hosting `*-svc` processes leave this unset (opt-in via `RATE_LIMIT_RPS`); `RATE_LIMIT_RPS` /
     /// `RATE_LIMIT_BURST` env still override the effective values.
     pub fn with_rate_limit_default(self, rps: f64, burst: u32) -> Config {
         Config {

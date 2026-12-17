@@ -655,7 +655,9 @@ pub const DEV_PROFILE: [(&str, &str); 11] = [
 ];
 
 /// The load profile: per-IP caps and rate limits raised so the generators' one loopback address is never throttled.
-pub const LOAD_PROFILE: [(&str, &str); 10] = [
+pub const LOAD_PROFILE: [(&str, &str); 12] = [
+    ("RATE_LIMIT_RPS", LIMIT_OFF),
+    ("RATE_LIMIT_BURST", LIMIT_OFF),
     ("CLIENT_MAX_CONNS_PER_IP", PER_IP_OFF),
     ("PUSH_MAX_CONNECTIONS_PER_IP", PER_IP_OFF),
     ("CLIENT_RATE_LIMIT_RPS", LIMIT_OFF),

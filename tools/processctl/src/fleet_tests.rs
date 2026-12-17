@@ -359,6 +359,21 @@ fn proof_overlay_is_explicit_and_name_lookup_is_stable() {
     assert!(matches!(proof.service("missing"), Err(FleetError::UnknownService(_))));
 }
 
+/// The monolith rate limits per IP by default, so both flavors pin a bucket the harness cannot
+/// drain, and an ambient `RATE_LIMIT_*` cannot lower it.
+#[test]
+fn monolith_pins_a_large_rate_limit_in_both_flavors() {
+    let environment = EnvironmentSnapshot::from_values([
+        ("RATE_LIMIT_RPS".into(), "1".into()),
+        ("RATE_LIMIT_BURST".into(), "1".into()),
+    ]);
+    for flavor in [FleetFlavor::Proof, FleetFlavor::Development] {
+        let env = game_backend_monolith(&inputs(), flavor, &environment).env;
+        assert_eq!(env.get("RATE_LIMIT_RPS").map(String::as_str), Some("1000000"));
+        assert_eq!(env.get("RATE_LIMIT_BURST").map(String::as_str), Some("1000000"));
+    }
+}
+
 /// The Proof gateway-svc keeps the front-door rate splitproof reasons about even when the
 /// operator's environment carries its own `RATE_LIMIT_*`.
 #[test]

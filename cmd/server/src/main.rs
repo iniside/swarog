@@ -54,8 +54,16 @@ fn push_limits_from_env() -> anyhow::Result<gateway::PushLimits> {
     gateway::PushLimits::from_values(|name| std::env::var(name).ok())
 }
 
+/// The process config: the monolith fronts the public HTTP plane, so it rate limits per
+/// client IP by default, like `cmd/gateway-svc`; `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` override.
+fn app_config(tls: app::TlsFronts) -> app::Config {
+    app::Config::from_env().with_rate_limit_default(20.0, 40).with_tls(tls)
+}
+
 #[cfg(test)]
 mod admission_budget_tests;
+#[cfg(test)]
+mod rate_limit_default_tests;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -97,5 +105,5 @@ async fn main() -> anyhow::Result<()> {
     // No internal edge server: every provider is in-process in the monolith, so no
     // cross-module call ever crosses the mTLS edge. The client QUIC front IS wired
     // (all ops resolve Local — see `select_kind` in `modules/gateway`).
-    app::run(app::Config::from_env().with_tls(tls), mods, None, Some(client_plane)).await
+    app::run(app_config(tls), mods, None, Some(client_plane)).await
 }

@@ -246,6 +246,10 @@ pub const PROOF_GATEWAY_RATE_LIMIT_RPS: f64 = 20.0;
 /// as `RATE_LIMIT_BURST` on the `Proof` gateway-svc.
 pub const PROOF_GATEWAY_RATE_LIMIT_BURST: u32 = 40;
 
+/// The `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST` both fleet flavors pin on the monolith: its
+/// per-IP limiter is on by default and the harness drives it from one address.
+pub const MONOLITH_HARNESS_RATE_LIMIT: &str = "1000000";
+
 /// The port [`PROOF_OIDC_ISSUER`] names, for the harness to bind.
 pub fn proof_oidc_port() -> u16 {
     PROOF_OIDC_ISSUER
@@ -1225,6 +1229,10 @@ pub fn game_backend_monolith(
         ("LORE_RESOURCE_TEMPLATE", PROOF_LORE_RESOURCE_TEMPLATE.into()),
         ("LORE_ROOT_DOMAINS", PROOF_LORE_ROOT_DOMAINS.into()),
         ("LORE_LOGIN_AUDIENCE", PROOF_LORE_LOGIN_AUDIENCE.into()),
+        // The monolith rate limits per client IP by default; every harness reaches it from
+        // one loopback address, so both flavors pin a bucket no run can drain.
+        ("RATE_LIMIT_RPS", MONOLITH_HARNESS_RATE_LIMIT.into()),
+        ("RATE_LIMIT_BURST", MONOLITH_HARNESS_RATE_LIMIT.into()),
     ] { env.insert(key.into(), value); }
     let overrideable_env = MONOLITH_OVERRIDEABLE_ENV;
     for key in overrideable_env {
