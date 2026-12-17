@@ -1218,8 +1218,10 @@ pub const lorehubapi::MAX_USER_ID_BYTES: usize
 pub const lorehubapi::NO_HEAD: &str
 pub const lorehubapi::OWNER_ACTION: &str
 pub const lorehubapi::READ_ACTION: &str
+pub const lorehubapi::REVIEW_ACTION: &str
 pub const lorehubapi::STALE_LOCK_DAYS: u32
 pub const lorehubapi::UNKNOWN_BRANCH: &str
+pub const lorehubapi::WRITE_ACTION: &str
 pub trait lorehubapi::Revisions: core::marker::Send + core::marker::Sync
 pub fn lorehubapi::Revisions::branch_head<'life0, 'async_trait>(&'life0 self, alloc::string::String, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<lorehubapi::BranchHead, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn lorehubapi::Revisions::default_branch<'life0, 'async_trait>(&'life0 self, alloc::string::String) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<core::option::Option<lorehubapi::DefaultBranch>, opsapi::Error>> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
