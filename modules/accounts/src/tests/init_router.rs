@@ -82,10 +82,13 @@ async fn init_mounts_both_callbacks_outside_the_bucket_and_the_page_headers() {
         assert_eq!(discovery[field], format!("{issuer}{suffix}"), "the discovery document's {field}");
     }
     assert_eq!(discovery["issuer"], *issuer);
-    // A form-less POST reaches the handlers, so the hosted router serves both endpoints.
-    for path in ["/accounts/oidc/token", "/accounts/oidc/revoke"] {
+    // A form-less POST reaches the handlers, so the hosted router serves both endpoints; with
+    // the bucket still empty `/token` refuses before reading the form.
+    for (path, status) in [("/accounts/oidc/token", 429), ("/accounts/oidc/revoke", 400)] {
         let resp = client().post(format!("{base}{path}")).send().await.unwrap();
-        assert_eq!(resp.status(), 400, "init mounts {path}");
+        assert_eq!(resp.status(), status, "init mounts {path}");
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["error"], "invalid_request", "{path} answers the RFC 6749 error");
     }
     assert_eq!(jwks.status(), 200, "init mounts the JWKS");
     let jwks: serde_json::Value = jwks.json().await.unwrap();

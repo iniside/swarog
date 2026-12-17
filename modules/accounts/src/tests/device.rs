@@ -4,7 +4,7 @@
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN};
 
-use super::hosted_login::{client, registered, serve_default};
+use super::hosted_login::{client, registered, serve_default, serve_web};
 use super::token::{families, json, token_client};
 use super::*;
 use crate::device_codes::DevicePoll;
@@ -360,4 +360,30 @@ async fn a_poll_racing_a_reset_is_invalid_grant() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_poll_racing_a_client_delete_is_invalid_grant() {
     a_poll_racing_a_delete_is_invalid_grant(true).await;
+}
+
+/// At burst 1 a device keeps polling a pending code and the issuing request is not charged,
+/// while an unknown client at the device authorization endpoint is, and empties the bucket.
+#[tokio::test(flavor = "multi_thread")]
+async fn pending_polls_are_never_charged_and_an_unknown_client_is() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let client_id = token_client(&pool, &[DEVICE_CODE], false).await;
+    let base = serve_web(svc, "", httpmw::IpLimiter::new("accounts_device_test", 0.001, 1)).await;
+    let (device_code, _) = pair(&base, &client_id, "openid").await;
+
+    for i in 0..3 {
+        on_time(&pool, &device_code).await;
+        assert_error(poll(&base, &client_id, &device_code).await, 400, "authorization_pending", &format!("poll {i}")).await;
+    }
+    backdate(&pool, &device_code, "interval_secs = 3600").await;
+    assert_error(poll(&base, &client_id, &device_code).await, 400, "slow_down", "a poll too soon").await;
+    assert_error(poll(&base, &client_id, &device_code).await, 400, "slow_down", "slow_down is not charged").await;
+
+    let unknown = [("client_id", "t-no-such-client")];
+    assert_error(authorize(&base, &unknown).await, 401, "invalid_client", "unknown client").await;
+    assert_error(authorize(&base, &unknown).await, 429, "invalid_request", "after a failure").await;
+    assert_error(poll(&base, &client_id, &device_code).await, 429, "invalid_request", "the poll shares the bucket").await;
+
+    delete_client(&pool, &client_id).await;
 }

@@ -86,6 +86,11 @@ impl TokenBucket {
             false
         }
     }
+
+    fn would_allow_at(&self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.last).as_secs_f64();
+        (self.tokens + elapsed * self.rate).min(self.burst) >= 1.0
+    }
 }
 
 /// One client's bucket plus the last time it was seen, so the cleanup task can evict
@@ -178,6 +183,22 @@ impl IpLimiter {
         let allowed = visitor.bucket.allow_at(now);
         visitors.insert(ip, visitor);
         allowed
+    }
+
+    /// Whether [`IpLimiter::allow`] would admit `ip` now, without spending a token, creating a
+    /// bucket or refreshing its last-seen time; a caller that charges only some requests checks
+    /// this first and calls [`IpLimiter::allow`] for the ones it charges.
+    pub fn would_allow(&self, ip: IpAddr) -> bool {
+        self.would_allow_at(ip, Instant::now())
+    }
+
+    /// [`IpLimiter::would_allow`] as of `now` instead of the real clock.
+    pub fn would_allow_at(&self, ip: IpAddr, now: Instant) -> bool {
+        let visitors = self.visitors.lock().unwrap();
+        match visitors.get(&bucket_key(ip)) {
+            Some(visitor) => visitor.bucket.would_allow_at(now),
+            None => visitors.len() < self.max_visitors && self.burst >= 1.0,
+        }
     }
 
     /// Drops every bucket idle longer than [`EVICT_AFTER`] as of `now`. Split from the

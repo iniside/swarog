@@ -5,7 +5,7 @@ use accountsapi::grant_types::{AUTHORIZATION_CODE, DEVICE_CODE, REFRESH_TOKEN};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
-use super::hosted_login::{client, registered, serve_default};
+use super::hosted_login::{client, registered, serve_default, serve_web};
 use super::*;
 use crate::codes::NewCode;
 use crate::web;
@@ -577,4 +577,79 @@ async fn a_database_outage_is_503() {
     let base = serve_default(svc).await;
     let form = [("grant_type", AUTHORIZATION_CODE), ("code", "c"), ("client_id", "any")];
     assert_error(post(&base, &form, None).await, 503, "temporarily_unavailable", "outage").await;
+}
+
+fn one_try_limiter() -> Arc<httpmw::IpLimiter> {
+    httpmw::IpLimiter::new("accounts_token_test", 0.001, 1)
+}
+
+/// At burst 1 a wrong secret empties the caller's bucket, so the next request, a right one
+/// included, is 429 before the client lookup: the code stays unredeemed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_client_authentication_is_charged_and_the_next_request_refused() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let base = serve_web(svc.clone(), "", one_try_limiter()).await;
+    let client_id = token_client(&pool, &[AUTHORIZATION_CODE], true).await;
+    let (_, pid) = registered(&svc, "token-limited").await;
+    let code = issue(&svc, &client_id, &pid, "openid", None).await;
+
+    let wrong = set(exchange(&client_id, &code), "client_secret", Some("cs_wrong"));
+    assert_error(post(&base, &wrong, None).await, 401, "invalid_client", "first wrong secret").await;
+    let resp = post(&base, &wrong, None).await;
+    assert_eq!(resp.headers()["retry-after"], "1");
+    assert_error(resp, 429, "invalid_request", "second wrong secret").await;
+    let right = set(exchange(&client_id, &code), "client_secret", Some(SECRET));
+    assert_error(post(&base, &right, None).await, 429, "invalid_request", "a right secret after").await;
+    assert!(!redeemed(&pool, &code).await, "a refused request consumed the code");
+
+    cleanup_user(&pool, &pid).await;
+    delete_client(&pool, &client_id).await;
+}
+
+/// An unknown code is `invalid_grant` and charged like a wrong secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_grant_is_charged() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let base = serve_web(svc, "", one_try_limiter()).await;
+    let client_id = token_client(&pool, &[AUTHORIZATION_CODE], false).await;
+
+    let form = exchange(&client_id, "no-such-code");
+    assert_error(post(&base, &form, None).await, 400, "invalid_grant", "unknown code").await;
+    assert_error(post(&base, &form, None).await, 429, "invalid_request", "after a failed grant").await;
+
+    delete_client(&pool, &client_id).await;
+}
+
+/// Successful exchanges and refreshes take nothing from a burst-1 bucket.
+#[tokio::test(flavor = "multi_thread")]
+async fn successful_requests_are_never_charged() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, svc) = wired(&pool).await;
+    let base = serve_web(svc.clone(), "", one_try_limiter()).await;
+    let client_id = token_client(&pool, &[AUTHORIZATION_CODE, REFRESH_TOKEN], true).await;
+    let (_, pid) = registered(&svc, "token-unlimited").await;
+
+    for i in 0..3 {
+        let code = issue(&svc, &client_id, &pid, "openid", None).await;
+        let form = set(exchange(&client_id, &code), "client_secret", Some(SECRET));
+        let resp = post(&base, &form, None).await;
+        assert_eq!(resp.status(), 200, "exchange {i}");
+        let mut refresh_token = json(resp).await["refresh_token"].as_str().unwrap().to_string();
+        for j in 0..2 {
+            let form = [
+                ("grant_type", REFRESH_TOKEN),
+                ("refresh_token", refresh_token.as_str()),
+                ("client_id", client_id.as_str()),
+                ("client_secret", SECRET),
+            ];
+            let resp = post(&base, &form, None).await;
+            assert_eq!(resp.status(), 200, "exchange {i} refresh {j}");
+            refresh_token = json(resp).await["refresh_token"].as_str().unwrap().to_string();
+        }
+    }
+
+    cleanup_user(&pool, &pid).await;
+    delete_client(&pool, &client_id).await;
 }

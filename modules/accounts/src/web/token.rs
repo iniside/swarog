@@ -6,6 +6,7 @@
 //! its own for a resource server (RFC 6749 §4.4).
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use accountsapi::grant_types::{AUTHORIZATION_CODE, CLIENT_CREDENTIALS, DEVICE_CODE, REFRESH_TOKEN, TOKEN_EXCHANGE};
@@ -13,7 +14,7 @@ use accountsapi::scopes::OPENID;
 use accountsapi::TOKEN_TYPE_ACCESS;
 use authzapi::{Principal, PrincipalKind, ResourceAccess, MAX_RESOURCE_AUDIENCE_BYTES};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -68,6 +69,16 @@ pub(crate) enum TokenError {
     /// authz answered a list-only token (`authzapi::ResourceAccess::Listing`) for one resource,
     /// which it never does: `server_error`. Logged where it is answered.
     ListOnly,
+    /// The caller's sign-in bucket is empty: 429 `invalid_request`, answered before any work.
+    Limited,
+}
+
+impl TokenError {
+    /// A failed client authentication or grant, the guesses the sign-in limiter charges; a
+    /// device poll's `authorization_pending` or `slow_down` is not one.
+    pub(crate) fn charged(self) -> bool {
+        matches!(self, TokenError::InvalidClient { .. } | TokenError::InvalidGrant)
+    }
 }
 
 impl IntoResponse for TokenError {
@@ -86,6 +97,7 @@ impl IntoResponse for TokenError {
             TokenError::ExpiredToken => (StatusCode::BAD_REQUEST, "expired_token"),
             TokenError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"),
             TokenError::ListOnly => (StatusCode::INTERNAL_SERVER_ERROR, "server_error"),
+            TokenError::Limited => (StatusCode::TOO_MANY_REQUESTS, "invalid_request"),
         };
         let body = match self {
             TokenError::AccountSuspended => {
@@ -97,6 +109,9 @@ impl IntoResponse for TokenError {
         if self == (TokenError::InvalidClient { basic: true }) {
             resp.headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"accounts\""));
+        }
+        if self == TokenError::Limited {
+            resp.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
         }
         resp
     }
@@ -260,14 +275,27 @@ impl TokenResponse {
 }
 
 /// `POST /accounts/oidc/token`.
-pub(crate) async fn token(State(web): State<Arc<Web>>, headers: HeaderMap, body: Bytes) -> Response {
+pub(crate) async fn token(
+    State(web): State<Arc<Web>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if web.limiter.exhausted(peer, &headers) {
+        return TokenError::Limited.into_response();
+    }
     let answer = match parse_form(&headers, &body) {
         Some(form) => grant(&web.svc, &headers, &form).await,
         None => Err(TokenError::InvalidRequest),
     };
     match answer {
         Ok(ok) => no_store(Json(ok).into_response()),
-        Err(error) => error.into_response(),
+        Err(error) => {
+            if error.charged() {
+                web.limiter.charge(peer, &headers);
+            }
+            error.into_response()
+        }
     }
 }
 

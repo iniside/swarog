@@ -148,3 +148,19 @@ fn saturating_one_limiter_moves_only_its_own_labelled_series() {
     assert_eq!(series("http"), http_before + 1);
     assert_eq!(series("push_invoke"), push_before + 2, "and push_invoke did not move for http");
 }
+
+#[test]
+fn would_allow_peeks_without_spending_or_creating_a_bucket() {
+    let lim = IpLimiter::with_max_visitors("test", 1.0, 1, 1);
+    let who = ip(4, 4, 4, 4);
+    let t0 = Instant::now();
+    assert!(lim.would_allow_at(who, t0));
+    assert!(lim.would_allow_at(who, t0), "a peek spends nothing");
+    assert!(!lim.has_bucket(who), "a peek creates no bucket");
+    assert!(lim.allow_at(who, t0));
+    assert!(!lim.would_allow_at(who, t0), "the bucket is empty");
+    assert!(!lim.allow_at(who, t0), "and allow agrees");
+    assert!(lim.would_allow_at(who, t0 + Duration::from_secs(1)), "a second's refill");
+    assert!(!lim.would_allow_at(ip(5, 5, 5, 5), t0), "a new IP at the visitor cap, as allow refuses it");
+    assert!(!IpLimiter::new("test", 1.0, 0).would_allow_at(who, t0), "a zero burst admits nothing");
+}

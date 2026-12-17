@@ -58,13 +58,21 @@ pub(crate) async fn device_authorization(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if web.limiter.exhausted(peer, &headers) {
+        return TokenError::Limited.into_response();
+    }
     let answer = match parse_form(&headers, &body) {
         Some(form) => issue(&web, peer, &headers, &form).await,
         None => Err(TokenError::InvalidRequest),
     };
     match answer {
         Ok(ok) => no_store(Json(ok).into_response()),
-        Err(error) => error.into_response(),
+        Err(error) => {
+            if error.charged() {
+                web.limiter.charge(peer, &headers);
+            }
+            error.into_response()
+        }
     }
 }
 

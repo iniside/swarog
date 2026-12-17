@@ -83,7 +83,8 @@ pub(crate) fn session_cookie(secure: bool, token: &str) -> HeaderValue {
 }
 
 /// The one per-IP sign-in bucket: the hosted form POSTs and the JSON Epic start check it
-/// first, keyed by the client address behind `TRUSTED_PROXY_CIDRS`.
+/// first, and the OIDC token and device endpoints charge it only for a failure, keyed by the
+/// client address behind `TRUSTED_PROXY_CIDRS`.
 pub(crate) struct LoginLimiter {
     limiter: Arc<httpmw::IpLimiter>,
     trusted: Vec<ipnet::IpNet>,
@@ -101,6 +102,17 @@ impl LoginLimiter {
     /// Takes a token from the request's client bucket; `false` is answered with 429.
     pub(crate) fn allow(&self, peer: SocketAddr, headers: &HeaderMap) -> bool {
         self.limiter.allow(self.client_ip(peer, headers))
+    }
+
+    /// Whether the request's client bucket is empty, spending nothing: the OIDC token and device
+    /// endpoints answer it with 429 before any work and [`LoginLimiter::charge`] only a failure.
+    pub(crate) fn exhausted(&self, peer: SocketAddr, headers: &HeaderMap) -> bool {
+        !self.limiter.would_allow(self.client_ip(peer, headers))
+    }
+
+    /// Takes a token for a failed client authentication or grant.
+    pub(crate) fn charge(&self, peer: SocketAddr, headers: &HeaderMap) {
+        self.limiter.allow(self.client_ip(peer, headers));
     }
 }
 
