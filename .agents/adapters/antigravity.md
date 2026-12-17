@@ -15,7 +15,7 @@ Tracked in git and auto-discovered by Antigravity:
   `rust_analyzer_diagnostics`).
   - Prerequisite on the machine: `rustup component add rust-analyzer` and
     `cargo install rust-analyzer-mcp`.
-  - Never call `rust_analyzer_format` (Swarog forbids `cargo fmt` / auto-format)
+  - Never call `rust_analyzer_format` (format with `cargo fmt -p <package>` instead)
     or mutating MCP tools from read-only lanes.
 - **`hooks.json` + `hooks/pre_run_command.py`** — Antigravity `PreToolUse`
   guard on `run_command`. Reuses the pure check logic from `.claude/hooks/`

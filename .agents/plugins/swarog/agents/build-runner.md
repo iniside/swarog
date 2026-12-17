@@ -22,7 +22,7 @@ verbatim result. Never edit files, never commit, never retry failed builds/tests
    - Use `NotificationTimeoutSeconds` on long runs instead of polling.
    - **Never** poll `manage_task(Action="status")` in a loop — wait for the
      reactive completion notification.
-   - Never pass a private `CARGO_TARGET_DIR` and never run `cargo fmt`.
+   - Never pass a private `CARGO_TARGET_DIR` and never run a bare `cargo fmt` or `cargo fmt --all` (only `cargo fmt -p <package>`).
    - To wipe a stale local dev schema before a test run, call `powershell -NoProfile -File scripts/db-wipe-schema.ps1 <schema>` (never raw `$env:PGPASSWORD=...; & psql.exe ... DROP SCHEMA`).
 3. **Return compact, verbatim output:**
    - Report the exact command run and its exit code.

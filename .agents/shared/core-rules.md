@@ -180,9 +180,12 @@ a broken intermediate build.
 
 ## Tooling And Config
 
-- Never run `cargo fmt`: there is no `rustfmt.toml` and the tree is not
-  rustfmt-clean, so it rewrites untouched files. Hand-format to the
-  surrounding code, and say so in every code-writing dispatch.
+- Format with `cargo fmt -p <package>` for each package you touched: the root
+  `rustfmt.toml` (max_width 120) applies and the tree is rustfmt-clean since
+  8ae0f705 (owner, 2026-12-17). Never a bare `cargo fmt` or `cargo fmt --all`:
+  it would reformat `weles/`, which is out of scope and stays unformatted. An
+  item under `#[rustfmt::skip]` is read as source text by a test; keep its
+  shape. Say so in every code-writing dispatch.
 - Use the newest stable version of a dependency and of Postgres; migration
   cost is not a reason to pin. When a new dependency brings a newer major of
   something we use, upgrade ours instead of carrying two majors.

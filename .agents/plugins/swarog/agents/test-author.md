@@ -17,7 +17,7 @@ Write verify-gate tests, `tools/splitproof` assertions, or new test harnesses fo
   1. Assertion depends on the once-wrong line running (reverting the fix must make it fail; for new features, fail on a concrete violation).
   2. Runs on the **at-risk topology** (split-only risks like registry swap, edge dispatch, cross-process events need `tools/splitproof`, not monolith-only tests).
   3. Drives the **production path**, never a hand-rolled proxy; prove negative paths by construction where possible.
-  4. Timing-robust (explicit persisted state / paused tokio clock / `Notify`, never race a real clock), hand-formatted (never run `cargo fmt`), files ≤ 1000 lines.
+  4. Timing-robust (explicit persisted state / paused tokio clock / `Notify`, never race a real clock), formatted with `cargo fmt -p <package>` (never `--all`), files ≤ 1000 lines.
 - **Verification (`safe-verification`):** one rollout at a time on shared Postgres. Event-plane (`asyncevents`/`app`) tests self-deadlock under multi-crate runs — run separated or with `--test-threads=1`. Always delegate `cargo test`/`clippy`/`build`, `verifyctl`, and `devctl` to `build-runner` (`Model: "flash_lite"`); never read whole `output.txt` files and never poll `manage_task(Action="status")`. Report pass/fail counts + names; do not enter a fix-everything-red loop.
 - **Navigation & batching:** delegate open lookups to `code-scout` (`Model: "flash_lite"`) or use `rust_analyzer_*` MCP; batch independent `read_file`/`rg`/`edit_file` calls in parallel in ONE turn.
 

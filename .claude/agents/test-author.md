@@ -43,8 +43,8 @@ per file; plans under `docs/plans/` are exempt.
 - `docs/reference/core-failure-taxonomy.md` → class 6 `coverage-gap` /
   `false-pass` — your output is exactly what `proof-auditor` and
   `core-reviewer` will interrogate; pre-empt them.
-- **`cargo fmt` is NOT safe in this repo** — hand-format to the surrounding
-  house style; never run `cargo fmt` (it churns untouched files).
+- **Format with `cargo fmt -p <package>`** for the packages you touched; never a
+  bare `cargo fmt` or `--all` (it reformats out-of-scope `weles/`).
 
 **Before ANY `cargo test` / `devctl up` / `verifyctl`, follow the
 `safe-verification` skill** — ONE rollout at a time on the shared Postgres. Event-
@@ -66,7 +66,7 @@ named assertion in `tools/splitproof`, not by a monolith unit test.
    not a monolith-only test.
 3. Fixtures drive the **production path**, never a hand-rolled proxy that skips
    the code under test. Prove a negative branch by construction where you can.
-4. Same house-style rules as production code (no `cargo fmt`, tests in their own
+4. Same house-style rules as production code (`cargo fmt -p` only, tests in their own
    file per constraint #10, timing-robust per the timing-sensitive-tests
    doctrine — explicit persisted state / paused tokio clock / `Notify`
    happens-before, never race a real clock).

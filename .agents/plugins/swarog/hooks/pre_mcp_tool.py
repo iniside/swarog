@@ -54,7 +54,7 @@ def main():
     if target in DENIED_TOOLS:
         emit(
             "deny",
-            "core-rules.md Tooling And Config: never run rust_analyzer_format / cargo fmt in swarog.",
+            "core-rules.md Tooling And Config: never run rust_analyzer_format in swarog; format with cargo fmt -p <package>.",
         )
 
     if target in READ_ONLY_TOOLS:
