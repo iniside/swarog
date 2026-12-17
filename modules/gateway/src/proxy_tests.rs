@@ -789,3 +789,122 @@ async fn app_request_timeout_answers_a_silent_grpc_origin_with_unavailable() {
         } => {}
     }
 }
+
+// ---- request body cap ------------------------------------------------------
+
+/// An upstream that counts the calls reaching it and answers the request body's length,
+/// or `broken` when the body stream ended in an error.
+async fn spawn_counting_upstream(hits: Arc<std::sync::atomic::AtomicUsize>) -> String {
+    let app = Router::new().fallback(any(move |req: Request<Body>| {
+        let hits = hits.clone();
+        async move {
+            hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match axum::body::to_bytes(req.into_body(), usize::MAX).await {
+                Ok(bytes) => bytes.len().to_string(),
+                Err(_) => "broken".to_string(),
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("{addr}")
+}
+
+/// A body of `len` bytes in 64 KiB chunks with no length known up front.
+fn chunked_body(len: usize) -> Body {
+    let chunks: Vec<Result<Bytes, Infallible>> = (0..len)
+        .step_by(64 * 1024)
+        .map(|start| Ok(Bytes::from(vec![b'x'; (len - start).min(64 * 1024)])))
+        .collect();
+    Body::from_stream(futures::stream::iter(chunks))
+}
+
+fn post_parts(path: &str, content_length: Option<usize>) -> Parts {
+    let mut req = Request::builder().method("POST").uri(path);
+    if let Some(len) = content_length {
+        req = req.header("content-length", len.to_string());
+    }
+    req.body(()).unwrap().into_parts().0
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passthrough_body_over_cap_with_content_length_is_413_and_never_reaches_origin() {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let origin = spawn_counting_upstream(hits.clone()).await;
+    let t = table(&[("/admin", &origin)]);
+    let len = MAX_BODY_BYTES + 1;
+    let resp = t
+        .forward(post_parts("/admin/x", Some(len)), chunked_body(len), None)
+        .await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "origin never called");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passthrough_chunked_body_over_cap_is_413() {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let origin = spawn_counting_upstream(hits).await;
+    let t = table(&[("/admin", &origin)]);
+    let resp = t
+        .forward(post_parts("/admin/x", None), chunked_body(MAX_BODY_BYTES + 1), None)
+        .await;
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn passthrough_body_at_cap_reaches_origin_whole() {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let origin = spawn_counting_upstream(hits).await;
+    let t = table(&[("/admin", &origin)]);
+    for (content_length, body) in [
+        (Some(MAX_BODY_BYTES), Body::from(vec![b'x'; MAX_BODY_BYTES])),
+        (None, chunked_body(MAX_BODY_BYTES)),
+    ] {
+        let resp = t.forward(post_parts("/admin/x", content_length), body, None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 10).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes), MAX_BODY_BYTES.to_string());
+    }
+}
+
+/// The gRPC status of a response: the trailers-only head, else the trailers frame.
+async fn grpc_final_status(resp: Response) -> String {
+    if let Some(status) = grpc_status_of(resp.headers()) {
+        return status.to_string();
+    }
+    let mut body = resp.into_body();
+    while let Some(frame) = next_frame(&mut body).await {
+        if let Ok(trailers) = frame.into_trailers() {
+            return grpc_status_of(&trailers).unwrap_or("").to_string();
+        }
+    }
+    String::new()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_body_over_cap_is_resource_exhausted() {
+    let origin = spawn_h2_upstream(Upstream::Echo).await;
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (parts, _) = grpc_request(true);
+    let resp = t.forward(parts, chunked_body(MAX_BODY_BYTES + 1), None).await;
+    assert_eq!(grpc_final_status(resp).await, "8");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn grpc_content_length_over_cap_is_resource_exhausted_before_dialling() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = listener.local_addr().unwrap().to_string();
+    drop(listener);
+    let t = grpc_table(&origin, PROXY_READ_TIMEOUT);
+    let (mut parts, _) = grpc_request(true);
+    parts.headers.insert(
+        "content-length",
+        HeaderValue::from_str(&(MAX_BODY_BYTES + 1).to_string()).unwrap(),
+    );
+    let resp = t.forward(parts, Body::empty(), None).await;
+    assert_eq!(grpc_status_of(resp.headers()), Some("8"));
+}

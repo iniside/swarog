@@ -91,30 +91,33 @@ pub(crate) fn apply_http_layers(ctx: &Context, mut router: axum::Router) -> axum
 
 /// Builds the `/readyz` response: the baseline DB ping (when a pool exists) plus every
 /// contributed [`httpmw::ReadyCheck`]. All green → `200 ok`; any failure → `503` with a
-/// JSON body mapping each FAILED check's name to its error string (Go's `readyzHandler`
-/// shape, refined to named checks instead of `readiness[i]` indices). Kept as a free
+/// JSON body mapping each FAILED check's name to `"failed"` or `"timed out"`; the error
+/// text goes to the log only, never to the unauthenticated caller. Kept as a free
 /// function so it is unit-testable without a live DB (pass `None` + failing checks). Each
 /// check (the DB ping AND every contributed check) is individually bounded by `bound` —
 /// the route closure passes [`READY_CHECK_TIMEOUT`]; tests pass a short bound so a hung
 /// check fails fast instead of stalling the test suite for real wall-clock seconds.
+const READY_FAILED: &str = "failed";
+const READY_TIMED_OUT: &str = "timed out";
+
 pub(crate) async fn readyz_response(
     pool: Option<&PgPool>,
     checks: Vec<httpmw::ReadyCheck>,
     bound: std::time::Duration,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
-    let mut failures: std::collections::BTreeMap<String, String> =
+    let mut failures: std::collections::BTreeMap<String, &'static str> =
         std::collections::BTreeMap::new();
     if let Some(pool) = pool {
         match tokio::time::timeout(bound, sqlx::query("SELECT 1").execute(pool)).await {
             Ok(Ok(_)) => {}
             Ok(Err(err)) => {
                 tracing::warn!(%err, "readyz db check failed");
-                failures.insert("db".to_string(), err.to_string());
+                failures.insert("db".to_string(), READY_FAILED);
             }
             Err(_elapsed) => {
                 tracing::warn!(?bound, "readyz db check timed out");
-                failures.insert("db".to_string(), format!("timed out after {bound:?}"));
+                failures.insert("db".to_string(), READY_TIMED_OUT);
             }
         }
     }
@@ -123,10 +126,12 @@ pub(crate) async fn readyz_response(
         match tokio::time::timeout(bound, check.run()).await {
             Ok(Ok(())) => {}
             Ok(Err(err)) => {
-                failures.insert(name, err);
+                tracing::warn!(check = %name, %err, "readyz check failed");
+                failures.insert(name, READY_FAILED);
             }
             Err(_elapsed) => {
-                failures.insert(name, format!("timed out after {bound:?}"));
+                tracing::warn!(check = %name, ?bound, "readyz check timed out");
+                failures.insert(name, READY_TIMED_OUT);
             }
         }
     }

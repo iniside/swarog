@@ -17,10 +17,15 @@
 //! by frame with their trailers, `te: trailers` kept. Every failure on that route answers
 //! in gRPC's own terms — a trailers-only `grpc-status: 14` (UNAVAILABLE), never a 502 —
 //! because a gRPC client reads the status from the trailers, not the HTTP status.
+//!
+//! Both carriers cap the request body at [`MAX_BODY_BYTES`], counted as it streams: over
+//! it, HTTP answers 413 and gRPC a trailers-only `grpc-status: 8` (RESOURCE_EXHAUSTED).
 
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -32,6 +37,8 @@ use http_body::Frame;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
+
+use crate::reply::{error_response, MAX_BODY_BYTES};
 
 /// Cap on establishing the TCP+TLS connection to an origin. Hardcoded by design: a
 /// module never reads env, and nobody tunes a passthrough dial budget — threading a
@@ -178,7 +185,9 @@ impl ProxyTable {
     /// Proxies an unmatched request to its origin, or returns 404 when no prefix
     /// matches (the prior fallback behaviour). Streams the body both ways, preserves
     /// the method + headers (minus hop-by-hop), and extends `X-Forwarded-For` with the
-    /// direct peer. An upstream dial/transport failure is a 502. A gRPC route goes to
+    /// direct peer. A request body over [`MAX_BODY_BYTES`] is a 413, refused before the
+    /// origin is dialled when `Content-Length` says so. An upstream dial/transport failure
+    /// is a 502. A gRPC route goes to
     /// [`forward_grpc`](Self::forward_grpc) instead.
     pub async fn forward(&self, parts: Parts, body: Body, peer: Option<SocketAddr>) -> Response {
         let Some((_, origin, kind)) = self.route_for(parts.uri.path()) else {
@@ -186,6 +195,9 @@ impl ProxyTable {
         };
         if kind == RouteKind::Grpc {
             return self.forward_grpc(origin, parts, body, peer).await;
+        }
+        if content_length_over_cap(&parts.headers) {
+            return error_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
         }
         let path = parts.uri.path();
 
@@ -203,6 +215,8 @@ impl ProxyTable {
             headers.insert(HeaderName::from_static("x-forwarded-for"), xff);
         }
 
+        let over_cap = Arc::new(AtomicBool::new(false));
+        let body = Body::new(CappedBody::new(body, over_cap.clone()));
         let resp = self
             .client
             .request(parts.method.clone(), &url)
@@ -214,6 +228,10 @@ impl ProxyTable {
             .send()
             .await;
 
+        if over_cap.load(Ordering::Relaxed) {
+            tracing::warn!(url = %url, "gateway passthrough request body over the cap");
+            return error_response(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+        }
         match resp {
             Ok(upstream) => relay_response(upstream),
             Err(e) => {
@@ -246,6 +264,9 @@ impl ProxyTable {
             tracing::warn!(url = %url, "gateway grpc passthrough origin is not a URI");
             return grpc_unavailable("upstream address invalid");
         };
+        if content_length_over_cap(&parts.headers) {
+            return grpc_status_only(GRPC_RESOURCE_EXHAUSTED, "request body too large");
+        }
 
         let wants_trailers = parts.headers.get_all("te").iter().any(|v| {
             v.to_str().is_ok_and(|v| {
@@ -261,7 +282,8 @@ impl ProxyTable {
             headers.insert(HeaderName::from_static("x-forwarded-for"), xff);
         }
 
-        let mut req = Request::new(body);
+        let over_cap = Arc::new(AtomicBool::new(false));
+        let mut req = Request::new(Body::new(CappedBody::new(body, over_cap.clone())));
         *req.method_mut() = parts.method;
         *req.uri_mut() = uri;
         *req.version_mut() = Version::HTTP_2;
@@ -271,8 +293,12 @@ impl ProxyTable {
             Ok(Ok(upstream)) => {
                 let (mut head, incoming) = upstream.into_parts();
                 strip_hop_by_hop(&mut head.headers);
-                let relay = GrpcRelayBody::new(incoming, self.grpc_idle, url);
+                let relay = GrpcRelayBody::new(incoming, self.grpc_idle, url, over_cap);
                 Response::from_parts(head, Body::new(relay))
+            }
+            Ok(Err(_)) if over_cap.load(Ordering::Relaxed) => {
+                tracing::warn!(url = %url, "gateway grpc passthrough request body over the cap");
+                grpc_status_only(GRPC_RESOURCE_EXHAUSTED, "request body too large")
             }
             Ok(Err(e)) => {
                 tracing::warn!(url = %url, err = %e, "gateway grpc passthrough upstream failed");
@@ -293,25 +319,99 @@ impl ProxyTable {
 /// The `grpc-status` code for UNAVAILABLE.
 const GRPC_UNAVAILABLE: &str = "14";
 
-/// A trailers-only gRPC answer: HTTP 200 with `grpc-status: 14` in the one HEADERS frame
-/// that ends the stream, which is how a gRPC client reads a call that never reached its
-/// server.
+/// The `grpc-status` code for RESOURCE_EXHAUSTED, a request body over [`MAX_BODY_BYTES`].
+const GRPC_RESOURCE_EXHAUSTED: &str = "8";
+
+/// True when the request declares a `Content-Length` over [`MAX_BODY_BYTES`].
+fn content_length_over_cap(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .is_some_and(|len| len > MAX_BODY_BYTES as u64)
+}
+
+/// A request body passed through as it streams, counting its data bytes: past
+/// [`MAX_BODY_BYTES`] it sets `over_cap` and ends in an error, so the origin sees the
+/// stream break and the caller answers 413 (HTTP) or RESOURCE_EXHAUSTED (gRPC).
+struct CappedBody {
+    inner: Body,
+    seen: usize,
+    over_cap: Arc<AtomicBool>,
+}
+
+impl CappedBody {
+    fn new(inner: Body, over_cap: Arc<AtomicBool>) -> CappedBody {
+        CappedBody { inner, seen: 0, over_cap }
+    }
+}
+
+impl http_body::Body for CappedBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = self.get_mut();
+        if this.over_cap.load(Ordering::Relaxed) {
+            return Poll::Ready(Some(Err(axum::Error::new("request body too large"))));
+        }
+        match Pin::new(&mut this.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                if let Some(data) = frame.data_ref() {
+                    this.seen = this.seen.saturating_add(data.len());
+                    if this.seen > MAX_BODY_BYTES {
+                        this.over_cap.store(true, Ordering::Relaxed);
+                        return Poll::Ready(Some(Err(axum::Error::new("request body too large"))));
+                    }
+                }
+                Poll::Ready(Some(Ok(frame)))
+            }
+            other => other,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// A trailers-only gRPC answer with `grpc-status: 14`, how a gRPC client reads a call
+/// that never reached its server.
 fn grpc_unavailable(message: &'static str) -> Response {
+    grpc_status_only(GRPC_UNAVAILABLE, message)
+}
+
+/// A trailers-only gRPC answer: HTTP 200 with `code` as `grpc-status` in the one HEADERS
+/// frame that ends the stream.
+fn grpc_status_only(code: &'static str, message: &'static str) -> Response {
     let mut resp = Response::new(Body::empty());
     let headers = resp.headers_mut();
     headers.insert(
         axum::http::header::CONTENT_TYPE,
         HeaderValue::from_static("application/grpc"),
     );
-    headers.insert("grpc-status", HeaderValue::from_static(GRPC_UNAVAILABLE));
+    headers.insert("grpc-status", HeaderValue::from_static(code));
     headers.insert("grpc-message", HeaderValue::from_static(message));
     resp
 }
 
-/// The trailers frame that ends a relayed gRPC stream the origin stopped feeding.
-fn unavailable_trailers(message: &'static str) -> Frame<Bytes> {
+/// The trailers frame that ends a relayed gRPC stream the origin stopped feeding:
+/// UNAVAILABLE, or RESOURCE_EXHAUSTED when the request body went over the cap.
+fn unavailable_trailers(message: &'static str, over_cap: &AtomicBool) -> Frame<Bytes> {
+    let (code, message) = if over_cap.load(Ordering::Relaxed) {
+        (GRPC_RESOURCE_EXHAUSTED, "request body too large")
+    } else {
+        (GRPC_UNAVAILABLE, message)
+    };
     let mut trailers = HeaderMap::new();
-    trailers.insert("grpc-status", HeaderValue::from_static(GRPC_UNAVAILABLE));
+    trailers.insert("grpc-status", HeaderValue::from_static(code));
     trailers.insert("grpc-message", HeaderValue::from_static(message));
     Frame::trailers(trailers)
 }
@@ -326,16 +426,23 @@ struct GrpcRelayBody {
     deadline: Pin<Box<tokio::time::Sleep>>,
     /// For the warn line only.
     url: String,
+    over_cap: Arc<AtomicBool>,
     done: bool,
 }
 
 impl GrpcRelayBody {
-    fn new(inner: hyper::body::Incoming, idle: Duration, url: String) -> GrpcRelayBody {
+    fn new(
+        inner: hyper::body::Incoming,
+        idle: Duration,
+        url: String,
+        over_cap: Arc<AtomicBool>,
+    ) -> GrpcRelayBody {
         GrpcRelayBody {
             inner,
             idle,
             deadline: Box::pin(tokio::time::sleep(idle)),
             url,
+            over_cap,
             done: false,
         }
     }
@@ -363,7 +470,7 @@ impl http_body::Body for GrpcRelayBody {
             Poll::Ready(Some(Err(e))) => {
                 tracing::warn!(url = %this.url, err = %e, "gateway grpc passthrough stream broke");
                 this.done = true;
-                Poll::Ready(Some(Ok(unavailable_trailers("upstream stream broke"))))
+                Poll::Ready(Some(Ok(unavailable_trailers("upstream stream broke", &this.over_cap))))
             }
             Poll::Ready(None) => {
                 this.done = true;
@@ -377,7 +484,7 @@ impl http_body::Body for GrpcRelayBody {
                         "gateway grpc passthrough stream stalled"
                     );
                     this.done = true;
-                    Poll::Ready(Some(Ok(unavailable_trailers("upstream stalled"))))
+                    Poll::Ready(Some(Ok(unavailable_trailers("upstream stalled", &this.over_cap))))
                 }
                 Poll::Pending => Poll::Pending,
             },

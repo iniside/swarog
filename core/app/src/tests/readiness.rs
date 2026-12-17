@@ -27,8 +27,8 @@ async fn readyz_failure_is_503_with_named_json_body() {
     let (status, body) =
         read_response(readyz_response(None, checks, READY_CHECK_TIMEOUT).await).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    // The body maps the FAILED check's name to its error; the passing one is absent.
-    assert_eq!(body, r#"{"downstream":"peer unreachable"}"#);
+    assert_eq!(body, r#"{"downstream":"failed"}"#);
+    assert!(!body.contains("peer unreachable"), "error text leaked: {body}");
 }
 
 #[tokio::test]
@@ -42,7 +42,7 @@ async fn readyz_hung_check_times_out_fast_as_503() {
     })];
     let (status, body) = read_response(readyz_response(None, checks, bound).await).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(body, format!(r#"{{"hang":"timed out after {bound:?}"}}"#));
+    assert_eq!(body, r#"{"hang":"timed out"}"#);
 }
 
 #[tokio::test]
