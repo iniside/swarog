@@ -10,7 +10,8 @@ use lifecycle::{Module, ProcessWiring};
 /// review-svc hosts review and fills its `authz`, `lorehub` and `accounts` dependencies with
 /// `remote::Stub`s that dial authz-svc, lorehub-svc and accounts-svc over the QUIC edge:
 /// `Review::requires` declares all three and its `init` resolves the authz query, lorehub's
-/// revisions and accounts' user directory under the keys those stubs `provide`.
+/// revisions and accounts' user directory and agents (`parents_of`, which labels the actors of
+/// `review.activity`) under the keys those stubs `provide`.
 pub fn modules(wiring: &ProcessWiring) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(metrics::Metrics::new()), // core-infra: mounts GET /metrics + contributes the record layer

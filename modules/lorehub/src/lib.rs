@@ -318,7 +318,7 @@ impl Module for Lorehub {
     }
 
     /// `authz`: the catalog the kind and its resource server are declared in, and the grants on a
-    /// repository. `accounts`: the token verifier, the user directory and the client directory.
+    /// repository. `accounts`: the token verifier, the user directory, the agents (`parents_of`, for activity labels) and the client directory.
     fn requires(&self) -> Vec<String> {
         vec!["authz".into(), "accounts".into()]
     }

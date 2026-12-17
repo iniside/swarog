@@ -308,6 +308,33 @@ a draft; and, only with `review_required` on, a reviewer requested changes at th
 current approvals than required (with it off only not-open and draft block). Those two stop blocking once any counted reviewer's
 `rounds` reaches `round_limit`; an author's override at the current head lifts them too. The gate is advisory: the merge is a Lore push that review only observes.
 
+## Activity and pins
+
+`lorehub.activity` (`POST /lorehub/activity`, `lorehubapi::User::activity`) pages the `lorehub.events` rows of
+`lorehub.branch_pushed`, `lorehub.branch_created` and `lorehub.branch_deleted` as `pushed`, `branch_created` and
+`branch_deleted` events, newest first. Only repositories the caller holds `read` on now, and that are registered and
+granted, show: the readable set is the one `myLocks` uses, and an event of an unregistered repository never shows. A
+`branch_created` event with `seeded` true (a first reconcile listing branches that already existed) is left out of the
+query itself, so the limit and the cursor never count it. The page is a fixed view (branch, repository name, time, the
+newest revision's first message line, revision count), never the event's raw summary. The cursor is empty for the
+first page, else the `next` of the previous one (`<microseconds>.<event id>`, at most `MAX_CURSOR_BYTES`; a malformed
+one is Invalid); `next` is empty on the last page. `limit` 0 is Invalid and one over `MAX_ACTIVITY_LIMIT` (50) is
+clamped. The window is what the 90-day `lorehub.events` prune leaves.
+
+The actor is the verified pusher (`lorehub.events.actor`), never a revision's `committed_by` or `created_by`. It is
+resolved at read time, once per page, with `accountsapi::Agents::parents_of` and `Directory::users_by_id`: `agent`
+(`agent_of_handle` names the owner), `person` or `unknown`. `unknown` covers no actor, a `client:<id>` actor, a user
+accounts no longer knows (an agent whose owner was deleted is deleted with it), and a failed lookup; a person needs both
+lookups answered, and a failed lookup never fails the page.
+
+`pin`, `unpin` and `pinned` (`POST /lorehub/repositories/{id}/pin`, `.../unpin`, `/lorehub/pins/list`) keep
+`lorehub.pinned_repositories`, one row per user and repository that cascades with the repository row. `pin` needs `read`
+(else NotFound) and is Ok when already pinned; a user holds at most `MAX_PINS` (20), counted under a per-user advisory
+transaction lock, and a pin on a repository the caller can no longer read is dropped when the limit is reached instead of counting.
+`pinned` answers the pins the caller still reads, newest pin first, with the `list` fields and empty `actions`. On
+`user.deleted` (`lorehub.user-deleted.v1`) the delivery transaction deletes the user's pins and writes a permanent
+`lorehub.purged_users` row, after which `pin` for that id is NotFound.
+
 ## Rate limit
 
 gateway-svc's per-IP limiter is always on (20 rps, burst 40 unless `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`

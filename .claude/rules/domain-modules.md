@@ -55,7 +55,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   (`link` is `Forbidden`) and a parent's delete deletes it with its own `user.deleted`. An account is
   suspended when it, or its parent, has an `accounts.suspensions` row (`suspended_sql`, one predicate):
   every mint is `Unauthorized` `ACCOUNT_SUSPENDED` and live tokens are revoked. `accounts.agents`
-  (`accountsapi::Agents`, wire-only `parents_of`) lets tracker treat an agent as its parent. The ID token is `typ=JWT`, which the
+  (`accountsapi::Agents`, wire-only `parents_of`) lets tracker treat an agent as its parent; lorehub and review label the actors of their activity ops with it (`accountsapi::actor_labels`, `ActorKind` agent, person or unknown). The ID token is `typ=JWT`, which the
   verifiers refuse as an access token. Endpoints, errors and the Lore relying-party advice:
   `docs/reference/accounts-oidc.md`. `wallet` grants starter
   currency on `user.promoted` (and non-guest `user.registered`) when configured.
@@ -67,12 +67,12 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   unknown/expired/foreign ticket is `NotFound`, never `Forbidden`. `#[retry_safe]` on
   `delete_account` covers only the gateway→accounts internal-edge replay (the receipt
   answers it); a client re-POST is a 401 only once the gateway's next `token_state` pull
-  carries the user revocation. Eleven modules
+  carries the user revocation. Twelve modules
   (`characters`, `inventory`, `friends`, `groups`, `notifications`, `wallet`,
-  `storage`, `authz`, `review`, `tracker`, `party`) subscribe to `user.deleted` (`audit` logs it as a twelfth
+  `storage`, `authz`, `review`, `tracker`, `party`, `lorehub`) subscribe to `user.deleted` (`audit` logs it as a thirteenth
   subscriber, a sink), ten of them tombstone the user in a per-module
-  table and drain it via a five-minute `user-purge` sweep (`party`
-  purges in the delivery tx and keeps a permanent tombstone). Tracker row and open gaps:
+  table and drain it via a five-minute `user-purge` sweep (`party` and `lorehub`
+  purge in the delivery tx and keep a permanent tombstone). Tracker row and open gaps:
   `docs/roadmap/feature-tracker.md` (`accounts` self-delete),
   `docs/todo/account-deletion.md`, `docs/todo/accounts.md`.
 - **authz** — wire-only: `AuthzCatalog` (a module declares a kind and its actions, and
@@ -122,7 +122,7 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   gateway with a user token; `modules/lorehub/src/user.rs`, `members.rs`) are `list`, `create`, `delete`, `members`,
   `addMember`, `changeMember`, `removeMember` (these four need `admin` or `owner`, the `lorehubapi::ADMIN_ACTION` and `OWNER_ACTION` names tracker's link check also reads; without `read` NotFound), `protect` (`set-protected`),
   `setVisibility` (`owner`), `locks` (`read`; a repository's locks as the bridge last saw them, one branch or all), `myLocks` (the caller's locks in the repositories they read; both Unavailable without the bridge), `users` (`read`; at most 256 user ids to `{id, handle, display_name}` from one accounts lookup, unknown ids left out) and `publicList` (`auth = "none"`: the rows `LOREHUB_PUBLIC_CLIENT_ID` reads, an empty page
-  when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `create` (global `create-repo`) and `delete` (`owner`) write a `lorehub.repository_intents` row, then call
+  when unset), with `publicLocks` beside it (a repository that client reads, else NotFound). `pin` and `unpin` (`pin` needs `read`, else NotFound; Ok when already pinned; at most `MAX_PINS` = 20 per user, counted under a per-user advisory lock, and pins on repositories the caller no longer reads do not count) write `lorehub.pinned_repositories`, a row that cascades with its repository; `pinned` answers the pins the caller still reads, newest first, with the `list` fields but empty `actions`. `activity` pages the branch events of `lorehub.events` (pushed, branch created, branch deleted; a seeded creation left out) in the repositories the caller reads now, newest first by keyset cursor (`limit` 0 Invalid, over `MAX_ACTIVITY_LIMIT` = 50 clamped), each actor labelled agent (with its owner's handle), person or unknown from one `accountsapi::Agents::parents_of` and one `Directory` lookup per page; a failed lookup labels `unknown` and never fails the page, so `init` requires `Agents` as well as `Directory`. lorehub subscribes `lorehub.user-deleted.v1` to `user.deleted`: the delivery tx deletes the user's pins and writes a permanent `lorehub.purged_users` tombstone, after which `pin` for that id is NotFound. `create` (global `create-repo`) and `delete` (`owner`) write a `lorehub.repository_intents` row, then call
   loreserver with the bridge's service token; the bridge client's register or unregister then acts as that intent's
   user. The admin Access tab shows a repository's holders by name
   with their role and its actions, never a global role; Add User… / Change role… / Remove write the grant through
@@ -175,16 +175,16 @@ Per-module mechanics live in each `modules/<name>/src/lib.rs` header and the
   its last paragraph when that is at most half the limit; none for a seeded branch), `revisions_truncated` and `on_default_branch`
   (`docs/reference/lorehub.md`).
 - **review** — merge requests between two branches of a Lore repository (`modules/review`, `cmd/review-svc`,
-  schema `review`; contracts `reviewapi`, `reviewevents`). Twenty-one `#[http]` user ops (`api/review/api/src/lib.rs`) and three `auth = "none"` public twins: under
+  schema `review`; contracts `reviewapi`, `reviewevents`). Twenty-two `#[http]` user ops (`api/review/api/src/lib.rs`) and three `auth = "none"` public twins: under
   `/review/merge-requests` list, open_counts, get, create, ready, edit, set_reviewers,
   comment, resolve, review, viewed, viewed_files, close, reopen, override_review (author only, and the author must hold `write`, at the current source head,
   with the rules' `override_allowed`; posts the reason as a comment and passes the gate until the next push); under `/review/repositories/{id}/rules` rules (`read`)
   and set_rules (lorehub `admin` or `owner`, compare-and-set on `revision`), one `review.repository_rules` row per
   repository (defaults without one: review required, round limit 2, one approval, override allowed), which `get`
-  turns into `merge_allowed` and `merge_blockers`, counting only the verdicts of reviewers who hold `write` or `review` now; the repository purge deletes the row. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
+  turns into `merge_allowed` and `merge_blockers`, counting only the verdicts of reviewers who hold `write` or `review` now; the repository purge deletes the row. `list` takes `with_review_state` (false when absent), which fills `review_states` beside `items` with each row's reviewers, `approvals` and `merge_allowed` as `get` computes them (one shared gate function), at the cost of the reviewer reads and the per-reviewer authz checks; without it `list` asks authz only for `read`, and `publicList` never fills it. `activity` (`/review/activity`) pages the lifecycle events (opened, ready, reviewed, merged, closed, reopened, overridden) of merge requests in the repositories the caller reads, newest first by keyset cursor (`limit` 0 is 50, more is clamped to 50, negative is Invalid), leaves out a repository with a purge tombstone, and labels each actor like lorehub's `activity`. `list` takes `state` `open` (open and not a draft), `draft` (open drafts), `closed`, `merged` or
   empty, and its `counts` carry `draft` beside `open`. `open_counts` answers the open merge requests, drafts included, of up to
   `MAX_COUNTED_REPOSITORIES` repositories in one call and leaves out those the caller cannot read. `list` with an empty `repository` reads every repository the caller may read, filtered by `author_id` and `reviewer_id` (user ids). `edit` (author only, open only) replaces the title and description and emits `review.updated`; a comment on a line names its `side` (`old` or `new`). Every user op asks `AuthzQuery` for `read` on the repository (authz kind
-  `lorehub`); a merge request in a repository the caller cannot read is NotFound. `create` also needs `write` and `review` needs `write` or `review`, `close` and `reopen` the author or `write`, `resolve` the author, the thread's author or `write`, `set_reviewers` and `override_review` the author holding `write`, else Forbidden; `comment` and `viewed` need only `read`. The public twins `publicList`, `publicGet`, `publicTimeline` (`/review/public/merge-requests/...`, read only; only `publicGet` asks `AuthzQuery`, for `write` or `review` of each reviewer, to count their verdicts) read a repository the anonymous client `LOREHUB_PUBLIC_CLIENT_ID` reads (`Revisions::public_read`, else NotFound), clear every user id and show an unknown user as "unknown user"; `publicList` takes one `repository` (an empty one is Invalid) and has no user filters. `requires` authz, lorehub and accounts:
+  `lorehub`); a merge request in a repository the caller cannot read is NotFound. `create` also needs `write` and `review` needs `write` or `review`, `close` and `reopen` the author or `write`, `resolve` the author, the thread's author or `write`, `set_reviewers` and `override_review` the author holding `write`, else Forbidden; `comment` and `viewed` need only `read`. The public twins `publicList`, `publicGet`, `publicTimeline` (`/review/public/merge-requests/...`, read only; only `publicGet` asks `AuthzQuery`, for `write` or `review` of each reviewer, to count their verdicts) read a repository the anonymous client `LOREHUB_PUBLIC_CLIENT_ID` reads (`Revisions::public_read`, else NotFound), clear every user id and show an unknown user as "unknown user"; `publicList` takes one `repository` (an empty one is Invalid) and has no user filters. `requires` authz, lorehub and accounts (`init` takes `accountsapi::Directory` and `Agents` from it):
   `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer handles through
   `accountsapi::Directory` before its transaction opens; `create` and `set_reviewers` refuse a reviewer who holds neither
   `write` nor `review` (Invalid, as for an unknown handle). `comment` and `review` resolve `@Name#1234` mentions in the body (at most

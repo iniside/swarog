@@ -1,8 +1,16 @@
-//! Home `/`, a signed-in user's start page from the portal mockup (`UILayout/portal/index.html`): the open merge
-//! requests they are asked to review, their own open merge requests, the recent activity in the repositories they read
-//! (`lorehub.activity` and `review.activity` merged by time, filtered All / Agents / People by `?activity=`), the locks
-//! they hold and their pinned repositories (the recently pushed ones while they pin none). A visitor with no session goes
-//! to the repositories list. A panel whose read fails says so; it never fails the page.
+//! Home `/`, a signed-in user's start page from the portal mockup (`UILayout/portal/index.html`). Its panels, each read
+//! on its own:
+//! - the open merge requests they are asked to review and their own open ones: `review.list` with `with_review_state`,
+//!   whose `review_states` give the "Other reviewers" column (the caller left out) and the reviewer and merge columns;
+//! - the recent activity in the repositories they read: `lorehub.activity` and `review.activity` merged by time (the
+//!   newest `ACTIVITY_ROWS` kept, grouped by day) and filtered All / Agents / People by `?activity=`; a filter leaves out
+//!   the rows whose actor is unknown and says how many;
+//! - the locks they hold;
+//! - their pinned repositories (`lorehub.pinned`, each with an Unpin form), or, while they pin none, the repositories of
+//!   the first `lorehub.list` page by last push.
+//!
+//! A panel whose read fails says so and the page still renders. The activity panel shows the source that answered under
+//! a banner when only one of its two reads failed. A visitor with no session goes to the repositories list.
 
 use std::collections::HashMap;
 use std::sync::Arc;
