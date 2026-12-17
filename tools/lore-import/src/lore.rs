@@ -1,14 +1,14 @@
 //! The Lore side: the `Target` the import loop writes to, and its one real implementation that
 //! drives the `lore` CLI with the instance directory as its working directory.
 //!
-//! The event names and flags below are read from the Lore source (v0.15.0, serde of
+//! The event names and flags below are read from the Lore source (v0.16.0, serde of
 //! `LoreEvent`: `{"tagName": "<camelCase variant>", "data": {...}}`, one JSON object per
 //! line with the global `--json` flag). Lines marked REHEARSAL are behaviours still open that
 //! the rehearsal against a throwaway Lore repository must confirm before the tool is trusted
 //! on the real one: `history 1` on an empty branch, staging a deleted path whose directory is
 //! gone, the first push of an empty clone, empty directories.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
@@ -84,7 +84,8 @@ impl Target for LoreCli {
     fn stage(&mut self, paths: &[String], case_rename: bool) -> Result<()> {
         // The targets file lives outside the instance, so staging cannot see it.
         let file = std::env::temp_dir().join(format!("lore-import-targets-{}.txt", std::process::id()));
-        std::fs::write(&file, paths.join("\n")).with_context(|| format!("write {}", file.display()))?;
+        let body = targets_body(&self.dir, paths)?;
+        std::fs::write(&file, body).with_context(|| format!("write {}", file.display()))?;
         let file_arg = file.to_string_lossy().into_owned();
         // `--case rename` accepts a case-only rename (Lore source: FileStageCase Keep/Rename).
         let mut args = vec!["--json", "stage"];
@@ -116,6 +117,18 @@ impl Target for LoreCli {
         // REHEARSAL: whether the first push of an empty clone needs the branch named.
         self.run_ok(&["push"]).map(|_| ())
     }
+}
+
+/// The targets file body: Lore v0.16 resolves relative entries from the targets file's
+/// directory (the temp dir), so each instance-relative path is joined onto the absolute instance
+/// directory. `std::path::absolute` (not `canonicalize`) avoids `\\?\` verbatim prefixes.
+fn targets_body(dir: &Path, paths: &[String]) -> Result<String> {
+    let base = std::path::absolute(dir).with_context(|| format!("absolute {}", dir.display()))?;
+    Ok(paths
+        .iter()
+        .map(|p| base.join(p).to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// One JSON event per non-empty line; lines that are not JSON objects (plain log text) are skipped.
@@ -203,4 +216,23 @@ pub(crate) fn status_has_staged(text: &str) -> bool {
 /// ("Nothing staged for commit", lore-base error.rs).
 pub(crate) fn is_nothing_staged(text: &str) -> bool {
     text.to_ascii_lowercase().contains("nothing staged for commit")
+}
+
+#[cfg(test)]
+mod targets_tests {
+    use super::*;
+
+    #[test]
+    fn targets_lines_are_absolute_under_the_instance() {
+        let dir = Path::new("rel-instance");
+        let body = targets_body(dir, &["a/b.txt".into(), "c.txt".into()]).unwrap();
+        let base = std::path::absolute(dir).unwrap();
+        assert_eq!(body.lines().count(), 2);
+        for line in body.lines() {
+            let p = Path::new(line);
+            assert!(p.is_absolute(), "{line}");
+            assert!(p.starts_with(&base), "{line}");
+            assert!(!line.starts_with(r"\\?\"), "{line}");
+        }
+    }
 }
