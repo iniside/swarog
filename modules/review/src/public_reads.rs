@@ -85,9 +85,9 @@ impl Service {
             self.store.override_of(&id),
         )
         .map_err(internal)?;
-        let writers = self.writing_reviewers(&merge_request.repository, &reviewers).await?;
-        let approvals = approvals_at_head(&writers);
-        let merge_blockers = merge_blockers(&merge_request, &writers, &rules, &override_head);
+        let counting = self.counting_reviewers(&merge_request.repository, &reviewers).await?;
+        let approvals = approvals_at_head(&counting);
+        let merge_blockers = merge_blockers(&merge_request, &counting, &rules, &override_head);
         let (comments, next_cursor) = page(rows, limit);
         Ok(MergeRequestView {
             merge_request,
@@ -119,12 +119,12 @@ impl Service {
         Ok(TimelinePage { items, next_cursor })
     }
 
-    /// The rows of `reviewers` whose user holds `write` on `repository` now: only their verdicts and
+    /// The rows of `reviewers` whose user may review on `repository` now: only their verdicts and
     /// rounds count toward the merge gate.
-    async fn writing_reviewers(&self, repository: &str, reviewers: &[Reviewer]) -> Result<Vec<Reviewer>, Error> {
-        let checks: Vec<_> = reviewers.iter().map(|reviewer| self.may_write(&reviewer.user_id, repository)).collect();
-        let writes: Vec<bool> = futures::stream::iter(checks).buffered(MAX_REVIEWERS).try_collect().await?;
-        Ok(reviewers.iter().zip(writes).filter(|(_, writes)| *writes).map(|(reviewer, _)| reviewer.clone()).collect())
+    async fn counting_reviewers(&self, repository: &str, reviewers: &[Reviewer]) -> Result<Vec<Reviewer>, Error> {
+        let checks: Vec<_> = reviewers.iter().map(|reviewer| self.may_review(&reviewer.user_id, repository)).collect();
+        let may_review: Vec<bool> = futures::stream::iter(checks).buffered(MAX_REVIEWERS).try_collect().await?;
+        Ok(reviewers.iter().zip(may_review).filter(|(_, may)| *may).map(|(reviewer, _)| reviewer.clone()).collect())
     }
 }
 

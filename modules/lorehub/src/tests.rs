@@ -436,10 +436,21 @@ async fn the_roles_are_declared_after_the_kind_and_a_failure_retries() {
     assert_eq!(slept, vec![FIRST_BACKOFF], "the failed roles declaration was retried once");
     let calls = fake.role_calls.lock().unwrap().clone();
     let names: Vec<&str> = calls[1].2.iter().map(|role| role.name.as_str()).collect();
-    assert_eq!(names, ["viewer", "developer", "lead", "admin", "repo-creator", "public-viewer"]);
+    assert_eq!(names, ["viewer", "reviewer", "developer", "lead", "admin", "repo-creator", "public-viewer"]);
     assert_eq!((calls[1].0.as_str(), calls[1].1.as_str()), (KIND, OWNER));
     let actions = |name: &str| calls[1].2.iter().find(|role| role.name == name).unwrap().actions.clone();
     assert_eq!(actions("viewer"), ["read", "presign"]);
+    assert_eq!(actions("reviewer"), ["read", "presign", "review"], "reviewer reviews without write");
+    assert!(ACTIONS.contains(&"review"), "the catalog declares review");
+    assert_eq!(actions("developer"), ["read", "presign", "write", "review"]);
+    assert_eq!(actions("lead"), ["read", "presign", "write", "review", "push-protected"]);
+    assert_eq!(
+        actions("admin"),
+        ["read", "presign", "write", "review", "push-protected", "owner", "admin", "migrate", "obliterate", "set-protected"],
+    );
+    for role in calls[1].2.iter().filter(|role| role.actions.contains(&"write".to_string())) {
+        assert!(role.actions.contains(&"review".to_string()), "{} writes so it reviews", role.name);
+    }
     assert_eq!(actions("repo-creator"), ["create-repo"]);
     assert_eq!(actions("public-viewer"), ["read", "presign"]);
     assert!(actions("admin").contains(&"set-protected".to_string()), "admin sets a branch's protection");
@@ -477,7 +488,7 @@ fn lore_env() -> Env {
     env(&[(AUDIENCE_VAR, AUDIENCE), (RESOURCE_TEMPLATE_VAR, TEMPLATE)])
 }
 
-/// What lorehub declares with `lore_env`: the wildcard `urc-*` and the nine repository actions, never
+/// What lorehub declares with `lore_env`: the wildcard `urc-*` and the ten repository actions, never
 /// `create-repo`.
 fn lore_server() -> ResourceServer {
     ResourceServer {
@@ -496,6 +507,7 @@ fn lore_server() -> ResourceServer {
             "obliterate",
             "presign",
             "set-protected",
+            "review",
         ]
         .map(String::from)
         .to_vec(),

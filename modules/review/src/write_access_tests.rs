@@ -1,6 +1,6 @@
 //! Decisions 1 and 2 of the security hardening plan: a reader without `write` may comment and mark
 //! files viewed, but may not open, review, close, reopen or resolve, nor be named a reviewer; only a
-//! reviewer holding `write` now counts toward the merge gate; the author's override and reviewer list
+//! reviewer holding `write` or `review` now counts toward the merge gate, and `review` alone opens nothing; the author's override and reviewer list
 //! need `write` too.
 
 use super::*;
@@ -28,7 +28,7 @@ async fn a_reader_without_write_is_forbidden_each_outcome_write_and_a_writer_or_
         let review = |who: &str| {
             f.svc.review(Identity::user(who), mr.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new(), String::new())
         };
-        assert_err(review(&reader).await, Status::Forbidden, NOT_WRITER, "review by a reader");
+        assert_err(review(&reader).await, Status::Forbidden, NOT_REVIEWER, "review by a reader");
         assert!(events_of(&p, "review.reviewed", &mr.id).await.is_empty(), "a refused review emits nothing");
         review(&writer).await.expect("review by a writer");
 
@@ -117,6 +117,48 @@ async fn naming_a_reviewer_without_write_is_invalid() {
         assert_err(set, Status::Invalid, UNKNOWN_REVIEWER, "set_reviewers naming a reader");
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(ids(&view.reviewers), vec![writer.clone()], "a refused set_reviewers keeps the list");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_review_holder_is_named_and_its_verdict_counts_but_it_may_not_open_and_a_reader_may_not_review() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, vic, reader) = (user(), user(), user());
+    let p = pool.clone();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_review(&vic, &repository);
+        f.authz.grant_read(&reader, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&reader, "Rex#0002");
+        f.directory.insert(&vic, "Vic#0004");
+        f.lore.repositories.lock().unwrap().push(repository.clone());
+        f.lore.public.lock().unwrap().push(repository.clone());
+
+        let opened = create_plain(&f, &vic, &repository, &lore_id(), &target).await;
+        assert_err(opened, Status::Forbidden, NOT_WRITER, "create by a review holder");
+        assert_eq!(rows_in(&p, &repository).await, 0, "a refused create stores nothing");
+
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Vic#0004"]).await;
+        let set = set_list(&f, &author, &mr.id, &["Vic#0004", "Rex#0002"]).await;
+        assert_err(set, Status::Invalid, UNKNOWN_REVIEWER, "set_reviewers naming a reader");
+        let named = set_list(&f, &author, &mr.id, &["Vic#0004"]).await.expect("set_reviewers naming a review holder");
+        assert_eq!(ids(&named), vec![vic.clone()]);
+
+        let review = |who: &str| {
+            f.svc.review(Identity::user(who), mr.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new(), String::new())
+        };
+        assert_err(review(&reader).await, Status::Forbidden, NOT_REVIEWER, "review by a reader");
+        let none_yet = (0, false, vec!["0 of 1 required approvals at the current head".to_string()]);
+        assert_eq!(gates(&f, &author, &mr.id).await, [none_yet.clone(), none_yet.clone()], "no verdict yet");
+        review(&vic).await.expect("review by a review holder");
+        let lifted = (1, true, Vec::new());
+        assert_eq!(gates(&f, &author, &mr.id).await, [lifted.clone(), lifted], "a review holder's approval");
+        f.authz.revoke_action(&vic, &repository, lorehubapi::REVIEW_ACTION);
+        assert_eq!(gates(&f, &author, &mr.id).await, [none_yet.clone(), none_yet], "an approval by a user who lost review");
     })
     .await;
 }

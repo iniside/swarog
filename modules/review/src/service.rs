@@ -20,7 +20,7 @@ use crate::checks::{
     check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles,
     check_revision, check_revision_comments_limit, check_text, check_title_description, comment_id,
     decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit,
-    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
+    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_REVIEWER, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
     OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
@@ -428,8 +428,8 @@ impl User for Service {
         if merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::invalid("the author cannot review their own merge request"));
         }
-        if !self.may_write(&caller, &merge_request.repository).await? {
-            return Err(Error::forbidden(NOT_WRITER));
+        if !self.may_review(&caller, &merge_request.repository).await? {
+            return Err(Error::forbidden(NOT_REVIEWER));
         }
         let actor_handle = self.handle_of(&caller).await?;
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;

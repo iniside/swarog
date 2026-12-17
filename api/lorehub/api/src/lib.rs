@@ -25,6 +25,9 @@ pub const READ_ACTION: &str = "read";
 /// The action on an [`AUTHZ_KIND`] resource that allows writing to the repository.
 pub const WRITE_ACTION: &str = "write";
 
+/// The action on an [`AUTHZ_KIND`] resource that allows reviewing its merge requests without writing.
+pub const REVIEW_ACTION: &str = "review";
+
 /// The action that allows unregistering or renaming a repository, and managing its members.
 pub const OWNER_ACTION: &str = "owner";
 

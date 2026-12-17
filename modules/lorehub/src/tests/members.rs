@@ -375,7 +375,7 @@ async fn members_names_user_holders_by_handle_without_a_bridge_and_leaves_out_cl
     );
     assert_eq!(
         members.grantable,
-        strings(&["viewer", "developer", "lead", "admin"]),
+        strings(&["viewer", "reviewer", "developer", "lead", "admin"]),
         "every offered role whose actions the admin preset all holds: not {CREATOR_ROLE}, which holds create-repo; \
          never {REPO_CREATOR_ROLE} or {PUBLIC_ROLE}",
     );
@@ -384,13 +384,13 @@ async fn members_names_user_holders_by_handle_without_a_bridge_and_leaves_out_cl
 #[tokio::test]
 async fn the_grantable_roles_are_those_whose_actions_the_caller_all_holds_custom_ones_included() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("tester", &[READ]);
     t.authz.role("migrator", &[READ, "migrate"]);
     let id = managed_by(&t, "p-admin", "manager").await;
 
     let members = t.user.members(as_user("p-admin"), to_hex(&id)).await.unwrap();
-    assert_eq!(members.grantable, strings(&["viewer", "developer", "manager", "tester"]));
+    assert_eq!(members.grantable, strings(&["viewer", "reviewer", "developer", "manager", "tester"]));
     t.user.add_member(as_user("p-admin"), to_hex(&id), "Dee#0004".into(), "tester".into()).await.unwrap();
     assert_eq!(t.authz.checked(), vec![(to_hex(&id), "p-new".to_string(), None, "tester".to_string())]);
 }
@@ -398,13 +398,13 @@ async fn the_grantable_roles_are_those_whose_actions_the_caller_all_holds_custom
 #[tokio::test]
 async fn an_edited_preset_is_given_by_its_stored_actions_not_its_name() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("developer", &[READ, "presign", "write", "migrate"]);
     t.authz.role("admin", &[READ, "presign"]);
     let id = managed_by(&t, "p-admin", "manager").await;
 
     let members = t.user.members(as_user("p-admin"), to_hex(&id)).await.unwrap();
-    assert_eq!(members.grantable, strings(&["viewer", "admin", "manager"]), "developer now holds migrate, admin only reads");
+    assert_eq!(members.grantable, strings(&["viewer", "reviewer", "admin", "manager"]), "developer now holds migrate, admin only reads");
     let added = t.user.add_member(as_user("p-admin"), to_hex(&id), "Dee#0004".into(), "developer".into()).await;
     assert_refused(added, Status::Forbidden, ROLE_NOT_HELD);
     t.user.add_member(as_user("p-admin"), to_hex(&id), "Dee#0004".into(), "admin".into()).await.unwrap();
@@ -419,7 +419,7 @@ async fn global_roles_count_toward_reading_managing_and_the_actions_held() {
     t.authz.grant_globally("p-admin", "admin");
 
     let members = t.user.members(as_user("p-admin"), to_hex(&id)).await.unwrap();
-    assert_eq!(members, Members { members: Vec::new(), grantable: strings(&["viewer", "developer", "lead", "admin"]) });
+    assert_eq!(members, Members { members: Vec::new(), grantable: strings(&["viewer", "reviewer", "developer", "lead", "admin"]) });
 }
 
 #[tokio::test]
@@ -457,7 +457,7 @@ async fn another_users_unknown_or_pending_repository_is_not_found() {
 #[tokio::test]
 async fn add_member_grants_the_role_to_the_handles_user_through_the_checked_grant() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     let id = managed_by(&t, "p-admin", "manager").await;
 
     let added = t.user.add_member(as_user("p-admin"), to_hex(&id), "dee#0004".into(), "developer".into()).await.unwrap();
@@ -466,9 +466,19 @@ async fn add_member_grants_the_role_to_the_handles_user_through_the_checked_gran
 }
 
 #[tokio::test]
+async fn a_repository_admin_who_is_not_its_creator_grants_reviewer() {
+    let Some(t) = ops(&USERS).await else { return };
+    let id = managed_by(&t, "p-admin", "admin").await;
+
+    let added = t.user.add_member(as_user("p-admin"), to_hex(&id), "Dee#0004".into(), "reviewer".into()).await.unwrap();
+    assert_eq!(added, Member { user: "p-new".into(), handle: "Dee#0004".into(), role: "reviewer".into() });
+    assert_eq!(t.authz.checked(), vec![(to_hex(&id), "p-new".to_string(), None, "reviewer".to_string())]);
+}
+
+#[tokio::test]
 async fn add_member_refuses_a_role_with_an_action_the_caller_does_not_hold() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("migrator", &[READ, "migrate"]);
     let id = managed_by(&t, "p-admin", "manager").await;
 
@@ -486,7 +496,7 @@ async fn a_creator_holding_every_action_gives_every_offered_role() {
     let id = managed_by(&t, "p-admin", CREATOR_ROLE).await;
 
     let members = t.user.members(as_user("p-admin"), to_hex(&id)).await.unwrap();
-    assert_eq!(members.grantable, strings(&["viewer", "developer", "lead", "admin", CREATOR_ROLE, "tester"]));
+    assert_eq!(members.grantable, strings(&["viewer", "reviewer", "developer", "lead", "admin", CREATOR_ROLE, "tester"]));
     t.user.add_member(as_user("p-admin"), to_hex(&id), "Dee#0004".into(), "tester".into()).await.unwrap();
     t.user.add_member(as_user("p-admin"), to_hex(&id), "bob#0002".into(), CREATOR_ROLE.into()).await.unwrap();
     assert_eq!(t.authz.checked().len(), 2);
@@ -541,7 +551,7 @@ fn untouched(t: &Ops) {
 async fn change_and_remove_write_through_the_checked_grant_and_revoke_without_a_bridge() {
     let Some(t) = ops(&USERS).await else { return };
     assert!(t.user.bridge.is_none());
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     let id = managed_by(&t, "p-admin", "manager").await;
     t.authz.grant_on("p-dev", &id, "viewer");
     t.authz.grant_on("p-new", &id, "developer");
@@ -561,7 +571,7 @@ async fn change_and_remove_write_through_the_checked_grant_and_revoke_without_a_
 #[tokio::test]
 async fn change_refuses_a_new_role_with_an_action_the_caller_does_not_hold_or_not_a_role() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("migrator", &[READ, "migrate"]);
     let id = managed_by(&t, "p-admin", "manager").await;
     t.authz.grant_on("p-dev", &id, "viewer");
@@ -578,7 +588,7 @@ async fn change_refuses_a_new_role_with_an_action_the_caller_does_not_hold_or_no
 #[tokio::test]
 async fn a_member_whose_role_has_an_action_the_caller_does_not_hold_is_neither_changed_nor_removed() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("migrator", &[READ, "migrate"]);
     let id = managed_by(&t, "p-admin", "manager").await;
     t.authz.grant_on("p-lead", &id, "lead");
@@ -595,7 +605,7 @@ async fn a_member_whose_role_has_an_action_the_caller_does_not_hold_is_neither_c
 #[tokio::test]
 async fn a_member_of_a_custom_role_the_caller_holds_is_changed_and_removed() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("tester", &[READ]);
     let id = managed_by(&t, "p-admin", "manager").await;
     t.authz.grant_on("p-dev", &id, "tester");
@@ -610,7 +620,7 @@ async fn a_member_of_a_custom_role_the_caller_holds_is_changed_and_removed() {
 #[tokio::test]
 async fn a_members_edited_preset_is_judged_by_its_stored_actions() {
     let Some(t) = ops(&USERS).await else { return };
-    t.authz.role("manager", &[READ, "presign", "write", "admin"]);
+    t.authz.role("manager", &[READ, "presign", "write", "review", "admin"]);
     t.authz.role("developer", &[READ, "presign", "write", "migrate"]);
     t.authz.role("lead", &[READ, "presign"]);
     let id = managed_by(&t, "p-admin", "manager").await;

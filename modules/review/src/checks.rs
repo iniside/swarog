@@ -59,6 +59,7 @@ pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge reque
 
 /// The answer to a reader of the repository who lacks `write` there.
 pub(crate) const NOT_WRITER: &str = "only a user who may write to the repository may do this";
+pub(crate) const NOT_REVIEWER: &str = "only a user who may write to or review on the repository may do this";
 
 /// What `ready` answers for a merge request that is not a draft (Invalid).
 pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";

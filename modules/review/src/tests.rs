@@ -25,7 +25,7 @@ use testdb::test_pool;
 
 use crate::checks::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
-    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_WRITER, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
+    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_REVIEWER, NOT_WRITER, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
     REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
@@ -169,10 +169,21 @@ impl FakeAuthz {
         self.grant_action(user, Some(repository), lorehubapi::WRITE_ACTION);
     }
 
+    /// `user` holds `read` and `review` on `repository`, as lorehub's `reviewer` does.
+    fn grant_review(&self, user: &str, repository: &str) {
+        self.grant_read(user, repository);
+        self.grant_action(user, Some(repository), lorehubapi::REVIEW_ACTION);
+    }
+
     /// `user` no longer holds `write` on `repository`; its `read` stays.
     fn revoke_write(&self, user: &str, repository: &str) {
-        self.actions.lock().unwrap().retain(|(holder, on, action)| {
-            !(holder == user && on.as_deref() == Some(repository) && action == lorehubapi::WRITE_ACTION)
+        self.revoke_action(user, repository, lorehubapi::WRITE_ACTION);
+    }
+
+    /// `user` no longer holds `action` on `repository`.
+    fn revoke_action(&self, user: &str, repository: &str, action: &str) {
+        self.actions.lock().unwrap().retain(|(holder, on, held)| {
+            !(holder == user && on.as_deref() == Some(repository) && held == action)
         });
     }
 

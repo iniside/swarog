@@ -1622,12 +1622,12 @@ fn the_access_tab_declares_its_table_add_user_and_the_row_actions_and_no_authz_l
 
 #[test]
 fn the_offered_roles_are_the_presets_in_order_then_the_rest_without_repo_creator_or_public_viewer() {
-    let all = ["admin", "creator", "custom", "developer", "lead", "public-viewer", "repo-creator", "viewer"];
+    let all = ["admin", "creator", "custom", "developer", "lead", "public-viewer", "repo-creator", "reviewer", "viewer"];
     let offered: Vec<String> =
         offered(all.iter().map(|n| role_info(n, &[])).collect()).into_iter().map(|r| r.name).collect();
-    assert_eq!(offered, ["viewer", "developer", "lead", "admin", "creator", "custom"]);
+    assert_eq!(offered, ["viewer", "reviewer", "developer", "lead", "admin", "creator", "custom"]);
     let labels: Vec<String> = offered.iter().map(|n| role_label(n)).collect();
-    assert_eq!(labels, ["Viewer", "Developer", "Lead", "Admin", "Admin (creator)", "Custom"]);
+    assert_eq!(labels, ["Viewer", "Reviewer", "Developer", "Lead", "Admin", "Admin (creator)", "Custom"]);
     let roles: Vec<RoleInfo> = offered.iter().map(|n| role_info(n, &[])).collect();
     assert_eq!(chosen_role(&roles, "Admin (creator)").as_deref(), Some("creator"));
     for label in ["admin", "Repo-creator", "Public-viewer", "Owner", ""] {
@@ -1963,7 +1963,7 @@ async fn the_access_tab_lists_the_repository_holders_with_their_role_and_its_act
         shown[..4],
         [
             row("bridge", "Admin (creator)", &all),
-            row("p1", "Developer", &["read", "presign", "write"]),
+            row("p1", "Developer", &["read", "presign", "write", "review"]),
             row("p2", "Gone", &[NO_ACCESS]),
             row("q00", "Viewer", &["read", "presign"]),
         ],
@@ -2017,7 +2017,7 @@ async fn add_change_and_remove_write_the_repository_grant_through_authz_with_no_
         item: item.map(Into::into),
         ..call(action, input)
     };
-    let options = strings(&["Viewer", "Developer", "Lead", "Admin", "Admin (creator)"]);
+    let options = strings(&["Viewer", "Reviewer", "Developer", "Lead", "Admin", "Admin (creator)"]);
 
     let Then::Form(add) = admin.prepare(prep(ACCESS_ADD, entity.clone(), None)).await.unwrap() else {
         panic!("a form")
@@ -2556,7 +2556,7 @@ async fn add_repository_change_role_and_remove_write_the_users_grant_with_no_lor
         item: item.map(Into::into),
         ..call(action, input)
     };
-    let options = strings(&["Viewer", "Developer", "Lead", "Admin", "Admin (creator)"]);
+    let options = strings(&["Viewer", "Reviewer", "Developer", "Lead", "Admin", "Admin (creator)"]);
 
     let Then::Form(add) = admin.prepare(prep(USER_REPO_ADD, Some(user_ref("p1")), None)).await.unwrap() else {
         panic!("a form")

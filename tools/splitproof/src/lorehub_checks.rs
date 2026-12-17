@@ -4,7 +4,7 @@
 //! check `lorehub-catalog` is red until then. In the split the declaration is lorehub-svc's only call
 //! through its authz stub, so lorehub-svc's `/readyz` 200 is the proof that `declare_kind` crossed
 //! lorehub-svc -> authz-svc. A 200 body names no check, so `[LO1]` also reads what the declaration
-//! wrote: the kind's owner, its ten actions and its creator role. The owner and actions are
+//! wrote: the kind's owner, its eleven actions and its creator role. The owner and actions are
 //! restated here, not imported from `modules/lorehub`, so a declaration that drifts fails.
 //!
 //! Which red catches a wrong declaration depends on the database. A kind already held by the
@@ -31,7 +31,7 @@ use crate::{friends_user, pass_nonce, Ctx, Proof};
 const KIND: &str = "lorehub";
 const OWNER: &str = "lorehub";
 /// The catalog `lorehub` declares (plan decision L2), sorted.
-pub(super) const ACTIONS: [&str; 10] = [
+pub(super) const ACTIONS: [&str; 11] = [
     "admin",
     "create-repo",
     "migrate",
@@ -40,6 +40,7 @@ pub(super) const ACTIONS: [&str; 10] = [
     "presign",
     "push-protected",
     "read",
+    "review",
     "set-protected",
     "write",
 ];
@@ -85,7 +86,7 @@ async fn checks(ctx: &Ctx, pool: &PgPool, p: &mut Proof, base: &str, front: &str
             owner == OWNER && sorted(actions.clone()) == catalog() && creator.as_deref() == Some(CREATOR_ROLE)
         });
     p.check(
-        &format!("[LO1{tag}] {base} /readyz 200 (lorehub-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lorehub, owner lorehub, the ten actions, creator role {CREATOR_ROLE} (full_catalog)"),
+        &format!("[LO1{tag}] {base} /readyz 200 (lorehub-catalog green: declare_kind answered Ok) AND authz.kinds holds kind lorehub, owner lorehub, the eleven actions, creator role {CREATOR_ROLE} (full_catalog)"),
         status.is_success() && declared && role == Some(true),
         format!("readyz={status} body={body:?} kind={row:?} creator_full_catalog={role:?}"),
     );

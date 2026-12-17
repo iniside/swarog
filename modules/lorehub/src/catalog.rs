@@ -10,11 +10,11 @@ use authzapi::{AuthzCatalog, ResourceServer, RoleDecl};
 use opsapi::{Error, Status};
 
 use crate::service::{CREATE_REPO, READ, SET_PROTECTED};
-use lorehubapi::{ADMIN_ACTION, OWNER_ACTION};
+use lorehubapi::{ADMIN_ACTION, OWNER_ACTION, REVIEW_ACTION};
 
 pub(crate) const KIND: &str = lorehubapi::AUTHZ_KIND;
 pub(crate) const OWNER: &str = "lorehub";
-pub(crate) const ACTIONS: [&str; 10] = [
+pub(crate) const ACTIONS: [&str; 11] = [
     READ,
     "write",
     OWNER_ACTION,
@@ -25,18 +25,32 @@ pub(crate) const ACTIONS: [&str; 10] = [
     "presign",
     CREATE_REPO,
     SET_PROTECTED,
+    REVIEW_ACTION,
 ];
 
 /// The preset roles lorehub declares with its kind, each with the actions it holds: `viewer` reads,
-/// `developer` also writes, `lead` also pushes to protected branches, `admin` also owns, administers,
-/// migrates, obliterates and sets or clears a branch's protection. A repository's creator holds authz's own creator role instead.
-pub(crate) const PRESET_ROLES: [(&str, &[&str]); 4] = [
+/// `reviewer` also reviews merge requests without writing, `developer` reads, writes and reviews, so
+/// every role holding write also holds review, `lead` also pushes to protected branches, `admin` also owns, administers, migrates, obliterates and sets or
+/// clears a branch's protection. A repository's creator holds authz's own creator role instead.
+pub(crate) const PRESET_ROLES: [(&str, &[&str]); 5] = [
     ("viewer", &[READ, "presign"]),
-    ("developer", &[READ, "presign", "write"]),
-    ("lead", &[READ, "presign", "write", "push-protected"]),
+    ("reviewer", &[READ, "presign", REVIEW_ACTION]),
+    ("developer", &[READ, "presign", "write", REVIEW_ACTION]),
+    ("lead", &[READ, "presign", "write", REVIEW_ACTION, "push-protected"]),
     (
         "admin",
-        &[READ, "presign", "write", "push-protected", OWNER_ACTION, ADMIN_ACTION, "migrate", "obliterate", SET_PROTECTED],
+        &[
+            READ,
+            "presign",
+            "write",
+            REVIEW_ACTION,
+            "push-protected",
+            OWNER_ACTION,
+            ADMIN_ACTION,
+            "migrate",
+            "obliterate",
+            SET_PROTECTED,
+        ],
     ),
 ];
 /// The global role that only lets its holder register repositories (`create-repo`).

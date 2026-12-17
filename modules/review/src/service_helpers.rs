@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use authzapi::{Principal, PrincipalKind, Resources};
 use bus::AnyTx;
-use lorehubapi::{AUTHZ_KIND, READ_ACTION, WRITE_ACTION};
+use lorehubapi::{AUTHZ_KIND, READ_ACTION, REVIEW_ACTION, WRITE_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
 use sqlx::{Postgres, Transaction};
@@ -48,6 +48,13 @@ impl Service {
     /// Whether `caller` holds `write` on `repository`, globally or on the repository.
     pub(crate) async fn may_write(&self, caller: &str, repository: &str) -> Result<bool, Error> {
         Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == WRITE_ACTION))
+    }
+
+    /// Whether `caller` may review on `repository`: it holds `write` or `review` there, globally or
+    /// on the repository.
+    pub(crate) async fn may_review(&self, caller: &str, repository: &str) -> Result<bool, Error> {
+        let held = self.held_actions(caller, repository).await?;
+        Ok(held.iter().any(|action| action == WRITE_ACTION || action == REVIEW_ACTION))
     }
 
     /// Whether `caller` is `merge_request`'s author or holds `write` on its repository.
@@ -101,7 +108,7 @@ impl Service {
     }
 
     /// The reviewers' `(user_id, handle)` in the order named. An unknown handle, a user who
-    /// may not write to `repository`, the author's own, or one user named twice is Invalid.
+    /// may not review on `repository`, the author's own, or one user named twice is Invalid.
     pub(crate) async fn resolve_reviewers(
         &self,
         author: &str,
@@ -122,8 +129,8 @@ impl Service {
             }
             reviewers.push((summary.user_id, summary.handle));
         }
-        let writes = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_write(id, repository))).await?;
-        if writes.contains(&false) {
+        let may = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_review(id, repository))).await?;
+        if may.contains(&false) {
             return Err(Error::invalid(UNKNOWN_REVIEWER));
         }
         Ok(reviewers)
