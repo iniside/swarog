@@ -54,15 +54,20 @@ published history without explicit instruction. Push only when the user asks.
 
 Stage by explicit path (`git add <path>`), never `git add -A`, `git add .` or
 `git commit -a`: another agent may be writing to the tree. Check `git status`
-before committing and confirm every staged path belongs to this unit. After a
-`--bless-*` run, `git diff` the baselines and restore every file the change
-did not cause; a blessed contract diff nobody decided is a smuggled change.
-A baseline file the change did cause is committed whole, as generated: never
-cut a line out of it. A line from code already on `master` that its own step
-never blessed stays in, and the commit message names the commit that caused it
-(a cut line keeps the gate red, and a red gate hides the next drift). Only a
-line from uncommitted work that is not this unit's is a reason to stop and
-report instead of committing (owner, 2026-12-17).
+before committing and confirm every staged path belongs to this unit.
+Before a `--bless-*` run, `git status --porcelain -- api/ core/controlplane/`
+must list only this unit's paths: the bless reads the working tree, so another
+path there means stop and report. After the run, `git diff` the baselines;
+a blessed contract diff nobody decided is a smuggled change (owner,
+2026-12-17):
+- A line this unit caused stays.
+- An added line from code already on `master` that its own step never
+  blessed stays too, in whatever baseline file it shows up, and the commit
+  message names the commit that caused it. Never cut such a line or restore
+  such a file: that keeps the gate red, and a red gate hides the next drift.
+- A removed or changed line this unit did not cause is a breaking change
+  nobody decided (`.agents/shared/gamebackend.md` public-api rule): stop and
+  report, do not bless it.
 
 ## Commit After Every Task
 
