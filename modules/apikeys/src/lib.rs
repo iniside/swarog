@@ -36,8 +36,8 @@ use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
 use opsapi::Error;
 
-use crate::store::{KeyRow, Revoke, RoleRow, Store};
 pub use crate::store::WriteError;
+use crate::store::{KeyRow, Revoke, RoleRow, Store};
 
 /// Creates this module's OWN schema and nothing else — full logical isolation (#10).
 /// Idempotent DDL (`CREATE … IF NOT EXISTS`), fresh-boot only per the wipe policy: since
@@ -125,9 +125,10 @@ review.create,review.list,review.get,review.close,review.reopen,review.ready,\
 review.setReviewers,review.comment,review.resolve,review.review,review.viewed,\
 review.viewedFiles,review.edit,review.openCounts,review.rules,review.setRules,review.overrideReview,\
 review.byMergeRevisions,review.timeline,review.revisionComments,review.commentRevision,\
-review.publicList,review.publicGet,review.publicTimeline,\
+review.publicList,review.publicGet,review.publicTimeline,review.activity,\
 lorehub.list,lorehub.publicList,lorehub.create,lorehub.delete,lorehub.members,lorehub.addMember,lorehub.changeMember,\
 lorehub.removeMember,lorehub.protect,lorehub.setVisibility,lorehub.locks,lorehub.myLocks,lorehub.publicLocks,lorehub.users,\
+lorehub.pin,lorehub.unpin,lorehub.pinned,lorehub.activity,\
 accounts.createAgent,accounts.listAgents,accounts.disableAgent,accounts.enableAgent,\
 accounts.deleteAgent,accounts.issueAgentSession,\
 accounts.updateProfile,accounts.listSessions,accounts.revokeSession,\
@@ -145,10 +146,7 @@ tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,tra
 tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
-const DEV_SEED_ROLES: &[(&str, &str)] = &[
-    ("dev-client", DEV_CLIENT_POLICY),
-    ("dev-server", "full"),
-];
+const DEV_SEED_ROLES: &[(&str, &str)] = &[("dev-client", DEV_CLIENT_POLICY), ("dev-server", "full")];
 
 /// The well-known dev KEYS: `(name, secret, role)`. The `secret` is a KNOWN plaintext so
 /// `X-Api-Key: dev-key-client`/`dev-key-server` resolves to `sha256(secret)`. Seeded only
@@ -255,21 +253,11 @@ impl Service {
     /// Mints a key under `role`, recording the operator login `created_by`, and returns its
     /// show-once `secret` (the plaintext exists here and nowhere else after this call) plus
     /// its display `prefix`.
-    pub async fn create_key(
-        &self,
-        name: &str,
-        role: &str,
-        created_by: &str,
-    ) -> Result<(String, String), WriteError> {
+    pub async fn create_key(&self, name: &str, role: &str, created_by: &str) -> Result<(String, String), WriteError> {
         self.store.create_key(name, role, created_by).await
     }
 
-    pub(crate) async fn set_key_role(
-        &self,
-        name: &str,
-        expected_revision: i64,
-        role: &str,
-    ) -> Result<(), WriteError> {
+    pub(crate) async fn set_key_role(&self, name: &str, expected_revision: i64, role: &str) -> Result<(), WriteError> {
         self.store.set_key_role(name, expected_revision, role).await
     }
 
@@ -307,9 +295,7 @@ impl Default for ApiKeys {
 
 impl ApiKeys {
     pub fn new() -> ApiKeys {
-        ApiKeys {
-            svc: OnceLock::new(),
-        }
+        ApiKeys { svc: OnceLock::new() }
     }
 
     fn svc(&self) -> Arc<Service> {
@@ -334,9 +320,7 @@ impl Module for ApiKeys {
             .db()
             .ok_or_else(|| anyhow::anyhow!("apikeys requires a DB pool"))?
             .clone();
-        let svc = Arc::new(Service {
-            store: Store { pool },
-        });
+        let svc = Arc::new(Service { store: Store { pool } });
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("apikeys.register ran twice"))?;
@@ -349,9 +333,7 @@ impl Module for ApiKeys {
     /// Creates this module's own schema (idempotent) and, only when `APIKEYS_DEV_SEED`
     /// is EXPLICITLY truthy, upserts the well-known dev keys (self-healing).
     async fn migrate(&self, ctx: &Context) -> anyhow::Result<()> {
-        let pool = ctx
-            .db()
-            .ok_or_else(|| anyhow::anyhow!("apikeys requires a DB pool"))?;
+        let pool = ctx.db().ok_or_else(|| anyhow::anyhow!("apikeys requires a DB pool"))?;
         ddl(pool).run().await?;
 
         if dev_seed_explicitly_on() {
