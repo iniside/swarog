@@ -50,7 +50,7 @@ async fn revision_comments_round_trip_and_paginate_by_keyset() {
     let other_revision = rev('b');
     let (alice, bob) = (user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&alice, &repository);
+        f.authz.grant_write(&alice, &repository);
         f.authz.grant_read(&bob, &repository);
         f.directory.insert(&alice, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");

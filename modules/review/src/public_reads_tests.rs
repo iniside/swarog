@@ -5,7 +5,7 @@ use super::*;
 /// A public repository with a merge request by Ann and reviewer Rex's changes requested at its head.
 async fn changes_requested(f: &Fixture, repository: &str, author: &str, rex: &str) -> MergeRequest {
     for who in [author, rex] {
-        f.authz.grant_read(who, repository);
+        f.authz.grant_write(who, repository);
     }
     f.directory.insert(author, "Ann#0001");
     f.directory.insert(rex, "Rex#0002");
@@ -140,7 +140,7 @@ async fn private_and_unknown_answer_alike() {
     let repository = lore_id();
     let author = user();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_with(&f, &author, &repository, &lore_id(), 0, &[]).await;
         let unknown_mr = "0b7a1c6e-3f1d-4b8e-9a2c-000000000001".to_string();

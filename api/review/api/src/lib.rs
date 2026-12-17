@@ -5,8 +5,9 @@
 //!
 //! Every op but the `public_*` reads takes its caller `Identity` as the leading param and needs
 //! `read` on the repository (authz kind `lorehub`). A merge request in a repository the caller cannot read
-//! is [`opsapi::Status::NotFound`], never `Forbidden`; authz unreachable is
-//! [`opsapi::Status::Unavailable`].
+//! is [`opsapi::Status::NotFound`]; authz unreachable is [`opsapi::Status::Unavailable`].
+//! `create` and `review` also need `write`; `close`, `reopen` and `resolve` need the author or
+//! `write`; a reader without it gets [`opsapi::Status::Forbidden`].
 //!
 //! Ids are lowercase hex as in `lorehubapi`: a repository and a branch are [`LORE_ID_LEN`]
 //! characters, a revision is its [`REVISION_LEN`]-character signature. Merge request and
@@ -468,7 +469,8 @@ pub trait User: Send + Sync {
     /// it was unregistered after the read check.
     /// `source_branch == target_branch` is Invalid; a second open merge request
     /// for the same repository, source and target is [`opsapi::Status::Conflict`].
-    /// `reviewers` are handles; an unknown handle, a user without `read` on the
+    /// The caller needs `write` (else Forbidden).
+    /// `reviewers` are handles; an unknown handle, a user without `write` on the
     /// repository, or the caller's own, is Invalid. `draft`
     /// is `0` or `1`, anything else Invalid. Labels are set here and not editable later;
     /// [`User::edit`] changes the title and description.
@@ -509,7 +511,7 @@ pub trait User: Send + Sync {
     /// including one who added themselves by [`User::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
     /// reviewers as before is Ok, changes nothing and emits no `review.updated`. An unknown
-    /// handle, a user without `read` on the repository, the author's own, or a list naming
+    /// handle, a user without `write` on the repository, the author's own, or a list naming
     /// one handle twice is Invalid. Only an open
     /// merge request takes reviewers; a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reviewers", auth = "user", success = 200,
@@ -540,7 +542,8 @@ pub trait User: Send + Sync {
     ) -> Result<ReviewComment, Error>;
 
     /// Marks the thread started by `comment_id` resolved; resolving a resolved thread is Ok.
-    /// A reply, or a comment of another merge request, is Invalid. Only a thread of an open
+    /// A reply, or a comment of another merge request, is Invalid. The thread's author, the merge
+    /// request's author or a `write` holder may resolve; anyone else is Forbidden. Only a thread of an open
     /// merge request is resolved; a closed or merged one is [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/resolve", auth = "user", success = 204,
            path_args(merge_request_id = "id"))]
@@ -549,7 +552,7 @@ pub trait User: Send + Sync {
 
     /// Records the caller's verdict ([`VERDICT_APPROVE`] or [`VERDICT_REQUEST_CHANGES`],
     /// anything else Invalid), adding the caller as a reviewer when it is not one; the
-    /// author reviewing their own merge request is Invalid. A non-empty `body` is stored as
+    /// author reviewing their own merge request is Invalid; a caller without `write` is Forbidden. A non-empty `body` is stored as
     /// a top-level comment in the same transaction; the review then emits only
     /// `review.reviewed`, which carries the body, never `review.commented`. Only an open
     /// merge request is reviewed; a closed or merged one is [`opsapi::Status::Conflict`].
@@ -599,13 +602,13 @@ pub trait User: Send + Sync {
         limit: i64,
     ) -> Result<ViewedFilePage, Error>;
 
-    /// Closes an open merge request; anyone with `read` may. A closed or merged one is
+    /// Closes an open merge request; the author or a `write` holder may, anyone else is Forbidden. A closed or merged one is
     /// [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/close", auth = "user", success = 200,
            path_args(merge_request_id = "id"))]
     async fn close(&self, identity: Identity, merge_request_id: String) -> Result<MergeRequest, Error>;
 
-    /// Reopens a closed merge request; anyone with `read` may. An open or merged one, or a
+    /// Reopens a closed merge request; the author or a `write` holder may, anyone else is Forbidden. An open or merged one, or a
     /// second open merge request for the same source and target, is
     /// [`opsapi::Status::Conflict`].
     #[http(verb = "POST", path = "/review/merge-requests/{id}/reopen", auth = "user", success = 200,

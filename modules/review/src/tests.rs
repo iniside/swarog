@@ -25,7 +25,7 @@ use testdb::test_pool;
 
 use crate::checks::{
     cursor_over_cap, decode_cursor, decode_file_cursor, encode_cursor, encode_file_cursor, id_over_cap, resolve_limit,
-    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
+    HEAD_MOVED, MALFORMED_CURSOR, MAX_CURSOR_MICROS, MERGED_IS_FINAL, NOT_AUTHOR, NOT_A_DRAFT, NOT_CLOSED, NOT_WRITER, NOT_OPEN, NO_MERGE_REQUEST, NO_REPOSITORY, NO_THREAD, OPEN_EXISTS,
     REPLY_IS_NOT_A_THREAD, REPOSITORY_PURGING, UNKNOWN_REVIEWER, VIEWED_FULL,
 };
 use crate::{Review, Service};
@@ -58,6 +58,8 @@ mod state;
 mod schema;
 #[path = "rules_tests.rs"]
 mod rules;
+#[path = "write_access_tests.rs"]
+mod write_access;
 #[path = "override_tests.rs"]
 mod override_review;
 #[path = "revision_comments_tests.rs"]
@@ -150,6 +152,19 @@ impl FakeAuthz {
 
     fn grant_read(&self, user: &str, repository: &str) {
         self.readers.lock().unwrap().push((user.to_string(), repository.to_string()));
+    }
+
+    /// `user` holds `read` and `write` on `repository`, as lorehub's `developer` does.
+    fn grant_write(&self, user: &str, repository: &str) {
+        self.grant_read(user, repository);
+        self.grant_action(user, Some(repository), lorehubapi::WRITE_ACTION);
+    }
+
+    /// `user` no longer holds `write` on `repository`; its `read` stays.
+    fn revoke_write(&self, user: &str, repository: &str) {
+        self.actions.lock().unwrap().retain(|(holder, on, action)| {
+            !(holder == user && on.as_deref() == Some(repository) && action == lorehubapi::WRITE_ACTION)
+        });
     }
 
     fn grant_global_read(&self, user: &str) {

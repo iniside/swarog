@@ -302,15 +302,17 @@ impl Store {
             .await
     }
 
-    /// Whether `comment_id` is a reply, or `None` when it is no comment of `merge_request_id`.
+    /// Whether `comment_id` is a reply, with its author, or `None` when it is no comment of
+    /// `merge_request_id`.
     pub(crate) async fn is_reply_tx(
         &self,
         conn: &mut PgConnection,
         merge_request_id: &str,
         comment_id: &str,
-    ) -> Result<Option<bool>, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT thread_root IS NOT NULL FROM review.comments WHERE id = $1::uuid AND merge_request_id = $2::uuid",
+    ) -> Result<Option<(bool, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT thread_root IS NOT NULL, COALESCE(author_id::text, '') FROM review.comments \
+             WHERE id = $1::uuid AND merge_request_id = $2::uuid",
         )
         .bind(comment_id)
         .bind(merge_request_id)

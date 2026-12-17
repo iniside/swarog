@@ -28,6 +28,8 @@ async fn an_override_at_the_head_passes_the_gate_until_the_next_push() {
     let (author, rex, admin) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         for who in [&author, &rex, &admin] {
             f.authz.grant_read(who, &repository);
         }
@@ -89,6 +91,8 @@ async fn an_override_is_the_authors_at_the_head_where_the_rules_allow_it() {
     let (author, rex, admin) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         for who in [&author, &rex, &admin] {
             f.authz.grant_read(who, &repository);
         }

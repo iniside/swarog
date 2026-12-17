@@ -11,7 +11,7 @@ async fn list_pages_newest_first_and_filters_by_state() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mut made = Vec::new();
         for _ in 0..3 {
@@ -86,7 +86,7 @@ async fn the_draft_state_lists_and_counts_open_drafts_apart_from_open() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let first_draft = create_with(&f, &author, &repository, &target, 1, &[]).await;
         let ready = create_with(&f, &author, &repository, &target, 0, &[]).await;
@@ -125,7 +125,7 @@ async fn the_cross_list_shows_and_counts_only_readable_repositories() {
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone(), c.clone()], async move {
         for repository in [&a, &b, &c] {
-            f.authz.grant_read(&author, repository);
+            f.authz.grant_write(&author, repository);
         }
         f.authz.grant_read(&reader, &a);
         f.authz.grant_read(&reader, &b);
@@ -169,7 +169,7 @@ async fn list_filters_by_author_and_reviewer_and_counts_ignore_only_the_state() 
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for (who, handle) in [(&ann, "Ann#0001"), (&rex, "Rex#0002"), (&max, "Max#0003"), (&zed, "Zed#0004")] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
             f.directory.insert(who, handle);
         }
         let mr1 = create_with(&f, &ann, &repository, &target, 0, &["Rex#0002"]).await;
@@ -231,8 +231,8 @@ async fn the_cross_list_pages_by_keyset_across_repositories() {
     let (a, b, target) = (lore_id(), lore_id(), lore_id());
     let author = user();
     with_cleanup(&pool, vec![a.clone(), b.clone()], async move {
-        f.authz.grant_read(&author, &a);
-        f.authz.grant_read(&author, &b);
+        f.authz.grant_write(&author, &a);
+        f.authz.grant_write(&author, &b);
         f.directory.insert(&author, "Ann#0001");
         let mut made = Vec::new();
         for repository in [&a, &b, &a, &b, &a] {
@@ -282,8 +282,8 @@ async fn a_state_filter_pages_by_cursor_without_skipping_or_repeating() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone()], async move {
-        f.authz.grant_read(&author, &a);
-        f.authz.grant_read(&author, &b);
+        f.authz.grant_write(&author, &a);
+        f.authz.grant_write(&author, &b);
         f.directory.insert(&author, "Ann#0001");
         let (mut open, mut closed) = (Vec::new(), Vec::new());
         for (repository, state) in [(&a, "open"), (&a, "closed"), (&b, "open"), (&a, "open"), (&b, "closed"), (&a, "open")] {

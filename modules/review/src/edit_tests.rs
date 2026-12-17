@@ -14,8 +14,8 @@ async fn the_author_edits_title_and_description_and_one_updated_names_the_change
     let (author, named) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&named, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&named, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&named, "Max#0003");
         let mr = create_with(&f, &author, &repository, &target, 0, &["Max#0003"]).await;
@@ -51,7 +51,7 @@ async fn an_edit_with_the_stored_text_writes_and_emits_nothing() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_with(&f, &author, &repository, &target, 0, &[]).await;
         comment_on(&f, &author, &mr.id, "a thread", "").await.unwrap();
@@ -73,7 +73,7 @@ async fn edit_refuses_a_stranger_bad_text_and_a_closed_or_merged_request() {
     let (author, reader, outsider) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_read(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");
@@ -116,7 +116,7 @@ async fn a_draft_is_edited_and_its_updated_says_draft() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_with(&f, &author, &repository, &target, 1, &[]).await;
 
@@ -138,7 +138,7 @@ async fn the_stored_text_is_refused_to_a_non_author_and_on_a_closed_request() {
     let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_read(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");

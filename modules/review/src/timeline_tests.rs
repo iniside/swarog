@@ -30,7 +30,7 @@ async fn every_timeline_kind_is_recorded_in_tx() {
         let _serial = PASSES.lock().await;
         for fixture in [&f, &bad] {
             for who in [&author, &rex, &max] {
-                fixture.authz.grant_read(who, &repository);
+                fixture.authz.grant_write(who, &repository);
             }
             fixture.directory.insert(&author, "Ann#0001");
             fixture.directory.insert(&rex, "Rex#0002");
@@ -116,8 +116,8 @@ async fn idempotent_resolve_writes_only_one_resolved_row() {
     let (repository, target) = (lore_id(), lore_id());
     let (author, resolver) = (user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&resolver, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&resolver, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&resolver, "Rex#0002");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -145,7 +145,7 @@ async fn track_push_tx_writes_pushed_only_for_open_mrs_and_omits_purged_pusher()
     let p = pool.clone();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone_pusher.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&active_pusher, "Act#0002");
         f.directory.insert(&gone_pusher, "Gus#0003");
@@ -196,7 +196,7 @@ async fn timeline_keyset_pagination_and_validation() {
     let (repository, target) = (lore_id(), lore_id());
     let (author, outsider) = (user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
 
         let mr = create_with(&f, &author, &repository, &target, 1, &[]).await;
@@ -276,9 +276,9 @@ async fn user_purge_clears_timeline_actor_on_non_authored_mrs_and_cascades_autho
     let p = pool.clone();
     with_purge_cleanup(&pool, vec![repository.clone(), repo_push_only.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&author, &repo_push_only);
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&author, &repo_push_only);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&gone, "Gus#0003");
 

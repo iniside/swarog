@@ -20,7 +20,7 @@ use crate::checks::{
     check_comment_placement, check_create_bounds, check_lore_id, check_merge_revisions, check_reviewer_handles,
     check_revision, check_revision_comments_limit, check_text, check_title_description, comment_id,
     decode_cursor, decode_file_cursor, encode_file_cursor, merge_request_id, resolve_limit,
-    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
+    revision_comment_id, HEAD_MOVED, NOT_AUTHOR, NOT_A_DRAFT, NOT_WRITER, NO_REPOSITORY, OPEN_EXISTS, OVERRIDE_COMMENT_PREFIX,
     OVERRIDE_HEAD_MOVED, OVERRIDE_NOT_ALLOWED, OVERRIDE_OF_DRAFT, VIEWED_FULL,
 };
 use crate::internal;
@@ -141,6 +141,9 @@ impl User for Service {
         let generation = self.store.registration_generation(&self.store.pool, &repository).await.map_err(internal)?;
         if !self.may_read(&caller, &repository).await? {
             return Err(Error::not_found(NO_REPOSITORY));
+        }
+        if !self.may_write(&caller, &repository).await? {
+            return Err(Error::forbidden(NOT_WRITER));
         }
         let reviewers = self.resolve_reviewers(&caller, &repository, &reviewers).await?;
         let author_handle = self.handle_of(&caller).await?;
@@ -387,9 +390,13 @@ impl User for Service {
         let id = self::merge_request_id(&merge_request_id)?;
         let comment_id = self::comment_id("comment_id", &comment_id)?;
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
+        let author_or_writer = self.author_or_writer(&caller, &merge_request).await?;
         let actor_handle = self.handle_of(&caller).await?;
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
-        self.check_thread_root(&mut tx, &id, &comment_id).await?;
+        let comment_author = self.check_thread_root(&mut tx, &id, &comment_id).await?;
+        if !author_or_writer && !comment_author.eq_ignore_ascii_case(&caller) {
+            return Err(Error::forbidden(NOT_WRITER));
+        }
         if let Some(file) = self.store.resolve_tx(&mut tx, &comment_id, &caller, &actor_handle).await.map_err(internal)? {
             let detail = if file.is_empty() { comment_id.as_str() } else { file.as_str() };
             self.store
@@ -417,6 +424,9 @@ impl User for Service {
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
         if merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::invalid("the author cannot review their own merge request"));
+        }
+        if !self.may_write(&caller, &merge_request.repository).await? {
+            return Err(Error::forbidden(NOT_WRITER));
         }
         let actor_handle = self.handle_of(&caller).await?;
         let mentioned_ids = self.resolve_mentions(&caller, &merge_request.repository, &body).await?;
@@ -532,6 +542,9 @@ impl User for Service {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
+        if !self.author_or_writer(&caller, &merge_request).await? {
+            return Err(Error::forbidden(NOT_WRITER));
+        }
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_write(&merge_request, Some(&caller), &[]).await?;
@@ -561,6 +574,9 @@ impl User for Service {
         let caller = Self::caller(&identity)?;
         let id = self::merge_request_id(&merge_request_id)?;
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
+        if !self.author_or_writer(&caller, &merge_request).await? {
+            return Err(Error::forbidden(NOT_WRITER));
+        }
         let actor_handle = self.handle_of(&caller).await?;
 
         let mut tx = self.begin_in(&merge_request, STATE_CLOSED, Some(&caller), &[]).await?;

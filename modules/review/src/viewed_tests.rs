@@ -27,7 +27,7 @@ async fn viewed_marks_replaces_and_unmarks_a_file() {
     let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         mark(&f, &author, &mr.id, "src/a.rs", &rev('a'), 1).await.unwrap();
@@ -75,7 +75,7 @@ async fn a_new_mark_past_max_viewed_files_is_conflict() {
     let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_read(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -107,7 +107,7 @@ async fn viewed_files_pages_only_the_callers_marks_in_byte_order() {
     let (author, reader, stranger) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_read(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -147,7 +147,7 @@ async fn viewed_files_limit_defaults_and_clamps() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         sqlx::query(

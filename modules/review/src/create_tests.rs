@@ -10,10 +10,10 @@ async fn create_stores_the_request_and_emits_opened_in_one_transaction() {
     let (author, bob) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
-        f.authz.grant_read(&bob, &repository);
+        f.authz.grant_write(&bob, &repository);
         let mr = f
             .svc
             .create(
@@ -65,8 +65,8 @@ async fn numbers_increase_across_repositories_and_ride_every_event() {
     let p = pool.clone();
     with_cleanup(&pool, vec![first.clone(), second.clone()], async move {
         for repository in [&first, &second] {
-            f.authz.grant_read(&author, repository);
-            f.authz.grant_read(&bob, repository);
+            f.authz.grant_write(&author, repository);
+            f.authz.grant_write(&bob, repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
@@ -113,7 +113,7 @@ async fn a_failing_append_leaves_no_merge_request() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let e = create_plain(&f, &author, &repository, &source, &target).await.unwrap_err();
         assert_eq!(e.status, Status::Internal, "{}", e.msg);
@@ -131,7 +131,7 @@ async fn a_repository_the_caller_cannot_read_is_not_found() {
     let (author, stranger, admin) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_global_read(&admin);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&stranger, "Sam#0003");
@@ -164,7 +164,7 @@ async fn authz_down_or_undeclared_is_unavailable() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
         let other = lore_id();
@@ -194,7 +194,7 @@ async fn a_second_open_request_for_the_same_branches_is_conflict() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &other] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&other, "Oli#0004");
@@ -221,7 +221,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let same = create_plain(&f, &author, &repository, &source, &source).await;
         assert_err(same, Status::Invalid, "must differ", "source == target");
@@ -234,7 +234,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
             assert_err(refused, Status::Invalid, "target_branch must be", &format!("target {bad}"));
         }
 
-        // Every reviewer handle is a known reader, so only a bound can refuse them.
+        // Every reviewer handle is a known writer, so only a bound can refuse them.
         let handles: Vec<String> = (0..=MAX_REVIEWERS).map(|i| format!("Rev{i}#{i:04}")).collect();
         let long_handle = "h".repeat(MAX_HANDLE_BYTES + 1);
         let nul_handle = "a\0b#0001".to_string();
@@ -242,6 +242,7 @@ async fn malformed_ids_same_branch_and_bounds_are_invalid() {
             let reviewer = user();
             f.directory.insert(&reviewer, handle);
             f.authz.grant_global_read(&reviewer);
+            f.authz.grant_action(&reviewer, None, lorehubapi::WRITE_ACTION);
         }
         let ok_title = "t".to_string();
         let label = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<_>>();
@@ -367,10 +368,10 @@ async fn unknown_own_or_repeated_reviewer_is_invalid_and_a_down_directory_unavai
     let (author, bob) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&bob, "Bob#0002");
-        f.authz.grant_read(&bob, &repository);
+        f.authz.grant_write(&bob, &repository);
         let with = |reviewers: Vec<&str>| {
             let f = f.clone();
             let (author, repository, source, target) = (author.clone(), repository.clone(), source.clone(), target.clone());
@@ -413,7 +414,7 @@ async fn a_tombstoned_repository_or_unknown_branch_is_refused() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.lore.unknown.lock().unwrap().push(gone.clone());
         assert_err(create_plain(&f, &author, &repository, &gone, &target).await, Status::NotFound, UNKNOWN_BRANCH, "source");
@@ -439,7 +440,7 @@ async fn get_pages_comments_oldest_first() {
     let (repository, source, target) = (lore_id(), lore_id(), lore_id());
     let author = user();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
         for body in ["one", "two", "three"] {
@@ -472,7 +473,7 @@ async fn a_nul_in_a_stored_create_string_is_invalid() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let cases: [(&str, &str, Vec<String>); 3] = [
             ("a\0b", "", Vec::new()),

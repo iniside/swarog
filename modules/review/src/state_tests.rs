@@ -10,12 +10,12 @@ async fn ready_clears_a_draft_and_refuses_a_stranger_a_non_draft_and_a_closed_or
     let (author, reader, outsider, named) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.authz.grant_read(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");
         f.directory.insert(&named, "Max#0003");
-        f.authz.grant_read(&named, &repository);
+        f.authz.grant_write(&named, &repository);
         let mr = create_with(&f, &author, &repository, &target, 1, &["Max#0003"]).await;
         assert_eq!(mr.draft, 1);
 
@@ -64,7 +64,7 @@ async fn set_reviewers_replaces_the_list_and_keeps_a_staying_reviewers_state() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max, &zed] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
@@ -128,8 +128,8 @@ async fn close_and_reopen_move_the_state_and_refuse_a_merged_or_duplicate_reques
     let (author, reader, outsider) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&reader, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");
         let mr = create_plain(&f, &author, &repository, &source, &target).await.unwrap();
@@ -186,7 +186,7 @@ async fn a_merge_committed_while_a_reopen_waits_on_the_row_lock_refuses_it() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         f.svc.close(Identity::user(&author), mr.id.clone()).await.unwrap();
@@ -222,8 +222,8 @@ async fn a_failing_append_leaves_the_state_the_draft_and_the_reviewers() {
     let (author, rex) = (user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
         for f in [&good, &bad] {
-            f.authz.grant_read(&author, &repository);
-            f.authz.grant_read(&rex, &repository);
+            f.authz.grant_write(&author, &repository);
+            f.authz.grant_write(&rex, &repository);
             f.directory.insert(&author, "Ann#0001");
             f.directory.insert(&rex, "Rex#0002");
         }

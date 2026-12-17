@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use authzapi::{Principal, PrincipalKind, Resources};
 use bus::AnyTx;
-use lorehubapi::{AUTHZ_KIND, READ_ACTION};
+use lorehubapi::{AUTHZ_KIND, READ_ACTION, WRITE_ACTION};
 use opsapi::{Error, Identity};
 use reviewapi::{MergeRequest, STATE_MERGED, STATE_OPEN, TIMELINE_OPENED};
 use sqlx::{Postgres, Transaction};
@@ -43,6 +43,19 @@ impl Service {
     /// Whether `caller` holds `read` on `repository`, globally or on the repository.
     pub(crate) async fn may_read(&self, caller: &str, repository: &str) -> Result<bool, Error> {
         Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == READ_ACTION))
+    }
+
+    /// Whether `caller` holds `write` on `repository`, globally or on the repository.
+    pub(crate) async fn may_write(&self, caller: &str, repository: &str) -> Result<bool, Error> {
+        Ok(self.held_actions(caller, repository).await?.iter().any(|action| action == WRITE_ACTION))
+    }
+
+    /// Whether `caller` is `merge_request`'s author or holds `write` on its repository.
+    pub(crate) async fn author_or_writer(&self, caller: &str, merge_request: &MergeRequest) -> Result<bool, Error> {
+        if merge_request.author_id.eq_ignore_ascii_case(caller) {
+            return Ok(true);
+        }
+        self.may_write(caller, &merge_request.repository).await
     }
 
     /// Whether `reader` may read `repository`: a user's `read`, else lorehub's anonymous client's.
@@ -88,7 +101,7 @@ impl Service {
     }
 
     /// The reviewers' `(user_id, handle)` in the order named. An unknown handle, a user who
-    /// may not read `repository`, the author's own, or one user named twice is Invalid.
+    /// may not write to `repository`, the author's own, or one user named twice is Invalid.
     pub(crate) async fn resolve_reviewers(
         &self,
         author: &str,
@@ -109,8 +122,8 @@ impl Service {
             }
             reviewers.push((summary.user_id, summary.handle));
         }
-        let reads = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_read(id, repository))).await?;
-        if reads.contains(&false) {
+        let writes = futures::future::try_join_all(reviewers.iter().map(|(id, _)| self.may_write(id, repository))).await?;
+        if writes.contains(&false) {
             return Err(Error::invalid(UNKNOWN_REVIEWER));
         }
         Ok(reviewers)
@@ -210,17 +223,18 @@ impl Service {
         }
     }
 
-    /// Answers [`NO_THREAD`] unless `comment_id` is a top-level comment of `merge_request_id`.
+    /// The author of `comment_id` when it is a top-level comment of `merge_request_id`, else
+    /// [`NO_THREAD`] or [`REPLY_IS_NOT_A_THREAD`].
     pub(crate) async fn check_thread_root(
         &self,
         tx: &mut Transaction<'static, Postgres>,
         merge_request_id: &str,
         comment_id: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<String, Error> {
         match self.store.is_reply_tx(tx, merge_request_id, comment_id).await.map_err(internal)? {
             None => Err(Error::invalid(NO_THREAD)),
-            Some(true) => Err(Error::invalid(REPLY_IS_NOT_A_THREAD)),
-            Some(false) => Ok(()),
+            Some((true, _)) => Err(Error::invalid(REPLY_IS_NOT_A_THREAD)),
+            Some((false, author_id)) => Ok(author_id),
         }
     }
 

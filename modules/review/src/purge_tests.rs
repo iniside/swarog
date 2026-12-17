@@ -118,7 +118,7 @@ where
 /// A reader of `repository` with a handle.
 pub(super) fn reader(f: &Fixture, repository: &str, handle: &str) -> String {
     let id = user();
-    f.authz.grant_read(&id, repository);
+    f.authz.grant_write(&id, repository);
     f.directory.insert(&id, handle);
     id
 }
@@ -155,7 +155,7 @@ async fn an_unregister_sweeps_every_request_and_check_of_the_repository() {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
         let other = reader(&f, &repository, "Rex#0002");
-        f.authz.grant_read(&author, &kept);
+        f.authz.grant_write(&author, &kept);
         let open = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
         comment_on(&f, &other, &open.id, "looks fine", "").await.unwrap();
         mark(&f, &other, &open.id, "src/a.rs", &rev('a'), 1).await.unwrap();
@@ -207,7 +207,7 @@ async fn a_user_purge_deletes_their_requests_and_marks_and_clears_their_handles(
     let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
         let author = reader(&f, &repository, "Ann#0001");
         let theirs = create_plain(&f, &gone, &repository, &lore_id(), &target).await.unwrap();
@@ -248,7 +248,7 @@ async fn a_purged_highest_number_is_never_reused() {
     let gone = user();
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
         let author = reader(&f, &repository, "Ann#0001");
         let kept = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -277,9 +277,9 @@ async fn a_user_purge_clears_them_as_closer_and_merger() {
     let (gone, kept) = (user(), user());
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
-        f.authz.grant_read(&kept, &repository);
+        f.authz.grant_write(&kept, &repository);
         f.directory.insert(&kept, "Kim#0005");
         let author = reader(&f, &repository, "Ann#0001");
         let closed = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -366,7 +366,7 @@ async fn a_fire_deletes_at_most_its_bound() {
     with_purge_cleanup(&pool, vec![repository.clone(), theirs.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
-        f.authz.grant_read(&gone, &theirs);
+        f.authz.grant_write(&gone, &theirs);
         f.directory.insert(&gone, "Gus#0003");
         for _ in 0..3 {
             create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -409,7 +409,7 @@ async fn a_fire_clears_handles_in_at_most_its_bound_of_repositories() {
         f.directory.insert(&first, "Gus#0003");
         f.directory.insert(&second, "Ida#0004");
         for (i, repository) in repositories.iter().enumerate() {
-            f.authz.grant_read(&author, repository);
+            f.authz.grant_write(&author, repository);
             let commenter = if i < 4 { &first } else { &second };
             f.authz.grant_read(commenter, repository);
             let mr = create_plain(&f, &author, repository, &lore_id(), &target).await.unwrap();
@@ -565,9 +565,9 @@ async fn sweep_waits_without_a_cycle(holder: Holder) {
     with_purge_cleanup(&pool, vec![repository.clone()], gone.clone(), async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
-        f.authz.grant_read(&gone[0], &repository);
+        f.authz.grant_write(&gone[0], &repository);
         f.directory.insert(&gone[0], "Gus#0003");
-        f.authz.grant_read(&gone[1], &repository);
+        f.authz.grant_write(&gone[1], &repository);
         f.directory.insert(&gone[1], "Gil#0004");
         let reviewed = create_with(&f, &author, &repository, &target, 0, &["Gus#0003"]).await;
         let said = comment_on(&f, &gone[0], &reviewed.id, "from the first", "").await.unwrap();
@@ -625,7 +625,7 @@ async fn a_write_by_a_purged_user_is_refused() {
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
         let open = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
 
@@ -694,7 +694,7 @@ async fn writes_by_a_purged_user_are_refused() {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &repository, "Ann#0001");
         reader(&f, &repository, "Rex#0002");
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
         let draft = create_with(&f, &gone, &repository, &target, 1, &[]).await;
         let open = create_with(&f, &author, &repository, &target, 0, &[]).await;
@@ -752,7 +752,7 @@ async fn a_re_registered_repository_works_after_its_sweep() {
     with_purge_cleanup(&pool, vec![early.clone(), late.clone()], Vec::new(), async move {
         let _purges = PURGES.lock().await;
         let author = reader(&f, &early, "Ann#0001");
-        f.authz.grant_read(&author, &late);
+        f.authz.grant_write(&author, &late);
         let old = create_plain(&f, &author, &early, &lore_id(), &target).await.unwrap();
         create_plain(&f, &author, &late, &lore_id(), &target).await.unwrap();
 
@@ -788,9 +788,9 @@ async fn a_user_purge_clears_them_as_comment_resolver() {
     let (gone, kept) = (user(), user());
     with_purge_cleanup(&pool, vec![repository.clone()], vec![gone.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&gone, &repository);
+        f.authz.grant_write(&gone, &repository);
         f.directory.insert(&gone, "Gus#0003");
-        f.authz.grant_read(&kept, &repository);
+        f.authz.grant_write(&kept, &repository);
         f.directory.insert(&kept, "Kim#0005");
         let author = reader(&f, &repository, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();

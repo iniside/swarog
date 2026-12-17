@@ -145,6 +145,7 @@ async fn a_create_racing_an_auto_open_gets_another_number() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = AUTO_PASSES.lock().await;
         let pusher = setup(&f, &repository, Some(&default));
+        f.authz.grant_write(&pusher, &repository);
         created(&f, &p, &repository, &source, Some(&pusher)).await;
         let (outcomes, created) = tokio::join!(
             auto_pass(&f, &repository),
@@ -303,6 +304,7 @@ async fn a_branch_that_had_a_merge_request_opens_nothing() {
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _serial = AUTO_PASSES.lock().await;
         let pusher = setup(&f, &repository, Some(&default));
+        f.authz.grant_write(&pusher, &repository);
         created(&f, &p, &repository, &source, Some(&pusher)).await;
         assert_eq!(queued(&p, &repository).await.len(), 1);
         let mr = create_plain(&f, &pusher, &repository, &source, &default).await.unwrap();

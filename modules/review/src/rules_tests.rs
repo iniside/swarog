@@ -133,6 +133,9 @@ async fn the_merge_gate_follows_the_rules_and_the_verdicts_at_the_head() {
     let (author, rex, max, admin) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
+        f.authz.grant_write(&max, &repository);
         for who in [&author, &rex, &max, &admin] {
             f.authz.grant_read(who, &repository);
         }

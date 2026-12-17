@@ -22,6 +22,9 @@ pub const AUTHZ_KIND: &str = "lorehub";
 /// The action on an [`AUTHZ_KIND`] resource that allows reading the repository.
 pub const READ_ACTION: &str = "read";
 
+/// The action on an [`AUTHZ_KIND`] resource that allows writing to the repository.
+pub const WRITE_ACTION: &str = "write";
+
 /// The action that allows unregistering or renaming a repository, and managing its members.
 pub const OWNER_ACTION: &str = "owner";
 

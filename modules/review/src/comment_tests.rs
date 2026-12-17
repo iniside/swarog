@@ -10,8 +10,8 @@ async fn comment_stores_a_thread_and_emits_commented() {
     let (author, reader) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&reader, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&reader, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reader, "Rex#0002");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -81,7 +81,7 @@ async fn comment_refuses_bad_input_a_stranger_and_a_closed_or_merged_request() {
     let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&stranger, "Sam#0003");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -171,8 +171,8 @@ async fn a_tombstoned_repository_refuses_every_write_on_its_merge_request() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         let _purges = PURGES.lock().await;
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&reviewer, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&reviewer, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&reviewer, "Rex#0002");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -223,7 +223,7 @@ async fn a_close_committed_while_a_comment_waits_on_the_row_lock_refuses_it() {
     let author = user();
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
 
@@ -262,8 +262,8 @@ async fn a_failing_append_leaves_no_comment_or_review() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for f in [&good, &bad] {
-            f.authz.grant_read(&author, &repository);
-            f.authz.grant_read(&reviewer, &repository);
+            f.authz.grant_write(&author, &repository);
+            f.authz.grant_write(&reviewer, &repository);
             f.directory.insert(&author, "Ann#0001");
             f.directory.insert(&reviewer, "Rex#0002");
         }
@@ -287,7 +287,7 @@ async fn resolve_marks_a_thread_and_refuses_a_reply_or_a_foreign_comment() {
     let (author, stranger) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
+        f.authz.grant_write(&author, &repository);
         f.directory.insert(&author, "Ann#0001");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
         let other = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();
@@ -329,7 +329,7 @@ async fn review_records_the_verdict_and_emits_reviewed() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &named, &walk_in] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&named, "Rex#0002");
@@ -416,7 +416,7 @@ async fn review_records_the_head_time_and_round_of_each_verdict() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
@@ -476,7 +476,7 @@ async fn verdict_comment_persists_overwrites_and_clears_only_when_removed() {
     let (author, rex, max) = (user(), user(), user());
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
@@ -525,8 +525,8 @@ async fn resolve_sets_resolver_handle_once_and_preserves_it_on_idempotent_calls(
     let (author, rex) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&rex, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         let mr = create_plain(&f, &author, &repository, &lore_id(), &target).await.unwrap();

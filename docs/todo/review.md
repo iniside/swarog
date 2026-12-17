@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-14
+Last updated: 2026-12-17
 
 ## In progress
 
@@ -105,9 +105,9 @@ _None._
   `reviewer_ids` and `mentioned_ids` held `read` when review named them. A reviewer whose access is revoked
   later stays in `reviewer_ids` and keeps getting `review.commented` rows (title and comment text) of that
   merge request until `set_reviewers` replaces them.
-- [ ] **Naming a reviewer tells the author whether the user can read the repository**
-  `create` and `set_reviewers` answer Invalid for an unknown handle and for a user without `read` alike, but a
-  call that succeeds shows every named user holds `read`, so an author can probe who may read a repository.
+- [ ] **Naming a reviewer tells the author whether the user can write to the repository**
+  `create` and `set_reviewers` answer Invalid for an unknown handle and for a user without `write` alike, but a
+  call that succeeds shows every named user holds `write`, so an author can probe who may write to a repository.
 - [ ] **A display name with whitespace cannot be mentioned**
   A mention is `@`, then a whitespace-free run ending in `#` and four digits, so `@Some Name#1234` is not one.
 
@@ -203,8 +203,9 @@ Mockup lines are in `UILayout/portal/`, portal lines in `portal/src/templates/`.
   Mockup `merge-box-states.html:105-115`; portal `merge-request.html:118-167`. The protected-target state needs
   protection read back from Lore (`verdict_comment` quote landed in `0ef7bec4`). [Merge box states](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#merge-box-states).
 - [ ] **New merge request needs write** [C: review]
-  Owner, 2026-12-12: `review.create` requires `write` on the repository (every op asks for `read` today), and the
-  portal disables New merge request with "Needs write access" (portal `repo.html:29-31`).
+  Owner, 2026-12-12: `review.create` requires `write` on the repository (done in security-hardening step 1), and the
+  portal disables New merge request with "Needs write access"; the portal still offers it to a reader
+  (portal `repo.html:34-36`).
   [States](../design/2026-12-12-0000-lore-portal-mockup-inventory.md#states).
 - [ ] **Mentions in merge request descriptions** [C: review]
   The new merge request help says "Markdown supported." (portal `merge-request-new.html:38`); the mockup's says

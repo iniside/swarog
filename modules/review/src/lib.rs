@@ -2,10 +2,13 @@
 //! comments and viewed files. Every op asks `authzapi::AuthzQuery` for `read` on the
 //! repository (authz kind `lorehub`), and `list` without one for every repository the caller reads; a
 //! merge request in a repository the caller cannot read is NotFound and absent from every list.
+//! `create` and `review` also need `write` (Forbidden without it), `close` and `reopen` the
+//! author or `write`, `resolve` the author, the thread's author or `write`; a named reviewer
+//! must hold `write` (Invalid, like an unknown handle). `comment` and `viewed` need only `read`.
 //! The `public_*` reads ask `lorehubapi::Revisions::public_read` instead and answer no user id.
 //! `create` reads both branch heads over `lorehubapi::Revisions` and resolves reviewer
 //! handles through `accountsapi::Directory`, all before its transaction opens, and queues a source
-//! re-check in it; `reopen` makes no remote call. `lorehub.branch_pushed` keeps the source heads of
+//! re-check in it; `reopen` reads no branch head. `lorehub.branch_pushed` keeps the source heads of
 //! open and closed merge requests and queues the merge checks the worker in `merge_checks` runs.
 //! A new branch's first push naming a pusher, as lorehub marks it on `lorehub.branch_created` (not
 //! `seeded`) or `lorehub.branch_pushed` (`first_push`), queues a draft merge request into the default

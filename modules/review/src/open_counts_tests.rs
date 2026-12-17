@@ -22,7 +22,7 @@ async fn open_counts_answer_each_readable_repository_once_and_leave_out_the_rest
     let p = pool.clone();
     with_cleanup(&pool, vec![a.clone(), b.clone(), c.clone()], async move {
         for repository in [&a, &b, &c] {
-            f.authz.grant_read(&author, repository);
+            f.authz.grant_write(&author, repository);
         }
         f.authz.grant_read(&reader, &a);
         f.authz.grant_read(&reader, &b);

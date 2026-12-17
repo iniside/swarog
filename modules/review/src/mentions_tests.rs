@@ -43,10 +43,10 @@ async fn a_reviewer_who_cannot_read_the_repository_is_refused_like_an_unknown_ha
     let (author, rex, nox, zed) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
-        f.authz.grant_read(&author, &repository);
-        f.authz.grant_read(&rex, &repository);
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         // Read on another repository does not count.
-        f.authz.grant_read(&nox, &lore_id());
+        f.authz.grant_write(&nox, &lore_id());
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
         f.directory.insert(&nox, "Nox#0003");
@@ -68,14 +68,15 @@ async fn a_reviewer_who_cannot_read_the_repository_is_refused_like_an_unknown_ha
         assert_eq!(rows_in(&p, &repository).await, 0);
 
         f.authz.grant_global_read(&nox);
-        let mr = create(vec!["Rex#0002", "Nox#0003"]).await.expect("a global reader may review");
+        f.authz.grant_action(&nox, None, lorehubapi::WRITE_ACTION);
+        let mr = create(vec!["Rex#0002", "Nox#0003"]).await.expect("a global writer may review");
         let unreadable = set_list(&f, &author, &mr.id, &["Rex#0002", "Zed#0004"]).await;
         assert_err(unreadable, Status::Unavailable, "unreachable", "authz down for an added reviewer");
         let gus = user();
         f.directory.insert(&gus, "Gus#0005");
         assert_err(set_list(&f, &author, &mr.id, &["Gus#0005"]).await, Status::Invalid, UNKNOWN_REVIEWER, "a non-reader added");
         assert_eq!(events_of(&p, "review.updated", &mr.id).await.len(), 0, "a refused set emits nothing");
-        f.authz.grant_read(&gus, &repository);
+        f.authz.grant_write(&gus, &repository);
         let set = set_list(&f, &author, &mr.id, &["Gus#0005"]).await.unwrap();
         assert_eq!(ids(&set), vec![gus.clone()]);
     })
@@ -90,6 +91,8 @@ async fn commented_names_the_readable_mentions_the_reviewers_and_the_draft_flag(
     let (author, rex, max, nox) = (user(), user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         for who in [&author, &rex, &max] {
             f.authz.grant_read(who, &repository);
         }
@@ -132,6 +135,7 @@ async fn two_handles_the_directory_folds_to_one_user_name_that_user_once() {
     let (author, odos) = (user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
         for who in [&author, &odos] {
             f.authz.grant_read(who, &repository);
         }
@@ -157,7 +161,7 @@ async fn a_comment_on_a_draft_says_draft_and_names_the_reviewers() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");
@@ -182,6 +186,8 @@ async fn commented_reads_the_reviewers_and_draft_under_the_row_lock() {
     let (author, rex, max) = (user(), user(), user());
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
         for who in [&author, &rex, &max] {
             f.authz.grant_read(who, &repository);
         }
@@ -235,7 +241,7 @@ async fn reviewed_names_the_readable_mentions_of_the_review_body() {
     let p = pool.clone();
     with_cleanup(&pool, vec![repository.clone()], async move {
         for who in [&author, &rex, &max] {
-            f.authz.grant_read(who, &repository);
+            f.authz.grant_write(who, &repository);
         }
         f.directory.insert(&author, "Ann#0001");
         f.directory.insert(&rex, "Rex#0002");

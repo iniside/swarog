@@ -165,7 +165,7 @@ async fn db_now(pool: &PgPool) -> f64 {
 /// `repository`; its source re-check is still queued.
 async fn create_request(f: &Fixture, repository: &str, source: &str, target: &str) -> MergeRequest {
     let author = user();
-    f.authz.grant_read(&author, repository);
+    f.authz.grant_write(&author, repository);
     f.directory.insert(&author, "Ann#0001");
     f.lore.repositories.lock().unwrap().push(repository.to_string());
     create_plain(f, &author, repository, source, target).await.unwrap()

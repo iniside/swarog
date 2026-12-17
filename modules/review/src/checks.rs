@@ -57,6 +57,9 @@ pub(crate) const MAX_CURSOR_MICROS: i64 = 253_402_300_799_999_999;
 /// its author (Forbidden).
 pub(crate) const NOT_AUTHOR: &str = "only the author may change this merge request";
 
+/// The answer to a reader of the repository who lacks `write` there.
+pub(crate) const NOT_WRITER: &str = "only a user who may write to the repository may do this";
+
 /// What `ready` answers for a merge request that is not a draft (Invalid).
 pub(crate) const NOT_A_DRAFT: &str = "merge request is not a draft";
 
