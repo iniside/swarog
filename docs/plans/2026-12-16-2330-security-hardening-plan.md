@@ -1,5 +1,5 @@
 # Security hardening before publishing links
-Version: 3
+Version: 4
 
 Priority: now
 Area: lore
@@ -210,3 +210,11 @@ host's public address: Caddy's global `servers { trusted_proxies static 159.69.1
 rps, count loreserver's calls into Swarog per second from the journal; raise `RATE_LIMIT_RPS` if one address sustains
 more than 10. Check: a portal page, Lore clone/push and `tracker list` work, 50 fast requests from one outside IP get
 429s, `/readyz` on 127.0.0.1 shows no error text, admins sign in again.
+
+## Errata
+
+- 2026-12-17, Step 7 (SWG-150): Decision 8 and the Context admin bullet say the reveal is keyed by the session token.
+  It is not: `admin.reveals.token` is its own one-shot token carried in `?reveal=`. Step 7 stores that key as a SHA-256
+  digest; the reveal stays unbound to the operator session (SWG-171).
+- 2026-12-17, Step 2 (SWG-143): Decision 2 assumed at most `MAX_REVIEWERS` reviewer rows; walk-in reviewers are
+  uncounted, so the write checks run at most 16 at a time instead (SWG-163).
