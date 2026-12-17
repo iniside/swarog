@@ -143,8 +143,8 @@ impl AuthzAdmin {
     }
 
     /// The user a filter value names: a user id as given, a handle through the directory;
-    /// `None` for a handle no user has. An id is not looked up, so a deleted user's rows,
-    /// which answer until the sweep, stay reachable after accounts forgets the handle.
+    /// `None` for a handle no user has. An id is not looked up, so a deleted user's rows stay
+    /// reachable until the sweep after accounts forgets the handle.
     async fn user(&self, value: &str) -> Result<Option<Principal>, Error> {
         let id = match canonical_user_id(value) {
             Some(id) => Some(id),

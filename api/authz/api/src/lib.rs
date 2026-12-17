@@ -530,7 +530,7 @@ pub trait AuthzQuery: Send + Sync {
 
     /// The resources of `kind` on which `principal` holds `action`: [`Resources::All`] when
     /// its global role holds it, else one page of resources. An action outside the kind's
-    /// catalog is Invalid [`UNKNOWN_ACTION`]. A deleted principal's answer stands until the purge sweep.
+    /// catalog is Invalid [`UNKNOWN_ACTION`]. A deleted user or client holds no resources.
     #[retry_safe]
     async fn resources_for(
         &self,

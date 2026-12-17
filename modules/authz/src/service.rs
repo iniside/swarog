@@ -365,7 +365,7 @@ pub(crate) struct GrantsPage {
 }
 
 /// [`AuthzQuery::actions`]' answer with the role behind each half, and whether the principal
-/// is a user authz has recorded as deleted, whose rows answer until the sweep.
+/// is a user authz has recorded as deleted, which holds nothing while its rows await the sweep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Explanation {
     pub(crate) global: Option<HeldRole>,
