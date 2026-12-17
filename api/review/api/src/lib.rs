@@ -274,6 +274,13 @@ pub struct Reviewer {
     /// The comment body submitted with the latest verdict, empty when none was given.
     #[serde(default)]
     pub verdict_comment: String,
+    /// The model slug declared with the reviewer's latest verdict ([`TIMELINE_REVIEWED`] event);
+    /// empty while `state` is [`REVIEWER_REQUESTED`] or when that verdict declared none.
+    #[serde(default)]
+    pub model: String,
+    /// The agent type declared with the same verdict as `model`, empty under the same rule.
+    #[serde(default)]
+    pub agent_type: String,
 }
 
 /// A comment. A top-level comment has an empty `thread_root`; a reply names its thread's
@@ -297,6 +304,12 @@ pub struct ReviewComment {
     pub resolved_by_handle: String,
     /// RFC3339.
     pub created_at: String,
+    /// The model slug the comment's writer declared, empty when none was.
+    #[serde(default)]
+    pub model: String,
+    /// The agent type the comment's writer declared, empty when none was.
+    #[serde(default)]
+    pub agent_type: String,
 }
 
 /// The answer of [`User::get`]: the merge request, its reviewers, the number of
@@ -415,6 +428,13 @@ pub struct TimelineEvent {
     pub detail: String,
     /// RFC3339.
     pub created_at: String,
+    /// The model slug the reviewer declared with a [`TIMELINE_REVIEWED`] event, empty when none
+    /// was and on every other kind.
+    #[serde(default)]
+    pub model: String,
+    /// The agent type declared with the same event as `model`, empty under the same rule.
+    #[serde(default)]
+    pub agent_type: String,
 }
 
 /// One page of [`User::timeline`], oldest first. `next_cursor` is opaque and EMPTY on the last page.

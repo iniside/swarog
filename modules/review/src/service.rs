@@ -438,11 +438,14 @@ impl User for Service {
             revision: &revision,
             thread_root: thread_root.as_deref(),
         };
-        let comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
+        let mut comment = self.store.insert_comment_tx(&mut tx, &new).await.map_err(internal)?;
         self.store
             .insert_comment_provenance_tx(&mut tx, &comment.id, &model, &agent_type)
             .await
             .map_err(internal)?;
+        // What the provenance row just written holds (none when both are empty).
+        comment.model = model;
+        comment.agent_type = agent_type;
         let event = reviewevents::Commented {
             merge_request_id: id,
             repository: merge_request.repository,
@@ -543,12 +546,8 @@ impl User for Service {
             head: &head,
             verdict_comment: &body,
         };
-        let reviewer = self
-            .store
-            .set_reviewer_state_tx(&mut tx, &verdict_entry)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
+        // The timeline row and its provenance go first: the reviewer row read back joins them. A
+        // moved head rolls both back with the transaction.
         let reviewed_event_id = self
             .store
             .insert_timeline_tx(&mut tx, &id, TIMELINE_REVIEWED, Some(&caller), &actor_handle, &verdict)
@@ -558,6 +557,12 @@ impl User for Service {
             .insert_verdict_provenance_tx(&mut tx, &reviewed_event_id, &model, &agent_type)
             .await
             .map_err(internal)?;
+        let reviewer = self
+            .store
+            .set_reviewer_state_tx(&mut tx, &verdict_entry)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| Error::conflict(HEAD_MOVED))?;
         let comment_id = if body.is_empty() {
             String::new()
         } else {

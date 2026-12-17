@@ -1,15 +1,16 @@
 use std::sync::LazyLock;
 
-use reviewapi::{MergeRequest, TimelineEvent, TIMELINE_MERGED, TIMELINE_PUSHED};
+use reviewapi::{MergeRequest, TimelineEvent, TIMELINE_MERGED, TIMELINE_PUSHED, TIMELINE_REVIEWED};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 
 use crate::store::{at_micros, rfc3339, Position, Store, MICROS};
 
+/// A `review.timeline_events` row left-joined with `vp`, its `review.verdict_provenance` row.
 static TIMELINE_COLUMNS: LazyLock<String> = LazyLock::new(|| {
     format!(
         "id::text AS id, kind, coalesce(actor_id, '') AS actor_id, actor_handle, detail, \
-         {} AS created_at, {MICROS}",
+         {} AS created_at, {MICROS}, coalesce(vp.model, '') AS model, coalesce(vp.agent_type, '') AS agent_type",
         rfc3339("created_at"),
     )
 });
@@ -22,6 +23,8 @@ fn timeline_event(row: &PgRow) -> Result<TimelineEvent, sqlx::Error> {
         actor_handle: row.try_get("actor_handle")?,
         detail: row.try_get("detail")?,
         created_at: row.try_get("created_at")?,
+        model: row.try_get("model")?,
+        agent_type: row.try_get("agent_type")?,
     })
 }
 
@@ -101,7 +104,10 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<(TimelineEvent, Position)>, sqlx::Error> {
         let sql = format!(
-            "SELECT {} FROM review.timeline_events WHERE merge_request_id = $1::uuid \
+            "SELECT {} FROM review.timeline_events \
+             LEFT JOIN review.verdict_provenance vp ON vp.timeline_event_id = review.timeline_events.id \
+               AND review.timeline_events.kind = '{TIMELINE_REVIEWED}' \
+             WHERE merge_request_id = $1::uuid \
                AND ($2::int8 IS NULL OR (created_at, id) > ({}, $3::uuid)) \
              ORDER BY created_at, id LIMIT $4",
             *TIMELINE_COLUMNS,

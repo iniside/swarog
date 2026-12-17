@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use reviewapi::{
-    MergeRequest, MergeRevisionRef, ReviewComment, Reviewer, StateCounts, ViewedFile, REVIEWER_REQUESTED, STATE_CLOSED,
-    STATE_DRAFT, STATE_MERGED, STATE_OPEN,
+    MergeRequest, MergeRevisionRef, ReviewComment, Reviewer, StateCounts, ViewedFile, REVIEWER_APPROVED,
+    REVIEWER_CHANGES_REQUESTED, REVIEWER_REQUESTED, STATE_CLOSED, STATE_DRAFT, STATE_MERGED, STATE_OPEN,
+    TIMELINE_REVIEWED,
 };
 use sqlx::postgres::{PgArguments, PgRow};
 use sqlx::query::Query;
@@ -133,14 +134,30 @@ pub(crate) fn merge_request(row: &PgRow) -> Result<MergeRequest, sqlx::Error> {
     })
 }
 
-/// A reviewer row aliased `r`; `current` compares its head with `source_head`, an SQL expression.
+/// A reviewer row aliased `r` joined with [`REVIEWER_PROVENANCE`]; `current` compares its head
+/// with `source_head`, an SQL expression.
 fn reviewer_columns(source_head: &str) -> String {
     format!(
         "r.user_id, r.handle, r.state, r.reviewed_head, coalesce({}, '') AS reviewed_at, r.rounds, \
-         (r.reviewed_head <> '' AND r.reviewed_head = {source_head}) AS current, r.verdict_comment",
+         (r.reviewed_head <> '' AND r.reviewed_head = {source_head}) AS current, r.verdict_comment, \
+         coalesce(rp.model, '') AS model, coalesce(rp.agent_type, '') AS agent_type",
         rfc3339("r.reviewed_at"),
     )
 }
+
+/// The join every query behind [`reviewer`] adds after its reviewer row `r`: the provenance of that
+/// user's latest `reviewed` timeline row on the merge request (none when that row declared none),
+/// only while the reviewer's state is a verdict.
+static REVIEWER_PROVENANCE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "LEFT JOIN LATERAL (SELECT vp.model, vp.agent_type FROM review.timeline_events t \
+             LEFT JOIN review.verdict_provenance vp ON vp.timeline_event_id = t.id \
+             WHERE t.merge_request_id = r.merge_request_id AND t.kind = '{TIMELINE_REVIEWED}' \
+               AND t.actor_id = r.user_id \
+             ORDER BY t.created_at DESC, t.id DESC LIMIT 1) rp \
+         ON r.state IN ('{REVIEWER_APPROVED}', '{REVIEWER_CHANGES_REQUESTED}')"
+    )
+});
 
 fn reviewer(row: &PgRow) -> Result<Reviewer, sqlx::Error> {
     Ok(Reviewer {
@@ -152,6 +169,8 @@ fn reviewer(row: &PgRow) -> Result<Reviewer, sqlx::Error> {
         rounds: row.try_get("rounds")?,
         current: row.try_get("current")?,
         verdict_comment: row.try_get("verdict_comment")?,
+        model: row.try_get("model")?,
+        agent_type: row.try_get("agent_type")?,
     })
 }
 
@@ -169,6 +188,8 @@ fn comment(row: &PgRow) -> Result<ReviewComment, sqlx::Error> {
         resolved: row.try_get("resolved")?,
         resolved_by_handle: row.try_get("resolved_by_handle")?,
         created_at: row.try_get("created_at")?,
+        model: row.try_get("model")?,
+        agent_type: row.try_get("agent_type")?,
     })
 }
 
@@ -342,7 +363,8 @@ impl Store {
     ) -> Result<ReviewComment, sqlx::Error> {
         let sql = format!(
             "INSERT INTO review.comments (id, merge_request_id, author_id, author_handle, body, file, line, side, \
-             revision, thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $9, $7, $8::uuid) RETURNING {}",
+             revision, thread_root) VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $9, $7, $8::uuid) \
+             RETURNING {}, '' AS model, '' AS agent_type",
             *COMMENT_COLUMNS
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -388,7 +410,7 @@ impl Store {
         verdict: &ReviewerVerdict<'_>,
     ) -> Result<Option<Reviewer>, sqlx::Error> {
         let sql = format!(
-            "INSERT INTO review.reviewers AS r (merge_request_id, user_id, handle, state, ord, reviewed_head, reviewed_at, rounds, verdict_comment) \
+            "WITH v AS (INSERT INTO review.reviewers AS r (merge_request_id, user_id, handle, state, ord, reviewed_head, reviewed_at, rounds, verdict_comment) \
              SELECT m.id, $2, $3, $4, \
                     (SELECT coalesce(max(ord), 0) + 1 FROM review.reviewers WHERE merge_request_id = m.id), \
                     m.source_head, now(), 1, $6 \
@@ -396,8 +418,10 @@ impl Store {
              ON CONFLICT (merge_request_id, user_id) DO UPDATE SET state = EXCLUDED.state, \
                  reviewed_head = EXCLUDED.reviewed_head, reviewed_at = EXCLUDED.reviewed_at, rounds = r.rounds + 1, \
                  verdict_comment = EXCLUDED.verdict_comment \
-             RETURNING {}",
+             RETURNING r.*) \
+             SELECT {} FROM v AS r {}",
             reviewer_columns("(SELECT source_head FROM review.merge_requests WHERE id = $1::uuid)"),
+            *REVIEWER_PROVENANCE,
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(verdict.merge_request_id)
@@ -805,9 +829,10 @@ impl Store {
     ) -> Result<HashMap<String, Vec<Reviewer>>, sqlx::Error> {
         let sql = format!(
             "SELECT r.merge_request_id::text AS merge_request_id, {} FROM review.reviewers r \
-             JOIN review.merge_requests m ON m.id = r.merge_request_id \
+             JOIN review.merge_requests m ON m.id = r.merge_request_id {} \
              WHERE r.merge_request_id = ANY($1::uuid[]) ORDER BY r.merge_request_id, r.ord, r.user_id",
             reviewer_columns("m.source_head"),
+            *REVIEWER_PROVENANCE,
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(merge_request_ids)
@@ -848,9 +873,10 @@ impl Store {
         merge_request_id: &str,
     ) -> Result<Vec<Reviewer>, sqlx::Error> {
         let sql = format!(
-            "SELECT {} FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id \
+            "SELECT {} FROM review.reviewers r JOIN review.merge_requests m ON m.id = r.merge_request_id {} \
              WHERE r.merge_request_id = $1::uuid ORDER BY r.ord, r.user_id",
             reviewer_columns("m.source_head"),
+            *REVIEWER_PROVENANCE,
         );
         let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(merge_request_id)
@@ -867,7 +893,9 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<(ReviewComment, Position)>, sqlx::Error> {
         let sql = format!(
-            "SELECT {} FROM review.comments WHERE merge_request_id = $1::uuid \
+            "SELECT {}, coalesce(cp.model, '') AS model, coalesce(cp.agent_type, '') AS agent_type \
+             FROM review.comments LEFT JOIN review.comment_provenance cp ON cp.comment_id = review.comments.id \
+             WHERE merge_request_id = $1::uuid \
                AND ($2::int8 IS NULL OR (created_at, id) > ({}, $3::uuid)) \
              ORDER BY created_at, id LIMIT $4",
             *COMMENT_COLUMNS,
