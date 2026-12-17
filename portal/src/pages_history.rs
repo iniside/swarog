@@ -201,12 +201,7 @@ pub(crate) struct HistoryInput<'a> {
 pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
     let HistoryInput { user, repo, revisions, more, from, trail, path, names, merges, now_ms } = input;
     let first = from.is_none();
-    let mut days: Vec<Day<HistoryRow>> = Vec::new();
-    for (index, revision) in revisions.iter().enumerate() {
-        let label = day_label(revision.timestamp, now_ms);
-        if days.last().is_none_or(|day| day.label != label) {
-            days.push(Day { label, rows: Vec::new() });
-        }
+    let days = days(revisions.iter().enumerate().map(|(index, revision)| {
         let id = hex(&revision.id);
         let merge = revision.parent_other.is_some();
         let merge_request = if merge {
@@ -230,10 +225,8 @@ pub(crate) fn history(input: HistoryInput<'_>) -> HistoryPage {
             id,
             browse: browse_at(&repo, &revision.id),
         };
-        if let Some(day) = days.last_mut() {
-            day.rows.push(row);
-        }
-    }
+        (day_label(revision.timestamp, now_ms), row)
+    }));
     let older = more
         .then(|| revisions.last().and_then(|r| r.parent_self.as_ref()))
         .flatten()

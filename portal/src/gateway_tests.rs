@@ -768,6 +768,38 @@ async fn review_activity_and_a_list_with_review_state_send_their_bodies_and_read
     assert_eq!(bodies, [("/review/activity".to_string(), json!({ "cursor": "", "limit": 30 })), list(None), list(Some(true))]);
 }
 
+#[tokio::test]
+async fn the_fake_activity_ops_and_public_list_answer_as_their_contracts_do() {
+    let (gateway, fake) = client(Vec::new()).await;
+    {
+        let mut state = fake.state.lock().unwrap();
+        state.activity = (0..60).map(|i| activity_event(&format!("m{i}"))).collect();
+        let id = state.reviews.add("r1", A, MAIN, "one", ANN, "open")["id"].as_str().unwrap().to_string();
+        let event = json!({
+            "merge_request_id": id, "number": 1, "title": "one", "repository": "r1", "kind": "opened", "verdict": "",
+            "actor_id": ANN, "actor_handle": "Ann#1234", "actor_kind": "person", "at": "2026-12-17T10:00:00Z",
+        });
+        state.reviews.activity = vec![event; 60];
+    }
+
+    assert_eq!(gateway.activity(BEARER, "", 80).await.unwrap().items.len(), 50, "lorehub clamps to 50");
+    let malformed = gateway.activity(BEARER, "x", 10).await;
+    assert!(matches!(&malformed, Err(OpError::Invalid(reason)) if reason == "lorehub: malformed cursor"), "{malformed:?}");
+    let zero = gateway.activity(BEARER, "", 0).await;
+    assert!(matches!(&zero, Err(OpError::Invalid(reason)) if reason == "lorehub: zero limit"), "{zero:?}");
+
+    let review = gateway.review(BEARER);
+    assert_eq!(review.activity("", 80).await.unwrap().items.len(), 50, "MAX_ACTIVITY_LIMIT clamps");
+    assert_eq!(review.activity("", 0).await.unwrap().items.len(), 50, "0 reads DEFAULT_PAGE_LIMIT");
+    let negative = review.activity("", -1).await;
+    assert!(matches!(&negative, Err(OpError::Invalid(reason)) if reason == "limit must not be negative"), "{negative:?}");
+
+    let asked = json!({ "repository": "r1", "state": "", "cursor": "", "limit": 10, "with_review_state": true });
+    let public: serde_json::Value = gateway.call("review/public/merge-requests/list", None, &asked).await.unwrap();
+    assert_eq!(public["items"].as_array().map(Vec::len), Some(1), "{public}");
+    assert!(public.get("review_states").is_none(), "publicList never carries the review state: {public}");
+}
+
 /// Ann's inbox: r1 requested (unread), r2 commented (unread), r1 commented (unread), r1 merged (read); Bob's one row.
 fn fill_inbox(fake: &FakeGateway) {
     let mut state = fake.state.lock().unwrap();

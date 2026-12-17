@@ -416,7 +416,7 @@ async fn session_token(session: &Session) -> String {
 /// The open merge requests of each repository in `ids` (hex) the session's user may read, in one `review.openCounts`
 /// call that lasts [`COUNT_BUDGET`] at most; a repository the answer leaves out has no entry, and a failed or late call
 /// leaves none. A visitor with no session has no user token for the review ops: no call, no entries.
-async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String]) -> HashMap<String, i64> {
+pub(crate) async fn open_counts(portal: &Portal, session: Option<&Session>, ids: &[String]) -> HashMap<String, i64> {
     let Some(session) = session.filter(|_| !ids.is_empty()) else {
         return HashMap::new();
     };

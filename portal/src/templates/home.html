@@ -4,6 +4,9 @@
     .mr-id { font-family: var(--font-mono); color: var(--text-3); font-size: 12px; }
     .ref { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
     .small { font-size: 12px; }
+    .seg a { display: inline-flex; align-items: center; background: var(--panel); padding: 0 10px; height: 26px; color: var(--text-2); border-right: 1px solid var(--border); text-decoration: none; }
+    .seg a:last-child { border-right: 0; }
+    .seg a.on { background: var(--selected); color: var(--accent-fg); font-weight: 500; }
   </style>
 {% endblock %}
 {% block content %}
@@ -55,6 +58,42 @@
               {%- endif %}
             </div>
           </section>
+
+          <section class="panel">
+            <div class="panel-head"><div class="panel-title">Recent activity in your repositories</div>{% if activity %}<div class="panel-meta">Last {{ activity.last }}</div><div class="panel-tools"><div class="seg" role="group" aria-label="Show activity by">{% for s in activity.seg %}<a{% if s.on %} class="on"{% endif %} href="{{ s.href }}">{{ s.label }}</a>{% endfor %}</div></div>{% endif %}</div>
+            {%- if activity is none %}
+            <div class="panel-body flush"><div class="state compact err"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Recent activity is unknown</div><div class="state-detail">It could not be read just now. The other panels are not affected.</div><div style="margin-top: 10px"><a class="btn sm" href="/">Retry</a></div></div></div>
+            {%- elif not activity.days and not activity.partial %}
+            <div class="panel-body flush"><div class="state compact"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">{{ activity.empty_title }}</div><div class="state-detail">{{ activity.empty_detail }}</div></div></div>
+            {%- else %}
+            <div class="panel-body{% if activity.partial %} flush{% endif %}">
+              {%- if activity.partial %}
+              <div class="banner warn" style="margin: 0; border-radius: 0"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><div class="grow small">{{ activity.partial }}</div><a class="btn sm" href="{{ activity.retry }}">Retry</a></div>
+              {%- endif %}
+              {%- if activity.days %}
+              <ul class="tl">
+                {%- for day in activity.days %}
+                {%- if day.label %}
+                <li class="tl-day">{{ day.label }}</li>
+                {%- endif %}
+                {%- for row in day.rows %}
+                <li><span class="when">{{ row.time }}</span><span class="ico {{ row.tone }}"></span><div class="body"><b>{{ row.actor.name }}</b>{% if row.actor.agent %} <span class="badge plain">agent</span>{% if row.actor.of %} <span class="dim small">of {{ row.actor.of }}</span>{% endif %}{% endif %} {{ row.verb }}
+                  {%- if row.kind == "push" %} <span class="mono">{{ row.repository }} / {{ row.branch }}</span>{% if row.revision is not none or row.message %}<div class="meta">{% if row.revision is not none %}<span class="mono">rev:{{ row.revision }}</span> {% endif %}{{ row.message or "" }}</div>{% endif %}
+                  {%- elif row.kind == "branch" %} <span class="mono">{{ row.branch }}</span> on <span class="mono">{{ row.repository }}</span>
+                  {%- else %} <a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span>{% if row.after %} {{ row.after }}{% endif %}
+                  {%- endif %}</div></li>
+                {%- endfor %}
+                {%- endfor %}
+              </ul>
+              {%- else %}
+              <div class="state compact"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">{{ activity.empty_title }}</div><div class="state-detail">{{ activity.empty_detail }}</div></div>
+              {%- endif %}
+            </div>
+            {%- endif %}
+            {%- if activity and activity.left_out %}
+            <div class="panel-foot"><span class="dim small">{{ activity.left_out }}</span></div>
+            {%- endif %}
+          </section>
         </div>
 
         <div class="stack">
@@ -75,6 +114,35 @@
               <div class="state compact"><div class="state-title">No locks</div><div class="state-detail">You hold no lock.</div></div>
               {%- endif %}
             </div>
+          </section>
+
+          <section class="panel">
+            {%- if pins is none %}
+            <div class="panel-head"><div class="panel-title">Pinned repositories</div></div>
+            <div class="panel-body flush"><div class="state compact err"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Pinned repositories are unknown</div><div class="state-detail">They could not be read just now. The other panels are not affected.</div><div style="margin-top: 10px"><a class="btn sm" href="/">Retry</a></div></div></div>
+            {%- else %}
+            {%- if pins.pinned %}
+            <div class="panel-head"><div class="panel-title">Pinned repositories</div><div class="panel-meta">{{ pins.rows | length }}</div></div>
+            {%- else %}
+            <div class="panel-head"><div class="panel-title">Recently pushed</div><div class="panel-meta">No pinned repositories</div></div>
+            {%- endif %}
+            {%- if pins.rows %}
+            <div class="panel-body flush">
+              <table class="tbl">
+                <tbody>
+                  {%- for pin in pins.rows %}
+                  <tr><td class="wrap"><a class="mono" href="{{ pin.href }}">{{ pin.name }}</a>{% if pin.description %}<div class="dim small">{{ pin.description }}</div>{% endif %}</td><td class="muted" style="text-align: right">{% if pin.pushed %}pushed {{ pin.pushed }}{% endif %}{% if pin.open %}<div class="dim small">{{ pin.open }}</div>{% endif %}</td></tr>
+                  {%- endfor %}
+                </tbody>
+              </table>
+            </div>
+            {%- if not pins.pinned %}
+            <div class="panel-foot"><span class="dim small">Pin a repository from its page to keep it here.</span></div>
+            {%- endif %}
+            {%- else %}
+            <div class="panel-body flush"><div class="state compact"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">No repositories</div><div class="state-detail">You cannot read any repository yet.</div></div></div>
+            {%- endif %}
+            {%- endif %}
           </section>
         </div>
       </div>

@@ -88,7 +88,12 @@ async fn fixture(locks: Vec<Value>) -> Fixture {
 
 impl Fixture {
     async fn home(&self) -> (StatusCode, String) {
-        let request = Request::get("/").header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
+        self.home_at("/").await
+    }
+
+    /// The home at `path` ("/?activity=agents").
+    async fn home_at(&self, path: &str) -> (StatusCode, String) {
+        let request = Request::get(path).header(header::COOKIE, format!("{SESSION_COOKIE}={}", self.cookie));
         let response = self.app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
         let status = response.status();
         let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
@@ -303,4 +308,233 @@ async fn a_failed_branch_listing_beside_a_repository_not_found_still_marks_the_h
     let (status, page) = f.home().await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert!(page.contains(crate::browse_pages::tests::STALE), "a failed listing is partial: {page}");
+}
+
+
+/// A `lorehub.activity` push to `game`'s main by `handle` of `kind`, an agent of `of`.
+fn push(at: &str, kind: &str, handle: Option<&str>, of: Option<&str>, message: &str) -> Value {
+    json!({
+        "repository": REPO, "repository_name": "game", "kind": "pushed", "branch_name": "main", "at": at,
+        "actor_id": handle.map(|_| "user-x"), "actor_handle": handle, "actor_kind": kind, "agent_of_handle": of,
+        "revision_number": 7, "revision_count": 3, "revisions_truncated": false, "message": message,
+    })
+}
+
+/// A `review.activity` approval of "Asked of me" by Bob, a person.
+fn approval(at: &str) -> Value {
+    json!({
+        "merge_request_id": "mr-1", "number": 1, "title": "Asked of me", "repository": REPO, "kind": "reviewed",
+        "verdict": "approve", "actor_id": BOB, "actor_handle": "Bob#5678", "actor_kind": "person", "at": at,
+    })
+}
+
+/// The fixture with an agent's push, Bob's approval and a push whose actor is unknown, newest first.
+async fn with_activity() -> Fixture {
+    let f = fixture(Vec::new()).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.activity = vec![
+            push("2026-12-17T14:08:00Z", "agent", Some("Build helper#4821"), Some("Aiko#1024"), "North gate blockout"),
+            push("2026-12-17T12:40:00Z", "unknown", None, None, "Keep pivot on export"),
+        ];
+        state.reviews.activity = vec![approval("2026-12-17T13:52:00Z")];
+    }
+    f
+}
+
+const AGENT_ROW: &str = r#"<b>Build helper#4821</b> <span class="badge plain">agent</span> <span class="dim small">of Aiko#1024</span> pushed 3 revisions to <span class="mono">game / main</span><div class="meta"><span class="mono">rev:7</span> North gate blockout</div>"#;
+const PERSON_ROW: &str = r#"<b>Bob#5678</b> approved <a href="/r/0123456789abcdef0123456789abcdef/mr/mr-1">Asked of me</a> <span class="mr-id">!1</span>"#;
+const UNKNOWN_ROW: &str = "<b>unknown user</b> pushed 3 revisions to";
+const LEFT_OUT: &str = "1 row whose actor is unknown is left out. All shows it.";
+const ACTIVITY: &str = "Recent activity in your repositories";
+
+#[tokio::test]
+async fn activity_merges_both_reads_newest_first_and_labels_an_agent_with_its_owner() {
+    let f = with_activity().await;
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let activity = panel(&page, ACTIVITY);
+    assert!(activity.contains(r#"<div class="panel-meta">Last 30</div>"#), "{activity}");
+    assert!(activity.contains(r#"<a class="on" href="/">All</a><a href="/?activity=agents">Agents</a><a href="/?activity=people">People</a>"#), "{activity}");
+    let (agent, person, unknown) = (activity.find(AGENT_ROW), activity.find(PERSON_ROW), activity.find(UNKNOWN_ROW));
+    assert!(agent.is_some() && person.is_some() && unknown.is_some(), "{activity}");
+    assert!(agent < person && person < unknown, "newest first: {activity}");
+    assert!(!activity.contains(LEFT_OUT) && !activity.contains("could not be read"), "{activity}");
+    for path in ["/lorehub/activity", "/review/activity"] {
+        let calls: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with(path)).collect();
+        assert_eq!(calls.len(), 1, "{path}");
+        assert_eq!(calls[0].body["limit"], 30, "{path}");
+    }
+    assert!(!page.contains(crate::browse_pages::tests::STALE), "{page}");
+}
+
+#[tokio::test]
+async fn each_filter_keeps_only_its_kind_and_notes_the_unknown_rows_left_out() {
+    let f = with_activity().await;
+    let (status, page) = f.home_at("/?activity=agents").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let agents = panel(&page, ACTIVITY);
+    assert!(agents.contains(r#"<a class="on" href="/?activity=agents">Agents</a>"#), "{agents}");
+    assert!(agents.contains(AGENT_ROW) && !agents.contains(PERSON_ROW) && !agents.contains(UNKNOWN_ROW), "{agents}");
+    assert!(agents.contains(LEFT_OUT), "{agents}");
+
+    let (_, page) = f.home_at("/?activity=people").await;
+    let people = panel(&page, ACTIVITY);
+    assert!(people.contains(r#"<a class="on" href="/?activity=people">People</a>"#), "{people}");
+    assert!(people.contains(PERSON_ROW) && !people.contains(AGENT_ROW) && !people.contains(UNKNOWN_ROW), "{people}");
+    assert!(people.contains(LEFT_OUT), "{people}");
+
+    let (_, page) = f.home_at("/?activity=nonsense").await;
+    let all = panel(&page, ACTIVITY);
+    assert!(all.contains(r#"<a class="on" href="/">All</a>"#) && all.contains(UNKNOWN_ROW) && !all.contains(LEFT_OUT), "{all}");
+}
+
+#[tokio::test]
+async fn a_filter_with_no_row_of_its_kind_says_so_and_keeps_the_note() {
+    let f = with_activity().await;
+    f.gateway.state.lock().unwrap().activity.remove(0);
+    let (_, page) = f.home_at("/?activity=agents").await;
+    let agents = panel(&page, ACTIVITY);
+    assert!(agents.contains("No agent activity") && agents.contains(LEFT_OUT), "{agents}");
+}
+
+#[tokio::test]
+async fn one_failed_activity_read_shows_the_other_and_marks_the_panel_partial() {
+    let f = with_activity().await;
+    f.gateway.state.lock().unwrap().review_activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let activity = panel(&page, ACTIVITY);
+    assert!(activity.contains("Merge request activity could not be read, so only pushes and branches are shown."), "{activity}");
+    assert!(activity.contains(AGENT_ROW) && !activity.contains(PERSON_ROW), "{activity}");
+
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.review_activity_status = None;
+        state.activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (_, page) = f.home().await;
+    let activity = panel(&page, ACTIVITY);
+    assert!(activity.contains("Push and branch activity could not be read, so only merge request activity is shown."), "{activity}");
+    assert!(activity.contains(PERSON_ROW) && !activity.contains(AGENT_ROW), "{activity}");
+}
+
+#[tokio::test]
+async fn both_failed_activity_reads_leave_only_the_activity_panel_unknown() {
+    let f = with_activity().await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+        state.review_activity_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let activity = panel(&page, ACTIVITY);
+    assert!(activity.contains("Recent activity is unknown") && !activity.contains("panel-meta"), "{activity}");
+    assert!(panel(&page, "Your open merge requests").contains("Mine open</a>"), "{page}");
+}
+
+#[tokio::test]
+async fn pins_show_the_pinned_repositories_with_their_open_merge_requests() {
+    let f = fixture(Vec::new()).await;
+    f.gateway.state.lock().unwrap().pins = vec![REPO.to_string()];
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let pins = panel(&page, "Pinned repositories");
+    assert!(pins.contains(r#"<div class="panel-meta">1</div>"#), "{pins}");
+    assert!(pins.contains(&format!(r#"<a class="mono" href="/r/{REPO}">game</a>"#)), "{pins}");
+    assert!(pins.contains("3 open merge requests"), "{pins}");
+    assert!(!page.contains("Recently pushed"), "{page}");
+}
+
+#[tokio::test]
+async fn with_no_pins_the_panel_shows_the_recently_pushed_repositories() {
+    let f = fixture(Vec::new()).await;
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let pushed = panel(&page, "Recently pushed");
+    assert!(pushed.contains(r#"<div class="panel-meta">No pinned repositories</div>"#), "{pushed}");
+    assert!(pushed.contains(&format!(r#"<a class="mono" href="/r/{REPO}">game</a>"#)), "{pushed}");
+    assert!(pushed.contains("Pin a repository from its page to keep it here."), "{pushed}");
+    let counts: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path.ends_with("/review/merge-requests/open-counts")).collect();
+    assert_eq!(counts.len(), 1, "one openCounts call: {counts:?}");
+    assert!(counts[0].body.to_string().contains(REPO), "the openCounts call names the row: {counts:?}");
+}
+
+#[test]
+fn recently_pushed_sorts_newest_push_first_then_by_name_and_keeps_ten() {
+    let repository = |n: u8, at: Option<&str>| crate::lore::ListedRepository {
+        id: crate::lore::RepositoryId([n; 16]),
+        name: format!("r{n:02}"),
+        description: String::new(),
+        default_branch: "main".to_string(),
+        public: false,
+        actions: Vec::new(),
+        last_push_at: at.map(str::to_string),
+        last_push_handle: None,
+        locks: None,
+    };
+    // Twelve repositories in list order: r00 never pushed, r01..r11 pushed an hour apart, r05 and r06 at one time.
+    let mut first = vec![repository(0, None)];
+    for n in 1..12u8 {
+        let hour = if n == 6 { 5 } else { n };
+        first.push(repository(n, Some(&format!("2026-12-17T{hour:02}:00:00.000001Z"))));
+    }
+    let (pinned, shown) = super::pinned_or_pushed(Vec::new(), Some(&first)).unwrap();
+    assert!(!pinned);
+    let names: Vec<&str> = shown.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["r11", "r10", "r09", "r08", "r07", "r05", "r06", "r04", "r03", "r02"]);
+}
+
+#[tokio::test]
+async fn activity_keeps_the_newest_thirty_rows_of_both_reads() {
+    let f = fixture(Vec::new()).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        // 32 rows a minute apart, newest first in each read: even minutes push, odd minutes review.
+        for minute in (0..32).rev() {
+            let at = format!("2026-12-17T10:{minute:02}:00Z");
+            if minute % 2 == 0 {
+                state.activity.push(push(&at, "person", Some("Aiko#1024"), None, &format!("Push {minute:02}")));
+            } else {
+                let mut event = approval(&at);
+                event["title"] = json!(format!("Review {minute:02}"));
+                state.reviews.activity.push(event);
+            }
+        }
+    }
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let activity = panel(&page, ACTIVITY);
+    for minute in 2..32 {
+        let row = if minute % 2 == 0 { format!("Push {minute:02}</div>") } else { format!(">Review {minute:02}</a>") };
+        assert!(activity.contains(&row), "{row} kept: {activity}");
+    }
+    assert!(!activity.contains("Push 00") && !activity.contains("Review 01"), "the two oldest rows are cut: {activity}");
+    assert!(activity.find("Review 31") < activity.find("Push 30"), "newest first: {activity}");
+}
+
+#[tokio::test]
+async fn rows_of_one_millisecond_sort_by_their_microseconds() {
+    let f = fixture(Vec::new()).await;
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        state.activity = vec![push("2026-12-17T14:08:00.000100Z", "person", Some("Aiko#1024"), None, "Older push")];
+        state.reviews.activity = vec![approval("2026-12-17T14:08:00.000900Z")];
+    }
+    let (_, page) = f.home().await;
+    let activity = panel(&page, ACTIVITY);
+    let (review, push) = (activity.find(PERSON_ROW), activity.find("Older push"));
+    assert!(review.is_some() && push.is_some(), "{activity}");
+    assert!(review < push, "the later approval first: {activity}");
+}
+
+#[tokio::test]
+async fn a_failed_pins_read_leaves_only_its_panel_unknown() {
+    let f = fixture(Vec::new()).await;
+    f.gateway.state.lock().unwrap().pinned_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(panel(&page, "Pinned repositories").contains("Pinned repositories are unknown"), "{page}");
+    assert!(panel(&page, "Your open merge requests").contains("Mine open</a>"), "{page}");
 }

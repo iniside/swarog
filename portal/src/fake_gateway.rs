@@ -429,7 +429,9 @@ async fn public_list(
     page(&fake, rows, &body, "repositories")
 }
 
-/// `lorehub.activity`: the page of `activity` after the offset `cursor`, `limit` clamped to 50, or `activity_status`.
+/// `lorehub.activity`: the page of `activity` after the offset `cursor`, `limit` clamped to 50, or `activity_status`. As the
+/// real op (`modules/lorehub/src/activity.rs`), a cursor that is not one the fake gave and a limit of 0 are Invalid with
+/// lorehub's reasons (`lorehubapi::reasons::MALFORMED_CURSOR`, `ZERO_LIMIT`).
 async fn activity(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): Json<serde_json::Value>) -> Response {
     let status = record(&fake, "/lorehub/activity".to_string(), &head, &body);
     let (activity_status, rows) = {
@@ -439,8 +441,17 @@ async fn activity(Extract(fake): Extract<FakeGateway>, head: Head, Json(body): J
     if let Some((status, text)) = status.or(activity_status) {
         return (status, text).into_response();
     }
-    let start: usize = body["cursor"].as_str().unwrap_or_default().parse().unwrap_or(0);
-    let limit = body["limit"].as_u64().unwrap_or(0).min(50) as usize;
+    let start: usize = match body["cursor"].as_str().unwrap_or_default() {
+        "" => 0,
+        cursor => match cursor.parse() {
+            Ok(start) => start,
+            Err(_) => return (StatusCode::BAD_REQUEST, "lorehub: malformed cursor").into_response(),
+        },
+    };
+    let limit = match body["limit"].as_u64().unwrap_or(0) {
+        0 => return (StatusCode::BAD_REQUEST, "lorehub: zero limit").into_response(),
+        limit => limit.min(u64::from(crate::gateway::ACTIVITY_PAGE)) as usize,
+    };
     let end = (start + limit).min(rows.len());
     let next = if end < rows.len() { end.to_string() } else { String::new() };
     Json(serde_json::json!({ "items": rows[start.min(end)..end].to_vec(), "next": next })).into_response()

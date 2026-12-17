@@ -766,13 +766,21 @@ async fn list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(bo
     answer(fake.state.lock().unwrap().reviews.list(&body))
 }
 
-/// `review.activity`: the page of `Reviews::activity` after the offset `cursor`, or `review_activity_status`.
-async fn activity(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(body): Json<Value>) -> Response {
+/// `review.activity`: the page of `Reviews::activity` after the offset `cursor`, or `review_activity_status`. As the
+/// contract says, a limit of 0 reads `DEFAULT_PAGE_LIMIT`, `MAX_ACTIVITY_LIMIT` clamps a larger one and a negative one
+/// is Invalid.
+async fn activity(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, Json(mut body): Json<Value>) -> Response {
     let status = record(&fake, uri.path().to_string(), &head, &body);
     let state = fake.state.lock().unwrap();
     if let Some((status, text)) = status.or(state.review_activity_status.clone()) {
         return (status, text).into_response();
     }
+    let limit = body["limit"].as_i64().unwrap_or(0);
+    if limit < 0 {
+        return (INVALID, "limit must not be negative").into_response();
+    }
+    // 0 stays 0: `page` reads it as `DEFAULT_PAGE_LIMIT` (50), which is `MAX_ACTIVITY_LIMIT` too.
+    body["limit"] = json!(limit.min(crate::gateway::review::MAX_ACTIVITY_LIMIT));
     answer(page(state.reviews.activity.clone(), &body).map(|(items, next_cursor)| {
         Json(json!({ "items": items, "next_cursor": next_cursor })).into_response()
     }))
@@ -920,7 +928,23 @@ async fn public_list(Extract(fake): Extract<FakeGateway>, uri: Uri, head: Head, 
         record(&fake, uri.path().to_string(), &head, &body);
         return (INVALID, "repository must not be empty").into_response();
     }
-    without_user_ids(list(Extract(fake), uri, head, Json(body)).await).await
+    let listed = without_user_ids(list(Extract(fake), uri, head, Json(body)).await).await;
+    without_review_states(listed).await
+}
+
+/// `response` with no `review_states`: `publicList` never computes or carries the review state, even when the request
+/// asks for it (home-activity-and-pins invariant 5).
+async fn without_review_states(response: Response) -> Response {
+    if !response.status().is_success() {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap();
+    if let Some(page) = value.as_object_mut() {
+        page.remove("review_states");
+    }
+    (parts.status, Json(value)).into_response()
 }
 
 async fn public_get(

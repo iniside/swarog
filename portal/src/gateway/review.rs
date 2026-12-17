@@ -69,7 +69,6 @@ pub(crate) struct ListReviewState {
 /// One lifecycle event of `review.activity` (`reviewapi::ReviewActivityEvent`): its merge request, what happened and
 /// who did it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[allow(dead_code)] // the home page's activity panel (home-activity-and-pins step 6b) reads it
 pub(crate) struct ReviewActivityEvent {
     pub(crate) merge_request_id: String,
     pub(crate) number: i64,
@@ -95,14 +94,12 @@ pub(crate) struct ReviewActivityEvent {
 /// One page of `review.activity` (`reviewapi::ReviewActivityPage`), newest first; `next_cursor` is empty on the last
 /// page.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[allow(dead_code)] // as `ReviewActivityEvent`
 pub(crate) struct ReviewActivityPage {
     pub(crate) items: Vec<ReviewActivityEvent>,
     pub(crate) next_cursor: String,
 }
 
 /// `reviewapi::MAX_ACTIVITY_LIMIT`: the most events one `review.activity` page carries.
-#[allow(dead_code)] // as `ReviewActivityEvent`
 pub(crate) const MAX_ACTIVITY_LIMIT: i64 = 50;
 
 /// `open` counts the open merge requests that are not drafts, `draft` the open drafts.
@@ -394,7 +391,6 @@ impl Review<'_> {
 
     /// The page after `cursor` (empty: the first) of the merge request lifecycle events in the repositories the user
     /// reads, newest first, `limit` at most ([`MAX_ACTIVITY_LIMIT`] clamps a larger one; `review.activity`).
-    #[allow(dead_code)] // as `ReviewActivityEvent`
     pub(crate) async fn activity(&self, cursor: &str, limit: i64) -> Result<ReviewActivityPage, OpError> {
         self.call("review/activity", &serde_json::json!({ "cursor": cursor, "limit": limit })).await
     }
