@@ -242,9 +242,11 @@ review.activity	cursor	external
 review.byMergeRevisions	repository	external
 review.byMergeRevisions	revisions	external
 review.close	merge_request_id	external
+review.comment	agent_type	external
 review.comment	body	external
 review.comment	file	external
 review.comment	merge_request_id	external
+review.comment	model	external
 review.comment	revision	external
 review.comment	side	external
 review.comment	thread_root	external
@@ -286,9 +288,11 @@ review.ready	merge_request_id	external
 review.reopen	merge_request_id	external
 review.resolve	comment_id	external
 review.resolve	merge_request_id	external
+review.review	agent_type	external
 review.review	body	external
 review.review	head	external
 review.review	merge_request_id	external
+review.review	model	external
 review.review	verdict	external
 review.revisionComments	cursor	external
 review.revisionComments	repository	external

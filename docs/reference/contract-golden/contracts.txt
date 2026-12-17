@@ -576,10 +576,12 @@ rpc-arg module=reviewapi::user_rpc method=review.activity param=limit wire_key=l
 rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=repository wire_key=repository source=path:repository
 rpc-arg module=reviewapi::user_rpc method=review.byMergeRevisions param=revisions wire_key=revisions source=body
 rpc-arg module=reviewapi::user_rpc method=review.close param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.comment param=agent_type wire_key=agent_type source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=body wire_key=body source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=file wire_key=file source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=line wire_key=line source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.comment param=model wire_key=model source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=revision wire_key=revision source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=side wire_key=side source=body
 rpc-arg module=reviewapi::user_rpc method=review.comment param=thread_root wire_key=thread_root source=body
@@ -629,9 +631,11 @@ rpc-arg module=reviewapi::user_rpc method=review.ready param=merge_request_id wi
 rpc-arg module=reviewapi::user_rpc method=review.reopen param=merge_request_id wire_key=merge_request_id source=path:id
 rpc-arg module=reviewapi::user_rpc method=review.resolve param=comment_id wire_key=comment_id source=body
 rpc-arg module=reviewapi::user_rpc method=review.resolve param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.review param=agent_type wire_key=agent_type source=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=body wire_key=body source=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=head wire_key=head source=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=merge_request_id wire_key=merge_request_id source=path:id
+rpc-arg module=reviewapi::user_rpc method=review.review param=model wire_key=model source=body
 rpc-arg module=reviewapi::user_rpc method=review.review param=verdict wire_key=verdict source=body
 rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=cursor wire_key=cursor source=body
 rpc-arg module=reviewapi::user_rpc method=review.revisionComments param=limit wire_key=limit source=body
@@ -1042,9 +1046,11 @@ rpc-body module=reviewapi::user_rpc method=review.activity body.cursor:string
 rpc-body module=reviewapi::user_rpc method=review.activity body.limit:number
 rpc-body module=reviewapi::user_rpc method=review.byMergeRevisions body.revisions:array[]
 rpc-body module=reviewapi::user_rpc method=review.close body:object{}
+rpc-body module=reviewapi::user_rpc method=review.comment body.agent_type:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.body:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.file:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.line:number
+rpc-body module=reviewapi::user_rpc method=review.comment body.model:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.revision:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.side:string
 rpc-body module=reviewapi::user_rpc method=review.comment body.thread_root:string
@@ -1086,8 +1092,10 @@ rpc-body module=reviewapi::user_rpc method=review.publicTimeline body.limit:numb
 rpc-body module=reviewapi::user_rpc method=review.ready body:object{}
 rpc-body module=reviewapi::user_rpc method=review.reopen body:object{}
 rpc-body module=reviewapi::user_rpc method=review.resolve body.comment_id:string
+rpc-body module=reviewapi::user_rpc method=review.review body.agent_type:string
 rpc-body module=reviewapi::user_rpc method=review.review body.body:string
 rpc-body module=reviewapi::user_rpc method=review.review body.head:string
+rpc-body module=reviewapi::user_rpc method=review.review body.model:string
 rpc-body module=reviewapi::user_rpc method=review.review body.verdict:string
 rpc-body module=reviewapi::user_rpc method=review.revisionComments body.cursor:string
 rpc-body module=reviewapi::user_rpc method=review.revisionComments body.limit:number

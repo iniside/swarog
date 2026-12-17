@@ -391,6 +391,8 @@ struct Comment {
     file: String,
     revision: String,
     thread_root: String,
+    model: String,
+    agent_type: String,
 }
 
 impl Default for Comment {
@@ -401,6 +403,8 @@ impl Default for Comment {
             file: String::new(),
             revision: String::new(),
             thread_root: String::new(),
+            model: String::new(),
+            agent_type: String::new(),
         }
     }
 }
@@ -417,8 +421,8 @@ fn comment_refused(input: Comment, refused: impl Fn(&Error) -> bool) -> bool {
                 String::new(),
                 input.revision,
                 input.thread_root,
-                String::new(),
-                String::new(),
+                input.model,
+                input.agent_type,
             )
             .await
         },
@@ -483,6 +487,56 @@ pub fn conformance_comment_thread_root_rejected(len: usize) -> bool {
             ..Comment::default()
         },
         |e| cap_verdict(e, id_over_cap("thread_root")),
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_model_rejected(len: usize) -> bool {
+    comment_refused(
+        Comment {
+            model: "m".repeat(len),
+            ..Comment::default()
+        },
+        invalid,
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_comment_agent_type_rejected(len: usize) -> bool {
+    comment_refused(
+        Comment {
+            agent_type: "a".repeat(len),
+            ..Comment::default()
+        },
+        invalid,
+    )
+}
+
+#[doc(hidden)]
+pub fn conformance_review_model_rejected(len: usize) -> bool {
+    review_provenance_refused("m".repeat(len), String::new())
+}
+
+#[doc(hidden)]
+pub fn conformance_review_agent_type_rejected(len: usize) -> bool {
+    review_provenance_refused(String::new(), "a".repeat(len))
+}
+
+fn review_provenance_refused(model: String, agent_type: String) -> bool {
+    outcome(
+        |svc| async move {
+            svc.review(
+                user(),
+                MERGE_REQUEST_ID.into(),
+                "approve".into(),
+                String::new(),
+                String::new(),
+                model,
+                agent_type,
+            )
+            .await
+        },
+        invalid,
     )
 }
 
