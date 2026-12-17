@@ -172,11 +172,12 @@ pub(crate) struct Thread {
 }
 
 #[derive(Serialize)]
-struct ReviewerRow {
-    handle: String,
+pub(crate) struct ReviewerRow {
+    pub(crate) handle: String,
     initials: String,
-    class: &'static str,
-    label: &'static str,
+    /// `approved`, `changes` or `pending`.
+    pub(crate) class: &'static str,
+    pub(crate) label: &'static str,
     /// Approved, but at an older revision than the source head.
     stale: bool,
     rounds: i64,
@@ -358,7 +359,8 @@ fn threads(comments: &[ReviewComment], open: bool, kept: &Kept, repo_href: &str,
     threads
 }
 
-fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
+/// The badge of `reviewer`'s verdict: its class and label, an approval of an older revision counted as pending.
+pub(crate) fn reviewer_row(reviewer: &Reviewer) -> ReviewerRow {
     let (class, label) = match reviewer.state.as_str() {
         "approved" if !reviewer.current => ("pending", "Approved an older revision"),
         "approved" => ("approved", "Approved"),

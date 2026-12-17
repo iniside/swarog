@@ -51,14 +51,12 @@ pub(crate) struct MergeRequestPage {
     pub(crate) counts: StateCounts,
     /// One per item, in item order, when the list was asked [`ListFilter::with_review_state`]; else empty.
     #[serde(default)]
-    #[allow(dead_code)] // the home page's reviewer columns (home-activity-and-pins step 7) read it
     pub(crate) review_states: Vec<ListReviewState>,
 }
 
 /// The review state of one [`MergeRequestPage`] item for the caller now (`reviewapi::ListReviewState`), as
 /// `review.get` answers it: its reviewers, approvals and whether the author may merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[allow(dead_code)] // as `MergeRequestPage::review_states`
 pub(crate) struct ListReviewState {
     pub(crate) merge_request_id: String,
     pub(crate) reviewers: Vec<Reviewer>,

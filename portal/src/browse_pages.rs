@@ -34,7 +34,7 @@ use crate::history_pages;
 use crate::home_pages;
 use crate::notifications_pages;
 use crate::merge_request_pages::{query_value, token};
-use crate::pages::{self, FileInput, FolderInput, Lockable, RepoView, StateKind};
+use crate::pages::{self, FileInput, FolderInput, Lockable, PinView, RepoView, StateKind};
 use crate::pages_history::unhex;
 use crate::read_budget;
 use crate::request_id;
@@ -477,6 +477,19 @@ impl Opened<'_> {
         Accounts { gateway: &portal.gateway, bearer: self.bearer(session).await, repository: self.listed.id }
     }
 
+    /// Whether the caller pinned the repository (`lorehub.pinned`, one call): none without a session, on a page opened
+    /// with the anonymous client's token (a pin needs the caller's own `read`), or when the read failed.
+    pub(crate) async fn pin_state(&self, portal: &Portal, session: Option<&Session>) -> Option<bool> {
+        let bearer = self.bearer(session).await?;
+        match portal.gateway.pinned(&bearer).await {
+            Ok(pins) => Some(pins.iter().any(|pin| pin.id == self.listed.id)),
+            Err(error) => {
+                read_budget::failed(&format!("the pins of the head of repository {}", self.listed.id.hex()), &error);
+                None
+            }
+        }
+    }
+
     /// Whether the anonymous client's list names the repository: the visibility the page shows.
     pub(crate) fn public(&self) -> bool {
         self.listed.public
@@ -650,11 +663,16 @@ async fn folder_page(portal: &Portal, session: Option<&Session>, id: &str, folde
                 Err(error) => read_budget::failed("the README", &error),
             }
         }
-        let names = opened.accounts(portal, session).await.names(pages::authors(&tree)).await;
+        let accounts = opened.accounts(portal, session).await;
+        // The root page's head draws the Pin / Unpin form, so it also reads the caller's pins.
+        let pin_state = async { if folder.is_empty() { opened.pin_state(portal, session).await } else { None } };
+        let (names, pinned) = tokio::join!(accounts.names(pages::authors(&tree)), pin_state);
         let route = if folder.is_empty() { String::new() } else { format!("/tree/{}", pages::encode_path(folder)) };
+        let mut repo = view_at(&opened, portal, &route);
+        repo.pin = pinned.map(|pinned| PinView { pinned, back: repo.link("") });
         let page = pages::files(FolderInput {
             user: signed_in(portal, session).await,
-            repo: view_at(&opened, portal, &route),
+            repo,
             folder,
             tree: &tree,
             known: &opened.known,

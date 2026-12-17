@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::branch_names::{ends_of, name_in, name_past_the_cut, names, names_by_repository};
 use crate::browse_pages::{budgeted_counts, failed, now_ms, open_counting, page, signed_in};
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::review::{ListFilter, MergeRequest, MergeRequestPage, Review, StateCounts, MAX_ID_BYTES};
+use crate::gateway::review::{ListFilter, ListReviewState, MergeRequest, MergeRequestPage, Review, StateCounts, MAX_ID_BYTES};
 use crate::lore::browse::BrowseError;
 use crate::lore::{RepositoryId, LISTING_CAP};
+use crate::merge_request_pages::reviewer_row;
 use crate::pages::{ago, encode_path, rfc3339_ms, RepoView};
 use crate::repository_names::{name_of, readable, shown};
 use crate::session::Session;
@@ -206,6 +207,18 @@ pub(crate) struct Row {
     revision: String,
     revision_href: String,
     merged: String,
+    /// Each reviewer's verdict ("jonas.l: approved") of a list asked [`ListFilter::with_review_state`]; empty without it.
+    reviewers: Vec<Chip>,
+    /// "Ready to merge" or "N approvals" of a list asked the review state; none without it.
+    merge: Option<Chip>,
+}
+
+/// A badge: its text and tone.
+#[derive(Serialize)]
+pub(crate) struct Chip {
+    text: String,
+    /// `ok`, `err` or `plain`.
+    tone: &'static str,
 }
 
 #[derive(Serialize)]
@@ -390,7 +403,36 @@ pub(crate) fn row(mr: &MergeRequest, repository: Option<String>, branch: &dyn Fn
         revision: mr.source_head.clone(),
         revision_href: format!("{at}/rev/{}", segment(&mr.source_head)),
         merged: when(&mr.merged_at, now),
+        reviewers: Vec::new(),
+        merge: None,
     }
+}
+
+/// `row` with the reviewer chips and merge state of `state` (the one `review.list` answered for its merge request),
+/// leaving out the reviewer `except` (the caller, on the Review requested panel). Merge reads "Ready to merge" when
+/// the author may merge, else the approvals count: the list does not carry the count the rules require.
+pub(crate) fn with_review_state(mut row: Row, state: &ListReviewState, except: Option<&str>) -> Row {
+    row.reviewers = state
+        .reviewers
+        .iter()
+        .filter(|reviewer| except.is_none_or(|id| reviewer.user_id != id))
+        .map(|reviewer| {
+            let shown = reviewer_row(reviewer);
+            let tone = match shown.class {
+                "approved" => "ok",
+                "changes" => "err",
+                _ => "plain",
+            };
+            Chip { text: format!("{}: {}", shown.handle, shown.label.to_lowercase()), tone }
+        })
+        .collect();
+    row.merge = Some(if state.merge_allowed {
+        Chip { text: "Ready to merge".to_string(), tone: "ok" }
+    } else {
+        let n = state.approvals;
+        Chip { text: format!("{n} approval{}", if n == 1 { "" } else { "s" }), tone: "plain" }
+    });
+    row
 }
 
 /// What one list page read.

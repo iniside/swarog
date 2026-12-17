@@ -430,14 +430,12 @@ impl Gateway {
     }
 
     /// Pins repository `id` for the user whose access token is `bearer` (`lorehub.pin`); pinning a pinned one is Ok.
-    #[allow(dead_code)] // the Pin form (home-activity-and-pins step 7) sends it
     pub(crate) async fn pin(&self, bearer: &str, id: &RepositoryId) -> Result<(), OpError> {
         let path = format!("lorehub/repositories/{}/pin", id.hex());
         self.send(&path, Some(bearer), &serde_json::json!({})).await.map(drop)
     }
 
     /// Unpins repository `id` for the user whose access token is `bearer` (`lorehub.unpin`); Ok when it was not pinned.
-    #[allow(dead_code)] // the Unpin form (home-activity-and-pins step 7) sends it
     pub(crate) async fn unpin(&self, bearer: &str, id: &RepositoryId) -> Result<(), OpError> {
         let path = format!("lorehub/repositories/{}/unpin", id.hex());
         self.send(&path, Some(bearer), &serde_json::json!({})).await.map(drop)

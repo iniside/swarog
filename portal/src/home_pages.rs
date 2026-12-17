@@ -23,7 +23,7 @@ use crate::pages::{ago, rfc3339_ms};
 use crate::pages_history::{clock, day_label, days, Day};
 use crate::read_budget;
 use crate::repository_names::{lock_repository, readable, shown};
-use crate::review_pages::{row, segment, Row};
+use crate::review_pages::{row, segment, with_review_state, Row};
 use crate::session::Session;
 use crate::views::User;
 use crate::Portal;
@@ -200,6 +200,8 @@ struct PinRow {
     pushed: Option<String>,
     /// "4 open merge requests"; none when the count was not read.
     open: Option<String>,
+    /// The Unpin form's target (`/r/<id>/unpin`).
+    unpin: String,
 }
 
 #[derive(Serialize)]
@@ -389,6 +391,7 @@ fn pin_row(repository: &ListedRepository, open: &HashMap<String, i64>, now: u64)
     PinRow {
         name: shown(&repository.name),
         href: format!("/r/{hex}"),
+        unpin: format!("/r/{hex}/unpin"),
         description: repository.description.clone(),
         pushed: repository.last_push_at.as_deref().and_then(rfc3339_ms).map(|at| ago(at, now)),
         open: open.get(&hex).map(|&n| format!("{n} open merge request{}", if n == 1 { "" } else { "s" })),
@@ -408,8 +411,9 @@ async fn home(
     let token = session.login.lock().await.access_token.clone();
     let review = portal.gateway.review(&token);
     let me = session.user_id.as_str();
-    let asked = ListFilter { state: "open", reviewer_id: me, ..ListFilter::default() };
-    let mine = ListFilter { state: "open", author_id: me, ..ListFilter::default() };
+    // Both panels draw reviewer columns, so both lists carry each row's review state.
+    let asked = ListFilter { state: "open", reviewer_id: me, with_review_state: true, ..ListFilter::default() };
+    let mine = ListFilter { state: "open", author_id: me, with_review_state: true, ..ListFilter::default() };
     let limit = ACTIVITY_ROWS as u32;
     let (asked, mine, held, first, user, branch_events, review_events, pins) = tokio::join!(
         review.list(&asked, "", ROWS),
@@ -457,9 +461,17 @@ async fn home(
     );
     let branch = |repository: &str, id: &str| name_in(branches.get(repository).map(|named| &named.names), id);
     let now = now_ms();
-    let panel = |listed: MergeRequestPage| Panel {
-        open: listed.counts.open,
-        rows: listed.items.iter().map(|mr| row(mr, Some(names.name_of(&mr.repository)), &branch, now)).collect(),
+    // A row's review state is found by its merge request id; a row the list sent none for keeps empty columns.
+    let panel = |listed: MergeRequestPage, except: Option<&str>| {
+        let states: HashMap<&str, _> = listed.review_states.iter().map(|state| (state.merge_request_id.as_str(), state)).collect();
+        let rows = listed.items.iter().map(|mr| {
+            let shown = row(mr, Some(names.name_of(&mr.repository)), &branch, now);
+            match states.get(mr.id.as_str()) {
+                Some(state) => with_review_state(shown, state, except),
+                None => shown,
+            }
+        });
+        Panel { open: listed.counts.open, rows: rows.collect() }
     };
     let locks = match held {
         Ok(held) => Some(locks(held, now)),
@@ -474,8 +486,9 @@ async fn home(
         user,
         nav: "home",
         readable,
-        review: asked.map(panel),
-        mine: mine.map(panel),
+        // "Other reviewers": the caller is the reviewer the panel is asked of.
+        review: asked.map(|listed| panel(listed, Some(me))),
+        mine: mine.map(|listed| panel(listed, None)),
         locks,
         activity: activity(branch_events, review_events, show, now),
         pins,

@@ -23,7 +23,7 @@ use tower::ServiceExt as _;
 use crate::auth::public::{self, PUBLIC_TTL};
 use crate::auth::Timeouts;
 use crate::config;
-use crate::fake_gateway::FakeGateway;
+use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{
     FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID,
     REPO_TOKEN_PREFIX,
@@ -159,9 +159,13 @@ async fn an_empty_public_list_lists_nothing_to_a_visitor() {
 async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    with_binary_file(&fake);
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     let (status, body) = page(&app, &format!("/r/{SHARED}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("hero.psd"), "the root page lists the pushed tree, past the empty page: {body}");
+    assert!(!body.contains("pin\" style=\"display: contents\""), "a visitor gets no Pin form: {body}");
+    assert!(pin_reads(&gateway).is_empty(), "a visitor's page reads no pins: {:?}", gateway.calls());
     let read = bearers(&fake, "BranchList");
     assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}{SHARED}-"))));
     assert_eq!(issuer.exchanges(), 0);
@@ -197,6 +201,11 @@ fn hero_lock(repository: &str) -> serde_json::Value {
         "locked_at": null,
         "stale": false,
     })
+}
+
+/// The pin reads (`lorehub.pinned`) the gateway took.
+fn pin_reads(gateway: &FakeGateway) -> Vec<Call> {
+    gateway.calls().into_iter().filter(|c| c.path == "/lorehub/pins/list").collect()
 }
 
 /// The lock reads the gateway took, each as (path, bearer).
@@ -284,9 +293,13 @@ async fn an_anonymous_visitor_gets_one_not_found_page_for_a_private_and_an_unkno
 async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_the_anonymous_token() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, session, _) = portal(&issuer, &fake, true).await;
+    with_binary_file(&fake);
+    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
     let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("hero.psd"), "the root page lists the pushed tree, past the empty page: {body}");
+    assert!(!body.contains("pin\" style=\"display: contents\""), "a page read with the anonymous token has no Pin form: {body}");
+    assert!(pin_reads(&gateway).is_empty(), "a page read with the anonymous token reads no pins: {:?}", gateway.calls());
     assert_eq!(issuer.exchanges(), 1, "the user's exchange is tried first");
     let read = bearers(&fake, "BranchList");
     assert!(!read.is_empty() && read.iter().all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}"))));

@@ -29,6 +29,9 @@
         {%- if user is defined and user and repo.read_only %}
         <span class="ro-chip">Read only</span>
         {%- endif %}
+        {%- if user is defined and user and repo.pin %}
+        <form method="post" action="{{ repo.href }}/{{ "unpin" if repo.pin.pinned else "pin" }}" style="display: contents"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="back" value="{{ repo.pin.back }}"><button class="btn" type="submit">{{ "Unpin" if repo.pin.pinned else "Pin" }}</button></form>
+        {%- endif %}
         <a class="btn" href="{{ repo.href }}/branches">{{ repo.branches }} {{ "branch" if repo.branches == "1" else "branches" }}</a>
         {%- if user is defined and user %}
         <a class="btn primary" href="{{ repo.href }}/compare">New merge request</a>

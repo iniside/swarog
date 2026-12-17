@@ -111,7 +111,7 @@ pub(crate) async fn portal_over(issuer: &FakeIssuer, fake: &FakeLore, gateway: &
 }
 
 /// [`signed_in`] through `gateway`.
-pub(super) async fn signed_in_over(
+pub(crate) async fn signed_in_over(
     issuer: &FakeIssuer,
     fake: &FakeLore,
     gateway: &FakeGateway,

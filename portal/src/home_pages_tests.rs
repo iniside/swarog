@@ -538,3 +538,69 @@ async fn a_failed_pins_read_leaves_only_its_panel_unknown() {
     assert!(panel(&page, "Pinned repositories").contains("Pinned repositories are unknown"), "{page}");
     assert!(panel(&page, "Your open merge requests").contains("Mine open</a>"), "{page}");
 }
+
+/// The id of the merge request titled `title` in `f`'s gateway.
+fn merge_request_id(f: &Fixture, title: &str) -> String {
+    let state = f.gateway.state.lock().unwrap();
+    let found = state.reviews.merge_requests.iter().find(|m| m["title"] == title).expect("a merge request of that title");
+    found["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_reviewer_columns_render_from_the_lists_review_states_and_leave_the_caller_out_of_other_reviewers() {
+    let f = fixture(Vec::new()).await;
+    let (asked, mine) = (merge_request_id(&f, "Asked of me"), merge_request_id(&f, "Mine open"));
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        let reviewers = &mut state.reviews.reviewers;
+        reviewers.get_mut(&asked).unwrap().push(json!({ "user_id": BOB, "handle": "Bob#5678", "state": "changes_requested", "current": true }));
+        reviewers.insert(mine.clone(), vec![json!({ "user_id": BOB, "handle": "Bob#5678", "state": "requested" })]);
+    }
+    let (status, page) = f.home().await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let review = panel(&page, "Review requested from you");
+    assert!(review.contains("<th>Author</th><th>Other reviewers</th><th>Updated</th>"), "{review}");
+    assert!(review.contains(r#"<td><span class="badge err">Bob#5678: changes requested</span></td>"#), "{review}");
+    assert!(!review.contains(&format!("{HANDLE}: ")), "the caller is not another reviewer: {review}");
+
+    let own = panel(&page, "Your open merge requests");
+    assert!(own.contains("<th>Repository</th><th>Reviewers</th><th>Merge</th><th>Updated</th>"), "{own}");
+    assert!(own.contains(r#"<td><span class="badge plain">Bob#5678: pending</span></td><td><span class="badge plain">0 approvals</span></td>"#), "{own}");
+
+    // An approval at the head lets the author merge under the default rules.
+    f.gateway.state.lock().unwrap().reviews.reviewers.insert(
+        mine,
+        vec![json!({ "user_id": BOB, "handle": "Bob#5678", "state": "approved", "current": true })],
+    );
+    let (_, page) = f.home().await;
+    let own = panel(&page, "Your open merge requests");
+    assert!(own.contains(r#"<td><span class="badge ok">Bob#5678: approved</span></td><td><span class="badge ok">Ready to merge</span></td>"#), "{own}");
+
+    let lists = f.panel_calls("/review/merge-requests/list");
+    assert!(!lists.is_empty() && lists.iter().all(|c| c.body["with_review_state"] == true), "both panels ask the state: {lists:?}");
+}
+
+#[tokio::test]
+async fn the_merge_request_pages_never_ask_the_review_state() {
+    let f = fixture(Vec::new()).await;
+    for path in ["/merge-requests?tab=open&who=all".to_string(), format!("/r/{REPO}/merge-requests?tab=open")] {
+        let (status, page) = f.home_at(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        assert!(!page.contains("Other reviewers") && !page.contains("<th>Merge</th>"), "{path}: {page}");
+    }
+    let lists: Vec<Call> = f.gateway.calls().into_iter().filter(|c| c.path.contains("/review/merge-requests/")).collect();
+    assert!(!lists.is_empty(), "the pages read lists");
+    assert!(lists.iter().all(|c| c.body.get("with_review_state").is_none()), "{lists:?}");
+}
+
+#[tokio::test]
+async fn a_pinned_row_carries_an_unpin_form_and_a_recently_pushed_row_none() {
+    let f = fixture(Vec::new()).await;
+    let (_, page) = f.home().await;
+    assert!(!panel(&page, "Recently pushed").contains("Unpin"), "{page}");
+    f.gateway.state.lock().unwrap().pins = vec![REPO.to_string()];
+    let (_, page) = f.home().await;
+    let pins = panel(&page, "Pinned repositories");
+    assert!(pins.contains(&format!(r#"<form method="post" action="/r/{REPO}/unpin"><input type="hidden" name="csrf" value=""#)), "{pins}");
+    assert!(pins.contains(r#"<input type="hidden" name="back" value="/"><button class="btn sm ghost" type="submit">Unpin</button></form>"#), "{pins}");
+}

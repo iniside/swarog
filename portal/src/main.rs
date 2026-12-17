@@ -37,6 +37,7 @@ mod notifications_pages;
 mod pages;
 mod pages_branches;
 mod pages_history;
+mod pin_pages;
 mod profile_pages;
 mod read_budget;
 mod reasons;
@@ -248,6 +249,10 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         .merge(locks_public)
         .merge(
             counted(locks_pages::routes(), &portal)
+                .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
+        )
+        .merge(
+            counted(pin_pages::routes(), &portal)
                 .route_layer(middleware::from_fn_with_state(portal.clone(), auth::routes::require_session)),
         )
         .merge(

@@ -26,10 +26,10 @@
               <div class="state compact"><div class="state-title">Merge requests unknown</div><div class="state-detail">The merge requests asking for your review could not be read right now. Try again later.</div></div>
               {%- elif review.rows %}
               <table class="tbl">
-                <thead><tr><th>Merge request</th><th>Branches</th><th>Author</th><th>Updated</th></tr></thead>
+                <thead><tr><th>Merge request</th><th>Branches</th><th>Author</th><th>Other reviewers</th><th>Updated</th></tr></thead>
                 <tbody>
                   {%- for row in review.rows %}
-                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="ref">{{ row.source }} → {{ row.target }}</span></td><td>{% if row.author %}<span class="user-cell"><span class="avatar">{{ row.initials }}</span>{{ row.author }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td class="muted">{{ row.updated }}</td></tr>
+                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="ref">{{ row.source }} → {{ row.target }}</span></td><td>{% if row.author %}<span class="user-cell"><span class="avatar">{{ row.initials }}</span>{{ row.author }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.reviewers | length > 1 %}<span class="row" style="gap: 6px">{% for c in row.reviewers %}<span class="badge {{ c.tone }}">{{ c.text }}</span>{% endfor %}</span>{% elif row.reviewers %}<span class="badge {{ row.reviewers[0].tone }}">{{ row.reviewers[0].text }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td class="muted">{{ row.updated }}</td></tr>
                   {%- endfor %}
                 </tbody>
               </table>
@@ -46,10 +46,10 @@
               <div class="state compact"><div class="state-title">Merge requests unknown</div><div class="state-detail">Your merge requests could not be read right now. Try again later.</div></div>
               {%- elif mine.rows %}
               <table class="tbl">
-                <thead><tr><th>Merge request</th><th>Repository</th><th>Updated</th></tr></thead>
+                <thead><tr><th>Merge request</th><th>Repository</th><th>Reviewers</th><th>Merge</th><th>Updated</th></tr></thead>
                 <tbody>
                   {%- for row in mine.rows %}
-                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="mono">{{ row.repository }}</span></td><td class="muted">{{ row.updated }}</td></tr>
+                  <tr><td><a href="{{ row.href }}">{{ row.title }}</a> <span class="mr-id">!{{ row.number }}</span></td><td><span class="mono">{{ row.repository }}</span></td><td>{% if row.reviewers | length > 1 %}<span class="row" style="gap: 6px">{% for c in row.reviewers %}<span class="badge {{ c.tone }}">{{ c.text }}</span>{% endfor %}</span>{% elif row.reviewers %}<span class="badge {{ row.reviewers[0].tone }}">{{ row.reviewers[0].text }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td>{% if row.merge %}<span class="badge {{ row.merge.tone }}">{{ row.merge.text }}</span>{% else %}<span class="dim">—</span>{% endif %}</td><td class="muted">{{ row.updated }}</td></tr>
                   {%- endfor %}
                 </tbody>
               </table>
@@ -131,7 +131,7 @@
               <table class="tbl">
                 <tbody>
                   {%- for pin in pins.rows %}
-                  <tr><td class="wrap"><a class="mono" href="{{ pin.href }}">{{ pin.name }}</a>{% if pin.description %}<div class="dim small">{{ pin.description }}</div>{% endif %}</td><td class="muted" style="text-align: right">{% if pin.pushed %}pushed {{ pin.pushed }}{% endif %}{% if pin.open %}<div class="dim small">{{ pin.open }}</div>{% endif %}</td></tr>
+                  <tr><td class="wrap"><a class="mono" href="{{ pin.href }}">{{ pin.name }}</a>{% if pin.description %}<div class="dim small">{{ pin.description }}</div>{% endif %}</td><td class="muted" style="text-align: right">{% if pin.pushed %}pushed {{ pin.pushed }}{% endif %}{% if pin.open %}<div class="dim small">{{ pin.open }}</div>{% endif %}</td>{% if pins.pinned %}<td style="text-align: right; width: 1%"><form method="post" action="{{ pin.unpin }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="back" value="/"><button class="btn sm ghost" type="submit">Unpin</button></form></td>{% endif %}</tr>
                   {%- endfor %}
                 </tbody>
               </table>

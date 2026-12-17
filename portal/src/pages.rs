@@ -277,6 +277,18 @@ pub(crate) struct RepoView {
     pub(crate) tracker_issues: Option<String>,
     /// The repository's Docs page (`/r/<id>/docs`), when a readable project is linked.
     pub(crate) tracker_docs: Option<String>,
+    /// The head's Pin or Unpin form: on the Files tab's root page of a signed-in user who reads the repository with
+    /// their own token, when `lorehub.pinned` answered; none elsewhere.
+    pub(crate) pin: Option<PinView>,
+}
+
+/// The head's Pin / Unpin form.
+#[derive(Clone, Serialize)]
+pub(crate) struct PinView {
+    /// The caller pinned the repository: the form unpins it.
+    pub(crate) pinned: bool,
+    /// The page the form goes back to.
+    pub(crate) back: String,
 }
 
 /// A link to a page on one branch.
@@ -318,6 +330,7 @@ impl RepoView {
             revision: None,
             tracker_issues: None,
             tracker_docs: None,
+            pin: None,
         }
     }
 
