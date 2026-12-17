@@ -1,5 +1,5 @@
 # LoreHub home: recent activity, pinned repositories and reviewer columns
-Version: 1
+Version: 2
 
 Priority: next
 Area: lore
@@ -358,24 +358,19 @@ republished only when the owner says so (no push for now, owner 2026-12-17).
   - the signed-out repository page has no form;
   - the `/merge-requests` page sends no flag.
 
-### Step 8 (SWG-182): Split proof and gate baselines [test-author, opus]
+### Step 8 (SWG-182): Contract baselines and conformance entries [core-implementer, sonnet]
 
 (a) Files:
-- `tools/splitproof`:
-  - `lorehub.activity`: an agent's push is `agent` with its parent, through lorehub-svc → accounts-svc.
-  - `review.activity`: an agent's approval is `agent` with its parent, through review-svc → accounts-svc.
-  - `pin` / `pinned` through the gateway.
-  - In the account-deletion block (`tools/splitproof/src/main.rs:2723-2727`): the cursor of
-    `lorehub.user-deleted.v1`, plus the deleted user's exact pin count before (n > 0) and after (0), at the same bar
-    as the other subscribers.
-- `docs/reference/contract-golden/contracts.txt` and `docs/reference/public-api-baseline/{lorehubapi,reviewapi}.txt`
-  re-blessed.
+- `tools/conformance/src/policy.rs`: entries and test cases for the new op fields: `lorehub.pin` / `lorehub.unpin` `repository`, `lorehub.pinned`, `lorehub.activity`, `review.activity`, and `review.list` `with_review_state`.
+- `docs/reference/contract-golden/contracts.txt` and `docs/reference/public-api-baseline/{lorehubapi,reviewapi}.txt` re-blessed. After the bless, `git diff` the baselines and keep only what this plan's contracts caused.
 
-(b) This step runs once, after the code is final (memory: no per-step golden bless, splitproof after code is final).
+(b) This step runs once, after the code is final (steps 2 to 7), so the baselines are blessed only once.
 
-(c) The activity assertions must fail with `Agents` unwired in lorehub-svc or review-svc, and the purge assertion
-must fail with the subscription removed. Then one `verifyctl` rollout (`safe-verification` skill, one rollout at a
-time).
+(c) Owner, 2026-12-17: "nie rob calego splitproof, [...] wystarcza podstawowe testy". There is no splitproof and no `verifyctl` rollout. Verification is basic tests only:
+- the `cargo test` of each crate this plan touched (lorehub, lorehubapi, review, reviewapi, portal);
+- the conformance and contract-golden tests whose baselines change.
+
+Run them one at a time (`safe-verification` skill). The blessed golden diff is reviewed by `proof-auditor`.
 
 ### Step 9 (SWG-183): Docs [docs-writer, sonnet]
 
