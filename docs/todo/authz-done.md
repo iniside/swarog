@@ -1,6 +1,11 @@
 # Authz (done)
 
-Last updated: 2026-11-30
+Last updated: 2026-12-17
+
+- [x] **Grants and Effective disagree on a purge-pending user** (2026-12-17, security-hardening step 3)
+  `Store::actions` now leaves out a user or client recorded as deleted, so Effective answers no role for a
+  purge-pending user, as Grants leaves it out; the banner says so. `a_purge_pending_user_is_answered_flagged_and_counted_until_the_sweep`
+  and `the_effective_tab_flags_a_user_whose_purge_is_pending` pin it.
 
 - [x] **audience_access matches an audience with stray whitespace** (2026-11-30, service-client-credentials step 6)
   accounts takes the raw `audience` exactly: one with leading or trailing whitespace or a control character is

@@ -609,7 +609,7 @@ impl Store {
     /// The kind's catalog, the principal's global role and its role on `resource` when one is
     /// asked, each with its answer by [`ROLE_ANSWER`]; `None` when the kind is undeclared. One
     /// statement, so the catalog and both roles are read from one snapshot; the primary keys
-    /// allow at most one row per lateral join.
+    /// allow at most one row per lateral join. A user or client recorded as deleted holds no role.
     pub(crate) async fn actions(
         &self,
         kind: &str,
@@ -619,13 +619,13 @@ impl Store {
     ) -> Result<Option<(Vec<String>, Option<HeldRole>, Option<HeldRole>)>, sqlx::Error> {
         let sql = format!(
             "SELECT k.actions, gr.role, gr.actions, rr.role, rr.actions FROM authz.kinds k \
-             LEFT JOIN LATERAL (SELECT g.role, {ROLE_ANSWER} AS actions FROM authz.global_roles g \
-              JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
-              WHERE g.kind = k.kind AND g.principal_kind = $2 AND g.principal_id = $3) gr ON true \
-             LEFT JOIN LATERAL (SELECT g.role, {ROLE_ANSWER} AS actions FROM authz.grants g \
-              JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
-              WHERE g.kind = k.kind AND g.resource = $4::text \
-              AND g.principal_kind = $2 AND g.principal_id = $3) rr ON true \
+             LEFT JOIN LATERAL (SELECT h.role, {ROLE_ANSWER} AS actions FROM authz.global_roles h \
+              JOIN authz.roles r ON r.kind = h.kind AND r.name = h.role \
+              WHERE h.kind = k.kind AND h.principal_kind = $2 AND h.principal_id = $3 AND {NOT_PURGED}) gr ON true \
+             LEFT JOIN LATERAL (SELECT h.role, {ROLE_ANSWER} AS actions FROM authz.grants h \
+              JOIN authz.roles r ON r.kind = h.kind AND r.name = h.role \
+              WHERE h.kind = k.kind AND h.resource = $4::text \
+              AND h.principal_kind = $2 AND h.principal_id = $3 AND {NOT_PURGED}) rr ON true \
              WHERE k.kind = $1"
         );
         let row: Option<HeldTuple> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -667,7 +667,7 @@ impl Store {
     }
 
     /// Whether `action` is in the kind's catalog, and whether the principal's global role holds
-    /// it; `None` when the kind is undeclared.
+    /// it, never for a user or client recorded as deleted; `None` when the kind is undeclared.
     pub(crate) async fn action_scope(
         &self,
         kind: &str,
@@ -675,14 +675,15 @@ impl Store {
         principal_kind: &str,
         principal_id: &str,
     ) -> Result<Option<(bool, bool)>, sqlx::Error> {
-        sqlx::query_as(
+        let sql = format!(
             "SELECT $2::text = ANY(k.actions), EXISTS (\
-             SELECT 1 FROM authz.global_roles g \
-             JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
-             WHERE g.kind = k.kind AND g.principal_kind = $3 AND g.principal_id = $4 \
+             SELECT 1 FROM authz.global_roles h \
+             JOIN authz.roles r ON r.kind = h.kind AND r.name = h.role \
+             WHERE h.kind = k.kind AND h.principal_kind = $3 AND h.principal_id = $4 AND {NOT_PURGED} \
              AND $2::text = ANY(k.actions) AND (r.full_catalog OR $2::text = ANY(r.actions))) \
-             FROM authz.kinds k WHERE k.kind = $1",
-        )
+             FROM authz.kinds k WHERE k.kind = $1"
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(kind)
         .bind(action)
         .bind(principal_kind)
@@ -692,7 +693,8 @@ impl Store {
     }
 
     /// Up to `limit` resources after `after` (bytewise) on which the principal's role holds
-    /// `action` while the kind's current catalog still lists it.
+    /// `action` while the kind's current catalog still lists it; none for a user or client recorded
+    /// as deleted.
     pub(crate) async fn resources_page(
         &self,
         kind: &str,
@@ -702,15 +704,16 @@ impl Store {
         after: Option<&str>,
         limit: i64,
     ) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar(
-            "SELECT g.resource FROM authz.grants g \
-             JOIN authz.roles r ON r.kind = g.kind AND r.name = g.role \
-             JOIN authz.kinds k ON k.kind = g.kind \
-             WHERE g.kind = $1 AND g.principal_kind = $3 AND g.principal_id = $4 \
+        let sql = format!(
+            "SELECT h.resource FROM authz.grants h \
+             JOIN authz.roles r ON r.kind = h.kind AND r.name = h.role \
+             JOIN authz.kinds k ON k.kind = h.kind \
+             WHERE h.kind = $1 AND h.principal_kind = $3 AND h.principal_id = $4 AND {NOT_PURGED} \
              AND $2::text = ANY(k.actions) AND (r.full_catalog OR $2::text = ANY(r.actions)) \
-             AND ($5::text IS NULL OR g.resource COLLATE \"C\" > $5::text) \
-             ORDER BY g.resource COLLATE \"C\" LIMIT $6",
-        )
+             AND ($5::text IS NULL OR h.resource COLLATE \"C\" > $5::text) \
+             ORDER BY h.resource COLLATE \"C\" LIMIT $6"
+        );
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(kind)
         .bind(action)
         .bind(principal_kind)

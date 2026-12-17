@@ -105,7 +105,7 @@ pub(crate) const NO_MATCHING_GRANTS: &str = "No grant matches the resource and u
 pub(crate) const NO_USER: &str =
     "Set the user filter to a handle or a user id; the resource filter adds that resource's role.";
 pub(crate) const PURGE_PENDING: &str =
-    "Deleted, purge pending: these roles answer until the purge sweep removes them.";
+    "Deleted, purge pending: no role answers; the purge sweep removes the stored ones.";
 
 pub(crate) struct AuthzAdmin {
     svc: Arc<Service>,

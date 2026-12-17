@@ -1,6 +1,6 @@
 # Authz
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
 
 ## In progress
 
@@ -100,9 +100,6 @@ _None._
   A mistyped uuid draws an all-dash Effective table and an empty Grants table instead of the unknown-user
   answer; that answer names a handle even for a malformed id; an undeclared kind with an unknown handle
   answers unknown-user rather than not-found. Source: review of 0b22f7ab (2026-11-28).
-- [ ] **Grants and Effective disagree on a purge-pending user**
-  Grants leaves the deleted user out (P3) while Effective shows its roles with the banner; the page does
-  not say why. Source: review of 0b22f7ab (2026-11-28).
 
 ### Known limits (authz-admin-page step 3b)
 

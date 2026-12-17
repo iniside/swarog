@@ -534,8 +534,8 @@ async fn the_effective_tab_names_the_roles_behind_each_action() {
     cleanup(&pool, &kind).await;
 }
 
-/// A deleted user not yet swept still answers its roles; the tab reaches it by id, since
-/// accounts no longer resolves its handle, and flags it purge pending.
+/// A deleted user not yet swept answers no role; the tab reaches it by id, since accounts no
+/// longer resolves its handle, and flags it purge pending.
 #[tokio::test]
 async fn the_effective_tab_flags_a_user_whose_purge_is_pending() {
     let Some(pool) = test_pool().await else { return };
@@ -554,7 +554,7 @@ async fn the_effective_tab_flags_a_user_whose_purge_is_pending() {
 
     let body = admin.panel(tab_query(EFFECTIVE, &kind, &[(PARAM_USER, &p[0])], None)).await.unwrap();
     assert_eq!(body.banner, Some(Banner { tone: Tone::Warn, text: PURGE_PENDING.to_string() }));
-    assert_eq!(effective_rows(&table(body)), vec![vec!["read", "true", CREATOR_ROLE, "—"]]);
+    assert_eq!(effective_rows(&table(body)), vec![vec!["read", "false", "—", "—"]]);
     let (title, _) = empty_state(admin.panel(tab_query(GLOBAL, &kind, &[], None)).await.unwrap());
     assert_eq!(title, NO_GLOBAL, "the Global tab leaves out a deleted user");
 

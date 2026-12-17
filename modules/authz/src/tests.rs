@@ -756,6 +756,43 @@ async fn a_deleted_user_is_refused() {
     cleanup(&pool, &[&kind], &[&gone]).await;
 }
 
+/// A user or a client authz has recorded as deleted holds nothing in the reads that answer
+/// actions: no global or resource role from `actions`, no global scope from `action_scope`, no
+/// resource from `resources_page`; a live user's same rows still answer.
+#[tokio::test]
+async fn a_deleted_principal_holds_nothing_in_the_action_reads() {
+    let Some(pool) = test_pool().await else { return };
+    let _purge = PURGE_LOCK.lock().await;
+    let (gone, alive) = (unique_user(&pool).await, unique_user(&pool).await);
+    let gone_client = format!("c-{}", random_suffix(&pool).await);
+    let (_ctx, svc) = wired(&pool, Some(&[&gone, &alive])).await;
+    let kind = unique_kind(&pool, "purged-reads").await;
+    declare(&svc, &kind, &["read"]).await;
+    for id in [&gone, &alive] {
+        grant(&svc, &kind, "r", id, CREATOR_ROLE).await.unwrap();
+        svc.set_global_role(&kind, &user(id), CREATOR_ROLE).await.unwrap();
+    }
+    plant_client_grant(&pool, &kind, "r", &gone_client, CREATOR_ROLE).await;
+    plant_client_global_role(&pool, &kind, &gone_client, CREATOR_ROLE).await;
+    plant_purged(&pool, &gone).await;
+    plant_client_tombstone(&svc, &pool, &gone_client).await;
+    let store = Store { pool: pool.clone() };
+
+    for (pk, id) in [("user", gone.as_str()), ("client", gone_client.as_str())] {
+        let (_, global, on_r) = store.actions(&kind, pk, id, Some("r")).await.unwrap().unwrap();
+        assert_eq!((global, on_r), (None, None), "{pk}: actions answered a role");
+        assert_eq!(store.action_scope(&kind, "read", pk, id).await.unwrap(), Some((true, false)), "{pk}");
+        assert!(store.resources_page(&kind, "read", pk, id, None, 10).await.unwrap().is_empty(), "{pk}");
+    }
+    let (_, global, on_r) = store.actions(&kind, "user", &alive, Some("r")).await.unwrap().unwrap();
+    assert!(global.is_some() && on_r.is_some());
+    assert_eq!(store.action_scope(&kind, "read", "user", &alive).await.unwrap(), Some((true, true)));
+    assert_eq!(store.resources_page(&kind, "read", "user", &alive, None, 10).await.unwrap(), strings(&["r"]));
+
+    let _ = sqlx::query("DELETE FROM authz.purged_clients WHERE client_id = $1").bind(&gone_client).execute(&pool).await;
+    cleanup(&pool, &[&kind], &[&gone]).await;
+}
+
 /// With every refusal true at once, a grant answers them in order: the kind, the role, the
 /// dropped resource, the deleted user.
 #[tokio::test]
@@ -2330,8 +2367,8 @@ async fn explain_names_the_role_behind_each_half_of_the_answer() {
     cleanup(&pool, &[&kind], &[]).await;
 }
 
-/// A deleted user not yet swept still holds rows: `actions` answers them and the role count
-/// and `delete_role` see them, while the pages leave the user out; the sweep removes them.
+/// A deleted user not yet swept still holds rows: the role count and `delete_role` see them,
+/// while `actions` answers none of them and the pages leave the user out; the sweep removes them.
 #[tokio::test]
 async fn a_purge_pending_user_is_answered_flagged_and_counted_until_the_sweep() {
     let Some(pool) = test_pool().await else { return };
@@ -2349,7 +2386,7 @@ async fn a_purge_pending_user_is_answered_flagged_and_counted_until_the_sweep() 
     plant_tombstone(&svc, &pool, &gone).await;
 
     let reader = || held_role("reader", &["read"]);
-    let flagged = Explanation { global: reader(), resource: reader(), purged: true };
+    let flagged = Explanation { global: None, resource: None, purged: true };
     assert_eq!(explained(&svc, &kind, user(&gone), Some("r1")).await, flagged);
     let alive = Explanation { global: reader(), resource: reader(), purged: false };
     assert_eq!(explained(&svc, &kind, user(&kept), Some("r1")).await, alive);
