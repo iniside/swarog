@@ -57,6 +57,12 @@ Stage by explicit path (`git add <path>`), never `git add -A`, `git add .` or
 before committing and confirm every staged path belongs to this unit. After a
 `--bless-*` run, `git diff` the baselines and restore every file the change
 did not cause; a blessed contract diff nobody decided is a smuggled change.
+A baseline file the change did cause is committed whole, as generated: never
+cut a line out of it. A line from code already on `master` that its own step
+never blessed stays in, and the commit message names the commit that caused it
+(a cut line keeps the gate red, and a red gate hides the next drift). Only a
+line from uncommitted work that is not this unit's is a reason to stop and
+report instead of committing (owner, 2026-12-17).
 
 ## Commit After Every Task
 
