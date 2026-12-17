@@ -1188,3 +1188,27 @@ async fn resolved_threads_on_files_show_resolver_handle_or_fall_back_to_resolved
         "{file_level}"
     );
 }
+
+#[tokio::test]
+async fn a_thread_comment_shows_its_provenance_chip_only_when_it_has_one() {
+    let f = setup().await;
+    f.line_comment("Plain", "src/a.txt", 10, "new", &sig_hex(5));
+    {
+        let mut state = f.gateway.state.lock().unwrap();
+        let comments = state.reviews.comments.entry(f.mine.clone()).or_default();
+        comments.push(json!({
+            "id": "00000000-0000-4000-9000-0000000000aa", "author_id": USER_ID, "author_handle": HANDLE, "body": "Agent",
+            "file": "src/a.txt", "line": 10, "side": "new", "revision": sig_hex(5), "thread_root": "", "resolved": 0,
+            "created_at": NOW, "model": "claude-opus-5-5", "agent_type": "core-reviewer",
+        }));
+    }
+    let (status, body) = f.files().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chip = r#"<span class="prov">core-reviewer · claude-opus-5-5</span>"#;
+    assert_eq!(body.matches(chip).count(), 1, "{body}");
+    assert!(body.contains(&format!("<b>{HANDLE}</b> {chip} ·")), "{body}");
+    assert!(
+        body.contains(&format!("<b>{HANDLE}</b> ·")),
+        "the plain comment has none: {body}"
+    );
+}

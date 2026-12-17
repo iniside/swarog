@@ -104,3 +104,75 @@ fn only_a_reviewed_timeline_row_carries_provenance() {
     assert_eq!(row(&event("reviewed", "approve", "", "")).by, None);
     assert_eq!(row(&event("opened", "", "core-reviewer", "claude-opus-5-5")).by, None);
 }
+
+mod page {
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    use super::super::tests::{fixture, BOB, BOB_HANDLE};
+    use crate::fake_gateway::review::NOW;
+    use crate::fake_issuer::{HANDLE, USER_ID};
+
+    const CHIP: &str = r#"<span class="prov">core-reviewer · claude-opus-5-5</span>"#;
+
+    /// A comment, a reply, a reviewer and a reviewed timeline row, each with `provenance` or none.
+    async fn page_with(agent_type: &str, model: &str) -> String {
+        let f = fixture().await;
+        {
+            let mut state = f.gateway.state.lock().unwrap();
+            let comments = state.reviews.comments.entry(f.mine.clone()).or_default();
+            for (id, root, body) in [("c-1", "", "Root text"), ("c-2", "c-1", "Reply text")] {
+                comments.push(json!({
+                    "id": id, "author_id": USER_ID, "author_handle": HANDLE, "body": body, "file": "", "line": 0,
+                    "side": "", "revision": "", "thread_root": root, "resolved": 0, "created_at": NOW,
+                    "model": model, "agent_type": agent_type,
+                }));
+            }
+            state.reviews.reviewers.insert(
+                f.mine.clone(),
+                vec![json!({
+                    "user_id": BOB, "handle": BOB_HANDLE, "state": "approved", "current": true, "rounds": 1,
+                    "model": model, "agent_type": agent_type,
+                })],
+            );
+            state.reviews.timeline_events.insert(
+                f.mine.clone(),
+                vec![json!({
+                    "id": "e1", "kind": "reviewed", "actor_id": BOB, "actor_handle": BOB_HANDLE, "detail": "approve",
+                    "created_at": NOW, "model": model, "agent_type": agent_type,
+                })],
+            );
+        }
+        let (status, body) = f.page(&f.path(&f.mine)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    #[tokio::test]
+    async fn the_chip_follows_the_author_of_each_comment_the_reviewer_and_the_reviewed_row() {
+        let body = page_with("core-reviewer", "claude-opus-5-5").await;
+        assert_eq!(body.matches(CHIP).count(), 4, "{body}");
+        let author = format!("<b>{HANDLE}</b> {CHIP} ·");
+        assert_eq!(body.matches(&author).count(), 2, "root and reply: {body}");
+        assert!(body.contains(&format!("{BOB_HANDLE} {CHIP}</span>")), "{body}");
+        assert!(body.contains(&format!("<b>{BOB_HANDLE}</b> {CHIP} approved")), "{body}");
+    }
+
+    #[tokio::test]
+    async fn without_provenance_no_chip_is_drawn() {
+        let body = page_with("", "").await;
+        assert_eq!(body.matches(r#"<span class="prov">"#).count(), 0, "{body}");
+        assert!(body.contains(&format!("<b>{HANDLE}</b> ·")), "{body}");
+        assert!(body.contains(&format!("<b>{BOB_HANDLE}</b> approved")), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_half_provenance_shows_its_present_part() {
+        let body = page_with("core-reviewer", "").await;
+        assert_eq!(
+            body.matches(r#"<span class="prov">core-reviewer</span>"#).count(),
+            4,
+            "{body}"
+        );
+    }
+}
