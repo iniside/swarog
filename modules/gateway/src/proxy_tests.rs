@@ -908,3 +908,34 @@ async fn grpc_content_length_over_cap_is_resource_exhausted_before_dialling() {
     let resp = t.forward(parts, Body::empty(), None).await;
     assert_eq!(grpc_status_of(resp.headers()), Some("8"));
 }
+
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forward_passes_sec_fetch_site_to_the_origin() {
+    async fn echo(req: Request<Body>) -> String {
+        req.headers()
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("absent")
+            .to_string()
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(any(echo))).await.unwrap();
+    });
+    let t = table(&[("/admin", &addr.to_string())]);
+
+    for site in ["same-origin", "cross-site"] {
+        let (parts, body) = Request::builder()
+            .method("POST")
+            .uri("/admin/login")
+            .header("sec-fetch-site", site)
+            .body(Body::from("username=u&password=p"))
+            .unwrap()
+            .into_parts();
+        let resp = t.forward(parts, body, Some("203.0.113.9:4000".parse().unwrap())).await;
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&bytes), site);
+    }
+}

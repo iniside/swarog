@@ -4,7 +4,7 @@
 //!
 //! The module owns schema **`admin`**: `admin.users` (argon2id PHC hashes, minted by
 //! the `adminctl` operator CLI — [`migrate_users`] is `pub` so the CLI creates the
-//! SAME table), `admin.sessions` (opaque token + per-session CSRF token, 12h TTL, cookie
+//! SAME table), `admin.sessions` (SHA-256 hex of the opaque token + raw per-session CSRF token, 12h TTL, cookie
 //! `admin_session`: HttpOnly + SameSite=Strict + Path=/admin, `Secure` unless the
 //! dev knob `ADMIN_COOKIE_SECURE=0` opts out — loud warn), and `admin.login_attempts`
 //! (asymmetric lockout: a `user:<name>` row locks after 5 consecutive fails, an
@@ -75,8 +75,8 @@ pub(crate) use password::{
 #[cfg(test)]
 pub(crate) use password::MAX_USERNAME_BYTES;
 pub(crate) use session::{
-    new_token, prune_expired_reveals, router, security_headers, see_other, AdminState, Authed,
-    REVEAL_TTL,
+    new_token, prune_expired_reveals, router, security_headers, see_other, token_digest, AdminState,
+    Authed, REVEAL_TTL,
 };
 #[cfg(test)]
 pub(crate) use session::{backoff_secs, GENERIC_LOGIN_ERROR, SESSION_COOKIE, USER_LOCK_THRESHOLD};

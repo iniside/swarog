@@ -159,7 +159,7 @@ pub(in crate::tests) async fn operator_cookie(pool: &PgPool, user: &str) -> Stri
         "INSERT INTO admin.sessions (token, username, csrf_token, expires_at)
          VALUES ($1, $2, 'csrf', now() + interval '1 hour')",
     )
-    .bind(&token)
+    .bind(token_digest(&token))
     .bind(user)
     .execute(pool)
     .await

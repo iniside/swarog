@@ -375,7 +375,7 @@ pub(crate) fn classify_click(row: Option<&FormRow>, who: &Claimant, now: i64) ->
     Claim::Retry
 }
 
-fn sha256_hex(parts: &[&str]) -> String {
+pub(crate) fn sha256_hex(parts: &[&str]) -> String {
     let digest = Sha256::digest(parts.join("\0").as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -696,13 +696,14 @@ pub(crate) struct Flash {
     pub(crate) tone: FlashTone,
 }
 
-/// Stores `flash` under a fresh one-shot token in `admin.reveals`.
+/// Stores `flash` under the digest of a fresh one-shot token in `admin.reveals` and
+/// returns the raw token for the redirect.
 pub(crate) async fn stash_flash(pool: &PgPool, flash: &Flash) -> anyhow::Result<String> {
     crate::prune_expired_reveals(pool).await;
     let token = crate::new_token();
     let payload = serde_json::to_string(flash)?;
     sqlx::query("INSERT INTO admin.reveals (token, reveal) VALUES ($1, $2)")
-        .bind(&token)
+        .bind(crate::token_digest(&token))
         .bind(&payload)
         .execute(pool)
         .await?;
@@ -718,7 +719,7 @@ pub(crate) async fn take_flash(pool: &PgPool, token: &str) -> Option<Flash> {
          RETURNING reveal",
         crate::REVEAL_TTL.as_secs()
     )))
-    .bind(token)
+    .bind(crate::token_digest(token))
     .fetch_optional(pool)
     .await;
     match redeemed {

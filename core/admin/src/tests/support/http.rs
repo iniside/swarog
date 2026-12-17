@@ -72,7 +72,7 @@ pub(in crate::tests) async fn post_login(st: &Arc<AdminState>, peer: &str, user:
 pub(in crate::tests) async fn csrf_of(pool: &PgPool, token: &str) -> String {
     let (csrf,): (String,) =
         sqlx::query_as("SELECT csrf_token FROM admin.sessions WHERE token = $1")
-            .bind(token)
+            .bind(token_digest(token))
             .fetch_one(pool)
             .await
             .unwrap();

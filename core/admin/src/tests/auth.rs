@@ -53,12 +53,18 @@ async fn login_success_mints_session_cookie_and_emits() {
     let (n,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM admin.sessions WHERE token = $1 AND username = $2 AND expires_at > now()",
     )
-    .bind(&token)
+    .bind(token_digest(&token))
     .bind(&user)
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(n, 1, "session row minted");
+    let (raw,): (i64,) = sqlx::query_as("SELECT count(*) FROM admin.sessions WHERE token = $1")
+        .bind(&token)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(raw, 0, "the raw token is never stored");
     assert_eq!(action_rows(&pool, "actor", &user, "login-succeeded").await, 1);
 
     cleanup_user(&pool, &user).await;
@@ -256,9 +262,10 @@ async fn logout_deletes_session_clears_cookie_and_emits() {
     assert_eq!(location_of(&good), "/admin/login");
     let sc = set_cookie(&good);
     assert!(sc.contains("Max-Age=0"), "clearing cookie: {sc}");
+    assert!(sc.contains("Secure"), "clearing cookie keeps Secure: {sc}");
 
     let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM admin.sessions WHERE token = $1")
-        .bind(&token)
+        .bind(token_digest(&token))
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -529,4 +536,106 @@ async fn argon_permit_survives_login_cancellation_until_hash_completes() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     cleanup_ip(&pool, "203.0.113.97").await;
+}
+
+
+async fn post_login_from(st: &Arc<AdminState>, peer: &str, user: &str, pass: &str, fetch_site: Option<&str>) -> Response {
+    let mut req = form_req("POST", "/admin/login", peer, None, Some(format!("username={user}&password={pass}")));
+    if let Some(site) = fetch_site {
+        req.headers_mut().insert("sec-fetch-site", axum::http::HeaderValue::from_str(site).unwrap());
+    }
+    send(st, req).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_row_holding_the_raw_token_does_not_authenticate() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-rawtok");
+    create_user(&pool, &user, "right").await;
+    let raw = new_token();
+    let hashed = new_token();
+    for key in [raw.clone(), token_digest(&hashed)] {
+        sqlx::query(
+            "INSERT INTO admin.sessions (token, username, csrf_token, expires_at)
+             VALUES ($1, $2, 'csrf', now() + interval '1 hour')",
+        )
+        .bind(&key)
+        .bind(&user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let peer = "203.0.113.41:9999";
+    let stale = send(&st, form_req("GET", "/admin/login", peer, Some(&format!("admin_session={raw}")), None)).await;
+    assert_eq!(stale.status(), StatusCode::OK, "a raw-token row is not a session");
+    let live = send(&st, form_req("GET", "/admin/login", peer, Some(&format!("admin_session={hashed}")), None)).await;
+    assert_eq!(live.status(), StatusCode::SEE_OTHER, "the digest row is the session");
+
+    cleanup_user(&pool, &user).await;
+    cleanup_ip(&pool, "203.0.113.41").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cross_site_login_is_refused_and_counts_no_attempt() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-xsite");
+    cleanup_ip(&pool, "203.0.113.42").await;
+    create_user(&pool, &user, "right").await;
+    let peer = "203.0.113.42:9999";
+
+    for pass in ["wrong", "right"] {
+        let resp = post_login_from(&st, peer, &user, pass, Some("cross-site")).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{pass}");
+        assert!(set_cookie(&resp).is_empty(), "no session cookie");
+    }
+    assert_eq!(attempts_row(&pool, &format!("user:{user}")).await, None);
+    assert_eq!(attempts_row(&pool, "ip:203.0.113.42").await, None);
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM admin.sessions WHERE username = $1")
+        .bind(&user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0, "no session minted");
+
+    cleanup_user(&pool, &user).await;
+    cleanup_ip(&pool, "203.0.113.42").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_same_site_or_unmarked_login_succeeds() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, st) = wired(&pool, false, true).await;
+    let user = uniq("t-samesite");
+    create_user(&pool, &user, "right").await;
+
+    for site in [Some("same-origin"), Some("same-site"), Some("none"), None] {
+        let resp = post_login_from(&st, "203.0.113.43:9999", &user, "right", site).await;
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER, "{site:?}");
+        assert_eq!(token_of(&set_cookie(&resp)).len(), 43, "{site:?}");
+    }
+
+    cleanup_user(&pool, &user).await;
+    cleanup_ip(&pool, "203.0.113.43").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reveal_is_stored_under_its_digest_and_shows_once() {
+    use crate::engine::actions::{stash_flash, take_flash, Flash, FlashTone};
+    let Some(pool) = test_pool().await else { return };
+    let mark = uniq("reveal-digest");
+    let flash = Flash { message: mark.clone(), reveal: None, tone: FlashTone::Info };
+    let token = stash_flash(&pool, &flash).await.unwrap();
+
+    let stored: Vec<String> = sqlx::query_scalar("SELECT token FROM admin.reveals WHERE reveal::jsonb ->> 'message' = $1")
+        .bind(&mark)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, vec![token_digest(&token)]);
+
+    assert_eq!(take_flash(&pool, &token).await.map(|f| f.message), Some(mark.clone()));
+    assert!(take_flash(&pool, &token).await.is_none(), "shown once");
 }

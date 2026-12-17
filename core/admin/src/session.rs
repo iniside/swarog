@@ -122,12 +122,12 @@ pub(crate) async fn security_headers(req: Request, next: Next) -> Response {
 // ---------------------------------------------------------------------------
 
 /// The verified request identity: the session's user (or the "Local Admin" placeholder
-/// when `ADMIN_OPEN=1`), the session's CSRF token (empty when open), and the raw session
-/// token (logout deletes it).
+/// when `ADMIN_OPEN=1`), the session's CSRF token (empty when open), and the stored digest
+/// of the session token (logout deletes its row).
 pub(crate) struct Authed {
     pub(crate) username: String,
     pub(crate) csrf: String,
-    token: String,
+    token_key: String,
 }
 
 impl Authed {
@@ -135,7 +135,7 @@ impl Authed {
         Authed {
             username: "local-admin".into(),
             csrf: String::new(),
-            token: String::new(),
+            token_key: String::new(),
         }
     }
 }
@@ -148,13 +148,13 @@ impl AdminState {
         if self.open {
             return Ok(Authed::open());
         }
-        let Some(token) = jar.get(SESSION_COOKIE).map(|c| c.value().to_string()) else {
+        let Some(token_key) = jar.get(SESSION_COOKIE).map(|c| token_digest(c.value())) else {
             return Err(Box::new(deny(is_post)));
         };
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT username, csrf_token FROM admin.sessions WHERE token = $1 AND expires_at > now()",
         )
-        .bind(&token)
+        .bind(&token_key)
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| {
@@ -165,7 +165,7 @@ impl AdminState {
             Some((username, csrf)) => Ok(Authed {
                 username,
                 csrf,
-                token,
+                token_key,
             }),
             None => Err(Box::new(deny(is_post))),
         }
@@ -339,7 +339,7 @@ impl AdminState {
             "INSERT INTO admin.sessions (token, username, csrf_token, expires_at)
              VALUES ($1, $2, $3, now() + ($4::float8) * interval '1 second')",
         )
-        .bind(&token)
+        .bind(token_digest(&token))
         .bind(&username)
         .bind(&csrf)
         .bind(SESSION_TTL_SECS as f64)
@@ -395,6 +395,12 @@ pub(crate) fn new_token() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
+/// The stored form of a bearer token (`admin.sessions.token`, `admin.reveals.token`):
+/// SHA-256 hex, so a database read yields no usable cookie or reveal link.
+pub(crate) fn token_digest(raw: &str) -> String {
+    engine::actions::sha256_hex(&[raw])
+}
+
 /// Opportunistic GC of expired reveals (no background task). Best-effort: a prune
 /// failure is logged, never fatal.
 pub(crate) async fn prune_expired_reveals(pool: &PgPool) {
@@ -419,9 +425,13 @@ fn session_set_cookie(token: &str, secure: bool) -> HeaderValue {
     .expect("cookie value is ASCII")
 }
 
-/// The clearing twin (logout): Max-Age=0 drops the cookie.
-fn clear_session_cookie() -> HeaderValue {
-    HeaderValue::from_static("admin_session=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0")
+/// The clearing twin (logout): Max-Age=0 drops the cookie, `Secure` per the same knob.
+fn clear_session_cookie(secure: bool) -> HeaderValue {
+    if secure {
+        HeaderValue::from_static("admin_session=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0; Secure")
+    } else {
+        HeaderValue::from_static("admin_session=; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=0")
+    }
 }
 
 pub(crate) fn see_other(loc: &str) -> Response {
@@ -480,6 +490,9 @@ async fn login_submit(
 ) -> Response {
     if st.open {
         return see_other("/admin"); // no sessions to mint on an open portal
+    }
+    if headers.get("sec-fetch-site").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site")) {
+        return (StatusCode::FORBIDDEN, "cross-site login refused").into_response();
     }
     let raw_username = body.get("username").map(String::as_str).unwrap_or("");
     let submitted = body.get("password").cloned().unwrap_or_default();
@@ -557,7 +570,7 @@ async fn logout(
     let ended: anyhow::Result<()> = async {
         let mut tx = st.pool.begin().await?;
         sqlx::query("DELETE FROM admin.sessions WHERE token = $1")
-            .bind(&authed.token)
+            .bind(&authed.token_key)
             .execute(&mut *tx)
             .await?;
         let evt = controlplane::events::AdminAction {
@@ -577,7 +590,7 @@ async fn logout(
     }
 
     let mut resp = see_other("/admin/login");
-    resp.headers_mut().insert(header::SET_COOKIE, clear_session_cookie());
+    resp.headers_mut().insert(header::SET_COOKIE, clear_session_cookie(st.cookie_secure));
     resp
 }
 
