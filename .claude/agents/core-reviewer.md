@@ -15,7 +15,8 @@ resume; this spawn is one pass.
 **Lore mode.** When the brief names a merge request, follow the Reviewer part of
 the `lore-merge-request` skill (`.agents/skills/lore-merge-request/SKILL.md`; read
 it): profile `reviewer`, your review clones, the step's tests as that part says,
-and your comments and verdict recorded in Lore at the head you read. Still one
+and your comments and verdict recorded in Lore at the head you read. Start with
+`review start <id> --agent core-reviewer --model <your model>`. Still one
 pass, never spawn; the report carries the same binary verdict and punch list.
 
 **Your rules live in one place each — read them, don't restate them:**

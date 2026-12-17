@@ -498,9 +498,10 @@ fn thread_line(comment: &Value) -> String {
     };
     let body = text(comment, "body").split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
-        "{} · {place} · {} · {body}",
+        "{} · {place} · {}{} · {body}",
         text(comment, "id"),
-        text(comment, "author_handle")
+        text(comment, "author_handle"),
+        mr::identity_suffix(comment)
     )
 }
 

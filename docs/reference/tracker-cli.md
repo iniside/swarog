@@ -294,7 +294,7 @@ step finish <item> --co-author "<Name> <email>" [--override <reason>] [--agent <
 step show <item>
 step status <item>
 step comments <item>
-review start <mr>
+review start <mr> --agent <type> --model <m>
 review pass|reject <mr> [--body-file <path|->]
 ```
 
@@ -394,7 +394,12 @@ step unless `--include` names them.
 
 ### Review commands
 
-`review start <mr>` saves the request's source head in `reviews/<profile>/<session>.json` beside the claim files.
+`review start <mr> --agent <type> --model <m>` (`--model` else `TRACKER_MODEL`; both required, one line each) saves the
+request's source head and the agent type and model in `reviews/<profile>/<session>.json` beside the claim files.
+`review pass|reject` and `mr comment` send the saved agent type and model (`mr comment`, `mr approve` and
+`mr request-changes` also take `--agent` and `--model`, which override them); a session file saved without them
+makes `pass|reject` a usage error naming `review start`. `mr show` and `step comments` print them as
+`(<agent>, <model>)` after the handle.
 `review pass` (approve) and `review reject` (request changes; `--body-file` is required) give the verdict at the
 saved head and drop it from the file; a head that moved since `start` is 122 with `next` `review start <mr>`, and a
 verdict without a saved head is a usage error.

@@ -115,12 +115,14 @@ commands:
   mr ready|close|reopen <id>
   mr edit <id> [--title <t>] [--description-file <path|->]
   mr reviewers <id> <handle>...
-  mr comment <id> [--file <f> [--line <l> [--side old|new]]] <body>
+  mr comment <id> [--file <f> [--line <l> [--side old|new]]] [--agent <type>] [--model <m>] <body>
+         (agent and model default to the ones `review start` saved for this session)
   mr resolve <id> <comment-id>
-  mr approve <id> --head <h> [body]
-  mr request-changes <id> --head <h> <body>
+  mr approve <id> --head <h> [--agent <type>] [--model <m>] [body]
+  mr request-changes <id> --head <h> [--agent <type>] [--model <m>] <body>
   mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
-  review start <mr>   (the reviewer's first command: saves the merge request's source head for this session)
+  review start <mr> --agent <type> --model <m>   (the reviewer's first command: saves the merge request's source head, your
+         agent type and model for this session; --model else TRACKER_MODEL)
   review pass|reject <mr> [--body-file <path|->]   (the verdict at the saved head; 122 when the head moved; reject needs a body)
   step start <item> --agent <type> --model <m>   (the first command of a step: claims the task, creates and switches to branch swg-<n>;
          saves the files already modified or untracked as the session's baseline; refuses staged changes and a wrong branch)

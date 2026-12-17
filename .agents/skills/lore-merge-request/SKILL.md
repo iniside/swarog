@@ -127,8 +127,10 @@ plan step. Below, `lore -- <args>` means
 always pass `--repository`, because the shell starts in the repo root and a bare
 command would act on the implementer's working copy.
 
-1. `tracker --profile reviewer review start <id>` saves the source head you
-   review (`tracker --profile reviewer mr show <id>` prints it with the branches;
+1. `tracker --profile reviewer review start <id> --agent core-reviewer --model <your model>`
+   saves the source head you review and your agent type and model, which every
+   `mr comment` and `review pass|reject` of the session then record (`--model`
+   is optional when `TRACKER_MODEL` is set; `mr show` prints the source head with the branches: `tracker --profile reviewer mr show <id>` prints it with the branches;
    `--json mr show` adds the comments with their ids).
 2. **Clones.** `G:/References/swarog-review` for the source: the first time
    `tracker --profile reviewer lore -- clone lore://swarog.arcx.dev/swarog G:/References/swarog-review`,
@@ -150,7 +152,7 @@ command would act on the implementer's working copy.
    per finding, saying whether it blocks and its origin. Then the verdict at the
    saved head: PASS is `review pass <id> [--body-file <f>]`, REJECT is
    `review reject <id> --body-file <f>` (the body is required). Exit 122 means the
-   head moved: run `review start <id>` again, read the new head and review again.
+   head moved: run `review start <id> --agent core-reviewer --model <your model>` again, read the new head and review again.
    Resolve your own threads with `mr resolve <id> <comment-id>` once the fix you
    asked for is in.
 5. **Report** the request id, the head, the tests run (or "not tested" and

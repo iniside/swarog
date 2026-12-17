@@ -20,7 +20,7 @@ const UNLINKED: &str = r#"{"id":"0b0b0b0b-0000-4000-8000-000000000001","key":"TR
 const OPEN_PAGE: &str = r#"{"items":[{"id":"mr-1","repository":"0123456789abcdef0123456789abcdef","number":7,"source_branch":"feature","target_branch":"main","state":"open","draft":0}],"next_cursor":"","counts":{"open":1,"merged":0,"closed":0,"draft":0}}"#;
 const MERGED_PAGE: &str = r#"{"items":[{"id":"mr-2","repository":"fedcba9876543210fedcba9876543210","number":3,"source_branch":"old","target_branch":"main","state":"merged","draft":0}],"next_cursor":"","counts":{"open":0,"merged":1,"closed":0,"draft":0}}"#;
 const APPROVED_ONCE: &str = r#"{"merge_request":{"id":"mr-1","number":7,"state":"open"},"reviewers":[],"approvals":1,"comments":[],"next_cursor":""}"#;
-const VIEW_FIRST: &str = r#"{"merge_request":{"id":"mr-1","number":7,"title":"Add x","source_branch":"feature","target_branch":"main","source_head":"aaaa","state":"open","draft":0},"reviewers":[{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"bbbb","rounds":1,"current":false},{"user_id":"u2","handle":"Bob#0002","state":"changes_requested","reviewed_head":"aaaa","rounds":2,"current":true}],"approvals":0,"comments":[{"id":"c1","thread_root":"","resolved":0},{"id":"c2","thread_root":"c1","resolved":0}],"next_cursor":"page-2","merge_allowed":false,"merge_blockers":["a reviewer requested changes"]}"#;
+const VIEW_FIRST: &str = r#"{"merge_request":{"id":"mr-1","number":7,"title":"Add x","source_branch":"feature","target_branch":"main","source_head":"aaaa","state":"open","draft":0},"reviewers":[{"user_id":"u1","handle":"Ann#0001","state":"approved","reviewed_head":"bbbb","rounds":1,"current":false},{"user_id":"u2","handle":"Bob#0002","state":"changes_requested","reviewed_head":"aaaa","rounds":2,"current":true,"agent_type":"core-reviewer","model":"opus"}],"approvals":0,"comments":[{"id":"c1","thread_root":"","resolved":0},{"id":"c2","thread_root":"c1","resolved":0}],"next_cursor":"page-2","merge_allowed":false,"merge_blockers":["a reviewer requested changes"]}"#;
 const VIEW_SECOND: &str = r#"{"merge_request":{"id":"mr-1"},"reviewers":[],"approvals":0,"comments":[{"id":"c3","thread_root":"","resolved":1},{"id":"c4","thread_root":"","resolved":0}],"next_cursor":""}"#;
 const RULES: &str =
     r#"{"review_required":true,"round_limit":2,"approvals_required":1,"override_allowed":true,"revision":3}"#;
@@ -124,7 +124,7 @@ fn show_reads_every_comment_page_and_the_gate() {
         "!7  Add x",
         "source head  aaaa",
         "Ann#0001  approved  round 1  older revision",
-        "Bob#0002  changes_requested  round 2  current",
+        "Bob#0002 (core-reviewer, opus)  changes_requested  round 2  current",
         "open threads  2",
         "merge allowed  no",
         "blocker: a reviewer requested changes",
@@ -446,12 +446,12 @@ fn comment_on_a_line_is_on_the_new_side() {
     assert_eq!(comment.line, post("/review/merge-requests/mr-4/comments"));
     assert_eq!(
         body(&comment),
-        json!({ "body": "nit", "file": "src/a.rs", "line": 12, "side": "new", "revision": "", "thread_root": "" })
+        json!({ "body": "nit", "file": "src/a.rs", "line": 12, "side": "new", "revision": "", "thread_root": "", "model": "", "agent_type": "" })
     );
     assert_eq!(run(&dir.env(), &["mr", "comment", "mr-4", "general"]).0, 0);
     assert_eq!(
         body(&seen.recv().unwrap()),
-        json!({ "body": "general", "file": "", "line": 0, "side": "", "revision": "", "thread_root": "" })
+        json!({ "body": "general", "file": "", "line": 0, "side": "", "revision": "", "thread_root": "", "model": "", "agent_type": "" })
     );
     assert_eq!(
         run(&dir.env(), &["mr", "comment", "mr-4", "--line", "3", "x"]).0,
@@ -483,7 +483,7 @@ fn approve_and_request_changes_send_the_head() {
     assert_eq!(approve.line, post("/review/merge-requests/mr-4/review"));
     assert_eq!(
         body(&approve),
-        json!({ "verdict": "approve", "body": "", "head": HEAD })
+        json!({ "verdict": "approve", "body": "", "head": HEAD, "model": "", "agent_type": "" })
     );
     assert_eq!(
         run(&dir.env(), &["mr", "request-changes", "mr-4", "--head", HEAD, "fix it"]).0,
@@ -491,7 +491,7 @@ fn approve_and_request_changes_send_the_head() {
     );
     assert_eq!(
         body(&seen.recv().unwrap()),
-        json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD })
+        json!({ "verdict": "request_changes", "body": "fix it", "head": HEAD, "model": "", "agent_type": "" })
     );
     assert_eq!(run(&dir.env(), &["mr", "approve", "mr-4"]).0, 2, "--head is required");
     assert_eq!(

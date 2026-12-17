@@ -11,13 +11,42 @@ use serde_json::{json, Value};
 use crate::args::{self, Args};
 use crate::config::{read_json, write_json};
 use crate::step::EXIT_HEAD_MOVED;
+use crate::step_submit::one_line;
 use crate::{emit, mr, session, Ctx, Fail};
 
-/// The session file: the source head each merge request had when `review start` ran.
+/// The session file: the source head each merge request had when `review start` ran, and the agent type and
+/// model the session reviews as (decision 4). A file saved by an older CLI reads them empty.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Reviews {
     #[serde(default)]
     heads: BTreeMap<String, String>,
+    #[serde(default)]
+    agent: String,
+    #[serde(default)]
+    model: String,
+}
+
+/// The agent type and model the session's `review start` saved; both empty when there is no session key or
+/// no saved file.
+pub(crate) fn saved_identity(ctx: &Ctx) -> Result<(String, String), Fail> {
+    let Some(stem) = session::key(ctx.env).map(|key| key.stem()) else {
+        return Ok(Default::default());
+    };
+    let session = mr::own_session(ctx)?;
+    let saved: Reviews = read_json(&session.store().review_path(session.name(), &stem))?.unwrap_or_default();
+    Ok((saved.agent, saved.model))
+}
+
+/// `--model` else `TRACKER_MODEL`, as one non-empty line; `None` when neither is given.
+pub(crate) fn model_line(ctx: &Ctx, args: &Args) -> Result<Option<String>, Fail> {
+    if let Some(model) = one_line(args, "model")? {
+        return Ok(Some(model));
+    }
+    match ctx.env.get("TRACKER_MODEL") {
+        Some(value) if value.contains(['\n', '\r']) => Err(Fail::usage("`TRACKER_MODEL` must be one line")),
+        Some(value) if !value.trim().is_empty() => Ok(Some(value.trim().to_string())),
+        _ => Ok(None),
+    }
 }
 
 fn session_stem(ctx: &Ctx) -> Result<String, Fail> {
@@ -36,10 +65,14 @@ fn server_id(view: &Value, typed: &str) -> Result<String, Fail> {
     }
 }
 
-/// `tracker review start <mr>`.
+/// `tracker review start <mr> --agent <type> --model <m>` (`--model` else `TRACKER_MODEL`).
 pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&[])?;
+    args.only(&["agent", "model"])?;
     let id = args::one_word(rest, "a merge request id")?;
+    let agent = one_line(args, "agent")?
+        .ok_or_else(|| Fail::usage("review start needs `--agent <type>` (your agent type, e.g. core-reviewer)"))?;
+    let model =
+        model_line(ctx, args)?.ok_or_else(|| Fail::usage("review start needs `--model <model>` (or TRACKER_MODEL)"))?;
     let stem = session_stem(ctx)?;
     let session = mr::own_session(ctx)?;
     let view = mr::get(&session, id, "", 1)?;
@@ -54,12 +87,14 @@ pub fn start(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resu
     let path = session.store().review_path(session.name(), &stem);
     let mut saved: Reviews = read_json(&path)?.unwrap_or_default();
     saved.heads.insert(key, head.clone());
+    saved.agent = agent.clone();
+    saved.model = model.clone();
     write_json(&path, &saved)?;
     emit(
         ctx,
         out,
         &format!("review of {id} started at {head}"),
-        &json!({ "id": id, "head": head }),
+        &json!({ "id": id, "head": head, "agent": agent, "model": model }),
     )
 }
 
@@ -77,13 +112,18 @@ pub fn verdict(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, wire:
     let session = mr::own_session(ctx)?;
     let path = session.store().review_path(session.name(), &stem);
     let mut saved: Reviews = read_json(&path)?.unwrap_or_default();
+    if saved.agent.is_empty() || saved.model.is_empty() {
+        return Err(Fail::usage(format!(
+            "{id}: this session saved no agent type and model: run `tracker review start {id} --agent <type> --model <model>`"
+        )));
+    }
     let key = server_id(&mr::get(&session, id, "", 1)?, id)?;
     let Some(head) = saved.heads.get(&key).cloned() else {
         return Err(Fail::usage(format!(
             "{id}: this session saved no head for it: run `tracker review start {id}` first"
         )));
     };
-    let given = mr::give_verdict(ctx, id, wire, &body, &head, out).map_err(|fail| {
+    let given = mr::give_verdict(ctx, id, wire, &body, &head, (&saved.agent, &saved.model), out).map_err(|fail| {
         if mr::head_moved(&fail) {
             Fail::Step {
                 code: EXIT_HEAD_MOVED,

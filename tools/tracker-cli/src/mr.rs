@@ -201,8 +201,9 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
                 "older revision"
             };
             lines.push(format!(
-                "  {}  {}  round {}  {at}",
+                "  {}{}  {}  round {}  {at}",
                 text(reviewer, "handle"),
+                identity_suffix(reviewer),
                 text(reviewer, "state"),
                 reviewer["rounds"].as_i64().unwrap_or(0)
             ));
@@ -648,10 +649,11 @@ pub fn reviewers(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> 
 /// `tracker mr comment <id> [--file f [--line l [--side old|new]]] <body>`: a line comment is on the new
 /// side unless `--side old`.
 pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["file", "line", "side"])?;
+    args.only(&["file", "line", "side", "agent", "model"])?;
     let [id, body] = rest else {
         return Err(Fail::usage("expected a merge request id and the comment body"));
     };
+    let (agent, model) = reviewer_identity(ctx, args)?;
     let file = args.value("file")?.unwrap_or_default();
     let line = args::int(args, "line")?.unwrap_or(0);
     if line != 0 && file.is_empty() {
@@ -665,9 +667,28 @@ pub fn comment(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Re
         (false, Some(_)) => return Err(Fail::usage("`--side` needs a `--line` above 0")),
     };
     let session = own_session(ctx)?;
-    let request = json!({ "body": body, "file": file, "line": line, "side": side, "revision": "", "thread_root": "" });
+    let request = json!({ "body": body, "file": file, "line": line, "side": side, "revision": "", "thread_root": "", "model": model, "agent_type": agent });
     let written = session.call(route("review.comment"), &[("id", id)], Some(&request))?;
     emit(ctx, out, &format!("comment {}", text(&written, "id")), &written)
+}
+
+/// The agent type and model a review write is made as: `--agent` and `--model` (else `TRACKER_MODEL`) over the
+/// ones the session's `review start` saved; empty when neither names them.
+fn reviewer_identity(ctx: &Ctx, args: &Args) -> Result<(String, String), Fail> {
+    let (saved_agent, saved_model) = crate::review_cmd::saved_identity(ctx)?;
+    let agent = crate::step_submit::one_line(args, "agent")?.unwrap_or(saved_agent);
+    let model = crate::review_cmd::model_line(ctx, args)?.unwrap_or(saved_model);
+    Ok((agent, model))
+}
+
+/// `  (agent, model)` for a reviewer or comment that names them, else nothing.
+pub(crate) fn identity_suffix(value: &Value) -> String {
+    match (text(value, "agent_type"), text(value, "model")) {
+        (agent, model) if agent.is_empty() && model.is_empty() => String::new(),
+        (agent, model) if model.is_empty() => format!(" ({agent})"),
+        (agent, model) if agent.is_empty() => format!(" ({model})"),
+        (agent, model) => format!(" ({agent}, {model})"),
+    }
 }
 
 /// `tracker mr resolve <id> <comment-id>`: resolves the thread that comment starts.
@@ -713,9 +734,10 @@ pub fn request_changes(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Writ
 /// A verdict at the source head `mr show` printed (decision 5): a head that moved on is a Conflict and
 /// records nothing.
 fn verdict(ctx: &Ctx, args: &Args, id: &str, verdict: &str, body: &str, out: &mut dyn Write) -> Result<(), Fail> {
-    args.only(&["head"])?;
+    args.only(&["head", "agent", "model"])?;
     let head = args.require("head")?;
-    give_verdict(ctx, id, verdict, body, head, out)
+    let (agent, model) = reviewer_identity(ctx, args)?;
+    give_verdict(ctx, id, verdict, body, head, (&agent, &model), out)
 }
 
 /// True for the Conflict `give_verdict` answers when the source head moved on.
@@ -731,10 +753,11 @@ pub(crate) fn give_verdict(
     verdict: &str,
     body: &str,
     head: &str,
+    (agent, model): (&str, &str),
     out: &mut dyn Write,
 ) -> Result<(), Fail> {
     let session = own_session(ctx)?;
-    let request = json!({ "verdict": verdict, "body": body, "head": head });
+    let request = json!({ "verdict": verdict, "body": body, "head": head, "model": model, "agent_type": agent });
     let reviewer = session
         .call(route("review.review"), &[("id", id)], Some(&request))
         .map_err(|fail| head_conflict(fail, id))?;
