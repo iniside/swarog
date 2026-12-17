@@ -89,6 +89,9 @@ pub(crate) fn apply_http_layers(ctx: &Context, mut router: axum::Router) -> axum
     router
 }
 
+const READY_FAILED: &str = "failed";
+const READY_TIMED_OUT: &str = "timed out";
+
 /// Builds the `/readyz` response: the baseline DB ping (when a pool exists) plus every
 /// contributed [`httpmw::ReadyCheck`]. All green → `200 ok`; any failure → `503` with a
 /// JSON body mapping each FAILED check's name to `"failed"` or `"timed out"`; the error
@@ -97,9 +100,6 @@ pub(crate) fn apply_http_layers(ctx: &Context, mut router: axum::Router) -> axum
 /// check (the DB ping AND every contributed check) is individually bounded by `bound` —
 /// the route closure passes [`READY_CHECK_TIMEOUT`]; tests pass a short bound so a hung
 /// check fails fast instead of stalling the test suite for real wall-clock seconds.
-const READY_FAILED: &str = "failed";
-const READY_TIMED_OUT: &str = "timed out";
-
 pub(crate) async fn readyz_response(
     pool: Option<&PgPool>,
     checks: Vec<httpmw::ReadyCheck>,

@@ -6310,7 +6310,7 @@ async fn rdy_dead(ctx: &Ctx, fleet: &mut Vec<Running>, p: &mut Proof) -> Result<
             last = Some(r.status().as_u16());
             if r.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
                 got503 = true;
-                // The 503 body maps each failed check_name -> error string (httpmw readiness):
+                // The 503 body maps each failed check_name -> "failed" or "timed out" (httpmw readiness):
                 // assert it is characters' stub that flipped, not some other check.
                 let body = r.text().await.unwrap_or_default();
                 names_stub = body.contains("stub:characters");

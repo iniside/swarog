@@ -5,7 +5,7 @@
 //!
 //! Refinement over Go, which contributed a bare `func(context.Context) error` and
 //! labeled failures by index (`readiness[0]`): a [`ReadyCheck`] carries a NAME, so the
-//! `/readyz` failure body maps a meaningful `check_name → error string`.
+//! `/readyz` failure body names each failed check (`"failed"` or `"timed out"`; the error text is logged).
 
 use std::future::Future;
 use std::pin::Pin;
