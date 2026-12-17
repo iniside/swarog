@@ -1,5 +1,5 @@
 # Security hardening before publishing links
-Version: 4
+Version: 7
 
 Priority: now
 Area: lore
@@ -188,11 +188,29 @@ same-site login through the gateway passthrough succeeds.
 epic/google callback routers (the hosted pages' security-header layer). (b) Low risk, after the others. (c) One test per
 header site.
 
-### Step 8b (SWG-152): admin role checks for full API keys and poison payloads [core-implementer, sonnet, medium]
+### Step 8b (SWG-152): admin role checks for API key roles and poison payloads [core-implementer, sonnet, medium]
 
-(a) `modules/apikeys/src/admin.rs` (creating or editing a role or key with policy `full` needs `Role::Admin`),
-`core/admin/src/events_provider.rs` (the raw poison payload only for Operator and up). (b) Low risk. (c) Tests: an
-Operator is refused a `full` role and key, a Viewer sees no payload.
+(a) `modules/apikeys/src/admin.rs` (the role actions' `min_role`), `core/admin/src/events_provider.rs` (the poison
+payload's panel or column `min_role`), tests. (b) Low risk. (c) Owner, 2026-12-17 (option 1): roles are checked only by the
+portal from each action's static `min_role` (`core/admin/src/engine/actions.rs:105`); `cp.*` calls carry no role, so no
+per-policy check. API key role create, edit and delete need `Role::Admin`; key create, rotate and revoke stay Operator.
+The raw poison payload is shown only from Operator up, through a static `min_role` on the panel or column that carries
+it (split it out if it shares a panel with Viewer data). Tests: an Operator is refused each role action and an Admin
+succeeds; an Operator still creates a key on an existing role; a Viewer sees no poison payload, an Operator does. A key
+on an existing `full` role by an Operator stays possible (tracked as an issue: the operator role in the `cp.*` contract).
+
+### Step 8c (SWG-173): review action and reviewer role in lorehub [core-implementer, opus, medium]
+
+(a) `modules/lorehub/src/catalog.rs` (`ACTIONS`, `PRESET_ROLES`), `api/lorehub/api/src/lib.rs` (a `REVIEW_ACTION`
+const beside `WRITE_ACTION`), `modules/review/src/service_helpers.rs` (`:50`, the write check) and its callers, tests.
+(b) Low risk: no DDL; authz adds the new action on lorehub's next kind declaration and the new role because it is
+absent; existing roles stay as stored. (c) Owner, 2026-12-17: after Steps 1-2 a reviewer needs `write`, which also
+pushes. Add the lorehub action `review` and the preset role `reviewer` (read, presign, review). In review, a user
+who holds `write` or `review` on the repository counts as a reviewer: naming reviewers in `create` and
+`set_reviewers`, giving a verdict (`review`), and counting verdicts in `get` and `publicGet`. The author-side checks
+(`create` itself, `close`/`reopen`, `resolve`, `set_reviewers` and `override_review` by the author) stay on `write`.
+Tests: a `reviewer` holder can be named, gives a verdict that counts toward the gate, and is refused `create`; a
+holder of neither is refused as a reviewer; lorehub declares `review` and the `reviewer` role.
 
 ### Step 9 (SWG-153): docs and gates [core-implementer, sonnet, medium]
 
@@ -218,3 +236,10 @@ more than 10. Check: a portal page, Lore clone/push and `tracker list` work, 50 
   digest; the reveal stays unbound to the operator session (SWG-171).
 - 2026-12-17, Step 2 (SWG-143): Decision 2 assumed at most `MAX_REVIEWERS` reviewer rows; walk-in reviewers are
   uncounted, so the write checks run at most 16 at a time instead (SWG-163).
+- 2026-12-17, Step 8b (SWG-152): providers never see the operator's role (`cp.*` calls carry only the login), so a
+  per-policy check is impossible. Owner chose static `min_role`: API key role actions need Admin, the poison payload is
+  an Operator-only panel; an Operator can still mint a key on an existing `full` role (SWG-172).
+- 2026-12-17, Step 9 (SWG-153): the agent-roles runbook gave the reviewer agent `viewer`, which Steps 1-2 lock out of
+  review. Step 8c adds the `review` action and `reviewer` role; Step 10 grants it to the reviewer agent.
+- 2026-12-17, Step 8c (SWG-173): owner added `review` to the developer, lead and admin presets too, so a repository
+  admin can grant `reviewer`; Step 10 adds `review` to every stored lorehub role holding `write` on the host.
