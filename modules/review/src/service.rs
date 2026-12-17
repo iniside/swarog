@@ -262,6 +262,9 @@ impl User for Service {
         if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::forbidden(NOT_AUTHOR));
         }
+        if !self.may_write(&caller, &merge_request.repository).await? {
+            return Err(Error::forbidden(NOT_WRITER));
+        }
         let named = self.resolve_reviewers(&caller, &merge_request.repository, &reviewers).await?;
         let actor_handle = self.handle_of(&caller).await?;
 
@@ -633,6 +636,9 @@ impl User for Service {
         let merge_request = self.readable(Reader::User(&caller), &id).await?;
         if !merge_request.author_id.eq_ignore_ascii_case(&caller) {
             return Err(Error::forbidden(NOT_AUTHOR));
+        }
+        if !self.may_write(&caller, &merge_request.repository).await? {
+            return Err(Error::forbidden(NOT_WRITER));
         }
         let actor_handle = self.handle_of(&caller).await?;
 

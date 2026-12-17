@@ -1,5 +1,7 @@
-//! Decision 1 of the security hardening plan: a reader without `write` may comment and mark files
-//! viewed, but may not open, review, close, reopen or resolve, nor be named a reviewer.
+//! Decisions 1 and 2 of the security hardening plan: a reader without `write` may comment and mark
+//! files viewed, but may not open, review, close, reopen or resolve, nor be named a reviewer; only a
+//! reviewer holding `write` now counts toward the merge gate; the author's override and reviewer list
+//! need `write` too.
 
 use super::*;
 
@@ -115,6 +117,145 @@ async fn naming_a_reviewer_without_write_is_invalid() {
         assert_err(set, Status::Invalid, UNKNOWN_REVIEWER, "set_reviewers naming a reader");
         let view = f.svc.get(Identity::user(&author), mr.id.clone(), String::new(), 0).await.unwrap();
         assert_eq!(ids(&view.reviewers), vec![writer.clone()], "a refused set_reviewers keeps the list");
+    })
+    .await;
+}
+
+async fn gates(f: &Fixture, caller: &str, merge_request_id: &str) -> [(i64, bool, Vec<String>); 2] {
+    let get = f.svc.get(Identity::user(caller), merge_request_id.to_string(), String::new(), 0).await.unwrap();
+    let public = f.svc.public_get(merge_request_id.to_string(), String::new(), 0).await.unwrap();
+    [(get.approvals, get.merge_allowed, get.merge_blockers), (public.approvals, public.merge_allowed, public.merge_blockers)]
+}
+
+#[tokio::test]
+async fn only_a_reviewer_holding_write_now_counts_toward_the_gate_in_get_and_public_get() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, wes, rex, admin) = (user(), user(), user(), user());
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        for who in [&author, &wes, &rex] {
+            f.authz.grant_write(who, &repository);
+        }
+        f.authz.grant_read(&admin, &repository);
+        f.authz.grant_action(&admin, Some(&repository), lorehubapi::ADMIN_ACTION);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&wes, "Wes#0002");
+        f.directory.insert(&rex, "Rex#0003");
+        f.lore.repositories.lock().unwrap().push(repository.clone());
+        f.lore.public.lock().unwrap().push(repository.clone());
+        let none_yet = (0, false, vec!["0 of 1 required approvals at the current head".to_string()]);
+
+        let approved = create_with(&f, &author, &repository, &target, 0, &["Wes#0002"]).await;
+        f.svc
+            .review(Identity::user(&wes), approved.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new(), String::new())
+            .await
+            .unwrap();
+        let lifted = (1, true, Vec::new());
+        assert_eq!(gates(&f, &author, &approved.id).await, [lifted.clone(), lifted.clone()], "a writer's approval");
+        f.authz.revoke_write(&wes, &repository);
+        assert_eq!(gates(&f, &author, &approved.id).await, [none_yet.clone(), none_yet.clone()], "an approval by a user who lost write");
+        let view = f.svc.get(Identity::user(&author), approved.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!(ids(&view.reviewers), vec![wes.clone()], "the reviewer row stays listed");
+        f.authz.grant_write(&wes, &repository);
+        assert_eq!(gates(&f, &author, &approved.id).await, [lifted.clone(), lifted], "write again, the approval counts again");
+
+        let one_round = reviewapi::RepositoryRules {
+            review_required: true,
+            round_limit: 1,
+            approvals_required: 1,
+            override_allowed: true,
+            revision: 0,
+        };
+        f.svc.set_rules(Identity::user(&admin), repository.clone(), one_round, 0).await.unwrap();
+        let limited = create_with(&f, &author, &repository, &target, 0, &["Rex#0003"]).await;
+        f.svc
+            .review(Identity::user(&rex), limited.id.clone(), reviewapi::VERDICT_REQUEST_CHANGES.to_string(), String::new(), String::new())
+            .await
+            .unwrap();
+        let at_limit = (0, true, Vec::new());
+        assert_eq!(gates(&f, &author, &limited.id).await, [at_limit.clone(), at_limit.clone()], "a writer at the round limit");
+        f.authz.revoke_write(&rex, &repository);
+        assert_eq!(gates(&f, &author, &limited.id).await, [none_yet.clone(), none_yet], "the round limit of a user who lost write");
+        f.authz.grant_write(&rex, &repository);
+        assert_eq!(gates(&f, &author, &limited.id).await, [at_limit.clone(), at_limit], "write again, the round limit counts again");
+
+        f.authz.unreachable_for(&rex);
+        let get = f.svc.get(Identity::user(&author), limited.id.clone(), String::new(), 0).await;
+        assert_eq!(get.unwrap_err().status, Status::Unavailable, "get with authz unreachable for a reviewer");
+        let public = f.svc.public_get(limited.id.clone(), String::new(), 0).await;
+        assert_eq!(public.unwrap_err().status, Status::Unavailable, "public_get with authz unreachable for a reviewer");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_answers_over_more_walk_in_reviewers_than_max_reviewers_with_at_most_that_many_checks_in_flight() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let author = user();
+    let walk_ins: Vec<String> = (0..reviewapi::MAX_REVIEWERS + 4).map(|_| user()).collect();
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        for (i, who) in walk_ins.iter().enumerate() {
+            f.authz.grant_write(who, &repository);
+            f.directory.insert(who, &format!("Wes#{:04}", i + 2));
+        }
+        f.lore.repositories.lock().unwrap().push(repository.clone());
+        f.lore.public.lock().unwrap().push(repository.clone());
+        let mr = create_with(&f, &author, &repository, &target, 0, &[]).await;
+        for who in &walk_ins {
+            f.svc
+                .review(Identity::user(who), mr.id.clone(), reviewapi::VERDICT_APPROVE.to_string(), String::new(), String::new())
+                .await
+                .unwrap();
+        }
+        let all = (walk_ins.len() as i64, true, Vec::new());
+        f.authz.take_peak_in_flight();
+        assert_eq!(gates(&f, &author, &mr.id).await, [all.clone(), all], "every walk-in writer's approval counts");
+        let peak = f.authz.take_peak_in_flight();
+        assert!(peak > 1 && peak <= reviewapi::MAX_REVIEWERS, "{peak} write checks in flight at once");
+
+        for who in &walk_ins[..5] {
+            f.authz.revoke_write(who, &repository);
+        }
+        let left = ((walk_ins.len() - 5) as i64, true, Vec::new());
+        assert_eq!(gates(&f, &author, &mr.id).await, [left.clone(), left], "walk-ins who lost write no longer count");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_author_without_write_is_forbidden_to_override_or_set_reviewers() {
+    let Some(pool) = test_pool().await else { return };
+    let (_ctx, f) = wired(&pool).await;
+    let (repository, target) = (lore_id(), lore_id());
+    let (author, rex) = (user(), user());
+    with_cleanup(&pool, vec![repository.clone()], async move {
+        f.authz.grant_write(&author, &repository);
+        f.authz.grant_write(&rex, &repository);
+        f.directory.insert(&author, "Ann#0001");
+        f.directory.insert(&rex, "Rex#0002");
+        let mr = create_with(&f, &author, &repository, &target, 0, &["Rex#0002"]).await;
+        f.svc
+            .review(Identity::user(&rex), mr.id.clone(), reviewapi::VERDICT_REQUEST_CHANGES.to_string(), String::new(), String::new())
+            .await
+            .unwrap();
+        let override_review =
+            || f.svc.override_review(Identity::user(&author), mr.id.clone(), mr.source_head.clone(), "hotfix".to_string());
+
+        f.authz.revoke_write(&author, &repository);
+        assert_err(override_review().await, Status::Forbidden, NOT_WRITER, "override by an author without write");
+        let set = set_list(&f, &author, &mr.id, &[]).await;
+        assert_err(set, Status::Forbidden, NOT_WRITER, "set_reviewers by an author without write");
+        let view = f.svc.get(Identity::user(&rex), mr.id.clone(), String::new(), 0).await.unwrap();
+        assert_eq!((view.override_head.as_str(), ids(&view.reviewers)), ("", vec![rex.clone()]), "the refusals change nothing");
+
+        f.authz.grant_write(&author, &repository);
+        override_review().await.expect("override by the author holding write");
+        set_list(&f, &author, &mr.id, &[]).await.expect("set_reviewers by the author holding write");
     })
     .await;
 }

@@ -275,7 +275,8 @@ pub struct ReviewComment {
 pub struct MergeRequestView {
     pub merge_request: MergeRequest,
     pub reviewers: Vec<Reviewer>,
-    /// [`REVIEWER_APPROVED`] reviewers whose [`Reviewer::current`] is true: approvals at the current head.
+    /// [`REVIEWER_APPROVED`] reviewers whose [`Reviewer::current`] is true and who hold `write` on the
+    /// repository now: approvals at the current head.
     pub approvals: i64,
     pub comments: Vec<ReviewComment>,
     pub next_cursor: String,
@@ -287,6 +288,7 @@ pub struct MergeRequestView {
     /// reviewer requested changes at the current head while no reviewer's `rounds` reached
     /// [`RepositoryRules::round_limit`], or (with `review_required`) fewer current approvals than
     /// [`RepositoryRules::approvals_required`] while no reviewer's `rounds` reached the limit.
+    /// Only a reviewer who holds `write` on the repository now counts, in each of these.
     /// Only the first two remain while `override_head` is the current source head. A reviewer is
     /// named by handle, `unknown user` when the handle was cleared, never by user id.
     #[serde(default)]
@@ -323,8 +325,9 @@ pub const MAX_APPROVALS_REQUIRED: i64 = 10;
 pub struct RepositoryRules {
     /// Whether a merge needs `approvals_required` approvals at the current head.
     pub review_required: bool,
-    /// The verdicts one reviewer may give before the gate stops waiting for review: once any
-    /// reviewer's [`Reviewer::rounds`] reaches it, approvals and changes requested no longer block.
+    /// The verdicts one reviewer may give before the gate stops waiting for review: once the
+    /// [`Reviewer::rounds`] of any reviewer holding `write` reach it, approvals and changes
+    /// requested no longer block.
     pub round_limit: i64,
     pub approvals_required: i64,
     /// Whether the author may merge despite changes requested.
@@ -505,8 +508,9 @@ pub trait User: Send + Sync {
     async fn edit(&self, identity: Identity, merge_request_id: String, title: String, description: String)
         -> Result<MergeRequest, Error>;
 
-    /// AUTHOR ONLY (anyone else gets [`opsapi::Status::Forbidden`] when they can read the
-    /// repository; the wire method is `review.setReviewers`): replaces the whole reviewer
+    /// AUTHOR ONLY (anyone else, or an author without `write` on the repository, gets
+    /// [`opsapi::Status::Forbidden`] when they can read the repository; the wire method is
+    /// `review.setReviewers`): replaces the whole reviewer
     /// list by handle and answers the new list. A reviewer who stays keeps their state,
     /// including one who added themselves by [`User::review`]; a reviewer left out loses
     /// their state and approval, so `[]` removes every reviewer. A list naming the same
@@ -641,8 +645,9 @@ pub trait User: Send + Sync {
     /// push voids it. The reason is posted as a top-level comment ("merged despite changes
     /// requested: <reason>") with its `review.commented` event, in the same transaction, which
     /// answers that comment. A repeat at the same head replaces the reason and posts another
-    /// comment. Anyone but the author, or a repository whose [`RepositoryRules::override_allowed`]
-    /// is off, is [`opsapi::Status::Forbidden`]; a draft is Invalid; a closed or merged merge
+    /// comment. Anyone but the author, an author without `write` on the repository, or a
+    /// repository whose [`RepositoryRules::override_allowed`] is off, is
+    /// [`opsapi::Status::Forbidden`]; a draft is Invalid; a closed or merged merge
     /// request, or a `head` that is no longer the source head, is [`opsapi::Status::Conflict`].
     /// `head` is exactly [`REVISION_LEN`] lowercase hex and `reason` 1 to
     /// [`MAX_OVERRIDE_REASON_BYTES`] bytes, else Invalid. The wire method is `review.overrideReview`.

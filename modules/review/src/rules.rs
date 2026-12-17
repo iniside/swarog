@@ -88,7 +88,8 @@ pub(crate) fn user_label(handle: &str) -> &str {
     }
 }
 
-/// Why the author may not merge yet under `rules`; empty when the merge is allowed. Review blocks
+/// Why the author may not merge yet under `rules`; empty when the merge is allowed. `reviewers` are
+/// the rows that count, the reviewers holding `write` now (`get_as`). Review blocks
 /// only while `review_required` is on, no reviewer's rounds have reached the round limit and the
 /// author's `override_head` is not the current source head.
 pub(crate) fn merge_blockers(

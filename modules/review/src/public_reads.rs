@@ -1,7 +1,8 @@
+use futures::{StreamExt, TryStreamExt};
 use opsapi::Error;
 use reviewapi::{
-    MergeRequest, MergeRequestPage, MergeRequestView, TimelinePage, MAX_ID_BYTES, STATE_CLOSED, STATE_DRAFT,
-    STATE_MERGED, STATE_OPEN, TIMELINE_REVIEWERS,
+    MergeRequest, MergeRequestPage, MergeRequestView, Reviewer, TimelinePage, MAX_ID_BYTES, STATE_CLOSED, STATE_DRAFT,
+    STATE_MERGED, STATE_OPEN, MAX_REVIEWERS, TIMELINE_REVIEWERS,
 };
 
 use crate::checks::{
@@ -84,8 +85,9 @@ impl Service {
             self.store.override_of(&id),
         )
         .map_err(internal)?;
-        let approvals = approvals_at_head(&reviewers);
-        let merge_blockers = merge_blockers(&merge_request, &reviewers, &rules, &override_head);
+        let writers = self.writing_reviewers(&merge_request.repository, &reviewers).await?;
+        let approvals = approvals_at_head(&writers);
+        let merge_blockers = merge_blockers(&merge_request, &writers, &rules, &override_head);
         let (comments, next_cursor) = page(rows, limit);
         Ok(MergeRequestView {
             merge_request,
@@ -115,6 +117,14 @@ impl Service {
         let rows = self.store.list_timeline(&id, after.as_ref(), limit + 1).await.map_err(internal)?;
         let (items, next_cursor) = page(rows, limit);
         Ok(TimelinePage { items, next_cursor })
+    }
+
+    /// The rows of `reviewers` whose user holds `write` on `repository` now: only their verdicts and
+    /// rounds count toward the merge gate.
+    async fn writing_reviewers(&self, repository: &str, reviewers: &[Reviewer]) -> Result<Vec<Reviewer>, Error> {
+        let checks: Vec<_> = reviewers.iter().map(|reviewer| self.may_write(&reviewer.user_id, repository)).collect();
+        let writes: Vec<bool> = futures::stream::iter(checks).buffered(MAX_REVIEWERS).try_collect().await?;
+        Ok(reviewers.iter().zip(writes).filter(|(_, writes)| *writes).map(|(reviewer, _)| reviewer.clone()).collect())
     }
 }
 

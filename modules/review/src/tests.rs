@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use accountsapi::{Directory, UserSummary, MAX_HANDLE_BYTES};
@@ -131,6 +131,8 @@ struct FakeAuthz {
     resource_pages: Mutex<u32>,
     /// `(user, repository, action)`, `None` for a global grant, beside the read grants.
     actions: Mutex<Vec<(String, Option<String>, String)>>,
+    in_flight: AtomicUsize,
+    peak_in_flight: AtomicUsize,
 }
 
 impl FakeAuthz {
@@ -142,7 +144,14 @@ impl FakeAuthz {
             unreachable_for: Mutex::new(Vec::new()),
             resource_pages: Mutex::new(0),
             actions: Mutex::new(Vec::new()),
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
         }
+    }
+
+    /// The most `actions` calls in flight at once since the last call, which resets it.
+    fn take_peak_in_flight(&self) -> usize {
+        self.peak_in_flight.swap(0, Ordering::SeqCst)
     }
 
     /// `user` holds `action` on `repository`, or globally with `None`.
@@ -197,6 +206,10 @@ impl FakeAuthz {
 #[async_trait]
 impl AuthzQuery for FakeAuthz {
     async fn actions(&self, principal: Principal, kind: String, resource: Option<String>) -> Result<Actions, Error> {
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.peak_in_flight.fetch_max(now, Ordering::SeqCst);
+        tokio::task::yield_now().await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
         self.answers(&principal)?;
         assert_eq!(kind, "lorehub");
         assert_eq!(principal.kind, PrincipalKind::User);
