@@ -141,10 +141,6 @@ pub fn all(store: &Store) -> Result<Vec<SlotLease>, Fail> {
 }
 
 /// The lease whose task is `task` (case-insensitive): the only way a command finds a step's slot.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called from later parallel-session-slots steps")
-)]
 pub fn leased(store: &Store, task: &str) -> Result<Option<SlotLease>, Fail> {
     Ok(all(store)?
         .into_iter()

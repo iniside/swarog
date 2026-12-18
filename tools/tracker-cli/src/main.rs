@@ -297,17 +297,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
         ["review", "start", rest @ ..] => review_cmd::start(ctx, args, rest, out),
         ["review", "pass", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "approve"),
         ["review", "reject", rest @ ..] => review_cmd::verdict(ctx, args, rest, out, "request_changes"),
-        ["step", "status", rest @ ..] => step::status(
-            ctx,
-            args,
-            rest,
-            out,
-            &git::Git(None),
-            &step::LoreBranches {
-                ctx,
-                runner: &lore::Process,
-            },
-        ),
+        ["step", "status", rest @ ..] => step::status(ctx, args, rest, out, &git::Git(None), &lore::Process),
         ["step", "start", rest @ ..] => step_start::start(ctx, args, rest, out, err, &lore::Process),
         ["step", "submit", rest @ ..] => {
             step_submit::submit(ctx, args, rest, out, err, &lore::Process, &git::Git(None))
@@ -316,16 +306,7 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
             step_finish::finish(ctx, args, rest, out, err, &lore::Process, &git::Git(None))
         }
         ["step", "show", rest @ ..] => step::show(ctx, args, rest, out),
-        ["step", "comments", rest @ ..] => step::comments(
-            ctx,
-            args,
-            rest,
-            out,
-            &step::LoreBranches {
-                ctx,
-                runner: &lore::Process,
-            },
-        ),
+        ["step", "comments", rest @ ..] => step::comments(ctx, args, rest, out, &lore::Process),
         ["slot", "list", rest @ ..] => slots::list(ctx, args, rest, out),
         ["slot", "release", rest @ ..] => slots::release(ctx, args, rest, out, &lore::Process),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),

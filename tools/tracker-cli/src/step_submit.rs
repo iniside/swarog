@@ -12,8 +12,12 @@
 //! submit edits the title and description of the request it finds, a draft is made ready and a closed request is
 //! reported (123). The step event records the command with the changed and outside files in `detail` and the
 //! extensions as rows; a failure to record it is a warning.
+//!
+//! With a slot lease for the task ([`slots::leased`]) every Lore command of both halves runs in the slot's working copy;
+//! without one, in the current directory. The git log is always read in the current directory.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
@@ -30,6 +34,7 @@ use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::mr::{self, Open};
 use crate::routes::route;
+use crate::slots;
 use crate::step::{
     self, Branches, GitLog, Step, StepState, EXIT_CLAIMED, EXIT_NEVER, EXIT_OUT_OF_SCOPE, EXIT_STAGED,
     EXIT_WRONG_BRANCH,
@@ -116,6 +121,8 @@ pub struct Submitted {
     pub pushed: bool,
     pub message: Option<String>,
     pub desc: Option<String>,
+    /// The slot the Lore commands run in; none for the current directory.
+    pub slot: Option<PathBuf>,
 }
 
 pub(crate) fn one_line(args: &Args, name: &str) -> Result<Option<String>, Fail> {
@@ -386,11 +393,12 @@ pub fn commit_and_push(
         )
     })?;
     let session = Session::open(ctx)?;
+    let slot = slots::leased(session.store(), key)?.map(|lease| lease.path);
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
-        dir: None,
+        dir: slot.clone(),
     };
     let branch = key.to_ascii_lowercase();
 
@@ -513,6 +521,7 @@ pub fn commit_and_push(
         pushed,
         message,
         desc,
+        slot,
     })
 }
 
@@ -585,7 +594,7 @@ fn out_of_scope_lines(ctx: &Ctx, runner: &dyn Runner, done: &Submitted, earlier:
                 runner,
                 program: lore::program(ctx),
                 token: lore::token(ctx)?,
-                dir: None,
+                dir: done.slot.clone(),
             };
             let area = pattern_set(&done.patterns)?;
             let files = branch_files(&steps, &done.branch)?;
@@ -681,7 +690,7 @@ fn merge_request_half(
             reviewers: &reviewers,
             draft: false,
         };
-        let (opened, adopted) = mr::open(ctx, runner, session, &repository, &wanted)?;
+        let (opened, adopted) = mr::open(ctx, runner, done.slot.as_deref(), session, &repository, &wanted)?;
         return Ok((opened, if adopted { "adopted" } else { "created" }));
     };
     // One edit, reviewers and ready sequence with its 403 message: `adopt` makes a draft ready and leaves a ready request be.

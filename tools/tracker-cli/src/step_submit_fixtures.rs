@@ -1,5 +1,7 @@
 //! Fixtures shared by the `step submit` test modules: the caller profile, scripted Lore and server answers and the `run` drivers.
 
+use std::path::PathBuf;
+
 use super::{commit_and_push, submit, Submitted};
 use serde_json::{json, Value};
 
@@ -153,6 +155,7 @@ pub(super) struct Ran {
     pub(super) out: String,
     pub(super) seen: Vec<Seen>,
     pub(super) commands: Vec<String>,
+    pub(super) dirs: Vec<Option<PathBuf>>,
 }
 
 impl Ran {
@@ -229,6 +232,7 @@ pub(super) fn run_in(
         out: String::from_utf8(out).unwrap(),
         seen: seen.try_iter().collect(),
         commands: runner.commands(),
+        dirs: runner.dirs(),
     }
 }
 

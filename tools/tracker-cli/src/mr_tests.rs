@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use super::create;
 use super::mr_fixtures::{body, caller, lore_caller, post, refusal, Scripted, PROJECT_ID};
 use crate::args;
+use crate::lore;
+use crate::lore_steps::LoreSteps;
 use crate::test_support::{run, stub, Seen, TempDir};
 use crate::{Ctx, Fail};
 
@@ -693,7 +695,7 @@ fn a_name_outside_a_working_copy_of_the_repository_asks_for_ids() {
 }
 
 #[test]
-fn branch_id_is_none_for_a_branch_lore_does_not_know() {
+fn find_is_none_for_a_branch_lore_does_not_know() {
     let dir = lore_caller("http://127.0.0.1:9");
     let env = dir.env();
     let ctx = Ctx {
@@ -706,12 +708,15 @@ fn branch_id_is_none_for_a_branch_lore_does_not_know() {
         branch_info("swg-7", FEATURE_ID),
         (1, String::new()),
     ]);
-    assert_eq!(super::branch_id(&ctx, &runner, "swg-7").unwrap(), None);
-    assert_eq!(
-        super::branch_id(&ctx, &runner, "swg-7").unwrap().as_deref(),
-        Some(FEATURE_ID)
-    );
-    let Err(Fail::Failed { message, .. }) = super::branch_id(&ctx, &runner, "swg-7") else {
+    let steps = LoreSteps {
+        runner: &runner,
+        program: lore::program(&ctx),
+        token: lore::token(&ctx).unwrap(),
+        dir: None,
+    };
+    assert_eq!(steps.find("swg-7").unwrap(), None);
+    assert_eq!(steps.find("swg-7").unwrap().as_deref(), Some(FEATURE_ID));
+    let Err(Fail::Failed { message, .. }) = steps.find("swg-7") else {
         panic!("a failing lore is an error")
     };
     assert_eq!(

@@ -181,17 +181,6 @@ pub(crate) fn merge_view(
     }
 }
 
-/// The id of branch `name` in the Lore working copy of the current directory; none when it has no such branch.
-pub fn branch_id(ctx: &Ctx, runner: &dyn Runner, name: &str) -> Result<Option<String>, Fail> {
-    LoreSteps {
-        runner,
-        program: lore::program(ctx),
-        token: lore::token(ctx)?,
-        dir: None,
-    }
-    .find(name)
-}
-
 /// The trailers the merging agent signs the merge revision with.
 pub(crate) struct Signature<'a> {
     pub(crate) task: &'a str,

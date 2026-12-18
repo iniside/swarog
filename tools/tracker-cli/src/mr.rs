@@ -6,6 +6,7 @@
 use serde_json::{json, Value};
 
 use std::io::{Read, Write};
+use std::path::Path;
 
 use crate::args::{self, Args};
 use crate::config::require_own_key;
@@ -476,7 +477,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
         reviewers: &reviewers,
         draft,
     };
-    let (merge_request, adopted) = open(ctx, runner, &session, &repository, &wanted)?;
+    let (merge_request, adopted) = open(ctx, runner, None, &session, &repository, &wanted)?;
     let line = merge_request_line(&merge_request);
     let rendered = if adopted {
         format!("{line}  (adopted the open draft)")
@@ -495,6 +496,7 @@ pub fn create(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner
 pub fn open(
     ctx: &Ctx,
     runner: &dyn Runner,
+    dir: Option<&Path>,
     session: &Session,
     repository: &str,
     wanted: &Open,
@@ -506,7 +508,7 @@ pub fn open(
         draft,
         ..
     } = *wanted;
-    let [source, target] = branch_ids(ctx, runner, repository, [wanted.source, wanted.target])?;
+    let [source, target] = branch_ids(ctx, runner, dir, repository, [wanted.source, wanted.target])?;
     let (source, target) = (source.as_str(), target.as_str());
     let adopt_found =
         |found: Value| -> Result<Value, Fail> { adopt(session, &found, title, description, reviewers, draft) };
@@ -534,8 +536,14 @@ pub fn open(
 }
 
 /// `--source` and `--target` as branch ids: an id passes as given, a name is resolved with `lore branch info`
-/// in the current directory, which must be a working copy of `repository` because names are per repository.
-fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str; 2]) -> Result<[String; 2], Fail> {
+/// in `dir` (none: the current directory), which must be a working copy of `repository` because names are per repository.
+fn branch_ids(
+    ctx: &Ctx,
+    runner: &dyn Runner,
+    dir: Option<&Path>,
+    repository: &str,
+    branches: [&str; 2],
+) -> Result<[String; 2], Fail> {
     if branches.iter().all(|branch| is_lore_id(branch)) {
         return Ok(branches.map(str::to_string));
     }
@@ -543,22 +551,23 @@ fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str;
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
-        dir: None,
+        dir: dir.map(Path::to_path_buf),
     };
+    let here = dir.map_or_else(|| "the current directory".to_string(), |dir| dir.display().to_string());
     let (code, status) = steps.capture(&["status"])?;
     if code != 0 {
         return Err(Fail::usage(format!(
-            "branch names resolve only in a working copy of repository {repository}, and `lore status` exited {code} in the current directory: pass --source and --target as branch ids (32 lowercase hex)"
+            "branch names resolve only in a working copy of repository {repository}, and `lore status` exited {code} in {here}: pass --source and --target as branch ids (32 lowercase hex)"
         )));
     }
     let copy = repository_line(&status);
     if copy.as_deref() != Some(repository) {
-        let here = copy.map_or_else(
+        let what = copy.map_or_else(
             || "no Lore working copy".to_string(),
             |copy| format!("a working copy of repository {copy}"),
         );
         return Err(Fail::usage(format!(
-            "branch names resolve only in a working copy of repository {repository}, and the current directory is {here}: pass --source and --target as branch ids (32 lowercase hex)"
+            "branch names resolve only in a working copy of repository {repository}, and {here} is {what}: pass --source and --target as branch ids (32 lowercase hex)"
         )));
     }
     let [source, target] = branches;
@@ -787,8 +796,8 @@ fn repository_line(output: &str) -> Option<String> {
 
 #[path = "mr_merge.rs"]
 mod mr_merge;
+pub use mr_merge::merge;
 pub(crate) use mr_merge::{allowed, merge_view, MergeStop, Merged, Signature};
-pub use mr_merge::{branch_id, merge};
 
 #[cfg(test)]
 #[path = "mr_fixtures.rs"]

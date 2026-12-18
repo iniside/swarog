@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use crate::config::{Env, Profile, Store, DEFAULT_CLIENT_ID};
+use crate::config::{write_json, Env, Profile, Store, DEFAULT_CLIENT_ID};
 use crate::lore::Runner;
+use crate::slots::{SlotLease, SlotState};
 use crate::Fail;
 
 /// One request the stub read.
@@ -137,6 +138,22 @@ pub fn profile(gateway: &str) -> Profile {
         lore_client_id: String::new(),
         api_key_inherited: false,
     }
+}
+
+/// A ready lease of slot 1 for `task` to session `s1` of profile `me` in `dir`'s store; returns the slot's path.
+pub fn lease(dir: &TempDir, task: &str) -> PathBuf {
+    let path = dir.path.join("slot-1");
+    let lease = SlotLease {
+        slot: 1,
+        path: path.clone(),
+        session: "s1".into(),
+        task: task.into(),
+        profile: "me".into(),
+        since: String::new(),
+        state: SlotState::Ready,
+    };
+    write_json(&dir.store().slot_path(1), &lease).unwrap();
+    path
 }
 
 /// A Lore runner answering each command with the next scripted (exit code, stdout), recording the commands

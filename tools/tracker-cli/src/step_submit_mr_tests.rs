@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::branch_files;
 use super::step_submit_fixtures::*;
 use crate::lore_steps::LoreSteps;
-use crate::test_support::Scripted;
+use crate::test_support::{lease, Scripted};
 const MAIN_ID: &str = "02b38cdd2f9f875aa6c44d28a30015b3";
 const REPO: &str = "0123456789abcdef0123456789abcdef";
 const NO_DRAFTS: &str = r#"{"items":[],"next_cursor":"","counts":{"open":0,"merged":0,"closed":0,"draft":0}}"#;
@@ -74,6 +74,23 @@ fn a_first_submit_creates_the_merge_request_and_logs_the_event() {
     assert_eq!(event["model"], "claude-x");
     assert_eq!(event["detail"]["changed"], json!(["docs/guide.md", "portal/app.js"]));
     assert_eq!(event["detail"]["merge_request"]["action"], "created");
+    assert!(ran.dirs.iter().all(Option::is_none), "no lease: {:?}", ran.dirs);
+}
+
+#[test]
+fn a_submit_with_a_lease_runs_every_lore_command_in_the_slot() {
+    let dir = caller();
+    let slot = lease(&dir, "SWG-7");
+    let mut http = in_mode("warn");
+    http.extend([(200, NO_DRAFTS), (201, CREATED), (200, EVENT)]);
+    let lore = with_diff(first_submit(changed(WORK)), 4, &["docs/guide.md", "portal/app.js"]);
+    let ran = run_full(&dir, &FULL, http, lore);
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.commands[0], "--json status --scan");
+    assert_eq!(ran.commands[4], "--json branch diff main --source swg-7");
+    assert_eq!(&ran.commands[5..], ["status", "branch info swg-7", "branch info main"]);
+    assert_eq!(ran.dirs, vec![Some(slot); 8]);
+    assert_eq!(ran.document()["outside"], json!(["docs/guide.md"]));
 }
 
 fn existing(description: &str, draft: i64, state: &str) -> &'static str {

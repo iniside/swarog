@@ -1,8 +1,10 @@
 //! `tracker step status|comments` and the state every step command starts from. The state is composed
 //! here from the task (`tracker.getItem`), its merge request (see [`merge_request`], read with
-//! `review.get`) and, once merged, the git log; nothing stores it.
+//! `review.get`) and, once merged, the git log; nothing stores it. Branch and revision reads run in the slot of the
+//! task's lease ([`slots::leased`]), else in the current directory; the git log is always the current directory's.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -14,6 +16,7 @@ use crate::http::Session;
 use crate::lore::{self, my_claims, Runner};
 use crate::lore_steps::LoreSteps;
 use crate::routes::route;
+use crate::slots;
 use crate::{emit, mr, Ctx, Fail};
 
 pub const EXIT_STAGED: i32 = 110;
@@ -45,26 +48,43 @@ pub trait Branches {
     fn message(&self, revision: &str) -> Result<String, Fail>;
 }
 
-/// `lore branch info` in the Lore working copy of the current directory.
-pub struct LoreBranches<'a> {
-    pub ctx: &'a Ctx<'a>,
-    pub runner: &'a dyn Runner,
+/// `lore branch info` and `lore revision info` in the Lore working copy at `dir`, else in the current directory.
+struct LoreBranches<'a> {
+    ctx: &'a Ctx<'a>,
+    runner: &'a dyn Runner,
+    dir: Option<PathBuf>,
+}
+
+impl LoreBranches<'_> {
+    fn steps(&self) -> Result<LoreSteps<'_>, Fail> {
+        Ok(LoreSteps {
+            runner: self.runner,
+            program: lore::program(self.ctx),
+            token: lore::token(self.ctx)?,
+            dir: self.dir.clone(),
+        })
+    }
 }
 
 impl Branches for LoreBranches<'_> {
     fn id(&self, name: &str) -> Result<Option<String>, Fail> {
-        mr::branch_id(self.ctx, self.runner, name)
+        self.steps()?.find(name)
     }
 
     fn message(&self, revision: &str) -> Result<String, Fail> {
-        let steps = LoreSteps {
-            runner: self.runner,
-            program: lore::program(self.ctx),
-            token: lore::token(self.ctx)?,
-            dir: None,
-        };
-        Ok(crate::step_finish::revision_info(&steps, revision)?.message)
+        Ok(crate::step_finish::revision_info(&self.steps()?, revision)?.message)
     }
+}
+
+/// The branches of `key`'s working copy: its slot when a lease names one, else the current directory.
+fn branches_of<'a>(
+    ctx: &'a Ctx<'a>,
+    runner: &'a dyn Runner,
+    session: &Session,
+    key: &str,
+) -> Result<LoreBranches<'a>, Fail> {
+    let dir = slots::leased(session.store(), key)?.map(|lease| lease.path);
+    Ok(LoreBranches { ctx, runner, dir })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,12 +345,13 @@ pub fn status(
     rest: &[&str],
     out: &mut dyn Write,
     git: &dyn GitLog,
-    branches: &dyn Branches,
+    runner: &dyn Runner,
 ) -> Result<(), Fail> {
     args.only(&[])?;
     let key = args::one_word(rest, "an item key")?;
     let session = Session::open(ctx)?;
-    let step = compute(&session, key, git, branches)?;
+    let branches = branches_of(ctx, runner, &session, key)?;
+    let step = compute(&session, key, git, &branches)?;
     if let Some(refusal) = step.refusal() {
         return Err(refusal);
     }
@@ -443,19 +464,14 @@ pub fn show(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Resul
 }
 
 /// `tracker step comments <item>`: the open threads of the task's merge request, every comment page read.
-pub fn comments(
-    ctx: &Ctx,
-    args: &Args,
-    rest: &[&str],
-    out: &mut dyn Write,
-    branches: &dyn Branches,
-) -> Result<(), Fail> {
+pub fn comments(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner: &dyn Runner) -> Result<(), Fail> {
     args.only(&[])?;
     let key = args::one_word(rest, "an item key")?;
     let session = Session::open(ctx)?;
+    let branches = branches_of(ctx, runner, &session, key)?;
     let detail = get_item(&session, key)?;
     let key = item_key(&detail, key);
-    let Some(mut page) = merge_request(&session, &detail, &key, branches, PAGE_LIMIT)? else {
+    let Some(mut page) = merge_request(&session, &detail, &key, &branches, PAGE_LIMIT)? else {
         return Err(Fail::failed(format!("{key} has no merge request")));
     };
     let id = text(&page["merge_request"], "id");

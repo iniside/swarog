@@ -1,10 +1,14 @@
 use serde_json::{json, Value};
 
-use super::{Branches, GitLog, Step, StepState};
+use std::path::{Path, PathBuf};
+
+use super::{GitLog, Step, StepState};
 use crate::auth::{self, Tokens};
 use crate::config::Settings;
 use crate::git::{is_copy, Git};
-use crate::test_support::{profile, stub, TempDir};
+use crate::lore::Runner;
+use crate::lore_steps::LORE_NOT_FOUND;
+use crate::test_support::{lease, profile, stub, Scripted, TempDir};
 use crate::{report, Fail, EXIT_DUPLICATES, EXIT_FAILED, EXIT_USAGE};
 
 const MR: &str = "7da470ed-6c6e-4c4a-a4fe-198dd6d5e39f";
@@ -24,7 +28,9 @@ fn merge_message() -> String {
 fn caller(base: &str) -> TempDir {
     let dir = TempDir::new();
     let store = dir.store();
-    store.save_profile("me", &profile(base)).unwrap();
+    let mut me = profile(base);
+    me.lore_client_id = "lore-cli".into();
+    store.save_profile("me", &me).unwrap();
     store
         .save_settings(&Settings {
             default_profile: Some("me".into()),
@@ -36,6 +42,12 @@ fn caller(base: &str) -> TempDir {
         expires_at: auth::now_secs() + 900,
     };
     auth::save(&store, "me", auth::Slot::Main, &tokens).unwrap();
+    let lore = Tokens {
+        access_token: "lore-access".into(),
+        refresh_token: None,
+        expires_at: auth::now_secs() + 900,
+    };
+    auth::save(&store, "me", auth::Slot::Lore, &lore).unwrap();
     dir
 }
 
@@ -126,18 +138,42 @@ impl GitLog for NoGit {
     }
 }
 
-/// The working copy's branch `swg-7`: this id, or none.
+/// The working copy's branch `swg-7`: this id, or none; Lore answers `branch info swg-7` and the merge revision's info.
 struct StepBranch(Option<&'static str>);
 
-impl Branches for StepBranch {
-    fn id(&self, name: &str) -> Result<Option<String>, Fail> {
-        assert_eq!(name, "swg-7");
-        Ok(self.0.map(str::to_string))
+fn branch_info(id: &str) -> (i32, String) {
+    (0, format!("Branch swg-7\n  ID: {id}\n  Latest: abc\n"))
+}
+
+fn revision_info() -> (i32, String) {
+    let events = [
+        json!({ "tagName": "revisionInfo", "data": { "revisionNumber": 9, "parent": ["p1", "p2"] } }),
+        json!({ "tagName": "metadata", "data": { "key": "message", "value": { "data": merge_message() } } }),
+        json!({ "tagName": "complete", "data": { "status": 0 } }),
+    ];
+    (0, events.map(|event| event.to_string()).join("\n"))
+}
+
+impl Runner for StepBranch {
+    fn run(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str], _: Option<&Path>) -> Result<i32, Fail> {
+        panic!("step status and comments run no Lore write: {args:?}")
     }
 
-    fn message(&self, revision: &str) -> Result<String, Fail> {
-        assert_eq!(revision, MERGE_REVISION);
-        Ok(merge_message())
+    fn capture(
+        &self,
+        _: &str,
+        args: &[String],
+        _: &[(&str, &str)],
+        _: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<(i32, String), Fail> {
+        assert_eq!(dir, None, "no lease: Lore runs in the current directory");
+        let words: Vec<&str> = args.iter().map(String::as_str).collect();
+        Ok(match words.as_slice() {
+            ["branch", "info", "swg-7"] => self.0.map_or((LORE_NOT_FOUND, String::new()), branch_info),
+            ["--json", "revision", "info", revision] if *revision == MERGE_REVISION => revision_info(),
+            other => panic!("an unexpected lore command {other:?}"),
+        })
     }
 }
 
@@ -150,7 +186,7 @@ fn status(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, json: bool) -> (i
 fn status_on(
     answers: Vec<(u16, &'static str)>,
     git: &dyn GitLog,
-    branches: &dyn Branches,
+    runner: &dyn Runner,
     json: bool,
 ) -> (i32, String, String) {
     let (base, _seen) = stub(answers);
@@ -169,7 +205,7 @@ fn status_on(
     let args = crate::args::parse(&argv).unwrap();
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = match super::status(&ctx, &args, &words[2..], &mut out, git, branches) {
+    let code = match super::status(&ctx, &args, &words[2..], &mut out, git, runner) {
         Ok(()) => 0,
         Err(fail) => report(&fail, json, &mut out, &mut err),
     };
@@ -183,12 +219,12 @@ fn expect(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, code: i32, state:
 fn expect_on(
     answers: Vec<(u16, &'static str)>,
     git: &dyn GitLog,
-    branches: &dyn Branches,
+    runner: &dyn Runner,
     code: i32,
     state: &str,
     next: Option<&str>,
 ) {
-    let (got, out, err) = status_on(answers, git, branches, true);
+    let (got, out, err) = status_on(answers, git, runner, true);
     assert_eq!(got, code, "{out}{err}");
     let document: Value = serde_json::from_str(out.trim()).unwrap();
     assert_eq!(document["state"], state, "{out}");
@@ -602,8 +638,79 @@ fn comments_without_a_merge_request_fail() {
     );
 }
 
-/// Runs `tracker step comments SWG-7` with `branches` as the working copy's branches.
-fn comments(dir: &TempDir, branches: &dyn Branches) -> (i32, String, String) {
+/// Runs `tracker --json step status SWG-7` with a slot lease for SWG-7: (exit code, stdout, the slot's path).
+fn status_leased(answers: Vec<(u16, &'static str)>, git: &dyn GitLog, runner: &dyn Runner) -> (i32, String, PathBuf) {
+    let (base, _seen) = stub(answers);
+    let dir = caller(&base);
+    let slot = lease(&dir, "SWG-7");
+    let argv: Vec<String> = ["--json", "step", "status", "SWG-7"].map(String::from).to_vec();
+    let env = dir.env();
+    let ctx = crate::Ctx {
+        env: &env,
+        json: true,
+        profile: None,
+    };
+    let args = crate::args::parse(&argv).unwrap();
+    let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = match super::status(&ctx, &args, &words[2..], &mut out, git, runner) {
+        Ok(()) => 0,
+        Err(fail) => report(&fail, true, &mut out, &mut err),
+    };
+    (code, String::from_utf8(out).unwrap(), slot)
+}
+
+#[test]
+fn status_with_a_lease_reads_branch_and_revision_in_the_slot_and_git_here() {
+    let git = FakeGit(vec![merge_message()]);
+    let runner = Scripted::new(vec![branch_info(OWN_BRANCH), revision_info()]);
+    let answers = vec![(200, item("done", "", "", true)), (200, view("merged", 0, false, None))];
+    let (code, out, slot) = status_leased(answers, &git, &runner);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        serde_json::from_str::<Value>(out.trim()).unwrap()["state"],
+        "done",
+        "{out}"
+    );
+    assert_eq!(
+        runner.commands(),
+        [
+            "branch info swg-7".to_string(),
+            format!("--json revision info {MERGE_REVISION}")
+        ]
+    );
+    assert_eq!(runner.dirs(), [Some(slot.clone()), Some(slot)]);
+}
+
+#[test]
+fn status_without_a_lease_reads_the_branch_in_the_current_directory() {
+    let runner = Scripted::new(vec![branch_info(OWN_BRANCH)]);
+    let answers = vec![
+        (200, item("in-progress", "", "", true)),
+        (200, view("open", 0, false, None)),
+    ];
+    let (code, out, _) = status_on(answers, &NoGit, &runner, true);
+    assert_eq!(code, 120, "{out}");
+    assert_eq!(runner.commands(), ["branch info swg-7"]);
+    assert_eq!(runner.dirs(), [None]);
+}
+
+#[test]
+fn comments_with_a_lease_read_the_branch_in_the_slot() {
+    let page =
+        leak(json!({ "merge_request": { "id": MR, "source_branch": OWN_BRANCH }, "comments": [], "next_cursor": "" }));
+    let (base, _seen) = stub(vec![(200, item("in-progress", "", "", true)), (200, page)]);
+    let dir = caller(&base);
+    let slot = lease(&dir, "SWG-7");
+    let runner = Scripted::new(vec![branch_info(OWN_BRANCH)]);
+    let (code, _, err) = comments(&dir, &runner);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(runner.commands(), ["branch info swg-7"]);
+    assert_eq!(runner.dirs(), [Some(slot)]);
+}
+
+/// Runs `tracker step comments SWG-7` with `runner` as Lore.
+fn comments(dir: &TempDir, runner: &dyn Runner) -> (i32, String, String) {
     let env = dir.env();
     let argv: Vec<String> = ["step", "comments", "SWG-7"]
         .iter()
@@ -617,7 +724,7 @@ fn comments(dir: &TempDir, branches: &dyn Branches) -> (i32, String, String) {
     };
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = match super::comments(&ctx, &args, &words[2..], &mut out, branches) {
+    let code = match super::comments(&ctx, &args, &words[2..], &mut out, runner) {
         Ok(()) => 0,
         Err(fail) => report(&fail, false, &mut out, &mut err),
     };
