@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: ashfall-game roadmap</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .small { font-size: 12px; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .ms-title { font-weight: 600; color: var(--text); text-decoration: none; }
+    .prog { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .prog .lag-bar { width: 120px; }
+    .prog.lg .lag-bar { width: 100%; height: 8px; flex-grow: 1; }
+    .bd { font-size: 12px; color: var(--text-2); }
+    .bd b { font-weight: 500; color: var(--text); }
+    .tops { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .rm-list { table-layout: fixed; width: 100%; }
+    .rm-list td.wrap { min-width: 0; }
+    .rm-list td { white-space: normal; }
+    .tops > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tbl .sk { display: inline-block; vertical-align: middle; }
+    .grp td { background: var(--bg-sunken); color: var(--text-2); font-size: 12px; font-weight: 600; padding-top: 6px; padding-bottom: 6px; }
+    .sec { border-top: 1px solid var(--border); }
+    .sec:first-child { border-top: 0; }
+    .sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); background: var(--bg-sunken); }
+    .sec > summary::-webkit-details-marker { display: none; }
+    .sec > summary::before { content: "\25B8"; font-size: 10px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+    .sec[open] > summary::before { transform: rotate(90deg); }
+    .sec > summary .count { font-weight: 400; color: var(--text-3); }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin-bottom: 6px; }
+    .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
+    .rm-strip { position: relative; margin: 0 12px; }
+    .rm-q, .rm-m { display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; font-size: 11.5px; color: var(--text-3); }
+    .rm-q { grid-template-columns: 61fr 90fr; font-weight: 600; color: var(--text-2); }
+    .rm-q > div, .rm-m > div { padding: 6px 8px; border-left: 1px solid var(--border); }
+    .rm-q > div:first-child, .rm-m > div:first-child { border-left: 0; }
+    .rm-m { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .rm-lanes { position: relative; height: 150px; display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; }
+    .rm-lanes > div { border-left: 1px dashed var(--border); }
+    .rm-lanes > div:first-child { border-left: 0; }
+    .rm-mk { position: absolute; transform: translateX(-6px); display: flex; align-items: flex-start; gap: 6px; }
+    .rm-mk .pin { width: 10px; height: 10px; margin-top: 4px; transform: rotate(45deg); border-radius: 2px; background: var(--chart-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--chart-1) 22%, transparent); flex: none; }
+    .rm-mk.closed .pin { background: var(--text-3); box-shadow: none; }
+    .rm-mk .card { background: linear-gradient(180deg, var(--panel-top), var(--panel)); border: 1px solid var(--border); border-radius: var(--radius-item); box-shadow: inset 0 1px 0 var(--edge-highlight), var(--shadow-raise); padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+    .rm-mk.left { transform: translateX(calc(-100% + 6px)); flex-direction: row-reverse; }
+    .rm-today { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); }
+    .rm-today span { position: absolute; top: -1px; left: 4px; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; background: var(--accent-soft); padding: 1px 6px; border-radius: var(--radius-pill); }
+    .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; }
+    .pair .side { border: 1px solid var(--border); border-radius: var(--radius-item); padding: 10px 12px; background: var(--bg-sunken); box-shadow: var(--shadow-inset); }
+    .pair .score { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--text-3); }
+    .pair .score b { font-family: var(--font-mono); font-size: 16px; color: var(--text); }
+    .subtabs { display: flex; gap: 4px; margin-bottom: 12px; }
+    .menu button.menu-item { border: 0; background: none; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+    .ev { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-2); padding: 3px 0 3px 6px; }
+    .sec .tbl { table-layout: fixed; width: 100%; }
+    .sec .tbl td.wrap { min-width: 0; }
+    .od .mono { white-space: nowrap; }
+    .od { display: flex; flex-direction: column; gap: 2px; }
+    .plan { padding: 9px 12px; border-top: 1px solid var(--border); }
+    .plan:first-child { border-top: 0; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-issues.html">Issues</a><span class="sep">/</span><span class="cur">Roadmap</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge accent">write</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab on" href="repo-issues.html">Issues <span class="count">28</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+      </div>
+
+      <!-- tracker sub-head: project ASH of this repository -->
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span><span class="badge info">Public</span><span class="badge ok">admin</span></h2>
+          <div class="muted">Ashfall game project: bugs, tasks and decisions for the studio and its agents.</div>
+        </div>
+        <a class="btn primary" href="repo-issue-new.html">New item</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-issues.html">Items <span class="count">28</span></a>
+        <a class="tab" href="repo-docs.html">Docs <span class="count">5</span></a>
+        <a class="tab on" href="repo-roadmap.html">Roadmap <span class="count">3</span></a>
+        <a class="tab" href="repo-issue-new.html">New item</a>
+        <a class="tab" href="repo-tracker-settings.html">Settings</a>
+      </div>
+      <div class="panel">
+        <div class="tbl-toolbar">
+          <div class="seg" role="group" aria-label="View"><button type="button" class="on" aria-pressed="true">List</button><button type="button" aria-pressed="false">Timeline</button></div>
+          <span class="grow"></span><span class="dim small">Open first, by due date; no due date last</span>
+          <a class="btn primary sm" href="repo-milestone-new.html">New milestone</a>
+        </div>
+        <div class="panel-body flush">
+          <table class="tbl rm-list">
+            <colgroup><col style="width: 24%"><col style="width: 84px"><col style="width: 190px"><col style="width: 21%"><col></colgroup>
+            <thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th><th>Top priorities</th></tr></thead>
+            <tbody>
+              <tr class="grp"><td colspan="5">Open <span class="dim" style="font-weight: 400">3</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-milestone.html">Ashfall Alpha</a><div><span class="mono small">2027-01-31</span> <span class="dim small">· in 44 days</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="12" aria-valuenow="7" aria-label="7 of 12 done"><i style="width: 58%"></i></span><span class="small"><b>7</b> of 12 done</span></div></td><td><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-52</a> <span class="badge plain">now</span> <span class="dim">Save-slot picker on the title screen</span></span><span><a class="key" href="repo-issue.html">ASH-41</a> <span class="badge plain">now</span> <span class="dim">Frostreach night fog pops at the ridge</span></span><span><a class="key" href="repo-issue.html">ASH-37</a> <span class="badge plain">now</span> <span class="dim">Wwise bank build fails on the CI agent</span></span></div></td></tr><tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-milestone.html">Frostreach map polish</a><div><span class="mono small">2027-02-28</span> <span class="dim small">· in 72 days</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="9" aria-valuenow="2" aria-label="2 of 9 done"><i style="width: 22%"></i></span><span class="small"><b>2</b> of 9 done</span></div></td><td><span class="bd">in-progress <b>1</b> · needs-decision <b>1</b> · needs-check <b>1</b> · open <b>4</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-48</a> <span class="badge plain">now</span> <span class="dim">Ridge collision lets players clip into rock</span></span><span><a class="key" href="repo-issue.html">ASH-39</a> <span class="badge plain">now</span> <span class="dim">Shadow cascade count on consoles</span></span><span><a class="key" href="repo-issue.html">ASH-57</a> <span class="badge plain">next</span> <span class="dim">Frostreach minimap tiles</span></span></div></td></tr><tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-milestone.html">Tools pipeline v2</a><div><span class="dim small">no due date</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0" aria-label="0 of 4 done"><i style="width: 0"></i></span><span class="small"><b>0</b> of 4 done</span></div></td><td><span class="bd">open <b>4</b></span></td><td class="wrap"><div class="tops"><span><a class="key" href="repo-issue.html">ASH-60</a> <span class="badge plain">next</span> <span class="dim">Asset validator runs on every push</span></span><span><a class="key" href="repo-issue.html">ASH-53</a> <span class="badge plain">next</span> <span class="dim">Import script v2 keeps material slot names</span></span><span><a class="key" href="repo-issue.html">ASH-59</a> <span class="badge plain">later</span> <span class="dim">Batch reimport for texture presets</span></span></div></td></tr>
+              <tr class="grp"><td colspan="5">Closed <span class="dim" style="font-weight: 400">1</span></td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="#">Vertical slice</a><div><span class="mono small">2026-11-30</span> <span class="dim small">· closed 2026-11-29</span></div></td><td><span class="badge plain">closed</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="15" aria-label="15 of 15 done"><i style="width: 100%"></i></span><span class="small"><b>15</b> of 15 done</span></div></td><td><span class="dim small">nothing open</span></td><td><span class="dim small">—</span></td></tr>
+              <tr class="grp"><td colspan="5">Not on a milestone</td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="repo-issues.html?q=no:milestone+state:open">No milestone</a><div class="dim small">Open items that are on no milestone</div></td><td></td><td class="small"><b>3</b> open items</td><td colspan="2"><a class="mono small" href="repo-issues.html?q=no:milestone">no:milestone</a> <span class="dim small">opens the Items list with this filter</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-foot"><span class="dim small">Done counts items in state <span class="mono">done</span>. Obsolete and duplicate items are left out of the total. Counts cover only the items you can read.</span></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Timeline view</div><div class="panel-meta">the same tab with Timeline on; List stays the default</div></div>
+        <div class="tbl-toolbar">
+          <div class="seg" role="group" aria-label="View"><button type="button" aria-pressed="false">List</button><button type="button" class="on" aria-pressed="true">Timeline</button></div>
+          <span class="grow"></span><span class="dim small">Nov 2026 to Mar 2027 · placed by due date</span>
+        </div>
+        <div class="panel-body" style="padding: 10px 0 14px">
+          <div class="rm-strip">
+            <div class="rm-q"><div>Q4 2026</div><div>Q1 2027</div></div>
+            <div class="rm-m"><div>Nov</div><div>Dec</div><div>Jan</div><div>Feb</div><div>Mar</div></div>
+            <div class="rm-lanes"><div></div><div></div><div></div><div></div><div></div>
+              <div class="rm-today" style="left: 31.1%"><span>Today · 18 Dec</span></div>
+              <a class="rm-mk closed" style="left: 19.2%; top: 34px; text-decoration: none; color: inherit" href="#"><span class="pin"></span><span class="card"><b>Vertical slice</b> <span class="badge plain">closed</span><div class="dim small">30 Nov · 15 of 15 done</div></span></a>
+              <a class="rm-mk left" style="left: 60.3%; top: 62px; text-decoration: none; color: inherit" href="repo-milestone.html"><span class="pin"></span><span class="card"><b>Ashfall Alpha</b><div class="dim small">31 Jan · 7 of 12 done</div></span></a>
+              <a class="rm-mk left" style="left: 78.8%; top: 100px; text-decoration: none; color: inherit" href="#"><span class="pin"></span><span class="card"><b>Frostreach map polish</b><div class="dim small">28 Feb · 2 of 9 done</div></span></a>
+            </div>
+          </div>
+        </div>
+        <div class="panel-foot"><span class="dim small">Not placed (no due date): <a href="#">Tools pipeline v2</a>, 0 of 4 done.</span></div>
+      </div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Roadmap states</div><div class="panel-meta">under the repository layout</div></div><div class="panel-body">
+        <div class="stack" style="gap: 14px">
+          <div><div class="dim small" style="margin-bottom: 6px">empty, project writer</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"></path><path d="M5 4h11l-2 4 2 4H5"></path></svg></div><div class="state-title">No milestones yet</div><div class="state-detail">Milestones group items toward a goal and a due date. Progress counts the items in state done.</div><div style="margin-top: 10px"><a class="btn sm primary" href="repo-milestone-new.html">Create the first milestone</a></div></div></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">empty, reader or signed out</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"></path><path d="M5 4h11l-2 4 2 4H5"></path></svg></div><div class="state-title">No milestones yet</div><div class="state-detail">This project has no milestones. Its items are on the Items tab.</div><div style="margin-top: 10px"><a class="btn sm" href="repo-issues.html">Open Items</a></div></div></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">loading</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><table class="tbl"><thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th></tr></thead><tbody><tr><td><span class="sk" style="width: 60%"></span></td><td><span class="sk" style="width: 44px"></span></td><td><span class="sk" style="width: 140px"></span></td><td><span class="sk" style="width: 120px"></span></td></tr><tr><td><span class="sk" style="width: 45%"></span></td><td><span class="sk" style="width: 44px"></span></td><td><span class="sk" style="width: 140px"></span></td><td><span class="sk" style="width: 120px"></span></td></tr><tr><td><span class="sk" style="width: 70%"></span></td><td><span class="sk" style="width: 44px"></span></td><td><span class="sk" style="width: 140px"></span></td><td><span class="sk" style="width: 120px"></span></td></tr></tbody></table></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">stale or partial</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><div class="banner warn" style="margin: 0; border-radius: 0"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg><div class="grow small">Item counts for 1 milestone could not be read, so this list may be incomplete or out of date. The milestones themselves are shown.</div><button class="btn sm" type="button">Retry</button></div><table class="tbl"><thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th></tr></thead><tbody><tr><td class="wrap"><a class="ms-title" href="repo-milestone.html">Ashfall Alpha</a><div><span class="mono small">2027-01-31</span></div></td><td><span class="badge info">open</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="12" aria-valuenow="7" aria-label="7 of 12 done"><i style="width: 58%"></i></span><span class="small"><b>7</b> of 12 done</span></div></td><td><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></td></tr><tr><td class="wrap"><a class="ms-title" href="#">Frostreach map polish</a><div><span class="mono small">2027-02-28</span></div></td><td><span class="badge info">open</span></td><td><span class="dim small">counts not available</span></td><td><span class="dim small">—</span></td></tr></tbody></table></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">error</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><div class="state compact err" style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Could not load the roadmap</div><div class="state-detail">The request failed with <span class="mono">502</span>. Request id <span class="mono">req:7c1e90</span>. The repository tabs still work.</div><div style="margin-top: 10px"><button class="btn sm" type="button">Retry</button></div></div></div></div></div>
+          <div><div class="dim small" style="margin-bottom: 6px">repository has no project</div><div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">ASH</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"></path><path d="M3 13h5l1 2h6l1-2h5"></path></svg></div><div class="state-title">Not found</div><div class="state-detail">This repository has no Issues and Docs, so it has no roadmap. The page answers not found, as for a repository that does not exist.</div><div style="margin-top: 10px"><span class="dim small">Repository admin or owner: <a href="repo-settings.html">create the project in Settings, Issues &amp; Docs</a>.</span></div></div></div></div></div>
+        </div>
+      </div></div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

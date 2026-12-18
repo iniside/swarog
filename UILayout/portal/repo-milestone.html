@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoreHub: Ashfall Alpha milestone</title>
+  <link rel="stylesheet" href="../design-system/fonts.css">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/components/bundle.css">
+  <style>
+    html, body { margin: 0; color: var(--text); font-family: var(--font-sans); }
+    .app { height: auto; min-height: 100vh; color: var(--text); }
+    .nav-item.sub { padding-left: 32px; }
+    .small { font-size: 12px; }
+    .key { font-family: var(--font-mono); font-weight: 600; color: var(--text); text-decoration: none; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .ms-title { font-weight: 600; color: var(--text); text-decoration: none; }
+    .prog { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .prog .lag-bar { width: 120px; }
+    .prog.lg .lag-bar { width: 100%; height: 8px; flex-grow: 1; }
+    .bd { font-size: 12px; color: var(--text-2); }
+    .bd b { font-weight: 500; color: var(--text); }
+    .tops { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .rm-list { table-layout: fixed; width: 100%; }
+    .rm-list td.wrap { min-width: 0; }
+    .rm-list td { white-space: normal; }
+    .tops > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tbl .sk { display: inline-block; vertical-align: middle; }
+    .grp td { background: var(--bg-sunken); color: var(--text-2); font-size: 12px; font-weight: 600; padding-top: 6px; padding-bottom: 6px; }
+    .sec { border-top: 1px solid var(--border); }
+    .sec:first-child { border-top: 0; }
+    .sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); background: var(--bg-sunken); }
+    .sec > summary::-webkit-details-marker { display: none; }
+    .sec > summary::before { content: "\25B8"; font-size: 10px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+    .sec[open] > summary::before { transform: rotate(90deg); }
+    .sec > summary .count { font-weight: 400; color: var(--text-3); }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); margin-bottom: 6px; }
+    .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
+    .rm-strip { position: relative; margin: 0 12px; }
+    .rm-q, .rm-m { display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; font-size: 11.5px; color: var(--text-3); }
+    .rm-q { grid-template-columns: 61fr 90fr; font-weight: 600; color: var(--text-2); }
+    .rm-q > div, .rm-m > div { padding: 6px 8px; border-left: 1px solid var(--border); }
+    .rm-q > div:first-child, .rm-m > div:first-child { border-left: 0; }
+    .rm-m { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .rm-lanes { position: relative; height: 150px; display: grid; grid-template-columns: 30fr 31fr 31fr 28fr 31fr; }
+    .rm-lanes > div { border-left: 1px dashed var(--border); }
+    .rm-lanes > div:first-child { border-left: 0; }
+    .rm-mk { position: absolute; transform: translateX(-6px); display: flex; align-items: flex-start; gap: 6px; }
+    .rm-mk .pin { width: 10px; height: 10px; margin-top: 4px; transform: rotate(45deg); border-radius: 2px; background: var(--chart-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--chart-1) 22%, transparent); flex: none; }
+    .rm-mk.closed .pin { background: var(--text-3); box-shadow: none; }
+    .rm-mk .card { background: linear-gradient(180deg, var(--panel-top), var(--panel)); border: 1px solid var(--border); border-radius: var(--radius-item); box-shadow: inset 0 1px 0 var(--edge-highlight), var(--shadow-raise); padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+    .rm-mk.left { transform: translateX(calc(-100% + 6px)); flex-direction: row-reverse; }
+    .rm-today { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); }
+    .rm-today span { position: absolute; top: -1px; left: 4px; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; background: var(--accent-soft); padding: 1px 6px; border-radius: var(--radius-pill); }
+    .pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch; }
+    .pair .side { border: 1px solid var(--border); border-radius: var(--radius-item); padding: 10px 12px; background: var(--bg-sunken); box-shadow: var(--shadow-inset); }
+    .pair .score { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: var(--text-3); }
+    .pair .score b { font-family: var(--font-mono); font-size: 16px; color: var(--text); }
+    .subtabs { display: flex; gap: 4px; margin-bottom: 12px; }
+    .menu button.menu-item { border: 0; background: none; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+    .ev { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-2); padding: 3px 0 3px 6px; }
+    .sec .tbl { table-layout: fixed; width: 100%; }
+    .sec .tbl td.wrap { min-width: 0; }
+    .od .mono { white-space: nowrap; }
+    .od { display: flex; flex-direction: column; gap: 2px; }
+    .plan { padding: 9px 12px; border-top: 1px solid var(--border); }
+    .plan:first-child { border-top: 0; }
+  </style>
+  <script src="assets/boot.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">L</div>
+      <div><div class="brand-name">LoreHub</div><div class="brand-sub">emberline-prod</div></div>
+    </div>
+    <nav class="nav" aria-label="Main">
+      <div class="nav-section">
+        <a class="nav-item" href="index.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Home</a>
+        <a class="nav-item" href="repositories.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2z"></path><path d="M5 19a2 2 0 0 1 2-2h12"></path></svg>Repositories</a>
+        <a class="nav-item sub active" href="repo-files.html"><span class="mono">ashfall-game</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">ashfall-art</span></a>
+        <a class="nav-item sub" href="#"><span class="mono">tools-pipeline</span></a>
+      </div>
+      <div class="nav-section">
+        <div class="nav-title">Merge requests</div>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"></circle><circle cx="6" cy="18" r="2"></circle><circle cx="18" cy="18" r="2"></circle><path d="M6 8v8"></path><path d="M18 16V9a3 3 0 0 0-3-3h-4"></path></svg>Review requested<span class="count alert">2</span></a>
+        <a class="nav-item" href="merge-requests.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>Mine<span class="count">2</span></a>
+      </div>
+      <div class="nav-section">
+        <a class="nav-item" href="my-locks.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>My locks<span class="count warn">3</span></a>
+        <a class="nav-item" href="my-agents.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"></path></svg>My agents</a>
+        <a class="nav-item" href="notifications.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg>Notifications<span class="count alert">4</span></a>
+      </div>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="me">
+        <span class="avatar" style="background: #d9488a">AT</span>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">aiko.tanaka</div></div>
+      </div>
+    </div>
+  </aside>
+  <header class="topbar">
+    <nav class="crumbs" aria-label="Breadcrumbs"><a href="repositories.html">Repositories</a><span class="sep">/</span><a class="mono" href="repo-files.html">ashfall-game</a><span class="sep">/</span><a href="repo-issues.html">Issues</a><span class="sep">/</span><a href="repo-roadmap.html">Roadmap</a><span class="sep">/</span><span class="cur">Ashfall Alpha</span></nav>
+    <button class="search-trigger" type="button"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="grow">Search repositories, files, merge requests, people</span><span class="kbd">Ctrl K</span></button>
+    <button class="top-btn" type="button" aria-label="Notifications, 4 unread"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"></path><path d="M10 20a2 2 0 0 0 4 0"></path></svg><span class="pip"></span></button>
+    <div class="acct">
+      <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
+      <div class="menu" role="menu">
+        <div class="menu-group"><span>Signed in as</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
+        <div class="menu-sep"></div>
+        <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
+      </div>
+    </div>
+  </header>
+  <main class="main">
+    <div class="page">
+      <div class="page-head">
+        <div class="grow">
+          <h1 class="row" style="gap: 10px"><span class="mono">ashfall-game</span><span class="badge accent">write</span><span class="badge info">Public</span></h1>
+          <div class="muted">Ashfall game project: maps, blueprints, code, config</div>
+        </div>
+        <a class="btn" href="branches.html">23 branches</a>
+        <a class="btn primary" href="compare.html">New merge request</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-files.html">Files</a>
+        <a class="tab" href="history.html">History</a>
+        <a class="tab" href="branches.html">Branches <span class="count">23</span></a>
+        <a class="tab" href="repo-merge-requests.html">Merge requests <span class="count">4</span></a>
+        <a class="tab on" href="repo-issues.html">Issues <span class="count">28</span></a>
+        <a class="tab" href="repo-docs.html">Docs</a>
+        <a class="tab" href="repo-locks.html">Locks <span class="count">14</span></a>
+      </div>
+
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px">Ashfall Alpha <span class="badge info">open</span></h2>
+          <div class="facts" style="margin-top: 6px"><span>Due <span class="mono">2027-01-31</span> <span class="dim">· in 44 days</span></span><span><span class="bd">in-progress <b>2</b> · blocked <b>1</b> · open <b>2</b></span></span><span class="dim">project <span class="mono">ASH</span> · version 6 · updated 2 d ago</span></div>
+        </div>
+        <a class="btn" href="repo-milestone-new.html#edit">Edit</a>
+      </div>
+      <div class="tabs">
+        <a class="tab" href="repo-issues.html">Items <span class="count">28</span></a>
+        <a class="tab" href="repo-docs.html">Docs <span class="count">5</span></a>
+        <a class="tab on" href="repo-roadmap.html">Roadmap <span class="count">3</span></a>
+        <a class="tab" href="repo-issue-new.html">New item</a>
+        <a class="tab" href="repo-tracker-settings.html">Settings</a>
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Progress</div><div class="panel-meta">7 of 12 done</div></div><div class="panel-body stack" style="gap: 12px">
+            <div class="prog lg"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="12" aria-valuenow="7" aria-label="7 of 12 done"><i style="width: 58%"></i></span><span class="small"><b>7</b> of 12 done</span></div>
+            <div class="md">
+              <p>The first external build of Ashfall: the Frostreach map end to end, save slots, and a clean CI run for every platform.</p>
+              <ul><li>Every <code>now</code> item is done or has a decision.</li><li>No <code>blocked</code> item on the CI agents.</li><li>Ships to the closed test group on 31 Jan.</li></ul>
+            </div>
+          </div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Items</div><div class="panel-meta">13 on this milestone</div></div>
+            <div class="panel-body flush"><details class="sec" open><summary>In progress <span class="count">2</span></summary><table class="tbl"><colgroup><col style="width: 76px"><col><col style="width: 76px"><col style="width: 70px"><col style="width: 64px"><col style="width: 128px"><col style="width: 190px"></colgroup><thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Area</th><th>State</th><th>Owner / delegate</th></tr></thead><tbody><tr><td><a class="key" href="repo-issue.html">ASH-52</a></td><td class="wrap">Save-slot picker on the title screen</td><td>feature</td><td>now</td><td>portal</td><td><span class="badge accent">in-progress</span></td><td class="wrap"><div class="od"><span><span class="mono">Diego Ramos#5590</span></span><span><span class="dim small">delegate</span> <span class="mono">reviewer#7031</span> <span class="badge plain">agent</span><div class="dim mono small">claude-opus-5-5</div></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-41</a></td><td class="wrap">Frostreach night fog pops at the ridge</td><td>bug</td><td>now</td><td>lore</td><td><span class="badge accent">in-progress</span></td><td class="wrap"><div class="od"><span><span class="mono">Aiko Tanaka#2260</span></span><span><span class="dim small">delegate</span> <span class="mono">implementer#6669</span> <span class="badge plain">agent</span><div class="dim mono small">claude-sonnet-5-5</div></span></div></td></tr></tbody></table></details><details class="sec" open><summary>Blocked, needs decision, needs check <span class="count">1</span></summary><table class="tbl"><colgroup><col style="width: 76px"><col><col style="width: 76px"><col style="width: 70px"><col style="width: 64px"><col style="width: 128px"><col style="width: 190px"></colgroup><thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Area</th><th>State</th><th>Owner / delegate</th></tr></thead><tbody><tr><td><a class="key" href="repo-issue.html">ASH-37</a></td><td class="wrap">Wwise bank build fails on the CI agent</td><td>bug</td><td>now</td><td>lore</td><td><span class="badge err">blocked</span></td><td class="wrap"><div class="od"><span><span class="mono">Tomasz Nowak#2048</span></span><span><span class="dim small">delegate</span> <span class="mono">Priya Shah#7712</span></span></div></td></tr></tbody></table></details><details class="sec" open><summary>Open <span class="count">2</span></summary><table class="tbl"><colgroup><col style="width: 76px"><col><col style="width: 76px"><col style="width: 70px"><col style="width: 64px"><col style="width: 128px"><col style="width: 190px"></colgroup><thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Area</th><th>State</th><th>Owner / delegate</th></tr></thead><tbody><tr><td><a class="key" href="repo-issue.html">ASH-55</a></td><td class="wrap">Hitch when streaming the Frostreach valley</td><td>perf</td><td>next</td><td>lore</td><td><span class="badge info">open</span></td><td class="wrap"><div class="od"><span><span class="mono">Jonas Lind#4821</span></span><span><span class="dim small">delegate</span> <span class="mono">reviewer#7031</span> <span class="badge plain">agent</span><div class="dim mono small">claude-opus-5-5</div></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-40</a></td><td class="wrap">Rebake lighting after the sky light swap</td><td>task</td><td>next</td><td>lore</td><td><span class="badge info">open</span></td><td class="wrap"><div class="od"><span><span class="mono">Aiko Tanaka#2260</span></span></div></td></tr></tbody></table></details><details class="sec"><summary>Done <span class="count">7</span></summary><table class="tbl"><colgroup><col style="width: 76px"><col><col style="width: 76px"><col style="width: 70px"><col style="width: 64px"><col style="width: 128px"><col style="width: 190px"></colgroup><thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Area</th><th>State</th><th>Owner / delegate</th></tr></thead><tbody><tr><td><a class="key" href="repo-issue.html">ASH-43</a></td><td class="wrap">Crash on alt-tab during the loading screen</td><td>bug</td><td>now</td><td>lore</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Diego Ramos#5590</span></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-36</a></td><td class="wrap">Lower the fog density at the ridge</td><td>task</td><td>now</td><td>lore</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Aiko Tanaka#2260</span></span><span><span class="dim small">delegate</span> <span class="mono">implementer#6669</span> <span class="badge plain">agent</span><div class="dim mono small">claude-sonnet-5-5</div></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-47</a></td><td class="wrap">Save migration from 0.3 has no test</td><td>test-gap</td><td>next</td><td>tracker</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Jonas Lind#4821</span></span><span><span class="dim small">delegate</span> <span class="mono">reviewer#7031</span> <span class="badge plain">agent</span><div class="dim mono small">claude-opus-5-5</div></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-44</a></td><td class="wrap">Controller rumble stays on after pause</td><td>bug</td><td>next</td><td>lore</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Diego Ramos#5590</span></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-33</a></td><td class="wrap">Import script drops material slots</td><td>bug</td><td>next</td><td>lore</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Priya Shah#7712</span></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-49</a></td><td class="wrap">Remove the legacy input map</td><td>debt</td><td>later</td><td>lore</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Jonas Lind#4821</span></span></div></td></tr><tr><td><a class="key" href="repo-issue.html">ASH-46</a></td><td class="wrap">Localize the main menu strings</td><td>chore</td><td>later</td><td>portal</td><td><span class="badge ok">done</span></td><td class="wrap"><div class="od"><span><span class="mono">Elena Ruiz#3307</span></span></div></td></tr></tbody></table></details></div>
+            <div class="panel-foot"><span class="dim small">Not counted in the total: 1 obsolete (<a class="key" href="repo-issue.html">ASH-34</a>). Same columns as the Items list; <a class="mono" href="repo-issues.html?q=milestone:%22Ashfall+Alpha%22">milestone:"Ashfall Alpha"</a> opens it filtered.</span></div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Linked plans</div><div class="panel-meta">3</div></div><div class="panel-body flush"><div class="plan"><div class="row" style="gap: 8px; align-items: flex-start"><a class="ms-title grow" href="repo-doc.html" style="font-weight: 500">Frostreach night lighting and fog pass</a><span class="mono small">4/10</span></div><div class="dim mono small" style="overflow-wrap: anywhere">frostreach-night-lighting-plan</div><div class="row" style="gap: 8px; margin-top: 4px"><span class="badge accent">in progress</span><span class="dim small">addresses ASH-40, ASH-41</span></div></div><div class="plan"><div class="row" style="gap: 8px; align-items: flex-start"><a class="ms-title grow" href="repo-doc.html" style="font-weight: 500">Save slots and the 0.3 migration</a><span class="mono small">3/5</span></div><div class="dim mono small" style="overflow-wrap: anywhere">save-slots-migration-plan</div><div class="row" style="gap: 8px; margin-top: 4px"><span class="badge accent">in progress</span><span class="dim small">addresses ASH-47, ASH-52</span></div></div><div class="plan"><div class="row" style="gap: 8px; align-items: flex-start"><a class="ms-title grow" href="repo-doc.html" style="font-weight: 500">Streaming hitch in the Frostreach valley</a><span class="mono small">0/3</span></div><div class="dim mono small" style="overflow-wrap: anywhere">frostreach-streaming-hitch-plan</div><div class="row" style="gap: 8px; margin-top: 4px"><span class="badge warn">waiting for approval</span><span class="dim small">addresses ASH-55</span></div></div></div>
+            <div class="panel-foot"><span class="dim small">Docs of type plan that address items on this milestone. Steps are done/total.</span></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Recent activity</div></div><div class="panel-body"><div class="ev"><span><span class="who"><span class="mono">implementer#6669</span> <span class="badge plain">agent</span> <span class="dim mono small">claude-sonnet-5-5</span> <span class="dim small">on behalf of</span> <span class="mono">Aiko Tanaka#2260</span></span> moved <a class="key" href="repo-issue.html">ASH-41</a> to in-progress <span class="dim">· 6 min ago</span></span></div><div class="ev"><span><span class="who"><span class="mono">Jonas Lind#4821</span></span> added <a class="key" href="repo-issue.html">ASH-55</a> <span class="dim">· 2 h ago</span></span></div><div class="ev"><span><span class="who"><span class="mono">Tomasz Nowak#2048</span></span> moved <a class="key" href="repo-issue.html">ASH-37</a> to blocked <span class="dim">· yesterday</span></span></div><div class="ev"><span><span class="who"><span class="mono">Elena Ruiz#3307</span></span> changed the due date from <span class="mono">2027-01-17</span> to <span class="mono">2027-01-31</span> <span class="dim">· 2 d ago</span></span></div><div class="ev"><span><span class="who"><span class="mono">Jonas Lind#4821</span></span> moved <a class="key" href="repo-issue.html">ASH-49</a> to done <span class="dim">· 3 d ago</span></span></div><div class="ev"><span><span class="who"><span class="mono">Jonas Lind#4821</span></span> moved <a class="key" href="repo-issue.html">ASH-34</a> to obsolete <span class="dim">· 5 d ago</span></span></div></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Manage</div><div class="panel-meta">project writers</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="row" style="gap: 6px"><a class="btn sm" href="repo-milestone-new.html#edit">Edit</a><form><input type="hidden" name="expected_version" value="6"><button class="btn sm" type="submit">Close milestone</button></form><form><input type="hidden" name="expected_version" value="6"><button class="btn sm danger-ghost" type="submit">Delete</button></form></div>
+            <div class="help small dim">Closing keeps the items and their links; a closed milestone moves to the Closed group and can be reopened. Deleting removes the milestone and clears the Milestone field on its 13 items; the items stay.</div>
+            <div class="dim small" style="margin-top: 2px">On a closed milestone the same panel shows <button class="btn sm" type="button">Reopen milestone</button></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>
