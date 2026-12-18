@@ -34,7 +34,8 @@ recommendation (fix now or defer). The owner decides per item; the lead files
 the deferred ones as tracker issues linked `discovered-from` the step's task.
 
 Work lands directly on `master`; do not create a branch unless the user
-explicitly requests one. Do not use git worktrees.
+explicitly requests one. Do not use git worktrees. A Lore slot (see **Lore commits**)
+is not a worktree.
 
 ## Agent Effort
 
@@ -92,11 +93,16 @@ that did the work, in the adapter's format. Detail: `docs/reference/commit-forma
 Changes go to Lore as ordinary Lore commits, with no `git-commit:`/`git-date:` trailer: that trailer belonged only to
 the first copy of the git history by `lore-import` (owner 2026-12-15). Either side may come first.
 
-- Main session work: git commit first, then a plain Lore commit: `lore stage <the commit's changed paths>`,
-  `lore commit "<git message>"` and `lore push`. Stage only the paths the commit changed; untracked local files stay out.
+- Main session work: `git add -- <paths>`, `git commit` by the same paths, `lore sync main@LATEST`, `lore stage <the
+  commit's changed paths>`, `lore commit "<git message>"` and `lore push`, run as ONE command: `tracker main run --
+  "C:/Program Files/Git/bin/bash.exe" -c '<the sequence joined with &&>'` (`lore-commit` skill). `main run` holds the main-folder lock for one program
+  only, so separate calls let a step finish land between them. Always name the paths; untracked local files stay out.
 - Implementer steps of a synced plan go through the `lore-merge-request` skill: `tracker step finish` merges in Lore and
-  makes the git copy, run by the implementer. While such a step is out (the working copy is off `main` or its merge request is
-  open), the main session makes no git or Lore commits in this folder.
+  makes the git copy, run by the implementer. The main folder `G:/Projects/swarog` stays on `main`: with `TRACKER_SLOT_ROOT`
+  set, the step runs in a slot (a Lore clone under `G:/lore-work` over the shared store `G:/lore-stores`, with its own
+  `target/`), and the main session commits in the main folder meanwhile. Without it (the cwd mode, removed in plan step 10 of
+  `parallel-session-slots`), while a step is out (the working copy is off `main` or its merge request is open) the main
+  session makes no git or Lore commits in this folder.
 - Only the main session, and implementers and reviewers following that skill (through their `tracker` profiles),
   run Lore; other subagents do not touch it.
 

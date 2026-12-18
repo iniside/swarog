@@ -91,6 +91,9 @@ preamble) are named by heading; never "read the whole plan". A step without a
 key (an unsynced plan) still carries its text pasted. A precedent commit is named with what to copy from it
 (file and function), so the subagent reads `git show --stat` and those hunks,
 not the whole commit.
+In slot mode the implementer's report names the slot path `step start` printed
+(`tracker slot list` shows it too); the brief of a reviewer, and of a fresh
+implementer taking over an open request, carries that path.
 A review-fix or follow-up goes to a fresh agent of the same lane, given the
 punch list or decision, the step's commit sha(s) and the files to touch.
 SendMessage resumes a finished agent only while its context is under 100k

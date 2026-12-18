@@ -98,3 +98,12 @@ search budget for the first three), and
 300 lines (Read without `limit`, `cat`/`Get-Content`, wide `sed -n`/`head`/`tail`,
 or a REPL script returning the text) and answers with the file's outline; one
 REPL script returns at most 600 lines of file text in total.
+
+## Slots
+
+In slot mode a step's code is in its slot (`<TRACKER_SLOT_ROOT>/slot-<n>`, the path
+`tracker step start` prints), not in `G:/Projects/swarog`, which stays on `main`. LSP
+answers come from the main folder (the session's project dir), so they describe `main`
+without the step's edits: read and edit the slot's files (same relative path) and run
+searches with the slot as the directory. `.claude/hooks/slot_edit_guard.py` denies a
+lane subagent holding a slot an edit under `G:/Projects/swarog`.

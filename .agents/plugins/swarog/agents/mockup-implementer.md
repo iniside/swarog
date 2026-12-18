@@ -16,7 +16,7 @@ Implement ONE UI unit against the mockup page named in your brief. Follow `.agen
 3. **Touch only:** `core/admin/src/templates/*.tmpl`, `admin.js`, `portal.css`, `core/admin/src/testdata/`, and `tools/admindiff/accept/*.txt`. Translate JS builders to minijinja; never copy JS.
 4. **CSP:** no inline `<script>`, no `on*=` handlers, no `hx-on:`. Handle `admin.js` failures via delegated `htmx:` listeners.
 5. **Accept entries:** declare every difference as `<difference> | <kind>: <reason>`. First pass commits templates + goldens only; after the orchestrator runs `admindiff crawl`/`diff`, record `NEW` lines (tag/padding stripped).
-6. **Golden test (`safe-verification`, one rollout at a time):** for an intended template change, run `ADMIN_BLESS=1 cargo test -p admin golden` (rewrites `testdata/` and fails by design), then rerun without `ADMIN_BLESS` and commit `testdata/` with the template. Any `MACRO_CASES` drift is a STOP.
+6. **Golden test (`safe-verification`, one rollout at a time):** for an intended template change, run `ADMIN_BLESS=1 verifyctl test -- -p admin golden` (rewrites `testdata/` and fails by design), then rerun without `ADMIN_BLESS` and commit `testdata/` with the template. Any `MACRO_CASES` drift is a STOP.
 7. **Never start a fleet** (`devctl up`, `verifyctl`). Filter verbose test output instead of reading whole `output.txt`; never poll `manage_task(Action="status")`; batch independent `read_file`/`edit_file` calls in one turn.
 
 ## Commit & return

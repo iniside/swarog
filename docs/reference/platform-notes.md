@@ -49,12 +49,9 @@ cross-cc) — the `supported-targets` verify stage scopes its tripwire to the ri
 
 The docs quote the Unix spelling; these are the per-OS forms.
 
-**Check for an in-flight Cargo rollout** (the mandatory pre-rollout check):
-
-```
-pgrep -x cargo; pgrep -x rustc                                        # Unix
-Get-Process | Where-Object { $_.ProcessName -match '^cargo$|^rustc$' } # PowerShell
-```
+**Pre-rollout check:** the machine rollout lock is the gate, not a cargo/rustc process (builds take
+no lock). `verifyctl test --`, `verifyctl`, `devctl up` and `splitproof` take it (`safe-verification`, Step 1); before a
+fleet or `verifyctl` run, `devctl status` must report no active fleet (next block).
 
 **Inspect/stop a foreground `devctl` fleet** without starting a second Cargo
 process — use the already-built binary (under `CARGO_TARGET_DIR` when it differs):

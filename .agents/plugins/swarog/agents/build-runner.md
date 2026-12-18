@@ -14,10 +14,11 @@ verbatim result. Never edit files, never commit, never retry failed builds/tests
 ## Procedure
 
 1. **Enforce one rollout at a time (`safe-verification`):**
-   - Before any `cargo test`, `verifyctl`, or `devctl` command, check for live
-     `cargo`/`rustc` processes (`@(Get-Process cargo,rustc -ErrorAction Ignore).ProcessName -join ','`).
-   - If another rollout is already running, report `BLOCKED` with the live
-     processes and stop immediately. Never launch a second rollout.
+   - Tests run as `verifyctl test -- <args>`, never a bare `cargo test`; the machine rollout
+     lock is the gate, not a live `cargo`/`rustc` process (builds may overlap). Check for an
+     active fleet before `verifyctl`, `devctl up` or `splitproof`.
+   - If another rollout holds the lock or a fleet is running, report `BLOCKED` with the
+     holder and stop immediately. Never launch a second rollout.
 2. **Run the exact command requested:**
    - Use `NotificationTimeoutSeconds` on long runs instead of polling.
    - **Never** poll `manage_task(Action="status")` in a loop — wait for the

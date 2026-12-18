@@ -1,48 +1,46 @@
 ---
 name: safe-verification
-description: Run tests/verification on this machine WITHOUT tripping the one-test-rollout-at-a-time constraint (shared local Postgres, events-plane advisory locks). Use BEFORE any cargo test, devctl fleet, verifyctl rollout, or dispatching a subagent that will run tests — and whenever a test run hangs, fails with "tuple concurrently updated", or seems stuck on migration. Also selects the minimal verification stage for the change instead of defaulting to full verify.
+description: Run tests/verification on this machine WITHOUT tripping the one-test-rollout-at-a-time constraint (shared local Postgres, events-plane advisory locks). Use BEFORE any test run, devctl fleet, verifyctl rollout, or dispatching a subagent that will run tests — and whenever a test run hangs, fails with "tuple concurrently updated", or seems stuck on migration. Also selects the minimal verification stage for the change instead of defaulting to full verify.
 ---
 
 # Safe Verification
 
-Every rollout-bearing run here (`cargo test`, `devctl up`, `verifyctl`) shares
-ONE local Postgres. Concurrent runs contend on the events plane's migrate advisory
+Every rollout-bearing run here (`verifyctl`, `verifyctl test`, `devctl up`, `splitproof`)
+shares ONE local Postgres. Concurrent runs contend on the events plane's migrate advisory
 lock and concurrent DDL — which looks like a hang or fails with
-`tuple concurrently updated`. This protocol is mandatory (`.agents/shared/gamebackend.md` → "One test
+`tuple concurrently updated`. The machine rollout lock serialises them. This protocol is mandatory (`.agents/shared/gamebackend.md` → "One test
 rollout at a time"; rollout tooling runs on Windows, Linux and macOS, per-OS
 commands in `docs/reference/platform-notes.md`), and it exists because the failure mode looks like *your*
 change is broken when it isn't.
 
-## Step 1 — Pre-flight: is anything already running?
+## Step 1 — Pre-flight: is a rollout or a fleet running?
 
-Run the one line for the shell you are in; no output means nothing is running:
+The machine rollout lock is the gate, not a cargo/rustc process: builds (`cargo build`,
+`check`, `clippy`, `test --no-run`) take no lock and may run at any time, also in
+several slots at once. Tests and fleets take it:
 
-- Bash on Windows (Git Bash, also `$` inside REPL): `tasklist //FO CSV //NH | grep -iE '"(cargo|rustc)\.exe"'`
-- PowerShell tool: `@(Get-Process cargo,rustc -ErrorAction Ignore).ProcessName -join ','`
-- Bash on Linux/macOS: `pgrep -x cargo; pgrep -x rustc`
+- Ad-hoc tests: `verifyctl test -- <cargo test args>` (in a slot:
+  `cd <slot> && cargo run -p verifyctl -- test -- <args>`). It compiles without the lock,
+  then waits for it (every 5 s, up to 60 min, printing the holder once) and runs the tests
+  under it; Ctrl-C exits 130. `.claude/hooks/cargo_test_guard.py` denies a bare
+  `cargo test` / `cargo nextest`; `cargo test --no-run` stays allowed, and
+  `force-cargo-test` in the command overrides the hook, only on the owner's say.
+- `verifyctl`, `devctl up` and `splitproof` do not wait: they fail when the lock is held.
 
-Never wrap the PowerShell form in `powershell -Command "..."` from Bash: Bash expands `$_` and the error
-output floods your context.
-
-If Cargo/rustc is active, **never invoke another Cargo command**. To inspect or
-stop an already-running foreground `devctl` fleet, use the already-built direct
+To inspect or stop an already-running foreground `devctl` fleet, use the already-built direct
 binary: `target/debug/devctl.exe status` / `down` on Windows or
 `target/debug/devctl status` / `down` on Unix (under the configured
-`CARGO_TARGET_DIR` when it differs). Then **WAIT for or stop the owning rollout**
-as appropriate. If you started it in the background, monitor it; do not launch
-anything that compiles or tests (including `cargo clippy`) alongside it.
-
-Only when Cargo/rustc are clear, run `cargo run -p devctl -- status`; it must
-report no active fleet. After status exits, re-check Cargo/rustc before launching
-exactly one selected rollout. Never start a second run "to check something
-quickly" — that is the classic cause.
+`CARGO_TARGET_DIR` when it differs). Wait for or stop the owning rollout; if you started
+it in the background, monitor it. Before launching a fleet or a `verifyctl` run,
+`cargo run -p devctl -- status` must report no active fleet. Then launch exactly one selected
+rollout. Never start a second run "to check something quickly" — that is the classic cause.
 
 `devctl up` keeps its parent Cargo alive for the life of the foreground fleet, so
-no other Cargo command may start while it runs. `devctl status` says "starting
+no other Cargo command may start in that checkout while it runs. `devctl status` says "starting
 (N/N healthy)" while booting, even at N/N: wait for "running", never for
 "healthy" (a loop keyed on "healthy" once fired mid-boot and a following
-`devctl down` aborted a split start). Never launch a test run in the background
-and then start another command that compiles or tests.
+`devctl down` aborted a split start). Never launch a rollout in the background
+and then start a second one: it fails on the held lock.
 
 A fleet found up during pre-flight may be the owner's, started from another
 terminal: report it and ask whose it is before stopping or waiting on it
@@ -52,7 +50,7 @@ If status says no active fleet but `*-svc` or `server` processes remain, treat
 them as leftovers and identify ownership before stopping anything; never kill
 unrelated processes by name.
 
-One shared `target/`: never set `CARGO_TARGET_DIR` or pass `--target-dir` to
+One `target/` per checkout or slot: never set `CARGO_TARGET_DIR` or pass `--target-dir` to
 dodge a running build. Each private directory is a full workspace rebuild that
 nobody deletes (they once filled 250+ GB); wait for the running build instead.
 `.claude/hooks/target_dir_guard.py` denies it. The one sanctioned exception is
@@ -83,17 +81,15 @@ radius (cheapest that actually exercises the change):
 
 | Change | Minimal check |
 |---|---|
-| Single-crate logic edit | `cargo test -p <crate>` (+ `cargo clippy -p <crate> --all-targets -- -D warnings`) |
+| Single-crate logic edit | `verifyctl test -- -p <crate>` (+ `cargo clippy -p <crate> --all-targets -- -D warnings`) |
 | Touches a contract crate (`api/*`) | build workspace + tests of producer AND consumers; expect the `public-api` stage to need a bless if intentional |
-| Adds, removes or renames an op in `api/*` | also `cargo test -p apikeysctl`: it checks the portal and agent role policies and the tracker CLI routes against every op (owner, 2026-12-17: home-activity-and-pins left it red unnoticed) |
+| Adds, removes or renames an op in `api/*` | also `verifyctl test -- -p apikeysctl` (from a build: `cargo run -q -p verifyctl -- test -- -p apikeysctl`): it checks the portal and agent role policies and the tracker CLI routes against every op (owner, 2026-12-17: home-activity-and-pins left it red unnoticed) |
 | New/changed event or subscription | `cargo run -p topiccheck` + the consumer's tests |
 | New require/capability wiring | `cargo run -p requirecheck` + `cargo run -p archcheck` (both cheap, no test DB contention) |
 | Cross-process behavior, new module, gateway/edge change | Targeted/static checks now; reserve the live split-proof for the single terminal `verifyctl` manifest in Step 4 |
-| Anything in core/ | `cargo test --workspace` |
+| Anything in core/ | `verifyctl test -- --workspace` |
 
-archcheck / topiccheck / requirecheck are static (seconds); they can run while
-you think, but not alongside a compiling test run of the same workspace
-(they compile too).
+archcheck / topiccheck / requirecheck are static (seconds); they compile first, like any build.
 
 ## Step 4 — Full net LAST, once, at the end
 
@@ -107,7 +103,7 @@ manifest order, mutually exclusive with `--fast`/`--all`/`--slow`, e.g.
 when only specific stage(s) are needed. Never rehearse with `--fast` before a
 broader terminal manifest. Re-run pre-flight (Step 1) before launching it.
 
-All rollout tools take the canonical `run/rollout.lock`; `verifyctl` hands its
+All rollout tools take the machine rollout lock (`SWAROG_ROLLOUT_LOCK`, else `<workspace root>/run/rollout.lock`); `verifyctl` hands its
 split-proof child a one-shot inherited lease, and a competing or malformed
 borrower fails closed. The blocking split-proof stage (`tools/splitproof`) boots
 the real split fleet (typed env from `tools/processctl/src/fleet.rs`), asserts
@@ -119,10 +115,9 @@ never shipped.
 
 ## Subagents
 
-At most ONE subagent may run tests at a time, and its prompt must include the
-Step-1 pre-flight check verbatim. Sequential test steps, never parallel test
-runs. A subagent doing pure static checks (archcheck/topiccheck) still compiles
-— treat it as a test run for scheduling purposes.
+A subagent runs tests only as `verifyctl test -- <args>` (or the Step 4 manifest); the lock
+serialises it against every other session, and its prompt names this skill. Builds and
+static checks (archcheck/topiccheck) need no scheduling.
 
 ## When a run hangs
 

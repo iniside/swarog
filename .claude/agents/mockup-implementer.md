@@ -43,8 +43,8 @@ the named failure mode this agent exists to end (2026-07-14: invented "Character
    only for an element of a later port step (never one the module under port owns)
    and the entries the checklist names; anything else you fix or return. An
    undeclared deviation is a violation, same class as fabricating results.
-6. **Golden test:** for an intended template change, `ADMIN_BLESS=1 cargo test -p
-   admin golden` rewrites `testdata/` and then fails by design; rerun without it
+6. **Golden test:** for an intended template change, `ADMIN_BLESS=1 verifyctl test --
+   -p admin golden` rewrites `testdata/` and then fails by design; rerun without it
    and commit the `testdata/` diff with the template. Any other golden failure
    (`MACRO_CASES` signature drift, a case that no longer runs its macro, a
    `CellKind`/`Tone`/`Emphasis` variant no case draws) is a STOP: return it, the

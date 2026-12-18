@@ -11,11 +11,38 @@ database. Everything else has an owner:
   `SPLITPROOF_SKIP_BUILD=1`, so the fleet is the `*-svc` binaries of the last build. Against fresh
   code run `cargo run -p verifyctl -- --stage build --stage split-proof`.
 - One rollout at a time: `.agents/shared/gamebackend.md` **One test rollout at a
-  time** and the `safe-verification` skill
-  (`.agents/skills/safe-verification/SKILL.md`).
+  time**, the `safe-verification` skill
+  (`.agents/skills/safe-verification/SKILL.md`) and the machine lock below.
 
 Load testing the monolith on all client fronts (`loadgen run`) is not a test
 stage: see `docs/reference/loadtest.md`.
+
+## Machine rollout lock and ad-hoc tests
+
+- **Lock.** `processctl::rollout_lock_path(root)` is `SWAROG_ROLLOUT_LOCK` when it is set, non-empty and absolute, else
+  `<root>/run/rollout.lock`, where `root` is the nearest ancestor of the cwd holding `Cargo.toml` and `tools/processctl`:
+  without the variable every slot has its own lock. Plan step 9 of `parallel-session-slots` sets it to
+  `G:/Projects/swarog/run/rollout.lock` in `.claude/settings.local.json` and as a Windows user variable, so a tool started
+  outside a Claude session uses the same lock. `verifyctl`, `devctl up` and `splitproof` take it and fail when it is held.
+- **`verifyctl test -- <cargo test args>`** is the ad-hoc test run (from a build: `cargo run -p verifyctl -- test -- <args>`).
+  It runs `cargo test --no-run <args>` without the lock, so builds of parallel slots overlap, then tries the lock every 5 s,
+  printing its holder once, for up to 60 min, and runs `cargo test <args>` under it. Ctrl-C exits 130. Both cargo runs are
+  owned child processes and never see `SWAROG_ROLLOUT_LOCK`, so a test that resolves a lock path for its own temp root gets that
+  root's lock. On Windows it renames its own running exe aside for the run, so a test of verifyctl's package can relink it.
+- **Hook.** `.claude/hooks/cargo_test_guard.py` denies `cargo test` and `cargo nextest` in Bash and PowerShell, through
+  `cargo t`, cargo's global options and nested shells; `cargo test --no-run` is allowed and the word `force-cargo-test`
+  in the command overrides it (only on the owner's say). It does not look inside `tracker main run -- ...`: a
+  `cargo test` run that way is not denied.
+- **targetsweep.** `targetsweep [--keep-days N] [--dry-run] [--slots <root>] <target-dir>...` (`tools/targetsweep`) deletes
+  stale cargo units per profile directory. It keeps units touched within `--keep-days` (default 2), the newest unit of each
+  (name, kind, profile), every unit a kept one depends on (read from the fingerprint json) and units it cannot read, and skips a
+  profile directory whose `.cargo-lock` a running cargo holds; it never touches the uplifted files in the profile directory.
+  `--slots <root>` adds every `<root>/slot-*/target`. `verifyctl` sweeps its target after the summary and after releasing the
+  lease, and `step finish` runs `TRACKER_SLOT_SWEEP` on the freed slot's `target`. `scripts/targetsweep-task.ps1` registers the
+  daily 04:00 Task Scheduler task "swarog targetsweep" (`targetsweep.exe G:/Projects/swarog/target --slots G:/lore-work`).
+  Known limit: cargo releases `.cargo-lock` before it runs the test binaries, so a sweep in that gap can delete an old test
+  exe that has a newer twin; cargo then reports it missing. The first dry run on `G:/Projects/swarog/target`
+  reported 132 GB that would be freed.
 
 ## Dev prerequisites
 
@@ -34,8 +61,8 @@ stage: see `docs/reference/loadtest.md`.
   `cmd/server/tests/tls_front.rs` and `cmd/server/tests/tracker_cli.rs` spawn the real binary.
 - `cmd/server/tests/tracker_cli.rs` (the tracker CLI end to end, dev seeds on) is `#[ignore]`d and
   needs a prebuilt CLI, since `server` may not depend on it: `cargo build -p tracker-cli`, then
-  `TRACKER_CLI_BIN=target/debug/tracker.exe cargo test -p server --test tracker_cli -- --ignored`
-  (`target/debug/tracker` off Windows). It is one rollout: run it alone.
+  `TRACKER_CLI_BIN=target/debug/tracker.exe cargo run -p verifyctl -- test -- -p server --test tracker_cli -- --ignored`
+  (`target/debug/tracker` off Windows). It is one rollout: the machine lock runs it alone.
 
 ## Fixture isolation on the shared database
 

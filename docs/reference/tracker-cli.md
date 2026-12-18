@@ -283,11 +283,11 @@ mr merge <id> --task <item> --agent <type> [--model <m>] [--override <reason>]
 ## Step commands
 
 `tracker step` and `tracker review` run one plan step through a Lore merge request, each command idempotent and resumable.
-They run in the repository's Lore working copy as the profile's agent (the `lore-merge-request` skill,
+They run in the repository's Lore working copy (a slot, see Slots, when `TRACKER_SLOT_ROOT` is set) as the profile's agent (the `lore-merge-request` skill,
 `.agents/skills/lore-merge-request/SKILL.md`, says who runs what), need a session key (see Session key and claim files).
 
 ```
-step start <item> --agent <type> --model <m>
+step start <item> --agent <type> --model <m> [--take-over]
 step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
        [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id> | --project <key>]
 step finish <item> --co-author "<Name> <email>" [--override <reason>] [--agent <type>]
@@ -344,7 +344,8 @@ task is a usage error. It needs no claim and writes nothing.
   file another session of the profile saved for the same task, moves it and that session's lease to its own session key and
   continues as a re-run, and a file for another task is never adopted; on the task branch with uncommitted work and no
   baseline it is 110), claims the task with `--model` (114 when someone else holds a live
-  claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done.
+  claim), creates and switches to `swg-<n>`, and logs the event. Each stage is skipped when already done. With
+  `TRACKER_SLOT_ROOT` set it runs in a slot instead of the cwd (Slots below); the cwd's staged-change and branch checks do not apply.
 - `submit` needs the working copy on `swg-<n>` (else 111) and this session's baseline. The **changed set** is the
   files `status --scan` lists (a move counts as its delete and its add) minus the baseline, plus each `--include`
   (it must be a changed baseline file). A never path in it is 113; staged changes outside it are 110. It stages the set
@@ -404,6 +405,66 @@ makes `pass|reject` a usage error naming `review start`. `mr show` and `step com
 saved head and drop it from the file; a head that moved since `start` is 122 with `next` `review start <mr>`, and a
 verdict without a saved head is a usage error.
 
+## Slots
+
+`TRACKER_SLOT_ROOT` set means slot mode: each orchestrator session's steps run in a slot, a clone of the Lore
+repository at `<root>/slot-<n>` over a shared store, so `G:/Projects/swarog` stays on `main` and several sessions run
+steps at once, each building in its own `target/`. Unset, the step commands work in the cwd as before; plan step 10 of
+`parallel-session-slots` removes that mode and makes the variables required. Plan step 9 turns slots on by setting them
+in `.claude/settings.local.json`; before that, slots are off.
+
+| Variable | Meaning | On this machine |
+| --- | --- | --- |
+| `TRACKER_SLOT_ROOT` | folder holding `slot-<n>` | `G:/lore-work` |
+| `TRACKER_SLOT_STORE` | shared Lore store every clone uses; a usage error when the root is set without it | `G:/lore-stores` |
+| `TRACKER_SLOT_REMOTE` | repository URL cloned; a usage error when the root is set without it | `lore://swarog.arcx.dev/swarog` |
+| `TRACKER_SLOT_LIMIT` | most slots, 1 to 16, default 3 | `3` |
+| `TRACKER_SLOT_SWEEP` | program `step finish` runs with `<slot>/target` after freeing the slot; optional | `G:/Projects/swarog/target/debug/targetsweep.exe` |
+
+`SWAROG_ROLLOUT_LOCK` (`G:/Projects/swarog/run/rollout.lock`) belongs to the test tools, see
+[testing](testing.md#machine-rollout-lock-and-ad-hoc-tests).
+
+```
+slot list [--format text|json]
+slot release <n> [--force]
+main run -- <program> <args...>
+```
+
+- A **lease** is `<config root>/slots/slot-<n>.json`: `slot`, `path`, `session`, `task`, `profile`, `since` and `state`
+  (`cloning` until the clone completes, then `ready`). An empty `task` means the slot is free; `session` stays as the
+  slot's affinity. A step's slot is found only through the lease whose `task` is its key. `slots/.lock` (an OS file lock,
+  released when the holder dies) guards every change of the leases and is never held while Lore runs.
+- The slot for a task is its own lease, else a free one of the same session, else any free one, else a new
+  `slot-<n>` (the lowest free number) below the limit, else exit 115 `no-free-slot` whose message lists each slot's session
+  and task.
+- `slot list` prints one line per lease: slot, path, state, session, task (`-` when free) and since; `--json` or
+  `--format json` the leases. `slot release <n>` frees the slot when its `lore --json status --scan` shows no change
+  outside the never paths; `--force` frees it regardless and leaves its branch and edits as they are.
+- `main run -- <program> <args...>` runs one command in the process cwd under `slots/main.lock`, the main-folder lock
+  (an OS file lock; the holder's pid, command and time go to `slots/main.holder`, and a waiter says who holds it after
+  2 s), and exits with the command's code (1 when a signal killed it). The main session runs its Lore and git writes in
+  `G:/Projects/swarog` this way (the `lore-commit` skill), because `step finish` holds the same lock.
+- `step start` in a slot claims first (114 when another session holds the claim or has a step file for the task; only
+  `--take-over` moves the claim, the step file and the lease to this session), then takes the slot. A `cloning` lease
+  whose folder has no `.lore` is removed (`lore repository instance delete --repository <dir>`, else the directory is
+  deleted) and cloned again with `lore clone <remote> <slot> --branch main --use-shared-store --shared-store-path <store>`.
+  A slot newly taken for the task must show no change outside the never paths, else the lease is freed and the exit is
+  110 `slot-dirty`; it is then switched to `main` and synced to `main@LATEST`. A re-run, known by this session's step
+  file, skips that check. The task branch is created and switched to in the slot, the baseline is the slot's scan, and the
+  output gains `slot  <path>` (`--json` and the start event: `slot`). The cwd is not scanned.
+- `step submit`, `step status` and `step comments` run Lore in the task's slot when it has a lease; git reads (the task
+  log) stay in the cwd.
+- `step finish` with a lease takes the main-folder lock after checking that the cwd holds `.lore` and `.git` (else 111
+  `not-main-folder`), and holds it until the git copy is made. Unless the request is merged already, it runs in the slot:
+  `branch switch main`, `sync main@LATEST`, `branch merge start`, `push` (the sync before `merge start` runs without a slot too).
+  In the cwd, the main folder must be on the target branch (else 111 `wrong-branch`, no `next`); it is synced to
+  `main@<merge number>`, or to `main@LATEST` when it is already past that number (it only moves forward, so the git copy
+  may carry later edits to the same files), and the git copy is made as without slots. Lore exit 44 on that sync (local
+  edits to files the merge changes) is 140 `main-folder-dirty`: the merge is pushed, the lease stays, and a rerun after
+  the edits are committed or moved continues. Then the lease is freed and `TRACKER_SLOT_SWEEP`, when set, runs with
+  `<slot>/target`; its failure is a warning on stderr. A step whose git copy exists skips the lock and only frees the
+  lease and sweeps. A 132 in a slot names `tracker lore -- --repository <slot> sync|push` and `cd <slot>`.
+
 ## Agent roles
 
 Runbook for an implementer and a reviewer agent on one repository:
@@ -452,18 +513,19 @@ Human text by default, one JSON document with `--json`.
 | 1 | refused or failed: the server's message verbatim on stderr; `--json`: `{"error":{"status":<http>,"message":"..."}}` on stdout |
 | 2 | usage error |
 | 3 | `create` found likely duplicates and created nothing (`--json`: the `CreateResult` as sent) |
-| 110 | `step start` or `submit`: staged changes (on `main`, or outside the step), or uncommitted work on the task branch with no baseline for this session |
-| 111 | working copy on the wrong branch (`step finish`: not on the target at the merge revision) |
+| 110 | `step start` or `submit`: staged changes (on `main`, or outside the step), or uncommitted work on the task branch with no baseline for this session; `step start` in a slot: the newly taken slot has uncommitted changes (`slot-dirty`) |
+| 111 | working copy on the wrong branch (`step finish`: not on the target at the merge revision; with a slot lease: the cwd is not the main folder, or the main folder is not on the target) |
 | 112 | `step submit` in enforce mode: changed files outside the task's area without an extension |
 | 113 | `step submit`: a never path in the changed set |
-| 114 | task claimed by someone else with a live lease (`submit`, `finish`: the caller holds no live claim on it) |
+| 114 | task claimed by someone else with a live lease (`submit`, `finish`: the caller holds no live claim on it; `step start` in a slot: another session's claim or step file, without `--take-over`) |
+| 115 | `step start` in a slot: no free slot (the limit is reached) |
 | 120 | `step status`, `step finish`: merge request waiting for a verdict at its head |
 | 121 | `step status`, `step finish`: changes requested |
 | 122 | `review pass` and `review reject`: the source head moved since `review start` |
 | 123 | merge request draft or closed (`step status`, `step finish`; `submit` refuses a closed one) |
 | 130 | `step finish`: the merge has conflicts |
 | 132 | `step finish`: the push was refused because the target moved |
-| 140 | `step finish`: the git copy is blocked by staged changes outside the merge |
+| 140 | `step finish`: the git copy is blocked by staged changes outside the merge, or (`main-folder-dirty`) the main folder has local edits to files the merge changes |
 
 Codes 110 and above belong to the `step` and `review` commands (Step commands); `--json` prints the usual `error` object plus `state` and `next`. Existing commands, `mr merge` included, keep their codes.
 

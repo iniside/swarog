@@ -88,10 +88,22 @@ Notes:
 
 ## Where this leaves us
 
-- swarog now: one instance per step over the shared store, created and used by the tracker (SWG-127); the main
-  folder stays on main and keeps the git copy. Sources are 41 MB, so full copies are cheap; the real per-instance cost
-  is cargo `target/`.
+- swarog from plan step 9 (slots are off until then): one slot per orchestrator session under G:/lore-work over the shared store G:/lore-stores;
+  G:/Projects/swarog stays on main and keeps the git copy. Sources are 41 MB, so full copies are cheap; the real
+  per-slot cost is cargo `target/`. Measured 2026-12-18 (plan parallel-session-slots, "Facts the plan rests on"):
+  - A clone over the shared store took 2.8 s, then 1.6 s (2843 files, 35 MiB).
+  - An instance with its own store takes pushed merges with `sync main@LATEST` and keeps its uncommitted edits to
+    other files and its untracked files.
+  - `lore sync` exits 44 and changes nothing when the incoming revision changes a file the instance has modified.
+  - `lore --repository <dir> stage <path>` resolves `<path>` against the cwd, not `<dir>`.
+  - `lore repository instance delete --repository <dir>` deregisters and deletes an instance.
 - Unreal projects later: full copies are too heavy. `lore clone --view` keeps assets out of step folders that do not
   need them; for real "only modified files" on Windows, WinFsp or hardlinks are the candidates. Ask Lore upstream
   first whether ProjFS/SWFS for Windows is planned.
-- Not solved by Lore at all: one local Postgres (one `cargo test` at a time) and a cargo `target/` per folder.
+- Not Lore's job, solved in the tracker and tools:
+  - Postgres: a machine rollout lock and `verifyctl test`.
+  - Cargo target: one per slot; a shared one ran the wrong tree's code (workspace-relative unit paths plus mtimes).
+  - Disk: `target/debug/deps` was 161 GB in 83,586 files; a 2-day window plus the newest unit per crate leaves
+    17.8 GB (1 day 12.5, 7 days 46.5). `targetsweep` keeps a 2-day window plus the dependency closure read from
+    cargo fingerprints; its first dry run on the real target would free 132 GB (measured by the step-6 implementer
+    and reviewer).

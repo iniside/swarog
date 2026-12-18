@@ -41,7 +41,7 @@ their files have not changed. Area rules in `.claude/rules/` load by path;
 | Implement/delegate a step | `.agents/shared/core-rules.md`; `.agents/shared/planning-dispatch.md`; `implementation-dispatch` skill |
 | Review a diff/commit or triage review findings | `.agents/shared/planning-dispatch.md`; `diff-review` skill |
 | Touch `core/`, `modules/`, `api/`, `cmd/`, `demos/`, `tools/`, or `weles/` | `.agents/shared/gamebackend.md`; for a new module, the `add-game-module` skill |
-| Run, or delegate a step that runs, `cargo test`, `verifyctl`, or `devctl` | `safe-verification` skill; `.agents/shared/gamebackend.md` **One test rollout at a time**; `docs/reference/testing.md` |
+| Run, or delegate a step that runs, `verifyctl` (`verifyctl test`) or `devctl` | `safe-verification` skill; `.agents/shared/gamebackend.md` **One test rollout at a time**; `docs/reference/testing.md` |
 | Build or change admin UI | `mockup-implementation` skill |
 
 Durable technical references live in `docs/reference/`; workflow policy lives
@@ -49,9 +49,10 @@ in `.agents/`. Do not invent APIs, tools, models, or paths.
 
 ## Non-Negotiables
 
-- At most one rollout-bearing command at a time (`devctl up`, `verifyctl`, or
-  an ad-hoc `cargo test`); check for live cargo/rustc and an active fleet
-  before launching another.
+- At most one Postgres-touching rollout at a time on the machine (`devctl up`,
+  `verifyctl`, `splitproof`, ad-hoc tests as `verifyctl test -- <args>`), held by
+  the machine rollout lock; a bare `cargo test` is denied. Builds may run in
+  parallel in different slots. Check for an active fleet before launching another.
 - No module→module imports, every domain module boots as `cmd/<name>-svc`,
   and a schema/event contract break is a forward migration that keeps the live
   host's data, written per change with the owner's go (no DROP on the host) — no

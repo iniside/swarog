@@ -234,10 +234,10 @@ Mockup: `UILayout/design-system/components/bundle.js:130-149`. Portal:
 - A new macro, `Primitive` or `PanelState` is not a view change. Stop and return it:
   it lands in part `a`, and its golden case is a gate test written at the top tier.
 - Golden test (run the `safe-verification` pre-flight first):
-  - for an intended template change, run `ADMIN_BLESS=1 cargo test -p admin golden`.
+  - for an intended template change, run `ADMIN_BLESS=1 verifyctl test -- -p admin golden`.
     It rewrites `core/admin/src/testdata/`, deletes orphans, and then fails by
     design; rerun it without `ADMIN_BLESS`. It refuses to bless when `CI` is set;
-  - `cargo test -p admin golden` passes before the commit; commit the `testdata/`
+  - `verifyctl test -- -p admin golden` passes before the commit; commit the `testdata/`
     diff with the template;
   - any other golden failure is a stop: a `MACRO_CASES` signature that no longer
     matches, a case that no longer runs its macro, or a `CellKind` / `Tone` /
@@ -310,7 +310,7 @@ no Cargo command may start, so every Cargo command comes before it boots. On Win
 use `target\debug\<tool>.exe`; honour `CARGO_TARGET_DIR`.
 
 ```
-cargo test -p admin golden
+cargo run -q -p verifyctl -- test -- -p admin golden
 cargo build -p demoseed -p eventctl -p admindiff
 cargo run -p devctl -- up monolith          # foreground; wait for `running`
 target/debug/demoseed

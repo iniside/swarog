@@ -204,15 +204,20 @@ Stages and flags: read `tools/verifyctl` and `tools/devctl`. For `weles` see
 
 ## One test rollout at a time
 
-At most ONE rollout-bearing command (`devctl up`, `verifyctl`, or an explicitly
-requested ad-hoc `cargo test`) runs on this machine at a time; they share one
-local Postgres and concurrent runs hang or fail with `tuple concurrently updated`.
-The `pgrep`/`tasklist` check for a live cargo/rustc is its own call, read before
-the launch; never start a second cargo "to check something". At most one
-subagent runs tests at a time and its prompt carries this check. Load the
-`safe-verification` skill before any such run. A fleet found running may be the
-owner's: ask before stopping it or waiting on it. Wait for "running", never
-"healthy".
+At most ONE Postgres-touching rollout (`devctl up`, `verifyctl`, `verifyctl test`,
+`splitproof`) runs on this machine at a time; they share one local Postgres and
+concurrent runs hang or fail with `tuple concurrently updated`. The machine rollout
+lock enforces it (`SWAROG_ROLLOUT_LOCK`, else `<workspace root>/run/rollout.lock`;
+values and tools: `docs/reference/testing.md`). `verifyctl`, `devctl up` and
+`splitproof` fail when it is held. An ad-hoc test run is
+`verifyctl test -- <cargo test args>`, which compiles without the lock, waits for
+it and runs under it; `.claude/hooks/cargo_test_guard.py` denies a bare
+`cargo test`/`cargo nextest`. Builds (`cargo build`, `check`, `clippy`,
+`test --no-run`) take no lock and may run in parallel, in different slots: a live
+cargo/rustc is no longer the gate. Never start a second rollout "to check
+something". Load the `safe-verification` skill before any such run. A fleet found
+running may be the owner's: ask before stopping it or waiting on it. Wait for
+"running", never "healthy".
 
 ## Database
 
