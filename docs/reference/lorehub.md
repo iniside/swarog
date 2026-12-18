@@ -239,7 +239,7 @@ the record.
 
 The other user ops (`lorehubapi::User`, `api/lorehub/api/src/lib.rs`) take a user token: `lorehub.list`, `lorehub.create`
 and `lorehub.delete` (the last two each write a `lorehub.repository_intents` row first), the member ops, `lorehub.protect` (needs
-`set-protected`) and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the seventeen review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
+`set-protected`) and `lorehub.setVisibility` (needs `owner`), `lorehub.locks`, `lorehub.myLocks` and `lorehub.users` (`POST /lorehub/repositories/{id}/users`, a reader of the repository gets the users behind at most 256 ids from one accounts lookup, an id naming no user left out); the [Lore portal](lore-portal.md) calls them, and the installer's portal key policy adds the twenty-five review user ops (`review.openCounts` among them; the review screens: [Lore portal](lore-portal.md)) and `notifications.list`, `markRead`, `markAllRead` ([lore-deploy](lore-deploy.md)).
 
 The user op `lorehub.publicList` (`POST /lorehub/public/repositories/list`, `auth = "none"`: no user token, but the
 gateway still requires an API key whose policy names it) lists the public repositories for a visitor who is not
