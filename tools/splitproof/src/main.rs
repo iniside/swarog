@@ -620,7 +620,7 @@ async fn monolith_parity(
     .await;
     // [RV1m]-[RV5m] review's merge requests and merged detection, every call in-process.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
-    // [LP1m]-[LP8m] lorehub's user ops on the monolith's own router, every call in-process.
+    // [LP1m]-[LP9m] lorehub's user ops on the monolith's own router, every call in-process.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &m, "m")).await;
     // [AP1m]-[AP3m] profile display settings, own-sessions, and PAT exchange/revocation.
     Box::pin(accounts_profile_checks::assertions(ctx, pool, p, &m, &jar, "m")).await;
@@ -6501,7 +6501,7 @@ async fn assertions(
     // push the lorehub-svc bridge emits drives review-svc's merge check through lorehub-svc's walk.
     Box::pin(review_checks::assertions(ctx, pool, p, lore, &g, "")).await;
 
-    // --- [LP1]-[LP8] lorehub's user ops through gateway-svc's describe routes into lorehub-svc, which
+    // --- [LP1]-[LP9] lorehub's user ops through gateway-svc's describe routes into lorehub-svc, which
     // asks authz-svc for the caller's actions and accounts-svc's directory for handles; publicList
     // with the API key alone; the lock reads over the fake loreserver's locks the bridge copied.
     Box::pin(lorehub_http_checks::assertions(ctx, pool, p, lore, &g, "")).await;

@@ -44,7 +44,7 @@ fn tracker_policy() -> Result<String> {
 }
 
 /// The key policy `scripts/lib/portal.sh` gives the portal's role.
-fn portal_policy() -> Result<String> {
+pub(super) fn portal_policy() -> Result<String> {
     policy(PORTAL_SCRIPT, "SWAROG_PORTAL_API_POLICY")
 }
 
@@ -59,10 +59,10 @@ pub(super) struct SeededUser {
     pub(super) handle: String,
 }
 
-struct SeededKey {
-    role_name: String,
-    key_name: String,
-    secret: String,
+pub(super) struct SeededKey {
+    pub(super) role_name: String,
+    pub(super) key_name: String,
+    pub(super) secret: String,
 }
 
 struct CleanupState {
@@ -158,22 +158,7 @@ async fn cleanup(pool: &PgPool, lore: &FakeLore, state: &CleanupState) -> Result
             .await
             .context("delete seeded tracker purged_users rows")?;
     }
-    let key_names: Vec<String> = state.keys.iter().map(|k| k.key_name.clone()).collect();
-    let role_names: Vec<String> = state.keys.iter().map(|k| k.role_name.clone()).collect();
-    if !key_names.is_empty() {
-        sqlx::query("DELETE FROM apikeys.keys WHERE name = ANY($1)")
-            .bind(&key_names)
-            .execute(pool)
-            .await
-            .context("delete seeded apikeys keys")?;
-    }
-    if !role_names.is_empty() {
-        sqlx::query("DELETE FROM apikeys.roles WHERE name = ANY($1)")
-            .bind(&role_names)
-            .execute(pool)
-            .await
-            .context("delete seeded apikeys roles")?;
-    }
+    drop_seeded_keys(pool, &state.keys).await?;
     let mut all_handles = state.handles.clone();
     if let Some(vh) = &state.bridge.victim_handle {
         all_handles.push(vh.clone());
@@ -208,7 +193,9 @@ async fn cleanup(pool: &PgPool, lore: &FakeLore, state: &CleanupState) -> Result
     Ok(())
 }
 
-async fn seed_api_key(pool: &PgPool, kind: &str, nonce: &str, policy: &str) -> Result<SeededKey> {
+/// Seeds an apikeys role holding `policy` and a key on it, named by `kind` and `nonce`; the caller
+/// deletes both by [`SeededKey`]'s names.
+pub(super) async fn seed_api_key(pool: &PgPool, kind: &str, nonce: &str, policy: &str) -> Result<SeededKey> {
     let role_name = format!("sp-tr-{kind}-role-{nonce}");
     let key_name = format!("sp-tr-{kind}-key-{nonce}");
     let secret = format!(
@@ -240,6 +227,27 @@ async fn seed_api_key(pool: &PgPool, kind: &str, nonce: &str, policy: &str) -> R
         key_name,
         secret,
     })
+}
+
+/// Deletes the keys [`seed_api_key`] seeded, then their roles: a key names its role
+/// (`apikeys.keys.role`, the schema's one foreign key), so the keys go first.
+pub(super) async fn drop_seeded_keys(pool: &PgPool, keys: &[SeededKey]) -> Result<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let key_names: Vec<&str> = keys.iter().map(|k| k.key_name.as_str()).collect();
+    let role_names: Vec<&str> = keys.iter().map(|k| k.role_name.as_str()).collect();
+    sqlx::query("DELETE FROM apikeys.keys WHERE name = ANY($1)")
+        .bind(&key_names)
+        .execute(pool)
+        .await
+        .context("delete seeded apikeys keys")?;
+    sqlx::query("DELETE FROM apikeys.roles WHERE name = ANY($1)")
+        .bind(&role_names)
+        .execute(pool)
+        .await
+        .context("delete seeded apikeys roles")?;
+    Ok(())
 }
 
 async fn register_user(

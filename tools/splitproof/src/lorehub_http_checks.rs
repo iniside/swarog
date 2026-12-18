@@ -1,4 +1,4 @@
-//! `[LP1]`-`[LP8]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
+//! `[LP1]`-`[LP9]` (tag `m` in the monolith): lorehub's user ops (`lorehubapi::User`,
 //! lore-my-repositories step 11; the lock reads, lore-portal-review step 14).
 //!
 //! The at-risk path is the split's crossing: gateway-svc learns lorehub's `#[http]` routes from
@@ -44,6 +44,14 @@
 //!   that dropped the owner filter shows them); as C, who reads R but not Q -> 200 and empty,
 //!   though C holds Q's lock (a page that dropped the readable-repositories filter shows it;
 //!   C reads R, so the empty-readable shortcut does not answer for it); as B -> 200 and empty.
+//! - [LP9] R public since [LP6]; `lorehub.publicUsers` (`auth = "none"`) with a key holding the
+//!   `lore-portal` policy `scripts/lib/portal.sh` installs (read as [TR5] reads it) and NO bearer,
+//!   ids [A, an unknown user, B] on R -> 200 with [A's handle, "", B's handle]: one handle per id in
+//!   the order sent, from accounts' directory (accounts-svc in the split), "" for the unknown one.
+//!   The unknown id starts with 00000000 and sorts before any real id, and lorehub sorts the ids
+//!   before its lookup, so an answer in sorted order starts with "" and fails every run; on
+//!   Q, which only the decoy client and A read -> 404 [`UNKNOWN_REPOSITORY`]: the op asked authz
+//!   (authz-svc in the split) for the configured anonymous client's read, not any client's.
 //! - [LP0] / [LP0m] report a fault no check records: a refused fixture write or a failed call.
 //!
 //! The pass deletes R's and Q's grants and rows (their locks cascade) and A's create intents and
@@ -63,6 +71,7 @@ use sqlx::PgPool;
 use tokio::time::Instant;
 
 use crate::lorehub_bridge_checks::{hex, id, wire_lock, FakeLore, Repo};
+use crate::tracker_checks::{drop_seeded_keys, portal_policy, seed_api_key, SeededKey};
 use crate::{friends_user, pass_nonce, Ctx, Proof};
 
 /// The authz kind of a Lore repository.
@@ -80,13 +89,14 @@ const API_KEY: &str = "dev-key-client";
 /// (`PROOF_LOREHUB_BRIDGE_SWEEP_SECS`) and the reconcile, with room, as [LB3] waits.
 const LOCK_WAIT: Duration = Duration::from_secs(45);
 
-/// `[LP1{tag}]`-`[LP8{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
+/// `[LP1{tag}]`-`[LP9{tag}]` through `front`, `lore` the fake loreserver the fleet's bridge dials.
 /// A transport or setup error is ONE named failing check, `[LP0{tag}]`.
 pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &FakeLore, front: &str, tag: &str) {
     let nonce = pass_nonce(tag);
     let repository = id(&format!("lp-repo-{nonce}"));
     let private = id(&format!("lp-private-{nonce}"));
     let mut creator = None;
+    let mut portal_key = None;
     let outcome = checks(
         ctx,
         pool,
@@ -97,6 +107,7 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
         &repository,
         &private,
         &mut creator,
+        &mut portal_key,
         tag,
     )
     .await;
@@ -105,6 +116,9 @@ pub(super) async fn assertions(ctx: &Ctx, pool: &PgPool, p: &mut Proof, lore: &F
         Ok(()) => cleanup(pool, &private, None).await,
         Err(e) => Err(e),
     };
+    // Whatever the repository cleanup did, the seeded key and role go too.
+    let dropped = drop_seeded_keys(pool, portal_key.as_slice()).await;
+    let cleanup = cleanup.and(dropped);
     lore.forget(&repository);
     lore.forget(&private);
     if let Err(e) = outcome.and(cleanup) {
@@ -161,10 +175,22 @@ async fn seed_public_client(pool: &PgPool) -> Result<()> {
 /// `token`, retrying only the gateway's always-on 429. A 2xx body is read as JSON (`Null` when
 /// empty); any other as the plain text an op error is, as a JSON string.
 async fn post(ctx: &Ctx, front: &str, key: bool, token: Option<&str>, path: &str, body: Value) -> Result<(u16, Value)> {
+    post_as(ctx, front, key.then_some(API_KEY), token, path, body).await
+}
+
+/// [`post`] with the API key `key`, or none.
+async fn post_as(
+    ctx: &Ctx,
+    front: &str,
+    key: Option<&str>,
+    token: Option<&str>,
+    path: &str,
+    body: Value,
+) -> Result<(u16, Value)> {
     for _ in 0..15 {
         let mut req = ctx.http.post(format!("{front}{path}")).json(&body);
-        if key {
-            req = req.header("X-Api-Key", API_KEY);
+        if let Some(key) = key {
+            req = req.header("X-Api-Key", key);
         }
         if let Some(token) = token {
             req = req.header("Authorization", format!("Bearer {token}"));
@@ -302,6 +328,7 @@ async fn checks(
     repository: &[u8],
     private: &[u8],
     creator: &mut Option<String>,
+    portal_key: &mut Option<SeededKey>,
     tag: &str,
 ) -> Result<()> {
     let leftovers: Vec<Vec<u8>> = sqlx::query_scalar("SELECT id FROM lorehub.repositories WHERE name LIKE $1")
@@ -515,6 +542,29 @@ async fn checks(
             && keyless_code == 401,
         format!("public_again={again_code} {again} list={list_code} r_row={r_row:?} has_q={} zero={zero_code} {zero} keyless={keyless_code}",
             row(&page, &q_repo).is_some()),
+    );
+
+    // ---- [LP9] publicUsers: the portal's key policy, no bearer ---------------------------------
+    // R is public since [LP6]; Q stays readable only by A and the decoy client.
+    let key = seed_api_key(pool, "lpu", nonce, &portal_policy()?).await?;
+    let secret = key.secret.clone();
+    *portal_key = Some(key);
+    let unknown = format!(
+        "00000000-0000-4000-8000-{}",
+        &hex(&id(&format!("lp-unknown-{nonce}")))[..12]
+    );
+    let ids = json!({"ids": [a.user_id, unknown, b.user_id]});
+    let users_of = |on: &str| format!("/lorehub/public/repositories/{on}/users");
+    let (pu_code, pu) = post_as(ctx, front, Some(&secret), None, &users_of(&repo), ids.clone()).await?;
+    let (qu_code, qu) = post_as(ctx, front, Some(&secret), None, &users_of(&q_repo), ids).await?;
+    let want_handles = json!([a.handle, "", b.handle]);
+    p.check(
+        &format!("[LP9{tag}] lorehub.publicUsers through {front} with a lore-portal policy key and no bearer: R (public) and ids [A, unknown, B] -> 200 [A's handle, \"\", B's handle] in the order sent; Q (only the decoy client and A read it) -> 404 {UNKNOWN_REPOSITORY:?}"),
+        pu_code == 200
+            && pu.get("handles") == Some(&want_handles)
+            && qu_code == 404
+            && is_reason(&qu, UNKNOWN_REPOSITORY),
+        format!("r={pu_code} {pu} want={want_handles} q={qu_code} {qu}"),
     );
 
     // ---- [LP7] locks: R's locks for its readers, NotFound for B --------------------------------
