@@ -3,11 +3,12 @@ use std::collections::VecDeque;
 
 use serde_json::{json, Value};
 
-use super::{finish, revision_paths};
+use super::{finish_with, revision_paths, Runs};
 use crate::auth::{self, Tokens};
 use crate::config::{Env, Settings};
 use crate::git::GitRunner;
 use crate::lore_steps::LoreSteps;
+use crate::slots::{Cwd, MainFolder};
 use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
 use crate::{args, report, Ctx, Fail};
 
@@ -98,11 +99,13 @@ fn caller() -> TempDir {
     dir
 }
 
-fn env(dir: &TempDir) -> Env {
-    Env::from_pairs(&[
+fn env_with(dir: &TempDir, extra: &[(&str, &str)]) -> Env {
+    let mut pairs = vec![
         ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
         ("TRACKER_SESSION_ID", "s1"),
-    ])
+    ];
+    pairs.extend_from_slice(extra);
+    Env::from_pairs(&pairs)
 }
 
 fn item(state: &str) -> &'static str {
@@ -163,11 +166,12 @@ fn on_branch(id: &str, name: &str, number: i64) -> (i32, String) {
     (0, lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))
 }
 
-/// The Lore commands of a merge that commits `MERGE` on main and pushes with exit `push`.
+/// The Lore commands of a merge that syncs main, commits `MERGE` on it and pushes with exit `push`.
 fn merging(push: i32) -> Vec<(i32, String)> {
     vec![
         info("swg-74", SOURCE, HEAD),
         info("swg-74", SOURCE, HEAD),
+        ok(),
         ok(),
         info("main", MAIN, BEFORE),
         ok(),
@@ -200,8 +204,10 @@ fn log_with(message: &str) -> Result<String, Fail> {
 struct Ran {
     code: i32,
     out: String,
+    err: String,
     seen: Vec<Seen>,
     lore: Vec<String>,
+    dirs: Vec<Option<std::path::PathBuf>>,
 }
 
 impl Ran {
@@ -218,14 +224,27 @@ impl Ran {
 }
 
 fn run(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<(i32, String)>, git: &FakeGit) -> Ran {
+    let runner = Scripted::new(lore);
+    run_with(dir, flags, http, &[], &runner, git, &Cwd)
+}
+
+/// [`run`] with `extra` in the environment, through `runner` and the main folder `main`.
+fn run_with(
+    dir: &TempDir,
+    flags: &[&str],
+    http: Vec<(u16, &'static str)>,
+    extra: &[(&str, &str)],
+    runner: &Scripted,
+    git: &FakeGit,
+    main: &dyn MainFolder,
+) -> Ran {
     let (base, seen) = stub(http);
     let mut me = dir.store().profile("me").unwrap().unwrap();
     me.gateway = base;
     dir.store().save_profile("me", &me).unwrap();
     let mut argv: Vec<String> = vec!["--json".into(), "step".into(), "finish".into(), "SWG-74".into()];
     argv.extend(flags.iter().map(|flag| flag.to_string()));
-    let runner = Scripted::new(lore);
-    let env = env(dir);
+    let env = env_with(dir, extra);
     let ctx = Ctx {
         env: &env,
         json: true,
@@ -234,15 +253,18 @@ fn run(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let parsed = args::parse(&argv).unwrap();
     let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
-    let code = match finish(&ctx, &parsed, &words[2..], &mut out, &mut err, &runner, git) {
+    let runs = Runs { runner, git, main };
+    let code = match finish_with(&ctx, &parsed, &words[2..], &mut out, &mut err, &runs) {
         Ok(()) => 0,
         Err(fail) => report(&fail, true, &mut out, &mut err),
     };
     Ran {
         code,
         out: String::from_utf8(out).unwrap(),
+        err: String::from_utf8(err).unwrap(),
         seen: seen.try_iter().collect(),
         lore: runner.commands(),
+        dirs: runner.dirs(),
     }
 }
 
@@ -301,8 +323,9 @@ fn a_mergeable_step_merges_then_commits_exactly_the_merge_paths_with_the_message
         "{:?}",
         ran.lore
     );
-    assert_eq!(ran.lore[6], "push");
-    assert_eq!(ran.lore[8], format!("--json revision diff {BEFORE} --target {MERGE}"));
+    assert_eq!(ran.lore[3], format!("sync {MAIN}@LATEST"));
+    assert_eq!(ran.lore[7], "push");
+    assert_eq!(ran.lore[9], format!("--json revision diff {BEFORE} --target {MERGE}"));
     let document = ran.document();
     assert_eq!(document["sha"], SHA);
     assert_eq!(document["merged"], true);
@@ -559,7 +582,7 @@ fn a_description_git_would_clean_is_committed_verbatim_and_found_in_the_cleaned_
 }
 
 #[test]
-fn a_push_refused_because_main_moved_is_132_with_the_recovery_and_no_sync() {
+fn a_push_refused_because_main_moved_is_132_with_the_recovery_and_no_sync_after_the_push() {
     let dir = caller();
     let http = vec![
         (200, item("in-progress")),
@@ -576,7 +599,10 @@ fn a_push_refused_because_main_moved_is_132_with_the_recovery_and_no_sync() {
     assert_eq!(document["state"], "push-refused");
     assert_eq!(document["next"], "tracker lore -- sync trunk@LATEST");
     assert!(
-        !ran.lore.iter().any(|command| command.starts_with("sync")),
+        !ran.lore
+            .iter()
+            .skip_while(|command| *command != "push")
+            .any(|command| command.starts_with("sync")),
         "{:?}",
         ran.lore
     );
@@ -611,7 +637,7 @@ fn a_merge_leaving_main_unchanged_is_130() {
         (200, claims(true)),
     ];
     let mut lore = merging(0);
-    lore.truncate(5);
+    lore.truncate(6);
     lore.push(info("main", MAIN, BEFORE));
     let ran = run(&dir, &FLAGS, http, lore, &FakeGit::new(vec![]));
     assert_eq!(ran.code, 130, "{}", ran.out);
@@ -695,3 +721,6 @@ fn a_revision_diff_entry_it_cannot_read_stops_the_copy() {
     };
     assert!(revision_paths(&steps, BEFORE, MERGE).is_err());
 }
+
+#[path = "step_finish_slot_tests.rs"]
+mod slot;

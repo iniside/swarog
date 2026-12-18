@@ -262,6 +262,44 @@ pub fn main_lock(store: &Store, command: &str, err: &mut dyn Write) -> Result<Ma
     Ok(MainLock { _file: file, holder })
 }
 
+/// The main folder `step finish` copies a slot's merge into, and its lock: [`Cwd`] in use, a substitute in tests.
+pub(crate) trait MainFolder {
+    fn dir(&self) -> Result<PathBuf, Fail>;
+    fn lock<'a>(&'a self, store: &Store, command: &str, err: &mut dyn Write) -> Result<Box<dyn Held + 'a>, Fail>;
+}
+
+/// A held lock, released when it drops.
+pub(crate) trait Held {}
+
+impl<T> Held for T {}
+
+/// The process cwd under [`main_lock`].
+pub(crate) struct Cwd;
+
+impl MainFolder for Cwd {
+    fn dir(&self) -> Result<PathBuf, Fail> {
+        std::env::current_dir().map_err(|err| Fail::failed(format!("the current directory: {err}")))
+    }
+
+    fn lock<'a>(&'a self, store: &Store, command: &str, err: &mut dyn Write) -> Result<Box<dyn Held + 'a>, Fail> {
+        Ok(Box::new(main_lock(store, command, err)?))
+    }
+}
+
+/// Runs the program `TRACKER_SLOT_SWEEP` names, when set, with the freed slot's `target` folder; a failure is a warning.
+pub(crate) fn sweep(env: &Env, runner: &dyn Runner, slot: &Path, err: &mut dyn Write) {
+    let Some(program) = env.get("TRACKER_SLOT_SWEEP") else {
+        return;
+    };
+    let target = slot.join("target").display().to_string();
+    let problem = match runner.run(program, std::slice::from_ref(&target), &[], &[], None) {
+        Ok(0) => return,
+        Ok(code) => format!("exited {code}"),
+        Err(fail) => fail.message().to_string(),
+    };
+    let _ = writeln!(err, "tracker: warning: the slot sweep `{program} {target}`: {problem}");
+}
+
 fn holder_text(saved: &str) -> String {
     match serde_json::from_str::<Value>(saved) {
         Ok(holder) => format!(

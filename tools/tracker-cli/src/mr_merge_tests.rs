@@ -43,9 +43,10 @@ fn merge_with(dir: &TempDir, argv: &[&str], runner: &Scripted) -> (Result<(), Fa
     merge_raw(dir, &argv, runner)
 }
 
-const SIX: [&str; 6] = [
+const SEVEN: [&str; 7] = [
     "branch info feature",
     "branch switch main",
+    "sync main@LATEST",
     "branch info main",
     "branch merge start feature --message Merge feature\n\nTask: TRK-5\nAgent: lore-implementer\nModel: opus",
     "branch info main",
@@ -53,15 +54,15 @@ const SIX: [&str; 6] = [
 ];
 
 #[test]
-fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
+fn an_allowed_merge_syncs_the_target_before_the_merge_in_seven_lore_commands() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, out) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     assert_eq!(result, Ok(()));
     assert!(out.contains("merged feature into main at t-2 and pushed"), "{out}");
-    assert_eq!(runner.commands(), SIX);
-    assert_eq!(runner.dirs(), vec![None; 6]);
+    assert_eq!(runner.commands(), SEVEN);
+    assert_eq!(runner.dirs(), vec![None; 7]);
     for call in runner.calls.borrow().iter() {
         assert_eq!(
             call.env,
@@ -96,7 +97,7 @@ fn a_blocked_merge_prints_the_blockers_and_runs_no_lore() {
 fn override_posts_at_the_shown_head_then_rereads_and_merges() {
     let (base, seen) = stub(vec![(200, ITEM), (200, BLOCKED), (200, OVERRIDDEN), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
     assert_eq!(result, Ok(()));
     assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
@@ -108,20 +109,20 @@ fn override_posts_at_the_shown_head_then_rereads_and_merges() {
         json!({ "head": MERGE_HEAD, "reason": "only nits left" })
     );
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
-    assert_eq!(runner.commands(), SIX);
+    assert_eq!(runner.commands(), SEVEN);
 }
 
 #[test]
 fn override_is_skipped_when_the_gate_already_allows() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1", "--override", "only nits left"], &runner);
     assert_eq!(result, Ok(()));
     assert!(seen.recv().unwrap().line.contains("TRK-5"), "the task check first");
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     assert!(seen.try_recv().is_err(), "one read, no override request");
-    assert_eq!(runner.commands(), SIX);
+    assert_eq!(runner.commands(), SEVEN);
 }
 
 #[test]
@@ -150,25 +151,25 @@ fn branch_info_without_a_latest_line_is_refused() {
 fn a_merge_that_leaves_the_target_unchanged_is_not_pushed() {
     let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-1")]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-1")]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
     assert!(
         message.contains("merge has conflicts: resolve, commit, then tracker lore -- push"),
         "{message}"
     );
-    assert_eq!(runner.commands(), SIX[..5]);
+    assert_eq!(runner.commands(), SEVEN[..6]);
 }
 
 #[test]
 fn a_failing_branch_merge_stops_before_the_push() {
     let (base, _seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), (1, String::new())]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), (1, String::new())]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     let message = refusal(result);
-    assert!(message.contains(&format!("`lore {}` exited 1", SIX[3])), "{message}");
-    assert_eq!(runner.commands(), SIX[..4]);
+    assert!(message.contains(&format!("`lore {}` exited 1", SEVEN[4])), "{message}");
+    assert_eq!(runner.commands(), SEVEN[..5]);
 }
 
 /// [`ALLOWED`] with the merge request titled `title` (a JSON string body).
@@ -203,7 +204,7 @@ fn signed_merge_start_args(
     answers.push((200, view));
     let (base, _seen) = stub(answers);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![source_info, ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![source_info, ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let argv: Vec<&str> = ["mr", "merge", "mr-1"].iter().chain(flags).copied().collect();
     let (result, _) = merge_raw(&dir, &argv, &runner);
     assert_eq!(result, Ok(()));
@@ -330,7 +331,7 @@ fn the_flag_values_are_trimmed_in_the_trailers() {
 fn the_task_key_is_checked_before_the_view_is_read() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_raw(
         &dir,
         &["mr", "merge", "mr-1", "--task", "TRK-5", "--agent", "a", "--model", "m"],
@@ -400,13 +401,13 @@ fn without_model_the_merge_is_signed_with_the_callers_claim_model() {
 fn the_model_flag_wins_over_the_claim_and_reads_no_claims() {
     let (base, seen) = stub(vec![(200, ITEM), (200, ALLOWED)]);
     let dir = lore_caller(&base);
-    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), info("t-1"), ok(), info("t-2"), ok()]);
+    let runner = Scripted::new(vec![info(MERGE_HEAD), ok(), ok(), info("t-1"), ok(), info("t-2"), ok()]);
     let (result, _) = merge_with(&dir, &["mr", "merge", "mr-1"], &runner);
     assert_eq!(result, Ok(()));
     assert!(seen.recv().unwrap().line.contains("TRK-5"));
     assert_eq!(seen.recv().unwrap().line, post("/review/merge-requests/mr-1/get"));
     assert!(seen.try_recv().is_err(), "no claim lookup");
-    assert_eq!(runner.commands(), SIX);
+    assert_eq!(runner.commands(), SEVEN);
 }
 
 /// `mr merge mr-1 --task TRK-5 --agent a` with `tracker.myClaims` answering `claims`: the refusal, after which

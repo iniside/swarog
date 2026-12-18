@@ -1,7 +1,13 @@
 //! `tracker step finish <item>`: merges the step's merge request when review allows it, then copies the merge
 //! revision into git with the paths it changed and its message, plus the agent's `Co-Authored-By` line.
+//!
+//! Without a slot lease for the task everything runs in the current directory. With one, the merge runs in the slot
+//! and the copy in the main folder (the current directory, synced to the merge revision, or to LATEST when it is
+//! already past it: it only moves forward), both under the main-folder lock ([`slots::main_lock`]); then the lease is freed and `TRACKER_SLOT_SWEEP`, when set, runs on the slot's
+//! `target`. A copy git already holds skips the lock and only frees the lease.
 
 use std::io::Write;
+use std::path::Path;
 
 use serde_json::{json, Value};
 
@@ -10,9 +16,10 @@ use crate::git::{from_top, is_copy, task_commits, GitRunner, TaskLog};
 use crate::http::Session;
 use crate::items::on_behalf_of;
 use crate::lore::{self, Runner};
-use crate::lore_steps::LoreSteps;
+use crate::lore_steps::{stopped, LoreSteps};
 use crate::mr::{self, MergeStop, Merged, Signature};
 use crate::routes::route;
+use crate::slots::{self, MainFolder};
 use crate::step::{self, StepState, EXIT_CONFLICT, EXIT_COPY_BLOCKED, EXIT_PUSH_REFUSED, EXIT_WRONG_BRANCH};
 use crate::step_submit::{one_line, own_claim_model, saved_baseline, signing_agent, StepBranches};
 use crate::{emit, session, Ctx, Fail};
@@ -20,6 +27,9 @@ use crate::{emit, session, Ctx, Fail};
 /// Lore's exit codes for a push the remote refused because the branch moved on it (`BranchAdvanced` 41, `Divergent` 42,
 /// lore-base/src/error.rs:263-268).
 const PUSH_MOVED: [i32; 2] = [41, 42];
+
+/// Lore's exit code for a sync an incoming change to a locally modified file refused; it changed nothing.
+const SYNC_DIRTY: i32 = 44;
 
 fn text(value: &Value, name: &str) -> String {
     value[name].as_str().unwrap_or_default().to_string()
@@ -143,23 +153,31 @@ fn staged(git: &dyn GitRunner) -> Result<Vec<String>, Fail> {
 }
 
 /// The name of branch `id`, the id itself when Lore names none.
+/// The working copy's branch id and revision number, with the status event they come from.
+fn folder_status(steps: &LoreSteps) -> Result<(String, i64, Value), Fail> {
+    let words = ["--json", "status"];
+    let events = lore_json(steps, &words)?;
+    let status = events
+        .into_iter()
+        .find(|event| event["tagName"] == "repositoryStatusRevision")
+        .ok_or_else(|| unreadable(&words, "no repositoryStatusRevision"))?;
+    Ok((
+        text(&status["data"], "branch"),
+        status["data"]["revisionNumber"].as_i64().unwrap_or(0),
+        status,
+    ))
+}
+
 fn branch_name(steps: &LoreSteps, id: &str) -> Result<String, Fail> {
     Ok(steps.info(id)?.1.unwrap_or_else(|| id.to_string()))
 }
 
 /// Refuses a copy from a working copy that is not on the target exactly at the merge revision `info`: git would take
 /// the files as the working copy holds them, so a later revision would copy later steps' edits with this one.
-fn on_merge(steps: &LoreSteps, key: &str, target: &str, info: &Revision) -> Result<(), Fail> {
-    let words = ["--json", "status"];
-    let events = lore_json(steps, &words)?;
-    let status = events
-        .iter()
-        .find(|event| event["tagName"] == "repositoryStatusRevision")
-        .ok_or_else(|| unreadable(&words, "no repositoryStatusRevision"))?;
-    let (branch, number) = (
-        text(&status["data"], "branch"),
-        status["data"]["revisionNumber"].as_i64().unwrap_or(0),
-    );
+/// With `later`, a working copy past the merge revision passes: the main folder synced to LATEST because it had already
+/// moved past the merge.
+fn on_merge(steps: &LoreSteps, key: &str, target: &str, info: &Revision, later: bool) -> Result<(), Fail> {
+    let (branch, number, status) = folder_status(steps)?;
     if branch != target {
         let name = branch_name(steps, target)?;
         return Err(Fail::Step {
@@ -179,7 +197,7 @@ fn on_merge(steps: &LoreSteps, key: &str, target: &str, info: &Revision) -> Resu
             message: format!("{key}: the working copy is at revision {number}, before the merge revision {}: sync, then `tracker step finish {key}`", info.number),
         });
     }
-    if number > info.number {
+    if number > info.number && !later {
         return Err(Fail::Step {
             code: EXIT_WRONG_BRANCH,
             state: "after-merge".to_string(),
@@ -221,19 +239,116 @@ fn merge_stopped(stop: MergeStop, key: &str, steps: &LoreSteps, target: &str) ->
         },
         MergeStop::Push { code } if PUSH_MOVED.contains(&code) => {
             let name = branch_name(steps, target).unwrap_or_else(|_| target.to_string());
+            let (lore, place, resolve) = match &steps.dir {
+                Some(slot) => (
+                    format!("tracker lore -- --repository {}", slot.display()),
+                    format!("in the slot {}", slot.display()),
+                    format!(
+                        "with the slot as the working directory (`cd {}` first: `lore stage` paths resolve against the cwd)",
+                        slot.display()
+                    ),
+                ),
+                None => ("tracker lore --".to_string(), "locally".to_string(), "there".to_string()),
+            };
             Fail::Step {
                 code: EXIT_PUSH_REFUSED,
                 state: "push-refused".to_string(),
-                next: Some(format!("tracker lore -- sync {name}@LATEST")),
+                next: Some(format!("{lore} sync {name}@LATEST")),
                 message: format!(
-                    "{key}: the merge is committed locally but the push was refused (lore exited {code}): {name} moved. \
-                     Do not rerun the merge: sync {name}@LATEST, resolve any conflicts and commit, `tracker lore -- push`, \
+                    "{key}: the merge is committed {place} but the push was refused (lore exited {code}): {name} moved. \
+                     Do not rerun the merge: `{lore} sync {name}@LATEST`, resolve any conflicts and commit {resolve}, `{lore} push`, \
                      then `tracker step finish {key}`. The recovery is untested: if sync drops the local merge commit, stop and report"
                 ),
             }
         }
         stop => stop.into_fail(),
     }
+}
+
+/// The merge revision `revision` of `merge_request`, read in `steps` and checked to be the merge of its source.
+fn merge_of(steps: &LoreSteps, key: &str, merge_request: &Value, revision: &str) -> Result<(String, Revision), Fail> {
+    if revision.is_empty() {
+        return Err(Fail::failed(format!(
+            "{key}: merge request !{} is merged but names no merge revision",
+            merge_request["number"].as_i64().unwrap_or(0)
+        )));
+    }
+    let info = revision_info(steps, revision)?;
+    is_merge_of(key, merge_request, revision, &info)?;
+    Ok((revision.to_string(), info))
+}
+
+/// The sha of `key`'s git copy of the merge with `message`, if git holds one.
+fn copy_sha(git: &dyn GitRunner, key: &str, message: &str) -> Result<Option<String>, Fail> {
+    Ok(task_commits(git, key)?
+        .into_iter()
+        .find(|(_, held)| is_copy(held, message))
+        .map(|(sha, _)| sha))
+}
+
+/// Refuses a main folder that is not both the Lore working copy and the git toplevel.
+fn main_folder(main: &dyn MainFolder, key: &str) -> Result<(), Fail> {
+    let dir = main.dir()?;
+    if dir.join(".lore").exists() && dir.join(".git").exists() {
+        return Ok(());
+    }
+    Err(Fail::Step {
+        code: EXIT_WRONG_BRANCH,
+        state: "not-main-folder".to_string(),
+        next: None,
+        message: format!(
+            "{key}: {} is not the main folder: it must hold `.lore` and be the git toplevel; run `tracker step finish {key}` there",
+            dir.display()
+        ),
+    })
+}
+
+/// Syncs the main folder `folder` to revision `number` of `target`, the merge, or to LATEST when the folder is already
+/// past it (true): the main folder only moves forward. A folder on another branch is 111 before any sync: a sync onto
+/// the target could land behind a later copied merge and would pull a step working there off its branch. A sync
+/// refused over local edits is 140.
+fn sync_main(steps: &LoreSteps, folder: &Path, key: &str, target: &str, number: i64) -> Result<bool, Fail> {
+    let (branch, at_now, status) = folder_status(steps)?;
+    if branch != target {
+        let name = branch_name(steps, target)?;
+        return Err(Fail::Step {
+            code: EXIT_WRONG_BRANCH,
+            state: "wrong-branch".to_string(),
+            next: None,
+            message: format!(
+                "{key}: the main folder {} is on {}, not on the merge's target {name}: nothing was synced; the merge is pushed. \
+                 Once no step works on that branch there, switch the folder to {name}, then `tracker step finish {key}`",
+                folder.display(),
+                text(&status["data"], "branchName")
+            ),
+        });
+    }
+    let later = at_now > number;
+    let at = if later {
+        format!("{target}@LATEST")
+    } else {
+        format!("{target}@{number}")
+    };
+    let words = ["sync", at.as_str()];
+    match steps.run_code(&words)? {
+        0 => Ok(later),
+        SYNC_DIRTY => Err(Fail::Step {
+            code: EXIT_COPY_BLOCKED,
+            state: "main-folder-dirty".to_string(),
+            next: None,
+            message: format!(
+                "{key}: the main folder has local edits to files the merge changes: commit or move them, then `tracker step finish {key}`; the merge is pushed"
+            ),
+        }),
+        code => Err(stopped(&words, code)),
+    }
+}
+
+/// The commands `finish` runs through: Lore, git and the main folder.
+pub(crate) struct Runs<'a> {
+    pub(crate) runner: &'a dyn Runner,
+    pub(crate) git: &'a dyn GitRunner,
+    pub(crate) main: &'a dyn MainFolder,
 }
 
 /// `tracker step finish <item> --co-author <who>`: the last command of a step.
@@ -246,6 +361,23 @@ pub fn finish(
     runner: &dyn Runner,
     git: &dyn GitRunner,
 ) -> Result<(), Fail> {
+    let runs = Runs {
+        runner,
+        git,
+        main: &slots::Cwd,
+    };
+    finish_with(ctx, args, rest, out, err, &runs)
+}
+
+pub(crate) fn finish_with(
+    ctx: &Ctx,
+    args: &Args,
+    rest: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    runs: &Runs,
+) -> Result<(), Fail> {
+    let (runner, git) = (runs.runner, runs.git);
     args.only(&["co-author", "override", "agent", "on-behalf-of"])?;
     let key = args::one_word(rest, "an item key")?;
     let co_author = one_line(args, "co-author")?.ok_or_else(|| {
@@ -253,13 +385,20 @@ pub fn finish(
     })?;
     let reason = args.value("override")?;
     let session = Session::open(ctx)?;
+    let lease = slots::leased(session.store(), key)?;
     let steps = LoreSteps {
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
         dir: None,
     };
-    let step = step::compute(&session, key, &TaskLog(git), &StepBranches(&steps))?;
+    let in_slot = LoreSteps {
+        runner,
+        program: steps.program.clone(),
+        token: steps.token.clone(),
+        dir: lease.as_ref().map(|lease| lease.path.clone()),
+    };
+    let step = step::compute(&session, key, &TaskLog(git), &StepBranches(&in_slot))?;
     let key = step.key.clone();
     let view = step.view.clone().unwrap_or(Value::Null);
     let merge_request = &view["merge_request"];
@@ -278,6 +417,29 @@ pub fn finish(
             ))
         }));
     }
+
+    let target = text(merge_request, "target_branch");
+    let known = if already_merged {
+        Some(merge_of(
+            &in_slot,
+            &key,
+            merge_request,
+            &text(merge_request, "merge_revision"),
+        )?)
+    } else {
+        None
+    };
+    let copied_before = match (&lease, &known) {
+        (Some(_), Some((_, info))) => copy_sha(git, &key, &info.message)?,
+        _ => None,
+    };
+    let lock = match &lease {
+        Some(_) if copied_before.is_none() => {
+            main_folder(runs.main, &key)?;
+            Some(runs.main.lock(session.store(), &format!("step finish {key}"), err)?)
+        }
+        _ => None,
+    };
 
     let merged: Option<Merged> = if already_merged {
         None
@@ -300,36 +462,37 @@ pub fn finish(
             model: &model,
         };
         Some(
-            mr::merge_view(ctx, runner, &view, &signature)
-                .map_err(|stop| merge_stopped(stop, &key, &steps, &text(merge_request, "target_branch")))?,
+            mr::merge_view(ctx, runner, in_slot.dir.as_deref(), &view, &signature)
+                .map_err(|stop| merge_stopped(stop, &key, &in_slot, &target))?,
         )
     };
-    let revision = match &merged {
-        Some(merged) => merged.revision.clone(),
-        None => text(merge_request, "merge_revision"),
+    let (revision, info) = match known {
+        Some(known) => known,
+        None => {
+            let revision = merged
+                .as_ref()
+                .map(|merged| merged.revision.clone())
+                .unwrap_or_default();
+            merge_of(&in_slot, &key, merge_request, &revision)?
+        }
     };
-    if revision.is_empty() {
-        return Err(Fail::failed(format!(
-            "{key}: merge request !{} is merged but names no merge revision",
-            merge_request["number"].as_i64().unwrap_or(0)
-        )));
-    }
-    let info = revision_info(&steps, &revision)?;
-    is_merge_of(&key, merge_request, &revision, &info)?;
     let message = merged
         .as_ref()
         .map_or(info.message.clone(), |merged| merged.message.clone());
     let copy = lore::with_trailers(&message, &[("Co-Authored-By", co_author.as_str())]);
 
-    let found = task_commits(git, &key)?
-        .into_iter()
-        .find(|(_, held)| is_copy(held, &message))
-        .map(|(sha, _)| sha);
+    let found = match &lease {
+        Some(_) => copied_before,
+        None => copy_sha(git, &key, &message)?,
+    };
     let (sha, paths, copied_now) = match found {
         Some(sha) => (sha, Vec::new(), false),
         None => {
-            if merged.is_none() {
-                on_merge(&steps, &key, &text(merge_request, "target_branch"), &info)?;
+            if lease.is_some() {
+                let later = sync_main(&steps, &runs.main.dir()?, &key, &target, info.number)?;
+                on_merge(&steps, &key, &target, &info, later)?;
+            } else if merged.is_none() {
+                on_merge(&steps, &key, &target, &info, false)?;
             }
             let paths = revision_paths(&steps, &info.first_parent, &revision)?;
             if paths.is_empty() {
@@ -353,18 +516,19 @@ pub fn finish(
             let mut commit = vec!["commit", "--cleanup=verbatim", "-m", copy.as_str(), "--"];
             commit.extend(pathspecs.iter().map(String::as_str));
             git.run(&commit)?;
-            let sha = task_commits(git, &key)?
-                .into_iter()
-                .find(|(_, held)| is_copy(held, &message))
-                .map(|(sha, _)| sha)
-                .ok_or_else(|| {
-                    Fail::failed(format!(
-                        "{key}: git committed the copy but `git log` finds no commit with its message"
-                    ))
-                })?;
+            let sha = copy_sha(git, &key, &message)?.ok_or_else(|| {
+                Fail::failed(format!(
+                    "{key}: git committed the copy but `git log` finds no commit with its message"
+                ))
+            })?;
             (sha, paths, true)
         }
     };
+    drop(lock);
+    if let Some(lease) = &lease {
+        slots::free(session.store(), &key)?;
+        slots::sweep(ctx.env, runner, &lease.path, err);
+    }
 
     let state = if text(&step.item, "state") == "done" {
         StepState::Done

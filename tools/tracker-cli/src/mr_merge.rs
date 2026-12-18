@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 
 use std::io::Write;
+use std::path::Path;
 
 use super::{get, head_conflict, own_session, text};
 use crate::args::{self, Args};
@@ -14,7 +15,7 @@ use crate::{emit, Ctx, Fail};
 
 /// `tracker mr merge <id> [--override <reason>]`: merges when review's gate allows it (`merge_allowed`, with
 /// `merge_blockers` printed when not). `--override` records the author's override at the shown source head only
-/// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target; review
+/// when the first read says the gate blocks; an already-passing gate is merged without it. The merge runs in the current directory's Lore working copy, which is left on the target synced to its latest; review
 /// marks the merge request merged when the push arrives, and this command does not wait for that. The merge
 /// revision's message is [`merge_message`] of the source branch's name, the merge request's title and description
 /// and the `--task`, `--agent` and `--model` trailers: `--task` and `--agent` required (a missing one is a usage
@@ -40,6 +41,7 @@ pub fn merge(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write, runner:
     let merged = merge_view(
         ctx,
         runner,
+        None,
         &view,
         &Signature {
             task,
@@ -130,10 +132,12 @@ impl MergeStop {
     }
 }
 
-/// Merges the source of the allowed request `view` into its target in the working copy, signed with `signature`, and pushes.
+/// Merges the source of the allowed request `view` into its target in the working copy `dir` (none: the current
+/// directory), signed with `signature`, and pushes. The target is synced to its latest before the merge starts.
 pub(crate) fn merge_view(
     ctx: &Ctx,
     runner: &dyn Runner,
+    dir: Option<&Path>,
     view: &Value,
     signature: &Signature,
 ) -> Result<Merged, MergeStop> {
@@ -147,7 +151,7 @@ pub(crate) fn merge_view(
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
-        dir: None,
+        dir: dir.map(Path::to_path_buf),
     };
     let (local, source_name) = steps.info(&source)?;
     if local != head {
@@ -157,6 +161,7 @@ pub(crate) fn merge_view(
         .into());
     }
     steps.run(&["branch", "switch", &target])?;
+    steps.run(&["sync", &format!("{target}@LATEST")])?;
     let before = steps.latest(&target)?;
     let message = merge_message(
         source_name.as_deref().unwrap_or(&source),
