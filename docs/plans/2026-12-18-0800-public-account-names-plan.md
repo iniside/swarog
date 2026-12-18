@@ -120,6 +120,20 @@ on a public repository (`browse_pages.rs:536`, `merge_request_pages.rs:649`) cal
 shows "unknown user" and the stale banner; a signed-in reader with a grant still calls `lorehub.users`. Verification:
 `cargo test -p portal -p apikeysctl` (the apikeysctl policy pin is red from step 1 until this step).
 
+
+
+File size (owner, 2026-12-18, after the !111 review): `browse_pages.rs` (1109 lines) and `browse_pages_tests.rs`
+(1826) were over the 1000-line limit before this step, and core-rules File Size splits a file a task works in. This
+step therefore also splits `portal/src/browse_pages.rs` by topic and moves the shared browse test fixtures (`authored`,
+`hex`, `MARTA`, `MARTA_HANDLE` and their kin) out of `browse_pages_tests.rs` into a new fixtures file that both test
+files use, with no `pub(crate)` reach into another test file and every file under 1000 lines. Also from that review: a
+page with two authors and one unknown id proves each handle lands on its own id and the unknown one shows "unknown
+user"; the compare page is covered for a visitor with no session.
+
+Erratum (2026-12-18, !111 review): the compare page requires a session (`main.rs:300` `require_session`), so a visitor
+is redirected to `/login` and makes no name call; its anonymous coverage is that redirect test, and its no-bearer path is
+covered for a signed-in user with no grant.
+
 ### Step 3 (SWG-206): Files tab authors fall back to committed_by [core-implementer, sonnet, medium]
 
 (a) `portal/src/pages.rs` (`authors`, `author_of`, `last_change`: one helper giving a revision's author id),
@@ -133,6 +147,12 @@ revisions with `created_by` empty and `committed_by` set name the committer on t
 revision with both set shows `created_by`'s name; both empty shows "unknown user"; on a public page the fallback author
 is named through `lorehub.publicUsers`. The existing tests that set `created_by` on tree revisions keep passing.
 Verification: `cargo test -p portal`.
+
+
+
+File size (owner, 2026-12-18): `portal/src/pages.rs` (1093 lines) and `portal/src/pages_tests.rs` (1051) are over the
+1000-line limit, so this step also splits each by topic, every file under 1000 lines; its new tests go into a new test
+file, not `browse_pages_tests.rs`.
 
 ### Step 4a (SWG-207): goldens and conformance for the public op [test-author, opus, medium]
 
