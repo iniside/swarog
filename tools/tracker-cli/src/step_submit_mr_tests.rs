@@ -332,6 +332,7 @@ fn branch_diff_lists_only_the_source_files_when_the_target_moved_ahead() {
         runner: &runner,
         program: "lore".into(),
         token: "t".into(),
+        dir: None,
     };
     let files = branch_files(&steps, "swg-6").unwrap();
     assert_eq!(
@@ -359,6 +360,7 @@ fn branch_diff_of_a_merged_branch_lists_nothing() {
         runner: &runner,
         program: "lore".into(),
         token: "t".into(),
+        dir: None,
     };
     assert!(branch_files(&steps, "swg-74").unwrap().is_empty());
 }

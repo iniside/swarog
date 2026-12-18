@@ -147,6 +147,7 @@ pub(crate) fn merge_view(
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     };
     let (local, source_name) = steps.info(&source)?;
     if local != head {
@@ -186,6 +187,7 @@ pub fn branch_id(ctx: &Ctx, runner: &dyn Runner, name: &str) -> Result<Option<St
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     }
     .find(name)
 }

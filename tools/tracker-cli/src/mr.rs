@@ -543,6 +543,7 @@ fn branch_ids(ctx: &Ctx, runner: &dyn Runner, repository: &str, branches: [&str;
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     };
     let (code, status) = steps.capture(&["status"])?;
     if code != 0 {

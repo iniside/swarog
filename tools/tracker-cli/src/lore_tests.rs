@@ -1,10 +1,12 @@
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::args;
 use crate::auth::Tokens;
 use crate::config::{Env, Settings};
-use crate::test_support::{profile, stub, TempDir};
+use crate::lore_steps::LoreSteps;
+use crate::test_support::{profile, stub, Scripted, TempDir};
 use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -16,6 +18,7 @@ struct Call {
     args: Vec<String>,
     env: Vec<(String, String)>,
     remove: Vec<String>,
+    dir: Option<PathBuf>,
 }
 
 /// Records each call and answers with a fixed exit code.
@@ -32,7 +35,7 @@ impl Recording {
         }
     }
 
-    fn record(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) {
+    fn record(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str], dir: Option<&Path>) {
         let env = env
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
@@ -43,13 +46,21 @@ impl Recording {
             args: args.to_vec(),
             env,
             remove,
+            dir: dir.map(Path::to_path_buf),
         });
     }
 }
 
 impl Runner for Recording {
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
-        self.record(program, args, env, remove);
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<i32, Fail> {
+        self.record(program, args, env, remove, dir);
         Ok(self.code)
     }
 
@@ -59,8 +70,9 @@ impl Runner for Recording {
         args: &[String],
         env: &[(&str, &str)],
         remove: &[&str],
+        dir: Option<&Path>,
     ) -> Result<(i32, String), Fail> {
-        self.record(program, args, env, remove);
+        self.record(program, args, env, remove, dir);
         Ok((self.code, String::new()))
     }
 }
@@ -188,11 +200,12 @@ fn lore_access_token_is_removed_from_the_child_env_for_run_and_capture() {
     let dir = root(true, false);
     let runner = Recording::new(0);
     assert_eq!(lore_with(&dir.env(), &["lore", "--", "status"], &runner), Ok(0));
-    runner.capture("lore", &[], &[], REMOVED_VARS).unwrap();
+    runner.capture("lore", &[], &[], REMOVED_VARS, None).unwrap();
     let calls = runner.calls.borrow();
     assert_eq!(calls.len(), 2);
     for call in calls.iter() {
         assert!(call.remove.iter().any(|name| name == "LORE_ACCESS_TOKEN"), "{call:?}");
+        assert_eq!(call.dir, None, "{call:?}");
     }
 }
 
@@ -503,4 +516,32 @@ fn other_lore_commands_pass_through_untouched() {
     assert_eq!(runner.calls.borrow()[0].args, ["revision", "merge", "a message"]);
     let (result, _) = signed("http://127.0.0.1:9", &["lore", "--task", "TRK-5", "--", "status"]);
     assert!(matches!(result, Err(Fail::Usage(_))));
+}
+
+#[test]
+fn lore_steps_with_a_dir_hand_it_to_the_runner_on_capture_run_and_info() {
+    let dir = PathBuf::from("G:/slots/slot-1");
+    let runner = Scripted::new(vec![
+        (0, String::new()),
+        (0, String::new()),
+        (0, "  Latest: r1\n".into()),
+    ]);
+    let steps = LoreSteps {
+        runner: &runner,
+        program: "lore".into(),
+        token: "t".into(),
+        dir: Some(dir.clone()),
+    };
+    steps.capture(&["status"]).unwrap();
+    steps.run(&["sync"]).unwrap();
+    assert_eq!(steps.info("main").unwrap().0, "r1");
+    assert_eq!(runner.commands(), ["status", "sync", "branch info main"]);
+    assert_eq!(runner.dirs(), vec![Some(dir); 3]);
+}
+
+#[test]
+fn lore_command_sets_the_cwd_only_when_a_dir_is_given() {
+    let dir = Path::new("G:/slots/slot-1");
+    assert_eq!(command("lore", &[], &[], &[], Some(dir)).get_current_dir(), Some(dir));
+    assert_eq!(command("lore", &[], &[], &[], None).get_current_dir(), None);
 }

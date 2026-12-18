@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::thread;
@@ -139,10 +139,12 @@ pub fn profile(gateway: &str) -> Profile {
     }
 }
 
-/// A Lore runner answering each command with the next scripted (exit code, stdout), recording the commands.
+/// A Lore runner answering each command with the next scripted (exit code, stdout), recording the commands
+/// and the directory each ran in.
 pub struct Scripted {
     answers: RefCell<VecDeque<(i32, String)>>,
     calls: RefCell<Vec<String>>,
+    dirs: RefCell<Vec<Option<PathBuf>>>,
 }
 
 impl Scripted {
@@ -150,11 +152,13 @@ impl Scripted {
         Scripted {
             answers: RefCell::new(answers.into()),
             calls: RefCell::new(Vec::new()),
+            dirs: RefCell::new(Vec::new()),
         }
     }
 
-    fn answer(&self, args: &[String]) -> (i32, String) {
+    fn answer(&self, args: &[String], dir: Option<&Path>) -> (i32, String) {
         self.calls.borrow_mut().push(args.join(" "));
+        self.dirs.borrow_mut().push(dir.map(Path::to_path_buf));
         self.answers
             .borrow_mut()
             .pop_front()
@@ -164,15 +168,26 @@ impl Scripted {
     pub fn commands(&self) -> Vec<String> {
         self.calls.borrow().clone()
     }
+
+    pub fn dirs(&self) -> Vec<Option<PathBuf>> {
+        self.dirs.borrow().clone()
+    }
 }
 
 impl Runner for Scripted {
-    fn run(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<i32, Fail> {
-        Ok(self.answer(args).0)
+    fn run(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str], dir: Option<&Path>) -> Result<i32, Fail> {
+        Ok(self.answer(args, dir).0)
     }
 
-    fn capture(&self, _: &str, args: &[String], _: &[(&str, &str)], _: &[&str]) -> Result<(i32, String), Fail> {
-        Ok(self.answer(args))
+    fn capture(
+        &self,
+        _: &str,
+        args: &[String],
+        _: &[(&str, &str)],
+        _: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<(i32, String), Fail> {
+        Ok(self.answer(args, dir))
     }
 }
 

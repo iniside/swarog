@@ -390,6 +390,7 @@ pub fn commit_and_push(
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     };
     let branch = key.to_ascii_lowercase();
 
@@ -584,6 +585,7 @@ fn out_of_scope_lines(ctx: &Ctx, runner: &dyn Runner, done: &Submitted, earlier:
                 runner,
                 program: lore::program(ctx),
                 token: lore::token(ctx)?,
+                dir: None,
             };
             let area = pattern_set(&done.patterns)?;
             let files = branch_files(&steps, &done.branch)?;

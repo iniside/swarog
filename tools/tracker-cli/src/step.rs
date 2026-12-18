@@ -61,6 +61,7 @@ impl Branches for LoreBranches<'_> {
             runner: self.runner,
             program: lore::program(self.ctx),
             token: lore::token(self.ctx)?,
+            dir: None,
         };
         Ok(crate::step_finish::revision_info(&steps, revision)?.message)
     }

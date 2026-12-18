@@ -207,6 +207,7 @@ pub fn start(
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     };
     let task_branch = key.to_ascii_lowercase();
 

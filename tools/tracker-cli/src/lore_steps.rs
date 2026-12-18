@@ -1,6 +1,8 @@
 //! The Lore CLI as the profile's agent, one command at a time, and the readers of the `lore branch info`
 //! output; `tracker mr` and `tracker step` both run Lore through it.
 
+use std::path::PathBuf;
+
 use crate::lore::{Runner, REMOVED_VARS, TOKEN_VAR};
 use crate::Fail;
 
@@ -9,6 +11,8 @@ pub(crate) struct LoreSteps<'a> {
     pub(crate) runner: &'a dyn Runner,
     pub(crate) program: String,
     pub(crate) token: String,
+    /// The process cwd for Lore (None: inherit).
+    pub(crate) dir: Option<PathBuf>,
 }
 
 impl LoreSteps<'_> {
@@ -18,12 +22,14 @@ impl LoreSteps<'_> {
 
     pub(crate) fn capture(&self, words: &[&str]) -> Result<(i32, String), Fail> {
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        self.runner.capture(&self.program, &args, &self.env(), REMOVED_VARS)
+        self.runner
+            .capture(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())
     }
 
     pub(crate) fn run_code(&self, words: &[&str]) -> Result<i32, Fail> {
         let args: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        self.runner.run(&self.program, &args, &self.env(), REMOVED_VARS)
+        self.runner
+            .run(&self.program, &args, &self.env(), REMOVED_VARS, self.dir.as_deref())
     }
 
     pub(crate) fn run(&self, words: &[&str]) -> Result<(), Fail> {

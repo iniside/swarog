@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 use crate::auth::{self, Tokens};
 use crate::config::Settings;
@@ -40,6 +41,7 @@ pub(super) struct LoreCall {
     pub(super) words: Vec<String>,
     pub(super) env: Vec<(String, String)>,
     pub(super) remove: Vec<String>,
+    pub(super) dir: Option<PathBuf>,
 }
 
 /// Answers each Lore command in turn with a scripted exit code and stdout.
@@ -62,6 +64,7 @@ impl Scripted {
         args: &[String],
         env: &[(&str, &str)],
         remove: &[&str],
+        dir: Option<&Path>,
     ) -> (i32, String) {
         assert_eq!(program, "lore");
         let env = env
@@ -74,6 +77,7 @@ impl Scripted {
             words: args.to_vec(),
             env,
             remove,
+            dir: dir.map(Path::to_path_buf),
         });
         self.answers
             .borrow_mut()
@@ -84,11 +88,22 @@ impl Scripted {
     pub(super) fn commands(&self) -> Vec<String> {
         self.calls.borrow().iter().map(|call| call.args.clone()).collect()
     }
+
+    pub(super) fn dirs(&self) -> Vec<Option<PathBuf>> {
+        self.calls.borrow().iter().map(|call| call.dir.clone()).collect()
+    }
 }
 
 impl Runner for Scripted {
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
-        Ok(self.answer(program, args, env, remove).0)
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<i32, Fail> {
+        Ok(self.answer(program, args, env, remove, dir).0)
     }
 
     fn capture(
@@ -97,8 +112,9 @@ impl Runner for Scripted {
         args: &[String],
         env: &[(&str, &str)],
         remove: &[&str],
+        dir: Option<&Path>,
     ) -> Result<(i32, String), Fail> {
-        Ok(self.answer(program, args, env, remove))
+        Ok(self.answer(program, args, env, remove, dir))
     }
 }
 

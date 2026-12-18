@@ -4,6 +4,7 @@
 //! which the Lore CLI would send as the caller's credential and is removed. The child's exit code is
 //! tracker's own exit code (a signal-killed child exits 1), so codes 2 and 3 are the Lore CLI's.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::args::Args;
@@ -19,10 +20,18 @@ pub const BIN_VAR: &str = "LORE_BIN";
 /// credential, which would override the agent.
 pub const REMOVED_VARS: &[&str] = &["LORE_ACCESS_TOKEN"];
 
-/// Starts a child process: the inherited environment, minus `remove`, plus `env`.
+/// Starts a child process: the inherited environment, minus `remove`, plus `env`; `dir` is the
+/// process cwd for Lore (None: inherit).
 pub trait Runner {
     /// Runs with inherited stdio; the child's exit code.
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail>;
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<i32, Fail>;
     /// Runs with stdout captured and stderr inherited; the exit code and stdout.
     fn capture(
         &self,
@@ -30,6 +39,7 @@ pub trait Runner {
         args: &[String],
         env: &[(&str, &str)],
         remove: &[&str],
+        dir: Option<&Path>,
     ) -> Result<(i32, String), Fail>;
 }
 
@@ -47,18 +57,28 @@ fn code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(EXIT_FAILED)
 }
 
-fn command(program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Command {
+fn command(program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str], dir: Option<&Path>) -> Command {
     let mut command = Command::new(program);
     command.args(args).envs(env.iter().copied());
     for name in remove {
         command.env_remove(name);
     }
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     command
 }
 
 impl Runner for Process {
-    fn run(&self, program: &str, args: &[String], env: &[(&str, &str)], remove: &[&str]) -> Result<i32, Fail> {
-        let status = command(program, args, env, remove)
+    fn run(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(&str, &str)],
+        remove: &[&str],
+        dir: Option<&Path>,
+    ) -> Result<i32, Fail> {
+        let status = command(program, args, env, remove, dir)
             .status()
             .map_err(|err| spawn_failure(program, err))?;
         Ok(code(status))
@@ -70,8 +90,9 @@ impl Runner for Process {
         args: &[String],
         env: &[(&str, &str)],
         remove: &[&str],
+        dir: Option<&Path>,
     ) -> Result<(i32, String), Fail> {
-        let output = command(program, args, env, remove)
+        let output = command(program, args, env, remove, dir)
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit())
             .output()
@@ -123,7 +144,7 @@ pub fn lore(ctx: &Ctx, args: &Args, rest: &[&str], runner: &dyn Runner) -> Resul
     if let Some(at) = signs {
         lore_args[at] = sign(ctx, args, &lore_args[at])?;
     }
-    runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)], REMOVED_VARS)
+    runner.run(&program(ctx), &lore_args, &[(TOKEN_VAR, &token)], REMOVED_VARS, None)
 }
 
 /// Lore's global flags that take a value, and how many words each takes: they are legal before and

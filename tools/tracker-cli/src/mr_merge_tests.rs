@@ -61,6 +61,7 @@ fn an_allowed_merge_runs_the_six_lore_commands_in_order() {
     assert_eq!(result, Ok(()));
     assert!(out.contains("merged feature into main at t-2 and pushed"), "{out}");
     assert_eq!(runner.commands(), SIX);
+    assert_eq!(runner.dirs(), vec![None; 6]);
     for call in runner.calls.borrow().iter() {
         assert_eq!(
             call.env,

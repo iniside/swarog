@@ -257,6 +257,7 @@ pub fn finish(
         runner,
         program: lore::program(ctx),
         token: lore::token(ctx)?,
+        dir: None,
     };
     let step = step::compute(&session, key, &TaskLog(git), &StepBranches(&steps))?;
     let key = step.key.clone();
