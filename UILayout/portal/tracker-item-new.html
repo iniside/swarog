@@ -46,7 +46,7 @@
     <div class="sidebar-foot">
       <div class="me">
         <span class="avatar" style="background: #d9488a">AT</span>
-        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko#1024</div></div>
+        <div class="grow"><div>Aiko Tanaka</div><div class="dim mono" style="font-size: 11px">Aiko Tanaka#2260</div></div>
       </div>
     </div>
   </aside>
@@ -58,7 +58,7 @@
       <button class="top-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false"><span class="avatar" style="background: #d9488a">AT</span></button>
       <div class="menu" role="menu">
         <div class="menu-group"><span>Signed in as</span></div>
-        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko#1024</span></div>
+        <div class="menu-item" role="presentation"><span class="avatar" style="background: #d9488a">AT</span><span class="mono">Aiko Tanaka#2260</span></div>
         <div class="menu-sep"></div>
         <a class="menu-item danger" role="menuitem" href="sign-in.html"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"></path><path d="M16 8l4 4-4 4M20 12H9"></path></svg><span>Sign out</span></a>
       </div>
@@ -74,7 +74,7 @@
         <a class="btn primary" href="tracker-item-new.html">New item</a>
       </div>
       <div class="tabs">
-        <a class="tab" href="tracker-items.html">Items <span class="count">9</span></a>
+        <a class="tab" href="tracker-items.html">Items <span class="count">28</span></a>
         <a class="tab on" href="tracker-item-new.html">New item</a>
         <a class="tab" href="tracker-project-settings.html">Settings</a>
       </div>
@@ -82,10 +82,10 @@
         <div class="panel"><div class="panel-head"><div class="panel-title">New item in ASH</div></div><div class="panel-body"><form class="form">
           <label class="fl" for="nt">Title</label><div><input id="nt" class="input" style="width: 100%" value="Night fog jumps at the ridge"></div>
           <label class="fl" for="nb">Body</label><div><textarea id="nb" class="textarea" style="min-height: 100px"></textarea></div>
-          <label class="fl" for="nty">Type</label><div><select id="nty" class="select"><option selected>bug</option><option>task</option><option>decision</option></select></div>
-          <label class="fl" for="npr">Priority</label><div><select id="npr" class="select"><option>none</option><option>P1</option><option>P2</option><option>P3</option></select></div>
+          <label class="fl" for="nty">Type</label><div><select id="nty" class="select"><option selected>bug</option><option>feature</option><option>limit</option><option>perf</option><option>test-gap</option><option>debt</option><option>chore</option><option>task</option></select></div>
+          <label class="fl" for="npr">Priority</label><div><select id="npr" class="select"><option>none</option><option>now</option><option>next</option><option>later</option></select></div>
           <label class="fl" for="nfl">Flags</label><div><input id="nfl" class="input" style="width: 280px" placeholder="regression, console"><div class="help">At most 16, from the live flags.</div></div>
-          <label class="fl" for="nar">Area</label><div><select id="nar" class="select"><option>none</option><option>Lighting</option><option>Audio</option><option>Rendering</option><option>Pipeline</option></select></div>
+          <label class="fl" for="nar">Area</label><div><select id="nar" class="select"><option>none</option><option>lore</option><option>portal</option><option>tracker</option></select></div>
           <label class="fl" for="now">Owner</label><div><input id="now" class="input mono" placeholder="default: on behalf of, else you"></div>
           <label class="fl" for="nde">Delegate</label><div><input id="nde" class="input mono" placeholder="optional"></div>
           <label class="fl" for="nob">On behalf of</label><div><input id="nob" class="input mono" placeholder="handle, optional"></div>
@@ -97,7 +97,7 @@
             <div class="panel-body"><div class="banner warn"><div class="grow">The item was not created. Open items already look like it. Confirm that yours is a different item.</div></div></div>
             <div class="panel-body flush"><table class="tbl"><tbody>
               <tr><td><a class="key" href="tracker-item.html">ASH-41</a></td><td class="wrap">Frostreach night fog pops at the ridge</td><td><span class="badge accent">in-progress</span></td></tr>
-              <tr><td><a class="key" href="#">ASH-35</a></td><td class="wrap">Night variant looks flat</td><td><span class="badge plain">duplicate</span></td></tr>
+              <tr><td><a class="key" href="#">ASH-35</a></td><td class="wrap">Night variant looks flat</td><td><span class="badge info">open</span></td></tr>
             </tbody></table></div>
             <div class="panel-body"><form class="form">
               <label class="fl" for="db">Distinct because</label>
@@ -105,7 +105,7 @@
               <div class="form-actions"><button class="btn primary" type="submit">Create anyway</button></div>
             </form></div></div>
           <div class="panel"><div class="panel-head"><div class="panel-title">Error states</div></div><div class="panel-body stack" style="gap: 10px">
-            <div class="banner err"><div class="grow">Invalid: area <span class="mono">Cinematics</span> is not live. Live areas: Lighting, Audio, Rendering, Pipeline.</div></div>
+            <div class="banner err"><div class="grow">Invalid: area <span class="mono">cinematics</span> is not live. Live areas: lore, portal, tracker.</div></div>
             <div class="banner err"><div class="grow">Invalid: title is empty.</div></div>
             <div class="banner err"><div class="grow">Forbidden: you need the write action on ASH.</div></div>
           </div></div>

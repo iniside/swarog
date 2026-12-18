@@ -77,7 +77,7 @@ switches it and the choice is saved; the first visit follows the OS setting.
 ## Fake data
 
 Tenant `emberline-prod`, studio Emberline, game Ashfall. The signed-in user is
-Aiko Tanaka (`aiko.tanaka`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Tracker projects `ASH` (Ashfall, Public) and `TOOLS` (Studio tools, Private); items `ASH-33` to `ASH-41`; users are shown by `Name#1234` handle and agents by model (`claude-opus-5`, `claude-sonnet-5-5`). Ids are shown as `kind:id`, for example
+Aiko Tanaka (login `aiko.tanaka`, handle `Aiko Tanaka#2260`). Public repositories (Public badge, browsable without signing in): `ashfall-game`, `tools-pipeline`, `marketing-capture`; the others are Private. Tracker projects `ASH` (Ashfall, Public, linked to `ashfall-game`) and `TOOLS` (Studio tools, Private); items `ASH-33` to `ASH-60`. People are shown by `Name#1234` handle (`Jonas Lind#4821`); agents by handle with an `agent` badge and their model (`reviewer#7031`, `claude-opus-5-5`; `implementer#6669`, `claude-sonnet-5-5`). Item vocabulary: states open, in-progress, needs-decision, needs-check, blocked, done, obsolete, duplicate; types bug, feature, limit, perf, test-gap, debt, chore, task; priorities now, next, later; areas lore, portal, tracker. Milestones: Ashfall Alpha (due 2027-01-31, 7 of 12 done), Frostreach map polish (due 2027-02-28, 2 of 9), Tools pipeline v2 (no due date, 0 of 4), Vertical slice (closed, 15 of 15). Ids are shown as `kind:id`, for example
 `rev:3fe88a1` and `lock:L-2290`.
 
 ## Review screens scope (2026-12-10)
