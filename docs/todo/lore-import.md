@@ -1,6 +1,6 @@
 # Lore import
 
-Last updated: 2026-12-15
+Last updated: 2026-12-18
 
 ## In progress
 
@@ -10,11 +10,6 @@ _None._
 
 ### Known limits (tracker-f1-16-swarog-in-lore step 2)
 
-- [ ] **Exec bit lost on a Windows copy**
-  Lore stages the mode from the file's metadata and NTFS has none, so the first copy stored every file
-  non-executable. At planning time git history had 38 executable entries, 7 at HEAD (six shell scripts under `scripts/`
-  and `.claude/hooks/git-commit-msg.sh`). A clone on Linux needs `chmod +x`. The exec-bit-only git commit `1fc26974` is
-  skipped for the same reason. See [lore-import](../reference/lore-import.md).
 - [ ] **The Step 2 rehearsal was not run as written**
   No throwaway Lore repository and no real-output fixtures under `tools/lore-import/tests/fixtures/`; the `lore`
   adapter's parsers (`history`, `stage`, `status` JSON, the `NothingStaged` text) are proven only by the live copy of

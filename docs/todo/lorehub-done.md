@@ -1,7 +1,13 @@
 # Lore (done)
 
-Last updated: 2026-12-12
+Last updated: 2026-12-18
 
+- [x] **Stream hints are unused in the split proof** (2026-12-18, c8489b4a)
+  The fake's `Subscribe` yields events sent by `notify_push` (`tools/splitproof/src/lorehub_bridge_checks.rs:213-228`), and `[TR7]` drives it (`tracker_bridge_checks.rs:237`).
+- [x] **Home page: recent activity, pinned repositories and reviewer columns** (2026-12-18, home-activity-and-pins step 7)
+  Recent activity, pinned repositories and reviewer columns landed (SWG-175, SWG-176, SWG-180, SWG-181); the rest is SWG-187 and SWG-189.
+- [x] **The audit topic drift test runs only in workspace tests** (2026-12-18, no ref)
+  Obsolete: the verify `test` stage runs `cargo test --workspace` (`tools/verifyctl/src/stages/command.rs:41`), which covers `modules/audit/src/tests.rs`.
 - [x] **A repository or branch not found is an answer** (2026-12-12, lore-portal-portal-only step 12c)
   A merge request on a repository the user cannot open no longer marks Home, Reviews or My locks stale for good; a
   source branch not found past a cut listing shows "None" on the lock row, not "Unknown". Real failures still mark.

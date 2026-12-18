@@ -2,6 +2,8 @@
 
 Last updated: 2026-12-18
 
+- [x] **Conformance input golden red since step 8c hides new drift** (2026-12-18, 5924cd39)
+  `tools/conformance/input-fields.golden.tsv:278` has the `review.openCounts` row; the golden was blessed again in 5924cd39, 92793b24 and 5ad19d9e.
 - [x] **Account names hidden from visitors** (2026-12-18, public-account-names step 2)
   A page opened with the anonymous token now names accounts through `lorehub.publicUsers` (`Accounts::names` with no bearer).
 - [x] **No test for the anonymous names path** (2026-12-18, public-account-names step 2)

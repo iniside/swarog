@@ -1,7 +1,15 @@
 # Tracker (done)
 
-Last updated: 2026-12-14
+Last updated: 2026-12-18
 
+- [x] **The archived-type test resets `tracker.types` only on its success path** (2026-12-18, 8ae0f705)
+  The test captures the result, resets `archived = false`, then asserts (`modules/tracker/src/documents_tests.rs:570-580`).
+- [x] **Area add race on a deleted project** (2026-12-18, 1628d7cd)
+  The area insert is `INSERT … SELECT … FROM projects WHERE id AND granted` (`area_store.rs:35-43`); a missing project answers NotFound `UNKNOWN_PROJECT` (`areas.rs:58-72`). Closed by the 2026-12-18 TODO triage.
+- [x] **Swarog commit links wait for F1.6** (2026-12-18, tracker-f1-16-swarog-in-lore step 2)
+  Obsolete: the swarog repository is on Lore since 2026-12-15, so step commits link through the push.
+- [x] **cargo fmt drift in server tests** (2026-12-18, no ref)
+  Obsolete: `cmd/server/tests/feature_tests.rs` no longer exists.
 - [x] **Tracker F1.14 split proof (`[TR1]`–`[TR8]` and `[TA1]`–`[TA3]`)** (2026-12-14, c8489b4a)
   Added split and monolith-parity proof coverage in `tools/splitproof` (`tracker_checks.rs`, `tracker_bridge_checks.rs`,
   `tracker_admin_checks.rs`, and `FakeLore` metadata/default-branch/push-notification extensions in
