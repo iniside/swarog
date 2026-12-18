@@ -34,8 +34,8 @@ mod protocol;
 mod protocol_tests;
 
 pub use lock::{
-    rollout_lock_path, BorrowedChild, BorrowedLease, LeaseError, OwnedLease, RolloutLock, BORROWED_LEASE_ARG,
-    ROLLOUT_LOCK_VERSION,
+    rollout_lock_path, rollout_lock_path_from, BorrowedChild, BorrowedLease, LeaseError, OwnedLease, RolloutLock,
+    BORROWED_LEASE_ARG, ROLLOUT_LOCK_ENV, ROLLOUT_LOCK_VERSION,
 };
 pub use process::{
     observe_process_identity, OutputDestination, OwnedChild, ProcessError, ProcessGroupPolicy, ProcessIdentity,

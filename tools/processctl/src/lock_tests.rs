@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::lock::validate_credential;
-use crate::{rollout_lock_path, LeaseError, RolloutLock};
+use crate::{rollout_lock_path, rollout_lock_path_from, LeaseError, RolloutLock};
 
 static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -344,6 +344,21 @@ fn assert_owner_only_dacl(path: &std::path::Path) {
     );
     unsafe { LocalFree(descriptor as _) };
     assert_eq!(info.AceCount, 1);
+}
+
+#[test]
+fn rollout_lock_path_override_is_used_only_when_set_and_absolute() {
+    use std::ffi::OsStr;
+    let root = std::env::temp_dir().join("some-root");
+    let default = root.join("run").join("rollout.lock");
+    let machine = std::env::temp_dir().join("machine").join("rollout.lock");
+    assert_eq!(rollout_lock_path_from(&root, None), default);
+    assert_eq!(rollout_lock_path_from(&root, Some(OsStr::new(""))), default);
+    assert_eq!(
+        rollout_lock_path_from(&root, Some(OsStr::new("rel/rollout.lock"))),
+        default
+    );
+    assert_eq!(rollout_lock_path_from(&root, Some(machine.as_os_str())), machine);
 }
 
 fn lock_path(name: &str) -> PathBuf {

@@ -4,7 +4,19 @@ fn main() -> ExitCode {
     if let Some(code) = processctl::dispatch_guardian_from_current_exe() {
         return code;
     }
-    let options = match verifyctl::cli::parse(std::env::args().skip(1)) {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(cargo_args) = verifyctl::locked_test::parse(&args) {
+        let result = verifyctl::runner::workspace_root()
+            .and_then(|root| verifyctl::locked_test::run(&root, &cargo_args, &verifyctl::runner::run_id()));
+        return match result {
+            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Err(error) => {
+                eprintln!("verifyctl: orchestration error: {error:#}");
+                ExitCode::from(verifyctl::Exit::Orchestration as u8)
+            }
+        };
+    }
+    let options = match verifyctl::cli::parse(args) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("verifyctl: {error:#}");

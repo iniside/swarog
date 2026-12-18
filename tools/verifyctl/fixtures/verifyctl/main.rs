@@ -306,4 +306,7 @@ fn record(message: &str) {
     if std::env::var_os("VERIFYCTL_POISON").is_some() {
         writeln!(file, "POISON LEAKED").expect("write poison marker");
     }
+    if std::env::var_os("SWAROG_ROLLOUT_LOCK").is_some() {
+        writeln!(file, "ROLLOUT LOCK LEAKED").expect("write rollout lock marker");
+    }
 }

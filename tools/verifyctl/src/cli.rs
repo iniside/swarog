@@ -107,6 +107,7 @@ USAGE:
   verifyctl --bless-public-api
   verifyctl --bless-contract-golden
   verifyctl --bless-input-golden
+  verifyctl test [--] <cargo test args>   (cargo test under the machine rollout lock)
 
 --fast is the default. --stage runs only the named stage(s) in manifest order.
 Bless actions are explicit, recoverable baseline updates.";

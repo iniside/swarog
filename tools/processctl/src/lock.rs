@@ -16,8 +16,23 @@ use crate::{observe_process_identity, OwnedChild, ProcessIdentity, SpawnSpec};
 
 /// The single rollout lock shared by all workspace tools that compile, test,
 /// or supervise the game backend fleet.
+///
+/// `SWAROG_ROLLOUT_LOCK` (an absolute path) overrides the per-root default so every
+/// checkout or slot of one machine contends on the same file.
 pub fn rollout_lock_path(workspace_root: &Path) -> PathBuf {
-    workspace_root.join("run").join("rollout.lock")
+    rollout_lock_path_from(workspace_root, std::env::var_os(ROLLOUT_LOCK_ENV).as_deref())
+}
+
+/// Name of the environment variable that moves the machine's rollout lock.
+pub const ROLLOUT_LOCK_ENV: &str = "SWAROG_ROLLOUT_LOCK";
+
+/// [`rollout_lock_path`] with the override passed in: used when set, non-empty and
+/// absolute, else `<root>/run/rollout.lock`.
+pub fn rollout_lock_path_from(workspace_root: &Path, override_path: Option<&std::ffi::OsStr>) -> PathBuf {
+    match override_path {
+        Some(path) if !path.is_empty() && Path::new(path).is_absolute() => PathBuf::from(path),
+        _ => workspace_root.join("run").join("rollout.lock"),
+    }
 }
 
 /// Bumped 1 -> 2 when the lease grew from ONE permitted borrower role to a SET

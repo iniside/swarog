@@ -328,7 +328,7 @@ fn wait_owned(child: &mut OwnedChild, cleanup_log: &Path) -> Result<Outcome> {
     }
 }
 
-fn workspace_root() -> Result<PathBuf> {
+pub fn workspace_root() -> Result<PathBuf> {
     let mut directory = std::env::current_dir()?;
     loop {
         if directory.join("Cargo.toml").is_file() && directory.join("tools/processctl").is_dir() {
@@ -340,7 +340,7 @@ fn workspace_root() -> Result<PathBuf> {
     }
 }
 
-fn run_id() -> String {
+pub fn run_id() -> String {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -382,7 +382,7 @@ fn splitproof_executable(root: &Path, environment: &BTreeMap<String, String>) ->
     WorkspaceLayout::from_root(root.to_path_buf(), environment).binary("debug", "splitproof")
 }
 
-fn find_on_path(name: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+pub(crate) fn find_on_path(name: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     let path = environment_value(environment, "PATH")?;
     let extensions: Vec<OsString> = if cfg!(windows) {
         environment_value(environment, "PATHEXT")
@@ -431,7 +431,7 @@ pub(crate) fn interrupted() -> bool {
 }
 
 #[cfg(unix)]
-fn install_interrupt_handler() -> Result<()> {
+pub(crate) fn install_interrupt_handler() -> Result<()> {
     unsafe extern "C" fn handler(_: libc::c_int) {
         INTERRUPTED.store(true, Ordering::SeqCst);
     }
@@ -443,7 +443,7 @@ fn install_interrupt_handler() -> Result<()> {
 }
 
 #[cfg(windows)]
-fn install_interrupt_handler() -> Result<()> {
+pub(crate) fn install_interrupt_handler() -> Result<()> {
     unsafe extern "system" fn handler(kind: u32) -> i32 {
         use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
         if kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT {
@@ -461,7 +461,7 @@ fn install_interrupt_handler() -> Result<()> {
 }
 
 #[cfg(not(any(windows, unix)))]
-fn install_interrupt_handler() -> Result<()> {
+pub(crate) fn install_interrupt_handler() -> Result<()> {
     bail!("verifyctl supports only Windows and Unix")
 }
 
@@ -581,6 +581,7 @@ mod tests {
             ("CARGO_TARGET_DIR".into(), "frozen-target".into()),
             ("DATABASE_URL".into(), "postgres://typed".into()),
             ("VERIFYCTL_POISON".into(), "must-not-pass".into()),
+            (processctl::ROLLOUT_LOCK_ENV.into(), "/machine/rollout.lock".into()),
         ]);
         let frozen = FrozenEnvironment::from_snapshot(&snapshot);
         assert!(environment_value(&frozen.build, "PATH")
@@ -591,6 +592,10 @@ mod tests {
             Some("postgres://typed")
         );
         assert!(!frozen.build.contains_key("VERIFYCTL_POISON"));
+        // The cargo test stages run under this run's lease: their tests must resolve the lock
+        // of their own temp roots, never the machine lock this run holds.
+        assert!(!frozen.build.contains_key(processctl::ROLLOUT_LOCK_ENV));
+        assert!(!frozen.splitproof.contains_key(processctl::ROLLOUT_LOCK_ENV));
         assert_eq!(
             splitproof_executable(&root, &frozen.build),
             root.join("frozen-target/debug")
