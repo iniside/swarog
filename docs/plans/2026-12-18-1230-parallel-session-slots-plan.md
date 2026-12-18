@@ -220,13 +220,17 @@ existing argv and cwd.
 4. In the cwd (must hold `.lore` and be the git toplevel, else 111 naming the cwd): `lore sync main@<merge number>`;
    exit 44 gives `EXIT_COPY_BLOCKED` (140) state `main-folder-dirty` ("the main folder has local edits to files the
    merge changes: commit or move them, then `tracker step finish <key>`; the merge is pushed"); then `on_merge`,
-   `revision_paths`, the git copy as today.
+   `revision_paths`, the git copy as today. The main folder only moves forward (owner 2026-12-18): when it is already
+   past the merge number (a re-run after 140 or a crash, after another finish or a main-session commit moved it on),
+   sync `main@LATEST` instead and copy the merge's paths from there; the git copy may then carry later edits to the
+   same files, never an older state.
 5. `slots::free(key)`; when `TRACKER_SLOT_SWEEP` names a program, run it with `<slot>/target`; a failure or a missing
    program is a warning on stderr.
 Without a lease: today's behaviour plus the sync in `merge_view`.
 Tests: with a lease the merge runs in the slot and the sync/copy in the cwd, all inside one main-lock hold (a fake
 lock records acquire/release around the recorded commands); a second finish blocks until the first releases; exit 44
-gives 140 and no git command; the re-run after 140 copies without merging; an existing copy skips the lock and frees
+gives 140 and no git command; the re-run after 140 copies without merging; a re-run after another merge moved the main folder past the merge
+number syncs LATEST, never the older number; with a lease, the 132 (push refused) message and `next` name the slot; an existing copy skips the lock and frees
 the lease; the sweep program gets the slot's target; `merge_view` syncs before `merge start`.
 
 ### Step 5 (SWG-218): one rollout lock for the machine and locked ad-hoc tests [core-implementer, sonnet, medium]
