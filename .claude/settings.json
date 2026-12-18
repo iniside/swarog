@@ -36,6 +36,16 @@
         ]
       },
       {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/slot_edit_guard.py\"",
+            "statusMessage": "Blocking main-folder edits during a slot step"
+          }
+        ]
+      },
+      {
         "matcher": "Agent|EnterWorktree",
         "hooks": [
           {

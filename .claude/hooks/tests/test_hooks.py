@@ -914,6 +914,7 @@ class Wiring(unittest.TestCase):
             ("PreToolUse", "Bash|PowerShell"): ["ref_reminder.py", "git_safety_hook.py",
                                                 "grep_sweep_guard.py", "target_dir_guard.py",
                                                 "cargo_test_guard.py"],
+            ("PreToolUse", "Edit|Write|NotebookEdit"): ["slot_edit_guard.py"],
             ("PreToolUse", "Agent|EnterWorktree"): ["no_worktree_hook.py"],
             ("PreToolUse", "Agent"): ["explicit_model_guard.py", "fix_brief_guard.py"],
             ("PreToolUse", "Read|Bash|PowerShell|REPL"): ["view_guard.py"],
