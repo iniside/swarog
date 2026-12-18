@@ -479,3 +479,37 @@ fn unreadable_units_stay_and_an_emptied_hash_file_is_not_unreadable() {
     assert!(!fingerprint_dir(&f, &invalidated).exists());
     assert_eq!((swept.units, swept.unreadable), (2, 3));
 }
+
+#[test]
+fn slashed_renders_mixed_separators_with_forward_slashes() {
+    let joined = PathBuf::from("G:/Projects/swarog/target").join("debug");
+    assert_eq!(
+        slashed(&PathBuf::from("G:/Projects/swarog/target\\debug")),
+        "G:/Projects/swarog/target/debug"
+    );
+    assert_eq!(slashed(&joined), "G:/Projects/swarog/target/debug");
+    assert_eq!(slashed(Path::new("plain/unix/path")), "plain/unix/path");
+}
+
+#[test]
+fn report_line_uses_forward_slashes_for_a_mixed_separator_profile() {
+    let swept = Swept {
+        units: 27521,
+        ..Swept::default()
+    };
+    let report = Report {
+        profile: PathBuf::from("G:/Projects/swarog/target\\debug"),
+        outcome: Outcome::Swept(swept),
+    };
+    let line = report.to_string();
+    assert!(
+        line.starts_with("G:/Projects/swarog/target/debug: deleted 27521 stale units"),
+        "{line}"
+    );
+    assert!(!line.contains('\\'), "{line}");
+    let locked = Report {
+        profile: PathBuf::from("a\\b/c"),
+        outcome: Outcome::Locked,
+    };
+    assert!(locked.to_string().starts_with("a/b/c: skipped"), "{locked}");
+}

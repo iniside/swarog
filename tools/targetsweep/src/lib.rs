@@ -71,9 +71,16 @@ impl Report {
     }
 }
 
+/// Renders a path for the report with `/` separators only. On Windows `Path::join`
+/// keeps the separators of its parts, so a given `G:/x/target` joined with `debug`
+/// prints as `G:/x/target\\debug`. Display only: the swept paths are not changed.
+pub fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let profile = self.profile.display();
+        let profile = slashed(&self.profile);
         match &self.outcome {
             Outcome::Locked => write!(f, "{profile}: skipped, .cargo-lock is held by a running cargo"),
             Outcome::Swept(swept) => {
@@ -228,7 +235,7 @@ fn sweep_profile_with(
             match remove(path) {
                 Ok(()) => swept.bytes += size,
                 Err(error) => {
-                    swept.errors.push(format!("remove {}: {error}", path.display()));
+                    swept.errors.push(format!("remove {}: {error}", slashed(path)));
                     if index == 0 {
                         break;
                     }

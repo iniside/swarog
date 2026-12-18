@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use targetsweep::{human, slot_targets, sweep_target, Options, Outcome, DEFAULT_KEEP_DAYS};
+use targetsweep::{human, slashed, slot_targets, sweep_target, Options, Outcome, DEFAULT_KEEP_DAYS};
 
 const USAGE: &str = "usage: targetsweep [--keep-days N] [--dry-run] [--slots <root>] <target-dir>...";
 
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
             Ok(found) => targets.extend(found),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
-                eprintln!("targetsweep: list slots in {}: {error}", root.display());
+                eprintln!("targetsweep: list slots in {}: {error}", slashed(root));
                 failed = true;
             }
         }
@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     let mut total = 0;
     for target in &targets {
         match sweep_target(target, &options, now) {
-            Ok(reports) if reports.is_empty() => println!("{}: no profile directory", target.display()),
+            Ok(reports) if reports.is_empty() => println!("{}: no profile directory", slashed(target)),
             Ok(reports) => {
                 for report in reports {
                     println!("{report}");
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
                 }
             }
             Err(error) => {
-                eprintln!("targetsweep: {}: {error}", target.display());
+                eprintln!("targetsweep: {}: {error}", slashed(target));
                 failed = true;
             }
         }
