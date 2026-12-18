@@ -12,8 +12,8 @@ use rpc_macro::rpc;
 
 use crate::{
     Claim, Comment, CommentPage, CommitPage, CreateResult, Decision, DecisionPage, DocSection, DocStep, DocumentDetail,
-    DocumentPage, DocumentStatusChange, DocumentSynced, Item, ItemDetail, ItemHistoryPage, ItemPage, Link, LinkPage,
-    LinkedItems, RevisionPage,
+    DocumentPage, DocumentStatusChange, DocumentSynced, DuplicatePair, DuplicatePairs, Item, ItemDetail,
+    ItemHistoryPage, ItemPage, Link, LinkPage, LinkedItems, Merged, RevisionPage,
 };
 
 pub const STATE_OPEN: &str = "open";
@@ -80,8 +80,11 @@ pub const LINK_IMPLEMENTED_BY: &str = "implemented-by";
 pub const LINK_PART_OF: &str = "part-of";
 /// A link from a document to an item its body names ([`SOURCE_MENTION`]), written by a document sync only.
 pub const LINK_ADDRESSES: &str = "addresses";
+/// A link from an item to the milestone it is on ([`OBJECT_MILESTONE`]), at most one per item, written only by
+/// [`Items::set_item_milestone`] and [`Items::merge_items`].
+pub const LINK_MILESTONE: &str = "milestone";
 /// Every link kind.
-pub const LINK_KINDS: [&str; 8] = [
+pub const LINK_KINDS: [&str; 9] = [
     LINK_DUPLICATES,
     LINK_BLOCKS,
     LINK_MENTIONS,
@@ -90,6 +93,7 @@ pub const LINK_KINDS: [&str; 8] = [
     LINK_IMPLEMENTED_BY,
     LINK_PART_OF,
     LINK_ADDRESSES,
+    LINK_MILESTONE,
 ];
 
 /// An item of the tracker, named by its key.
@@ -99,13 +103,17 @@ pub const OBJECT_LORE_REVIEW: &str = "lore-review";
 pub const OBJECT_GIT_COMMIT: &str = "git-commit";
 /// A document of the tracker, stored by id and shown by its slug.
 pub const OBJECT_DOCUMENT: &str = "document";
-/// Every kind a link end may be: an item, a document, or an external value stored as given and never resolved.
-pub const OBJECT_KINDS: [&str; 5] = [
+/// A milestone of the item's project, stored by id ([`crate::Milestone`]).
+pub const OBJECT_MILESTONE: &str = "milestone";
+/// Every kind a link end may be: an item, a document, a milestone, or an external value stored as given and
+/// never resolved.
+pub const OBJECT_KINDS: [&str; 6] = [
     OBJECT_ITEM,
     OBJECT_LORE_REVISION,
     OBJECT_LORE_REVIEW,
     OBJECT_GIT_COMMIT,
     OBJECT_DOCUMENT,
+    OBJECT_MILESTONE,
 ];
 /// Every (from kind, link kind, to kind) a link with a document end takes. A document sync writes them;
 /// [`Items::link`] and [`Items::unlink`] refuse their kinds, which no pair of [`LINK_PAIRS`] names.
@@ -114,7 +122,7 @@ pub const DOC_LINK_PAIRS: [(&str, &str, &str); 2] = [
     (OBJECT_DOCUMENT, LINK_ADDRESSES, OBJECT_ITEM),
 ];
 /// Every (link kind, `to` kind) a link from an item may take.
-pub const LINK_PAIRS: [(&str, &str); 12] = [
+pub const LINK_PAIRS: [(&str, &str); 13] = [
     (LINK_DUPLICATES, OBJECT_ITEM),
     (LINK_BLOCKS, OBJECT_ITEM),
     (LINK_MENTIONS, OBJECT_ITEM),
@@ -127,6 +135,7 @@ pub const LINK_PAIRS: [(&str, &str); 12] = [
     (LINK_MENTIONS, OBJECT_GIT_COMMIT),
     (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVISION),
     (LINK_IMPLEMENTED_BY, OBJECT_LORE_REVIEW),
+    (LINK_MILESTONE, OBJECT_MILESTONE),
 ];
 
 /// Bytes of a list query.
@@ -145,8 +154,8 @@ pub const DEFAULT_CLAIM_TTL_SECS: i64 = 900;
 /// Bytes of a claim token: a uuid.
 pub const MAX_CLAIM_TOKEN_BYTES: usize = 36;
 /// The fields a list query filters on as `field:value`; `owner`, `delegate`, `claimed_for` and
-/// `on_behalf_of` take a handle, `area` an area id or name.
-pub const QUERY_FIELDS: [&str; 10] = [
+/// `on_behalf_of` take a handle, `area` an area id or name, `milestone` a milestone title.
+pub const QUERY_FIELDS: [&str; 11] = [
     "state",
     "type",
     "priority",
@@ -157,9 +166,10 @@ pub const QUERY_FIELDS: [&str; 10] = [
     "claimed_for",
     "on_behalf_of",
     "model",
+    "milestone",
 ];
 /// The fields a list query names in `no:field` and `has:field`.
-pub const PRESENCE_FIELDS: [&str; 8] = [
+pub const PRESENCE_FIELDS: [&str; 9] = [
     "priority",
     "flag",
     "area",
@@ -168,9 +178,10 @@ pub const PRESENCE_FIELDS: [&str; 8] = [
     "claimed_for",
     "on_behalf_of",
     "model",
+    "milestone",
 ];
 /// The fields of [`ItemSummary`] a list may select, beside `key`, which is always there.
-pub const SUMMARY_FIELDS: [&str; 21] = [
+pub const SUMMARY_FIELDS: [&str; 22] = [
     "id",
     "title",
     "body",
@@ -192,6 +203,7 @@ pub const SUMMARY_FIELDS: [&str; 21] = [
     "claimed_for",
     "claim_model",
     "claim_expires_at",
+    "milestone",
 ];
 /// The fields a list that selects none answers.
 pub const DEFAULT_SUMMARY_FIELDS: [&str; 7] = [
@@ -622,7 +634,7 @@ pub trait Items: Send + Sync {
 
     /// Links the item `key` to `to`: an item key when `to_kind` is [`OBJECT_ITEM`] or empty, else a
     /// value of 1 to [`MAX_REF_BYTES`]. `kind` and `to_kind` must be one of [`LINK_PAIRS`], else Invalid
-    /// naming them; [`LINK_IMPLEMENTED_BY`] and the kinds of [`DOC_LINK_PAIRS`] are Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
+    /// naming them; [`LINK_IMPLEMENTED_BY`], [`LINK_MILESTONE`] and the kinds of [`DOC_LINK_PAIRS`] are Invalid here. The caller needs [`crate::WRITE`] on the item's project (else Forbidden) and must
     /// read both items (else NotFound); a link to the item itself, or one already there, is Invalid.
     /// It bumps the item's version and writes one history entry.
     #[http(
@@ -644,7 +656,7 @@ pub trait Items: Send + Sync {
     ) -> Result<Link, Error>;
 
     /// Removes the link [`Self::link`] names, whatever wrote it; no such link is NotFound, a kind of
-    /// [`DOC_LINK_PAIRS`] Invalid. Access,
+    /// [`DOC_LINK_PAIRS`] or [`LINK_MILESTONE`] Invalid. Access,
     /// the version and the history are as there. A removed mention returns at the next save of its text.
     #[http(
         verb = "POST",
@@ -727,6 +739,98 @@ pub trait Items: Send + Sync {
         on_behalf_of: String,
         model: String,
     ) -> Result<Item, Error>;
+
+    /// Puts the item `key` on `milestone` (a milestone id of the item's project, a canonical lowercase uuid, else Invalid before any I/O), or on none when
+    /// `milestone` is empty, replacing the milestone it was on: the item keeps at most one [`LINK_MILESTONE`] link. It bumps the
+    /// item's version and writes one history entry `{"milestone": [old id, new id]}`. Access, `expected_version`
+    /// and the named users are as at [`Self::set_fields`]. A milestone the item's project lacks is NotFound, a
+    /// closed one Invalid, and the milestone the item is already on (or none while it is on none) Invalid.
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/milestone",
+        auth = "user",
+        success = 200,
+        path_args(key = "key")
+    )]
+    async fn set_item_milestone(
+        &self,
+        identity: Identity,
+        key: String,
+        expected_version: i64,
+        milestone: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Item, Error>;
+
+    /// The pending duplicate pairs of `project` the weekly scan found, by similarity (highest first), with both
+    /// items' summaries and the project's last and next scan. The caller needs [`crate::ADMIN`] there (else
+    /// Forbidden), and a project the caller cannot read is NotFound. Paged as at [`Self::list_items`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/duplicates/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn duplicate_pairs(
+        &self,
+        identity: Identity,
+        project: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DuplicatePairs, Error>;
+
+    /// Resolves the pending pair `pair` of `project` by `action`: [`crate::RESOLVE_DISMISS`] makes it
+    /// [`crate::PAIR_DISMISSED`] (never listed again), [`crate::RESOLVE_LATER`] makes it [`crate::PAIR_LATER`]
+    /// (pending again after the project's next scan). Access is as at [`Self::duplicate_pairs`]. An `action`
+    /// outside [`crate::RESOLVE_ACTIONS`] and a `pair` that is not a canonical lowercase uuid are Invalid before
+    /// any I/O; a pair the project lacks is NotFound and one
+    /// not pending Conflict.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/duplicates/resolve",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    async fn resolve_pair(
+        &self,
+        identity: Identity,
+        project: String,
+        pair: String,
+        action: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<DuplicatePair, Error>;
+
+    /// Merges the item `from` into the item `into` of the same project in one transaction: the item-to-item
+    /// links a user wrote with [`Self::link`] move to `into` (both directions, without repeats or a self-link),
+    /// and so do the comments and the milestone link when `into` is on none; links written by a sync, a commit or a
+    /// review stay, and so does the history. `from` then gets a [`LINK_DUPLICATES`] link to `into` and moves to
+    /// [`STATE_DUPLICATE`] as at [`Self::set_state`]; both items get a history entry naming the merge and a pair
+    /// of the two becomes [`crate::PAIR_MERGED`]. The caller needs [`crate::ADMIN`] on the project (else
+    /// Forbidden) and must read both items (else NotFound). Items of two projects, `from` equal to `into`, a
+    /// closed `from` and a `from` that is a plan step's task (a [`LINK_PART_OF`] link) are Invalid; an
+    /// `expected_from_version` or `expected_into_version` other than the item's is Conflict. The named users are as
+    /// at [`Self::set_fields`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/items/{key}/merge",
+        auth = "user",
+        success = 200,
+        path_args(from = "key")
+    )]
+    async fn merge_items(
+        &self,
+        identity: Identity,
+        from: String,
+        into: String,
+        expected_from_version: i64,
+        expected_into_version: i64,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Merged, Error>;
 
     /// The items of `project` an agent may claim: [`STATE_OPEN`], or [`STATE_IN_PROGRESS`] with
     /// no claim or a lapsed one, by the position of their priority in the vocabulary (none last)

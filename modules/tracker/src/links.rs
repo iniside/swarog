@@ -3,15 +3,16 @@
 //! (NotFound when unreadable), needs [`WRITE`] on its project, resolves `on_behalf_of` and, for an
 //! item at the other end, reads that item too (NotFound when unreadable), before its one statement
 //! (`link_schema.rs`). A mention links only items the writer reads, in the writing transaction. The kinds of
-//! `DOC_LINK_PAIRS` are a document sync's own: link and unlink refuse them.
+//! `DOC_LINK_PAIRS` are a document sync's own: link and unlink refuse them, and so the milestone kind, which only
+//! `set_item_milestone` and the merge write.
 
 use std::collections::{HashMap, HashSet};
 
 use authzapi::{Actions, Principal};
 use opsapi::Error;
 use trackerapi::{
-    Comment, Link, DOC_LINK_PAIRS, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_PAIRS, MAX_COMMENT_BYTES, MAX_MENTIONS,
-    MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, OBJECT_LORE_REVISION, READ, SOURCE_MANUAL, WRITE,
+    Comment, Link, DOC_LINK_PAIRS, LINK_IMPLEMENTED_BY, LINK_KINDS, LINK_MILESTONE, LINK_PAIRS, MAX_COMMENT_BYTES,
+    MAX_MENTIONS, MAX_REF_BYTES, OBJECT_ITEM, OBJECT_KINDS, OBJECT_LORE_REVISION, READ, SOURCE_MANUAL, WRITE,
 };
 
 use crate::commit_links::is_revision_ref;
@@ -26,6 +27,7 @@ pub(crate) const NO_LINK: &str = "tracker: the item has no such link";
 pub(crate) const SELF_LINK: &str = "to: an item may not link to itself";
 pub(crate) const AUTOMATIC_LINK: &str =
     "kind: implemented-by is linked from pushes and merge requests only, part-of and addresses by a document sync only";
+pub(crate) const MILESTONE_LINK: &str = "kind: milestone is set by set_item_milestone and the merge only";
 pub(crate) const REVISION_REF: &str = "to: a lore-revision is <repository>:<signature>, 32 and 64 lowercase hex digits";
 
 /// The arguments of a link or unlink after the identity.
@@ -104,6 +106,9 @@ fn check_link(write: &LinkWrite) -> Result<&'static str, Error> {
     }
     if DOC_LINK_PAIRS.iter().any(|(_, kind, _)| *kind == write.kind) {
         return Err(Error::invalid(AUTOMATIC_LINK));
+    }
+    if write.kind == LINK_MILESTONE {
+        return Err(Error::invalid(MILESTONE_LINK));
     }
     let to_kind = match write.to_kind.as_str() {
         "" => OBJECT_ITEM,

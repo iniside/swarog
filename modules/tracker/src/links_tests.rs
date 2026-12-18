@@ -12,7 +12,7 @@ use trackerapi::{
 };
 
 use crate::items::{AGENTS_UNAVAILABLE, AGENT_FOR_OWNER, UNKNOWN_ITEM};
-use crate::links::{mentioned, AUTOMATIC_LINK, LINK_EXISTS, NO_LINK, SELF_LINK};
+use crate::links::{mentioned, AUTOMATIC_LINK, LINK_EXISTS, MILESTONE_LINK, NO_LINK, SELF_LINK};
 use crate::members::UNKNOWN_USER_NAME;
 use crate::purge::sweep_tx;
 use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, AGENT, ALICE, BOB, CAROL};
@@ -1127,6 +1127,38 @@ async fn link_and_unlink_refuse_the_document_link_kinds_and_a_document_end() {
             "{err:?}"
         );
     }
+    assert_eq!(get(&f, ALICE, &a.key).await.item.version, a.version);
+}
+
+/// An item's milestone link is written by `set_item_milestone` and the merge only: link and unlink refuse its
+/// kind before any statement, whatever the far end, and write nothing.
+#[tokio::test]
+async fn link_and_unlink_refuse_the_milestone_kind() {
+    use trackerapi::{LINK_MILESTONE, OBJECT_MILESTONE};
+    let (f, pool) = (fixture().await, pool().await);
+    let swg = f.create(ALICE, "SWG", false).await.unwrap().id;
+    let a = item(&f, &swg, "a", "").await;
+    let b = item(&f, &swg, "b", "").await;
+    let milestone = "00000000-0000-0000-0000-0000000000aa";
+    for (to_kind, to) in [(OBJECT_MILESTONE, milestone), ("", b.key.as_str())] {
+        assert_refused(
+            link(&f, ALICE, &a.key, LINK_MILESTONE, to_kind, to).await,
+            Status::Invalid,
+            MILESTONE_LINK,
+        );
+        assert_refused(
+            unlink(&f, ALICE, &a.key, LINK_MILESTONE, to_kind, to).await,
+            Status::Invalid,
+            MILESTONE_LINK,
+        );
+    }
+    let written: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tracker.links WHERE kind = 'milestone' AND from_id = $1")
+            .bind(&a.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(written, 0);
     assert_eq!(get(&f, ALICE, &a.key).await.item.version, a.version);
 }
 

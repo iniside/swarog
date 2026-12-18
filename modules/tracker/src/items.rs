@@ -428,6 +428,7 @@ impl Projects {
             claimed_for: String::new(),
             claim_model: String::new(),
             claim_expires_at: String::new(),
+            milestone: None,
         };
         Ok(CreateResult {
             created: Some(item),
@@ -669,11 +670,67 @@ pub(crate) fn item_of(row: ItemRow, handles: &HashMap<String, String>) -> Item {
         model: row.model,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        // Read from the item's milestone link by step 5a (SWG-346).
+        milestone: None,
     }
+}
+
+/// The answer of an F2 op (tracker-f2-milestones) not served yet; steps 3 to 7 (SWG-344 to SWG-349) replace
+/// each placeholder body with the op.
+pub(crate) fn f2_pending() -> Error {
+    Error::unavailable("not served yet")
 }
 
 #[async_trait]
 impl Items for Projects {
+    // Placeholder bodies of the F2 item ops: steps 5a, 6 and 7 (SWG-346, SWG-348, SWG-349) replace them.
+    async fn set_item_milestone(
+        &self,
+        _identity: Identity,
+        _key: String,
+        _expected_version: i64,
+        _milestone: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<Item, Error> {
+        Err(f2_pending())
+    }
+
+    async fn duplicate_pairs(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _cursor: String,
+        _limit: i64,
+    ) -> Result<trackerapi::DuplicatePairs, Error> {
+        Err(f2_pending())
+    }
+
+    async fn resolve_pair(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _pair: String,
+        _action: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::DuplicatePair, Error> {
+        Err(f2_pending())
+    }
+
+    async fn merge_items(
+        &self,
+        _identity: Identity,
+        _from: String,
+        _into: String,
+        _expected_from_version: i64,
+        _expected_into_version: i64,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Merged, Error> {
+        Err(f2_pending())
+    }
+
     async fn create_item(
         &self,
         identity: Identity,

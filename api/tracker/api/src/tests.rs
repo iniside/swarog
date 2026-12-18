@@ -89,12 +89,20 @@ fn contract_constants_are_pinned() {
             "originates-from",
             "implemented-by",
             "part-of",
-            "addresses"
+            "addresses",
+            "milestone"
         ]
     );
     assert_eq!(
         OBJECT_KINDS,
-        ["item", "lore-revision", "lore-review", "git-commit", "document"]
+        [
+            "item",
+            "lore-revision",
+            "lore-review",
+            "git-commit",
+            "document",
+            "milestone"
+        ]
     );
     assert_eq!(
         DOC_LINK_PAIRS,
@@ -124,7 +132,8 @@ fn contract_constants_are_pinned() {
             "delegate",
             "claimed_for",
             "on_behalf_of",
-            "model"
+            "model",
+            "milestone"
         ]
     );
     assert_eq!(
@@ -137,7 +146,8 @@ fn contract_constants_are_pinned() {
             "delegate",
             "claimed_for",
             "on_behalf_of",
-            "model"
+            "model",
+            "milestone"
         ]
     );
     assert_eq!(
@@ -191,7 +201,13 @@ fn link_pairs_name_declared_kinds_once_and_external_ends_take_only_their_kinds()
             "{kind} -> {to_kind}"
         );
         assert!(seen.insert((kind, to_kind)), "{kind} -> {to_kind} repeated");
-        if to_kind != OBJECT_ITEM {
+        if to_kind == OBJECT_MILESTONE || kind == LINK_MILESTONE {
+            assert_eq!(
+                (kind, to_kind),
+                (LINK_MILESTONE, OBJECT_MILESTONE),
+                "a milestone link goes to a milestone, and only it does"
+            );
+        } else if to_kind != OBJECT_ITEM {
             assert!(
                 [LINK_ORIGINATES_FROM, LINK_MENTIONS, LINK_IMPLEMENTED_BY].contains(&kind),
                 "{kind} -> {to_kind}"

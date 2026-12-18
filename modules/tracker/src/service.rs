@@ -456,6 +456,87 @@ async fn grant_and_mark(
 
 #[async_trait]
 impl trackerapi::User for Projects {
+    // Placeholder bodies of the F2 milestone ops (tracker-f2-milestones): steps 3 and 4 (SWG-344, SWG-345)
+    // replace them.
+    async fn list_milestones(&self, _identity: Identity, _project: String) -> Result<trackerapi::Milestones, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn public_milestones(&self, _project: String) -> Result<trackerapi::Milestones, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn get_milestone(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _milestone: String,
+    ) -> Result<trackerapi::MilestoneDetail, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn public_milestone(
+        &self,
+        _project: String,
+        _milestone: String,
+    ) -> Result<trackerapi::MilestoneDetail, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn create_milestone(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _title: String,
+        _description: String,
+        _due_date: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Milestone, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn edit_milestone(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _milestone: String,
+        _expected_version: i64,
+        _title: String,
+        _description: String,
+        _due_date: String,
+        _clear: Vec<String>,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Milestone, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn set_milestone_state(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _milestone: String,
+        _expected_version: i64,
+        _state: String,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<trackerapi::Milestone, Error> {
+        Err(crate::items::f2_pending())
+    }
+
+    async fn delete_milestone(
+        &self,
+        _identity: Identity,
+        _project: String,
+        _milestone: String,
+        _expected_version: i64,
+        _on_behalf_of: String,
+        _model: String,
+    ) -> Result<(), Error> {
+        Err(crate::items::f2_pending())
+    }
+
     async fn create(
         &self,
         identity: Identity,

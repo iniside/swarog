@@ -17,12 +17,14 @@ use serde::{Deserialize, Serialize};
 mod documents;
 mod item_types;
 mod items;
+mod milestones;
 mod plan_edit;
 mod scope;
 mod step_events;
 pub use documents::*;
 pub use item_types::*;
 pub use items::*;
+pub use milestones::*;
 pub use plan_edit::*;
 pub use scope::*;
 pub use step_events::*;
@@ -480,6 +482,155 @@ pub trait User: Send + Sync {
         patterns: Vec<String>,
     ) -> Result<AreaPaths, Error>;
 
+    /// The milestones of `project` as [`Milestones`], each with its counts over the items on it the caller reads;
+    /// a project the caller cannot read is NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones/list",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn list_milestones(&self, identity: Identity, project: String) -> Result<Milestones, Error>;
+
+    /// The milestones of `project` (its id or its key) as [`User::list_milestones`] answers them to a caller
+    /// holding no grant; a private, pending or unknown project is NotFound.
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/milestones/list",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn public_milestones(&self, project: String) -> Result<Milestones, Error>;
+
+    /// The milestone `milestone` of `project` with its counts, the plans that address its items and its recent
+    /// activity, all over what the caller reads; a project the caller cannot read, or a milestone it lacks, is
+    /// NotFound. `milestone` is a canonical lowercase uuid, else Invalid before any I/O.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones/get",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn get_milestone(
+        &self,
+        identity: Identity,
+        project: String,
+        milestone: String,
+    ) -> Result<MilestoneDetail, Error>;
+
+    /// The milestone `milestone` of `project` (its id or its key) as [`User::get_milestone`] answers it to a
+    /// caller holding no grant; a private, pending or unknown project, or a milestone it lacks, is NotFound.
+    /// `milestone` is as at [`User::get_milestone`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/public/projects/{id}/milestones/get",
+        auth = "none",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[retry_safe]
+    async fn public_milestone(&self, project: String, milestone: String) -> Result<MilestoneDetail, Error>;
+
+    /// Adds a milestone to `project`, [`MILESTONE_OPEN`] at version 1, writing one history entry; the caller
+    /// needs [`WRITE`] there (else Forbidden), and a project the caller cannot read is NotFound. A `title` empty,
+    /// over [`MAX_MILESTONE_TITLE_BYTES`] or held by another milestone of the project (case-insensitively), a
+    /// `description` over [`MAX_MILESTONE_DESCRIPTION_BYTES`], a `due_date` neither empty nor a `YYYY-MM-DD`
+    /// date, and a project already holding [`MAX_MILESTONES_PER_PROJECT`] milestones are Invalid. `on_behalf_of`
+    /// and `model` are as at [`crate::Items::create_item`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones",
+        auth = "user",
+        success = 201,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn create_milestone(
+        &self,
+        identity: Identity,
+        project: String,
+        title: String,
+        description: String,
+        due_date: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Milestone, Error>;
+
+    /// Changes the title, description and due date of `milestone` of `project`, under the rules of
+    /// [`User::create_milestone`], bumps its version and writes one history entry. An empty field is unchanged; a
+    /// field named in `clear` (one of [`MILESTONE_CLEARABLE`], no repeats, not also given) is cleared. `milestone`
+    /// is a canonical lowercase uuid, else Invalid before any I/O; a milestone the project lacks is NotFound; an `expected_version` other than its version is Conflict, and a write that
+    /// changes nothing is Invalid.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones/edit",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn edit_milestone(
+        &self,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        title: String,
+        description: String,
+        due_date: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Milestone, Error>;
+
+    /// Closes or reopens `milestone` of `project`: `state` is one of [`MILESTONE_STATES`] (else Invalid) and its
+    /// current state is Invalid. Access, `milestone`, `expected_version`, the version and the history are as at
+    /// [`User::edit_milestone`]. A closed milestone keeps its items.
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones/state",
+        auth = "user",
+        success = 200,
+        path_args(project = "id")
+    )]
+    #[allow(clippy::too_many_arguments)]
+    async fn set_milestone_state(
+        &self,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        state: String,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<Milestone, Error>;
+
+    /// Deletes `milestone` of `project` and, in the same transaction, its [`LINK_MILESTONE`] links: the items
+    /// stay, each with a history entry clearing its milestone. Access, `milestone` and `expected_version` are as at
+    /// [`User::edit_milestone`].
+    #[http(
+        verb = "POST",
+        path = "/tracker/projects/{id}/milestones/delete",
+        auth = "user",
+        success = 204,
+        path_args(project = "id")
+    )]
+    async fn delete_milestone(
+        &self,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
+    ) -> Result<(), Error>;
+
     /// Sets the scope mode of `project` to `mode` while it is `from_mode` (a project that never set one is
     /// [`DEFAULT_SCOPE_MODE`]); a stale `from_mode` is a Conflict naming the current mode and writes nothing. The
     /// caller needs [`ADMIN`] there (else Forbidden), and a project the caller cannot read is NotFound. A `mode` or
@@ -605,5 +756,7 @@ pub trait User: Send + Sync {
     async fn public_vocabulary(&self) -> Result<Vocabulary, Error>;
 }
 
+#[cfg(test)]
+mod milestones_tests;
 #[cfg(test)]
 mod tests;

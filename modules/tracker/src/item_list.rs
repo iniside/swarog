@@ -48,6 +48,7 @@ pub(crate) fn summary_of(item: Item, fields: &[&str]) -> ItemSummary {
         claimed_for: has("claimed_for").then_some(item.claimed_for),
         claim_model: has("claim_model").then_some(item.claim_model),
         claim_expires_at: has("claim_expires_at").then_some(item.claim_expires_at),
+        milestone: has("milestone").then(|| item.milestone.unwrap_or_default()),
         key: item.key,
     }
 }

@@ -50,6 +50,9 @@ pub struct Item {
     pub claim_model: String,
     /// When the lease lapses, RFC 3339, UTC; empty without a claim.
     pub claim_expires_at: String,
+    /// The milestone the item is on ([`crate::LINK_MILESTONE`]); `None` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<crate::ItemMilestone>,
 }
 
 /// What [`crate::Items::claim`] answers: the lease's token, which [`crate::Items::renew`] and
@@ -107,6 +110,9 @@ pub struct ItemSummary {
     pub claim_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim_expires_at: Option<String>,
+    /// Selected, an item on no milestone answers an [`crate::ItemMilestone`] with an empty id and title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<crate::ItemMilestone>,
 }
 
 /// A commit of a pushed revision as `tracker.commits` keeps it ([`crate::Items::commits`]). `pushed_by` (a
