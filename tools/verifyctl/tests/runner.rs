@@ -691,6 +691,46 @@ fn dep_invariants_fails_on_each_broken_invariant() {
 }
 
 #[test]
+fn a_run_sweeps_stale_units_from_its_target_dir() {
+    let _serial = VERIFY_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let run = FakeRun::new("targetsweep", true);
+    let profile = run.target.join("debug");
+    let unit = |hash: &str, age: Duration| {
+        let dir = profile.join(".fingerprint").join(format!("fixture-{hash}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("lib-fixture.json"), r#"{"profile":0,"deps":[]}"#).unwrap();
+        std::fs::write(dir.join("lib-fixture"), hash).unwrap();
+        for name in ["lib-fixture", "lib-fixture.json"] {
+            std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+        }
+        let rlib = profile.join("deps").join(format!("libfixture-{hash}.rlib"));
+        std::fs::create_dir_all(rlib.parent().unwrap()).unwrap();
+        std::fs::write(&rlib, "rlib").unwrap();
+        (dir, rlib)
+    };
+    let stale = unit("0000000000000001", Duration::from_secs(10 * 24 * 60 * 60));
+    let newest = unit("0000000000000002", Duration::from_secs(9 * 24 * 60 * 60));
+    let output = run.command(&["--stage", "build"]).output().unwrap();
+    assert_exit(&output, 0);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let summary = stdout.find("=== verify summary ===").expect("summary printed");
+    let sweep = stdout.find("[targetsweep]").expect("sweep reported");
+    assert!(summary < sweep, "the sweep ran before the summary:\n{stdout}");
+    assert!(!stale.0.exists() && !stale.1.exists(), "stdout:\n{stdout}");
+    assert!(newest.0.exists() && newest.1.exists(), "stdout:\n{stdout}");
+    let uplifted = std::fs::read_dir(&profile)
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("splitproof"));
+    assert!(uplifted, "the uplifted splitproof fixture was deleted");
+}
+
+#[test]
 fn stage_flag_runs_only_selected_stages() {
     let _serial = VERIFY_RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let run = FakeRun::new("stage-only", true);

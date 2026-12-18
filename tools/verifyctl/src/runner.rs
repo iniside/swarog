@@ -110,7 +110,25 @@ pub fn execute(options: Options) -> Result<Exit> {
         }
     }
     summary.print();
+    let target = WorkspaceLayout::from_root(context.root.clone(), context.environment()).target_dir;
+    drop(context);
+    drop(lease);
+    sweep_target_dir(&target);
     Ok(verdict(&summary, strict))
+}
+
+fn sweep_target_dir(target: &Path) {
+    match targetsweep::sweep_target(target, &targetsweep::Options::default(), SystemTime::now()) {
+        Ok(reports) => {
+            for report in reports {
+                println!("[targetsweep] {report}");
+                for error in report.errors() {
+                    eprintln!("verifyctl: targetsweep: {error}");
+                }
+            }
+        }
+        Err(error) => eprintln!("verifyctl: targetsweep {}: {error}", target.display()),
+    }
 }
 
 /// The run's exit, and the ONE place that decides it.

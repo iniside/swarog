@@ -108,6 +108,9 @@ members = [
     # Copies git master's first-parent history into a Lore repository through the lore CLI.
     # No workspace-crate dependencies; step 1 is the git-reading half.
     "tools/lore-import",
+    # Deletes stale cargo build units (old fingerprints and their deps/build files)
+    # from target directories; run by verifyctl, tracker step finish and a daily task.
+    "tools/targetsweep",
     "tools/loadgen",
     "tools/admindiff",
     # External C# client generator (Step 2): scrapes the user-reachable API (runtime

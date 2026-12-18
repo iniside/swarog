@@ -10,6 +10,7 @@ default-run = "verifyctl"
 anyhow.workspace = true
 rand.workspace = true
 processctl = { path = "../processctl" }
+targetsweep = { path = "../targetsweep" }
 weles = { path = "../../weles" }
 # The `weles-wire-contract` stage is the ONLY place that may see both halves of
 # the agent wire contract: weles is zero-sharing, so `core/remote` (the client)
