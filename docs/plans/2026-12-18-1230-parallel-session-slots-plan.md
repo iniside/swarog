@@ -239,7 +239,8 @@ the lease; the sweep program gets the slot's target; `merge_view` syncs before `
 new `.claude/hooks/cargo_test_guard.py` + `.claude/hooks/tests/test_cargo_test_guard.py`; `.claude/settings.json`.
 (b) Independent of Steps 1-4b; needed before slots switch on (Step 9). D3, D8.
 (c) `rollout_lock_path(root)` wraps `rollout_lock_path_from(root, Option<&OsStr>)`: `SWAROG_ROLLOUT_LOCK` when set,
-non-empty and absolute, else `<root>/run/rollout.lock`. Callers unchanged. `verifyctl test -- <args>`: runs
+non-empty and absolute, else `<root>/run/rollout.lock`. Callers unchanged; `verifyctl test` and the verifyctl runner start test processes without `SWAROG_ROLLOUT_LOCK`
+(owner 2026-12-18), so a test never resolves the machine lock. `verifyctl test -- <args>`: runs
 `cargo test --no-run <args>` without the lock, then waits for the rollout lock (`RolloutLock::acquire_exclusive` retried
 every 5 s, printing the holder from the lock metadata once, giving up after 60 min), then runs `cargo test <args>`
 under it and returns its exit code. The hook denies `cargo test` / `cargo nextest` in Bash and PowerShell (same
@@ -309,7 +310,8 @@ from the main folder; read and edit slot paths. `docs/reference/tracker-cli.md` 
 
 (a) `.claude/settings.local.json`: `env` `TRACKER_SLOT_ROOT=G:/lore-work`, `TRACKER_SLOT_STORE=G:/lore-stores`,
 `TRACKER_SLOT_REMOTE=lore://swarog.arcx.dev/swarog`, `TRACKER_SLOT_LIMIT=3`,
-`SWAROG_ROLLOUT_LOCK=G:/Projects/swarog/run/rollout.lock`,
+`SWAROG_ROLLOUT_LOCK=G:/Projects/swarog/run/rollout.lock` (also set for the Windows user with `setx`, owner
+2026-12-18, so a tool started outside a Claude session uses the machine lock),
 `TRACKER_SLOT_SWEEP=G:/Projects/swarog/target/debug/targetsweep.exe`; `permissions.additionalDirectories`
 `["G:/lore-work"]`; `autoMode` lines extended to "G:/Projects/swarog and its slots under G:/lore-work" and to
 `tracker main run`, `verifyctl test`. Build `tracker`, `verifyctl` and `targetsweep`; run `targetsweep` once on
