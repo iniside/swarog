@@ -23,6 +23,7 @@ mod projects;
 mod review_cmd;
 mod routes;
 mod session;
+mod slots;
 mod step;
 mod step_finish;
 mod step_start;
@@ -137,6 +138,10 @@ commands:
   step status <item>   (the step's state and its one next command)
   step show <item> [--json]   (a plan step's task: plan slug and version, step id, tags, area and its paths, state, title, body)
   step comments <item>   (the open threads of the step's merge request: id · file:line · author · text)
+  slot list [--format json]   (the slot leases: slot, path, state, session, task, since)
+  slot release <n> [--force]   (clears the slot's task when its working copy has no change outside the never paths;
+         --force clears it regardless and leaves the slot's branch and edits as they are)
+  main run -- <program> <args...>   (runs one command in the current directory under the main-folder lock; exits with its code)
   ready [--project <key>] [--limit <n>]
   claim <item> [--ttl <secs>] [--for <handle>] [--model <model>]
   unclaim [--claim <item>]
@@ -248,6 +253,7 @@ fn dispatch(ctx: &Ctx, args: &args::Args, out: &mut dyn Write, err: &mut dyn Wri
             help(rest, out, err)
         }
         ["lore", rest @ ..] => lore::lore(ctx, args, rest, &lore::Process),
+        ["main", "run", rest @ ..] => slots::main_run(ctx, args, rest, err),
         _ => command(ctx, args, &words, out, err).map(|()| 0),
     }
 }
@@ -317,6 +323,8 @@ fn command(ctx: &Ctx, args: &args::Args, words: &[&str], out: &mut dyn Write, er
                 runner: &lore::Process,
             },
         ),
+        ["slot", "list", rest @ ..] => slots::list(ctx, args, rest, out),
+        ["slot", "release", rest @ ..] => slots::release(ctx, args, rest, out, &lore::Process),
         ["create", rest @ ..] => items::create(ctx, args, rest, out),
         ["show", rest @ ..] => items::show(ctx, args, rest, out),
         ["list", rest @ ..] => items::list(ctx, args, rest, out),

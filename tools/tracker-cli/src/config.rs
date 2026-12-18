@@ -1,8 +1,8 @@
 //! The config root, profiles and the `profile add|list|use` commands.
 //!
 //! Layout under the root: `config.json` (the default profile), `profiles/<name>.json`,
-//! `tokens/<name>.json`, `locks/<name>.refresh.lock` and `claims/<name>/<session>.json`
-//! (each with its `.lock`).
+//! `tokens/<name>.json`, `locks/<name>.refresh.lock`, `claims/<name>/<session>.json`
+//! (each with its `.lock`) and `slots/` (the slot leases and locks, see [`crate::slots`]).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -142,6 +142,25 @@ impl Store {
     /// The profile's step baseline files (one per session), sorted by name.
     pub fn step_files(&self, name: &str) -> Result<Vec<PathBuf>, Fail> {
         json_files(&self.root.join("steps").join(name))
+    }
+
+    /// The slot leases and the slot locks.
+    pub fn slots_dir(&self) -> PathBuf {
+        self.root.join("slots")
+    }
+
+    pub fn slot_path(&self, slot: u32) -> PathBuf {
+        self.slots_dir().join(format!("slot-{slot}.json"))
+    }
+
+    /// The slot lease files, sorted by name.
+    pub fn slot_files(&self) -> Result<Vec<PathBuf>, Fail> {
+        let leases = json_files(&self.slots_dir())?.into_iter().filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("slot-"))
+        });
+        Ok(leases.collect())
     }
 
     /// The profile's claim files.
