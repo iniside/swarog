@@ -132,8 +132,13 @@ gain an optional `milestone` (id and title); `api/tracker/api/src/lib.rs` `User`
 (action dismiss|later), `mergeItems`. `api/tracker/rpc` regenerates from the two existing meta macros; no new trait.
 (b) First: every later step compiles against it. (c) Writes take `expected_version` (Conflict on a stale one, as
 `set_fields`); `setItemMilestone` takes the item's `expected_version` and an optional milestone id; `mergeItems` takes
-`from`, `into` and both expected versions. Public twins are `auth = "none"`, like `public_items`. No new event types.
-Tests: serde round trips, caps and the new pair accepted by the link-pair check. Verification: `cargo test -p trackerapi`.
+`from`, `into` and both expected versions. Public twins are `auth = "none"`, like `public_items`. No new event types. `modules/tracker/src/links.rs`
+`check_link` refuses the milestone kind for `link` and `unlink` (Invalid, D1) in this step, so no manual milestone
+link can be written once the pair is in `LINK_PAIRS` (moved from step 5a after the step 1 review, owner 2026-12-18).
+`MilestoneActivity` carries `on_behalf_of` and `model` as `ItemHistoryEntry` does; the merge answer carries the moved
+link and comment counts (the mockup's merged banner); a milestone or pair id that is not a uuid is Invalid before any
+I/O.
+Tests: serde round trips, caps, the new pair in `LINK_PAIRS`, and `link`/`unlink` refusing the milestone kind. Verification: `cargo test -p trackerapi`.
 
 ### Step 2 (SWG-343): Tracker schema for milestones and duplicate pairs [core-implementer, opus, medium]
 
@@ -177,14 +182,13 @@ Verification: `cargo test -p tracker`.
 ### Step 5a (SWG-346): Set an item's milestone [core-implementer, opus, medium]
 
 (a) `modules/tracker/src/milestones.rs` (`setItemMilestone`), `milestone_schema.rs` (the write function
-`tracker.set_item_milestone`), `item_store.rs` and `items.rs` (`Item.milestone`), `links.rs` (`link`/`unlink` refuse
-the milestone kind), the link readers (`item_links`, `items_linked_to` and their public twins) leaving out milestone
+`tracker.set_item_milestone`), `item_store.rs` and `items.rs` (`Item.milestone`), the link readers (`item_links`, `items_linked_to` and their public twins) leaving out milestone
 edges, which the item's own field shows, `modules/tracker/src/milestone_items_tests.rs`. (b) After step 3 (milestones
 exist). (c) In the D12 order: the milestone `FOR SHARE`, then the item; checks `expected_version`; the milestone must be
 in the item's project (NotFound otherwise) and open (Invalid); replaces the item's milestone link (D1), bumps the item
 version and writes `{"milestone":[old,new]}` history. Tests: one milestone per item under two concurrent sets, a
 milestone of another project is NotFound, a closed one Invalid, delete of a milestone concurrent with a set on one of
-its items ends without deadlock, history row, `link` refusing the kind, `item_links` not listing the edge.
+its items ends without deadlock, history row, `item_links` not listing the edge.
 Verification: `cargo test -p tracker`.
 
 ### Step 5b (SWG-347): Milestone filter and column on the Items list [core-implementer, sonnet, medium]
