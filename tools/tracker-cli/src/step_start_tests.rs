@@ -1,9 +1,12 @@
+use std::path::PathBuf;
+
 use serde_json::Value;
 
 use super::start;
 use crate::auth::{self, Tokens};
 use crate::claims::{ClaimFile, Held};
 use crate::config::{write_json, Env, Settings};
+use crate::slots::{SlotLease, SlotState};
 use crate::step_start::Baseline;
 use crate::test_support::{profile, stub, Scripted, Seen, TempDir};
 use crate::{args, report, Ctx};
@@ -70,19 +73,13 @@ fn caller(base: &str) -> TempDir {
     dir
 }
 
-fn env(dir: &TempDir) -> Env {
-    Env::from_pairs(&[
-        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
-        ("TRACKER_SESSION_ID", "s1"),
-    ])
-}
-
 struct Ran {
     code: i32,
     out: String,
     err: String,
     seen: Vec<Seen>,
     commands: Vec<String>,
+    dirs: Vec<Option<PathBuf>>,
 }
 
 fn run_with(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<(i32, String)>) -> Ran {
@@ -90,17 +87,34 @@ fn run_with(dir: &TempDir, flags: &[&str], http: Vec<(u16, &'static str)>, lore:
 }
 
 fn run_key(dir: &TempDir, key: &str, flags: &[&str], http: Vec<(u16, &'static str)>, lore: Vec<(i32, String)>) -> Ran {
+    run_env(dir, key, flags, &[], true, http, lore)
+}
+
+fn run_env(
+    dir: &TempDir,
+    key: &str,
+    flags: &[&str],
+    extra: &[(&str, &str)],
+    json: bool,
+    http: Vec<(u16, &'static str)>,
+    lore: Vec<(i32, String)>,
+) -> Ran {
     let (base, seen) = stub(http);
     let mut me = dir.store().profile("me").unwrap().unwrap();
     me.gateway = base;
     dir.store().save_profile("me", &me).unwrap();
-    let mut argv: Vec<String> = vec!["--json".into(), "step".into(), "start".into(), key.into()];
+    let mut argv: Vec<String> = vec!["step".into(), "start".into(), key.into()];
     argv.extend(flags.iter().map(|flag| flag.to_string()));
     let parsed = args::parse(&argv).unwrap();
-    let env = env(dir);
+    let mut pairs = vec![
+        ("TRACKER_CONFIG_DIR", dir.path.to_str().unwrap()),
+        ("TRACKER_SESSION_ID", "s1"),
+    ];
+    pairs.extend_from_slice(extra);
+    let env = Env::from_pairs(&pairs);
     let ctx = Ctx {
         env: &env,
-        json: true,
+        json,
         profile: None,
     };
     let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
@@ -116,6 +130,7 @@ fn run_key(dir: &TempDir, key: &str, flags: &[&str], http: Vec<(u16, &'static st
         err: String::from_utf8(err).unwrap(),
         seen: seen.try_iter().collect(),
         commands: runner.commands(),
+        dirs: runner.dirs(),
     }
 }
 
@@ -501,4 +516,352 @@ fn a_step_file_for_another_task_is_not_adopted() {
     assert_eq!(document(&ran)["adopted"], false);
     assert!(baseline_text(&dir).contains("launch.json") && !baseline_text(&dir).contains("other-task.md"));
     assert!(dir.store().step_path("me", "s0").exists());
+}
+
+fn slot_env(dir: &TempDir) -> [(String, String); 3] {
+    [
+        ("TRACKER_SLOT_ROOT".into(), dir.path.join("work").display().to_string()),
+        (
+            "TRACKER_SLOT_STORE".into(),
+            dir.path.join("stores").display().to_string(),
+        ),
+        ("TRACKER_SLOT_REMOTE".into(), "lore://example/swarog".into()),
+    ]
+}
+
+fn run_slot(dir: &TempDir, json: bool, http: Vec<(u16, &'static str)>, lore: Vec<(i32, String)>) -> Ran {
+    run_slot_with(dir, &FLAGS, json, http, lore)
+}
+
+fn run_slot_with(
+    dir: &TempDir,
+    flags: &[&str],
+    json: bool,
+    http: Vec<(u16, &'static str)>,
+    lore: Vec<(i32, String)>,
+) -> Ran {
+    let env = slot_env(dir);
+    let pairs: Vec<(&str, &str)> = env
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    run_env(dir, "SWG-7", flags, &pairs, json, http, lore)
+}
+
+fn slot_path(dir: &TempDir, slot: u32) -> PathBuf {
+    dir.path.join("work").join(format!("slot-{slot}"))
+}
+
+fn slot_scan(branch: &str, files: &[&str]) -> (i32, String) {
+    let mut lines = vec![format!(
+        r#"{{"tagName":"repositoryStatusRevision","data":{{"branchName":"{branch}"}}}}"#
+    )];
+    for path in files {
+        lines.push(format!(
+            r#"{{"tagName":"repositoryStatusFile","data":{{"path":"{path}","type":"file","flagStaged":false}}}}"#
+        ));
+    }
+    lines.push(r#"{"tagName":"complete","data":{"status":0}}"#.to_string());
+    (0, lines.join("\n"))
+}
+
+fn lease(dir: &TempDir, slot: u32, session: &str, task: &str, state: SlotState) {
+    let lease = SlotLease {
+        slot,
+        path: slot_path(dir, slot),
+        session: session.into(),
+        task: task.into(),
+        profile: "me".into(),
+        since: String::new(),
+        state,
+    };
+    write_json(&dir.store().slot_path(slot), &lease).unwrap();
+}
+
+fn leases(dir: &TempDir) -> Vec<SlotLease> {
+    crate::slots::all(&dir.store()).unwrap()
+}
+
+fn clone_command(dir: &TempDir, slot: u32) -> String {
+    format!(
+        "clone lore://example/swarog {} --branch main --use-shared-store --shared-store-path {}",
+        slot_path(dir, slot).display(),
+        dir.path.join("stores").display()
+    )
+}
+
+#[test]
+fn without_a_slot_root_every_lore_command_runs_in_the_process_cwd() {
+    let (_dir, ran) = fresh(vec![(200, CLAIM), (200, EVENT)], vec![scan(), missing(), ok(), ok()]);
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.dirs, [None, None, None, None]);
+    assert!(document(&ran).get("slot").is_none());
+}
+
+#[test]
+fn in_a_slot_a_claim_refused_with_114_writes_no_lease_and_runs_no_lore() {
+    let dir = caller("http://unused");
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(409, "tracker: the item holds an unlapsed claim")],
+        vec![],
+    );
+    assert_eq!(ran.code, 114, "{}{}", ran.out, ran.err);
+    assert!(ran.commands.is_empty());
+    assert!(leases(&dir).is_empty());
+    assert_eq!(baseline_text(&dir), "");
+}
+
+#[test]
+fn a_new_slot_is_cloned_in_the_root_then_synced_and_branched_in_the_slot() {
+    let dir = caller("http://unused");
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM), (200, EVENT)],
+        vec![
+            ok(),
+            slot_scan("main", &[".claude/launch.json"]),
+            ok(),
+            missing(),
+            ok(),
+            ok(),
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(
+        ran.commands,
+        [
+            clone_command(&dir, 1).as_str(),
+            "--json status --scan",
+            "sync main@LATEST",
+            "branch info swg-7",
+            "branch create swg-7",
+            "branch switch swg-7"
+        ]
+    );
+    let (root, slot) = (Some(dir.path.join("work")), Some(slot_path(&dir, 1)));
+    assert_eq!(
+        ran.dirs,
+        [root, slot.clone(), slot.clone(), slot.clone(), slot.clone(), slot]
+    );
+    let held = leases(&dir);
+    assert_eq!(held.len(), 1);
+    assert_eq!(
+        (held[0].state, held[0].task.as_str(), held[0].session.as_str()),
+        (SlotState::Ready, "SWG-7", "s1")
+    );
+    let path = slot_path(&dir, 1).display().to_string();
+    assert_eq!(document(&ran)["slot"], path.as_str());
+    let event: Value = serde_json::from_str(&ran.seen[1].body).unwrap();
+    assert_eq!(event["detail"]["slot"], path.as_str());
+    assert_eq!(paths_of(&baseline_text(&dir)), [".claude/launch.json"]);
+}
+
+#[test]
+fn a_new_slot_on_another_branch_switches_to_main_before_the_sync() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s1", "", SlotState::Ready);
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM), (200, EVENT)],
+        vec![slot_scan("swg-3", &[]), ok(), ok(), missing(), ok(), ok()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(
+        ran.commands,
+        [
+            "--json status --scan",
+            "branch switch main",
+            "sync main@LATEST",
+            "branch info swg-7",
+            "branch create swg-7",
+            "branch switch swg-7"
+        ]
+    );
+}
+
+#[test]
+fn a_cloning_lease_without_lore_is_removed_and_cloned_again() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s1", "SWG-7", SlotState::Cloning);
+    std::fs::create_dir_all(slot_path(&dir, 1)).unwrap();
+    std::fs::write(slot_path(&dir, 1).join("half.txt"), "x").unwrap();
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM), (200, EVENT)],
+        vec![
+            (1, String::new()),
+            ok(),
+            slot_scan("main", &[]),
+            ok(),
+            missing(),
+            ok(),
+            ok(),
+        ],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.commands[..2], [delete_command(&dir, 1), clone_command(&dir, 1)]);
+    assert_eq!(
+        ran.dirs[..2],
+        [Some(dir.path.join("work")), Some(dir.path.join("work"))]
+    );
+    assert!(!slot_path(&dir, 1).join("half.txt").exists(), "the half clone stayed");
+    assert_eq!(leases(&dir)[0].state, SlotState::Ready);
+}
+
+fn delete_command(dir: &TempDir, slot: u32) -> String {
+    format!(
+        "repository instance delete --repository {}",
+        slot_path(dir, slot).display()
+    )
+}
+
+#[test]
+fn a_half_clone_is_deleted_through_lore_in_the_root_before_the_clone() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s1", "SWG-7", SlotState::Cloning);
+    std::fs::create_dir_all(slot_path(&dir, 1)).unwrap();
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM), (200, EVENT)],
+        vec![ok(), ok(), slot_scan("main", &[]), ok(), missing(), ok(), ok()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.commands[..2], [delete_command(&dir, 1), clone_command(&dir, 1)]);
+    let root = Some(dir.path.join("work"));
+    assert_eq!(ran.dirs[..2], [root.clone(), root]);
+    assert_eq!(ran.commands[3], "sync main@LATEST");
+}
+
+#[test]
+fn a_dirty_new_slot_is_110_slot_dirty_and_frees_the_lease() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s1", "", SlotState::Ready);
+    let ran = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM)],
+        vec![slot_scan("swg-3", &["src/left.rs", "a.pyc"])],
+    );
+    assert_eq!(ran.code, 110, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["state"], "slot-dirty");
+    assert!(
+        ran.out.contains("slot-1") && ran.out.contains("src/left.rs"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("a.pyc"), "{}", ran.out);
+    assert_eq!(ran.commands, ["--json status --scan"]);
+    let held = leases(&dir);
+    assert_eq!((held[0].task.as_str(), held[0].session.as_str()), ("", "s1"));
+    assert_eq!(baseline_text(&dir), "");
+}
+
+fn claim_file(dir: &TempDir, session: &str) -> String {
+    std::fs::read_to_string(dir.store().claim_path("me", session)).unwrap_or_default()
+}
+
+#[test]
+fn another_sessions_step_without_take_over_is_114_and_moves_nothing() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-7", &["only-this.md"], true);
+    lease(&dir, 1, "s0", "SWG-7", SlotState::Ready);
+    let before = claim_file(&dir, "s0");
+    let ran = run_slot(&dir, true, vec![], vec![]);
+    assert_eq!(ran.code, 114, "{}{}", ran.out, ran.err);
+    assert_eq!(document(&ran)["state"], "claimed-by-other");
+    assert!(ran.out.contains("s0") && ran.out.contains("--take-over"), "{}", ran.out);
+    assert!(ran.commands.is_empty() && ran.seen.is_empty());
+    assert_eq!(leases(&dir)[0].session, "s0");
+    assert_eq!(claim_file(&dir, "s0"), before);
+    assert_eq!(claim_file(&dir, "s1"), "");
+    assert_eq!(baseline_text(&dir), "");
+}
+
+#[test]
+fn another_sessions_live_claim_alone_without_take_over_is_114_and_writes_no_lease() {
+    let dir = caller("http://unused");
+    let held = Held {
+        key: "SWG-7".into(),
+        token: "tok-s0".into(),
+        expires_at: 32_503_680_000,
+    };
+    write_json(&dir.store().claim_path("me", "s0"), &ClaimFile { claims: vec![held] }).unwrap();
+    let ran = run_slot(&dir, true, vec![], vec![]);
+    assert_eq!(ran.code, 114, "{}{}", ran.out, ran.err);
+    assert!(ran.out.contains("--take-over"), "{}", ran.out);
+    assert!(leases(&dir).is_empty());
+}
+
+#[test]
+fn take_over_adopts_the_other_sessions_step_and_continues_a_rerun_on_a_dirty_slot() {
+    let dir = caller("http://unused");
+    other_session(&dir, "s0", "SWG-7", &["only-this.md"], true);
+    lease(&dir, 1, "s0", "SWG-7", SlotState::Ready);
+    let mut flags = FLAGS.to_vec();
+    flags.push("--take-over");
+    let ran = run_slot_with(
+        &dir,
+        &flags,
+        true,
+        vec![(200, EVENT)],
+        vec![slot_scan("swg-7", &["src/work.rs"]), exists()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.commands, ["--json status --scan", "branch info swg-7"]);
+    assert_eq!(
+        requests(&ran),
+        ["POST /tracker/items/SWG-7/step-events HTTP/1.1"],
+        "no second claim"
+    );
+    let document = document(&ran);
+    assert_eq!(document["adopted"], true);
+    assert_eq!(document["baseline"], serde_json::json!(["only-this.md"]));
+    assert_eq!(leases(&dir)[0].session, "s1");
+    assert!(claim_file(&dir, "s1").contains("tok-s0"));
+    assert!(!claim_file(&dir, "s0").contains("SWG-7"));
+}
+
+#[test]
+fn a_first_start_whose_sync_failed_checks_the_slot_again_on_the_next_start() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s1", "", SlotState::Ready);
+    let first = run_slot(
+        &dir,
+        true,
+        vec![(200, CLAIM)],
+        vec![slot_scan("main", &[]), (1, String::new())],
+    );
+    assert_eq!(first.code, 1, "{}{}", first.out, first.err);
+    assert_eq!(leases(&dir)[0].task, "SWG-7");
+    assert_eq!(baseline_text(&dir), "");
+    let again = run_slot(&dir, true, vec![], vec![slot_scan("swg-3", &["src/left.rs"])]);
+    assert_eq!(again.code, 110, "{}{}", again.out, again.err);
+    assert_eq!(document(&again)["state"], "slot-dirty");
+    assert_eq!(again.commands, ["--json status --scan"]);
+}
+
+#[test]
+fn a_second_session_gets_slot_2_and_the_text_names_it() {
+    let dir = caller("http://unused");
+    lease(&dir, 1, "s0", "SWG-1", SlotState::Ready);
+    let ran = run_slot(
+        &dir,
+        false,
+        vec![(200, CLAIM), (200, EVENT)],
+        vec![ok(), slot_scan("main", &[]), ok(), missing(), ok(), ok()],
+    );
+    assert_eq!(ran.code, 0, "{}{}", ran.out, ran.err);
+    assert_eq!(ran.commands[0], clone_command(&dir, 2));
+    assert!(
+        ran.out.contains(&format!("slot  {}", slot_path(&dir, 2).display())),
+        "{}",
+        ran.out
+    );
+    assert_eq!(leases(&dir)[1].task, "SWG-7");
 }

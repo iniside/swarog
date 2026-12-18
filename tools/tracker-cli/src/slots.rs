@@ -10,14 +10,6 @@
 //! - `slots/main.lock` serialises every write to the main folder's Lore and git state. Its holder records its pid,
 //!   command and time in `slots/main.holder`, because a locked file cannot be read on Windows.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "pick, free, leased and SlotConfig are called from parallel-session-slots steps 3b-4b"
-    )
-)]
-
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -149,6 +141,10 @@ pub fn all(store: &Store) -> Result<Vec<SlotLease>, Fail> {
 }
 
 /// The lease whose task is `task` (case-insensitive): the only way a command finds a step's slot.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "called from later parallel-session-slots steps")
+)]
 pub fn leased(store: &Store, task: &str) -> Result<Option<SlotLease>, Fail> {
     Ok(all(store)?
         .into_iter()
@@ -204,6 +200,18 @@ fn no_free_slot(all: &[SlotLease], limit: u32) -> Fail {
     }
 }
 
+/// Marks slot `slot`'s lease ready: its clone is complete.
+pub fn ready(store: &Store, slot: u32) -> Result<SlotLease, Fail> {
+    let _lock = lease_lock(store)?;
+    let mut lease = leases(store)?
+        .into_iter()
+        .find(|lease| lease.slot == slot)
+        .ok_or_else(|| Fail::failed(format!("no slot-{slot}")))?;
+    lease.state = SlotState::Ready;
+    write_json(&store.slot_path(slot), &lease)?;
+    Ok(lease)
+}
+
 /// Clears the task of `task`'s lease and keeps its session; none when no slot holds the task.
 pub fn free(store: &Store, task: &str) -> Result<Option<SlotLease>, Fail> {
     let _lock = lease_lock(store)?;
@@ -218,10 +226,17 @@ pub fn free(store: &Store, task: &str) -> Result<Option<SlotLease>, Fail> {
     Ok(Some(lease))
 }
 
-/// The main-folder lock, held until it drops.
+/// The main-folder lock, held until it drops; dropping it removes `main.holder` before the lock is released.
 #[derive(Debug)]
 pub struct MainLock {
     _file: File,
+    holder: PathBuf,
+}
+
+impl Drop for MainLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.holder);
+    }
 }
 
 /// Takes the main-folder lock for `command`, waiting for as long as another process holds it; says once after 2 s who.
@@ -245,9 +260,10 @@ pub fn main_lock(store: &Store, command: &str, err: &mut dyn Write) -> Result<Ma
         }
         std::thread::sleep(POLL);
     }
-    let holder = json!({"pid": std::process::id(), "command": command, "since": now_utc()});
-    fs::write(dir.join("main.holder"), holder.to_string()).map_err(failed)?;
-    Ok(MainLock { _file: file })
+    let holder = dir.join("main.holder");
+    let saved = json!({"pid": std::process::id(), "command": command, "since": now_utc()});
+    fs::write(&holder, saved.to_string()).map_err(failed)?;
+    Ok(MainLock { _file: file, holder })
 }
 
 fn holder_text(saved: &str) -> String {

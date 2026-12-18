@@ -199,6 +199,31 @@ fn a_second_main_lock_waits_and_names_the_holder_once() {
 }
 
 #[test]
+fn a_released_main_lock_leaves_no_holder_for_a_waiter_to_name() {
+    let dir = TempDir::new();
+    let store = dir.store();
+    let holder = store.slots_dir().join("main.holder");
+    let held = main_lock(&store, "git commit", &mut Vec::new()).unwrap();
+    assert!(fs::read_to_string(&holder).unwrap().contains("git commit"));
+    drop(held);
+    assert!(!holder.exists(), "the released holder stayed in main.holder");
+    let again = main_lock(&store, "lore push", &mut Vec::new()).unwrap();
+    assert!(fs::read_to_string(&holder).unwrap().contains("lore push"));
+    drop(again);
+}
+
+#[test]
+fn ready_marks_a_cloning_lease_ready_and_keeps_its_task() {
+    let dir = TempDir::new();
+    let (store, config) = (dir.store(), config(&dir, 3));
+    pick(&store, &config, "s1", "implementer", "SWG-1").unwrap();
+    let lease = ready(&store, 1).unwrap();
+    assert_eq!((lease.state, lease.task.as_str()), (SlotState::Ready, "SWG-1"));
+    assert_eq!(all(&store).unwrap()[0].state, SlotState::Ready);
+    assert!(ready(&store, 2).is_err());
+}
+
+#[test]
 fn main_run_returns_the_childs_code() {
     let dir = TempDir::new();
     let shell: &[&str] = if cfg!(windows) {

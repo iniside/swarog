@@ -352,6 +352,33 @@ pub(crate) fn held_here(ctx: &Ctx, store: &Store, profile: &str, key: &str) -> R
         .find(|held| held.expires_at > now && held.key.eq_ignore_ascii_case(key)))
 }
 
+/// The session other than `own` whose claim file holds a live lease on `key` (the latest-expiring when several).
+pub(crate) fn live_elsewhere(store: &Store, profile: &str, own: &str, key: &str) -> Result<Option<String>, Fail> {
+    let now = now_secs();
+    let mut best: Option<(Held, String)> = None;
+    for path in store.claim_files(profile)? {
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if stem == own {
+            continue;
+        }
+        let live = load(&path)?
+            .claims
+            .into_iter()
+            .filter(|held| held.expires_at > now && held.key.eq_ignore_ascii_case(key));
+        for held in live {
+            if best
+                .as_ref()
+                .is_none_or(|(known, _)| held.expires_at > known.expires_at)
+            {
+                best = Some((held, stem.to_string()));
+            }
+        }
+    }
+    Ok(best.map(|(_, stem)| stem))
+}
+
 pub fn unclaim(ctx: &Ctx, args: &Args, rest: &[&str], out: &mut dyn Write) -> Result<(), Fail> {
     args.only(&["claim"])?;
     args::no_words(rest)?;

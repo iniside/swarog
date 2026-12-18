@@ -67,7 +67,7 @@ const VALUE_FLAGS: &[&str] = &[
     "out",
     "format",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft", "force"];
+const BOOL_FLAGS: &[&str] = &["json", "no-claim", "current", "replace", "draft", "force", "take-over"];
 /// Flags every command accepts.
 const GLOBAL_FLAGS: &[&str] = &["profile", "json"];
 

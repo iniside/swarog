@@ -125,8 +125,10 @@ commands:
   review start <mr> --agent <type> --model <m>   (the reviewer's first command: saves the merge request's source head, your
          agent type and model for this session; --model else TRACKER_MODEL)
   review pass|reject <mr> [--body-file <path|->]   (the verdict at the saved head; 122 when the head moved; reject needs a body)
-  step start <item> --agent <type> --model <m>   (the first command of a step: claims the task, creates and switches to branch swg-<n>;
-         saves the files already modified or untracked as the session's baseline; refuses staged changes and a wrong branch)
+  step start <item> --agent <type> --model <m> [--take-over]   (the first command of a step: claims the task, creates and
+         switches to branch swg-<n>; saves the files already modified or untracked as the session's baseline; refuses staged
+         changes and a wrong branch; with TRACKER_SLOT_ROOT another session's claim or step file on the task is 114 unless
+         --take-over moves them to this session)
   step submit <item> [-m <message>] [--include <path>]... [--extend <path>]... [--extend-area <area>]... [--why <reason>]
          [--desc <text>] [--reviewer <h>]... [--agent <type>] [--repo <id>]
          (stages the changed files outside the baseline, checks them against the task's area, commits them with the step's
@@ -190,9 +192,10 @@ Writes name the user they act for with --on-behalf-of, else TRACKER_ON_BEHALF_OF
 model with --model, else TRACKER_MODEL. set-fields leaves a field not given unchanged; its repeated
 --flag values are the whole new set and --clear (delegate, area, flags, body or priority) empties a field. create exits 3 when it found likely duplicates and created nothing.
 step commands exit 0 or with their state's code: 110 staged changes at start, or uncommitted work on the task branch
-without the session's baseline, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
+without the session's baseline, or a newly taken slot with uncommitted changes, 111 working copy on the wrong branch, 112 files outside the task's area in enforce mode,
 113 a never path (*.pyc, __pycache__/, .claude/launch.json, .claude/settings.local.json, target/, .env*, *.pem, *.key),
-114 task claimed by someone else (for submit and a finish that merges: you hold no live claim on it), 120 waiting for review,
+114 task claimed by someone else (for submit and a finish that merges: you hold no live claim on it), 115 no free slot
+(TRACKER_SLOT_LIMIT reached), 120 waiting for review,
 121 changes requested, 123 merge request draft or closed, 130 merge conflict, 132 push refused because main moved,
 140 git copy blocked by staged changes outside the merge; with --json that is the error document with `state`
 and `next` beside `error`. While someone else holds a live claim on the task, step status reports 114 before any
