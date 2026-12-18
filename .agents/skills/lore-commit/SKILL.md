@@ -13,7 +13,9 @@ was only for the first history copy by `lore-import`).
 
 ## Main session commit
 
-Run in the repo root. Slot mode (`TRACKER_SLOT_ROOT` set): the folder stays on `main` while steps
+Run in the repo root, from Git Bash, never PowerShell, in both modes: PowerShell 5.1 resolves `tracker` to
+the sh shim and does nothing, strips the inner double quotes, and its `"$(cat <msg>)"` joins the lines with
+spaces, so body and trailer land in the subject. Slot mode (`TRACKER_SLOT_ROOT` set): the folder stays on `main` while steps
 run in slots. `tracker main run -- <program> <args>` holds the main-folder lock (the one
 `tracker step finish` holds from its merge to its git copy) for ONE program only, so the whole
 commit, git and Lore, runs as one locked program: `tracker main run -- "C:/Program Files/Git/bin/bash.exe" -c '<sequence>'`
@@ -43,9 +45,8 @@ Separate `main run` calls let a step finish land between them. Nothing else work
    - `lore commit` takes the message as ONE argument, hence `"$(cat <msg>)"`.
 3. Check: `tracker main run -- lore status` says "Local branch in sync with remote" and nothing staged.
 
-Cwd mode (no `TRACKER_SLOT_ROOT`): the same sequence without `tracker main run -- ... bash.exe -c`, run in
-Git Bash, never PowerShell (its `"$(cat <msg>)"` joins the lines with spaces, so body and trailer land in the
-subject); there is no lock, and no step may be out.
+Cwd mode (no `TRACKER_SLOT_ROOT`): the same sequence without `tracker main run -- ... bash.exe -c`, in Git
+Bash; there is no lock, and no step may be out.
 
 When the git commit already exists (made by an agent without the lock, or after exit 44), take its paths from
 the first-parent diff, renames split: `git -c core.quotepath=off diff-tree -r --no-renames
