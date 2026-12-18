@@ -1,7 +1,11 @@
 # Review TODO (done)
 
-Last updated: 2026-12-14
+Last updated: 2026-12-18
 
+- [x] **Account names hidden from visitors** (2026-12-18, public-account-names step 2)
+  A page opened with the anonymous token now names accounts through `lorehub.publicUsers` (`Accounts::names` with no bearer).
+- [x] **No test for the anonymous names path** (2026-12-18, public-account-names step 2)
+  `assert_public_names` (portal/src/browse_fixtures.rs) checks one `lorehub.publicUsers` call with the API key and no bearer.
 - [x] **Revision comments storage and portal threads** (2026-12-14, a532841d)
   `review.revision_comments` table, `review.revisionComments` / `review.commentRevision` ops with purge
   (`669b8f81`, `dc1c30e6`), and Revision page line/file threads (`POST /r/{id}/rev/{sig}/comment`, `a532841d`;

@@ -1,6 +1,6 @@
 # Review TODO
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 ## In progress
 
@@ -35,14 +35,10 @@ _None._
 
 ### Known limits (lore-portal-review step 17)
 
-- [ ] **Account names hidden from visitors**
-  Pages opened with the anonymous token (visitors, and signed-in users with no grant on a public repository) make no lorehub.users call and show 8-character id prefixes; names there need a public op.
 - [ ] **My locks shows the viewer's own id prefix**
   A lock with no handle on My locks shows the viewer's id prefix (portal/src/locks_pages.rs:322) though the session knows their handle.
 - [ ] **Lock owner name lookup almost never finds a name**
   lorehub.users reads the same accounts directory that already fills owner_handle (portal/src/locks_pages.rs:141), so the call only helps when lorehub's own handle lookup failed.
-- [ ] **No test for the anonymous names path**
-  No test checks that an anonymous page makes no lorehub.users call and shows the prefix (portal/src/views.rs:63).
 - [ ] **One malformed id blanks a page's names**
   lorehub.users refuses the whole batch when one id is over 64 bytes; the portal drops only empty ids (portal/src/views.rs:62).
 - [ ] **Conformance input golden red since step 8c hides new drift**
