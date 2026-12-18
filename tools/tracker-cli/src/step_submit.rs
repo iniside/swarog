@@ -770,5 +770,11 @@ pub fn submit(
 }
 
 #[cfg(test)]
+#[path = "step_submit_fixtures.rs"]
+mod step_submit_fixtures;
+#[cfg(test)]
+#[path = "step_submit_mr_tests.rs"]
+mod step_submit_mr_tests;
+#[cfg(test)]
 #[path = "step_submit_tests.rs"]
 mod step_submit_tests;
