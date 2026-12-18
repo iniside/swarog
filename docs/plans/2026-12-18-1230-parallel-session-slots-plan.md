@@ -260,18 +260,24 @@ with a `.fingerprint`:
   on it, prove in a test or a recorded manual check that a running `cargo build` makes `try_lock` fail (cargo's own
   lock code read and cited);
 - a unit is `.fingerprint/<name>-<16 hex>`; its kind is the set of file-name prefixes inside it (`lib-`, `test-lib-`,
-  `bin-`, `test-bin-`, `build-script-build-script-build`, `run-build-script-build-script-build`, …); its time is the
+  `bin-`, `test-bin-`, `build-script-build-script-build`, `run-build-script-build-script-build`, …) together with the
+  `profile` value of its `<kind>.json`, so a build and a check unit of one crate are different kinds; its time is the
   newest mtime inside it;
-- keep a unit when its time is within the window or it is the newest unit of its (name, kind); delete the rest:
+- keep a unit when its time is within the window or it is the newest unit of its (name, kind), plus every unit a kept
+  unit depends on, transitively (owner 2026-12-18), read from cargo's fingerprint files (`<unit>/<kind>.json` `deps`
+  entries `[pkg_hash, name, public, fp_hash]`, matched to the unit whose hash file holds `fp_hash`); delete the rest:
   first `.fingerprint/<unit>` (so a partial failure leaves a unit cargo rebuilds), then `build/<unit>` and the `deps/`
   files whose stem is `<name>-<hash>` or `lib<name>-<hash>` (`-` in the name also tried as `_`); uplifted files in
   `<profile>/` are never touched;
 - print freed bytes per directory; exit 0 also when a directory was skipped.
-verifyctl: after its stages, call the library on `WorkspaceLayout::target_dir`; an error is logged, never a failed run.
+verifyctl: after its stages, once the summary is printed and the rollout lease is released, call the library on
+`WorkspaceLayout::target_dir`; an error is logged, never a failed run. Known limit: cargo releases `.cargo-lock` before it
+runs test binaries, so a sweep in that gap can delete an old test exe with a newer twin; cargo then reports it missing.
 `scripts/targetsweep-task.ps1` registers or updates the daily Task Scheduler task "swarog targetsweep" at 04:00:
 `G:/Projects/swarog/target/debug/targetsweep.exe G:/Projects/swarog/target --slots G:/lore-work`.
 Tests: a fixture target dir (old, recent and newest-of-kind units; two kinds under one name; `lib`-prefixed and
-underscore-named deps files; a build-script dir) proves exactly the stale units go and the fingerprint goes first; a
+underscore-named deps files; a build-script dir) proves exactly the stale units go and the fingerprint goes first; an older unit that a kept unit depends on (two
+versions of one crate; a build and a check unit) stays; a
 held `.cargo-lock` skips the directory; `--dry-run` deletes nothing; an uplifted binary stays.
 
 ### Step 7 (SWG-220): guard against main-folder edits during a slot step [core-implementer, sonnet, medium]
