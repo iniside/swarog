@@ -59,6 +59,7 @@ pub const OPERATIONS: &[OpInfo] = &[
     OpInfo { method: "lorehub.protect", verb: "POST", path: "/lorehub/repositories/{id}/protect", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.publicList", verb: "POST", path: "/lorehub/public/repositories/list", auth: "none", success: 200, path_args: &[] },
     OpInfo { method: "lorehub.publicLocks", verb: "POST", path: "/lorehub/public/repositories/{id}/locks/list", auth: "none", success: 200, path_args: &[("repository", "id")] },
+    OpInfo { method: "lorehub.publicUsers", verb: "POST", path: "/lorehub/public/repositories/{id}/users", auth: "none", success: 200, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.removeMember", verb: "POST", path: "/lorehub/repositories/{id}/members/remove", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.setVisibility", verb: "POST", path: "/lorehub/repositories/{id}/visibility", auth: "user", success: 204, path_args: &[("repository", "id")] },
     OpInfo { method: "lorehub.unpin", verb: "POST", path: "/lorehub/repositories/{id}/unpin", auth: "user", success: 204, path_args: &[("repository", "id")] },

@@ -13,8 +13,8 @@ use accountsapi::{Agents, Directory};
 use async_trait::async_trait;
 use authzapi::{AuthzQuery, AuthzWrite, Principal, PrincipalKind};
 use lorehubapi::{
-    ActivityPage, Created, LockPage, Member, Members, Repository, RepositoryPage, UserProfiles, Visibility,
-    MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
+    ActivityPage, Created, LockPage, Member, Members, PublicUserHandles, Repository, RepositoryPage, UserProfiles,
+    Visibility, MAX_BRANCH_NAME_BYTES, MAX_CURSOR_BYTES, MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES,
 };
 use opsapi::{Error, Identity, Status};
 use tonic::Code;
@@ -551,5 +551,9 @@ impl lorehubapi::User for LorehubUser {
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error> {
         let caller = user(&identity)?;
         self.repository_users(caller, repository, ids).await
+    }
+
+    async fn public_users(&self, repository: String, ids: Vec<String>) -> Result<PublicUserHandles, Error> {
+        self.public_repository_users(repository, ids).await
     }
 }

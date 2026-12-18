@@ -54,7 +54,8 @@
 //! rows that client reads, with `lorehub.list`'s fields but no actions and no pusher id (the handle
 //! stays); unset, it answers an empty page. `lorehub.publicLocks` (`auth = "none"` too) pages the locks of
 //! one repository that client reads; unset, every repository is NotFound. The user op `lorehub.users`
-//! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup.
+//! names, for a reader of a repository, the users behind at most 256 ids in one accounts lookup;
+//! `lorehub.publicUsers` (`auth = "none"`) answers only their handles, for a repository that client reads.
 //! `LOREHUB_DEFAULT_GLOBAL_ROLE` (optional, blank = unset, format checked at `init`) is the global role
 //! on kind `lorehub` a non-guest user receives at registration or at a guest's promotion
 //! (`default_role.rs`); a user who holds a global role there keeps it. Set, `start` checks the kind

@@ -233,6 +233,13 @@ pub struct UserProfiles {
     pub users: Vec<UserProfile>,
 }
 
+/// The answer of [`User::public_users`]: handles only, no user id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicUserHandles {
+    /// One `Name#1234` handle per id asked, in the order sent; "" for an id naming no user.
+    pub handles: Vec<String>,
+}
+
 /// A file lock Lore holds, as lorehub's event bridge last saw it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lock {
@@ -346,9 +353,9 @@ pub trait Revisions: Send + Sync {
 }
 
 /// The client-facing repository capability. Every op is `POST` with its arguments in the body,
-/// and every op but `public_list` and `public_locks` needs a user identity. Without a configured
+/// and every op but `public_list`, `public_locks` and `public_users` needs a user identity. Without a configured
 /// loreserver, `create`, `delete`, `protect`, `locks`, `public_locks` and `my_locks` are Unavailable; `list`, `public_list`,
-/// the member ops, `set_visibility` and `users` need none.
+/// the member ops, `set_visibility`, `users` and `public_users` need none.
 #[rpc(prefix = "lorehub")]
 #[async_trait]
 pub trait User: Send + Sync {
@@ -586,6 +593,20 @@ pub trait User: Send + Sync {
     )]
     #[retry_safe]
     async fn users(&self, identity: Identity, repository: String, ids: Vec<String>) -> Result<UserProfiles, Error>;
+
+    /// [`User::users`] for anyone who may read `repository` without signing in, as
+    /// [`User::public_locks`]: else NotFound, as with no anonymous client configured. Answers one
+    /// handle per id in the order sent, "" for an id naming no user, and never a user id; the
+    /// same id checks, reasons and accounts lookup as `users`. Needs no identity and no loreserver.
+    #[http(
+        verb = "POST",
+        path = "/lorehub/public/repositories/{id}/users",
+        auth = "none",
+        success = 200,
+        path_args(repository = "id")
+    )]
+    #[retry_safe]
+    async fn public_users(&self, repository: String, ids: Vec<String>) -> Result<PublicUserHandles, Error>;
 
     /// Pins `repository` for the caller, who must read it, else NotFound; a deleted user is
     /// NotFound too. Pinning a pinned repository is Ok. A pin beyond [`MAX_PINS`] is Invalid
