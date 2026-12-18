@@ -44,6 +44,7 @@ const PATHS: &[(&str, &str)] = &[
     ("lorehub/my-locks/list", "lorehub.myLocks"),
     ("lorehub/public/repositories/{}/locks/list", "lorehub.publicLocks"),
     ("lorehub/repositories/{}/users", "lorehub.users"),
+    ("lorehub/public/repositories/{}/users", "lorehub.publicUsers"),
     ("lorehub/repositories/{}/pin", "lorehub.pin"),
     ("lorehub/repositories/{}/unpin", "lorehub.unpin"),
     ("lorehub/pins/list", "lorehub.pinned"),

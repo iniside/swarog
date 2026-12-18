@@ -107,15 +107,15 @@ pub(crate) fn initials(name: &str) -> String {
         .collect()
 }
 
-/// The most ids one `lorehub.users` call names, the op's own bound: an id past it shows as [`UNKNOWN_USER`].
+/// The most ids one `lorehub.users` or `lorehub.publicUsers` call names, the ops' own bound: an id past it shows as
+/// [`UNKNOWN_USER`].
 pub(crate) const USERS_CAP: usize = 256;
 
-/// What a page shows for an account `lorehub.users` did not name: never the id, nor any part of it.
+/// What a page shows for an account the call did not name: never the id, nor any part of it.
 pub(crate) const UNKNOWN_USER: &str = "unknown user";
 
 /// Where one page reads the account names of the user ids it shows: `lorehub.users` on `repository`, as the user
-/// whose access token is `bearer`. None when the page was opened with the anonymous client's token: the op takes a
-/// user's token, so no call is made.
+/// whose access token is `bearer`; with no bearer the page was opened publicly, and `lorehub.publicUsers` names them.
 pub(crate) struct Accounts<'a> {
     pub(crate) gateway: &'a Gateway,
     pub(crate) bearer: Option<String>,
@@ -123,21 +123,34 @@ pub(crate) struct Accounts<'a> {
 }
 
 impl Accounts<'_> {
-    /// The names of `ids`: one `lorehub.users` call for their distinct non-empty ones, the first [`USERS_CAP`]. With no
-    /// bearer or no id there is no call; a failed call names no one and marks the page partial, never failing it.
+    /// The names of `ids`: one `lorehub.users` call (`lorehub.publicUsers` with no bearer) for their distinct
+    /// non-empty ones, the first [`USERS_CAP`]. With no id there is no call; a failed call names no one and marks the
+    /// page partial, never failing it.
     pub(crate) async fn names<'i>(&self, ids: impl IntoIterator<Item = &'i str>) -> Names {
         let ids: BTreeSet<&str> = ids.into_iter().filter(|id| !id.is_empty()).collect();
-        let Some(bearer) = self.bearer.as_deref().filter(|_| !ids.is_empty()) else {
+        if ids.is_empty() {
             return Names::default();
-        };
+        }
         let ids: Vec<&str> = ids.into_iter().take(USERS_CAP).collect();
-        match self.gateway.users(bearer, &self.repository, &ids).await {
-            Ok(accounts) => Names(
-                accounts
-                    .into_iter()
-                    .map(|account| (account.id, account.handle))
-                    .collect(),
-            ),
+        let named = match self.bearer.as_deref() {
+            Some(bearer) => self
+                .gateway
+                .users(bearer, &self.repository, &ids)
+                .await
+                .map(|accounts| {
+                    accounts
+                        .into_iter()
+                        .map(|account| (account.id, account.handle))
+                        .collect()
+                }),
+            None => self
+                .gateway
+                .public_users(&self.repository, &ids)
+                .await
+                .map(|handles| ids.iter().map(|id| id.to_string()).zip(handles).collect()),
+        };
+        match named {
+            Ok(named) => Names(named),
             Err(error) => {
                 crate::read_budget::failed(
                     &format!("the account names of repository {}", self.repository.hex()),
@@ -149,7 +162,7 @@ impl Accounts<'_> {
     }
 }
 
-/// Account handles by user id, as one `lorehub.users` call answered.
+/// Account handles by user id, as one `lorehub.users` or `lorehub.publicUsers` call answered.
 #[derive(Default)]
 pub(crate) struct Names(HashMap<String, String>);
 

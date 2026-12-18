@@ -2,8 +2,8 @@
 //! public repository read with the anonymous token, a private one not found, the signed-in fallback,
 //! the browse pages behind `/login` when no anonymous client is configured, a failing anonymous
 //! client under a signed-in user and under a visitor, the anonymous limit and the 60 s life of a
-//! cached anonymous token; the file page's lock read with `lorehub.publicLocks` when the page holds the
-//! anonymous token.
+//! cached anonymous token; the file page's lock read with `lorehub.publicLocks` and the account names read with
+//! `lorehub.publicUsers` when the page holds the anonymous token.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -22,15 +22,14 @@ use tower::ServiceExt as _;
 
 use crate::auth::public::{self, PUBLIC_TTL};
 use crate::auth::Timeouts;
+use crate::browse_pages::tests::{authored, hex, sig, MARTA, MARTA_HANDLE, STALE};
 use crate::config;
 use crate::fake_gateway::{Call, FakeGateway};
 use crate::fake_issuer::{
     FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, REPO_TOKEN_PREFIX, USER_ID,
 };
 use crate::limiter::LOGIN_BURST;
-use crate::lore::browse::merge;
 use crate::lore::fake_lore::FakeLore;
-use crate::lore::{ListedRepository, Listing, RepositoryId};
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
 use crate::{router, Portal};
 
@@ -339,7 +338,7 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
     let route = format!("/r/{SHARED}/blob/hero.psd");
     let (status, body) = page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -349,7 +348,7 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     );
     assert!(!body.contains("Lock it before you edit"), "{body}");
 
-    // Query answers another user's lock; the anonymous token reads no `lorehub.users`, so the holder goes unnamed.
+    // Query answers another user's lock; `lorehub.publicUsers` names its holder, never by id.
     let resource = crate::lore::locks::resource(Bytes::from_static(b"main-id"), "hero.psd");
     let held = lore_wire::urc::lock::Lock {
         resource: Some(resource),
@@ -357,20 +356,224 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
         locked_at: None,
     };
     fake.state.lock().unwrap().locks = vec![held];
+    gateway.state.lock().unwrap().users = vec![serde_json::json!({ "id": "user-bob-0123", "handle": "Bob#0123" })];
     let (status, body) = page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
-        body.contains("lockbox other") && body.contains("<b>Locked</b>"),
+        body.contains("lockbox other") && body.contains("<b>Locked by Bob#0123</b>"),
         "{body}"
     );
-    assert!(
-        !body.contains("Locked by") && !body.contains("user-bob"),
-        "no id prefix: {body}"
-    );
+    assert!(!body.contains("user-bob"), "no id prefix: {body}");
+    assert_public_names(&gateway, SHARED, 0, "user-bob-0123", &route);
     assert!(
         !body.contains("/locks/release") && !body.contains("/locks/lock"),
         "{body}"
     );
+}
+
+/// The account-name calls (`lorehub.users` and `lorehub.publicUsers`) the gateway took.
+fn name_reads(gateway: &FakeGateway) -> Vec<Call> {
+    let calls = gateway.calls().into_iter();
+    calls.filter(|c| c.path.ends_with("/users")).collect()
+}
+
+/// The calls after the first `before` of [`name_reads`] are one `lorehub.publicUsers` call on `repository` for `id`
+/// alone, with the portal's API key and no bearer.
+fn assert_public_names(gateway: &FakeGateway, repository: &str, before: usize, id: &str, page: &str) {
+    let calls = name_reads(gateway).split_off(before);
+    assert_eq!(calls.len(), 1, "{page}: one name read: {calls:?}");
+    let call = &calls[0];
+    assert_eq!(
+        call.path,
+        format!("/lorehub/public/repositories/{repository}/users"),
+        "{page}"
+    );
+    assert_eq!(call.bearer, None, "{page}");
+    assert_eq!(
+        call.api_key.as_ref(),
+        crate::tests::complete().get(&config::API_KEY),
+        "{page}"
+    );
+    assert_eq!(call.body, serde_json::json!({ "ids": [id] }), "{page}");
+}
+
+/// [`authored`] in this file's lists, the user's own (`SHARED`) and the public (`SHARED`, `PUBLIC_ONLY`), with a
+/// branch `topic` forked from `main` at m0, its head m1.
+fn authored_public() -> FakeLore {
+    let fake = authored();
+    let mut state = fake.state.lock().unwrap();
+    state.repositories = vec![repository(SHARED, "shared-game")];
+    state.public = vec![
+        repository(SHARED, "shared-game"),
+        repository(PUBLIC_ONLY, "public-demo"),
+    ];
+    state.branches.push(Branch {
+        id: Bytes::from_static(b"topic-id"),
+        name: "topic".to_string(),
+        latest: sig("m1"),
+        stack: vec![lore_wire::lore::model::v1::BranchPoint {
+            branch_id: Bytes::from_static(b"main-id"),
+            revision_signature: sig("m0"),
+        }],
+        ..Default::default()
+    });
+    drop(state);
+    fake
+}
+
+/// The pages of repository `hex` that name a revision's author.
+fn authored_pages(hex_id: &str) -> [String; 5] {
+    [
+        format!("/r/{hex_id}/history"),
+        format!("/r/{hex_id}/rev/{}", hex(&sig("m1"))),
+        format!("/r/{hex_id}/branches"),
+        format!("/r/{hex_id}"),
+        format!("/r/{hex_id}/blob/guide.md"),
+    ]
+}
+
+fn marta() -> serde_json::Value {
+    serde_json::json!({ "id": MARTA, "handle": MARTA_HANDLE, "display_name": "Marta" })
+}
+
+#[tokio::test]
+async fn an_anonymous_visitors_pages_name_their_authors_through_lore_public_users() {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored_public();
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().users = vec![marta()];
+    for path in authored_pages(SHARED) {
+        let before = name_reads(&gateway).len();
+        let (status, body) = page(&app, &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(
+            body.contains(MARTA_HANDLE) && !body.contains(&MARTA[..8]),
+            "{path}: {body}"
+        );
+        assert!(!body.contains(STALE), "{path}: {body}");
+        assert_public_names(&gateway, SHARED, before, MARTA, &path);
+    }
+}
+
+#[tokio::test]
+async fn a_signed_in_user_with_no_grant_reads_names_through_lore_public_users_and_with_one_through_lore_users() {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored_public();
+    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().users = vec![marta()];
+    let compare = format!("/r/{PUBLIC_ONLY}/compare?base=main&head=topic");
+    for path in authored_pages(PUBLIC_ONLY).into_iter().chain([compare]) {
+        let before = name_reads(&gateway).len();
+        let (status, body) = page(&app, &path, Some(&session)).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(body.contains(MARTA_HANDLE), "{path}: {body}");
+        assert_public_names(&gateway, PUBLIC_ONLY, before, MARTA, &path);
+    }
+    // The user's own repository is opened with the user's token, so its names are lorehub.users'.
+    let before = name_reads(&gateway).len();
+    let (status, body) = page(&app, &format!("/r/{SHARED}/history"), Some(&session)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(MARTA_HANDLE), "{body}");
+    let calls = name_reads(&gateway).split_off(before);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].path, format!("/lorehub/repositories/{SHARED}/users"));
+    assert!(
+        calls[0].bearer.as_deref().is_some_and(|b| b.starts_with("Bearer ")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_lore_public_users_call_shows_unknown_user_and_marks_the_page_partial() {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored_public();
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    {
+        let mut state = gateway.state.lock().unwrap();
+        state.users = vec![marta()];
+        state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
+    }
+    let path = format!("/r/{SHARED}/history");
+    let (status, body) = page(&app, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        body.contains(crate::views::UNKNOWN_USER) && body.contains(STALE),
+        "{body}"
+    );
+    assert!(!body.contains(MARTA_HANDLE) && !body.contains(&MARTA[..8]), "{body}");
+    assert_public_names(&gateway, SHARED, 0, MARTA, &path);
+}
+
+#[tokio::test]
+async fn the_compare_page_sends_a_visitor_to_login_and_reads_no_names() {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored_public();
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().users = vec![marta()];
+    for repository in [SHARED, PUBLIC_ONLY] {
+        let path = format!("/r/{repository}/compare?base=main&head=topic");
+        let response = get(&app, &path, None).await;
+        assert!(response.status().is_redirection(), "{path}: {}", response.status());
+        assert!(
+            response.headers()[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("/login"),
+            "{path}"
+        );
+    }
+    assert!(name_reads(&gateway).is_empty(), "{:?}", name_reads(&gateway));
+}
+
+const BOB_ID: &str = "1b0b0000-0000-4000-8000-0000000000b0";
+const BOB_HANDLE: &str = "Bob#0001";
+const GHOST: &str = "9e9e9e9e-0000-4000-8000-00000000ghost";
+
+#[tokio::test]
+async fn each_handle_lore_public_users_answers_lands_on_its_own_author_and_an_unnamed_one_shows_unknown_user() {
+    let issuer = FakeIssuer::start().await;
+    let fake = authored_public();
+    {
+        let mut state = fake.state.lock().unwrap();
+        let mut listed = state.graph[&sig("m1").to_vec()].clone();
+        listed.id = sig("m2");
+        listed.parent_self = Some(sig("m1"));
+        listed.number = 2;
+        listed.commit_message = "commit m2".to_string();
+        listed.created_by = GHOST.to_string();
+        state.graph.insert(sig("m2").to_vec(), listed);
+        let mut revision = state.revisions[&sig("m1").to_vec()].clone();
+        revision.signature = sig("m2");
+        revision.number = 2;
+        revision.commit_message = "commit m2".to_string();
+        revision.created_by = GHOST.to_string();
+        state.revisions.insert(sig("m2").to_vec(), revision);
+        state.graph.get_mut(&sig("m0").to_vec()).unwrap().created_by = BOB_ID.to_string();
+        state.revisions.get_mut(&sig("m0").to_vec()).unwrap().created_by = BOB_ID.to_string();
+        state.branches[0].latest = sig("m2");
+    }
+    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    gateway.state.lock().unwrap().users = vec![
+        marta(),
+        serde_json::json!({ "id": BOB_ID, "handle": BOB_HANDLE, "display_name": "Bob" }),
+    ];
+    let (status, body) = page(&app, &format!("/r/{SHARED}/history"), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = name_reads(&gateway);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].body, serde_json::json!({ "ids": [BOB_ID, MARTA, GHOST] }));
+    let at = |text: &str| {
+        body.find(text)
+            .unwrap_or_else(|| panic!("{text} is not on the page: {body}"))
+    };
+    assert!(
+        at(crate::views::UNKNOWN_USER) < at(MARTA_HANDLE) && at(MARTA_HANDLE) < at(BOB_HANDLE),
+        "rows m2, m1, m0 name the ghost, Marta and Bob: {body}"
+    );
+    for id in [BOB_ID, MARTA, GHOST] {
+        assert!(!body.contains(&id[..8]), "{id}: {body}");
+    }
+    assert!(!body.contains(STALE), "{body}");
 }
 
 #[tokio::test]
@@ -538,115 +741,6 @@ async fn a_failing_public_list_gives_an_anonymous_visitor_its_error_page() {
     assert!(fake.seen().is_empty(), "{:?}", fake.seen());
 }
 
-fn listed(n: u8, public: bool) -> ListedRepository {
-    let id = RepositoryId([n; 16]);
-    ListedRepository {
-        id,
-        name: format!("r{n}"),
-        description: String::new(),
-        default_branch: "main".into(),
-        public,
-        actions: Vec::new(),
-        last_push_at: None,
-        last_push_handle: None,
-        locks: None,
-    }
-}
-
-#[test]
-fn merge_keeps_one_row_per_id_and_marks_each_public_row() {
-    let mut mine = Listing {
-        entries: vec![listed(1, false), listed(2, false)],
-        cut: false,
-    };
-    let public = Listing {
-        entries: vec![listed(2, false), listed(3, false), listed(3, false)],
-        cut: true,
-    };
-    merge(&mut mine, public);
-    let rows: Vec<_> = mine.entries.iter().map(|r| (r.id.0[0], r.public)).collect();
-    assert_eq!(rows, [(1, false), (2, true), (3, true)]);
-    assert!(mine.cut);
-}
-
-#[test]
-fn merge_fills_a_lore_list_rows_description_and_default_branch_from_the_public_row() {
-    let bare = |n: u8| ListedRepository {
-        description: String::new(),
-        default_branch: String::new(),
-        ..listed(n, false)
-    };
-    let mut mine = Listing {
-        entries: vec![bare(1), bare(2)],
-        cut: false,
-    };
-    let mut described = listed(2, false);
-    described.description = "the shared game".into();
-    merge(
-        &mut mine,
-        Listing {
-            entries: vec![described],
-            cut: false,
-        },
-    );
-    assert_eq!(
-        (mine.entries[0].default_branch.as_str(), mine.entries[0].public),
-        ("", false)
-    );
-    let shared = &mine.entries[1];
-    assert_eq!(
-        (
-            shared.description.as_str(),
-            shared.default_branch.as_str(),
-            shared.public
-        ),
-        ("the shared game", "main", true)
-    );
-}
-
-#[test]
-fn merge_fills_a_missing_last_push_and_lock_count_from_the_public_row() {
-    let mut pushed = listed(1, false);
-    pushed.last_push_at = Some("2026-12-01T00:00:00Z".into());
-    pushed.last_push_handle = Some("Mine#0001".into());
-    let mut mine = Listing {
-        entries: vec![pushed, listed(2, false)],
-        cut: false,
-    };
-    let mut public = listed(1, false);
-    public.last_push_at = Some("2026-12-09T00:00:00Z".into());
-    public.locks = Some(4);
-    let mut other = listed(2, false);
-    other.last_push_at = Some("2026-12-09T00:00:00Z".into());
-    other.last_push_handle = Some("Other#0002".into());
-    other.locks = Some(0);
-    merge(
-        &mut mine,
-        Listing {
-            entries: vec![public, other],
-            cut: false,
-        },
-    );
-    let kept = &mine.entries[0];
-    assert_eq!(
-        (
-            kept.last_push_at.as_deref(),
-            kept.last_push_handle.as_deref(),
-            kept.locks
-        ),
-        (Some("2026-12-01T00:00:00Z"), Some("Mine#0001"), Some(4))
-    );
-    let filled = &mine.entries[1];
-    assert_eq!(
-        (
-            filled.last_push_at.as_deref(),
-            filled.last_push_handle.as_deref(),
-            filled.locks
-        ),
-        (Some("2026-12-09T00:00:00Z"), Some("Other#0002"), Some(0))
-    );
-}
-
 #[tokio::test]
 async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
     let issuer = FakeIssuer::start().await;
@@ -770,6 +864,7 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
         ),
         "{reads:?}"
     );
+    assert_public_names(&gateway, SHARED, 0, "user-9", "the locks page");
     // The Mine filter asked for by a visitor is the All page.
     let (status, mine) = page(&app, &format!("/r/{SHARED}/locks?filter=mine"), None).await;
     assert_eq!(status, StatusCode::OK, "{mine}");

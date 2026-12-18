@@ -6,7 +6,7 @@
 //! writes `POST /lorehub/repositories/{id}/members`, `.../members/change` and `.../members/remove`
 //! (`lorehub.addMember`, `lorehub.changeMember`, `lorehub.removeMember`), `.../protect` (`lorehub.protect`),
 //! `.../visibility` (`lorehub.setVisibility`), `.../locks/list` (`lorehub.locks`) and
-//! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`), `POST /lorehub/activity`
+//! `POST /lorehub/public/repositories/{id}/locks/list` (`lorehub.publicLocks`), `POST /lorehub/my-locks/list` (`lorehub.myLocks`), `.../users` (`lorehub.users`) and `POST /lorehub/public/repositories/{id}/users` (`lorehub.publicUsers`), `POST /lorehub/activity`
 //! (`lorehub.activity`), `POST /lorehub/pins/list` (`lorehub.pinned`), `.../pin` and `.../unpin` (`lorehub.pin`,
 //! `lorehub.unpin`), the review ops (`review`, `review_revisions`), the inbox ops (`inbox`) and the five agent account ops (`accounts`). It records each call's method, path, `X-Api-Key`, bearer and body, and can answer every
 //! call, or only the writes, with one status instead. A call no route takes is recorded too and answered 404.
@@ -98,9 +98,10 @@ pub(crate) struct State {
     pub(crate) my_locks_delay: Option<std::time::Duration>,
     /// When set, `my_locks_delay` spares the shell's `lorehub.myLocks` count, so a page's own locks read is slow alone.
     pub(crate) my_locks_delay_spares_shell: bool,
-    /// The accounts `lorehub.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names.
+    /// The accounts `lorehub.users` knows (`id`, `handle`, `display_name`); it answers those whose `id` the request names,
+    /// `lorehub.publicUsers` their handles.
     pub(crate) users: Vec<serde_json::Value>,
-    /// `lorehub.users` answers this status, with `body` as its text.
+    /// `lorehub.users` and `lorehub.publicUsers` answer this status, with `body` as its text.
     pub(crate) users_status: Option<(StatusCode, String)>,
     /// The rows `lorehub.activity` pages (`lorehubapi::ActivityEvent` objects), newest first.
     pub(crate) activity: Vec<serde_json::Value>,
@@ -175,6 +176,7 @@ impl FakeGateway {
             .route("/lorehub/repositories/{id}/locks/list", post(locks))
             .route("/lorehub/repositories/{id}/users", post(users))
             .route("/lorehub/public/repositories/{id}/locks/list", post(public_locks))
+            .route("/lorehub/public/repositories/{id}/users", post(public_users))
             .route("/lorehub/my-locks/list", post(my_locks))
             .route("/lorehub/activity", post(activity))
             .route("/lorehub/pins/list", post(pinned))
@@ -357,6 +359,30 @@ async fn users(
         .cloned()
         .collect();
     Json(serde_json::json!({ "users": users })).into_response()
+}
+
+/// `lorehub.publicUsers`: the handle in `users` of each id the request's `ids` names, in order, "" for an id none has;
+/// or `users_status`, as `lorehub.users`.
+async fn public_users(
+    Extract(fake): Extract<FakeGateway>,
+    Path(id): Path<String>,
+    head: Head,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let status = record(&fake, format!("/lorehub/public/repositories/{id}/users"), &head, &body);
+    let state = fake.state.lock().unwrap();
+    if let Some((status, text)) = status.or(state.users_status.clone()) {
+        return (status, text).into_response();
+    }
+    let asked = body["ids"].as_array().cloned().unwrap_or_default();
+    let handle = |id: &serde_json::Value| {
+        let user = state.users.iter().find(|user| user["id"] == *id);
+        user.and_then(|user| user["handle"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let handles: Vec<String> = asked.iter().map(handle).collect();
+    Json(serde_json::json!({ "handles": handles })).into_response()
 }
 
 /// The rows of `locks` on the branch the request `body` names; every row for an empty or missing branch.

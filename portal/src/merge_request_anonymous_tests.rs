@@ -84,7 +84,7 @@ fn lore() -> FakeLore {
         let revision = ListedRevision {
             id: sig(n),
             commit_message: format!("Change {n}"),
-            created_by: BOB_HANDLE.to_string(),
+            created_by: BOB.to_string(),
             number: u64::from(n),
             parent_self: (n > 1).then(|| sig(n - 1)),
             ..Default::default()
@@ -123,6 +123,7 @@ async fn visit(anonymous: bool) -> Visit {
     let gateway = FakeGateway::over(&fake);
     let (shared, private, denied) = {
         let mut state = gateway.state.lock().unwrap();
+        state.users = vec![json!({ "id": BOB, "handle": BOB_HANDLE, "display_name": "Bob" })];
         let reviews = &mut state.reviews;
         reviews.caller_id = USER_ID.to_string();
         reviews.users = vec![
@@ -464,6 +465,23 @@ async fn a_visitor_reads_the_revisions_and_files_pages_through_the_public_ops() 
         );
         assert!(!calls.iter().any(|(p, _)| is_viewed_read(p)), "{tab}: {calls:?}");
     }
+    assert_public_names(&v, SHARED);
+}
+
+/// The page's account names are one `lorehub.publicUsers` call on `repository` for `BOB`, the API key alone.
+fn assert_public_names(v: &Visit, repository: &str) {
+    let calls: Vec<_> = v
+        .gateway
+        .calls()
+        .into_iter()
+        .filter(|c| c.path.ends_with("/users"))
+        .collect();
+    assert_eq!(calls.len(), 1, "the revisions tab's one name read: {calls:?}");
+    let call = &calls[0];
+    assert_eq!(call.path, format!("/lorehub/public/repositories/{repository}/users"));
+    assert_eq!(call.bearer, None);
+    assert_eq!(call.api_key.as_ref(), crate::tests::complete().get(&config::API_KEY));
+    assert_eq!(call.body, json!({ "ids": [BOB] }));
 }
 
 #[tokio::test]
@@ -492,6 +510,8 @@ async fn a_user_without_a_grant_gets_the_files_page_with_no_viewed_read_and_no_f
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_visitor_page(&body, true);
+    assert!(body.contains(BOB_HANDLE), "{body}");
+    assert_public_names(&v, REPO_DENIED);
 }
 
 #[tokio::test]

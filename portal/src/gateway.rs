@@ -2,7 +2,7 @@
 //! `api/review/api/src/lib.rs` `review.User` in [`review`]), the inbox ops ([`inbox`]) and the agent account ops
 //! ([`accounts`]): JSON over HTTP to the gateway's front door, every op a `POST` with its arguments in the body but
 //! `accounts.listAgents`, a `GET` with none, each sent once and never retried.
-//! Each call carries the portal's API key as `X-Api-Key` and, but for `lorehub.publicList` and `lorehub.publicLocks`, the signed-in
+//! Each call carries the portal's API key as `X-Api-Key` and, but for `lorehub.publicList`, `lorehub.publicLocks` and `lorehub.publicUsers`, the signed-in
 //! user's access token as its bearer; neither ever reaches a log or an error's text. An answer's status maps to an [`OpError`].
 
 use std::collections::HashMap;
@@ -233,6 +233,12 @@ pub(crate) struct Account {
 #[derive(Deserialize)]
 struct Accounts {
     users: Vec<Account>,
+}
+
+/// The answer of `lorehub.publicUsers` (`lorehubapi::PublicUserHandles`).
+#[derive(Deserialize)]
+struct PublicHandles {
+    handles: Vec<String>,
 }
 
 /// The `limit` of one `lorehub.locks` page: the op's own clamp.
@@ -518,6 +524,14 @@ impl Gateway {
             .call(&path, Some(bearer), &serde_json::json!({ "ids": ids }))
             .await?;
         Ok(accounts.users)
+    }
+
+    /// The handles of the users `ids` (at most 256) on repository `id` (`lorehub.publicUsers`), the API key alone: one
+    /// per id in the order sent, "" for an id no account has. NotFound when the repository is not public.
+    pub(crate) async fn public_users(&self, id: &RepositoryId, ids: &[&str]) -> Result<Vec<String>, OpError> {
+        let path = format!("lorehub/public/repositories/{}/users", id.hex());
+        let handles: PublicHandles = self.call(&path, None, &serde_json::json!({ "ids": ids })).await?;
+        Ok(handles.handles)
     }
 
     /// The page after `cursor` (empty: the first) of the locks the user whose access token is `bearer` holds, in
