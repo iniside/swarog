@@ -36,6 +36,7 @@ mod merge_request_timeline;
 mod notifications_pages;
 mod pages;
 mod pages_branches;
+mod pages_file;
 mod pages_history;
 mod pin_pages;
 mod profile_pages;

@@ -830,6 +830,9 @@ mod author_tests;
 #[path = "browse_branch_tests.rs"]
 mod branch_tests;
 #[cfg(test)]
+#[path = "browse_committer_tests.rs"]
+mod committer_tests;
+#[cfg(test)]
 #[path = "browse_counts_tests.rs"]
 mod counts_tests;
 #[cfg(test)]

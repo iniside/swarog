@@ -18,8 +18,8 @@ use tower::ServiceExt as _;
 
 use crate::auth::Timeouts;
 use crate::config;
-use crate::fake_gateway::FakeGateway;
-use crate::fake_issuer::{FakeIssuer, HANDLE, USER_ID};
+use crate::fake_gateway::{Call, FakeGateway};
+use crate::fake_issuer::{FakeIssuer, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, USER_ID};
 use crate::lore::fake_lore::FakeLore;
 use crate::lore::SCAN_BOUND;
 use crate::session::{random_token, Login, Session, SESSION_COOKIE};
@@ -334,4 +334,126 @@ pub(crate) fn pinnable() -> FakeLore {
 /// The methods of the calls `fake` took, in order.
 pub(crate) fn methods(fake: &FakeLore) -> Vec<&'static str> {
     fake.seen().into_iter().map(|seen| seen.method).collect()
+}
+
+/// Public, not in the user's list: the user's exchange for it is `access_denied`.
+pub(crate) const PUBLIC_ONLY: &str = REPO_DENIED;
+
+/// Public, and in the signed-in user's list.
+pub(crate) const SHARED: &str = "0123456789abcdef0123456789abcdef";
+
+pub(crate) fn repository(hex: &str, name: &str) -> Repository {
+    let id: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
+    let default_branch_name = "main".to_string();
+    Repository {
+        id: Bytes::from(id),
+        name: name.to_string(),
+        default_branch_name,
+        ..Default::default()
+    }
+}
+
+/// The portal over `issuer` and `fake`, with the anonymous client when `anonymous`, the cookie of
+/// a session signed in there, and the gateway over `fake`.
+pub(crate) async fn anonymous_portal(
+    issuer: &FakeIssuer,
+    fake: &FakeLore,
+    anonymous: bool,
+) -> (Router, Arc<Portal>, String, FakeGateway) {
+    issuer.set_public(&[SHARED, PUBLIC_ONLY]);
+    let addr = fake.serve(None).await;
+    let fake_gateway = FakeGateway::over(fake);
+    let gateway = fake_gateway.serve().await;
+    let mut vars = crate::tests::complete();
+    vars.insert(config::ISSUER, issuer.issuer.to_string());
+    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
+    vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
+    if anonymous {
+        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
+        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
+    }
+    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
+    let now = Instant::now();
+    let expires = now + Duration::from_secs(900);
+    let login = Login {
+        access_token: issuer.mint_login(),
+        refresh_token: None,
+        expires,
+    };
+    let id = random_token();
+    portal.sessions.insert(
+        id.clone(),
+        Session::new(USER_ID.to_string(), HANDLE.to_string(), login),
+        expires,
+        now,
+    );
+    let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
+    (app, portal, id, fake_gateway)
+}
+
+pub(crate) async fn anonymous_get(app: &Router, path: &str, session: Option<&str>) -> Response {
+    let mut request = Request::get(path);
+    if let Some(session) = session {
+        request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
+    }
+    app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
+}
+
+pub(crate) async fn anonymous_page(app: &Router, path: &str, session: Option<&str>) -> (StatusCode, String) {
+    let response = anonymous_get(app, path, session).await;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// The account-name calls (`lorehub.users` and `lorehub.publicUsers`) the gateway took.
+pub(crate) fn name_reads(gateway: &FakeGateway) -> Vec<Call> {
+    let calls = gateway.calls().into_iter();
+    calls.filter(|c| c.path.ends_with("/users")).collect()
+}
+
+/// The calls after the first `before` of [`name_reads`] are one `lorehub.publicUsers` call on `repository` for `id`
+/// alone, with the portal's API key and no bearer.
+pub(crate) fn assert_public_names(gateway: &FakeGateway, repository: &str, before: usize, id: &str, page: &str) {
+    let calls = name_reads(gateway).split_off(before);
+    assert_eq!(calls.len(), 1, "{page}: one name read: {calls:?}");
+    let call = &calls[0];
+    assert_eq!(
+        call.path,
+        format!("/lorehub/public/repositories/{repository}/users"),
+        "{page}"
+    );
+    assert_eq!(call.bearer, None, "{page}");
+    assert_eq!(
+        call.api_key.as_ref(),
+        crate::tests::complete().get(&config::API_KEY),
+        "{page}"
+    );
+    assert_eq!(call.body, serde_json::json!({ "ids": [id] }), "{page}");
+}
+
+/// [`authored`] in this file's lists, the user's own (`SHARED`) and the public (`SHARED`, `PUBLIC_ONLY`), with a
+/// branch `topic` forked from `main` at m0, its head m1.
+pub(crate) fn authored_public() -> FakeLore {
+    let fake = authored();
+    let mut state = fake.state.lock().unwrap();
+    state.repositories = vec![repository(SHARED, "shared-game")];
+    state.public = vec![
+        repository(SHARED, "shared-game"),
+        repository(PUBLIC_ONLY, "public-demo"),
+    ];
+    state.branches.push(Branch {
+        id: Bytes::from_static(b"topic-id"),
+        name: "topic".to_string(),
+        latest: sig("m1"),
+        stack: vec![lore_wire::lore::model::v1::BranchPoint {
+            branch_id: Bytes::from_static(b"main-id"),
+            revision_signature: sig("m0"),
+        }],
+        ..Default::default()
+    });
+    drop(state);
+    fake
 }

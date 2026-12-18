@@ -5,55 +5,30 @@
 //! cached anonymous token; the file page's lock read with `lorehub.publicLocks` and the account names read with
 //! `lorehub.publicUsers` when the page holds the anonymous token.
 
-use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::body::{to_bytes, Body};
-use axum::extract::connect_info::MockConnectInfo;
+use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
-use axum::response::Response;
-use axum::Router;
-use lore_wire::lore::model::v1::{Address, Branch, Fragment, Repository};
+use lore_wire::lore::model::v1::{Address, Branch, Fragment};
 use lore_wire::lore::thin_client::v1::revision_tree_response::Payload;
 use lore_wire::lore::thin_client::v1::{NodeType, RevisionTreeResponse, TreeNode};
 use tonic::codegen::Bytes;
 use tower::ServiceExt as _;
 
 use crate::auth::public::{self, PUBLIC_TTL};
-use crate::auth::Timeouts;
-use crate::browse_pages::tests::{authored, hex, sig, MARTA, MARTA_HANDLE, STALE};
-use crate::config;
-use crate::fake_gateway::{Call, FakeGateway};
-use crate::fake_issuer::{
-    FakeIssuer, Faults, HANDLE, PUBLIC_CLIENT_ID, PUBLIC_CLIENT_SECRET, REPO_DENIED, REPO_TOKEN_PREFIX, USER_ID,
+use crate::browse_pages::tests::{
+    anonymous_get, anonymous_page, anonymous_portal, assert_public_names, authored_public, hex, name_reads, repository,
+    sig, MARTA, MARTA_HANDLE, PUBLIC_ONLY, SHARED, STALE,
 };
+use crate::fake_gateway::{Call, FakeGateway};
+use crate::fake_issuer::{FakeIssuer, Faults, REPO_TOKEN_PREFIX};
 use crate::limiter::LOGIN_BURST;
 use crate::lore::fake_lore::FakeLore;
-use crate::session::{random_token, Login, Session, SESSION_COOKIE};
-use crate::{router, Portal};
 
-/// Public, and in the signed-in user's list.
-const SHARED: &str = "0123456789abcdef0123456789abcdef";
 /// Private: only in the signed-in user's list.
 const PRIVATE: &str = "fedcba9876543210fedcba9876543210";
-/// Public, not in the user's list: the user's exchange for it is `access_denied`.
-const PUBLIC_ONLY: &str = REPO_DENIED;
 /// In no list.
 const UNKNOWN: &str = "abababababababababababababababab";
-
-fn repository(hex: &str, name: &str) -> Repository {
-    let id: Vec<u8> = (0..16)
-        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
-        .collect();
-    let default_branch_name = "main".to_string();
-    Repository {
-        id: Bytes::from(id),
-        name: name.to_string(),
-        default_branch_name,
-        ..Default::default()
-    }
-}
 
 /// The user lists `SHARED` and `PRIVATE`; `lorehub.publicList` lists `SHARED` and `PUBLIC_ONLY`.
 fn lore() -> FakeLore {
@@ -75,55 +50,6 @@ fn lore() -> FakeLore {
     fake
 }
 
-/// The portal over `issuer` and `fake`, with the anonymous client when `anonymous`, the cookie of
-/// a session signed in there, and the gateway over `fake`.
-async fn portal(issuer: &FakeIssuer, fake: &FakeLore, anonymous: bool) -> (Router, Arc<Portal>, String, FakeGateway) {
-    issuer.set_public(&[SHARED, PUBLIC_ONLY]);
-    let addr = fake.serve(None).await;
-    let fake_gateway = FakeGateway::over(fake);
-    let gateway = fake_gateway.serve().await;
-    let mut vars = crate::tests::complete();
-    vars.insert(config::ISSUER, issuer.issuer.to_string());
-    vars.insert(config::LORE_GRPC_URL, format!("http://{addr}"));
-    vars.insert(config::GATEWAY_URL, format!("http://{gateway}"));
-    if anonymous {
-        vars.insert(config::PUBLIC_CLIENT_ID, PUBLIC_CLIENT_ID.to_string());
-        vars.insert(config::PUBLIC_CLIENT_SECRET, PUBLIC_CLIENT_SECRET.to_string());
-    }
-    let portal = Arc::new(Portal::new(crate::tests::load(&vars).unwrap(), Timeouts::DEFAULT).unwrap());
-    let now = Instant::now();
-    let expires = now + Duration::from_secs(900);
-    let login = Login {
-        access_token: issuer.mint_login(),
-        refresh_token: None,
-        expires,
-    };
-    let id = random_token();
-    portal.sessions.insert(
-        id.clone(),
-        Session::new(USER_ID.to_string(), HANDLE.to_string(), login),
-        expires,
-        now,
-    );
-    let app = router(portal.clone()).layer(MockConnectInfo(SocketAddr::from(([192, 0, 2, 1], 40000))));
-    (app, portal, id, fake_gateway)
-}
-
-async fn get(app: &Router, path: &str, session: Option<&str>) -> Response {
-    let mut request = Request::get(path);
-    if let Some(session) = session {
-        request = request.header(header::COOKIE, format!("{SESSION_COOKIE}={session}"));
-    }
-    app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap()
-}
-
-async fn page(app: &Router, path: &str, session: Option<&str>) -> (StatusCode, String) {
-    let response = get(app, path, session).await;
-    let status = response.status();
-    let body = to_bytes(response.into_body(), 1 << 22).await.unwrap();
-    (status, String::from_utf8(body.to_vec()).unwrap())
-}
-
 /// The bearers of every call of `method` the fake took.
 fn bearers(fake: &FakeLore, method: &str) -> Vec<String> {
     fake.seen()
@@ -137,8 +63,8 @@ fn bearers(fake: &FakeLore, method: &str) -> Vec<String> {
 async fn an_anonymous_visitor_lists_only_the_public_repositories() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/repositories", None).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("public-demo"), "{body}");
     assert!(!body.contains("private-tools"), "{body}");
@@ -168,8 +94,8 @@ async fn an_anonymous_visitor_lists_only_the_public_repositories() {
 async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_guards_the_anchor() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/repositories", None).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains(r#"<a class="btn primary" href="/login">Sign in</a>"#),
@@ -183,9 +109,9 @@ async fn a_signed_out_page_renders_sign_in_without_an_account_menu_and_boot_js_g
 async fn an_empty_public_list_lists_nothing_to_a_visitor() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
     fake.state.lock().unwrap().public.clear();
-    let (status, body) = page(&app, "/repositories", None).await;
+    let (status, body) = anonymous_page(&app, "/repositories", None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         !body.contains("shared-game") && !body.contains("private-tools"),
@@ -199,8 +125,8 @@ async fn an_anonymous_visitor_reads_a_public_repository_with_the_anonymous_token
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, &format!("/r/{SHARED}"), None).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains("hero.psd"),
@@ -287,9 +213,9 @@ async fn without_query_an_anonymous_file_page_reads_its_lock_through_lore_public
     let fake = lore();
     with_binary_file(&fake);
     fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().locks = vec![hero_lock(SHARED)];
-    let (status, body) = page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}/blob/hero.psd"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
     assert_eq!(
@@ -305,9 +231,9 @@ async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_rea
     let fake = lore();
     with_binary_file(&fake);
     fake.state.lock().unwrap().refuse_method = Some(("Query", tonic::Code::Unavailable));
-    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, session, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().locks = vec![hero_lock(PUBLIC_ONLY)];
-    let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{PUBLIC_ONLY}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("Locked by marta.k"), "{body}");
     assert_eq!(
@@ -316,7 +242,7 @@ async fn without_query_a_signed_in_file_page_opened_with_the_anonymous_token_rea
     );
 
     // A repository the user holds is opened with the user's own token, so its lock is lorehub.locks'.
-    let (status, _) = page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
+    let (status, _) = anonymous_page(&app, &format!("/r/{PRIVATE}/blob/hero.psd"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
     let reads = lock_reads(&gateway);
     let bearer = reads
@@ -338,9 +264,9 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     let route = format!("/r/{SHARED}/blob/hero.psd");
-    let (status, body) = page(&app, &route, None).await;
+    let (status, body) = anonymous_page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains("Not locked") && !body.contains("/locks/lock") && !body.contains("read access"),
@@ -357,7 +283,7 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
     };
     fake.state.lock().unwrap().locks = vec![held];
     gateway.state.lock().unwrap().users = vec![serde_json::json!({ "id": "user-bob-0123", "handle": "Bob#0123" })];
-    let (status, body) = page(&app, &route, None).await;
+    let (status, body) = anonymous_page(&app, &route, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains("lockbox other") && body.contains("<b>Locked by Bob#0123</b>"),
@@ -369,56 +295,6 @@ async fn an_anonymous_file_page_offers_no_lock_form_and_never_names_a_holder_by_
         !body.contains("/locks/release") && !body.contains("/locks/lock"),
         "{body}"
     );
-}
-
-/// The account-name calls (`lorehub.users` and `lorehub.publicUsers`) the gateway took.
-fn name_reads(gateway: &FakeGateway) -> Vec<Call> {
-    let calls = gateway.calls().into_iter();
-    calls.filter(|c| c.path.ends_with("/users")).collect()
-}
-
-/// The calls after the first `before` of [`name_reads`] are one `lorehub.publicUsers` call on `repository` for `id`
-/// alone, with the portal's API key and no bearer.
-fn assert_public_names(gateway: &FakeGateway, repository: &str, before: usize, id: &str, page: &str) {
-    let calls = name_reads(gateway).split_off(before);
-    assert_eq!(calls.len(), 1, "{page}: one name read: {calls:?}");
-    let call = &calls[0];
-    assert_eq!(
-        call.path,
-        format!("/lorehub/public/repositories/{repository}/users"),
-        "{page}"
-    );
-    assert_eq!(call.bearer, None, "{page}");
-    assert_eq!(
-        call.api_key.as_ref(),
-        crate::tests::complete().get(&config::API_KEY),
-        "{page}"
-    );
-    assert_eq!(call.body, serde_json::json!({ "ids": [id] }), "{page}");
-}
-
-/// [`authored`] in this file's lists, the user's own (`SHARED`) and the public (`SHARED`, `PUBLIC_ONLY`), with a
-/// branch `topic` forked from `main` at m0, its head m1.
-fn authored_public() -> FakeLore {
-    let fake = authored();
-    let mut state = fake.state.lock().unwrap();
-    state.repositories = vec![repository(SHARED, "shared-game")];
-    state.public = vec![
-        repository(SHARED, "shared-game"),
-        repository(PUBLIC_ONLY, "public-demo"),
-    ];
-    state.branches.push(Branch {
-        id: Bytes::from_static(b"topic-id"),
-        name: "topic".to_string(),
-        latest: sig("m1"),
-        stack: vec![lore_wire::lore::model::v1::BranchPoint {
-            branch_id: Bytes::from_static(b"main-id"),
-            revision_signature: sig("m0"),
-        }],
-        ..Default::default()
-    });
-    drop(state);
-    fake
 }
 
 /// The pages of repository `hex` that name a revision's author.
@@ -440,11 +316,11 @@ fn marta() -> serde_json::Value {
 async fn an_anonymous_visitors_pages_name_their_authors_through_lore_public_users() {
     let issuer = FakeIssuer::start().await;
     let fake = authored_public();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().users = vec![marta()];
     for path in authored_pages(SHARED) {
         let before = name_reads(&gateway).len();
-        let (status, body) = page(&app, &path, None).await;
+        let (status, body) = anonymous_page(&app, &path, None).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         assert!(
             body.contains(MARTA_HANDLE) && !body.contains(&MARTA[..8]),
@@ -459,19 +335,19 @@ async fn an_anonymous_visitors_pages_name_their_authors_through_lore_public_user
 async fn a_signed_in_user_with_no_grant_reads_names_through_lore_public_users_and_with_one_through_lore_users() {
     let issuer = FakeIssuer::start().await;
     let fake = authored_public();
-    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, session, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().users = vec![marta()];
     let compare = format!("/r/{PUBLIC_ONLY}/compare?base=main&head=topic");
     for path in authored_pages(PUBLIC_ONLY).into_iter().chain([compare]) {
         let before = name_reads(&gateway).len();
-        let (status, body) = page(&app, &path, Some(&session)).await;
+        let (status, body) = anonymous_page(&app, &path, Some(&session)).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         assert!(body.contains(MARTA_HANDLE), "{path}: {body}");
         assert_public_names(&gateway, PUBLIC_ONLY, before, MARTA, &path);
     }
     // The user's own repository is opened with the user's token, so its names are lorehub.users'.
     let before = name_reads(&gateway).len();
-    let (status, body) = page(&app, &format!("/r/{SHARED}/history"), Some(&session)).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}/history"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains(MARTA_HANDLE), "{body}");
     let calls = name_reads(&gateway).split_off(before);
@@ -487,14 +363,14 @@ async fn a_signed_in_user_with_no_grant_reads_names_through_lore_public_users_an
 async fn a_failed_lore_public_users_call_shows_unknown_user_and_marks_the_page_partial() {
     let issuer = FakeIssuer::start().await;
     let fake = authored_public();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     {
         let mut state = gateway.state.lock().unwrap();
         state.users = vec![marta()];
         state.users_status = Some((StatusCode::SERVICE_UNAVAILABLE, "down".to_string()));
     }
     let path = format!("/r/{SHARED}/history");
-    let (status, body) = page(&app, &path, None).await;
+    let (status, body) = anonymous_page(&app, &path, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains(crate::views::UNKNOWN_USER) && body.contains(STALE),
@@ -508,11 +384,11 @@ async fn a_failed_lore_public_users_call_shows_unknown_user_and_marks_the_page_p
 async fn the_compare_page_sends_a_visitor_to_login_and_reads_no_names() {
     let issuer = FakeIssuer::start().await;
     let fake = authored_public();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().users = vec![marta()];
     for repository in [SHARED, PUBLIC_ONLY] {
         let path = format!("/r/{repository}/compare?base=main&head=topic");
-        let response = get(&app, &path, None).await;
+        let response = anonymous_get(&app, &path, None).await;
         assert!(response.status().is_redirection(), "{path}: {}", response.status());
         assert!(
             response.headers()[header::LOCATION]
@@ -552,12 +428,12 @@ async fn each_handle_lore_public_users_answers_lands_on_its_own_author_and_an_un
         state.revisions.get_mut(&sig("m0").to_vec()).unwrap().created_by = BOB_ID.to_string();
         state.branches[0].latest = sig("m2");
     }
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().users = vec![
         marta(),
         serde_json::json!({ "id": BOB_ID, "handle": BOB_HANDLE, "display_name": "Bob" }),
     ];
-    let (status, body) = page(&app, &format!("/r/{SHARED}/history"), None).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}/history"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let calls = name_reads(&gateway);
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -580,9 +456,9 @@ async fn each_handle_lore_public_users_answers_lands_on_its_own_author_and_an_un
 async fn an_anonymous_visitor_gets_one_not_found_page_for_a_private_and_an_unknown_repository() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
-    let (private_status, private) = page(&app, &format!("/r/{PRIVATE}"), None).await;
-    let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}"), None).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
+    let (private_status, private) = anonymous_page(&app, &format!("/r/{PRIVATE}"), None).await;
+    let (unknown_status, unknown) = anonymous_page(&app, &format!("/r/{UNKNOWN}"), None).await;
     assert_eq!(
         (private_status, unknown_status),
         (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
@@ -597,8 +473,8 @@ async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_t
     let issuer = FakeIssuer::start().await;
     let fake = lore();
     with_binary_file(&fake);
-    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
+    let (app, _, session, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(
         body.contains("hero.psd"),
@@ -622,7 +498,7 @@ async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_t
                 .all(|b| b.starts_with(&format!("Bearer {REPO_TOKEN_PREFIX}")))
     );
     // A repository the user holds is read with the user's own token.
-    let (status, _) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
+    let (status, _) = anonymous_page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK);
     let read = bearers(&fake, "BranchList");
     assert!(!read.last().unwrap().contains("anon-"), "{read:?}");
@@ -632,8 +508,8 @@ async fn a_signed_in_user_reads_a_public_repository_they_hold_no_grant_on_with_t
 async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, session, _) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/repositories", Some(&session)).await;
+    let (app, _, session, _) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body.matches(">shared-game<").count(), 1, "{body}");
     for name in ["shared-game", "private-tools", "public-demo"] {
@@ -645,8 +521,8 @@ async fn a_signed_in_list_merges_the_public_one_with_one_row_per_repository() {
 async fn a_public_only_row_a_signed_in_user_cannot_read_shows_no_open_count() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
-    let (status, body) = page(&app, "/repositories", Some(&session)).await;
+    let (app, _, session, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    let (status, body) = anonymous_page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // The Open merge requests cell of each row, the cell before Locks, by repository name.
     let rows = body.split("<tbody>").nth(1).unwrap().split("</tbody>").next().unwrap();
@@ -694,9 +570,9 @@ async fn a_public_only_row_a_signed_in_user_cannot_read_shows_no_open_count() {
 async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_repositories() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, session, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, session, gateway) = anonymous_portal(&issuer, &fake, true).await;
     gateway.state.lock().unwrap().public_status = Some((StatusCode::SERVICE_UNAVAILABLE, String::new()));
-    let (status, body) = page(&app, "/repositories", Some(&session)).await;
+    let (status, body) = anonymous_page(&app, "/repositories", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("shared-game") && body.contains("private-tools"), "{body}");
     assert!(!body.contains("public-demo"), "{body}");
@@ -711,7 +587,7 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
         paths.contains(&"/lorehub/public/repositories/list".to_string()),
         "{paths:?}"
     );
-    let (status, body) = page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{PRIVATE}"), Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let read = bearers(&fake, "BranchList");
     assert!(
@@ -719,7 +595,7 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
         "{read:?}"
     );
     // A public repository the user holds no grant on is not in the list: not found, as before.
-    let (status, _) = page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
+    let (status, _) = anonymous_page(&app, &format!("/r/{PUBLIC_ONLY}"), Some(&session)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -727,14 +603,14 @@ async fn a_failing_public_list_leaves_a_signed_in_user_their_own_list_and_reposi
 async fn a_failing_public_list_gives_an_anonymous_visitor_its_error_page() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     // An unavailable gateway is the retry page, as an unavailable loreserver was; any other failure the error page.
     for (answer, shown) in [
         (StatusCode::SERVICE_UNAVAILABLE, StatusCode::SERVICE_UNAVAILABLE),
         (StatusCode::INTERNAL_SERVER_ERROR, StatusCode::INTERNAL_SERVER_ERROR),
     ] {
         gateway.state.lock().unwrap().public_status = Some((answer, String::new()));
-        let (status, body) = page(&app, "/repositories", None).await;
+        let (status, body) = anonymous_page(&app, "/repositories", None).await;
         assert_eq!(status, shown, "{body}");
         assert!(!body.contains("shared-game"), "{body}");
     }
@@ -745,9 +621,9 @@ async fn a_failing_public_list_gives_an_anonymous_visitor_its_error_page() {
 async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, false).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, false).await;
     for path in ["/".to_string(), "/repositories".to_string(), format!("/r/{SHARED}")] {
-        let response = get(&app, &path, None).await;
+        let response = anonymous_get(&app, &path, None).await;
         assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
         let location = response.headers()[header::LOCATION].to_str().unwrap();
         assert!(location.starts_with("/login?next="), "{path}: {location}");
@@ -760,16 +636,19 @@ async fn with_no_anonymous_client_a_visitor_without_a_session_goes_to_login() {
 async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, session, _) = portal(&issuer, &fake, true).await;
+    let (app, _, session, _) = anonymous_portal(&issuer, &fake, true).await;
     for _ in 0..LOGIN_BURST {
-        assert_eq!(get(&app, "/repositories", None).await.status(), StatusCode::OK);
+        assert_eq!(
+            anonymous_get(&app, "/repositories", None).await.status(),
+            StatusCode::OK
+        );
     }
-    let over = get(&app, "/repositories", None).await;
+    let over = anonymous_get(&app, "/repositories", None).await;
     assert_eq!(over.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(over.headers()[header::RETRY_AFTER], "1");
     // A session is not limited, and the sign-in limit is its own.
     assert_eq!(
-        get(&app, "/repositories", Some(&session)).await.status(),
+        anonymous_get(&app, "/repositories", Some(&session)).await.status(),
         StatusCode::OK
     );
     let sign_in = Request::post("/login")
@@ -786,7 +665,7 @@ async fn an_anonymous_visitor_over_the_limit_gets_429_and_can_still_sign_in() {
 async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (_, portal, _, _) = portal(&issuer, &fake, true).await;
+    let (_, portal, _, _) = anonymous_portal(&issuer, &fake, true).await;
     assert_eq!(PUBLIC_TTL, Duration::from_secs(60));
     let now = Instant::now();
     let first = public::repo_token(&portal, SHARED, now).await.unwrap();
@@ -822,11 +701,11 @@ async fn an_anonymous_token_lives_at_most_60_seconds_and_never_past_its_expiry()
 #[tokio::test]
 async fn a_visitor_at_home_goes_to_the_repositories_list_and_a_signed_in_user_stays() {
     let issuer = FakeIssuer::start().await;
-    let (app, _portal, session, _gateway) = portal(&issuer, &lore(), true).await;
-    let response = get(&app, "/", None).await;
+    let (app, _portal, session, _gateway) = anonymous_portal(&issuer, &lore(), true).await;
+    let response = anonymous_get(&app, "/", None).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[header::LOCATION], "/repositories");
-    let (status, body) = page(&app, "/", Some(&session)).await;
+    let (status, body) = anonymous_page(&app, "/", Some(&session)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("<h1>Home</h1>"), "{body}");
 }
@@ -841,11 +720,11 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
         owner: "user-9".to_string(),
         locked_at: None,
     }];
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
     let mut held = hero_lock(SHARED);
     held["owner_id"] = serde_json::json!("");
     gateway.state.lock().unwrap().locks = vec![held];
-    let (status, body) = page(&app, &format!("/r/{SHARED}/locks"), None).await;
+    let (status, body) = anonymous_page(&app, &format!("/r/{SHARED}/locks"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("hero.psd") && body.contains("marta.k"), "{body}");
     assert!(
@@ -866,7 +745,7 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
     );
     assert_public_names(&gateway, SHARED, 0, "user-9", "the locks page");
     // The Mine filter asked for by a visitor is the All page.
-    let (status, mine) = page(&app, &format!("/r/{SHARED}/locks?filter=mine"), None).await;
+    let (status, mine) = anonymous_page(&app, &format!("/r/{SHARED}/locks?filter=mine"), None).await;
     assert_eq!(status, StatusCode::OK, "{mine}");
     assert!(mine.contains("hero.psd") && !mine.contains("(you)"), "{mine}");
 }
@@ -875,9 +754,9 @@ async fn an_anonymous_visitor_reads_the_locks_of_a_public_repository_without_a_b
 async fn an_anonymous_visitor_gets_one_not_found_page_for_the_locks_of_a_private_and_an_unknown_repository() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, gateway) = portal(&issuer, &fake, true).await;
-    let (private_status, private) = page(&app, &format!("/r/{PRIVATE}/locks"), None).await;
-    let (unknown_status, unknown) = page(&app, &format!("/r/{UNKNOWN}/locks"), None).await;
+    let (app, _, _, gateway) = anonymous_portal(&issuer, &fake, true).await;
+    let (private_status, private) = anonymous_page(&app, &format!("/r/{PRIVATE}/locks"), None).await;
+    let (unknown_status, unknown) = anonymous_page(&app, &format!("/r/{UNKNOWN}/locks"), None).await;
     assert_eq!(
         (private_status, unknown_status),
         (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
@@ -891,8 +770,8 @@ async fn an_anonymous_visitor_gets_one_not_found_page_for_the_locks_of_a_private
 async fn the_my_locks_page_and_both_lock_writes_still_redirect_a_visitor_to_login() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, true).await;
-    let response = get(&app, "/locks", None).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, true).await;
+    let response = anonymous_get(&app, "/locks", None).await;
     assert!(response.status().is_redirection(), "{}", response.status());
     assert!(response.headers()[header::LOCATION]
         .to_str()
@@ -916,8 +795,8 @@ async fn the_my_locks_page_and_both_lock_writes_still_redirect_a_visitor_to_logi
 async fn without_an_anonymous_client_the_locks_page_redirects_a_visitor_to_login() {
     let issuer = FakeIssuer::start().await;
     let fake = lore();
-    let (app, _, _, _) = portal(&issuer, &fake, false).await;
-    let response = get(&app, &format!("/r/{SHARED}/locks"), None).await;
+    let (app, _, _, _) = anonymous_portal(&issuer, &fake, false).await;
+    let response = anonymous_get(&app, &format!("/r/{SHARED}/locks"), None).await;
     assert!(response.status().is_redirection(), "{}", response.status());
     assert!(response.headers()[header::LOCATION]
         .to_str()
