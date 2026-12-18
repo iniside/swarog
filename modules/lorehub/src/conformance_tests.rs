@@ -31,6 +31,7 @@ fn every_id_probe_refuses_around_its_one_admitted_length() {
     exact(conformance_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_public_locks_repository_rejected, ID_HEX_BYTES);
     exact(conformance_users_repository_rejected, ID_HEX_BYTES);
+    exact(conformance_public_users_repository_rejected, ID_HEX_BYTES);
 }
 
 /// A capped field passes at its cap and is refused one byte over it.
@@ -62,6 +63,12 @@ fn every_user_probe_refuses_one_byte_over_its_cap() {
     capped(conformance_users_id_rejected, MAX_USER_ID_BYTES);
     capped(conformance_users_id_count_rejected, MAX_USER_IDS);
     assert!(conformance_users_id_rejected(0), "an empty user id must be refused");
+    capped(conformance_public_users_id_rejected, MAX_USER_ID_BYTES);
+    capped(conformance_public_users_id_count_rejected, MAX_USER_IDS);
+    assert!(
+        conformance_public_users_id_rejected(0),
+        "an empty public user id must be refused"
+    );
 }
 
 #[test]

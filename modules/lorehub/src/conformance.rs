@@ -13,7 +13,8 @@
 //! `delete`, `protect`, `locks`, `my_locks` and `public_locks` (as the anonymous client) reach the
 //! missing loreserver and `list` and `public_list` (as the
 //! anonymous client, with no identity) reach authz, each answering
-//! Unavailable, and the member ops, `set_visibility` and `users` reach the unreachable database, answering
+//! Unavailable, and the member ops, `set_visibility`, `users` and `public_users` (as the anonymous
+//! client) reach the unreachable database, answering
 //! Internal; past it only the field's own check answers `Invalid`.
 
 use std::collections::BTreeMap;
@@ -378,6 +379,21 @@ pub fn conformance_users_id_rejected(len: usize) -> bool {
 #[doc(hidden)]
 pub fn conformance_users_id_count_rejected(count: usize) -> bool {
     user_rejected(|p| async move { p.users(as_user(), id(), vec!["p".to_string(); count]).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_public_users_repository_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.public_users(hex(len), vec!["p".to_string()]).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_public_users_id_rejected(len: usize) -> bool {
+    user_rejected(|p| async move { p.public_users(id(), vec!["p".repeat(len)]).await })
+}
+
+#[doc(hidden)]
+pub fn conformance_public_users_id_count_rejected(count: usize) -> bool {
+    user_rejected(|p| async move { p.public_users(id(), vec!["p".to_string(); count]).await })
 }
 
 /// The `locks` probe's cursor for `my_locks`.

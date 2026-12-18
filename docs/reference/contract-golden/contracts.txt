@@ -333,6 +333,7 @@ rpc module=lorehubapi::user_rpc method=lorehub.pinned verb=POST path=/lorehub/pi
 rpc module=lorehubapi::user_rpc method=lorehub.protect verb=POST path=/lorehub/repositories/{id}/protect auth=User success=204 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.publicList verb=POST path=/lorehub/public/repositories/list auth=None success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.publicLocks verb=POST path=/lorehub/public/repositories/{id}/locks/list auth=None success=200 retry=OnceAfterReconnect
+rpc module=lorehubapi::user_rpc method=lorehub.publicUsers verb=POST path=/lorehub/public/repositories/{id}/users auth=None success=200 retry=OnceAfterReconnect
 rpc module=lorehubapi::user_rpc method=lorehub.removeMember verb=POST path=/lorehub/repositories/{id}/members/remove auth=User success=204 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.setVisibility verb=POST path=/lorehub/repositories/{id}/visibility auth=User success=204 retry=Never
 rpc module=lorehubapi::user_rpc method=lorehub.unpin verb=POST path=/lorehub/repositories/{id}/unpin auth=User success=204 retry=OnceAfterReconnect
@@ -543,6 +544,8 @@ rpc-arg module=lorehubapi::user_rpc method=lorehub.publicLocks param=branch wire
 rpc-arg module=lorehubapi::user_rpc method=lorehub.publicLocks param=cursor wire_key=cursor source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.publicLocks param=limit wire_key=limit source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.publicLocks param=repository wire_key=repository source=path:id
+rpc-arg module=lorehubapi::user_rpc method=lorehub.publicUsers param=ids wire_key=ids source=body
+rpc-arg module=lorehubapi::user_rpc method=lorehub.publicUsers param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.removeMember param=repository wire_key=repository source=path:id
 rpc-arg module=lorehubapi::user_rpc method=lorehub.removeMember param=shown_role wire_key=shown_role source=body
 rpc-arg module=lorehubapi::user_rpc method=lorehub.removeMember param=user wire_key=user source=body
@@ -1012,6 +1015,7 @@ rpc-body module=lorehubapi::user_rpc method=lorehub.publicList body.limit:number
 rpc-body module=lorehubapi::user_rpc method=lorehub.publicLocks body.branch:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.publicLocks body.cursor:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.publicLocks body.limit:number
+rpc-body module=lorehubapi::user_rpc method=lorehub.publicUsers body.ids:array[]
 rpc-body module=lorehubapi::user_rpc method=lorehub.removeMember body.shown_role:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.removeMember body.user:string
 rpc-body module=lorehubapi::user_rpc method=lorehub.setVisibility body.public:bool
@@ -1431,6 +1435,7 @@ wire module=lorehubapi::user_rpc method=lorehub.pinned retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.protect retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.publicList retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.publicLocks retry=OnceAfterReconnect
+wire module=lorehubapi::user_rpc method=lorehub.publicUsers retry=OnceAfterReconnect
 wire module=lorehubapi::user_rpc method=lorehub.removeMember retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.setVisibility retry=Never
 wire module=lorehubapi::user_rpc method=lorehub.unpin retry=OnceAfterReconnect

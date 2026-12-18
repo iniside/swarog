@@ -213,6 +213,8 @@ lorehub.publicLocks	branch	external
 lorehub.publicLocks	cursor	external
 lorehub.publicLocks	repository	external
 lorehub.publicRead	repository	wire
+lorehub.publicUsers	ids	external
+lorehub.publicUsers	repository	external
 lorehub.removeMember	repository	external
 lorehub.removeMember	shown_role	external
 lorehub.removeMember	user	external
