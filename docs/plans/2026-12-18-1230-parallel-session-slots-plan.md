@@ -175,22 +175,27 @@ remote while the root is set is a usage error.
 `step_start_slot_tests.rs` if the file would pass 1000 lines).
 (b) Needs Steps 2 and 3a.
 (c) When `TRACKER_SLOT_ROOT` is set, `step start` in this order:
-1. Claim as today (114 stops here, before any lease is written).
-2. `slots::pick`. A lease in `cloning` whose folder lacks `.lore`: remove the folder (`lore repository instance delete
-   --repository <dir>` when Lore lists it, else delete the directory) and clone again: `lore clone <remote> <path>
+1. Claim as today (114 stops here, before any lease is written). A claim or step file of another session on this task
+   gives 114 with a hint naming the holder and `--take-over`. Only `step start SWG-<n> --take-over` (owner 2026-12-18)
+   moves the claim, the step file and the lease's session to this session; without the flag nothing is adopted.
+2. `slots::pick`. A lease in `cloning` whose folder lacks `.lore`: remove the folder: `lore repository instance delete
+   --repository <dir>` with cwd `<root>` first, and when it fails delete the directory (no `instance list`: it exits 89
+   from the root) and clone again: `lore clone <remote> <path>
    --branch main --use-shared-store --shared-store-path <store>` with cwd `<root>`; then `state: ready`.
-3. A re-run of the same task (the lease already had this task) skips the clean check and goes to 5 (a crashed
-   implementer's work stays, as the baseline adoption allows today).
+3. A re-run of the same task is known by this session's step file for the task (written only after a successful
+   sync), not by the lease: it skips the clean check and goes to 5 (a crashed implementer's work stays). A lease with
+   the task but no step file (a failed first start) goes through 4.
 4. A newly taken slot (cwd = slot): `lore --json status --scan` must show no change outside the `never` paths, else free
    the lease and exit 110 `slot-dirty` naming the slot and paths; then `branch switch main` when not on main, `sync
    main@LATEST`.
 5. `branch create swg-<n>` when missing, `branch switch swg-<n>` when not on it; the baseline is the slot's scan.
-   Adoption of another session's step file happens when the lease names this task (replacing `on_main`). The cwd
+   Adoption of another session's step file happens only with `--take-over` (replacing `on_main`). The cwd
    working copy is not scanned or switched.
 Output: the human text gains `slot  <path>`; the JSON document and the start event's `detail` gain `slot`.
 Tests: the order above (claim refused leaves no lease; clone argv and cwd root; a `cloning` lease with no `.lore` is
-re-cloned; dirty new slot gives 110 and frees the lease; re-run on a dirty slot continues; second session gets
-slot-2); unset `TRACKER_SLOT_ROOT` runs today's argv in the cwd (existing tests unchanged).
+re-cloned and its delete argv runs, with the directory removed when the delete fails; dirty new slot gives 110 and
+frees the lease; re-run on a dirty slot continues; a failed first start re-checks cleanness; another session's step
+gives 114 without `--take-over` and is adopted with it; second session gets slot-2); unset `TRACKER_SLOT_ROOT` runs today's argv in the cwd (existing tests unchanged).
 
 ### Step 4a (SWG-216): submit, status and comments in the slot [core-implementer, opus, medium]
 
