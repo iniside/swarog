@@ -65,7 +65,7 @@
         <a class="tab{% if subtab == "general" %} on{% endif %}" href="{{ repo.href }}/settings">General</a>
         {%- endif %}
         <a class="tab{% if subtab == "tracker" %} on{% endif %}" href="{{ repo.tracker_settings }}">Issues &amp; Docs</a>
-        <a class="tab{% if subtab == "duplicates" %} on{% endif %}" href="{{ repo.tracker_duplicates }}">Duplicates</a>
+        <a class="tab{% if subtab == "duplicates" %} on{% endif %}" href="{{ repo.tracker_duplicates }}">Duplicates{% if duplicates_count is defined %} <span class="count">{{ duplicates_count }}</span>{% endif %}</a>
       </div>
       {%- endif %}
       {%- block body %}{% endblock %}

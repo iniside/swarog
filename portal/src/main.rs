@@ -49,6 +49,7 @@ mod revision_comments;
 mod session;
 mod shell;
 mod tracker_docs_pages;
+mod tracker_duplicates_pages;
 mod tracker_item_detail;
 mod tracker_items_pages;
 mod confirm_dialog;
@@ -248,6 +249,12 @@ pub(crate) fn router(portal: Arc<Portal>) -> Router {
         )
         .merge(
             counted(tracker_settings_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
+                portal.clone(),
+                auth::routes::require_session,
+            )),
+        )
+        .merge(
+            counted(tracker_duplicates_pages::routes(), &portal).route_layer(middleware::from_fn_with_state(
                 portal.clone(),
                 auth::routes::require_session,
             )),

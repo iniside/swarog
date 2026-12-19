@@ -192,34 +192,34 @@ impl Tracker {
     /// A pending pair of the open items `lower` and `higher` of `project`.
     pub(crate) fn add_pair(&mut self, project: &str, lower: &str, higher: &str, similarity: f64) -> Value {
         let pid = self.project_id(project).expect("project exists");
-        let fields: Vec<String> = [
-            "title",
-            "item_type",
-            "priority",
-            "state",
-            "owner",
-            "delegate",
-            "updated_at",
-        ]
-        .iter()
-        .map(|f| (*f).to_string())
-        .collect();
-        let summary = |key: &str| {
-            let item = self.items.iter().find(|i| i["key"] == key).expect("item exists");
-            project_item_summary(item, &fields)
-        };
         let pair = json!({
             "id": next_uuid(&mut self.next_id),
             "project": pid,
-            "lower": summary(lower),
-            "higher": summary(higher),
+            "lower": { "key": lower },
+            "higher": { "key": higher },
             "similarity": similarity,
             "state": "pending",
             "resolved_by": "",
             "found_at": NOW,
         });
+        assert!(self.items.iter().any(|i| i["key"] == lower) && self.items.iter().any(|i| i["key"] == higher));
         self.pairs.push((pid, pair.clone()));
-        pair
+        self.pair_view(&pair)
+    }
+
+    /// `pair` as the module answers it: each side is the item's summary read now (key, id, title, state, version),
+    /// so a change of the item since the pair was found shows in the list.
+    pub(crate) fn pair_view(&self, pair: &Value) -> Value {
+        let fields: Vec<String> = ["id", "title", "state", "version"].iter().map(|f| (*f).to_string()).collect();
+        let summary = |side: &str| {
+            let key = pair[side]["key"].as_str().unwrap_or_default();
+            let item = self.items.iter().find(|i| i["key"] == key).expect("item exists");
+            project_item_summary(item, &fields)
+        };
+        let mut view = pair.clone();
+        view["lower"] = summary("lower");
+        view["higher"] = summary("higher");
+        view
     }
 
     fn writable_project(&self, id_or_key: &str) -> Result<Value, Refusal> {
@@ -644,7 +644,7 @@ impl Tracker {
             .pairs
             .iter()
             .filter(|(p, pair)| *p == pid && pair["state"] == "pending")
-            .map(|(_, pair)| pair.clone())
+            .map(|(_, pair)| self.pair_view(pair))
             .collect();
         pending.sort_by(|a, b| {
             let (a, b) = (
@@ -683,7 +683,8 @@ impl Tracker {
         }
         found.1["state"] = json!(state);
         found.1["resolved_by"] = json!(handle);
-        Ok(Json(found.1.clone()).into_response())
+        let stored = found.1.clone();
+        Ok(Json(self.pair_view(&stored)).into_response())
     }
 
     pub(super) fn merge_items(&mut self, from: &str, body: &Value) -> Answer {

@@ -29,6 +29,15 @@ pub(crate) struct ConfirmField {
     pub(crate) value: String,
 }
 
+/// The link inside the dialog that swaps it for another one ("Merge the other way"): it opens the dialog `id`
+/// and closes this one; without script it follows `href` (the page asked for the other dialog).
+#[derive(Serialize)]
+pub(crate) struct ConfirmAlt {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) href: String,
+}
+
 /// The view model `confirm-dialog.html` renders.
 #[derive(Serialize)]
 pub(crate) struct ConfirmDialog {
@@ -46,6 +55,8 @@ pub(crate) struct ConfirmDialog {
     pub(crate) submit_label: String,
     /// A destructive confirm: the danger icon and button.
     pub(crate) danger: bool,
+    /// A link under the body that swaps this dialog for another.
+    pub(crate) alt: Option<ConfirmAlt>,
 }
 
 impl ConfirmDialog {
@@ -72,11 +83,18 @@ impl ConfirmDialog {
             fields: Vec::new(),
             submit_label: submit_label.to_string(),
             danger: false,
+            alt: None,
         }
     }
 
     pub(crate) fn field(mut self, name: &str, value: &str) -> Self {
         self.fields.push(ConfirmField { name: name.to_string(), value: value.to_string() });
+        self
+    }
+
+    /// Adds the link that swaps this dialog for the dialog `id` (whose trigger href is `href`).
+    pub(crate) fn alt(mut self, id: &str, label: &str, href: &str) -> Self {
+        self.alt = Some(ConfirmAlt { id: id.to_string(), label: label.to_string(), href: href.to_string() });
         self
     }
 
