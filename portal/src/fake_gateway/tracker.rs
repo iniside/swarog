@@ -18,6 +18,8 @@ use crate::gateway::tracker_types::MAX_SHOWN;
 mod doc_ops;
 #[path = "tracker_linked_ops.rs"]
 mod linked_ops;
+#[path = "tracker_milestone_ops.rs"]
+mod milestone_ops;
 #[path = "tracker_ops.rs"]
 mod ops;
 
@@ -53,6 +55,14 @@ pub(crate) struct Tracker {
     pub(crate) doc_steps: BTreeMap<(String, String), Vec<Value>>,
     pub(crate) doc_revisions: BTreeMap<(String, String), Vec<Value>>,
     pub(crate) commits: Vec<(String, Value)>,
+    /// Milestones by project id; an item is on one through a `milestone` link in `links`.
+    pub(crate) milestones: Vec<(String, Value)>,
+    /// The milestone's own history rows by milestone id, oldest first; the detail adds the history of the items on it.
+    pub(crate) milestone_activity: BTreeMap<String, Vec<Value>>,
+    /// Duplicate pairs by project id, in the wire shape.
+    pub(crate) pairs: Vec<(String, Value)>,
+    /// The (last, next) scan of a project by id; a project never scanned holds two empty times.
+    pub(crate) scans: BTreeMap<String, (String, String)>,
     pub(crate) status: Option<(StatusCode, String)>,
     pub(crate) status_when: Option<fn(&str, &Value) -> bool>,
     pub(crate) write_status: Option<(StatusCode, String)>,
@@ -111,6 +121,10 @@ impl Default for Tracker {
             doc_steps: BTreeMap::new(),
             doc_revisions: BTreeMap::new(),
             commits: Vec::new(),
+            milestones: Vec::new(),
+            milestone_activity: BTreeMap::new(),
+            pairs: Vec::new(),
+            scans: BTreeMap::new(),
             status: None,
             status_when: None,
             write_status: None,
@@ -398,6 +412,7 @@ pub(super) fn routes() -> Router<FakeGateway> {
             "/tracker/public/projects/{id}/documents/revisions",
             post(public_document_revisions),
         )
+        .merge(milestone_ops::routes())
 }
 
 async fn preflight(

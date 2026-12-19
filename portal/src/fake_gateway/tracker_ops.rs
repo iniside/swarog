@@ -7,6 +7,8 @@ use super::{next_uuid, texts, Tracker, CONFLICT, FORBIDDEN, INVALID, NOT_FOUND};
 use crate::fake_gateway::review::{is_lore_id, text, Answer, NOW};
 use crate::gateway::tracker_types::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, STATES};
 
+const MILESTONE_LINK: &str = "kind: milestone is set by set_item_milestone and the merge only";
+
 const DEFAULT_FIELDS: [&str; 7] = [
     "title",
     "item_type",
@@ -150,7 +152,7 @@ impl Tracker {
         }
     }
 
-    fn admin_project(&self, id_or_key: &str) -> Result<Value, (StatusCode, &'static str)> {
+    pub(super) fn admin_project(&self, id_or_key: &str) -> Result<Value, (StatusCode, &'static str)> {
         let proj = self.readable_project(id_or_key, false)?;
         let actions = proj["actions"].as_array().into_iter().flatten();
         if !actions.into_iter().any(|a| a == "admin") {
@@ -550,7 +552,7 @@ impl Tracker {
     }
 
     pub(super) fn get_item(&self, key: &str, public: bool) -> Answer {
-        let item = self.readable_item(key, public)?;
+        let item = self.item_with_milestone(self.readable_item(key, public)?);
         let all_comments = self.comments.get(key).cloned().unwrap_or_default();
         let more_comments = all_comments.len() > self.max_shown;
         let comments_start = all_comments.len().saturating_sub(self.max_shown);
@@ -565,7 +567,8 @@ impl Tracker {
             .links
             .iter()
             .filter(|l| {
-                (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
+                l["kind"] != "milestone"
+                    && (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
                     && self.link_target_readable(l, key, public)
             })
             .cloned()
@@ -676,7 +679,8 @@ impl Tracker {
             .links
             .iter()
             .filter(|l| {
-                (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
+                l["kind"] != "milestone"
+                    && (l["from"] == key || (l["to_kind"] == "item" && l["to"] == key))
                     && self.link_target_readable(l, key, public)
             })
             .cloned()
@@ -694,14 +698,36 @@ impl Tracker {
         if fields.is_empty() {
             fields = DEFAULT_FIELDS.iter().map(|s| (*s).to_string()).collect();
         }
-        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let tokens = split_tokens(&query);
+        // The module's refusal of a milestone title the project lacks, before any item is read.
+        for token in &tokens {
+            if let Some(("milestone", title)) = token.split_once(':') {
+                let title = unquoted(title).to_lowercase();
+                let known = self
+                    .milestones
+                    .iter()
+                    .any(|(p, m)| *p == pid && text(m, "title").to_lowercase() == title);
+                if !known {
+                    return Err((INVALID, "milestone: no milestone of that title in the project"));
+                }
+            }
+        }
         let mut rows: Vec<Value> = self
             .items
             .iter()
             .rev()
             .filter(|i| i["project"] == pid.as_str())
-            .filter(|i| tokens.iter().all(|tok| item_matches(i, tok)))
-            .map(|i| project_item_summary(i, &fields))
+            .filter(|i| {
+                let milestone = self.milestone_of(&text(i, "key")).map(|m| text(&m, "title"));
+                tokens.iter().all(|tok| item_matches(i, tok, milestone.as_deref()))
+            })
+            .map(|i| {
+                let mut shown = self.item_with_milestone(i.clone());
+                if shown["milestone"].is_null() {
+                    shown["milestone"] = json!({ "id": "", "title": "" });
+                }
+                project_item_summary(&shown, &fields)
+            })
             .collect();
         let (items, next) = page_vec(std::mem::take(&mut rows), &text(body, "cursor"), limit)?;
         Ok(Json(json!({ "items": items, "next": next })).into_response())
@@ -784,6 +810,9 @@ impl Tracker {
     pub(super) fn link(&mut self, key: &str, body: &Value) -> Answer {
         self.readable_item(key, false)?;
         let kind = text(body, "kind");
+        if kind == "milestone" {
+            return Err((INVALID, MILESTONE_LINK));
+        }
         let to_kind = {
             let k = text(body, "to_kind");
             if k.is_empty() {
@@ -823,6 +852,9 @@ impl Tracker {
     pub(super) fn unlink(&mut self, key: &str, body: &Value) -> Answer {
         self.readable_item(key, false)?;
         let kind = text(body, "kind");
+        if kind == "milestone" {
+            return Err((INVALID, MILESTONE_LINK));
+        }
         let to_kind = {
             let k = text(body, "to_kind");
             if k.is_empty() {
@@ -873,7 +905,8 @@ impl Tracker {
         let ver = item["version"].as_i64().unwrap_or(1) + 1;
         item["version"] = json!(ver);
         item["updated_at"] = json!(NOW);
-        Ok(Json(item.clone()).into_response())
+        let updated = item.clone();
+        Ok(Json(self.item_with_milestone(updated)).into_response())
     }
 
     pub(super) fn set_state(&mut self, key: &str, body: &Value) -> Answer {
@@ -922,7 +955,7 @@ impl Tracker {
                 }),
             );
         }
-        Ok(Json(updated).into_response())
+        Ok(Json(self.item_with_milestone(updated)).into_response())
     }
 
     pub(super) fn unclaim(&mut self, key: &str, _body: &Value) -> Answer {
@@ -938,7 +971,8 @@ impl Tracker {
         item["state"] = json!("open");
         let ver = item["version"].as_i64().unwrap_or(1) + 1;
         item["version"] = json!(ver);
-        Ok(Json(item.clone()).into_response())
+        let updated = item.clone();
+        Ok(Json(self.item_with_milestone(updated)).into_response())
     }
 
     pub(super) fn my_claims(&self, body: &Value) -> Answer {
@@ -1003,9 +1037,47 @@ impl Tracker {
     }
 }
 
-fn item_matches(item: &Value, token: &str) -> bool {
+/// Splits on whitespace, except inside a double-quoted value that follows a `:` (`milestone:"Ashfall Alpha"`), which stays
+/// whole with its quotes; a quote never closed ends at the query's end (`modules/tracker/src/query.rs` `split_tokens`).
+fn split_tokens(query: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quoted = false;
+    let mut prev = ' ';
+    for (at, ch) in query.char_indices() {
+        if quoted {
+            if ch == '"' {
+                quoted = false;
+            }
+        } else if ch.is_whitespace() {
+            if let Some(from) = start.take() {
+                tokens.push(&query[from..at]);
+            }
+        } else {
+            start.get_or_insert(at);
+            if ch == '"' && prev == ':' {
+                quoted = true;
+            }
+        }
+        prev = ch;
+    }
+    if let Some(from) = start {
+        tokens.push(&query[from..]);
+    }
+    tokens
+}
+
+/// `value` without the double quotes around it, when it has both.
+fn unquoted(value: &str) -> &str {
+    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+}
+
+/// Whether `item`, on the milestone titled `milestone` (none for `None`), matches one query token.
+fn item_matches(item: &Value, token: &str, milestone: Option<&str>) -> bool {
     if let Some((field, val)) = token.split_once(':') {
+        let val = unquoted(val);
         match field {
+            "milestone" => milestone.is_some_and(|title| title.to_lowercase() == val.to_lowercase()),
             "state" => item["state"] == val,
             "type" => item["item_type"] == val,
             "priority" => item["priority"] == val,
@@ -1016,6 +1088,8 @@ fn item_matches(item: &Value, token: &str) -> bool {
             "claimed_for" => item["claimed_for"] == val,
             "on_behalf_of" => item["on_behalf_of"] == val,
             "model" => item["model"] == val,
+            "no" if val == "milestone" => milestone.is_none(),
+            "has" if val == "milestone" => milestone.is_some(),
             "no" => item[val].as_str().is_some_and(str::is_empty) || item[val].as_array().is_some_and(Vec::is_empty),
             "has" => {
                 item[val].as_str().is_some_and(|s| !s.is_empty()) || item[val].as_array().is_some_and(|a| !a.is_empty())
@@ -1028,7 +1102,7 @@ fn item_matches(item: &Value, token: &str) -> bool {
     }
 }
 
-fn project_item_summary(item: &Value, fields: &[String]) -> Value {
+pub(super) fn project_item_summary(item: &Value, fields: &[String]) -> Value {
     let mut map = serde_json::Map::new();
     map.insert("key".to_string(), item["key"].clone());
     for field in fields {

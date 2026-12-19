@@ -631,8 +631,159 @@ impl Tracker<'_> {
         )
         .await
     }
+
+    /// The milestones of `project` with their counts over the items the caller reads.
+    pub(crate) async fn list_milestones(&self, project: &str) -> Result<Milestones, OpError> {
+        self.call_dual_at(
+            "tracker.listMilestones",
+            "tracker.publicMilestones",
+            "{id}",
+            project,
+            &json!({}),
+        )
+        .await
+    }
+
+    /// The milestone `milestone` (an id) of `project` with its plans and recent activity.
+    pub(crate) async fn get_milestone(&self, project: &str, milestone: &str) -> Result<MilestoneDetail, OpError> {
+        self.call_dual_at(
+            "tracker.getMilestone",
+            "tracker.publicMilestone",
+            "{id}",
+            project,
+            &json!({ "milestone": milestone }),
+        )
+        .await
+    }
+
+    pub(crate) async fn create_milestone(&self, project: &str, new: &NewMilestone<'_>) -> Result<Milestone, OpError> {
+        let body = json!({
+            "title": new.title,
+            "description": new.description,
+            "due_date": new.due_date,
+            "on_behalf_of": new.on_behalf_of,
+            "model": new.model,
+        });
+        self.call_user_at("tracker.createMilestone", "{id}", project, &body).await
+    }
+
+    /// Changes `milestone` read at `edit.expected_version`; a milestone at another version is a Conflict.
+    pub(crate) async fn edit_milestone(
+        &self,
+        project: &str,
+        milestone: &str,
+        edit: &MilestoneEdit<'_>,
+    ) -> Result<Milestone, OpError> {
+        let body = json!({
+            "milestone": milestone,
+            "expected_version": edit.expected_version,
+            "title": edit.title,
+            "description": edit.description,
+            "due_date": edit.due_date,
+            "clear": edit.clear,
+            "on_behalf_of": edit.on_behalf_of,
+            "model": edit.model,
+        });
+        self.call_user_at("tracker.editMilestone", "{id}", project, &body).await
+    }
+
+    /// Closes or reopens `milestone` (`state` is `open` or `closed`) read at `expected_version`.
+    pub(crate) async fn set_milestone_state(
+        &self,
+        project: &str,
+        milestone: &str,
+        expected_version: i64,
+        state: &str,
+    ) -> Result<Milestone, OpError> {
+        let body = json!({
+            "milestone": milestone,
+            "expected_version": expected_version,
+            "state": state,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.call_user_at("tracker.setMilestoneState", "{id}", project, &body)
+            .await
+    }
+
+    /// Deletes `milestone` read at `expected_version`; its items stay, on no milestone.
+    pub(crate) async fn delete_milestone(
+        &self,
+        project: &str,
+        milestone: &str,
+        expected_version: i64,
+    ) -> Result<(), OpError> {
+        let body = json!({
+            "milestone": milestone,
+            "expected_version": expected_version,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.send_user_at("tracker.deleteMilestone", "{id}", project, &body)
+            .await
+    }
+
+    /// Puts item `key` read at `expected_version` on `milestone` (an id), or on none when it is empty.
+    pub(crate) async fn set_item_milestone(
+        &self,
+        key: &str,
+        expected_version: i64,
+        milestone: &str,
+    ) -> Result<Item, OpError> {
+        let body = json!({
+            "expected_version": expected_version,
+            "milestone": milestone,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.call_user_at("tracker.setItemMilestone", "{key}", key, &body).await
+    }
+
+    /// The pending duplicate pairs of `project`, most alike first.
+    pub(crate) async fn duplicate_pairs(
+        &self,
+        project: &str,
+        cursor: &str,
+        limit: i64,
+    ) -> Result<DuplicatePairs, OpError> {
+        let body = json!({ "cursor": cursor, "limit": limit });
+        self.call_user_at("tracker.duplicatePairs", "{id}", project, &body).await
+    }
+
+    /// Resolves the pending pair `pair` of `project` by `action` (`dismiss` or `later`).
+    pub(crate) async fn resolve_pair(
+        &self,
+        project: &str,
+        pair: &str,
+        action: &str,
+    ) -> Result<DuplicatePair, OpError> {
+        let body = json!({ "pair": pair, "action": action, "on_behalf_of": "", "model": "" });
+        self.call_user_at("tracker.resolvePair", "{id}", project, &body).await
+    }
+
+    /// Merges item `from` into item `into`, each read at its expected version.
+    pub(crate) async fn merge_items(
+        &self,
+        from: &str,
+        into: &str,
+        expected_from_version: i64,
+        expected_into_version: i64,
+    ) -> Result<Merged, OpError> {
+        let body = json!({
+            "into": into,
+            "expected_from_version": expected_from_version,
+            "expected_into_version": expected_into_version,
+            "on_behalf_of": "",
+            "model": "",
+        });
+        self.call_user_at("tracker.mergeItems", "{key}", from, &body).await
+    }
 }
 
 #[cfg(test)]
 #[path = "tracker_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tracker_milestone_tests.rs"]
+mod milestone_tests;

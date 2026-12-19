@@ -141,6 +141,9 @@ pub(crate) struct Item {
     pub(crate) claimed_for: String,
     pub(crate) claim_model: String,
     pub(crate) claim_expires_at: String,
+    /// The milestone the item is on; absent or null for none.
+    #[serde(default)]
+    pub(crate) milestone: Option<ItemMilestone>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -188,6 +191,9 @@ pub(crate) struct ItemSummary {
     pub(crate) claim_model: Option<String>,
     #[serde(default)]
     pub(crate) claim_expires_at: Option<String>,
+    /// Selected, an item on no milestone answers an [`ItemMilestone`] with an empty id and title.
+    #[serde(default)]
+    pub(crate) milestone: Option<ItemMilestone>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -501,6 +507,146 @@ pub(crate) struct DocumentRevision {
 pub(crate) struct RevisionPage {
     pub(crate) revisions: Vec<DocumentRevision>,
     pub(crate) next: String,
+}
+
+/// `trackerapi::ItemMilestone`: the milestone an item is on, as the item shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct ItemMilestone {
+    pub(crate) id: String,
+    pub(crate) title: String,
+}
+
+/// `trackerapi::Milestone`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Milestone {
+    pub(crate) id: String,
+    pub(crate) project: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    /// `YYYY-MM-DD`; empty for none.
+    pub(crate) due_date: String,
+    /// `open` or `closed`.
+    pub(crate) state: String,
+    pub(crate) version: i64,
+    pub(crate) created_by: String,
+    pub(crate) created_at: String,
+    pub(crate) updated_at: String,
+}
+
+/// `trackerapi::StateCount`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct StateCount {
+    pub(crate) state: String,
+    pub(crate) count: i64,
+}
+
+/// `trackerapi::MilestoneItem`: a not-done item a milestone row names.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MilestoneItem {
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) state: String,
+    pub(crate) priority: String,
+}
+
+/// `trackerapi::MilestoneRow`: a milestone with counts over the items on it the caller reads.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MilestoneRow {
+    pub(crate) milestone: Milestone,
+    pub(crate) done: i64,
+    pub(crate) total: i64,
+    pub(crate) not_done: Vec<StateCount>,
+    pub(crate) top: Vec<MilestoneItem>,
+}
+
+/// `trackerapi::Milestones`: open milestones first by due date (none last), closed ones after.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct Milestones {
+    pub(crate) milestones: Vec<MilestoneRow>,
+    pub(crate) unassigned_open: i64,
+}
+
+/// `trackerapi::MilestonePlan`: a plan whose `addresses` links name items on a milestone.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MilestonePlan {
+    pub(crate) slug: String,
+    pub(crate) title: String,
+    pub(crate) status: String,
+    pub(crate) done_steps: i64,
+    pub(crate) total_steps: i64,
+    pub(crate) addressed: Vec<String>,
+}
+
+/// `trackerapi::MilestoneActivity`: one change of a milestone or of an item on it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MilestoneActivity {
+    /// The key of the item changed; empty for a change of the milestone itself.
+    pub(crate) item: String,
+    pub(crate) actor: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+    pub(crate) at: String,
+    pub(crate) changes: BTreeMap<String, Vec<serde_json::Value>>,
+}
+
+/// `trackerapi::MilestoneDetail`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct MilestoneDetail {
+    pub(crate) row: MilestoneRow,
+    pub(crate) plans: Vec<MilestonePlan>,
+    pub(crate) activity: Vec<MilestoneActivity>,
+}
+
+/// `trackerapi::DuplicatePair`: two open items of one project the weekly scan found alike.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub(crate) struct DuplicatePair {
+    pub(crate) id: String,
+    pub(crate) project: String,
+    pub(crate) lower: ItemSummary,
+    pub(crate) higher: ItemSummary,
+    pub(crate) similarity: f32,
+    /// `pending`, `dismissed`, `later` or `merged`.
+    pub(crate) state: String,
+    pub(crate) resolved_by: String,
+    pub(crate) found_at: String,
+}
+
+/// `trackerapi::DuplicatePairs`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub(crate) struct DuplicatePairs {
+    pub(crate) pairs: Vec<DuplicatePair>,
+    pub(crate) last_scan: String,
+    pub(crate) next_scan: String,
+    pub(crate) next: String,
+}
+
+/// `trackerapi::Merged`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Merged {
+    pub(crate) merged: Item,
+    pub(crate) into: Item,
+    pub(crate) moved_links: i64,
+    pub(crate) moved_comments: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NewMilestone<'a> {
+    pub(crate) title: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) due_date: &'a str,
+    pub(crate) on_behalf_of: &'a str,
+    pub(crate) model: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MilestoneEdit<'a> {
+    pub(crate) expected_version: i64,
+    pub(crate) title: &'a str,
+    pub(crate) description: &'a str,
+    pub(crate) due_date: &'a str,
+    pub(crate) clear: &'a [String],
+    pub(crate) on_behalf_of: &'a str,
+    pub(crate) model: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

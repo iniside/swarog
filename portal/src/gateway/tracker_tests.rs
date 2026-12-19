@@ -3,7 +3,10 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::json;
 
-use super::{CommitFilter, LinkChange, NewItem, PlanEdit, PlanEditOp, RecordDecision, SetFields, SetState, ROUTES};
+use super::{
+    CommitFilter, LinkChange, MilestoneEdit, NewItem, NewMilestone, PlanEdit, PlanEditOp, RecordDecision, SetFields,
+    SetState, ROUTES,
+};
 use crate::gateway::tests::{client, Case, API_KEY, BEARER};
 use crate::gateway::OpError;
 
@@ -296,9 +299,77 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         1
     );
     fake.state.lock().unwrap().tracker.links.pop();
+
+    // Milestones, duplicate pairs and the merge (12 ops: 8 on User, 4 on Items).
+    let alpha = user
+        .create_milestone(
+            "NEW",
+            &NewMilestone {
+                title: "Alpha",
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let edited = user
+        .edit_milestone(
+            "NEW",
+            &alpha.id,
+            &MilestoneEdit {
+                expected_version: 1,
+                description: "First playable",
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((edited.version, edited.description.as_str()), (2, "First playable"));
+    assert_eq!(user.set_milestone_state("NEW", &alpha.id, 2, "closed").await.unwrap().state, "closed");
+    assert_eq!(user.set_milestone_state("NEW", &alpha.id, 3, "open").await.unwrap().version, 4);
+    let listed = user.list_milestones("NEW").await.unwrap();
+    assert_eq!((listed.milestones.len(), listed.unassigned_open), (1, 1));
+    let on_item = user.get_item("NEW-1").await.unwrap().item;
+    let placed = user.set_item_milestone("NEW-1", on_item.version, &alpha.id).await.unwrap();
+    assert_eq!(placed.milestone.map(|m| m.title), Some("Alpha".to_string()));
+    let detail = user.get_milestone("NEW", &alpha.id).await.unwrap();
+    assert_eq!((detail.row.total, detail.row.top[0].key.as_str()), (1, "NEW-1"));
+    assert!(!detail.activity.is_empty());
+    {
+        let mut s = fake.state.lock().unwrap();
+        let ms = s.tracker.add_milestone("PUB", "Public alpha");
+        let key = "PUB-1";
+        s.tracker.put_on_milestone(key, ms["id"].as_str().unwrap());
+        s.tracker.add_item("NEW", "Fresh again", "task", "open");
+        s.tracker.add_pair("NEW", "NEW-1", "NEW-2", 0.9);
+    }
+    let public_ms = anon.list_milestones("PUB").await.unwrap();
+    assert_eq!((public_ms.milestones.len(), public_ms.milestones[0].total), (1, 1));
+    let public_id = public_ms.milestones[0].milestone.id.clone();
+    assert_eq!(anon.get_milestone("PUB", &public_id).await.unwrap().row.done, 0);
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.tracker.milestones.retain(|(_, m)| m["title"] != "Public alpha");
+    }
+    let pairs = user.duplicate_pairs("NEW", "", 10).await.unwrap();
+    assert_eq!(pairs.pairs.len(), 1);
+    let dismissed = user.resolve_pair("NEW", &pairs.pairs[0].id, "dismiss").await.unwrap();
+    assert_eq!(dismissed.state, "dismissed");
+    let (from, into) = (
+        user.get_item("NEW-2").await.unwrap().item,
+        user.get_item("NEW-1").await.unwrap().item,
+    );
+    let merged = user
+        .merge_items("NEW-2", "NEW-1", from.version, into.version)
+        .await
+        .unwrap();
+    assert_eq!((merged.merged.state.as_str(), merged.into.version), ("duplicate", into.version + 1));
+    let placed = user.get_item("NEW-1").await.unwrap().item;
+    user.set_item_milestone("NEW-1", placed.version, "").await.unwrap();
+    user.delete_milestone("NEW", &alpha.id, 4).await.unwrap();
+    assert!(user.list_milestones("NEW").await.unwrap().milestones.is_empty());
     user.delete_project("NEW", "NEW").await.unwrap();
 
-    // Public anonymous reads (all 15 auth = "none" ops).
+    // Public anonymous reads (the two public milestone reads ran with the milestone block above).
     assert_eq!(anon.list_projects("", 10).await.unwrap().projects.len(), 1);
     let pub_proj = anon.get_project("PUB").await.unwrap();
     assert!(pub_proj.actions.is_empty() && pub_proj.repository.is_empty());
@@ -370,7 +441,7 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         }
     }
     // Every route in ROUTES was exercised (substituting concrete id/key for {id}/{key}).
-    assert_eq!(ROUTES.len(), 59);
+    assert_eq!(ROUTES.len(), 71);
     for r in ROUTES {
         let matched = calls.iter().any(|c| {
             let rp: Vec<&str> = r.path.split('/').collect();
