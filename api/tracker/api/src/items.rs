@@ -786,7 +786,7 @@ pub trait Items: Send + Sync {
     /// (pending again after the project's next scan). Access is as at [`Self::duplicate_pairs`]. An `action`
     /// outside [`crate::RESOLVE_ACTIONS`] and a `pair` that is not a canonical lowercase uuid are Invalid before
     /// any I/O; a pair the project lacks is NotFound and one
-    /// not pending Conflict.
+    /// not pending Conflict. The named users are as at [`Self::set_fields`].
     #[http(
         verb = "POST",
         path = "/tracker/projects/{id}/duplicates/resolve",

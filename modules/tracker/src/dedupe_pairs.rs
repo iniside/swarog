@@ -1,20 +1,23 @@
 //! The duplicate pair ops of `trackerapi::Items`: `duplicate_pairs` pages a project's pending pairs, `resolve_pair`
-//! dismisses a pending pair or puts it off to the project's next scan. Both need `admin` on the project, the arguments
-//! checked before any I/O, then one statement (`dedupe_schema.rs`).
+//! dismisses a pending pair or puts it off to the project's next scan, `merge_items` merges one item into another and
+//! marks their pair merged. Each needs `admin` on the project, the arguments checked before any I/O, then one statement
+//! (`dedupe_schema.rs`).
 
 use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use trackerapi::{
-    DuplicatePair, DuplicatePairs, ItemSummary, CLOSED_STATES, PAIR_DISMISSED, PAIR_LATER, RESOLVE_ACTIONS,
-    RESOLVE_DISMISS, RESOLVE_LATER,
+    DuplicatePair, DuplicatePairs, ItemSummary, Merged, CLOSED_STATES, DECIDE, PAIR_DISMISSED, PAIR_LATER,
+    RESOLVE_ACTIONS, RESOLVE_DISMISS, RESOLVE_LATER,
 };
 
 use crate::dedupe::SCAN_EVERY_DAYS;
-use crate::items::{check_handles, check_model, id_of, purged, shown};
+use crate::item_store;
+use crate::item_writes::landed;
+use crate::items::{check_handles, check_model, id_of, item_of, purged, shown, Named};
 use crate::query::page_limit;
-use crate::service::{internal, is_uuid, Projects, MALFORMED_CURSOR};
+use crate::service::{holds, internal, is_uuid, Projects, MALFORMED_CURSOR};
 
 pub(crate) const UNKNOWN_PAIR: &str = "tracker: unknown duplicate pair";
 pub(crate) const MALFORMED_PAIR: &str = "pair: not a pair id";
@@ -218,5 +221,134 @@ impl Projects {
             "tracker: duplicate pair resolved"
         );
         Ok(pair)
+    }
+}
+
+pub(crate) const SAME_ITEM: &str = "into: an item other than from";
+pub(crate) const TWO_PROJECTS: &str = "into: an item of the project of from";
+pub(crate) const STEP_TASK: &str = "from: a plan step's task is never the merged item; merge the other way";
+
+/// The arguments of [`trackerapi::Items::merge_items`] after the identity.
+pub(crate) struct MergeItems {
+    pub(crate) from: String,
+    pub(crate) into: String,
+    pub(crate) expected_from_version: i64,
+    pub(crate) expected_into_version: i64,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+fn stale_version(field: &str, version: i64) -> Error {
+    Error::conflict(format!("{field}: the item is at version {version}"))
+}
+
+/// Every cap of a merge, checked before any I/O.
+fn check_merge(merge: &MergeItems) -> Result<(), Error> {
+    for (field, version) in [
+        ("expected_from_version", merge.expected_from_version),
+        ("expected_into_version", merge.expected_into_version),
+    ] {
+        if version < 1 {
+            return Err(Error::invalid(format!("{field}: at least 1")));
+        }
+    }
+    if merge.from == merge.into {
+        return Err(Error::invalid(SAME_ITEM));
+    }
+    check_model(&merge.model)?;
+    check_handles(&[("on_behalf_of", &merge.on_behalf_of)])
+}
+
+impl Projects {
+    pub(crate) async fn items_merge(&self, caller: Principal, merge: MergeItems) -> Result<Merged, Error> {
+        check_merge(&merge)?;
+        let (project, _, from) = self.readable_item(&caller, &merge.from).await?;
+        let (into_project, _, into) = self.readable_item(&caller, &merge.into).await?;
+        if into_project.id != project.id {
+            return Err(Error::invalid(TWO_PROJECTS));
+        }
+        let (_, held) = self.administered(&caller, &project.key).await?;
+        if from.version != merge.expected_from_version {
+            return Err(stale_version("expected_from_version", from.version));
+        }
+        if into.version != merge.expected_into_version {
+            return Err(stale_version("expected_into_version", into.version));
+        }
+        // As every tracker write: an agent acts only for its owner (AGENT_FOR_OWNER), and the items and the pair
+        // record both.
+        let on_behalf_of = self
+            .effective_member("on_behalf_of", &project.id, &caller, merge.on_behalf_of)
+            .await?;
+        let mut handles = self.item_handles(&from).await?;
+        handles.extend(self.item_handles(&into).await?);
+        if let Some(Named { id, handle }) = on_behalf_of.clone() {
+            handles.insert(id, handle);
+        }
+        let on_behalf_of = id_of(&on_behalf_of);
+        let closed = CLOSED_STATES.to_vec();
+        let may_decide = holds(&held, DECIDE);
+        let rows = self
+            .pipe
+            .query(
+                "SELECT * FROM tracker.merge_items($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::text[], $7, $8::uuid, \
+                 NULLIF($9, '')::uuid, $10)",
+                &[
+                    (&project.id, Type::TEXT),
+                    (&from.id, Type::TEXT),
+                    (&into.id, Type::TEXT),
+                    (&merge.expected_from_version, Type::INT8),
+                    (&merge.expected_into_version, Type::INT8),
+                    (&closed, Type::TEXT_ARRAY),
+                    (&may_decide, Type::BOOL),
+                    (&caller.id, Type::TEXT),
+                    (&on_behalf_of, Type::TEXT),
+                    (&merge.model, Type::TEXT),
+                ],
+            )
+            .await
+            .map_err(internal)?;
+        let first = rows
+            .first()
+            .ok_or_else(|| Error::internal("tracker: a merge answered no row"))?;
+        let status: String = first.get(0);
+        let detail: Option<String> = first.get(1);
+        let detail = detail.unwrap_or_default();
+        let version = || {
+            detail
+                .parse::<i64>()
+                .map_err(|_| Error::internal(format!("tracker: a merge answered {status} {detail}")))
+        };
+        match status.as_str() {
+            "stale-from" => return Err(stale_version("expected_from_version", version()?)),
+            "stale-into" => return Err(stale_version("expected_into_version", version()?)),
+            "closed" => return Err(Error::invalid(format!("from: the item is {detail}, closed"))),
+            "step-task" => return Err(Error::invalid(STEP_TASK)),
+            _ => {}
+        }
+        let stored = [("on_behalf_of", &*on_behalf_of)];
+        let merged = landed(item_store::written(first, &from.key, &project.id), &caller, &stored)?;
+        let survivor = rows
+            .get(1)
+            .ok_or_else(|| Error::internal("tracker: a merge answered one item"))?;
+        let moved_links: i64 = survivor.get(26);
+        let moved_comments: i64 = survivor.get(27);
+        let survivor = landed(item_store::written(survivor, &into.key, &project.id), &caller, &stored)?;
+        tracing::info!(
+            project = %project.id,
+            by = %caller.id,
+            on_behalf_of = %on_behalf_of,
+            model = %merge.model,
+            from = %merged.key,
+            into = %survivor.key,
+            moved_links,
+            moved_comments,
+            "tracker: items merged"
+        );
+        Ok(Merged {
+            merged: item_of(merged, &handles),
+            into: item_of(survivor, &handles),
+            moved_links,
+            moved_comments,
+        })
     }
 }

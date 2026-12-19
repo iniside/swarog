@@ -525,19 +525,36 @@ impl Fixture {
     /// window, for a test that holds a row until ops wait behind it: `testdb::test_pipe`'s 250 ms lock timeout ends a
     /// wait before the waiter sees it.
     pub(crate) fn patient(mut self) -> Self {
-        let config = pgpipe::Config {
-            clients: 2,
-            tx_connections: 2,
-            connect_timeout: std::time::Duration::from_secs(10),
-            tx_wait_timeout: std::time::Duration::from_secs(10),
-            lock_timeout: std::time::Duration::from_secs(90),
-            statement_timeout: std::time::Duration::from_secs(90),
-        };
-        let pipe = Pipe::new(&testdb::dsn(), config).expect("the test DSN builds a pipe");
+        let pipe = patient_pipe();
         self.projects.pipe = pipe.clone();
         self.pipe = pipe;
         self
     }
+
+    /// The fixture's ops on a pipe of their own (as [`Self::patient`]'s), for a test that needs two statements waiting
+    /// in two backends at once.
+    pub(crate) fn second_projects(&self) -> Projects {
+        Projects {
+            pipe: patient_pipe(),
+            query: self.projects.query.clone(),
+            write: self.projects.write.clone(),
+            users: self.projects.users.clone(),
+            agents: self.projects.agents.clone(),
+        }
+    }
+}
+
+/// A pipe whose lock and statement waits outlast `lock_waiter_for`'s window.
+fn patient_pipe() -> Pipe {
+    let config = pgpipe::Config {
+        clients: 2,
+        tx_connections: 2,
+        connect_timeout: std::time::Duration::from_secs(10),
+        tx_wait_timeout: std::time::Duration::from_secs(10),
+        lock_timeout: std::time::Duration::from_secs(90),
+        statement_timeout: std::time::Duration::from_secs(90),
+    };
+    Pipe::new(&testdb::dsn(), config).expect("the test DSN builds a pipe")
 }
 
 pub(crate) fn who(user: &str) -> Identity {

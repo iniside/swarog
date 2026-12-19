@@ -5,7 +5,9 @@
 //! wrote it: an automatic mention onto a row already there leaves that row. Every link change of an item
 //! bumps the from item's version and writes a history row whose `changes` hold `{"links": [removed, added]}`,
 //! each a list of `tracker.link_entry` objects or null; a document's `addresses` links
-//! (`tracker.add_doc_mentions`) touch no item.
+//! (`tracker.add_doc_mentions`) touch no item, nor does a merge that re-points a third item's link from the merged
+//! item to the survivor: that third item gets no history row and no version bump, as the merge locks only the two
+//! items it merges (`tracker.merge_items`, `dedupe_schema.rs`).
 //!
 //! Lock order of a write: the users, its item's project row `FOR KEY SHARE`, the item row, then the
 //! project rows of the items it links to `FOR KEY SHARE` in id order. `tracker.delete_project` takes its

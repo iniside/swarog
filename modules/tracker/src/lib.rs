@@ -112,6 +112,8 @@ mod members;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod merge_tests;
+#[cfg(test)]
 mod milestone_items_tests;
 #[cfg(test)]
 mod milestone_reads_tests;

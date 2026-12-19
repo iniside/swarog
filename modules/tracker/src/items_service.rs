@@ -13,7 +13,7 @@ use trackerapi::{
 
 use crate::commits::CommitFilter;
 use crate::decisions::{DocumentDecision, ListDecisions, RecordDecision};
-use crate::dedupe_pairs::ResolvePair;
+use crate::dedupe_pairs::{MergeItems, ResolvePair};
 use crate::document_reads::ListDocuments;
 use crate::document_status::SetDocumentStatus;
 use crate::documents::SyncDocument;
@@ -23,12 +23,6 @@ use crate::items::CreateItem;
 use crate::links::LinkWrite;
 use crate::milestones::SetItemMilestone;
 use crate::service::{user, Projects};
-
-/// The answer of an F2 op (tracker-f2-milestones) not served yet; steps 3 to 7 (SWG-344 to SWG-349) replace
-/// each placeholder body with the op.
-pub(crate) fn f2_pending() -> Error {
-    Error::unavailable("not served yet")
-}
 
 #[async_trait]
 impl Items for Projects {
@@ -80,19 +74,25 @@ impl Items for Projects {
         self.pair_resolve(user(&identity)?, resolve).await
     }
 
-    // The placeholder body of the F2 merge op: step 7 (SWG-349) replaces it.
-
     async fn merge_items(
         &self,
-        _identity: Identity,
-        _from: String,
-        _into: String,
-        _expected_from_version: i64,
-        _expected_into_version: i64,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        from: String,
+        into: String,
+        expected_from_version: i64,
+        expected_into_version: i64,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Merged, Error> {
-        Err(f2_pending())
+        let merge = MergeItems {
+            from,
+            into,
+            expected_from_version,
+            expected_into_version,
+            on_behalf_of,
+            model,
+        };
+        self.items_merge(user(&identity)?, merge).await
     }
 
     async fn create_item(
