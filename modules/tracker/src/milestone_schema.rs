@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS tracker.milestone_history (
     CONSTRAINT milestone_history_pkey PRIMARY KEY (milestone_id, version)
 );
 
--- lower_item is the item with the lower key number; the scan writes each pair once in that order.
+-- lower_item is the lower id of the two (duplicate_pairs_order_check), so a pair has one row; trackerapi's
+-- DuplicatePair names its lower and higher item by key number, decided when read.
 CREATE TABLE IF NOT EXISTS tracker.duplicate_pairs (
     id          uuid        CONSTRAINT duplicate_pairs_pkey PRIMARY KEY,
     project_id  uuid        NOT NULL REFERENCES tracker.projects (id) ON DELETE CASCADE,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS tracker.duplicate_pairs (
     resolved_at timestamptz,
     found_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT duplicate_pairs_distinct_check CHECK (lower_item <> higher_item),
+    CONSTRAINT duplicate_pairs_order_check CHECK (lower_item < higher_item),
     CONSTRAINT duplicate_pairs_pair_key UNIQUE (project_id, lower_item, higher_item)
 );
 
@@ -55,3 +57,210 @@ CREATE TABLE IF NOT EXISTS tracker.dedupe_runs (
     project_id uuid        CONSTRAINT dedupe_runs_pkey PRIMARY KEY REFERENCES tracker.projects (id) ON DELETE CASCADE,
     scanned_at timestamptz NOT NULL
 );"#;
+
+/// The milestone writes, each one transaction in the D12 lock order: the users (`tracker.lock_users`), the project
+/// row, the milestone row `FOR UPDATE`, then the items and links a delete touches by id. Each answers a status, a
+/// detail and, for `ok`, the milestone as `tracker.milestone_columns` reads it after the change.
+pub(crate) const MILESTONE_WRITE_DDL: &str = r#"
+CREATE OR REPLACE FUNCTION tracker.milestone_columns(p_id uuid)
+RETURNS TABLE(out_id text, out_project text, out_title text, out_description text, out_due_date text, out_state text,
+              out_version bigint, out_created_by text, out_created_at text, out_updated_at text)
+LANGUAGE sql STABLE AS $$
+    SELECT m.id::text, m.project_id::text, m.title, m.description, coalesce(to_char(m.due_date, 'YYYY-MM-DD'), ''),
+           m.state, m.version, m.created_by::text, tracker.utc_text(m.created_at), tracker.utc_text(m.updated_at)
+    FROM tracker.milestones m WHERE m.id = p_id
+$$;
+
+-- {"field": [old, new]} for each field that differs; a NULL p_old is a new milestone.
+CREATE OR REPLACE FUNCTION tracker.milestone_changes(p_old tracker.milestones, p_new tracker.milestones)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(jsonb_object_agg(c.field, jsonb_build_array(c.old, c.new)), '{}')
+    FROM (VALUES
+        ('title', to_jsonb(p_old.title), to_jsonb(p_new.title)),
+        ('description', to_jsonb(p_old.description), to_jsonb(p_new.description)),
+        ('due_date', to_jsonb(to_char(p_old.due_date, 'YYYY-MM-DD')), to_jsonb(to_char(p_new.due_date, 'YYYY-MM-DD'))),
+        ('state', to_jsonb(p_old.state), to_jsonb(p_new.state))
+    ) AS c(field, old, new)
+    WHERE c.old IS DISTINCT FROM c.new
+$$;
+
+-- Locks the users, the project row FOR KEY SHARE and the milestone row FOR UPDATE; answers 'purged' with the user,
+-- 'gone' when the project lacks the milestone, or NULL when the write may go on.
+CREATE OR REPLACE FUNCTION tracker.lock_milestone_write(p_project uuid, p_milestone uuid, p_users uuid[])
+RETURNS TABLE(out_status text, out_detail text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+BEGIN
+    v_user := tracker.lock_users(p_users);
+    IF v_user IS NOT NULL THEN
+        RETURN QUERY SELECT 'purged'::text, v_user::text;
+        RETURN;
+    END IF;
+    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    PERFORM 1 FROM tracker.milestones WHERE id = p_milestone AND project_id = p_project FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN QUERY SELECT 'gone'::text, NULL::text;
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT NULL::text, NULL::text;
+END;
+$$;
+
+-- 'cap' when the project already holds p_cap milestones. A title the project holds is the unique violation of
+-- milestones_project_title_idx.
+CREATE OR REPLACE FUNCTION tracker.create_milestone(
+    p_project uuid, p_title text, p_description text, p_due date, p_actor uuid, p_on_behalf_of uuid, p_model text,
+    p_cap integer)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
+              out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
+              out_updated_at text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+    v_new tracker.milestones;
+    v_changes jsonb;
+BEGIN
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
+    IF v_user IS NOT NULL THEN
+        out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
+    END IF;
+    -- FOR NO KEY UPDATE queues the project's creates, so the count holds until this one commits; item writes take
+    -- FOR KEY SHARE and do not wait for it.
+    PERFORM 1 FROM tracker.projects WHERE id = p_project AND granted FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+        out_status := 'gone'; RETURN NEXT; RETURN;
+    END IF;
+    IF (SELECT count(*) FROM tracker.milestones WHERE project_id = p_project) >= p_cap THEN
+        out_status := 'cap'; RETURN NEXT; RETURN;
+    END IF;
+    INSERT INTO tracker.milestones (id, project_id, title, description, due_date, created_by)
+    VALUES (gen_random_uuid(), p_project, p_title, p_description, p_due, p_actor)
+    RETURNING * INTO v_new;
+    v_changes := tracker.milestone_changes(NULL, v_new);
+    IF v_new.description = '' THEN
+        v_changes := v_changes - 'description';
+    END IF;
+    INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (v_new.id, v_new.version, p_actor, p_on_behalf_of, p_model, v_new.created_at, 'create', v_changes);
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.milestone_columns(v_new.id) c;
+END;
+$$;
+
+-- NULL is a field not given; p_clear names the fields to clear.
+CREATE OR REPLACE FUNCTION tracker.edit_milestone(
+    p_project uuid, p_milestone uuid, p_expected bigint, p_title text, p_description text, p_due date, p_clear text[],
+    p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
+              out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
+              out_updated_at text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_status text;
+    v_detail text;
+    v_old tracker.milestones;
+    v_new tracker.milestones;
+    v_changes jsonb;
+BEGIN
+    SELECT l.out_status, l.out_detail INTO v_status, v_detail
+    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    IF v_status IS NOT NULL THEN
+        out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
+    END IF;
+    SELECT * INTO v_old FROM tracker.milestones WHERE id = p_milestone;
+    IF v_old.version <> p_expected THEN
+        out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
+    END IF;
+    v_new := v_old;
+    v_new.title := coalesce(p_title, v_old.title);
+    v_new.description := CASE WHEN 'description' = ANY(p_clear) THEN '' ELSE coalesce(p_description, v_old.description) END;
+    v_new.due_date := CASE WHEN 'due_date' = ANY(p_clear) THEN NULL ELSE coalesce(p_due, v_old.due_date) END;
+    v_changes := tracker.milestone_changes(v_old, v_new);
+    IF v_changes = '{}' THEN
+        out_status := 'unchanged'; RETURN NEXT; RETURN;
+    END IF;
+    UPDATE tracker.milestones SET title = v_new.title, description = v_new.description, due_date = v_new.due_date,
+        version = version + 1, updated_at = now()
+    WHERE id = p_milestone RETURNING * INTO v_new;
+    INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (p_milestone, v_new.version, p_actor, p_on_behalf_of, p_model, v_new.updated_at, 'edit', v_changes);
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.milestone_columns(p_milestone) c;
+END;
+$$;
+
+-- 'unchanged' when the milestone is already in p_state.
+CREATE OR REPLACE FUNCTION tracker.set_milestone_state(
+    p_project uuid, p_milestone uuid, p_expected bigint, p_state text, p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_project text, out_title text, out_description text,
+              out_due_date text, out_state text, out_version bigint, out_created_by text, out_created_at text,
+              out_updated_at text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_status text;
+    v_detail text;
+    v_old tracker.milestones;
+    v_new tracker.milestones;
+BEGIN
+    SELECT l.out_status, l.out_detail INTO v_status, v_detail
+    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    IF v_status IS NOT NULL THEN
+        out_status := v_status; out_detail := v_detail; RETURN NEXT; RETURN;
+    END IF;
+    SELECT * INTO v_old FROM tracker.milestones WHERE id = p_milestone;
+    IF v_old.version <> p_expected THEN
+        out_status := 'stale'; out_detail := v_old.version::text; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old.state = p_state THEN
+        out_status := 'unchanged'; RETURN NEXT; RETURN;
+    END IF;
+    UPDATE tracker.milestones SET state = p_state, version = version + 1, updated_at = now()
+    WHERE id = p_milestone RETURNING * INTO v_new;
+    INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, model, at, reason, changes)
+    VALUES (p_milestone, v_new.version, p_actor, p_on_behalf_of, p_model, v_new.updated_at, 'set-state',
+            tracker.milestone_changes(v_old, v_new));
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.* FROM tracker.milestone_columns(p_milestone) c;
+END;
+$$;
+
+-- Deletes the milestone and its milestone links; each item on it gets a version bump and a history row
+-- {"milestone": [the milestone id, null]}. The milestone's history goes by ON DELETE CASCADE.
+CREATE OR REPLACE FUNCTION tracker.delete_milestone(
+    p_project uuid, p_milestone uuid, p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_status text;
+    v_detail text;
+    v_version bigint;
+    v_items uuid[];
+    v_item uuid;
+BEGIN
+    SELECT l.out_status, l.out_detail INTO v_status, v_detail
+    FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
+    IF v_status IS NOT NULL THEN
+        RETURN QUERY SELECT v_status, v_detail;
+        RETURN;
+    END IF;
+    SELECT version INTO v_version FROM tracker.milestones WHERE id = p_milestone;
+    IF v_version <> p_expected THEN
+        RETURN QUERY SELECT 'stale'::text, v_version::text;
+        RETURN;
+    END IF;
+    -- Every milestone link write holds the milestone FOR SHARE, so no link to it lands after this read.
+    SELECT coalesce(array_agg(l.from_id::uuid ORDER BY l.from_id::uuid), '{}') INTO v_items
+    FROM tracker.links l
+    WHERE l.to_kind = 'milestone' AND l.to_id = p_milestone::text AND l.kind = 'milestone' AND l.from_kind = 'item';
+    PERFORM 1 FROM tracker.items WHERE id = ANY(v_items) ORDER BY id FOR UPDATE;
+    PERFORM 1 FROM tracker.links
+    WHERE to_kind = 'milestone' AND to_id = p_milestone::text AND kind = 'milestone'
+    ORDER BY id FOR UPDATE;
+    DELETE FROM tracker.links WHERE to_kind = 'milestone' AND to_id = p_milestone::text AND kind = 'milestone';
+    FOREACH v_item IN ARRAY v_items LOOP
+        PERFORM tracker.link_history(v_item, p_actor, p_on_behalf_of, p_model, 'milestone-deleted',
+            jsonb_build_object('milestone', jsonb_build_array(p_milestone::text, NULL::text)));
+    END LOOP;
+    DELETE FROM tracker.milestones WHERE id = p_milestone;
+    RETURN QUERY SELECT 'ok'::text, NULL::text;
+END;
+$$;"#;

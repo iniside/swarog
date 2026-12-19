@@ -313,7 +313,7 @@ async fn plant(pool: &PgPool, rows: i64) {
         .await;
         run(pool, format!(
             "INSERT INTO tracker.duplicate_pairs (id, project_id, lower_item, higher_item, similarity, state, resolved_by) \
-             SELECT gen_random_uuid(), i.project_id, i.id, c.id, 0.5, 'dismissed', '{who}' \
+             SELECT gen_random_uuid(), i.project_id, least(i.id, c.id), greatest(i.id, c.id), 0.5, 'dismissed', '{who}' \
              FROM tracker.items i JOIN tracker.items c ON c.project_id = i.project_id AND c.title = 'claim by bob' \
              WHERE i.title LIKE '{title}'"
         ))

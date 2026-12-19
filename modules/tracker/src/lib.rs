@@ -108,6 +108,10 @@ mod members_tests;
 mod milestone_schema;
 #[cfg(test)]
 mod milestone_schema_tests;
+mod milestone_store;
+mod milestones;
+#[cfg(test)]
+mod milestones_tests;
 mod plan_edit;
 mod plan_edit_schema;
 #[cfg(test)]

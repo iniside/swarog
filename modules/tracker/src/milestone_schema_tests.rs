@@ -1,9 +1,10 @@
 //! The milestone and duplicate pair schema against the local Postgres: a project delete takes its milestones, their
 //! history and links, its pairs and its dedupe run and leaves another project's; the purge sweep clears a user from a
 //! milestone, its history and a pair; the sweep and a project delete lock milestones before documents; the title is
-//! unique per project case-insensitively and a pair once per project.
+//! unique per project case-insensitively, the text caps are trackerapi's, and a pair is once per project, lower id first.
 
 use sqlx::PgPool;
+use trackerapi::{MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES};
 
 use crate::purge::{sweep_tx, PER_FIRE};
 use crate::test_support::{fixture, ALICE};
@@ -90,6 +91,14 @@ async fn on_milestone(pool: &PgPool, item: &str, milestone: &str) {
     .unwrap();
 }
 
+/// `a` and `b` lower id first, the order a pair row takes them in.
+fn ordered(a: String, b: String) -> (String, String) {
+    match a < b {
+        true => (a, b),
+        false => (b, a),
+    }
+}
+
 async fn pair(pool: &PgPool, project: &str, lower: &str, higher: &str, by: Option<&str>) -> Result<String, String> {
     sqlx::query_scalar(
         "INSERT INTO tracker.duplicate_pairs (id, project_id, lower_item, higher_item, similarity, state, resolved_by) \
@@ -157,7 +166,7 @@ async fn a_project_delete_takes_its_milestones_history_links_pairs_and_run_and_k
     let gone = project(&pool, "MSGONE").await;
     let kept = project(&pool, "MSKEPT").await;
     for p in [&gone, &kept] {
-        let (a, b) = (item(&pool, p, 1).await, item(&pool, p, 2).await);
+        let (a, b) = ordered(item(&pool, p, 1).await, item(&pool, p, 2).await);
         let m = milestone(&pool, p, "v1", ALICE).await.unwrap();
         history(&pool, &m, 1, ALICE).await;
         history(&pool, &m, 2, ALICE).await;
@@ -205,7 +214,7 @@ async fn the_purge_sweep_clears_a_user_from_milestones_their_history_and_pairs()
     let _f = fixture().await;
     let pool = pool().await;
     let p = project(&pool, "MSPURGE").await;
-    let (a, b) = (item(&pool, &p, 1).await, item(&pool, &p, 2).await);
+    let (a, b) = ordered(item(&pool, &p, 1).await, item(&pool, &p, 2).await);
     let m = milestone(&pool, &p, "v1", PURGED).await.unwrap();
     let other = milestone(&pool, &p, "v2", ALICE).await.unwrap();
     history(&pool, &m, 1, PURGED).await;
@@ -386,11 +395,23 @@ async fn a_milestone_title_is_unique_per_project_case_insensitively_and_a_pair_o
         Err("milestones_title_check".to_owned())
     );
     assert_eq!(
-        milestone(&pool, &p, &"t".repeat(256), ALICE).await,
+        milestone(&pool, &p, &"t".repeat(MAX_MILESTONE_TITLE_BYTES + 1), ALICE).await,
         Err("milestones_title_check".to_owned())
     );
+    let long = sqlx::query("UPDATE tracker.milestones SET description = $2 WHERE project_id = $1::uuid")
+        .bind(&p)
+        .bind("d".repeat(MAX_MILESTONE_DESCRIPTION_BYTES + 1))
+        .execute(&pool)
+        .await
+        .map_err(constraint);
+    assert_eq!(long.map(|_| ()), Err("milestones_description_check".to_owned()));
 
-    let (a, b) = (item(&pool, &p, 1).await, item(&pool, &p, 2).await);
+    let (a, b) = ordered(item(&pool, &p, 1).await, item(&pool, &p, 2).await);
+    assert_eq!(
+        pair(&pool, &p, &b, &a, None).await,
+        Err("duplicate_pairs_order_check".to_owned()),
+        "a pair takes its lower id first"
+    );
     pair(&pool, &p, &a, &b, None).await.unwrap();
     assert_eq!(
         pair(&pool, &p, &a, &b, None).await,

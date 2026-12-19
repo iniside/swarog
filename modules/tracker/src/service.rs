@@ -1,5 +1,5 @@
 //! The project registry (`trackerapi::User`); its member ops are `members.rs`, its area ops
-//! `areas.rs`. The row is inserted before its creator grant and marked granted after it; the row
+//! `areas.rs`, its milestone writes `milestones.rs`. The row is inserted before its creator grant and marked granted after it; the row
 //! alone records visibility, authz holds only permissions.
 
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use trackerapi::{
     MAX_DESCRIPTION_BYTES, MAX_NAME_BYTES, READ,
 };
 
+use crate::milestones::{CreateMilestone, EditMilestone, MilestoneChange};
 use crate::plan_edit::EditPlan;
 use crate::query::page_limit;
 use crate::step_events::RecordStepEvent;
@@ -456,8 +457,7 @@ async fn grant_and_mark(
 
 #[async_trait]
 impl trackerapi::User for Projects {
-    // Placeholder bodies of the F2 milestone ops (tracker-f2-milestones): steps 3 and 4 (SWG-344, SWG-345)
-    // replace them.
+    // Placeholder bodies of the F2 milestone reads (tracker-f2-milestones): step 4 (SWG-345) replaces them.
     async fn list_milestones(&self, _identity: Identity, _project: String) -> Result<trackerapi::Milestones, Error> {
         Err(crate::items::f2_pending())
     }
@@ -485,56 +485,91 @@ impl trackerapi::User for Projects {
 
     async fn create_milestone(
         &self,
-        _identity: Identity,
-        _project: String,
-        _title: String,
-        _description: String,
-        _due_date: String,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        title: String,
+        description: String,
+        due_date: String,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Milestone, Error> {
-        Err(crate::items::f2_pending())
+        let new = CreateMilestone {
+            project,
+            title,
+            description,
+            due_date,
+            on_behalf_of,
+            model,
+        };
+        self.milestone_create(user(&identity)?, new).await
     }
 
     async fn edit_milestone(
         &self,
-        _identity: Identity,
-        _project: String,
-        _milestone: String,
-        _expected_version: i64,
-        _title: String,
-        _description: String,
-        _due_date: String,
-        _clear: Vec<String>,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        title: String,
+        description: String,
+        due_date: String,
+        clear: Vec<String>,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Milestone, Error> {
-        Err(crate::items::f2_pending())
+        let edit = EditMilestone {
+            project,
+            milestone,
+            expected_version,
+            title,
+            description,
+            due_date,
+            clear,
+            on_behalf_of,
+            model,
+        };
+        self.milestone_edit(user(&identity)?, edit).await
     }
 
     async fn set_milestone_state(
         &self,
-        _identity: Identity,
-        _project: String,
-        _milestone: String,
-        _expected_version: i64,
-        _state: String,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        state: String,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::Milestone, Error> {
-        Err(crate::items::f2_pending())
+        let change = MilestoneChange {
+            project,
+            milestone,
+            expected_version,
+            state,
+            on_behalf_of,
+            model,
+        };
+        self.milestone_set_state(user(&identity)?, change).await
     }
 
     async fn delete_milestone(
         &self,
-        _identity: Identity,
-        _project: String,
-        _milestone: String,
-        _expected_version: i64,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        milestone: String,
+        expected_version: i64,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<(), Error> {
-        Err(crate::items::f2_pending())
+        let change = MilestoneChange {
+            project,
+            milestone,
+            expected_version,
+            state: String::new(),
+            on_behalf_of,
+            model,
+        };
+        self.milestone_delete(user(&identity)?, change).await
     }
 
     async fn create(
