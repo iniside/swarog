@@ -1,0 +1,99 @@
+{% extends project.layout %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .small { font-size: 12px; }
+    .ms-title { font-weight: 600; color: var(--text); text-decoration: none; }
+    .prog { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .prog .lag-bar { width: 120px; }
+    .bd { font-size: 12px; color: var(--text-2); }
+    .bd b { font-weight: 500; color: var(--text); }
+    .tops { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .rm-list { table-layout: fixed; width: 100%; }
+    .rm-list td.wrap { min-width: 0; }
+    .rm-list td { white-space: normal; }
+    .tops > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .grp td { background: var(--bg-sunken); color: var(--text-2); font-size: 12px; font-weight: 600; padding-top: 6px; padding-bottom: 6px; }
+    .rm-strip { position: relative; margin: 0 12px; }
+    .rm-q, .rm-m { display: grid; font-size: 11.5px; color: var(--text-3); }
+    .rm-q { font-weight: 600; color: var(--text-2); }
+    .rm-q > div, .rm-m > div { padding: 6px 8px; border-left: 1px solid var(--border); }
+    .rm-q > div:first-child, .rm-m > div:first-child { border-left: 0; }
+    .rm-m { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .rm-lanes { position: relative; height: 150px; display: grid; }
+    .rm-lanes > div { border-left: 1px dashed var(--border); }
+    .rm-lanes > div:first-child { border-left: 0; }
+    .rm-mk { position: absolute; transform: translateX(-6px); display: flex; align-items: flex-start; gap: 6px; }
+    .rm-mk .pin { width: 10px; height: 10px; margin-top: 4px; transform: rotate(45deg); border-radius: 2px; background: var(--chart-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--chart-1) 22%, transparent); flex: none; }
+    .rm-mk.closed .pin { background: var(--text-3); box-shadow: none; }
+    .rm-mk .card { background: linear-gradient(180deg, var(--panel-top), var(--panel)); border: 1px solid var(--border); border-radius: var(--radius-item); box-shadow: inset 0 1px 0 var(--edge-highlight), var(--shadow-raise); padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+    .rm-mk.left { transform: translateX(calc(-100% + 6px)); flex-direction: row-reverse; }
+    .rm-today { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--accent); }
+    .rm-today span { position: absolute; top: -1px; left: 4px; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; background: var(--accent-soft); padding: 1px 6px; border-radius: var(--radius-pill); }
+  </style>
+{% endblock %}
+{% block project_crumb %}<span class="cur">Roadmap</span>{% endblock %}
+{% block project_body %}
+      {%- macro seg() %}
+          <form class="row" method="get" action="{{ roadmap_href }}"><div class="seg" role="group" aria-label="View"><button type="submit" name="view" value="list"{% if view == "list" %} class="on"{% endif %} aria-pressed="{{ "true" if view == "list" else "false" }}">List</button><button type="submit" name="view" value="timeline"{% if view == "timeline" %} class="on"{% endif %} aria-pressed="{{ "true" if view == "timeline" else "false" }}">Timeline</button></div></form>
+      {%- endmacro %}
+      {%- macro row(m) %}
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="{{ m.href }}">{{ m.title }}</a><div>{% if m.due %}<span class="mono small">{{ m.due }}</span>{% if m.note %} <span class="dim small">· {{ m.note }}</span>{% endif %}{% else %}<span class="dim small">no due date{% if m.note %} · {{ m.note }}{% endif %}</span>{% endif %}</div></td><td><span class="badge {{ m.state_tone }}">{{ "closed" if m.closed else "open" }}</span></td><td><div class="prog"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ m.total }}" aria-valuenow="{{ m.done }}" aria-label="{{ m.done }} of {{ m.total }} done"><i style="width: {{ m.percent }}%"></i></span><span class="small"><b>{{ m.done }}</b> of {{ m.total }} done</span></div></td><td>{% if m.not_done %}<span class="bd">{% for n in m.not_done %}{% if not loop.first %} · {% endif %}{{ n.state }} <b>{{ n.count }}</b>{% endfor %}</span>{% else %}<span class="dim small">nothing open</span>{% endif %}</td><td{% if m.top %} class="wrap"{% endif %}>{% if m.top %}<div class="tops">{% for t in m.top %}<span><a class="key" href="{{ t.href }}">{{ t.key }}</a>{% if t.priority %} <span class="badge plain">{{ t.priority }}</span>{% endif %} <span class="dim">{{ t.title }}</span></span>{% endfor %}</div>{% else %}<span class="dim small">—</span>{% endif %}</td></tr>
+      {%- endmacro %}
+      {%- if state == "error" %}
+      <div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">{{ project.key }}</div></div><div class="panel-body flush"><div class="state compact err" style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9 9l6 6M15 9l-6 6"></path></svg></div><div class="state-title">Could not load the roadmap</div><div class="state-detail">The request failed with <span class="mono">{{ failure.status }}</span>.{% if failure.request_id %} Request id <span class="mono">{{ failure.request_id }}</span>.{% endif %} The repository tabs still work.</div>{% if retry %}<div style="margin-top: 10px">{% include "retry-form.html" %}</div>{% endif %}</div></div></div>
+      {%- elif state == "empty" %}
+      <div class="panel"><div class="panel-head"><div class="panel-title">Roadmap</div><div class="panel-meta mono">{{ project.key }}</div></div><div class="panel-body flush"><div class="state compact " style="height: 100%; box-sizing: border-box"><div class="state-icon"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"></path><path d="M5 4h11l-2 4 2 4H5"></path></svg></div><div class="state-title">No milestones yet</div>{% if new_href %}<div class="state-detail">Milestones group items toward a goal and a due date. Progress counts the items in state done.</div><div style="margin-top: 10px"><a class="btn sm primary" href="{{ new_href }}">Create the first milestone</a></div>{% else %}<div class="state-detail">This project has no milestones. Its items are on the Items tab.</div><div style="margin-top: 10px"><a class="btn sm" href="{{ issues_href }}">Open Items</a></div>{% endif %}</div></div></div>
+      {%- elif view == "timeline" %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          {{- seg() }}
+          <span class="grow"></span><span class="dim small">{{ roadmap.timeline.range }} · placed by due date</span>
+        </div>
+        <div class="panel-body" style="padding: 10px 0 14px">
+          <div class="rm-strip">
+            <div class="rm-q" style="{{ roadmap.timeline.quarter_columns }}">{% for q in roadmap.timeline.quarters %}<div>{{ q.label }}</div>{% endfor %}</div>
+            <div class="rm-m" style="{{ roadmap.timeline.month_columns }}">{% for m in roadmap.timeline.months %}<div>{{ m.label }}</div>{% endfor %}</div>
+            <div class="rm-lanes" style="{{ roadmap.timeline.month_columns }}">{% for m in roadmap.timeline.months %}<div></div>{% endfor %}
+              <div class="rm-today" style="left: {{ roadmap.timeline.today_left }}%"><span>Today · {{ roadmap.timeline.today_label }}</span></div>
+              {%- for k in roadmap.timeline.markers %}
+              <a class="rm-mk{% if k.closed %} closed{% endif %}{% if k.left_side %} left{% endif %}" style="left: {{ k.left }}%; top: {{ k.top }}px; text-decoration: none; color: inherit" href="{{ k.href }}"><span class="pin"></span><span class="card"><b>{{ k.title }}</b>{% if k.closed %} <span class="badge plain">closed</span>{% endif %}<div class="dim small">{{ k.date }} · {{ k.done }} of {{ k.total }} done</div></span></a>
+              {%- endfor %}
+            </div>
+          </div>
+        </div>
+        {%- if roadmap.timeline.unplaced %}
+        <div class="panel-foot"><span class="dim small">Not placed (no due date): {% for u in roadmap.timeline.unplaced %}{% if not loop.first %}; {% endif %}<a href="{{ u.href }}">{{ u.title }}</a>, {{ u.done }} of {{ u.total }} done{% endfor %}.</span></div>
+        {%- endif %}
+      </div>
+      {%- else %}
+      <div class="panel">
+        <div class="tbl-toolbar">
+          {{- seg() }}
+          <span class="grow"></span><span class="dim small">Open first, by due date; no due date last</span>
+          {%- if new_href %}
+          <a class="btn primary sm" href="{{ new_href }}">New milestone</a>
+          {%- endif %}
+        </div>
+        <div class="panel-body flush">
+          <table class="tbl rm-list">
+            <colgroup><col style="width: 24%"><col style="width: 84px"><col style="width: 190px"><col style="width: 21%"><col></colgroup>
+            <thead><tr><th>Milestone</th><th>State</th><th>Progress</th><th>Not done</th><th>Top priorities</th></tr></thead>
+            <tbody>
+              {%- if roadmap.open %}
+              <tr class="grp"><td colspan="5">Open <span class="dim" style="font-weight: 400">{{ roadmap.open | length }}</span></td></tr>
+              {%- for m in roadmap.open %}{{ row(m) }}{% endfor %}
+              {%- endif %}
+              {%- if roadmap.closed %}
+              <tr class="grp"><td colspan="5">Closed <span class="dim" style="font-weight: 400">{{ roadmap.closed | length }}</span></td></tr>
+              {%- for m in roadmap.closed %}{{ row(m) }}{% endfor %}
+              {%- endif %}
+              <tr class="grp"><td colspan="5">Not on a milestone</td></tr>
+              <tr><td class="wrap" style="padding-top: 9px; padding-bottom: 9px"><a class="ms-title" href="{{ unassigned_href }}">No milestone</a><div class="dim small">Open items that are on no milestone</div></td><td></td><td class="small"><b>{{ roadmap.unassigned_open }}</b> {{ "open item" if roadmap.unassigned_open == 1 else "open items" }}</td><td colspan="2"><a class="mono small" href="{{ unassigned_filter_href }}">no:milestone</a> <span class="dim small">opens the Items list with this filter</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel-foot"><span class="dim small">Done counts items in state <span class="mono">done</span>. Obsolete and duplicate items are left out of the total. Counts cover only the items you can read.</span></div>
+      </div>
+      {%- endif %}
+{%- endblock %}
