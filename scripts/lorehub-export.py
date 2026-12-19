@@ -66,7 +66,6 @@ STATIC_DIRS = [
 
 STATIC_FILES = [
     "LICENSE",
-    ".dockerignore",
     ".gitignore",
     "rustfmt.toml",
     "rust-toolchain.toml",
@@ -80,6 +79,7 @@ STATIC_FILES = [
 ]
 
 OVERLAY_MAP = {
+    ".dockerignore": ".dockerignore",
     "README.md": "README.md",
     "Dockerfile": "Dockerfile",
     "compose.yaml": "compose.yaml",

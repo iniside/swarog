@@ -1,0 +1,15 @@
+target/
+run/
+deploy/
+*.exe
+*.zip
+docs/
+.git/
+.github/
+tls/
+.env
+.env*
+UILayout/
+!UILayout/design-system/
+!UILayout/portal/
+!UILayout/portal/assets/
