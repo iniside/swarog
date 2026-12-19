@@ -664,7 +664,8 @@ impl Tracker<'_> {
             "on_behalf_of": new.on_behalf_of,
             "model": new.model,
         });
-        self.call_user_at("tracker.createMilestone", "{id}", project, &body).await
+        self.call_user_at("tracker.createMilestone", "{id}", project, &body)
+            .await
     }
 
     /// Changes `milestone` read at `edit.expected_version`; a milestone at another version is a Conflict.
@@ -747,16 +748,12 @@ impl Tracker<'_> {
         limit: i64,
     ) -> Result<DuplicatePairs, OpError> {
         let body = json!({ "cursor": cursor, "limit": limit });
-        self.call_user_at("tracker.duplicatePairs", "{id}", project, &body).await
+        self.call_user_at("tracker.duplicatePairs", "{id}", project, &body)
+            .await
     }
 
     /// Resolves the pending pair `pair` of `project` by `action` (`dismiss` or `later`).
-    pub(crate) async fn resolve_pair(
-        &self,
-        project: &str,
-        pair: &str,
-        action: &str,
-    ) -> Result<DuplicatePair, OpError> {
+    pub(crate) async fn resolve_pair(&self, project: &str, pair: &str, action: &str) -> Result<DuplicatePair, OpError> {
         let body = json!({ "pair": pair, "action": action, "on_behalf_of": "", "model": "" });
         self.call_user_at("tracker.resolvePair", "{id}", project, &body).await
     }

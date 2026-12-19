@@ -911,7 +911,10 @@ async fn repository_tabs_draw_the_tracker_settings_links_for_a_project_admin_onl
         state.tracker.projects[0]["actions"] = json!(["read", "write", "decide"]);
     }
     let files = body(f.get(&repo_url).await).await;
-    assert!(!files.contains(&escaped(&settings_url)), "no Settings tab without project admin: {files}");
+    assert!(
+        !files.contains(&escaped(&settings_url)),
+        "no Settings tab without project admin: {files}"
+    );
 
     f.gateway.state.lock().unwrap().tracker.projects[0]["actions"] = json!(["read", "write", "decide", "admin"]);
     let files = body(f.get(&repo_url).await).await;
@@ -920,7 +923,10 @@ async fn repository_tabs_draw_the_tracker_settings_links_for_a_project_admin_onl
     // General and the crumb's Settings link lead to /r/{id}/settings, which only a repository manager opens.
     let general = format!(r#"href="{}/settings">General</a>"#, escaped(&repo_url));
     let crumb = format!(r#"<a href="{}/settings">Settings</a>"#, escaped(&repo_url));
-    let duplicates = format!(r#"href="{}">Duplicates</a>"#, escaped(&format!("{settings_url}/duplicates")));
+    let duplicates = format!(
+        r#"href="{}">Duplicates</a>"#,
+        escaped(&format!("{settings_url}/duplicates"))
+    );
 
     // A project admin who only reads the repository: no General, a plain Settings crumb, and /settings is Not found.
     let page = body(f.get(&settings_url).await).await;
@@ -928,7 +934,10 @@ async fn repository_tabs_draw_the_tracker_settings_links_for_a_project_admin_onl
     assert!(!page.contains(&general), "{page}");
     assert!(!page.contains(&crumb), "{page}");
     assert!(page.contains(r#"<span class="dim">Settings</span>"#), "{page}");
-    assert_eq!(f.get(&format!("{repo_url}/settings")).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        f.get(&format!("{repo_url}/settings")).await.status(),
+        StatusCode::NOT_FOUND
+    );
 
     // A repository manager: both link to the page, and it opens.
     f.gateway

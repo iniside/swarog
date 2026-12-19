@@ -3,20 +3,8 @@
 use serde::Serialize;
 
 use crate::gateway::tracker_types::{MilestoneRow, Milestones};
-use crate::pages::rfc3339_ms;
-use crate::pages_history::{civil, DAY_MS, MONTHS};
+use crate::pages_history::{civil, days_from_civil, MONTHS};
 use crate::tracker_pages::{encode_key, ProjectChrome};
-
-/// Days since 1970-01-01 of the civil date (Howard Hinnant's algorithm); the inverse of [`civil`].
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let shifted = (i64::from(month) + 9) % 12;
-    let doy = (153 * shifted + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
 
 /// The day number of a `YYYY-MM-DD` date; none for any other shape or a date that does not exist.
 pub(crate) fn parse_day(date: &str) -> Option<i64> {
@@ -58,7 +46,7 @@ pub(crate) struct MilestoneView {
     pub(crate) title: String,
     /// `YYYY-MM-DD`; empty for none.
     pub(crate) due: String,
-    /// "in 44 days", "3 days overdue", "due today" or "closed 2026-11-29"; empty when nothing is known.
+    /// "in 44 days", "3 days overdue", "due today" or "closed"; empty when nothing is known.
     pub(crate) note: String,
     pub(crate) closed: bool,
     pub(crate) state_tone: &'static str,
@@ -83,15 +71,13 @@ pub(crate) struct TopItem {
     pub(crate) title: String,
 }
 
-fn milestone_view(chrome: &ProjectChrome, row: &MilestoneRow, today: i64) -> MilestoneView {
+pub(crate) fn milestone_view(chrome: &ProjectChrome, row: &MilestoneRow, today: i64) -> MilestoneView {
     let milestone = &row.milestone;
     let closed = milestone.state == "closed";
     let due = parse_day(&milestone.due_date);
+    // The contract has no close time (`updated_at` moves with an edit of a closed milestone): "closed" says no date.
     let note = if closed {
-        rfc3339_ms(&milestone.updated_at).map_or_else(
-            || "closed".to_string(),
-            |ms| format!("closed {}", iso(i64::try_from(ms / DAY_MS).unwrap_or(0))),
-        )
+        "closed".to_string()
     } else {
         match due.map(|due| due - today) {
             Some(0) => "due today".to_string(),

@@ -160,7 +160,10 @@ fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_hea
     // One tab bar, no project head and no tracker sub-head (decision D7).
     assert_eq!(html.matches(r#"<div class="tabs">"#).count(), 1, "{html}");
     assert!(!html.contains("<h2 class=\"row\""), "{html}");
-    assert!(!html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)), "{html}");
+    assert!(
+        !html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)),
+        "{html}"
+    );
     assert!(
         html.contains(&format!(r#"<a class="tab" href="{r}/issues">Issues</a>"#)),
         "{html}"
@@ -256,10 +259,12 @@ fn issue_list_shows_the_new_item_button_for_writers_only() {
         Some(User::new("aiko", "csrf-token")),
     );
     assert!(!reader.contains("New item"), "{reader}");
-    let anonymous = items_page(ProjectChrome::in_repository(&project(&["read"]), false, repo_view()), None);
+    let anonymous = items_page(
+        ProjectChrome::in_repository(&project(&["read"]), false, repo_view()),
+        None,
+    );
     assert!(!anonymous.contains("New item"), "{anonymous}");
 }
-
 
 #[test]
 fn settings_sub_tabs_show_duplicates_for_project_admins_only() {
@@ -268,13 +273,30 @@ fn settings_sub_tabs_show_duplicates_for_project_admins_only() {
     let manager = || repo_view_as(&["read", "write", "admin"]);
     let chrome = ProjectChrome::in_repository(&project(&["read", "write", "admin"]), true, manager());
     let html = docs_page_on(chrome, user(), "settings");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings">General</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#)), "{html}");
+    assert!(
+        html.contains(&format!(r#"<a class="tab" href="{r}/settings">General</a>"#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#
+        )),
+        "{html}"
+    );
     let mut without = manager();
     without.tracker_settings = None;
     without.tracker_duplicates = None;
-    let html = docs_page_on(ProjectChrome::in_repository(&project(&["read", "write"]), true, without), user(), "settings");
+    let html = docs_page_on(
+        ProjectChrome::in_repository(&project(&["read", "write"]), true, without),
+        user(),
+        "settings",
+    );
     assert!(!html.contains("Duplicates") && !html.contains("subtabs"), "{html}");
 }
 
@@ -284,9 +306,22 @@ fn settings_sub_tabs_leave_out_general_for_a_project_admin_who_cannot_manage_the
     let admin = project(&["read", "write", "admin"]);
     let chrome = ProjectChrome::in_repository(&admin, true, repo_view_as(&["read", "write"]));
     let html = docs_page_on(chrome, Some(User::new("aiko", "csrf-token")), "settings");
-    assert!(html.contains(&format!(r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#)), "{html}");
-    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#)), "{html}");
-    assert!(!html.contains(&format!(r#"href="{r}/settings""#)), "General sends the caller to a NotFound: {html}");
+    assert!(
+        html.contains(&format!(
+            r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#
+        )),
+        "{html}"
+    );
+    assert!(
+        !html.contains(&format!(r#"href="{r}/settings""#)),
+        "General sends the caller to a NotFound: {html}"
+    );
 }
 
 #[test]
@@ -302,9 +337,18 @@ fn project_tab_links_come_from_one_helper_and_a_signed_out_caller_is_never_admin
     let admin = draw(&["read", "admin"], true);
     assert_eq!(admin.tracker_issues.as_deref(), Some(format!("{r}/issues").as_str()));
     assert_eq!(admin.tracker_settings, Some(admin.tracker_settings_href()));
-    assert_eq!(admin.tracker_settings.as_deref(), Some(format!("{r}/settings/tracker").as_str()));
-    assert_eq!(admin.tracker_duplicates.as_deref(), Some(format!("{r}/settings/tracker/duplicates").as_str()));
-    for view in [draw(&["read", "write", "decide"], true), draw(&["read", "admin"], false)] {
+    assert_eq!(
+        admin.tracker_settings.as_deref(),
+        Some(format!("{r}/settings/tracker").as_str())
+    );
+    assert_eq!(
+        admin.tracker_duplicates.as_deref(),
+        Some(format!("{r}/settings/tracker/duplicates").as_str())
+    );
+    for view in [
+        draw(&["read", "write", "decide"], true),
+        draw(&["read", "admin"], false),
+    ] {
         assert!(view.tracker_issues.is_some() && view.tracker_docs.is_some() && view.tracker_roadmap.is_some());
         assert!(view.tracker_settings.is_none() && view.tracker_duplicates.is_none());
     }

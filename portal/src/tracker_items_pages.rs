@@ -195,7 +195,7 @@ struct NewItemPage {
     banner: Option<Banner>,
 }
 
-async fn read_areas(tracker: &Tracker<'_>, project: &str) -> Areas {
+pub(crate) async fn read_areas(tracker: &Tracker<'_>, project: &str) -> Areas {
     read_budget::within(COUNT_BUDGET, "the project's areas", async {
         match tracker.areas(project).await {
             Ok(areas) => Ok(Some(areas)),

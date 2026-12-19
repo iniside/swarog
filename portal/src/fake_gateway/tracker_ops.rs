@@ -1069,7 +1069,10 @@ fn split_tokens(query: &str) -> Vec<&str> {
 
 /// `value` without the double quotes around it, when it has both.
 fn unquoted(value: &str) -> &str {
-    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+    value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value)
 }
 
 /// Whether `item`, on the milestone titled `milestone` (none for `None`), matches one query token.

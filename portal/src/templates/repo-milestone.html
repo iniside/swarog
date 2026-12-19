@@ -1,0 +1,83 @@
+{% extends project.layout %}
+{% block head %}
+  {{- super() }}
+  <style>
+    .small { font-size: 12px; }
+    .md p, .md li { font-size: 13px; color: var(--text-2); line-height: 1.55; }
+    .md ul { padding-left: 18px; margin: 6px 0; }
+    .md code { font-family: var(--font-mono); font-size: 12px; background: var(--bg-sunken); padding: 1px 5px; border-radius: 4px; }
+    .ms-title { font-weight: 500; color: var(--text); text-decoration: none; }
+    .prog { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+    .prog .lag-bar { width: 120px; }
+    .prog.lg .lag-bar { width: 100%; height: 8px; flex-grow: 1; }
+    .bd { font-size: 12px; color: var(--text-2); }
+    .bd b { font-weight: 500; color: var(--text); }
+    .sec { border-top: 1px solid var(--border); }
+    .sec:first-child { border-top: 0; }
+    .sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12.5px; font-weight: 600; color: var(--text-2); background: var(--bg-sunken); }
+    .sec > summary::-webkit-details-marker { display: none; }
+    .sec > summary::before { content: "\25B8"; font-size: 10px; color: var(--text-3); transition: transform var(--dur-fast) var(--ease); }
+    .sec[open] > summary::before { transform: rotate(90deg); }
+    .sec > summary .count { font-weight: 400; color: var(--text-3); }
+    .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--text-2); }
+    .ev { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: var(--text-2); padding: 3px 0 3px 6px; }
+    .sec .tbl { table-layout: fixed; width: 100%; }
+    .sec .tbl td.wrap { min-width: 0; }
+    .od .mono { white-space: nowrap; }
+    .od { display: flex; flex-direction: column; gap: 2px; }
+    .plan { padding: 9px 12px; border-top: 1px solid var(--border); }
+    .plan:first-child { border-top: 0; }
+  </style>
+{% endblock %}
+{% block project_crumb %}<a href="{{ roadmap_href }}">Roadmap</a><span class="sep">/</span><span class="cur">{{ milestone.title }}</span>{% endblock %}
+{% block project_body %}
+      {%- if banner %}
+      <div class="banner {{ banner.class }}" style="margin-bottom: 12px"><div class="grow">{{ banner.lead }}{% if banner.name %}<span class="mono">{{ banner.name }}</span>{% endif %}{{ banner.tail }}</div></div>
+      {%- endif %}
+      <div class="page-head">
+        <div class="grow">
+          <h2 class="row" style="gap: 10px">{{ milestone.title }} <span class="badge {{ milestone.state_tone }}">{{ "closed" if milestone.closed else "open" }}</span></h2>
+          <div class="facts" style="margin-top: 6px"><span>{% if milestone.due %}Due <span class="mono">{{ milestone.due }}</span>{% if milestone.note %} <span class="dim">· {{ milestone.note }}</span>{% endif %}{% else %}<span class="dim">no due date{% if milestone.note %} · {{ milestone.note }}{% endif %}</span>{% endif %}</span><span>{% if milestone.not_done %}<span class="bd">{% for n in milestone.not_done %}{% if not loop.first %} · {% endif %}{{ n.state }} <b>{{ n.count }}</b>{% endfor %}</span>{% else %}<span class="dim small">nothing open</span>{% endif %}</span><span class="dim">project <span class="mono">{{ project.key }}</span> · version {{ version }} · updated {{ updated }}</span></div>
+        </div>
+        {%- if manage %}
+        <a class="btn" href="{{ manage.edit_href }}">Edit</a>
+        {%- endif %}
+      </div>
+      <div class="grid g-21">
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Progress</div><div class="panel-meta">{{ milestone.done }} of {{ milestone.total }} done</div></div><div class="panel-body stack" style="gap: 12px">
+            <div class="prog lg"><span class="lag-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ milestone.total }}" aria-valuenow="{{ milestone.done }}" aria-label="{{ milestone.done }} of {{ milestone.total }} done"><i style="width: {{ milestone.percent }}%"></i></span><span class="small"><b>{{ milestone.done }}</b> of {{ milestone.total }} done</span></div>
+            {%- if description_html %}
+            <div class="md">
+              {{ description_html | safe }}
+            </div>
+            {%- endif %}
+          </div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Items</div><div class="panel-meta">{% if items.state == "ok" %}{{ items.count_text }} on this milestone{% endif %}</div></div>
+            {%- if items.state == "ok" %}
+            {%- if items.groups %}
+            <div class="panel-body flush">{% for g in items.groups %}<details class="sec"{% if g.open %} open{% endif %}><summary>{{ g.label }} <span class="count">{{ g.rows | length }}</span></summary><table class="tbl"><colgroup><col style="width: 76px"><col><col style="width: 76px"><col style="width: 70px"><col style="width: 64px"><col style="width: 128px"><col style="width: 190px"></colgroup><thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Area</th><th>State</th><th>Owner / delegate</th></tr></thead><tbody>{% for r in g.rows %}<tr><td><a class="key" href="{{ r.href }}">{{ r.key }}</a></td><td class="wrap">{{ r.title }}</td><td>{{ r.item_type }}</td><td>{{ r.priority }}</td><td>{{ r.area }}</td><td><span class="badge {{ r.state_tone }}">{{ r.state }}</span></td><td class="wrap"><div class="od"><span>{% if r.owner %}<span class="mono">{{ r.owner }}</span>{% else %}<span class="dim small">no owner</span>{% endif %}</span>{% if r.delegate %}<span><span class="dim small">delegate</span> <span class="mono">{{ r.delegate }}</span></span>{% endif %}</div></td></tr>{% endfor %}</tbody></table></details>{% endfor %}</div>
+            {%- else %}
+            <div class="panel-body"><span class="dim small">No items counted on this milestone yet.</span></div>
+            {%- endif %}
+            {%- elif items.state == "unqueryable" %}
+            <div class="panel-body"><span class="dim small">The items are not listed here: the milestone's title has a double quote, which a filter cannot name. Its progress above still counts them.</span></div>
+            {%- else %}
+            <div class="panel-body"><span class="dim small">The items could not be read just now. Reload to try again.</span></div>
+            {%- endif %}
+            <div class="panel-foot"><span class="dim small">{% for n in items.not_counted %}{% if loop.first %}Not counted in the total: {% else %}; {% endif %}{{ n.items | length }} {{ n.state }} ({% for k in n.items %}{% if not loop.first %}, {% endif %}<a class="key" href="{{ k.href }}">{{ k.key }}</a>{% endfor %}){% if loop.last %}. {% endif %}{% endfor %}{% if items.more %}Only the first {{ items.count }} items are listed. {% endif %}{% if items.state != "unqueryable" %}Same columns as the {{ project.crumb }} list; <a class="mono" href="{{ items.filter_href }}">{{ items.filter_text }}</a> opens it filtered.{% endif %}</span></div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="panel"><div class="panel-head"><div class="panel-title">Linked plans</div><div class="panel-meta">{{ plans | length }}</div></div><div class="panel-body flush">{% for p in plans %}<div class="plan"><div class="row" style="gap: 8px; align-items: flex-start"><a class="ms-title grow" href="{{ p.href }}">{{ p.title }}</a><span class="mono small">{{ p.done }}/{{ p.total }}</span></div><div class="dim mono small" style="overflow-wrap: anywhere">{{ p.slug }}</div><div class="row" style="gap: 8px; margin-top: 4px"><span class="badge {{ p.tone }}">{{ p.status }}</span>{% if p.addresses %}<span class="dim small">addresses {{ p.addresses }}</span>{% endif %}</div></div>{% else %}<div class="plan"><span class="dim small">No plan addresses an item on this milestone.</span></div>{% endfor %}</div>
+            <div class="panel-foot"><span class="dim small">Docs of type plan that address items on this milestone. Steps are done/total.</span></div></div>
+          <div class="panel"><div class="panel-head"><div class="panel-title">Recent activity</div></div><div class="panel-body">{% for e in activity %}<div class="ev"><span><span class="who"><span class="mono">{{ e.actor }}</span>{% if e.agent %} <span class="badge plain">agent</span> <span class="dim mono small">{{ e.model }}</span>{% endif %}{% if e.on_behalf_of %} <span class="dim small">on behalf of</span> <span class="mono">{{ e.on_behalf_of }}</span>{% endif %}</span> {% for p in e.parts %}{% if not loop.first %}, {% endif %}{% if p.kind == "added" %}added <a class="key" href="{{ p.href }}">{{ p.key }}</a>{% elif p.kind == "removed" %}removed <a class="key" href="{{ p.href }}">{{ p.key }}</a>{% elif p.kind == "moved" %}moved <a class="key" href="{{ p.href }}">{{ p.key }}</a> to {{ p.text }}{% elif p.kind == "created" %}created the milestone{% elif p.kind == "due" %}changed the due date from <span class="mono">{{ p.from }}</span> to <span class="mono">{{ p.to }}</span>{% elif p.kind == "closed" %}closed the milestone{% elif p.kind == "reopened" %}reopened the milestone{% else %}changed {{ p.text }}{% if p.key %} of <a class="key" href="{{ p.href }}">{{ p.key }}</a>{% endif %}{% endif %}{% endfor %} <span class="dim">· {{ e.ago }}</span></span></div>{% else %}<span class="dim small">No activity yet.</span>{% endfor %}</div></div>
+          {%- if manage %}
+          <div class="panel"><div class="panel-head"><div class="panel-title">Manage</div><div class="panel-meta">project writers</div></div><div class="panel-body stack" style="gap: 10px">
+            <div class="row" style="gap: 6px"><a class="btn sm" href="{{ manage.edit_href }}">Edit</a><form method="post" action="{{ manage.toggle_href }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ version }}"><button class="btn sm" type="submit">{{ manage.toggle_label }}</button></form><form method="post" action="{{ manage.delete_href }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ version }}"><button class="btn sm danger-ghost" type="submit">Delete</button></form></div>
+            <div class="help small dim">Closing keeps the items and their links; a closed milestone moves to the Closed group and can be reopened. Deleting removes the milestone and clears the Milestone field on its {% if manage.items is not none %}{{ manage.items }} {% endif %}items; the items stay.</div>
+          </div></div>
+          {%- endif %}
+        </div>
+      </div>
+{%- endblock %}

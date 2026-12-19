@@ -256,17 +256,12 @@ pub(crate) fn rfc3339_ms(text: &str) -> Option<u64> {
     {
         return None;
     }
-    // Days from the civil date (Howard Hinnant's algorithm), March-based years.
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
-    let era = y / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * m + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    let days = u64::try_from(crate::pages_history::days_from_civil(
+        year as i64,
+        month as u32,
+        day as u32,
+    ))
+    .ok()?;
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 

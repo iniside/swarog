@@ -108,7 +108,8 @@ fn is_uuid(s: &str) -> bool {
 
 fn is_date(date: &str) -> bool {
     let b = date.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !date.bytes().filter(|c| *c != b'-').all(|c| c.is_ascii_digit()) {
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !date.bytes().filter(|c| *c != b'-').all(|c| c.is_ascii_digit())
+    {
         return false;
     }
     let (year, month, day): (u32, u32, u32) = (
@@ -191,10 +192,18 @@ impl Tracker {
     /// A pending pair of the open items `lower` and `higher` of `project`.
     pub(crate) fn add_pair(&mut self, project: &str, lower: &str, higher: &str, similarity: f64) -> Value {
         let pid = self.project_id(project).expect("project exists");
-        let fields: Vec<String> = ["title", "item_type", "priority", "state", "owner", "delegate", "updated_at"]
-            .iter()
-            .map(|f| (*f).to_string())
-            .collect();
+        let fields: Vec<String> = [
+            "title",
+            "item_type",
+            "priority",
+            "state",
+            "owner",
+            "delegate",
+            "updated_at",
+        ]
+        .iter()
+        .map(|f| (*f).to_string())
+        .collect();
         let summary = |key: &str| {
             let item = self.items.iter().find(|i| i["key"] == key).expect("item exists");
             project_item_summary(item, &fields)
@@ -222,9 +231,7 @@ impl Tracker {
     }
 
     fn milestone_at(&self, pid: &str, id: &str) -> Option<usize> {
-        self.milestones
-            .iter()
-            .position(|(p, m)| p == pid && m["id"] == id)
+        self.milestones.iter().position(|(p, m)| p == pid && m["id"] == id)
     }
 
     fn title_taken(&self, pid: &str, title: &str, except: Option<usize>) -> bool {
@@ -235,8 +242,14 @@ impl Tracker {
 
     /// The milestone item `key` is on.
     pub(super) fn milestone_of(&self, key: &str) -> Option<Value> {
-        let link = self.links.iter().find(|l| l["from"] == key && l["kind"] == "milestone")?;
-        self.milestones.iter().find(|(_, m)| m["id"] == link["to"]).map(|(_, m)| m.clone())
+        let link = self
+            .links
+            .iter()
+            .find(|l| l["from"] == key && l["kind"] == "milestone")?;
+        self.milestones
+            .iter()
+            .find(|(_, m)| m["id"] == link["to"])
+            .map(|(_, m)| m.clone())
     }
 
     /// `item` with the `milestone` it is on ({"id","title"}, null for none).
@@ -278,12 +291,15 @@ impl Tracker {
         let entry = json!({
             "item": "", "actor": self.caller_handle, "on_behalf_of": "", "model": "", "at": NOW, "changes": changes,
         });
-        self.milestone_activity.entry(milestone.to_string()).or_default().push(entry);
+        self.milestone_activity
+            .entry(milestone.to_string())
+            .or_default()
+            .push(entry);
     }
 
     /// The milestone's activity as the module reads it: its own history rows plus the history rows of every item
     /// currently on it the caller reads, newest first (equal times by item, then version, newest first), capped.
-    fn milestone_rows(&self, milestone: &str) -> Vec<Value> {
+    fn milestone_rows(&self, milestone: &str, public: bool) -> Vec<Value> {
         let mut rows: Vec<(String, i64, Value)> = Vec::new();
         let own = self.milestone_activity.get(milestone).into_iter().flatten();
         for (at, entry) in own.enumerate() {
@@ -294,7 +310,7 @@ impl Tracker {
             .iter()
             .filter(|l| l["kind"] == "milestone" && l["to"] == milestone)
             .map(|l| text(l, "from"))
-            .filter(|key| self.readable_item(key, false).is_ok());
+            .filter(|key| self.readable_item(key, public).is_ok());
         for key in keys {
             for h in self.history.get(&key).into_iter().flatten() {
                 let entry = json!({
@@ -304,7 +320,12 @@ impl Tracker {
                 rows.push((key.clone(), h["version"].as_i64().unwrap_or(0), entry));
             }
         }
-        rows.sort_by(|a, b| text(&b.2, "at").cmp(&text(&a.2, "at")).then_with(|| a.0.cmp(&b.0)).then_with(|| b.1.cmp(&a.1)));
+        rows.sort_by(|a, b| {
+            text(&b.2, "at")
+                .cmp(&text(&a.2, "at"))
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| b.1.cmp(&a.1))
+        });
         rows.into_iter().take(MILESTONE_ACTIVITY).map(|r| r.2).collect()
     }
 
@@ -328,7 +349,10 @@ impl Tracker {
             .collect();
         let state = |i: &Value| text(i, "state");
         let done = items.iter().filter(|i| state(i) == "done").count();
-        let total = items.iter().filter(|i| !matches!(state(i).as_str(), "obsolete" | "duplicate")).count();
+        let total = items
+            .iter()
+            .filter(|i| !matches!(state(i).as_str(), "obsolete" | "duplicate"))
+            .count();
         let mut open: Vec<&Value> = items.iter().filter(|i| !closed_item_state(&state(i))).collect();
         let not_done: Vec<Value> = STATES
             .iter()
@@ -349,8 +373,19 @@ impl Tracker {
     pub(super) fn list_milestones(&self, id_or_key: &str, public: bool) -> Answer {
         let proj = self.readable_project(id_or_key, public)?;
         let pid = text(&proj, "id");
-        let mut mine: Vec<&Value> = self.milestones.iter().filter(|(p, _)| *p == pid).map(|(_, m)| m).collect();
-        mine.sort_by_key(|m| (m["state"] == "closed", text(m, "due_date").is_empty(), text(m, "due_date")));
+        let mut mine: Vec<&Value> = self
+            .milestones
+            .iter()
+            .filter(|(p, _)| *p == pid)
+            .map(|(_, m)| m)
+            .collect();
+        mine.sort_by_key(|m| {
+            (
+                m["state"] == "closed",
+                text(m, "due_date").is_empty(),
+                text(m, "due_date"),
+            )
+        });
         let milestones: Vec<Value> = mine.into_iter().map(|m| self.milestone_row(m, public)).collect();
         let unassigned_open = self
             .items
@@ -368,7 +403,9 @@ impl Tracker {
         }
         let proj = self.readable_project(id_or_key, public)?;
         let pid = text(&proj, "id");
-        let at = self.milestone_at(&pid, &milestone).ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
+        let at = self
+            .milestone_at(&pid, &milestone)
+            .ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
         let row = self.milestone_row(&self.milestones[at].1, public);
         let on_it: Vec<String> = self
             .links
@@ -378,7 +415,11 @@ impl Tracker {
             .filter(|key| self.readable_item(key, public).is_ok())
             .collect();
         let mut plans: Vec<Value> = Vec::new();
-        for (p, doc) in self.documents.iter().filter(|(p, d)| *p == pid && d["doc_type"] == "plan") {
+        for (p, doc) in self
+            .documents
+            .iter()
+            .filter(|(p, d)| *p == pid && d["doc_type"] == "plan")
+        {
             let slug = text(doc, "slug");
             let mut addressed: Vec<String> = on_it
                 .iter()
@@ -393,7 +434,11 @@ impl Tracker {
                 continue;
             }
             addressed.sort_by_key(|k| key_number(k));
-            let steps = self.doc_steps.get(&(p.clone(), slug.clone())).cloned().unwrap_or_default();
+            let steps = self
+                .doc_steps
+                .get(&(p.clone(), slug.clone()))
+                .cloned()
+                .unwrap_or_default();
             plans.push(json!({
                 "slug": slug, "title": doc["title"], "status": doc["status"],
                 "done_steps": steps.iter().filter(|s| s["state"] == "done").count(),
@@ -401,7 +446,7 @@ impl Tracker {
             }));
         }
         plans.sort_by_key(|p| text(p, "slug"));
-        let activity = self.milestone_rows(&milestone);
+        let activity = self.milestone_rows(&milestone, public);
         Ok(Json(json!({ "row": row, "plans": plans, "activity": activity })).into_response())
     }
 
@@ -420,7 +465,15 @@ impl Tracker {
         self.milestones[at].1["description"] = json!(description);
         self.milestones[at].1["due_date"] = json!(due_date);
         milestone = self.milestones[at].1.clone();
-        self.log_activity(&text(&milestone, "id"), json!({ "title": [null, title] }));
+        // What the module records (`milestone_changes(NULL, new)`): every field set, with no old value.
+        let mut changes = json!({ "title": [null, title], "state": [null, "open"] });
+        if !description.is_empty() {
+            changes["description"] = json!([null, description]);
+        }
+        if !due_date.is_empty() {
+            changes["due_date"] = json!([null, due_date]);
+        }
+        self.log_activity(&text(&milestone, "id"), changes);
         Ok((StatusCode::CREATED, Json(milestone)).into_response())
     }
 
@@ -447,7 +500,9 @@ impl Tracker {
             }
         }
         let pid = text(&self.writable_project(id_or_key)?, "id");
-        let at = self.milestone_at(&pid, &milestone).ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
+        let at = self
+            .milestone_at(&pid, &milestone)
+            .ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
         if self.milestones[at].1["version"].as_i64() != Some(version) {
             return Err((CONFLICT, MILESTONE_STALE));
         }
@@ -457,7 +512,11 @@ impl Tracker {
         let mut changes = serde_json::Map::new();
         for (field, value) in &given {
             let old = text(&self.milestones[at].1, field);
-            let new = if clear.iter().any(|c| c == field) { String::new() } else { value.clone() };
+            let new = if clear.iter().any(|c| c == field) {
+                String::new()
+            } else {
+                value.clone()
+            };
             let wanted = !new.is_empty() || clear.iter().any(|c| c == field);
             if wanted && new != old {
                 changes.insert((*field).to_string(), json!([old, new]));
@@ -486,7 +545,9 @@ impl Tracker {
             return Err((INVALID, "state: not one of open, closed"));
         }
         let pid = text(&self.writable_project(id_or_key)?, "id");
-        let at = self.milestone_at(&pid, &milestone).ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
+        let at = self
+            .milestone_at(&pid, &milestone)
+            .ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
         let m = &mut self.milestones[at].1;
         if m["version"].as_i64() != Some(version) {
             return Err((CONFLICT, MILESTONE_STALE));
@@ -508,7 +569,9 @@ impl Tracker {
         let version = body["expected_version"].as_i64().unwrap_or(0);
         check_target(&milestone, version)?;
         let pid = text(&self.writable_project(id_or_key)?, "id");
-        let at = self.milestone_at(&pid, &milestone).ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
+        let at = self
+            .milestone_at(&pid, &milestone)
+            .ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
         if self.milestones[at].1["version"].as_i64() != Some(version) {
             return Err((CONFLICT, MILESTONE_STALE));
         }
@@ -547,7 +610,9 @@ impl Tracker {
         let new = if milestone.is_empty() {
             None
         } else {
-            let at = self.milestone_at(&pid, &milestone).ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
+            let at = self
+                .milestone_at(&pid, &milestone)
+                .ok_or((NOT_FOUND, UNKNOWN_MILESTONE))?;
             let m = self.milestones[at].1.clone();
             if m["state"] == "closed" {
                 return Err((INVALID, MILESTONE_CLOSED));
@@ -563,7 +628,12 @@ impl Tracker {
         let changes = json!({ "milestone": [ref_of(&old), ref_of(&new)] });
         self.set_milestone_link(key, new.as_ref().and_then(|m| m["id"].as_str()));
         self.bump_item(key, changes);
-        let item = self.items.iter().find(|i| i["key"] == key).cloned().expect("item exists");
+        let item = self
+            .items
+            .iter()
+            .find(|i| i["key"] == key)
+            .cloned()
+            .expect("item exists");
         Ok(Json(self.item_with_milestone(item)).into_response())
     }
 
@@ -577,12 +647,18 @@ impl Tracker {
             .map(|(_, pair)| pair.clone())
             .collect();
         pending.sort_by(|a, b| {
-            let (a, b) = (a["similarity"].as_f64().unwrap_or(0.0), b["similarity"].as_f64().unwrap_or(0.0));
+            let (a, b) = (
+                a["similarity"].as_f64().unwrap_or(0.0),
+                b["similarity"].as_f64().unwrap_or(0.0),
+            );
             b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
         });
         let (pairs, next) = page_vec(pending, &text(body, "cursor"), limit)?;
         let (last_scan, next_scan) = self.scans.get(&pid).cloned().unwrap_or_default();
-        Ok(Json(json!({ "pairs": pairs, "last_scan": last_scan, "next_scan": next_scan, "next": next })).into_response())
+        Ok(
+            Json(json!({ "pairs": pairs, "last_scan": last_scan, "next_scan": next_scan, "next": next }))
+                .into_response(),
+        )
     }
 
     pub(super) fn resolve_pair(&mut self, id_or_key: &str, body: &Value) -> Answer {
@@ -642,20 +718,27 @@ impl Tracker {
         // The move to duplicate takes no decision: tracker.set_item_state refuses leaving needs-decision without decide
         // (Forbidden) and, with it, without the decision (Invalid).
         if from_item["state"] == "needs-decision" {
-            let may_decide = self.admin_project(&pid)?["actions"].as_array().into_iter().flatten().any(|a| a == "decide");
-            return Err(if may_decide { (INVALID, NO_DECISION) } else { (FORBIDDEN, MAY_NOT_DECIDE) });
+            let may_decide = self.admin_project(&pid)?["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|a| a == "decide");
+            return Err(if may_decide {
+                (INVALID, NO_DECISION)
+            } else {
+                (FORBIDDEN, MAY_NOT_DECIDE)
+            });
         }
         // Links: the user-written item-to-item ones move, without repeats or a self-link.
-        let same = |a: &Value, b: &Value| {
-            ["from", "kind", "to_kind", "to"].iter().all(|f| a[*f] == b[*f])
-        };
+        let same = |a: &Value, b: &Value| ["from", "kind", "to_kind", "to"].iter().all(|f| a[*f] == b[*f]);
         let movable = |l: &Value| {
             l["source"] == "manual"
                 && l["to_kind"] == "item"
                 && l["kind"] != "milestone"
                 && (l["from"] == from || l["to"] == from)
         };
-        let (candidates, mut kept): (Vec<Value>, Vec<Value>) = std::mem::take(&mut self.links).into_iter().partition(|l| movable(l));
+        let (candidates, mut kept): (Vec<Value>, Vec<Value>) =
+            std::mem::take(&mut self.links).into_iter().partition(|l| movable(l));
         let mut moved_links = 0;
         for mut link in candidates {
             if link["from"] == from {
@@ -670,7 +753,9 @@ impl Tracker {
         }
         self.links = kept;
         // An open milestone moves to a survivor on none; a closed one stays on the merged item.
-        let moving = self.milestone_of(from).filter(|m| m["state"] != "closed" && self.milestone_of(&into).is_none());
+        let moving = self
+            .milestone_of(from)
+            .filter(|m| m["state"] != "closed" && self.milestone_of(&into).is_none());
         if let Some(m) = &moving {
             self.set_milestone_link(from, None);
             self.set_milestone_link(&into, m["id"].as_str());

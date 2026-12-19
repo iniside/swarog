@@ -76,7 +76,16 @@ fn parse_day_accepts_real_dates_only() {
     assert_eq!(parse_day("1970-01-01"), Some(0));
     assert_eq!(parse_day("2026-12-18"), Some(20_805));
     assert_eq!(parse_day("2028-02-29").map(iso), Some("2028-02-29".to_string()));
-    for bad in ["2026-02-30", "2026-1-1", "", "2026-13-01", "2026-00-10", "2026-12-18x", "2026-12-18-1", "abcd-ef-gh"] {
+    for bad in [
+        "2026-02-30",
+        "2026-1-1",
+        "",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-12-18x",
+        "2026-12-18-1",
+        "abcd-ef-gh",
+    ] {
         assert_eq!(parse_day(bad), None, "{bad:?}");
     }
 }
@@ -95,7 +104,10 @@ fn the_timeline_matches_the_mockup_numbers() {
     let months: Vec<&str> = timeline.months.iter().map(|m| m.label.as_str()).collect();
     assert_eq!(months, ["Nov", "Dec", "Jan", "Feb", "Mar"]);
     assert_eq!(timeline.quarter_columns, "grid-template-columns: 61fr 90fr");
-    assert_eq!(timeline.month_columns, "grid-template-columns: 30fr 31fr 31fr 28fr 31fr");
+    assert_eq!(
+        timeline.month_columns,
+        "grid-template-columns: 30fr 31fr 31fr 28fr 31fr"
+    );
     let lefts: Vec<&str> = timeline.markers.iter().map(|m| m.left.as_str()).collect();
     assert_eq!(lefts, ["19.2", "60.3", "78.8"]);
     assert_eq!(timeline.today_left, "31.1");
@@ -141,7 +153,7 @@ fn notes_say_when_a_milestone_is_due_or_was_closed() {
             ("Late", "1 day overdue"),
             ("Now", "due today"),
             ("Never", ""),
-            ("Gone", "closed 2026-11-29"),
+            ("Gone", "closed"),
         ]
     );
     assert_eq!(page.open.len(), 4);

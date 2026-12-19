@@ -30,18 +30,27 @@ async fn milestone_writes_refuse_what_the_module_refuses() {
     let user = gateway.tracker(Some(BEARER));
 
     for title in ["", &"x".repeat(256)] {
-        assert!(matches!(user.create_milestone("MS", &new(title)).await, Err(OpError::Invalid(_))), "{title:?}");
+        assert!(
+            matches!(user.create_milestone("MS", &new(title)).await, Err(OpError::Invalid(_))),
+            "{title:?}"
+        );
     }
     let bad_date = NewMilestone {
         title: "Dated",
         due_date: "2026-02-30",
         ..Default::default()
     };
-    assert!(matches!(user.create_milestone("MS", &bad_date).await, Err(OpError::Invalid(_))));
+    assert!(matches!(
+        user.create_milestone("MS", &bad_date).await,
+        Err(OpError::Invalid(_))
+    ));
     let alpha = user.create_milestone("MS", &new("Alpha")).await.unwrap();
     assert_eq!((alpha.state.as_str(), alpha.version), ("open", 1));
     assert!(
-        matches!(user.create_milestone("MS", &new("aLPHA")).await, Err(OpError::Invalid(_))),
+        matches!(
+            user.create_milestone("MS", &new("aLPHA")).await,
+            Err(OpError::Invalid(_))
+        ),
         "a title is unique case-insensitively"
     );
 
@@ -66,7 +75,8 @@ async fn milestone_writes_refuse_what_the_module_refuses() {
     let unknown_field = ["title".to_string()];
     let both = ["description".to_string()];
     assert!(matches!(
-        user.edit_milestone("MS", &alpha.id, &edit(1, "", "", &unknown_field)).await,
+        user.edit_milestone("MS", &alpha.id, &edit(1, "", "", &unknown_field))
+            .await,
         Err(OpError::Invalid(_))
     ));
     assert!(matches!(
@@ -126,7 +136,10 @@ async fn milestone_writes_refuse_what_the_module_refuses() {
         history.entries[0].changes["milestone"],
         vec![json!({ "id": alpha.id, "title": "Alpha" }), json!(null)]
     );
-    assert!(matches!(user.get_milestone("MS", &alpha.id).await, Err(OpError::NotFound)));
+    assert!(matches!(
+        user.get_milestone("MS", &alpha.id).await,
+        Err(OpError::NotFound)
+    ));
 
     // Without write on the project every write is Forbidden; a read still answers.
     fake.state.lock().unwrap().tracker.projects[0]["actions"] = json!(["read"]);
@@ -253,7 +266,9 @@ async fn pairs_page_by_similarity_resolve_once_and_merge_moves_what_the_module_m
     assert_eq!(first.pairs[0].higher.key, "MS-3", "the most alike pair first");
     assert!(!first.next.is_empty());
     assert_eq!(
-        user.duplicate_pairs("MS", &first.next, 1).await.unwrap().pairs[0].higher.key,
+        user.duplicate_pairs("MS", &first.next, 1).await.unwrap().pairs[0]
+            .higher
+            .key,
         "MS-2"
     );
 
@@ -272,7 +287,10 @@ async fn pairs_page_by_similarity_resolve_once_and_merge_moves_what_the_module_m
         Err(OpError::NotFound)
     ));
     let later = user.resolve_pair("MS", &id, "later").await.unwrap();
-    assert_eq!((later.state.as_str(), later.resolved_by.as_str()), ("later", "Ann#1234"));
+    assert_eq!(
+        (later.state.as_str(), later.resolved_by.as_str()),
+        ("later", "Ann#1234")
+    );
     assert!(matches!(
         user.resolve_pair("MS", &id, "dismiss").await,
         Err(OpError::Conflict(_))
@@ -305,7 +323,10 @@ async fn pairs_page_by_similarity_resolve_once_and_merge_moves_what_the_module_m
         "an item into itself"
     );
     assert!(
-        matches!(user.merge_items("MS-1", "OTHER-1", v1, 1).await, Err(OpError::Invalid(_))),
+        matches!(
+            user.merge_items("MS-1", "OTHER-1", v1, 1).await,
+            Err(OpError::Invalid(_))
+        ),
         "two projects"
     );
     assert!(matches!(
@@ -342,9 +363,15 @@ async fn pairs_page_by_similarity_resolve_once_and_merge_moves_what_the_module_m
     // The merge writes the milestone's two history rows as the module does: [ref, null] and [null, ref].
     let beta_ref = json!({ "id": beta.id, "title": "Beta" });
     let from_history = user.item_history("MS-2", "", 10).await.unwrap();
-    assert_eq!(from_history.entries[0].changes["milestone"], vec![beta_ref.clone(), json!(null)]);
+    assert_eq!(
+        from_history.entries[0].changes["milestone"],
+        vec![beta_ref.clone(), json!(null)]
+    );
     let into_history = user.item_history("MS-1", "", 10).await.unwrap();
-    assert_eq!(into_history.entries[0].changes["milestone"], vec![json!(null), beta_ref]);
+    assert_eq!(
+        into_history.entries[0].changes["milestone"],
+        vec![json!(null), beta_ref]
+    );
     let links = user.get_item("MS-1").await.unwrap().links;
     assert!(
         links.iter().any(|l| l.kind == "blocks" && l.to == "MS-3"),
@@ -399,14 +426,25 @@ async fn merge_keeps_a_closed_milestone_and_releases_the_claim_of_the_merged_ite
     }
 
     let merged = user.merge_items("MS-1", "MS-2", 2, 1).await.unwrap();
-    assert_eq!(merged.merged.milestone.map(|m| m.title), Some("Alpha".to_string()), "a closed one stays");
+    assert_eq!(
+        merged.merged.milestone.map(|m| m.title),
+        Some("Alpha".to_string()),
+        "a closed one stays"
+    );
     assert_eq!(merged.into.milestone, None);
     assert_eq!(merged.moved_links, 0);
     let history = user.item_history("MS-1", "", 10).await.unwrap();
     assert!(history.entries[0].changes.get("milestone").is_none());
     let state = fake.state.lock().unwrap();
     let from = state.tracker.items.iter().find(|i| i["key"] == "MS-1").unwrap();
-    assert_eq!((from["state"].as_str(), from["claimed_by"].as_str(), from["claim_expires_at"].as_str()), (Some("duplicate"), Some(""), Some("")));
+    assert_eq!(
+        (
+            from["state"].as_str(),
+            from["claimed_by"].as_str(),
+            from["claim_expires_at"].as_str()
+        ),
+        (Some("duplicate"), Some(""), Some(""))
+    );
 }
 
 #[tokio::test]
@@ -423,7 +461,10 @@ async fn merge_checks_the_versions_first_and_refuses_a_needs_decision_source() {
         matches!(user.merge_items("MS-3", "MS-2", 9, 1).await, Err(OpError::Conflict(_))),
         "a stale version before a closed from"
     );
-    assert!(matches!(user.merge_items("MS-3", "MS-2", 1, 1).await, Err(OpError::Invalid(_))));
+    assert!(matches!(
+        user.merge_items("MS-3", "MS-2", 1, 1).await,
+        Err(OpError::Invalid(_))
+    ));
     assert!(
         matches!(user.merge_items("MS-1", "MS-2", 1, 9).await, Err(OpError::Conflict(_))),
         "a stale version before the state move"
@@ -439,7 +480,10 @@ async fn merge_checks_the_versions_first_and_refuses_a_needs_decision_source() {
     );
     let state = fake.state.lock().unwrap();
     let from = state.tracker.items.iter().find(|i| i["key"] == "MS-1").unwrap();
-    assert_eq!((from["state"].as_str(), from["version"].as_i64()), (Some("needs-decision"), Some(1)));
+    assert_eq!(
+        (from["state"].as_str(), from["version"].as_i64()),
+        (Some("needs-decision"), Some(1))
+    );
 }
 
 #[tokio::test]
@@ -461,7 +505,10 @@ async fn the_milestone_link_is_in_no_link_list_and_no_link_write_takes_it() {
     assert!(matches!(user.link("MS-1", &edge).await, Err(OpError::Invalid(_))));
     assert!(matches!(user.unlink("MS-1", &edge).await, Err(OpError::Invalid(_))));
     let on = user.get_item("MS-1").await.unwrap().item;
-    assert_eq!((on.milestone.map(|m| m.title), on.version), (Some("Alpha".to_string()), 2));
+    assert_eq!(
+        (on.milestone.map(|m| m.title), on.version),
+        (Some("Alpha".to_string()), 2)
+    );
 }
 
 #[tokio::test]
@@ -473,13 +520,20 @@ async fn milestone_activity_is_its_own_history_plus_that_of_the_items_on_it_now(
     user.set_item_milestone("MS-2", 1, &beta.id).await.unwrap();
     let items_of = |detail: &super::MilestoneDetail| detail.activity.iter().map(|a| a.item.clone()).collect::<Vec<_>>();
     let before = user.get_milestone("MS", &beta.id).await.unwrap();
-    assert_eq!(items_of(&before), ["", "MS-2"], "the milestone's creation, then the item's row (equal times sort by item)");
+    assert_eq!(
+        items_of(&before),
+        ["", "MS-2"],
+        "the milestone's creation, then the item's row (equal times sort by item)"
+    );
 
     // The merge moves the milestone to the survivor: the merged item's earlier rows drop out, the survivor's show.
     user.merge_items("MS-2", "MS-1", 2, 1).await.unwrap();
     let merged = user.get_milestone("MS", &beta.id).await.unwrap();
     assert_eq!(items_of(&merged), ["", "MS-1"]);
-    assert_eq!(merged.activity[1].changes["milestone"], vec![json!(null), json!({ "id": beta.id, "title": "Beta" })]);
+    assert_eq!(
+        merged.activity[1].changes["milestone"],
+        vec![json!(null), json!({ "id": beta.id, "title": "Beta" })]
+    );
 
     // Any edit of an item on the milestone shows, a title edit included.
     {
@@ -491,7 +545,13 @@ async fn milestone_activity_is_its_own_history_plus_that_of_the_items_on_it_now(
         s.tracker.history.entry("MS-1".to_string()).or_default().push(entry);
     }
     let edited = user.get_milestone("MS", &beta.id).await.unwrap();
-    assert_eq!((edited.activity[0].item.as_str(), edited.activity[0].changes.contains_key("title")), ("MS-1", true));
+    assert_eq!(
+        (
+            edited.activity[0].item.as_str(),
+            edited.activity[0].changes.contains_key("title")
+        ),
+        ("MS-1", true)
+    );
 
     // An item that moved off no longer shows.
     user.set_item_milestone("MS-1", 2, "").await.unwrap();

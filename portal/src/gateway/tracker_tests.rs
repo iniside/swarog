@@ -324,12 +324,27 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         .await
         .unwrap();
     assert_eq!((edited.version, edited.description.as_str()), (2, "First playable"));
-    assert_eq!(user.set_milestone_state("NEW", &alpha.id, 2, "closed").await.unwrap().state, "closed");
-    assert_eq!(user.set_milestone_state("NEW", &alpha.id, 3, "open").await.unwrap().version, 4);
+    assert_eq!(
+        user.set_milestone_state("NEW", &alpha.id, 2, "closed")
+            .await
+            .unwrap()
+            .state,
+        "closed"
+    );
+    assert_eq!(
+        user.set_milestone_state("NEW", &alpha.id, 3, "open")
+            .await
+            .unwrap()
+            .version,
+        4
+    );
     let listed = user.list_milestones("NEW").await.unwrap();
     assert_eq!((listed.milestones.len(), listed.unassigned_open), (1, 1));
     let on_item = user.get_item("NEW-1").await.unwrap().item;
-    let placed = user.set_item_milestone("NEW-1", on_item.version, &alpha.id).await.unwrap();
+    let placed = user
+        .set_item_milestone("NEW-1", on_item.version, &alpha.id)
+        .await
+        .unwrap();
     assert_eq!(placed.milestone.map(|m| m.title), Some("Alpha".to_string()));
     let detail = user.get_milestone("NEW", &alpha.id).await.unwrap();
     assert_eq!((detail.row.total, detail.row.top[0].key.as_str()), (1, "NEW-1"));
@@ -362,7 +377,10 @@ async fn every_route_in_table_is_called_with_expected_auth_and_headers() {
         .merge_items("NEW-2", "NEW-1", from.version, into.version)
         .await
         .unwrap();
-    assert_eq!((merged.merged.state.as_str(), merged.into.version), ("duplicate", into.version + 1));
+    assert_eq!(
+        (merged.merged.state.as_str(), merged.into.version),
+        ("duplicate", into.version + 1)
+    );
     let placed = user.get_item("NEW-1").await.unwrap().item;
     user.set_item_milestone("NEW-1", placed.version, "").await.unwrap();
     user.delete_milestone("NEW", &alpha.id, 4).await.unwrap();

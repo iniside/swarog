@@ -126,8 +126,6 @@ fn escaped(href: &str) -> String {
     href.replace('/', "&#x2f;")
 }
 
-
-
 const WRITER_ONLY: [&str; 1] = ["read"];
 
 /// Project ASH linked to the repository, public or private; returns its id.
@@ -143,7 +141,13 @@ fn milestone(f: &Fixture, title: &str, due: &str, closed: bool) -> String {
     let mut state = f.gateway.state.lock().unwrap();
     let made = state.tracker.add_milestone("ASH", title);
     let id = made["id"].as_str().unwrap().to_string();
-    let stored = &mut state.tracker.milestones.iter_mut().find(|(_, m)| m["id"] == id.as_str()).unwrap().1;
+    let stored = &mut state
+        .tracker
+        .milestones
+        .iter_mut()
+        .find(|(_, m)| m["id"] == id.as_str())
+        .unwrap()
+        .1;
     stored["due_date"] = json!(due);
     if closed {
         stored["state"] = json!("closed");
@@ -189,18 +193,33 @@ async fn the_writers_list_groups_open_and_closed_milestones_with_progress() {
     assert_eq!(response.status(), StatusCode::OK);
     let page = body(response).await;
     assert!(
-        page.contains(&format!(r#"<a class="btn primary sm" href="{}">New milestone</a>"#, link("/roadmap/new"))),
+        page.contains(&format!(
+            r#"<a class="btn primary sm" href="{}">New milestone</a>"#,
+            link("/roadmap/new")
+        )),
         "{page}"
     );
-    assert!(page.contains(r#"Open <span class="dim" style="font-weight: 400">2</span>"#), "{page}");
-    assert!(page.contains(r#"Closed <span class="dim" style="font-weight: 400">1</span>"#), "{page}");
+    assert!(
+        page.contains(r#"Open <span class="dim" style="font-weight: 400">2</span>"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"Closed <span class="dim" style="font-weight: 400">1</span>"#),
+        "{page}"
+    );
     for id in [&launch, &later, &old] {
         assert!(
-            page.contains(&format!(r#"<a class="ms-title" href="{}">"#, link(&format!("/roadmap/{id}")))),
+            page.contains(&format!(
+                r#"<a class="ms-title" href="{}">"#,
+                link(&format!("/roadmap/{id}"))
+            )),
             "{page}"
         );
     }
-    assert!(page.contains(&link("/issues/1")), "the top item links under the repository: {page}");
+    assert!(
+        page.contains(&link("/issues/1")),
+        "the top item links under the repository: {page}"
+    );
     assert!(page.contains(r#"aria-label="1 of 2 done""#), "{page}");
     assert!(page.contains("<b>1</b> of 2 done"), "{page}");
     assert!(page.contains(r#"role="progressbar""#), "{page}");
@@ -295,7 +314,10 @@ async fn the_timeline_view_draws_the_strip_today_and_the_unplaced_foot() {
     assert!(page.contains("Not placed (no due date)"), "{page}");
     assert!(page.contains("Someday"), "{page}");
     assert!(page.contains("31 Jan"), "{page}");
-    assert!(!page.contains("No milestone</a>"), "the timeline has no list rows: {page}");
+    assert!(
+        !page.contains("No milestone</a>"),
+        "the timeline has no list rows: {page}"
+    );
 }
 
 #[tokio::test]
@@ -325,7 +347,12 @@ async fn a_repository_without_a_project_and_a_private_project_signed_out_are_not
         .await
         .contains("This project does not exist, or you may not read it."));
 
-    f.gateway.state.lock().unwrap().tracker.add_project("ASH", "Ashfall", false);
+    f.gateway
+        .state
+        .lock()
+        .unwrap()
+        .tracker
+        .add_project("ASH", "Ashfall", false);
     f.gateway.state.lock().unwrap().tracker.projects[0]["repository"] = json!(REPO_ID);
     assert_eq!(f.get_anon(&roadmap_url()).await.status(), StatusCode::NOT_FOUND);
 }
