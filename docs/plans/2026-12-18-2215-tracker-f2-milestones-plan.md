@@ -255,6 +255,7 @@ apikeysctl -p conformance -p opscatalog` (the input golden stays red until step 
 `fake_gateway/tracker_milestone_ops.rs` (handlers with the server's refusals), `portal/src/gateway/tracker_tests.rs`.
 `policy_tests.rs` checks `tracker::ROUTES` (`:194`), so ROUTES entries are enough. (b) After step 8 (policy names). (c) The fake keeps milestones, links and pairs in memory and answers the
 same Conflict/Forbidden/NotFound as the module. Verification: `cargo test -p portal` (gateway and policy tests).
+Also, from the step 5b review (merge request !135): the portal fake keeps its own copy of the Items query rules (`portal/src/fake_gateway/tracker_ops.rs`, the query parse and the field match); teach it `milestone:` (title, case-insensitive), `has:milestone`/`no:milestone` and double-quoted values after a `:`, as `modules/tracker/src/query.rs` `split_tokens` now does.
 
 ### Step 10 (SWG-352): Repository layout without the tracker sub-head [mockup-implementer, sonnet, medium]
 
