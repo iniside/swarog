@@ -205,6 +205,7 @@ and the list tests. (b) After step 5a. (c) `tracker.list_items` gains a paramete
 signature before creating the new one (precedent `claim_schema.rs:12`). An unknown milestone title is Invalid naming the
 project's milestones (the mockup's filter error); the title match is case-insensitive. Tests: filter, presence fields,
 unknown title, the summary field present only when asked. Verification: `cargo test -p tracker`.
+Also, from the step 5a review (merge request !134): (1) `modules/tracker/src/milestone_items_tests.rs` `a_delete_racing_a_move_off_its_milestone_ends_without_deadlock` failed once in two full-crate runs because the delete did not reach its lock wait within `lock_waiter`'s 5 s budget (`vocabulary_tests.rs`); give this test a longer wait so the crate run stays green under load; (2) `api/tracker/api/src/items.rs` still documents the milestone history entry as `{"milestone": [old id, new id]}`: each side is `{"id","title"}` or null, and `item_types.rs` should say the milestone side shows as its title.
 
 ### Step 6 (SWG-348): Weekly duplicate scan and pair ops [core-implementer, opus, medium]
 
