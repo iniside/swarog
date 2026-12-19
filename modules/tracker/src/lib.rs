@@ -1,7 +1,7 @@
 //! `tracker` — the agent tracker: projects (each an authz resource of kind `tracker`), their
 //! areas, the global item vocabulary (types, flags, priorities) that `migrate` seeds and the
 //! operator edits, and the items of a project. Schema, extension and seed: `schema.rs`, the item
-//! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the closing intents and the automatic close `close_schema.rs`, the commits of pushed revisions (`tracker.commits`, their pusher, Lore metadata and declared trailers) `commit_schema.rs`, the purge sweep `purge_schema.rs`, the vocabulary caps and kinds `vocabulary_store.rs`, the vocabulary writes `vocabulary_schema.rs`. `start` declares the kind and
+//! tables `item_schema.rs` and `item_write_schema.rs`, the comments and links `link_schema.rs`, the decision records `decision_schema.rs`, the closing intents and the automatic close `close_schema.rs`, the commits of pushed revisions (`tracker.commits`, their pusher, Lore metadata and declared trailers) `commit_schema.rs`, the milestones, their history, the duplicate pairs and the dedupe runs `milestone_schema.rs`, the purge sweep `purge_schema.rs`, the vocabulary caps and kinds `vocabulary_store.rs`, the vocabulary writes `vocabulary_schema.rs`. `start` declares the kind and
 //! its roles in the background (`catalog.rs`); the project ops are `service.rs`, the member ops
 //! `members.rs` (handles through `accountsapi::Directory`), the area ops `areas.rs` and the item
 //! ops `items.rs` and `item_writes.rs`, the comment and link ops `links.rs`, the decision op `decisions.rs`, the documents (a project's plans, research and reference texts, with their step tasks, revisions and decisions: schema `document_schema.rs`, the plan structure tables `plan_schema.rs`, the sync SQL function `document_store.rs`, the ops `documents.rs` and `document_reads.rs`), the vocabulary read `vocabulary.rs`, the read op `tracker.commits` `commits.rs`, the trailer parser `trailers.rs`. `on_behalf_of`, `claimed_for` and `decided_by` of an agent caller name its parent, resolved through `accountsapi::Agents` (`Projects::effective_member`, `items.rs`). A deleted user's rows are swept on the `user-purge` fire (`purge.rs`). Subscriptions: `user.deleted` and `scheduler.fired` (`purge.rs`), `lorehub.repository_changed`, whose `unregistered` unlinks the repository from its project (`repository.rs`), `lorehub.branch_pushed` and `lorehub.branch_created`, whose revisions link the items their messages name (as `<repository>:<signature>`), write their `tracker.commits` rows and record, or on a push to the default branch apply, the closes their closing keywords name (`commit_links.rs`), and `review.opened`, `review.updated` and `review.merged`, whose title and description link the items they name to the merge request, and whose merge by a writer applies the closes of its source branch and its own closing keywords (`review_links.rs`).
@@ -105,6 +105,9 @@ mod list_tests;
 mod members;
 #[cfg(test)]
 mod members_tests;
+mod milestone_schema;
+#[cfg(test)]
+mod milestone_schema_tests;
 mod plan_edit;
 mod plan_edit_schema;
 #[cfg(test)]

@@ -8,8 +8,9 @@ use sqlx::PgPool;
 use crate::purge::{sweep_tx, PER_FIRE};
 use crate::test_support::{fixture, ALICE, BOB, CAROL};
 
-/// A uuid column that holds no user: row ids, the rows a row belongs to, a claim's token and a commit's task.
-const NOT_A_USER: [&str; 7] = [
+/// A uuid column that holds no user: row ids, the rows a row belongs to, a claim's token, a commit's task and a
+/// duplicate pair's items.
+const NOT_A_USER: [&str; 10] = [
     "id",
     "project_id",
     "item_id",
@@ -17,6 +18,9 @@ const NOT_A_USER: [&str; 7] = [
     "claim_token",
     "task_item",
     "document_id",
+    "milestone_id",
+    "lower_item",
+    "higher_item",
 ];
 
 /// The one uuid column holding a user the sweep leaves: the tombstone itself.
@@ -290,6 +294,30 @@ async fn plant(pool: &PgPool, rows: i64) {
             )
             .await;
         }
+        run(
+            pool,
+            format!(
+                "INSERT INTO tracker.milestones (id, project_id, title, created_by) \
+             SELECT id, project_id, 'milestone ' || n, '{who}' FROM tracker.items WHERE title LIKE '{title}'"
+            ),
+        )
+        .await;
+        run(
+            pool,
+            format!(
+                "INSERT INTO tracker.milestone_history (milestone_id, version, actor, on_behalf_of, reason, changes) \
+             SELECT m.id, 1, '{who}', '{who}', 'create', '{{}}' FROM tracker.milestones m \
+             JOIN tracker.items i ON i.id = m.id WHERE i.title LIKE '{title}'"
+            ),
+        )
+        .await;
+        run(pool, format!(
+            "INSERT INTO tracker.duplicate_pairs (id, project_id, lower_item, higher_item, similarity, state, resolved_by) \
+             SELECT gen_random_uuid(), i.project_id, i.id, c.id, 0.5, 'dismissed', '{who}' \
+             FROM tracker.items i JOIN tracker.items c ON c.project_id = i.project_id AND c.title = 'claim by bob' \
+             WHERE i.title LIKE '{title}'"
+        ))
+        .await;
         run(pool, format!(
             "INSERT INTO tracker.document_revisions (document_id, version, title, body, author, on_behalf_of)              SELECT d.id, 1, d.title, 'b', '{who}', '{who}' FROM tracker.documents d JOIN tracker.items i ON i.id = d.id              WHERE i.title LIKE '{title}'"
         ))

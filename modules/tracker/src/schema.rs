@@ -11,6 +11,7 @@ use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
+use crate::milestone_schema::MILESTONE_DDL;
 use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
@@ -146,9 +147,11 @@ DECLARE
     v_documents text[];
 BEGIN
     PERFORM 1 FROM tracker.projects WHERE id = p_id FOR UPDATE;
-    -- The system order: documents (id order) before items (id order), as a document sync (its document, then its
-    -- step items) and the purge sweep (both up front) lock them, and items in id order as a vocabulary remap does,
-    -- so any of them and this delete wait for each other instead of deadlocking.
+    -- The system order: milestones (id order) before documents (id order) before items (id order), as the purge
+    -- sweep locks them up front, a document sync locks its document, then its step items, and a vocabulary remap
+    -- items in id order, so any of them and this delete wait for each other instead of deadlocking. The
+    -- milestones, their history, the duplicate pairs and the dedupe run go by ON DELETE CASCADE.
+    PERFORM 1 FROM tracker.milestones WHERE project_id = p_id ORDER BY id FOR UPDATE;
     PERFORM 1 FROM tracker.documents WHERE project_id = p_id ORDER BY id FOR UPDATE;
     SELECT coalesce(array_agg(id::text), '{}') INTO v_documents FROM tracker.documents WHERE project_id = p_id;
     PERFORM 1 FROM tracker.items WHERE project_id = p_id ORDER BY id FOR UPDATE;
@@ -341,6 +344,36 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(COMMIT_DDL)
         .sql(PURGE_DDL)
         .sql(VOCABULARY_DDL)
+        .sql(MILESTONE_DDL)
+        .index(
+            "tracker.milestones_project_title_idx",
+            "CREATE UNIQUE INDEX milestones_project_title_idx ON tracker.milestones (project_id, lower(title))",
+        )
+        .index("tracker.milestones_created_by_idx", "CREATE INDEX milestones_created_by_idx ON tracker.milestones (created_by)")
+        .index(
+            "tracker.milestone_history_actor_idx",
+            "CREATE INDEX milestone_history_actor_idx ON tracker.milestone_history (actor)",
+        )
+        .index(
+            "tracker.milestone_history_on_behalf_of_idx",
+            "CREATE INDEX milestone_history_on_behalf_of_idx ON tracker.milestone_history (on_behalf_of)",
+        )
+        .index(
+            "tracker.duplicate_pairs_project_state_idx",
+            "CREATE INDEX duplicate_pairs_project_state_idx ON tracker.duplicate_pairs (project_id, state)",
+        )
+        .index(
+            "tracker.duplicate_pairs_lower_item_idx",
+            "CREATE INDEX duplicate_pairs_lower_item_idx ON tracker.duplicate_pairs (lower_item)",
+        )
+        .index(
+            "tracker.duplicate_pairs_higher_item_idx",
+            "CREATE INDEX duplicate_pairs_higher_item_idx ON tracker.duplicate_pairs (higher_item)",
+        )
+        .index(
+            "tracker.duplicate_pairs_resolved_by_idx",
+            "CREATE INDEX duplicate_pairs_resolved_by_idx ON tracker.duplicate_pairs (resolved_by)",
+        )
         .index(
             "tracker.projects_key_idx",
             "CREATE UNIQUE INDEX projects_key_idx ON tracker.projects (key)",
