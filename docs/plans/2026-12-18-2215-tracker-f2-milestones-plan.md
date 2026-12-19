@@ -291,6 +291,7 @@ Signed-out uses `publicMilestones` with no write controls (`repo-roadmap-anon.ht
 filter, grouped by state as the mockup; linked plans and activity from `getMilestone`; the form's errors (empty title,
 title taken, Conflict banner). Delete is a plain POST form, as the mockup (`repo-milestone.html:167`).
 Mockups: `repo-milestone.html`, `repo-milestone-new.html`. Verification: `cargo test -p portal`.
+Also, from the step 9 review (merge request !139): in `portal/src/fake_gateway/tracker_milestone_ops.rs`, `milestone_rows` checks item readability with `readable_item(key, false)` while `get_milestone`'s item list passes `public`; pass `public` through so the public twin's activity and plans use one scope, as the module does.
 
 ### Step 13 (SWG-355): Milestone on the Items list and the issue page [mockup-implementer, sonnet, medium]
 
