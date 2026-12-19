@@ -1,5 +1,5 @@
 # Tracker F2: milestones, Roadmap tab and weekly duplicate review
-Version: 1
+Version: 2
 
 Priority: next
 Area: tracker
@@ -106,7 +106,8 @@ admindiff and admincheck. No new module or service; no event topic.
 - **D12 Lock order with milestones.** `lock_users`, the project row (`FOR KEY SHARE`; `FOR NO KEY UPDATE` for
   milestone create, which serializes the cap without blocking item writers), the milestone row (`FOR SHARE` to set it on
   an item or move it in a merge, `FOR UPDATE` to edit, close or delete), documents by id, items `ORDER BY id FOR
-  UPDATE`, links by id. The dedupe scan takes its project row `FOR KEY SHARE` before inserting pairs, so
+  UPDATE`, links by id, then `milestone_history` and `duplicate_pairs` rows by id, after every item and link lock (the
+  dedupe scan locks both items of a pair before the pair row, also when it turns a `later` pair pending). The dedupe scan takes its project row `FOR KEY SHARE` before inserting pairs, so
   `delete_project` waits on the row instead of deadlocking on the items.
 - **D7 Layout.** The repository-layout change of 442662bb is built in this plan (step 10).
 - **D8 Dialog.** A `<dialog class="modal">` opened by a `data-open` handler in `boot.js`; the trigger is a link
@@ -164,7 +165,10 @@ reopen and delete, each with `write` on the project (D5), CAS on `version`, one 
 (`{"field":[old,new]}`), `MAX_MILESTONES_PER_PROJECT` counted under the project row `FOR NO KEY UPDATE` (D12). Delete removes the milestone's
 links in the same transaction (the items stay and their history gets a "milestone cleared" row). A title already used in
 the project is Invalid with its own reason. Tests: CAS Conflict, duplicate title, cap, delete clears links and writes item
-history, a reader is Forbidden, an unknown project NotFound, two concurrent creates at the cap leave one. Verification:
+history, a reader is Forbidden, an unknown project NotFound, two concurrent creates at the cap leave one. Also, from the step 2 review: the size probes in `milestone_schema_tests.rs` use `MAX_MILESTONE_TITLE_BYTES + 1`
+and `MAX_MILESTONE_DESCRIPTION_BYTES + 1` from `trackerapi` (the description limit gets its own probe), and
+`tracker.duplicate_pairs` gets a CHECK that the lower item id comes first (`DuplicatePair{lower, higher}`), with a test
+that a reversed insert is refused. Verification:
 `cargo test -p tracker`.
 
 ### Step 4 (SWG-345): Milestone reads and public twins [core-implementer, opus, medium]
@@ -210,7 +214,8 @@ handler ignoring other names), `lib.rs` (registration), `modules/tracker/src/ded
 projects whose `dedupe_runs` is older than 7 days (D3), one project per transaction with its row `FOR KEY SHARE` (D12):
 one self-join of the project's open items (`a.id < b.id AND a.title % b.title`, the create-time threshold set the same
 way) gives candidate pairs, inserted `ON CONFLICT DO NOTHING` on the ordered pair, then the project's `dedupe_runs`
-row is stamped; `later` pairs of a scanned project turn pending; a `dismissed` pair is never re-inserted. `duplicatePairs` lists
+row is stamped; pairs are written lower id first (the CHECK of step 3); locks per D12, pair rows after both items
+(also when a `later` pair turns pending); `later` pairs of a scanned project turn pending; a `dismissed` pair is never re-inserted. `duplicatePairs` lists
 pending pairs with both items' summaries, the similarity and the project's last/next scan; it needs `admin` (D5).
 Tests: a re-fire inside 7 days changes nothing; dismissed stays dismissed; later returns after the next scan; the budget
 stops between projects; a non-admin is Forbidden; a project deleted
@@ -221,7 +226,7 @@ while a scan of it waits ends without deadlock. Verification: `cargo test -p sch
 (a) `modules/tracker/src/dedupe_pairs.rs` (`mergeItems`), `dedupe_schema.rs` (`tracker.merge_items`),
 `modules/tracker/src/merge_tests.rs`. (b) After step 6. (c) One transaction in the D12 order: `lock_users`, project
 `FOR KEY SHARE`, the survivor's milestone `FOR SHARE` when one moves, both items `ORDER BY id FOR UPDATE` (never
-source first), then links by id. Both items in the same project, both expected versions current, the source not closed
+source first), then links by id, then the pair row and `milestone_history` last. Both items in the same project, both expected versions current, the source not closed
 and not a plan step task (D2), else Conflict or Invalid. Moves per D2, then inserts the `duplicates` link and calls
 `tracker.set_item_state` for the source, so the duplicate rule, a needs-decision source's refusal and the claim release
 on leaving in-progress are the existing ones; both items get history rows naming the merge, and the pair (if any)
