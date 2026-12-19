@@ -5,7 +5,7 @@ use pgpipe::tokio_postgres::types::{ToSql, Type};
 use pgpipe::tokio_postgres::{Row, Transaction};
 use pgpipe::{Error, Param, Pipe};
 
-use trackerapi::{Candidate, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
+use trackerapi::{Candidate, ItemMilestone, CLOSED_STATES, MAX_CANDIDATES, SIMILARITY_THRESHOLD};
 
 use crate::link_store::{Mentions, Scope};
 use crate::store::ProjectRow;
@@ -100,7 +100,22 @@ pub(crate) struct ItemRow {
     pub(crate) claim_model: String,
     /// Empty without a claim.
     pub(crate) claim_expires_at: String,
+    /// Read only by [`ItemRow::with_milestone`]; `None` from [`ItemRow::from_row`].
+    pub(crate) milestone: Option<ItemMilestone>,
 }
+
+/// `$call`, a write function answering a status, a detail and the `tracker.item_columns`, with the item's
+/// `tracker.item_milestone` after them, as [`written`] reads it.
+macro_rules! with_milestone {
+    ($call:literal) => {
+        concat!(
+            "SELECT w.*, m.* FROM ",
+            $call,
+            " w LEFT JOIN LATERAL tracker.item_milestone(w.out_id::uuid) m ON true"
+        )
+    };
+}
+pub(crate) use with_milestone;
 
 impl ItemRow {
     /// The `tracker.item_columns` of `row` from column `at` on.
@@ -130,6 +145,20 @@ impl ItemRow {
             claimed_for: row.get(at + 19),
             claim_model: row.get(at + 20),
             claim_expires_at: row.get(at + 21),
+            milestone: None,
+        }
+    }
+
+    /// [`Self::from_row`] with the item's milestone, the `tracker.item_milestone` columns after the item's.
+    pub(crate) fn with_milestone(row: &Row, at: usize, key: String, project: String) -> ItemRow {
+        let id: Option<String> = row.get(at + 22);
+        let title: Option<String> = row.get(at + 23);
+        ItemRow {
+            milestone: id.map(|id| ItemMilestone {
+                id,
+                title: title.unwrap_or_default(),
+            }),
+            ..ItemRow::from_row(row, at, key, project)
         }
     }
 }
@@ -206,6 +235,9 @@ pub(crate) enum Written {
     NoClaim,
     /// A release without the token by neither the `claimed_for` user nor a project admin.
     NotYours,
+    /// The item's project has no such milestone.
+    NoMilestone,
+    MilestoneClosed,
     Refused {
         what: Refusal,
         live: String,
@@ -229,7 +261,7 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
     let detail: Option<String> = row.get(1);
     let detail = detail.unwrap_or_default();
     match status.as_str() {
-        "ok" => Written::Item(Box::new(ItemRow::from_row(
+        "ok" => Written::Item(Box::new(ItemRow::with_milestone(
             row,
             2,
             key.to_string(),
@@ -251,6 +283,8 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
         "stale-token" => Written::StaleToken,
         "no-claim" => Written::NoClaim,
         "not-yours" => Written::NotYours,
+        "gone-milestone" => Written::NoMilestone,
+        "closed-milestone" => Written::MilestoneClosed,
         other => match refusal(other) {
             Some(what) => Written::Refused { what, live: detail },
             None => Written::Unexpected(status),
@@ -259,11 +293,12 @@ pub(crate) fn written(row: &Row, key: &str, project: &str) -> Written {
 }
 
 /// `tracker.set_item_fields`'s call (`item_write_schema.rs`).
-const SET_FIELDS_SQL: &str =
-    "SELECT * FROM tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
-               NULLIF($6, ''), NULLIF($7, ''), NULLIF($8::text[], '{}'), NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, \
-               NULLIF($11, '')::uuid, $12::text[], $13::uuid, NULLIF($14, '')::uuid, $15, $16::text[], $17::bigint[], \
-               $18, $19::text[]::uuid[])";
+const SET_FIELDS_SQL: &str = with_milestone!(
+    "tracker.set_item_fields($1::uuid, $2::uuid, $3, NULLIF($4, ''), NULLIF($5, ''), \
+     NULLIF($6, ''), NULLIF($7, ''), NULLIF($8::text[], '{}'), NULLIF($9, '')::uuid, NULLIF($10, '')::uuid, \
+     NULLIF($11, '')::uuid, $12::text[], $13::uuid, NULLIF($14, '')::uuid, $15, $16::text[], $17::bigint[], \
+     $18, $19::text[]::uuid[])"
+);
 
 fn fields_params(write: &FieldsWrite) -> [Param<'_>; 19] {
     [
@@ -313,8 +348,10 @@ pub(crate) async fn set_fields_in(
 
 /// Moves the item `key` of `project` in `tracker.set_item_state`'s one transaction.
 pub(crate) async fn set_state(pipe: &Pipe, write: &StateWrite, key: &str, project: &str) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.set_item_state($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), $6, $7::uuid, \
-               NULLIF($8, '')::uuid, $9, $10, $11::text[]::uuid[], NULLIF($12, '')::uuid, NULLIF($13, ''), $14)";
+    let sql = with_milestone!(
+        "tracker.set_item_state($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), $6, $7::uuid, \
+         NULLIF($8, '')::uuid, $9, $10, $11::text[]::uuid[], NULLIF($12, '')::uuid, NULLIF($13, ''), $14)"
+    );
     let row = pipe
         .query_one(
             sql,
@@ -490,9 +527,10 @@ pub(crate) async fn list(
 
 /// The item `n` of the project keyed `project_key`, with its project's row.
 pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Option<(ProjectRow, ItemRow)>, Error> {
-    let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, c.* \
+    let sql = "SELECT p.id::text, p.key, p.name, p.description, p.public, p.registered_by::text, p.granted, c.*, m.* \
                FROM tracker.items i JOIN tracker.projects p ON p.id = i.project_id \
-               CROSS JOIN LATERAL tracker.item_columns(i.id) c WHERE p.key = $1 AND i.n = $2";
+               CROSS JOIN LATERAL tracker.item_columns(i.id) c \
+               LEFT JOIN LATERAL tracker.item_milestone(i.id) m ON true WHERE p.key = $1 AND i.n = $2";
     let Some(row) = pipe
         .query_opt(sql, &[(&project_key, Type::TEXT), (&n, Type::INT8)])
         .await?
@@ -500,6 +538,6 @@ pub(crate) async fn by_key(pipe: &Pipe, project_key: &str, n: i64) -> Result<Opt
         return Ok(None);
     };
     let project = ProjectRow::from_row(&row);
-    let item = ItemRow::from_row(&row, 7, format!("{}-{n}", project.key), project.id.clone());
+    let item = ItemRow::with_milestone(&row, 7, format!("{}-{n}", project.key), project.id.clone());
     Ok(Some((project, item)))
 }

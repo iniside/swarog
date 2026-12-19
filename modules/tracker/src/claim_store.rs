@@ -4,7 +4,7 @@
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::{Error, Pipe};
 
-use crate::item_store::{written, ItemRow, Written};
+use crate::item_store::{with_milestone, written, ItemRow, Written};
 use crate::link_store::Scope;
 use crate::store::ProjectRow;
 
@@ -26,7 +26,7 @@ pub(crate) async fn claim(
     model: &str,
     ttl_secs: i64,
 ) -> Result<(Written, String), Error> {
-    let sql = "SELECT * FROM tracker.claim_item($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5, $6, $7)";
+    let sql = with_milestone!("tracker.claim_item($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, $5, $6, $7)");
     let row = pipe
         .query_one(
             sql,
@@ -53,7 +53,7 @@ pub(crate) async fn renew(
     token: &str,
     ttl_secs: i64,
 ) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.renew_claim($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5)";
+    let sql = with_milestone!("tracker.renew_claim($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5)");
     let row = pipe
         .query_one(
             sql,
@@ -79,7 +79,9 @@ pub(crate) async fn release(
     token: &str,
     may_admin: bool,
 ) -> Result<Written, Error> {
-    let sql = "SELECT * FROM tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, NULLIF($5, '')::uuid, $6)";
+    let sql = with_milestone!(
+        "tracker.release_claim($1::uuid, $2::uuid, $3::uuid, NULLIF($4, '')::uuid, NULLIF($5, '')::uuid, $6)"
+    );
     let row = pipe
         .query_one(
             sql,
@@ -102,7 +104,7 @@ fn written_after(row: &pgpipe::tokio_postgres::Row, target: &Target<'_>) -> Writ
     if status != "ok" {
         return written(row, target.key, target.project);
     }
-    Written::Item(Box::new(ItemRow::from_row(
+    Written::Item(Box::new(ItemRow::with_milestone(
         row,
         3,
         target.key.to_string(),

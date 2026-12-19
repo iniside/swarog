@@ -1,6 +1,6 @@
-//! The milestone ops of `trackerapi::User`. The writes (create, edit, close or reopen and delete) each need `write`
-//! on the project, every cap checked before the first pool, authz or directory call, then one statement
-//! (`milestone_schema.rs`). The reads (the list, one milestone and their public twins) need the project readable,
+//! The milestone ops of `trackerapi::User` and `trackerapi::Items::set_item_milestone`. The writes (create, edit,
+//! close or reopen, delete and an item's milestone) each need `write` on the project, every cap checked before the
+//! first pool, authz or directory call, then one statement (`milestone_schema.rs`). The reads (the list, one milestone and their public twins) need the project readable,
 //! as `list_items` and `public_items` do, and count only the items on a milestone whose project the caller reads.
 
 use std::collections::HashMap;
@@ -9,12 +9,12 @@ use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::error::SqlState;
 use trackerapi::{
-    Milestone, MilestoneActivity, MilestoneDetail, MilestonePlan, Milestones, StateCount, MAX_MILESTONES_PER_PROJECT,
+    Item, Milestone, MilestoneActivity, MilestoneDetail, MilestonePlan, Milestones, StateCount, MAX_MILESTONES_PER_PROJECT,
     MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES, MILESTONE_CLEARABLE, MILESTONE_STATES, STATES, WRITE,
 };
 
-use crate::item_writes::{NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
-use crate::items::{check_handles, check_model, id_of, purged, shown, MAY_NOT_WRITE};
+use crate::item_writes::{check_version, landed as item_landed, stale, NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
+use crate::items::{check_handles, check_model, id_of, item_of, purged, shown, MAY_NOT_WRITE};
 use crate::link_store::Scope;
 use crate::milestone_store::{self, CountedRow, Edit, MilestoneRow, MilestoneWritten, Writer};
 use crate::service::{holds, internal, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT};
@@ -23,6 +23,7 @@ use crate::store::ProjectRow;
 pub(crate) const UNKNOWN_MILESTONE: &str = "tracker: unknown milestone";
 pub(crate) const MALFORMED_MILESTONE: &str = "milestone: not a milestone id";
 pub(crate) const MALFORMED_DUE_DATE: &str = "due_date: empty or a YYYY-MM-DD date";
+pub(crate) const MILESTONE_CLOSED: &str = "milestone: the milestone is closed";
 
 pub(crate) fn title_taken(title: &str) -> Error {
     Error::invalid(format!("title: {title} is taken in the project"))
@@ -68,6 +69,15 @@ pub(crate) struct MilestoneChange {
     pub(crate) milestone: String,
     pub(crate) expected_version: i64,
     pub(crate) state: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+/// The arguments of [`trackerapi::Items::set_item_milestone`] after the identity; an empty `milestone` is none.
+pub(crate) struct SetItemMilestone {
+    pub(crate) key: String,
+    pub(crate) expected_version: i64,
+    pub(crate) milestone: String,
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
 }
@@ -360,6 +370,39 @@ impl Projects {
         tracing::info!(milestone = %change.milestone, by = %caller.id, "tracker: milestone deleted");
         Ok(())
     }
+
+    pub(crate) async fn item_milestone_set(&self, caller: Principal, set: SetItemMilestone) -> Result<Item, Error> {
+        if !set.milestone.is_empty() && !is_uuid(&set.milestone) {
+            return Err(Error::invalid(MALFORMED_MILESTONE));
+        }
+        check_version(set.expected_version)?;
+        check_writer(&set.on_behalf_of, &set.model)?;
+        let (project, held, item) = self.readable_item(&caller, &set.key).await?;
+        if !holds(&held, WRITE) {
+            return Err(Error::forbidden(MAY_NOT_WRITE));
+        }
+        if item.version != set.expected_version {
+            return Err(stale(item.version));
+        }
+        let by = self
+            .milestone_writer(&caller, &project.id, set.on_behalf_of, set.model)
+            .await?;
+        let handles = self.item_handles(&item).await?;
+        let written = milestone_store::set_item(
+            &self.pipe,
+            &item.id,
+            &item.key,
+            &project.id,
+            set.expected_version,
+            &set.milestone,
+            &by,
+        )
+        .await
+        .map_err(internal)?;
+        let row = item_landed(written, &caller, &[("on_behalf_of", &by.on_behalf_of)])?;
+        tracing::info!(item = %row.key, by = %caller.id, milestone = %set.milestone, "tracker: item milestone set");
+        Ok(item_of(row, &handles))
+    }
 }
 
 impl Projects {
@@ -414,7 +457,7 @@ impl Projects {
         if !is_uuid(&milestone) {
             return Err(Error::invalid(MALFORMED_MILESTONE));
         }
-        let (row, held, scope) = self.milestone_scope(caller, &project).await?;
+        let (row, _, scope) = self.milestone_scope(caller, &project).await?;
         let counted = milestone_store::counted(&self.pipe, &row.id, &milestone, &scope).await?;
         let Some(counted) = counted.into_iter().next() else {
             return Err(Error::not_found(UNKNOWN_MILESTONE));
@@ -423,8 +466,9 @@ impl Projects {
             milestone_store::plans(&self.pipe, &milestone, &scope),
             milestone_store::activity(&self.pipe, &milestone, &scope),
         )?;
-        let (items, history): (Vec<String>, Vec<_>) = activity.into_iter().map(|a| (a.item, a.row)).unzip();
-        let entries = self.history_entries(caller, &held, &row.id, history).await?;
+        let (items, history): (Vec<String>, Vec<_>) =
+            activity.into_iter().map(|a| (a.item, (a.project, a.row))).unzip();
+        let entries = self.history_entries(history, &scope).await?;
         let activity = items
             .into_iter()
             .zip(entries)

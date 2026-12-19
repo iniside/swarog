@@ -1,6 +1,8 @@
 //! The area rows of a project, one autocommit statement per function on the pgpipe handle. Every
 //! `project` and `area` is a canonical uuid.
 
+use std::collections::HashMap;
+
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
 use pgpipe::{Error, Pipe};
@@ -28,6 +30,18 @@ pub(crate) async fn list(pipe: &Pipe, project: &str) -> Result<Vec<AreaRow>, Err
     let sql = format!("SELECT {COLUMNS} FROM tracker.areas WHERE project_id = $1::uuid ORDER BY name COLLATE \"C\"");
     let rows = pipe.query(&sql, &[(&project, Type::TEXT)]).await?;
     Ok(rows.iter().map(AreaRow::from_row).collect())
+}
+
+/// The names of the areas `(project, area)` that are areas of their project, keyed by the pair.
+pub(crate) async fn names(pipe: &Pipe, areas: &[(String, String)]) -> Result<HashMap<(String, String), String>, Error> {
+    let (projects, ids): (Vec<&str>, Vec<&str>) = areas.iter().map(|(p, a)| (p.as_str(), a.as_str())).unzip();
+    let sql = "SELECT a.project_id::text, a.id::text, a.name FROM tracker.areas a \
+               JOIN unnest($1::text[]::uuid[], $2::text[]::uuid[]) AS w(project, id) \
+               ON a.project_id = w.project AND a.id = w.id";
+    let rows = pipe
+        .query(sql, &[(&projects, Type::TEXT_ARRAY), (&ids, Type::TEXT_ARRAY)])
+        .await?;
+    Ok(rows.iter().map(|r| ((r.get(0), r.get(1)), r.get(2))).collect())
 }
 
 /// Adds an area to the granted project; `None` when the project is not one. A name the project

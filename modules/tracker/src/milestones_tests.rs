@@ -33,7 +33,7 @@ struct EditOf<'a> {
 }
 
 impl Fixture {
-    async fn new_milestone(&self, by: &str, project: &str, title: &str) -> Result<Milestone, Error> {
+    pub(crate) async fn new_milestone(&self, by: &str, project: &str, title: &str) -> Result<Milestone, Error> {
         self.new_milestone_with(by, project, title, "", "").await
     }
 
@@ -86,7 +86,7 @@ impl Fixture {
         self.edit_of(by, edit).await
     }
 
-    async fn set_state_of(&self, by: &str, m: &Milestone, state: &str) -> Result<Milestone, Error> {
+    pub(crate) async fn set_state_of(&self, by: &str, m: &Milestone, state: &str) -> Result<Milestone, Error> {
         self.projects
             .set_milestone_state(
                 who(by),
@@ -100,7 +100,7 @@ impl Fixture {
             .await
     }
 
-    async fn delete_of(&self, by: &str, m: &Milestone) -> Result<(), Error> {
+    pub(crate) async fn delete_of(&self, by: &str, m: &Milestone) -> Result<(), Error> {
         self.projects
             .delete_milestone(
                 who(by),
@@ -366,7 +366,7 @@ async fn a_delete_clears_its_links_and_each_item_records_it() {
             on.version + 1,
             on.version + 1,
             "milestone-deleted",
-            serde_json::json!({"milestone": [m.id, null]})
+            serde_json::json!({"milestone": [{"id": m.id, "title": m.title}, null]})
         )
     );
     let versions = "SELECT version FROM tracker.items WHERE id = $1::uuid";

@@ -17,6 +17,7 @@ use crate::items::{
     MAY_NOT_WRITE, UNKNOWN_ITEM,
 };
 use crate::link_store::{Mentions, Scope};
+use crate::milestones::{MILESTONE_CLOSED, UNKNOWN_MILESTONE};
 use crate::service::{holds, internal, Projects};
 
 pub(crate) const NOTHING_TO_CHANGE: &str = "tracker: the write changes nothing";
@@ -56,11 +57,11 @@ pub(crate) struct SetState {
     pub(crate) model: String,
 }
 
-fn stale(version: i64) -> Error {
+pub(crate) fn stale(version: i64) -> Error {
     Error::conflict(format!("expected_version: the item is at version {version}"))
 }
 
-fn check_version(expected_version: i64) -> Result<(), Error> {
+pub(crate) fn check_version(expected_version: i64) -> Result<(), Error> {
     if expected_version < 1 {
         return Err(Error::invalid(NO_VERSION));
     }
@@ -141,6 +142,8 @@ pub(crate) fn landed(written: Written, caller: &Principal, stored: &[(&str, &str
         Written::StaleToken => Err(Error::conflict(STALE_TOKEN)),
         Written::NoClaim => Err(Error::invalid(NO_CLAIM)),
         Written::NotYours => Err(Error::forbidden(NOT_YOURS)),
+        Written::NoMilestone => Err(Error::not_found(UNKNOWN_MILESTONE)),
+        Written::MilestoneClosed => Err(Error::invalid(MILESTONE_CLOSED)),
         Written::Unexpected(status) => {
             tracing::error!(status = %status, "tracker: an item write answered an unknown status");
             Err(Error::internal(format!("tracker: an item write answered {status}")))

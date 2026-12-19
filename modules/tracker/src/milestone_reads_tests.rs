@@ -4,11 +4,11 @@
 
 use opsapi::Status;
 use sqlx::PgPool;
-use trackerapi::{Milestone, MilestoneRow, StateCount, User, MILESTONE_ACTIVITY, VIEWER_ROLE};
+use trackerapi::{MILESTONE_ACTIVITY, Milestone, MilestoneRow, StateCount, User, VIEWER_ROLE};
 
 use crate::milestones::{MALFORMED_MILESTONE, UNKNOWN_MILESTONE};
 use crate::service::UNKNOWN_PROJECT;
-use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
+use crate::test_support::{ALICE, BOB, CAROL, Fixture, assert_refused, fixture, new_item, who};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -169,6 +169,27 @@ async fn the_counts_keep_to_the_items_the_caller_reads_and_leave_obsolete_and_du
     );
     assert_eq!(alice[0].top[1].key, keys[1]);
     assert_eq!(alice[0].milestone.created_by, "Alice#0001");
+}
+
+#[tokio::test]
+async fn unassigned_open_counts_every_state_but_done_obsolete_and_duplicate() {
+    let f = fixture().await;
+    let pool = pool().await;
+    let p = f.create(ALICE, "SWG", false).await.unwrap().id;
+    f.milestone(&p, "Alpha", "").await;
+    for (title, state) in [
+        ("apple", "in-progress"),
+        ("banana", "blocked"),
+        ("cherry", "obsolete"),
+        ("damson", "duplicate"),
+        ("elderberry", "done"),
+    ] {
+        let (id, _) = f.item_of(&p, title).await;
+        set_item(&pool, &id, state, "").await;
+    }
+
+    let listed = f.projects.list_milestones(who(ALICE), p).await.unwrap();
+    assert_eq!(listed.unassigned_open, 2, "the in-progress and the blocked item");
 }
 
 #[tokio::test]

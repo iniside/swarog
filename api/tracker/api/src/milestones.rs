@@ -106,7 +106,7 @@ pub struct MilestoneRow {
     /// [`crate::STATES`].
     pub not_done: Vec<StateCount>,
     /// At most [`MILESTONE_TOP_ITEMS`] not-done items, by the position of their priority (none last), then by
-    /// key number.
+    /// project key and number.
     pub top: Vec<MilestoneItem>,
 }
 

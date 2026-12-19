@@ -275,7 +275,7 @@ pub(crate) async fn links_page(
                  LEFT JOIN tracker.items ti ON ti.id = CASE WHEN l.to_kind = 'item' THEN l.to_id::uuid END \
                  LEFT JOIN tracker.documents td ON td.id = CASE WHEN l.to_kind = 'document' THEN l.to_id::uuid END \
                  LEFT JOIN tracker.projects tp ON tp.id = coalesce(ti.project_id, td.project_id) \
-                 WHERE l.from_kind = 'item' AND l.from_id = $1 \
+                 WHERE l.from_kind = 'item' AND l.from_id = $1 AND l.kind <> 'milestone' \
                    AND (l.to_kind NOT IN ('item', 'document') OR (tp.id IS NOT NULL \
                         AND tracker.project_readable(tp.granted, tp.public, tp.id, $3, $4::text[]::uuid[]))) \
                  UNION ALL \

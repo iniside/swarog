@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use authzapi::{Actions, Principal};
+use authzapi::Principal;
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
 use pgpipe::tokio_postgres::Row;
@@ -155,54 +155,65 @@ impl Projects {
         } else {
             String::new()
         };
-        let entries = self.history_entries(caller, &held, &project.id, rows).await?;
+        let rows: Vec<(String, HistoryRow)> = rows.into_iter().map(|r| (project.id.clone(), r)).collect();
+        let refs = collect_history_refs(&rows);
+        // Only link ends are read through the scope.
+        let scope = match refs.items.is_empty() && refs.docs.is_empty() {
+            true => Scope::default(),
+            false => self.read_scope_to(caller, &held, &project.id).await?,
+        };
+        let entries = self.entries_of(rows, refs, &scope).await?;
         Ok(ItemHistoryPage { entries, next })
     }
 
-    /// `rows` as `caller` reads them, `held` being what it holds on `project`: users by handle, areas of
-    /// `project` by name, and item and document link ends by key and slug, an end it cannot read left out.
+    /// `rows`, each with its item's project, as a caller whose `scope` it is reads them: users by handle, areas
+    /// by name in the row's project, and item and document link ends by key and slug, an end it cannot read left
+    /// out.
     pub(crate) async fn history_entries(
         &self,
-        caller: Option<&Principal>,
-        held: &Actions,
-        project: &str,
-        rows: Vec<HistoryRow>,
+        rows: Vec<(String, HistoryRow)>,
+        scope: &Scope,
     ) -> Result<Vec<ItemHistoryEntry>, Error> {
-        let (user_ids, needs_areas, item_ids, doc_ids) = collect_history_refs(&rows);
-        let handles = self.handles(user_ids).await?;
-        let areas = if needs_areas {
-            area_store::list(&self.pipe, project)
-                .await
-                .map_err(internal)?
-                .into_iter()
-                .map(|a| (a.id, a.name))
-                .collect()
-        } else {
-            HashMap::new()
+        let refs = collect_history_refs(&rows);
+        self.entries_of(rows, refs, scope).await
+    }
+
+    async fn entries_of(
+        &self,
+        rows: Vec<(String, HistoryRow)>,
+        refs: HistoryRefs,
+        scope: &Scope,
+    ) -> Result<Vec<ItemHistoryEntry>, Error> {
+        let handles = self.handles(refs.users).await?;
+        let areas = match refs.areas.is_empty() {
+            true => HashMap::new(),
+            false => area_store::names(&self.pipe, &refs.areas).await.map_err(internal)?,
         };
-        let (item_keys, doc_slugs) = if item_ids.is_empty() && doc_ids.is_empty() {
-            (HashMap::new(), HashMap::new())
-        } else {
-            let scope = self.read_scope_to(caller, held, project).await?;
-            tokio::try_join!(
-                readable_item_keys(&self.pipe, &item_ids, &scope),
-                readable_doc_slugs(&self.pipe, &doc_ids, &scope),
-            )?
-        };
+        let (item_keys, doc_slugs) = tokio::try_join!(
+            readable_item_keys(&self.pipe, &refs.items, scope),
+            readable_doc_slugs(&self.pipe, &refs.docs, scope),
+        )?;
         Ok(rows
             .into_iter()
-            .map(|r| history_entry_of(r, &handles, &areas, &item_keys, &doc_slugs))
+            .map(|(project, r)| history_entry_of(r, &project, &handles, &areas, &item_keys, &doc_slugs))
             .collect())
     }
 }
 
-/// Collects user ids, area presence, and item/document link target ids across a history page.
-fn collect_history_refs(rows: &[HistoryRow]) -> (Vec<String>, bool, Vec<String>, Vec<String>) {
+/// The users, `(project, area)` pairs and item and document link ends a history page names.
+struct HistoryRefs {
+    users: Vec<String>,
+    areas: Vec<(String, String)>,
+    items: Vec<String>,
+    docs: Vec<String>,
+}
+
+fn collect_history_refs(rows: &[(String, HistoryRow)]) -> HistoryRefs {
     let mut user_ids = Vec::new();
-    let mut needs_areas = false;
+    let mut areas = Vec::new();
     let mut item_ids = Vec::new();
     let mut doc_ids = Vec::new();
-    for row in rows {
+    for (project, row) in rows {
         user_ids.extend(row.actor.iter().cloned());
         user_ids.extend(row.on_behalf_of.iter().cloned());
         for field in HISTORY_USER_FIELDS {
@@ -215,8 +226,8 @@ fn collect_history_refs(rows: &[HistoryRow]) -> (Vec<String>, bool, Vec<String>,
             }
         }
         if let Some(pair) = row.changes.get("area") {
-            if pair.iter().any(|v| v.as_str().is_some_and(|s| !s.is_empty())) {
-                needs_areas = true;
+            for id in pair.iter().filter_map(|v| v.as_str()).filter(|s| is_uuid(s)) {
+                areas.push((project.clone(), id.to_string()));
             }
         }
         if let Some(pair) = row.changes.get("links") {
@@ -239,7 +250,14 @@ fn collect_history_refs(rows: &[HistoryRow]) -> (Vec<String>, bool, Vec<String>,
         ids.sort();
         ids.dedup();
     }
-    (user_ids, needs_areas, item_ids, doc_ids)
+    areas.sort();
+    areas.dedup();
+    HistoryRefs {
+        users: user_ids,
+        areas,
+        items: item_ids,
+        docs: doc_ids,
+    }
 }
 
 fn hydrate_link_side(
@@ -284,8 +302,9 @@ fn hydrate_link_side(
 
 fn history_entry_of(
     row: HistoryRow,
+    project: &str,
     handles: &HashMap<String, String>,
-    areas: &HashMap<String, String>,
+    areas: &HashMap<(String, String), String>,
     item_keys: &HashMap<String, String>,
     doc_slugs: &HashMap<String, String>,
 ) -> ItemHistoryEntry {
@@ -315,9 +334,16 @@ fn history_entry_of(
         } else if field == "area" {
             for val in &mut pair {
                 if let Some(id) = val.as_str().filter(|s| !s.is_empty()) {
-                    if let Some(name) = areas.get(id) {
+                    if let Some(name) = areas.get(&(project.to_string(), id.to_string())) {
                         *val = serde_json::Value::String(name.clone());
                     }
+                }
+            }
+            changes.insert(field, pair);
+        } else if field == "milestone" {
+            for val in &mut pair {
+                if let Some(title) = val.get("title").and_then(|t| t.as_str()) {
+                    *val = serde_json::Value::String(title.to_string());
                 }
             }
             changes.insert(field, pair);

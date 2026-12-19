@@ -11,6 +11,7 @@ use pgpipe::{Error, Pipe};
 use trackerapi::{MilestoneItem, MILESTONE_ACTIVITY, MILESTONE_TOP_ITEMS};
 
 use crate::history_store::{history_row, HistoryRow};
+use crate::item_store::{self, Written};
 use crate::link_store::Scope;
 use crate::service::internal;
 
@@ -216,6 +217,36 @@ pub(crate) async fn delete(
     Ok(written(&row))
 }
 
+/// Puts the item `item` keyed `key` of `project` on `milestone`, an empty one taking it off its milestone, in
+/// `tracker.set_item_milestone`'s one transaction.
+pub(crate) async fn set_item(
+    pipe: &Pipe,
+    item: &str,
+    key: &str,
+    project: &str,
+    expected_version: i64,
+    milestone: &str,
+    by: &Writer,
+) -> Result<Written, Error> {
+    let sql = "SELECT * FROM tracker.set_item_milestone($1::uuid, $2::uuid, $3, NULLIF($4, '')::uuid, $5::uuid, \
+               NULLIF($6, '')::uuid, $7)";
+    let row = pipe
+        .query_one(
+            sql,
+            &[
+                (&item, Type::TEXT),
+                (&project, Type::TEXT),
+                (&expected_version, Type::INT8),
+                (&milestone, Type::TEXT),
+                (&by.actor, Type::TEXT),
+                (&by.on_behalf_of, Type::TEXT),
+                (&by.model, Type::TEXT),
+            ],
+        )
+        .await?;
+    Ok(item_store::written(&row, key, project))
+}
+
 /// A milestone with the counts of `tracker.milestone_rows` over the items on it the caller reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CountedRow {
@@ -280,7 +311,7 @@ pub(crate) async fn unassigned_open(pipe: &Pipe, project: &str) -> Result<i64, O
 }
 
 /// The items on `milestone` whose project `scope` reads.
-const ON_MILESTONE: &str = "SELECT i.id, i.n, p.key AS project_key \
+const ON_MILESTONE: &str = "SELECT i.id, i.n, p.key AS project_key, p.id AS project_id \
     FROM tracker.links ml \
     JOIN tracker.items i ON i.id = CASE WHEN ml.from_kind = 'item' THEN ml.from_id::uuid END \
     JOIN tracker.projects p ON p.id = i.project_id \
@@ -353,10 +384,12 @@ pub(crate) async fn plans(pipe: &Pipe, milestone: &str, scope: &Scope) -> Result
         .collect())
 }
 
-/// A history row of a milestone (`item` empty) or of an item on it (`item` its key).
+/// A history row of a milestone (`item` and `project` empty) or of an item on it (`item` its key, `project` its
+/// project's id).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActivityRow {
     pub(crate) item: String,
+    pub(crate) project: String,
     pub(crate) row: HistoryRow,
 }
 
@@ -366,16 +399,16 @@ pub(crate) async fn activity(pipe: &Pipe, milestone: &str, scope: &Scope) -> Res
     let sql = format!(
         "WITH on_it AS ({ON_MILESTONE}), \
          rows AS ( \
-             (SELECT '' AS item, h.version, h.actor, h.on_behalf_of, h.on_behalf_of_deleted, h.model, h.at, h.reason, \
+             (SELECT '' AS item, '' AS project, h.version, h.actor, h.on_behalf_of, h.on_behalf_of_deleted, h.model, h.at, h.reason, \
                      h.changes, NULL::text AS operator \
               FROM tracker.milestone_history h WHERE h.milestone_id = $1::uuid \
               ORDER BY h.at DESC, h.version DESC LIMIT $4) \
              UNION ALL \
-             (SELECT o.project_key || '-' || o.n, h.version, h.actor, h.on_behalf_of, h.on_behalf_of_deleted, h.model, \
+             (SELECT o.project_key || '-' || o.n, o.project_id::text, h.version, h.actor, h.on_behalf_of, h.on_behalf_of_deleted, h.model, \
                      h.at, h.reason, h.changes, h.operator \
               FROM on_it o JOIN tracker.item_history h ON h.item_id = o.id \
               ORDER BY h.at DESC, h.version DESC LIMIT $4)) \
-         SELECT r.item, r.version, r.actor::text, r.on_behalf_of::text, r.on_behalf_of_deleted, r.model, \
+         SELECT r.item, r.project, r.version, r.actor::text, r.on_behalf_of::text, r.on_behalf_of_deleted, r.model, \
                 tracker.utc_text(r.at), r.reason, r.changes::text, r.operator \
          FROM rows r ORDER BY r.at DESC, r.item, r.version DESC LIMIT $4"
     );
@@ -396,7 +429,8 @@ pub(crate) async fn activity(pipe: &Pipe, milestone: &str, scope: &Scope) -> Res
         .map(|row| {
             Ok(ActivityRow {
                 item: row.get(0),
-                row: history_row(row, 1)?,
+                project: row.get(1),
+                row: history_row(row, 2)?,
             })
         })
         .collect()

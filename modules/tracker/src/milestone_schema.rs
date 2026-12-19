@@ -58,6 +58,93 @@ CREATE TABLE IF NOT EXISTS tracker.dedupe_runs (
     scanned_at timestamptz NOT NULL
 );"#;
 
+/// An item's milestone: `tracker.item_milestone` reads it beside the item's `tracker.item_columns`, and
+/// `tracker.set_item_milestone` sets it. A history row of an item's milestone change names each side as
+/// `tracker.milestone_ref` reads it, so the title still reads once the milestone is deleted.
+pub(crate) const MILESTONE_ITEM_DDL: &str = r#"
+-- VOLATILE, so a write's answer that joins it reads the links as of after the write's locks, not as of the
+-- statement's start (https://www.postgresql.org/docs/current/xfunc-volatility.html).
+CREATE OR REPLACE FUNCTION tracker.item_milestone(p_item uuid)
+RETURNS TABLE(out_milestone text, out_milestone_title text)
+LANGUAGE sql VOLATILE AS $$
+    SELECT m.id::text, m.title
+    FROM tracker.links l
+    JOIN tracker.milestones m ON m.id = CASE WHEN l.to_kind = 'milestone' THEN l.to_id::uuid END
+    WHERE l.from_kind = 'item' AND l.from_id = p_item::text AND l.kind = 'milestone' AND l.to_kind = 'milestone'
+$$;
+
+-- {"id", "title"} of the milestone p_id, NULL for none.
+CREATE OR REPLACE FUNCTION tracker.milestone_ref(p_id uuid)
+RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+    SELECT jsonb_build_object('id', m.id::text, 'title', m.title) FROM tracker.milestones m WHERE m.id = p_id
+$$;
+
+-- Puts p_item on p_milestone, NULL taking it off its milestone, in the D12 lock order: the users, the project row
+-- FOR KEY SHARE, the item's milestone and p_milestone FOR SHARE in id order, then the item. 'gone' when the
+-- project lacks the item, 'gone-milestone' when it lacks p_milestone, 'stale' with the item's version (also when
+-- its milestone moved between the read and the item lock), 'closed-milestone', or 'unchanged'.
+CREATE OR REPLACE FUNCTION tracker.set_item_milestone(
+    p_item uuid, p_project uuid, p_expected bigint, p_milestone uuid, p_actor uuid, p_on_behalf_of uuid, p_model text)
+RETURNS TABLE(out_status text, out_detail text, out_id text, out_title text, out_body text, out_type text,
+              out_priority text, out_flags text[], out_area text, out_state text, out_owner text, out_delegate text,
+              out_created_by text, out_on_behalf_of text, out_on_behalf_of_deleted boolean, out_model text,
+              out_version bigint, out_created_at text, out_updated_at text, out_decision_subject text,
+              out_claimed_by text, out_claimed_for text, out_claim_model text, out_claim_expires_at text,
+              out_milestone text, out_milestone_title text)
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE
+    v_user uuid;
+    v_old uuid;
+    v_now uuid;
+    v_version bigint;
+    v_state text;
+BEGIN
+    v_user := tracker.lock_users(ARRAY[p_actor, p_on_behalf_of]);
+    IF v_user IS NOT NULL THEN
+        out_status := 'purged'; out_detail := v_user::text; RETURN NEXT; RETURN;
+    END IF;
+    PERFORM 1 FROM tracker.projects WHERE id = p_project FOR KEY SHARE;
+    SELECT l.to_id::uuid INTO v_old FROM tracker.links l
+    WHERE l.from_kind = 'item' AND l.from_id = p_item::text AND l.kind = 'milestone' AND l.to_kind = 'milestone';
+    -- tracker.delete_milestone lists a milestone's items under its FOR UPDATE, so the share lock on the item's
+    -- milestone keeps that list true.
+    PERFORM 1 FROM tracker.milestones WHERE id IN (v_old, p_milestone) ORDER BY id FOR SHARE;
+    SELECT version INTO v_version FROM tracker.items WHERE id = p_item AND project_id = p_project FOR UPDATE;
+    IF NOT FOUND THEN
+        out_status := 'gone'; RETURN NEXT; RETURN;
+    END IF;
+    IF p_milestone IS NOT NULL THEN
+        SELECT state INTO v_state FROM tracker.milestones WHERE id = p_milestone AND project_id = p_project;
+        IF NOT FOUND THEN
+            out_status := 'gone-milestone'; RETURN NEXT; RETURN;
+        END IF;
+    END IF;
+    SELECT l.to_id::uuid INTO v_now FROM tracker.links l
+    WHERE l.from_kind = 'item' AND l.from_id = p_item::text AND l.kind = 'milestone' AND l.to_kind = 'milestone';
+    IF v_version <> p_expected OR v_now IS DISTINCT FROM v_old THEN
+        out_status := 'stale'; out_detail := v_version::text; RETURN NEXT; RETURN;
+    END IF;
+    IF v_state = 'closed' THEN
+        out_status := 'closed-milestone'; RETURN NEXT; RETURN;
+    END IF;
+    IF v_old IS NOT DISTINCT FROM p_milestone THEN
+        out_status := 'unchanged'; RETURN NEXT; RETURN;
+    END IF;
+    DELETE FROM tracker.links
+    WHERE from_kind = 'item' AND from_id = p_item::text AND kind = 'milestone' AND to_kind = 'milestone';
+    IF p_milestone IS NOT NULL THEN
+        INSERT INTO tracker.links (id, from_kind, from_id, kind, to_kind, to_id, source, created_by, on_behalf_of, model)
+        VALUES (gen_random_uuid(), 'item', p_item::text, 'milestone', 'milestone', p_milestone::text, 'manual', p_actor,
+                p_on_behalf_of, p_model);
+    END IF;
+    PERFORM tracker.link_history(p_item, p_actor, p_on_behalf_of, p_model, 'set-milestone',
+        jsonb_build_object('milestone', jsonb_build_array(tracker.milestone_ref(v_old), tracker.milestone_ref(p_milestone))));
+    RETURN QUERY SELECT 'ok'::text, NULL::text, c.*, m.* FROM tracker.item_columns(p_item) c
+                 LEFT JOIN LATERAL tracker.item_milestone(p_item) m ON true;
+END;
+$$;"#;
+
 /// The milestone writes, each one transaction in the D12 lock order: the users (`tracker.lock_users`), the project
 /// row, the milestone row `FOR UPDATE`, then the items and links a delete touches by id. Each answers a status, a
 /// detail and, for `ok`, the milestone as `tracker.milestone_columns` reads it after the change.
@@ -224,7 +311,7 @@ END;
 $$;
 
 -- Deletes the milestone and its milestone links; each item on it gets a version bump and a history row
--- {"milestone": [the milestone id, null]}. The milestone's history goes by ON DELETE CASCADE.
+-- {"milestone": [tracker.milestone_ref of the milestone, null]}. The milestone's history goes by ON DELETE CASCADE.
 CREATE OR REPLACE FUNCTION tracker.delete_milestone(
     p_project uuid, p_milestone uuid, p_expected bigint, p_actor uuid, p_on_behalf_of uuid, p_model text)
 RETURNS TABLE(out_status text, out_detail text)
@@ -235,6 +322,7 @@ DECLARE
     v_version bigint;
     v_items uuid[];
     v_item uuid;
+    v_changes jsonb;
 BEGIN
     SELECT l.out_status, l.out_detail INTO v_status, v_detail
     FROM tracker.lock_milestone_write(p_project, p_milestone, ARRAY[p_actor, p_on_behalf_of]) l;
@@ -256,9 +344,9 @@ BEGIN
     WHERE to_kind = 'milestone' AND to_id = p_milestone::text AND kind = 'milestone'
     ORDER BY id FOR UPDATE;
     DELETE FROM tracker.links WHERE to_kind = 'milestone' AND to_id = p_milestone::text AND kind = 'milestone';
+    v_changes := jsonb_build_object('milestone', jsonb_build_array(tracker.milestone_ref(p_milestone), NULL::jsonb));
     FOREACH v_item IN ARRAY v_items LOOP
-        PERFORM tracker.link_history(v_item, p_actor, p_on_behalf_of, p_model, 'milestone-deleted',
-            jsonb_build_object('milestone', jsonb_build_array(p_milestone::text, NULL::text)));
+        PERFORM tracker.link_history(v_item, p_actor, p_on_behalf_of, p_model, 'milestone-deleted', v_changes);
     END LOOP;
     DELETE FROM tracker.milestones WHERE id = p_milestone;
     RETURN QUERY SELECT 'ok'::text, NULL::text;
