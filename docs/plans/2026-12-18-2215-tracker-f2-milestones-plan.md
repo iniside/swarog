@@ -241,6 +241,7 @@ cross-project Invalid; a concurrent merge in the opposite direction does not dea
 Conflict). Verification: `cargo test -p tracker`.
 Owner, 2026-12-19: the pair a merge marks `merged` records `resolved_by`, `on_behalf_of` (through `effective_member`) and `model`, as `resolvePair` does (step 6).
 Also, from the step 6 review: the `resolve_pair` doc in `api/tracker/api/src/items.rs` (and `merge_items`'s) should say "The named users are as at `Self::set_fields`" (an agent acts only for its owner; a purged actor or on_behalf_of is refused).
+Owner, 2026-12-19 (step 7 review, merge request !137): a closed milestone stays on the merged item (the survivor gets only an open one, as `set_item_milestone` refuses a closed one); a third item's link re-pointed by a merge gets no history row or version bump on that item (D12 locks only the two merged items); a re-point that meets a concurrent identical link is dropped as a duplicate, not an Internal error.
 
 ### Step 8 (SWG-350): Policies, catalogs and conformance entries [core-implementer, sonnet, medium]
 
@@ -322,6 +323,7 @@ merged banner and Conflict. Project admins only; others NotFound as the other ad
 `tools/conformance/input-fields.golden.tsv`. (b) After every code step. (c) Regenerate, diff and accept only rows of
 the new ops and fields; then one `verifyctl` run per the `safe-verification` skill. Verification: the regenerated files
 are clean on re-run and `verifyctl` is green (failures unrelated to F2 listed, not fixed).
+Also: `cargo fmt -p tracker` reformats files landed by steps 1-7; run it and commit the result so the crate is fmt-clean.
 
 ### Step 17 (SWG-359): Split proof of milestones through gateway-svc [test-author, opus, medium]
 
