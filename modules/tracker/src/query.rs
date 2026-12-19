@@ -90,7 +90,10 @@ fn split_tokens(query: &str) -> Vec<&str> {
 
 /// `value` without the double quotes around it, when it has both.
 fn unquoted(value: &str) -> &str {
-    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+    value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value)
 }
 
 /// The whitespace-separated tokens of a list query, held to [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`].

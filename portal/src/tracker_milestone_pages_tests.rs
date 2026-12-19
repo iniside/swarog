@@ -860,7 +860,10 @@ async fn a_reader_opening_the_new_or_edit_form_gets_the_forbidden_banner_without
     let page = body(f.get(&format!("/r/{REPO_ID}/roadmap/new")).await).await;
     assert!(page.contains("Create milestone"), "{page}");
     read_only(&f);
-    for url in [format!("/r/{REPO_ID}/roadmap/new"), format!("{}/edit", page_url(&launch))] {
+    for url in [
+        format!("/r/{REPO_ID}/roadmap/new"),
+        format!("{}/edit", page_url(&launch)),
+    ] {
         let response = f.get(&url).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{url}");
         let page = body(response).await;
@@ -869,7 +872,10 @@ async fn a_reader_opening_the_new_or_edit_form_gets_the_forbidden_banner_without
             "{page}"
         );
         assert!(!page.contains(r#"name="title""#), "{page}");
-        assert!(!page.contains("Create milestone") && !page.contains("Save changes"), "{page}");
+        assert!(
+            !page.contains("Create milestone") && !page.contains("Save changes"),
+            "{page}"
+        );
     }
 }
 

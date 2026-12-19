@@ -8,7 +8,7 @@ use trackerapi::{Item, ItemMilestone, Items, User};
 
 use crate::item_writes::NOTHING_TO_CHANGE;
 use crate::milestones::{MILESTONE_CLOSED, UNKNOWN_MILESTONE};
-use crate::test_support::{ALICE, Fixture, assert_refused, fixture, new_item, who};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE};
 use crate::vocabulary_tests::lock_waiter_for;
 
 async fn pool() -> PgPool {

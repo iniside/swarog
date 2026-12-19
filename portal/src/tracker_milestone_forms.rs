@@ -263,7 +263,7 @@ async fn create(
     }
     let refused = match refusal(&portal, &session, &tracker, &key, "", None, error).await {
         Ok(refused) => refused,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let state = FormState {
         milestone: None,
@@ -282,13 +282,14 @@ async fn read_milestone(
     tracker: &Tracker<'_>,
     project: &str,
     milestone: &str,
-) -> Result<Milestone, Response> {
+) -> Result<Milestone, Box<Response>> {
     match tracker.get_milestone(project, milestone).await {
         Ok(detail) => Ok(detail.row.milestone),
-        Err(OpError::NotFound | OpError::Invalid(_)) => {
-            Err(project_not_found(portal, signed_in(portal, Some(session)).await))
-        }
-        Err(error) => Err(failed(portal, Some(session), &BrowseError::from(error)).await),
+        Err(OpError::NotFound | OpError::Invalid(_)) => Err(Box::new(project_not_found(
+            portal,
+            signed_in(portal, Some(session)).await,
+        ))),
+        Err(error) => Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     }
 }
 
@@ -305,7 +306,7 @@ async fn edit_page(
     let tracker = portal.gateway.tracker(Some(&bearer));
     let current = match read_milestone(&portal, &session, &tracker, &opened.project.key, &milestone).await {
         Ok(current) => current,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let state = FormState {
         values: values_of(&current),
@@ -336,7 +337,7 @@ async fn edit(
     let key = opened.project.key.clone();
     let current = match read_milestone(&portal, &session, &tracker, &key, &milestone).await {
         Ok(current) => current,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let seen = form.expected_version.trim().parse::<i64>().ok();
     let title = form.title.trim().to_string();
@@ -406,7 +407,7 @@ async fn edit(
     }
     let refused = match refusal(&portal, &session, &tracker, &key, &milestone, seen, error).await {
         Ok(refused) => refused,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     let state = rerun(values, None, Some(refused));
     render_form(&portal, &session, opened, state).await
@@ -471,7 +472,7 @@ async fn change(
     };
     let refused = match refusal(&portal, &session, &tracker, &key, &milestone, Some(version), error).await {
         Ok(refused) => refused,
-        Err(answer) => return answer,
+        Err(answer) => return *answer,
     };
     render_page(&portal, Some(&session), opened, &milestone, Some(refused)).await
 }

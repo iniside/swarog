@@ -264,7 +264,9 @@ async fn signed_in_and_anonymous_project_items_filter_chips_and_pagination() {
         "empty priority, flags and area: {anon_page}"
     );
     assert!(
-        flat.contains(r#"open</span></td><td><span class="dim">—</span></td><td class="mono"><span class="dim">—</span></td>"#),
+        flat.contains(
+            r#"open</span></td><td><span class="dim">—</span></td><td class="mono"><span class="dim">—</span></td>"#
+        ),
         "no milestone, then empty owner: {anon_page}"
     );
     assert!(

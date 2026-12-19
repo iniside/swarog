@@ -53,53 +53,54 @@ pub(crate) struct ConfirmDialog {
     pub(crate) csrf: String,
     pub(crate) fields: Vec<ConfirmField>,
     pub(crate) submit_label: String,
-    /// A destructive confirm: the danger icon and button.
-    pub(crate) danger: bool,
     /// A link under the body that swaps this dialog for another.
     pub(crate) alt: Option<ConfirmAlt>,
 }
 
+/// The words and targets of a dialog.
+pub(crate) struct ConfirmText<'a> {
+    /// The page's own URL without `confirm`.
+    pub(crate) cancel: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    /// Where the form posts.
+    pub(crate) action: &'a str,
+    pub(crate) csrf: &'a str,
+    pub(crate) submit_label: &'a str,
+}
+
 impl ConfirmDialog {
-    /// The dialog `id`, open when `requested` (the page's `confirm` query value) names it; `cancel` is the page's
-    /// URL without `confirm`.
-    pub(crate) fn new(
-        id: &str,
-        requested: Option<&str>,
-        cancel: &str,
-        title: &str,
-        body: &str,
-        action: &str,
-        csrf: &str,
-        submit_label: &str,
-    ) -> Self {
+    /// The dialog `id`, open when `requested` (the page's `confirm` query value) names it.
+    pub(crate) fn new(id: &str, requested: Option<&str>, text: ConfirmText<'_>) -> Self {
         ConfirmDialog {
             id: id.to_string(),
             open: requested == Some(id),
-            title: title.to_string(),
-            body: body.to_string(),
-            action: action.to_string(),
-            cancel: cancel.to_string(),
-            csrf: csrf.to_string(),
+            title: text.title.to_string(),
+            body: text.body.to_string(),
+            action: text.action.to_string(),
+            cancel: text.cancel.to_string(),
+            csrf: text.csrf.to_string(),
             fields: Vec::new(),
-            submit_label: submit_label.to_string(),
-            danger: false,
+            submit_label: text.submit_label.to_string(),
             alt: None,
         }
     }
 
     pub(crate) fn field(mut self, name: &str, value: &str) -> Self {
-        self.fields.push(ConfirmField { name: name.to_string(), value: value.to_string() });
+        self.fields.push(ConfirmField {
+            name: name.to_string(),
+            value: value.to_string(),
+        });
         self
     }
 
     /// Adds the link that swaps this dialog for the dialog `id` (whose trigger href is `href`).
     pub(crate) fn alt(mut self, id: &str, label: &str, href: &str) -> Self {
-        self.alt = Some(ConfirmAlt { id: id.to_string(), label: label.to_string(), href: href.to_string() });
-        self
-    }
-
-    pub(crate) fn danger(mut self) -> Self {
-        self.danger = true;
+        self.alt = Some(ConfirmAlt {
+            id: id.to_string(),
+            label: label.to_string(),
+            href: href.to_string(),
+        });
         self
     }
 }

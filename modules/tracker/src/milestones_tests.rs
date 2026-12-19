@@ -4,17 +4,17 @@
 use opsapi::{Error, Status};
 use sqlx::PgPool;
 use trackerapi::{
-    MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES, MAX_MILESTONES_PER_PROJECT, Milestone, User,
+    Milestone, User, MAX_MILESTONES_PER_PROJECT, MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES,
     VIEWER_ROLE,
 };
 
-use crate::item_writes::{NO_VERSION, NOTHING_TO_CHANGE, REPEATED_CLEAR};
+use crate::item_writes::{NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
 use crate::items::MAY_NOT_WRITE;
 use crate::milestones::{
-    MALFORMED_DUE_DATE, MALFORMED_MILESTONE, UNKNOWN_MILESTONE, already, milestone_cap, title_taken,
+    already, milestone_cap, title_taken, MALFORMED_DUE_DATE, MALFORMED_MILESTONE, UNKNOWN_MILESTONE,
 };
 use crate::service::UNKNOWN_PROJECT;
-use crate::test_support::{ALICE, BOB, CAROL, Fixture, assert_refused, fixture, new_item, who};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
 use crate::vocabulary_tests::lock_waiter;
 
 const NO_SUCH: &str = "00000000-0000-4000-8000-0000000000ff";

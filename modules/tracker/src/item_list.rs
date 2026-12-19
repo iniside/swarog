@@ -95,7 +95,11 @@ impl Projects {
                     None => {
                         return Err(Error::invalid(format!(
                             "milestone: no milestone titled {wanted}; the project's milestones: {}",
-                            if known.is_empty() { "none".to_string() } else { known.join(", ") }
+                            if known.is_empty() {
+                                "none".to_string()
+                            } else {
+                                known.join(", ")
+                            }
                         )))
                     }
                 }

@@ -13,6 +13,9 @@ mod branch_switch;
 mod browse_pages;
 mod compare_pages;
 mod config;
+mod confirm_dialog;
+#[cfg(test)]
+mod confirm_dialog_tests;
 mod cursor_trail;
 mod file_highlight;
 mod file_types;
@@ -52,9 +55,6 @@ mod tracker_docs_pages;
 mod tracker_duplicates_pages;
 mod tracker_item_detail;
 mod tracker_items_pages;
-mod confirm_dialog;
-#[cfg(test)]
-mod confirm_dialog_tests;
 mod tracker_milestone_forms;
 mod tracker_milestone_pages;
 mod tracker_pages;

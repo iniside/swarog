@@ -139,6 +139,24 @@ async fn the_milestone_chip_lists_open_then_closed_milestones_quotes_spaces_and_
         "{page}"
     );
     assert!(page.contains("On alpha") && !page.contains("Loose"), "{page}");
+
+    // `no:milestone` is the chip's active state too: it clears itself and offers no `milestone:X` beside it.
+    let q = "state:open no:milestone";
+    let page = body(f.get(&format!("{}?q={}", issues(), encoded(q))).await).await;
+    assert!(page.contains("milestone: <b>none</b>"), "{page}");
+    assert!(
+        page.contains(&format!(
+            r#"<a class="filter-chip" href="{}" aria-label="Clear milestone filter">"#,
+            href("state:open")
+        )),
+        "{page}"
+    );
+    assert!(
+        !page.contains(&item(href("state:open no:milestone milestone:Tools"), "Tools")),
+        "{page}"
+    );
+    assert!(!page.contains(">no:milestone</a>"), "{page}");
+    assert!(page.contains("Loose") && !page.contains("On alpha"), "{page}");
 }
 
 #[tokio::test]

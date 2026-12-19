@@ -1,7 +1,7 @@
 //! The confirmation dialog primitive: the template renders open when the page asked for it, with its POST
 //! form and CSRF field, and closed otherwise; the trigger link is the page's own `?confirm=<id>`.
 
-use crate::confirm_dialog::{confirm_href, ConfirmDialog};
+use crate::confirm_dialog::{confirm_href, ConfirmDialog, ConfirmText};
 use crate::views::Views;
 
 fn escaped(href: &str) -> String {
@@ -20,15 +20,16 @@ fn dialog(requested: Option<&str>) -> ConfirmDialog {
     ConfirmDialog::new(
         "merge-1-2",
         requested,
-        "/r/abc/duplicates?page=2",
-        "Merge these two items?",
-        "ASH-1 absorbs ASH-2.",
-        "/r/abc/settings/tracker/duplicates/merge",
-        "tok-csrf",
-        "Merge",
+        ConfirmText {
+            cancel: "/r/abc/duplicates?page=2",
+            title: "Merge these two items?",
+            body: "ASH-1 absorbs ASH-2.",
+            action: "/r/abc/settings/tracker/duplicates/merge",
+            csrf: "tok-csrf",
+            submit_label: "Merge",
+        },
     )
     .field("pair", "1-2")
-    .danger()
 }
 
 #[test]
@@ -38,7 +39,10 @@ fn the_dialog_asked_for_renders_open_with_its_post_form_and_csrf() {
     assert!(html.contains(" open data-opened=\"1\""), "{html}");
     assert!(html.contains("method=\"post\""), "{html}");
     assert!(
-        html.contains(&format!("action=\"{}\"", escaped("/r/abc/settings/tracker/duplicates/merge"))),
+        html.contains(&format!(
+            "action=\"{}\"",
+            escaped("/r/abc/settings/tracker/duplicates/merge")
+        )),
         "{html}"
     );
     assert!(html.contains("name=\"csrf\" value=\"tok-csrf\""), "{html}");
@@ -51,7 +55,10 @@ fn the_dialog_asked_for_renders_open_with_its_post_form_and_csrf() {
 fn cancel_is_a_link_to_the_page_without_confirm() {
     let html = render(&dialog(Some("merge-1-2")));
     assert!(
-        html.contains(&format!("<a class=\"btn\" href=\"{}\" data-close>Cancel</a>", escaped("/r/abc/duplicates?page=2"))),
+        html.contains(&format!(
+            "<a class=\"btn\" href=\"{}\" data-close>Cancel</a>",
+            escaped("/r/abc/duplicates?page=2")
+        )),
         "{html}"
     );
     assert!(!html.contains("confirm="), "{html}");
@@ -69,10 +76,16 @@ fn a_dialog_nobody_asked_for_renders_closed() {
 
 #[test]
 fn the_trigger_href_adds_confirm_to_the_page_and_encodes_the_id() {
-    assert_eq!(confirm_href("/r/abc/duplicates", "merge-1-2"), "/r/abc/duplicates?confirm=merge-1-2");
+    assert_eq!(
+        confirm_href("/r/abc/duplicates", "merge-1-2"),
+        "/r/abc/duplicates?confirm=merge-1-2"
+    );
     assert_eq!(confirm_href("/p#x", "m"), "/p?confirm=m#x");
     assert_eq!(confirm_href("/p?a=1#x", "m"), "/p?a=1&confirm=m#x");
-    assert_eq!(confirm_href("/r/abc/duplicates?page=2", "a b&c"), "/r/abc/duplicates?page=2&confirm=a+b%26c");
+    assert_eq!(
+        confirm_href("/r/abc/duplicates?page=2", "a b&c"),
+        "/r/abc/duplicates?page=2&confirm=a+b%26c"
+    );
 }
 
 #[test]

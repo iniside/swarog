@@ -27,8 +27,8 @@ use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
 use crate::tracker_pages::{
-    banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
-    ProjectChrome,
+    banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key,
+    InRepository, ProjectChrome,
 };
 use crate::views::User;
 use crate::Portal;
@@ -321,7 +321,10 @@ fn milestone_filter_value(title: &str) -> Option<String> {
 }
 
 fn unquoted(value: &str) -> &str {
-    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+    value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value)
 }
 
 fn with_filter(q: &str, field: &str, value: &str) -> String {
@@ -400,6 +403,20 @@ fn distinct_handles<'a>(
 /// shows the title and clears the filter.
 fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
     let label = "milestone";
+    if query_tokens(q).contains(&"no:milestone") {
+        let rest = query_tokens(q)
+            .into_iter()
+            .filter(|tok| *tok != "no:milestone")
+            .collect::<Vec<_>>()
+            .join(" ");
+        return FilterChip {
+            label,
+            value: "none".to_string(),
+            clear: Some(items_href(base, &rest, "", &[])),
+            options: Vec::new(),
+            empty: "No milestones",
+        };
+    }
     if let Some(active) = active_filter(q, label) {
         return FilterChip {
             label,
@@ -440,16 +457,27 @@ fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
     }
 }
 
-fn build_chips(
-    base: &str,
-    q: &str,
-    user: Option<&User>,
-    vocabulary: &Vocabulary,
-    areas: &Areas,
-    area_names: &HashMap<String, String>,
-    milestones: &Milestones,
-    items: &[ItemSummary],
-) -> Vec<FilterChip> {
+/// What the filter chips are built from, besides the items listed.
+struct ChipInputs<'a> {
+    base: &'a str,
+    q: &'a str,
+    user: Option<&'a User>,
+    vocabulary: &'a Vocabulary,
+    areas: &'a Areas,
+    area_names: &'a HashMap<String, String>,
+    milestones: &'a Milestones,
+}
+
+fn build_chips(inputs: &ChipInputs<'_>, items: &[ItemSummary]) -> Vec<FilterChip> {
+    let ChipInputs {
+        base,
+        q,
+        user,
+        vocabulary,
+        areas,
+        area_names,
+        milestones,
+    } = *inputs;
     let mut live_areas: Vec<(&str, &str)> = areas
         .areas
         .iter()
@@ -679,19 +707,19 @@ async fn render_items(
         chrome.href.clone()
     };
     let area_names: HashMap<String, String> = areas.areas.iter().map(|a| (a.id.clone(), a.name.clone())).collect();
+    let chip_inputs = ChipInputs {
+        base: &base_href,
+        q: &query,
+        user: user.as_ref(),
+        vocabulary: &vocabulary,
+        areas: &areas,
+        area_names: &area_names,
+        milestones: &milestones,
+    };
     match listed {
         Ok(listed) => {
             let now = now_ms();
-            let chips = build_chips(
-                &base_href,
-                &query,
-                user.as_ref(),
-                &vocabulary,
-                &areas,
-                &area_names,
-                &milestones,
-                &listed.items,
-            );
+            let chips = build_chips(&chip_inputs, &listed.items);
             let (prev, next) = items_pager(&base_href, &query, &cursor, &trail, &listed.next);
             let rows = listed
                 .items
@@ -716,16 +744,7 @@ async fn render_items(
         }
         Err(OpError::NotFound) => project_not_found(portal, user),
         Err(OpError::Invalid(reason)) => {
-            let chips = build_chips(
-                &base_href,
-                &query,
-                user.as_ref(),
-                &vocabulary,
-                &areas,
-                &area_names,
-                &milestones,
-                &[],
-            );
+            let chips = build_chips(&chip_inputs, &[]);
             let model = ItemsPage {
                 title: format!("{} items", chrome.key),
                 user,

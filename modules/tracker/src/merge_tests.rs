@@ -370,7 +370,10 @@ async fn the_milestone_moves_only_onto_a_survivor_on_none() {
         .await
         .unwrap();
     let merged = merge(&f, &pool, &e, &g).await.unwrap();
-    assert_eq!(merged.merged.milestone.as_ref().map(|m| m.title.as_str()), Some("Gamma"));
+    assert_eq!(
+        merged.merged.milestone.as_ref().map(|m| m.title.as_str()),
+        Some("Gamma")
+    );
     assert_eq!(merged.into.milestone, None);
     assert_eq!(merged.moved_links, 0);
 }
@@ -602,6 +605,9 @@ async fn a_re_point_meeting_a_concurrent_identical_link_drops_it_as_a_duplicate(
     let names = [(a.0.as_str(), "a"), (b.0.as_str(), "b"), (c.0.as_str(), "c")];
     assert_eq!(
         links(&pool, &names).await,
-        vec![edge("a", "duplicates", "b", "manual"), edge("c", "blocks", "b", "manual")]
+        vec![
+            edge("a", "duplicates", "b", "manual"),
+            edge("c", "blocks", "b", "manual")
+        ]
     );
 }

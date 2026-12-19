@@ -15,7 +15,7 @@ use axum::{Extension, Form, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
-use crate::confirm_dialog::{confirm_href, ConfirmDialog};
+use crate::confirm_dialog::{confirm_href, ConfirmDialog, ConfirmText};
 use crate::gateway::tracker_types::{DuplicatePair, DuplicatePairs, Item, ItemSummary};
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -165,7 +165,11 @@ fn count_text(count: usize, more: bool) -> String {
 }
 
 fn pairs_noun(count: usize, more: bool) -> String {
-    format!("{} {}", count_text(count, more), if count == 1 && !more { "pair" } else { "pairs" })
+    format!(
+        "{} {}",
+        count_text(count, more),
+        if count == 1 && !more { "pair" } else { "pairs" }
+    )
 }
 
 fn next_run(raw: &str) -> String {
@@ -237,14 +241,16 @@ fn dialog_for(
     ConfirmDialog::new(
         id,
         requested,
-        cancel,
-        &format!("Merge {from_key} into {into_key}?"),
-        &format!(
-            "{from_key} will be marked as duplicate of {into_key}, and its links and comments will move onto {into_key}. {into_key} keeps its own title, fields and milestone. Nothing else changes."
-        ),
-        &format!("{cancel}/merge"),
-        csrf,
-        &format!("Merge into {into_key}"),
+        ConfirmText {
+            cancel,
+            title: &format!("Merge {from_key} into {into_key}?"),
+            body: &format!(
+                "{from_key} will be marked as duplicate of {into_key}, and its links and comments will move onto {into_key}. {into_key} keeps its own title, fields and milestone. Nothing else changes."
+            ),
+            action: &format!("{cancel}/merge"),
+            csrf,
+            submit_label: &format!("Merge into {into_key}"),
+        },
     )
     .field("pair", &pair.id)
     .field("from", from_key)
@@ -390,15 +396,15 @@ async fn check_post(
     csrf: Option<&str>,
     id: &str,
     what: &str,
-) -> Result<InRepository, Response> {
+) -> Result<InRepository, Box<Response>> {
     if !csrf_ok(session, csrf) {
         tracing::warn!("tracker {what} refused: the form does not carry the session's CSRF token");
-        return Err(StatusCode::FORBIDDEN.into_response());
+        return Err(Box::new(StatusCode::FORBIDDEN.into_response()));
     }
-    let at = InRepository::open(portal, Some(session), id).await?;
+    let at = InRepository::open(portal, Some(session), id).await.map_err(Box::new)?;
     if !project_grants(&at.project, true, "admin") {
         let user = signed_in(portal, Some(session)).await;
-        return Err(project_not_found(portal, user));
+        return Err(Box::new(project_not_found(portal, user)));
     }
     Ok(at)
 }
@@ -439,7 +445,7 @@ async fn resolve(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &id, action).await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let bearer = token(&session).await;
     let project = at.project.key.clone();
@@ -494,7 +500,7 @@ async fn merge(
 ) -> Response {
     let at = match check_post(&portal, &session, form.csrf.as_deref(), &id, "merge").await {
         Ok(at) => at,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let (Ok(from_version), Ok(into_version)) = (form.from_version.parse::<i64>(), form.into_version.parse::<i64>())
     else {

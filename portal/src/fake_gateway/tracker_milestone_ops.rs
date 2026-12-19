@@ -210,7 +210,10 @@ impl Tracker {
     /// `pair` as the module answers it: each side is the item's summary read now (key, id, title, state, version),
     /// so a change of the item since the pair was found shows in the list.
     pub(crate) fn pair_view(&self, pair: &Value) -> Value {
-        let fields: Vec<String> = ["id", "title", "state", "version"].iter().map(|f| (*f).to_string()).collect();
+        let fields: Vec<String> = ["id", "title", "state", "version"]
+            .iter()
+            .map(|f| (*f).to_string())
+            .collect();
         let summary = |side: &str| {
             let key = pair[side]["key"].as_str().unwrap_or_default();
             let item = self.items.iter().find(|i| i["key"] == key).expect("item exists");

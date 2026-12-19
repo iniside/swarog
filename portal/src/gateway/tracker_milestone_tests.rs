@@ -434,7 +434,7 @@ async fn merge_keeps_a_closed_milestone_and_releases_the_claim_of_the_merged_ite
     assert_eq!(merged.into.milestone, None);
     assert_eq!(merged.moved_links, 0);
     let history = user.item_history("MS-1", "", 10).await.unwrap();
-    assert!(history.entries[0].changes.get("milestone").is_none());
+    assert!(!history.entries[0].changes.contains_key("milestone"));
     let state = fake.state.lock().unwrap();
     let from = state.tracker.items.iter().find(|i| i["key"] == "MS-1").unwrap();
     assert_eq!(

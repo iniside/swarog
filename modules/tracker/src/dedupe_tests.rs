@@ -34,13 +34,23 @@ async fn item(f: &Fixture, project: &str, title: &str) -> String {
 
 async fn pairs(f: &Fixture, key: &str) -> DuplicatePairs {
     let items: &dyn Items = &f.projects;
-    items.duplicate_pairs(who(ALICE), key.into(), String::new(), 0).await.unwrap()
+    items
+        .duplicate_pairs(who(ALICE), key.into(), String::new(), 0)
+        .await
+        .unwrap()
 }
 
 async fn resolve(f: &Fixture, key: &str, pair: &str, action: &str) -> Result<trackerapi::DuplicatePair, opsapi::Error> {
     let items: &dyn Items = &f.projects;
     items
-        .resolve_pair(who(ALICE), key.into(), pair.into(), action.into(), String::new(), String::new())
+        .resolve_pair(
+            who(ALICE),
+            key.into(),
+            pair.into(),
+            action.into(),
+            String::new(),
+            String::new(),
+        )
         .await
 }
 
@@ -79,14 +89,24 @@ async fn a_scan_pairs_alike_open_items_and_a_refire_inside_seven_days_changes_no
 
     let never = pairs(&f, "SWG").await;
     assert_eq!((never.pairs.len(), never.last_scan.as_str()), (0, ""));
-    assert_eq!(scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap(), std::slice::from_ref(&swg));
+    assert_eq!(
+        scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap(),
+        std::slice::from_ref(&swg)
+    );
     let found = pairs(&f, "SWG").await;
     assert_eq!(found.pairs.len(), 1, "{found:?}");
     let pair = &found.pairs[0];
     assert_eq!((pair.lower.key.as_str(), pair.higher.key.as_str()), ("SWG-1", "SWG-2"));
     assert_eq!((pair.state.as_str(), pair.resolved_by.as_str()), ("pending", ""));
-    assert!(pair.similarity >= SIMILARITY_THRESHOLD && pair.similarity <= 1.0, "{}", pair.similarity);
-    assert!(!found.last_scan.is_empty() && found.next_scan > found.last_scan, "{found:?}");
+    assert!(
+        pair.similarity >= SIMILARITY_THRESHOLD && pair.similarity <= 1.0,
+        "{}",
+        pair.similarity
+    );
+    assert!(
+        !found.last_scan.is_empty() && found.next_scan > found.last_scan,
+        "{found:?}"
+    );
 
     item(&f, &swg, "Gateway drops a socket on reconnect").await;
     assert!(scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap().is_empty());
@@ -109,7 +129,10 @@ async fn dismissed_stays_dismissed_and_later_returns_after_the_next_scan() {
     let (dismissed, later, kept) = (&found.pairs[0].id, &found.pairs[1].id, &found.pairs[2].id);
 
     let answer = resolve(&f, "SWG", dismissed, "dismiss").await.unwrap();
-    assert_eq!((answer.state.as_str(), answer.resolved_by.as_str()), ("dismissed", "Alice#0001"));
+    assert_eq!(
+        (answer.state.as_str(), answer.resolved_by.as_str()),
+        ("dismissed", "Alice#0001")
+    );
     resolve(&f, "SWG", later, "later").await.unwrap();
     let again = resolve(&f, "SWG", dismissed, "later").await.unwrap_err();
     assert_eq!(again.status, Status::Conflict, "{again:?}");
@@ -117,14 +140,23 @@ async fn dismissed_stays_dismissed_and_later_returns_after_the_next_scan() {
     assert_eq!(ids, std::slice::from_ref(kept));
 
     age(&pool, &swg).await;
-    assert_eq!(scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap(), std::slice::from_ref(&swg));
+    assert_eq!(
+        scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap(),
+        std::slice::from_ref(&swg)
+    );
     let after = pairs(&f, "SWG").await;
     let mut ids: Vec<&str> = after.pairs.iter().map(|p| p.id.as_str()).collect();
     ids.sort();
     let mut want = vec![later.as_str(), kept.as_str()];
     want.sort();
     assert_eq!(ids, want);
-    assert!(after.pairs.iter().all(|p| p.state == "pending" && p.resolved_by.is_empty()), "{after:?}");
+    assert!(
+        after
+            .pairs
+            .iter()
+            .all(|p| p.state == "pending" && p.resolved_by.is_empty()),
+        "{after:?}"
+    );
     assert_eq!(pair_states(&pool, &swg).await, ["dismissed", "pending", "pending"]);
 }
 
@@ -140,7 +172,10 @@ async fn pages_follow_the_similarity_and_a_malformed_cursor_is_invalid() {
     let mut cursor = String::new();
     let mut seen = Vec::new();
     loop {
-        let page = items.duplicate_pairs(who(ALICE), "SWG".into(), cursor, 1).await.unwrap();
+        let page = items
+            .duplicate_pairs(who(ALICE), "SWG".into(), cursor, 1)
+            .await
+            .unwrap();
         assert!(page.pairs.len() <= 1);
         seen.extend(page.pairs.into_iter().map(|p| (p.similarity, p.id)));
         if page.next.is_empty() {
@@ -148,12 +183,20 @@ async fn pages_follow_the_similarity_and_a_malformed_cursor_is_invalid() {
         }
         cursor = page.next;
     }
-    let all: Vec<(f32, String)> = pairs(&f, "SWG").await.pairs.into_iter().map(|p| (p.similarity, p.id)).collect();
+    let all: Vec<(f32, String)> = pairs(&f, "SWG")
+        .await
+        .pairs
+        .into_iter()
+        .map(|p| (p.similarity, p.id))
+        .collect();
     assert_eq!(seen, all);
     assert_eq!(seen.len(), 3);
     assert!(seen.windows(2).all(|w| w[0].0 >= w[1].0), "{seen:?}");
     for bad in ["x", "0.5", "2:00000000-0000-0000-0000-000000000000", "0.5:nope"] {
-        let err = items.duplicate_pairs(who(ALICE), "SWG".into(), bad.into(), 0).await.unwrap_err();
+        let err = items
+            .duplicate_pairs(who(ALICE), "SWG".into(), bad.into(), 0)
+            .await
+            .unwrap_err();
         assert_eq!(err.status, Status::Invalid, "{bad}");
     }
 }
@@ -169,10 +212,16 @@ async fn the_budget_stops_between_projects() {
     }
     assert_eq!(scan(&f.pipe, Duration::ZERO, PROJECTS_PER_FIRE).await.unwrap().len(), 1);
     assert_eq!(scan(&f.pipe, FULL, 1).await.unwrap().len(), 1);
-    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.dedupe_runs").fetch_one(&pool).await.unwrap();
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.dedupe_runs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(runs, 2);
     assert_eq!(scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap().len(), 1);
-    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.duplicate_pairs").fetch_one(&pool).await.unwrap();
+    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.duplicate_pairs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(found, 3);
 }
 
@@ -186,10 +235,20 @@ async fn a_non_admin_is_forbidden_and_a_stranger_meets_not_found() {
     let pair = pairs(&f, "SWG").await.pairs[0].id.clone();
     let items: &dyn Items = &f.projects;
     for (user, status) in [(BOB, Status::Forbidden), (CAROL, Status::NotFound)] {
-        let list = items.duplicate_pairs(who(user), "SWG".into(), String::new(), 0).await.unwrap_err();
+        let list = items
+            .duplicate_pairs(who(user), "SWG".into(), String::new(), 0)
+            .await
+            .unwrap_err();
         assert_eq!(list.status, status, "{user}: {list:?}");
         let resolved = items
-            .resolve_pair(who(user), "SWG".into(), pair.clone(), "dismiss".into(), String::new(), String::new())
+            .resolve_pair(
+                who(user),
+                "SWG".into(),
+                pair.clone(),
+                "dismiss".into(),
+                String::new(),
+                String::new(),
+            )
             .await
             .unwrap_err();
         assert_eq!(resolved.status, status, "{user}: {resolved:?}");
@@ -198,18 +257,22 @@ async fn a_non_admin_is_forbidden_and_a_stranger_meets_not_found() {
         let err = resolve(&f, "SWG", pair, action).await.unwrap_err();
         assert_eq!(err.status, Status::Invalid, "{pair} {action}");
     }
-    let unknown = resolve(&f, "SWG", "00000000-0000-0000-0000-000000000000", "dismiss").await.unwrap_err();
+    let unknown = resolve(&f, "SWG", "00000000-0000-0000-0000-000000000000", "dismiss")
+        .await
+        .unwrap_err();
     assert_eq!(unknown.status, Status::NotFound);
     assert_eq!(pairs(&f, "SWG").await.pairs.len(), 1);
 }
 
 /// The pair's stored `on_behalf_of` (as text), its deleted mark and `model`.
 async fn pair_writer(pool: &PgPool, pair: &str) -> (Option<String>, bool, Option<String>) {
-    sqlx::query_as("SELECT on_behalf_of::text, on_behalf_of_deleted, model FROM tracker.duplicate_pairs WHERE id = $1::uuid")
-        .bind(pair)
-        .fetch_one(pool)
-        .await
-        .unwrap()
+    sqlx::query_as(
+        "SELECT on_behalf_of::text, on_behalf_of_deleted, model FROM tracker.duplicate_pairs WHERE id = $1::uuid",
+    )
+    .bind(pair)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -230,7 +293,14 @@ async fn an_agent_resolves_a_pair_only_for_its_owner_and_the_pair_records_owner_
     let model = "claude-opus-5-5";
 
     let refused = items
-        .resolve_pair(who(AGENT), "SWG".into(), dismissed.clone(), "dismiss".into(), "Bob#0002".into(), model.into())
+        .resolve_pair(
+            who(AGENT),
+            "SWG".into(),
+            dismissed.clone(),
+            "dismiss".into(),
+            "Bob#0002".into(),
+            model.into(),
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -240,22 +310,48 @@ async fn an_agent_resolves_a_pair_only_for_its_owner_and_the_pair_records_owner_
     assert_eq!(pair_writer(&pool, &dismissed).await, (None, false, None));
 
     let answer = items
-        .resolve_pair(who(AGENT), "SWG".into(), dismissed.clone(), "dismiss".into(), String::new(), model.into())
+        .resolve_pair(
+            who(AGENT),
+            "SWG".into(),
+            dismissed.clone(),
+            "dismiss".into(),
+            String::new(),
+            model.into(),
+        )
         .await
         .unwrap();
-    assert_eq!((answer.state.as_str(), answer.resolved_by.as_str()), ("dismissed", "Agent#0004"));
-    assert_eq!(pair_writer(&pool, &dismissed).await, (Some(ALICE.into()), false, Some(model.into())));
+    assert_eq!(
+        (answer.state.as_str(), answer.resolved_by.as_str()),
+        ("dismissed", "Agent#0004")
+    );
+    assert_eq!(
+        pair_writer(&pool, &dismissed).await,
+        (Some(ALICE.into()), false, Some(model.into()))
+    );
 
     // A later pair turned pending by the next scan clears who it was put off for, with resolved_by.
     items
-        .resolve_pair(who(AGENT), "SWG".into(), later.clone(), "later".into(), "Alice#0001".into(), model.into())
+        .resolve_pair(
+            who(AGENT),
+            "SWG".into(),
+            later.clone(),
+            "later".into(),
+            "Alice#0001".into(),
+            model.into(),
+        )
         .await
         .unwrap();
-    assert_eq!(pair_writer(&pool, &later).await, (Some(ALICE.into()), false, Some(model.into())));
+    assert_eq!(
+        pair_writer(&pool, &later).await,
+        (Some(ALICE.into()), false, Some(model.into()))
+    );
     age(&pool, &swg).await;
     scan(&f.pipe, FULL, PROJECTS_PER_FIRE).await.unwrap();
     let back = pairs(&f, "SWG").await.pairs;
-    let back = back.iter().find(|p| p.id == later).expect("the later pair is pending again");
+    let back = back
+        .iter()
+        .find(|p| p.id == later)
+        .expect("the later pair is pending again");
     assert_eq!(back.resolved_by, "");
     assert_eq!(pair_writer(&pool, &later).await, (None, false, None));
 }
@@ -304,7 +400,10 @@ async fn only_a_tracker_dedupe_fire_scans() {
     let swg = project(&f, "SWG").await;
     item(&f, &swg, "Gateway drops the socket on reconnect").await;
     item(&f, &swg, "Gateway drops the socket on reconnects").await;
-    for name in [schedulerevents::schedule_names::USER_PURGE, schedulerevents::schedule_names::TRACKER_DEDUPE] {
+    for name in [
+        schedulerevents::schedule_names::USER_PURGE,
+        schedulerevents::schedule_names::TRACKER_DEDUPE,
+    ] {
         let mut tx = pool.begin().await.unwrap();
         on_fired(
             f.pipe.clone(),
@@ -317,7 +416,10 @@ async fn only_a_tracker_dedupe_fire_scans() {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.dedupe_runs").fetch_one(&pool).await.unwrap();
+        let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM tracker.dedupe_runs")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         let want = i64::from(name == schedulerevents::schedule_names::TRACKER_DEDUPE);
         assert_eq!(runs, want, "{name}");
     }

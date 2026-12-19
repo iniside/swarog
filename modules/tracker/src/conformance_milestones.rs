@@ -11,8 +11,16 @@ use super::{filler, invalid, A_USER, NO_ITEM, NO_PROJECT};
 /// `User::create_milestone` in `NO_PROJECT` with the `title`, `description`, `on_behalf_of` and `model` given.
 fn create_milestone_rejected(title: String, description: String, on_behalf_of: String, model: String) -> bool {
     invalid(|svc, id| async move {
-        svc.create_milestone(id, NO_PROJECT.into(), title, description, String::new(), on_behalf_of, model)
-            .await
+        svc.create_milestone(
+            id,
+            NO_PROJECT.into(),
+            title,
+            description,
+            String::new(),
+            on_behalf_of,
+            model,
+        )
+        .await
     })
 }
 

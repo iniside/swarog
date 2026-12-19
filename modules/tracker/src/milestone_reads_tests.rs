@@ -4,11 +4,11 @@
 
 use opsapi::Status;
 use sqlx::PgPool;
-use trackerapi::{MILESTONE_ACTIVITY, Milestone, MilestoneRow, StateCount, User, VIEWER_ROLE};
+use trackerapi::{Milestone, MilestoneRow, StateCount, User, MILESTONE_ACTIVITY, VIEWER_ROLE};
 
 use crate::milestones::{MALFORMED_MILESTONE, UNKNOWN_MILESTONE};
 use crate::service::UNKNOWN_PROJECT;
-use crate::test_support::{ALICE, BOB, CAROL, Fixture, assert_refused, fixture, new_item, who};
+use crate::test_support::{assert_refused, fixture, new_item, who, Fixture, ALICE, BOB, CAROL};
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")

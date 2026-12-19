@@ -147,12 +147,7 @@ impl Projects {
         let state = match resolve.action.as_str() {
             RESOLVE_DISMISS => PAIR_DISMISSED,
             RESOLVE_LATER => PAIR_LATER,
-            _ => {
-                return Err(Error::invalid(format!(
-                    "action: one of {}",
-                    RESOLVE_ACTIONS.join(", ")
-                )))
-            }
+            _ => return Err(Error::invalid(format!("action: one of {}", RESOLVE_ACTIONS.join(", ")))),
         };
         if !is_uuid(&resolve.pair) {
             return Err(Error::invalid(MALFORMED_PAIR));

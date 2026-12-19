@@ -143,7 +143,9 @@ tracker.comment,tracker.link,tracker.unlink,tracker.recordDecision,tracker.docum
 tracker.vocabulary,tracker.publicProjects,tracker.publicProject,tracker.publicProjectByRepository,\
 tracker.publicAreas,tracker.publicVocabulary,tracker.publicItems,tracker.publicItem,\
 tracker.publicItemComments,tracker.publicItemHistory,tracker.publicItemLinks,tracker.publicItemsLinkedTo,\
-tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions";
+tracker.publicDecisions,tracker.publicCommits,tracker.publicDocument,tracker.publicDocuments,tracker.publicDocumentRevisions,\
+tracker.createMilestone,tracker.editMilestone,tracker.setMilestoneState,tracker.deleteMilestone,tracker.getMilestone,tracker.listMilestones,\
+tracker.publicMilestone,tracker.publicMilestones,tracker.setItemMilestone,tracker.duplicatePairs,tracker.resolvePair,tracker.mergeItems";
 
 /// The well-known dev ROLES: `(name, policy)`. Seeded (FK order) BEFORE the keys.
 const DEV_SEED_ROLES: &[(&str, &str)] = &[("dev-client", DEV_CLIENT_POLICY), ("dev-server", "full")];

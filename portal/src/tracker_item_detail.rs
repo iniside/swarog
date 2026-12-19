@@ -42,8 +42,8 @@ use mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 pub(crate) use view::PageParams;
 use view::{
     area_options, build_link_groups, claim_view, format_ago, format_history_entry, format_utc, live_vocab_names,
-    milestone_field, milestone_hrefs, section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView,
-    QueryState, StepLogRow,
+    milestone_field, milestone_hrefs, section_pager, select_options, step_log_row, CommentView, DecisionView,
+    HistoryRow, ItemDetailPage, ItemView, QueryState, StepLogRow,
 };
 
 pub(crate) const TEMPLATES: [(&str, &str); 1] = [("tracker-item.html", include_str!("templates/tracker-item.html"))];
@@ -304,7 +304,19 @@ pub(crate) async fn render_item_with_forms(
         None => None,
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
-    let (project, detail, areas, milestones, vocabulary, history_res, step_log_res, comments_res, links_res, decisions_res, user) = tokio::join!(
+    let (
+        project,
+        detail,
+        areas,
+        milestones,
+        vocabulary,
+        history_res,
+        step_log_res,
+        comments_res,
+        links_res,
+        decisions_res,
+        user,
+    ) = tokio::join!(
         known_or_read(&tracker, key, known),
         tracker.get_item(item),
         read_areas(&tracker, key),

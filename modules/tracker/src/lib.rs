@@ -306,9 +306,10 @@ impl Module for Tracker {
         ctx.bus()
             .on_tx(purge::PURGE_SWEEP_SUB, &schedulerevents::FIRED, purge::on_fired);
         let dedupe_pipe = self.store().pipe.clone();
-        ctx.bus().on_tx(dedupe::DEDUPE_SUB, &schedulerevents::FIRED, move |delivery, e| {
-            dedupe::on_fired(dedupe_pipe.clone(), delivery, e)
-        });
+        ctx.bus()
+            .on_tx(dedupe::DEDUPE_SUB, &schedulerevents::FIRED, move |delivery, e| {
+                dedupe::on_fired(dedupe_pipe.clone(), delivery, e)
+            });
         ctx.bus().on_tx(
             repository::REPOSITORY_CHANGED_SUB,
             &lorehubevents::REPOSITORY_CHANGED,

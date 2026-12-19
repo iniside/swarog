@@ -424,9 +424,14 @@ pub(crate) async fn refusal(
     milestone: &str,
     seen: Option<i64>,
     error: OpError,
-) -> Result<(StatusCode, Banner), Response> {
+) -> Result<(StatusCode, Banner), Box<Response>> {
     match &error {
-        OpError::NotFound => return Err(project_not_found(portal, signed_in(portal, Some(session)).await)),
+        OpError::NotFound => {
+            return Err(Box::new(project_not_found(
+                portal,
+                signed_in(portal, Some(session)).await,
+            )))
+        }
         OpError::Forbidden(_) => {
             return Ok((
                 StatusCode::FORBIDDEN,
@@ -450,7 +455,7 @@ pub(crate) async fn refusal(
             tracing::warn!("milestone write on {project:?} refused: {error}");
             Ok(refused)
         }
-        None => Err(failed(portal, Some(session), &BrowseError::from(error)).await),
+        None => Err(Box::new(failed(portal, Some(session), &BrowseError::from(error)).await)),
     }
 }
 
