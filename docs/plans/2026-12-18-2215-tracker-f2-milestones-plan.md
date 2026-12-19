@@ -223,6 +223,7 @@ pending pairs with both items' summaries, the similarity and the project's last/
 Tests: a re-fire inside 7 days changes nothing; dismissed stays dismissed; later returns after the next scan; the budget
 stops between projects; a non-admin is Forbidden; a project deleted
 while a scan of it waits ends without deadlock. Verification: `cargo test -p scheduler -p schedulerevents -p tracker`.
+Owner, 2026-12-19 (step 6 review, merge request !136): a resolved pair records who it was for, as every other tracker write does. `tracker.duplicate_pairs` gains `on_behalf_of uuid`, `on_behalf_of_deleted boolean NOT NULL DEFAULT false` and `model text` in its `CREATE TABLE` (the table never reached the live host: no migration; local databases are wiped), with purge entries for `on_behalf_of` (and its deleted mark) as `milestone_history` has; `resolvePair` resolves `on_behalf_of` through `effective_member` (an agent acts only for its owner, `AGENT_FOR_OWNER`) and stores all three; a later pair turned pending clears them with `resolved_by`.
 
 ### Step 7 (SWG-349): Merge two items [core-implementer, opus, medium]
 
@@ -238,6 +239,7 @@ sync/commit links and `part-of` left in place; a plan step task as source Invali
 claimed in-progress source has its claim released; a needs-decision source refused; stale version Conflict;
 cross-project Invalid; a concurrent merge in the opposite direction does not deadlock (one wins, the other gets
 Conflict). Verification: `cargo test -p tracker`.
+Owner, 2026-12-19: the pair a merge marks `merged` records `resolved_by`, `on_behalf_of` (through `effective_member`) and `model`, as `resolvePair` does (step 6).
 
 ### Step 8 (SWG-350): Policies, catalogs and conformance entries [core-implementer, sonnet, medium]
 
