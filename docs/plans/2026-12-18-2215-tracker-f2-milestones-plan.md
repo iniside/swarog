@@ -240,6 +240,7 @@ claimed in-progress source has its claim released; a needs-decision source refus
 cross-project Invalid; a concurrent merge in the opposite direction does not deadlock (one wins, the other gets
 Conflict). Verification: `cargo test -p tracker`.
 Owner, 2026-12-19: the pair a merge marks `merged` records `resolved_by`, `on_behalf_of` (through `effective_member`) and `model`, as `resolvePair` does (step 6).
+Also, from the step 6 review: the `resolve_pair` doc in `api/tracker/api/src/items.rs` (and `merge_items`'s) should say "The named users are as at `Self::set_fields`" (an agent acts only for its owner; a purged actor or on_behalf_of is refused).
 
 ### Step 8 (SWG-350): Policies, catalogs and conformance entries [core-implementer, sonnet, medium]
 
