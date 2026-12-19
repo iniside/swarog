@@ -327,6 +327,7 @@ merged banner and Conflict. Project admins only; others NotFound as the other ad
 the new ops and fields; then one `verifyctl` run per the `safe-verification` skill. Verification: the regenerated files
 are clean on re-run and `verifyctl` is green (failures unrelated to F2 listed, not fixed).
 Also: `cargo fmt -p tracker` reformats files landed by steps 1-7; run it and commit the result so the crate is fmt-clean.
+Also, from the step 13 review (merge request !143): `milestone_chip` in `portal/src/tracker_items_pages.rs` does not treat `no:milestone` as its active state: with `no:milestone` in the query the chip offers it again and offers `milestone:X` beside it; treat it as active (a clear-link like the others) and add a test.
 
 ### Step 17 (SWG-359): Split proof of milestones through gateway-svc [test-author, opus, medium]
 
