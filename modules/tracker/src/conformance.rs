@@ -27,8 +27,11 @@ use crate::links::LinkWrite;
 use crate::service::Projects;
 use crate::vocabulary_store::Kind;
 
+#[path = "conformance_milestones.rs"]
+mod conformance_milestones;
 #[path = "conformance_reads.rs"]
 mod conformance_reads;
+pub use conformance_milestones::*;
 pub use conformance_reads::*;
 
 /// A well-formed user id for the directory to look up.

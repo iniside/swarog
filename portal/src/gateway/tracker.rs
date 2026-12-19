@@ -73,6 +73,18 @@ pub(crate) const ROUTES: &[Route] = &[
     Route { wire: "tracker.publicDocuments", method: Method::Post, path: "/tracker/public/projects/{id}/documents/list" },
     Route { wire: "tracker.documentRevisions", method: Method::Post, path: "/tracker/projects/{id}/documents/revisions" },
     Route { wire: "tracker.publicDocumentRevisions", method: Method::Post, path: "/tracker/public/projects/{id}/documents/revisions" },
+    Route { wire: "tracker.listMilestones", method: Method::Post, path: "/tracker/projects/{id}/milestones/list" },
+    Route { wire: "tracker.publicMilestones", method: Method::Post, path: "/tracker/public/projects/{id}/milestones/list" },
+    Route { wire: "tracker.getMilestone", method: Method::Post, path: "/tracker/projects/{id}/milestones/get" },
+    Route { wire: "tracker.publicMilestone", method: Method::Post, path: "/tracker/public/projects/{id}/milestones/get" },
+    Route { wire: "tracker.createMilestone", method: Method::Post, path: "/tracker/projects/{id}/milestones" },
+    Route { wire: "tracker.editMilestone", method: Method::Post, path: "/tracker/projects/{id}/milestones/edit" },
+    Route { wire: "tracker.setMilestoneState", method: Method::Post, path: "/tracker/projects/{id}/milestones/state" },
+    Route { wire: "tracker.deleteMilestone", method: Method::Post, path: "/tracker/projects/{id}/milestones/delete" },
+    Route { wire: "tracker.setItemMilestone", method: Method::Post, path: "/tracker/items/{key}/milestone" },
+    Route { wire: "tracker.duplicatePairs", method: Method::Post, path: "/tracker/projects/{id}/duplicates/list" },
+    Route { wire: "tracker.resolvePair", method: Method::Post, path: "/tracker/projects/{id}/duplicates/resolve" },
+    Route { wire: "tracker.mergeItems", method: Method::Post, path: "/tracker/items/{key}/merge" },
 ];
 
 fn route(wire: &str) -> &'static Route {
