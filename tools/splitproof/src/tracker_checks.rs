@@ -18,6 +18,8 @@
 //!   `getDocument`, `documentDecision`, and anonymous `publicDocuments` / `publicDocument` (private
 //!   `addresses` target redacted).
 //! - `[TR7{tag}]` & `[TR8{tag}]`: delegated to [`crate::tracker_bridge_checks`].
+//! - `[TR9{tag}]` & `[TR10{tag}]` (F2 milestones and duplicate pairs): delegated to
+//!   [`crate::tracker_milestone_checks`].
 
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -268,7 +270,7 @@ async fn register_user(
     Ok(SeededUser { user_id, token, handle })
 }
 
-fn project_key(label: &str, nonce: &str) -> String {
+pub(super) fn project_key(label: &str, nonce: &str) -> String {
     let digest = Sha256::digest(format!("{label}-{nonce}").as_bytes());
     digest[..8].iter().map(|b| (b'A' + (b % 26)) as char).collect()
 }
@@ -362,7 +364,7 @@ pub(super) async fn accounts_call(
     tracker_call(ctx, front, "dev-key-client", bearer, path, body).await
 }
 
-fn new_item_body(title: String, item_type: &str, area: &str, distinct_because: &str) -> Value {
+pub(super) fn new_item_body(title: String, item_type: &str, area: &str, distinct_because: &str) -> Value {
     json!({
         "title": title, "body": "crash repro details", "item_type": item_type, "priority": "",
         "flags": [], "area": area, "owner": "", "delegate": "", "on_behalf_of": "",
@@ -1098,6 +1100,20 @@ async fn checks(
             && pub_addrs == vec![key2.clone()],
         format!("list={list_docs_code}/{listed_doc} dec={doc_dec_code} get={get_doc_code}/{get_addrs:?} pub={pub_docs_code}/{pub_doc_code}/{pub_addrs:?}"),
     );
+
+    let f2 = crate::tracker_milestone_checks::Run {
+        ctx,
+        pool,
+        front,
+        tag,
+        nonce,
+        portal_key: &portal_key,
+        admin: &admin,
+        writer: &writer,
+        pub_id: &pub_id,
+        item_type: &item_type,
+    };
+    crate::tracker_milestone_checks::run(&f2, p, &mut state.project_ids).await?;
 
     crate::tracker_bridge_checks::run(
         ctx,

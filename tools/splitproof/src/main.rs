@@ -66,6 +66,7 @@ mod storage_checks;
 mod tracker_admin_checks;
 mod tracker_bridge_checks;
 mod tracker_checks;
+mod tracker_milestone_checks;
 mod wallet_ledger_checks;
 
 #[cfg(test)]
