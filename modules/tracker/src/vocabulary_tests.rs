@@ -482,9 +482,14 @@ impl Fixture {
 
 /// Waits until a backend running a statement containing `text` waits for a lock.
 pub(crate) async fn lock_waiter(text: &str) {
+    lock_waiter_for(text, 200).await
+}
+
+/// [`lock_waiter`] looking `tries` times, 25 ms apart.
+pub(crate) async fn lock_waiter_for(text: &str, tries: u32) {
     let pool = testdb::test_pool().await.expect("live Postgres required");
     let pattern = format!("%{text}%");
-    for _ in 0..200 {
+    for _ in 0..tries {
         let (waiting,): (i64,) = sqlx::query_as(
             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1 AND pid <> pg_backend_pid()",
         )

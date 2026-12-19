@@ -287,7 +287,8 @@ pub struct ItemHistoryEntry {
     /// RFC 3339, UTC.
     pub at: String,
     pub reason: String,
-    /// Field changes as `[old, new]`, with user, area and readable link targets hydrated.
+    /// Field changes as `[old, new]`, with user, area and readable link targets hydrated; a `milestone` side shows as its
+    /// title (null for none), still readable once the milestone is deleted.
     pub changes: BTreeMap<String, Vec<serde_json::Value>>,
 }
 

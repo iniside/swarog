@@ -310,6 +310,13 @@ pub(crate) async fn unassigned_open(pipe: &Pipe, project: &str) -> Result<i64, O
     Ok(row.get(0))
 }
 
+/// The titles of the milestones of `project`, by lowercase title.
+pub(crate) async fn titles(pipe: &Pipe, project: &str) -> Result<Vec<String>, OpsError> {
+    let sql = "SELECT title FROM tracker.milestones WHERE project_id = $1::uuid ORDER BY lower(title)";
+    let rows = pipe.query(sql, &[(&project, Type::TEXT)]).await.map_err(internal)?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
+}
+
 /// The items on `milestone` whose project `scope` reads.
 const ON_MILESTONE: &str = "SELECT i.id, i.n, p.key AS project_key, p.id AS project_id \
     FROM tracker.links ml \

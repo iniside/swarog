@@ -462,6 +462,8 @@ pub(crate) struct ListFilter {
     pub(crate) claimed_for: Vec<String>,
     pub(crate) on_behalf_of: Vec<String>,
     pub(crate) models: Vec<String>,
+    /// Milestone titles, each already matched to a title of the project.
+    pub(crate) milestones: Vec<String>,
     pub(crate) has: Vec<String>,
     pub(crate) no: Vec<String>,
     pub(crate) linked_keys: Vec<String>,
@@ -482,8 +484,8 @@ pub(crate) async fn list(
     with_body: bool,
 ) -> Result<Vec<(i64, ItemRow)>, Error> {
     let sql = "SELECT * FROM tracker.list_items($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[]::uuid[], \
-               $11::text[]::uuid[], $12::text[]::uuid[], $13::text[]::uuid[], $14, $15, $16, $17, $18, $19, $20, $21, \
-               $22::text[]::uuid[])";
+               $11::text[]::uuid[], $12::text[]::uuid[], $13::text[]::uuid[], $14, $15, $16, $17, $18, $19, $20, $21, $22, \
+               $23::text[]::uuid[])";
     let rows = pipe
         .query(
             sql,
@@ -502,6 +504,7 @@ pub(crate) async fn list(
                 (&filter.claimed_for, Type::TEXT_ARRAY),
                 (&filter.on_behalf_of, Type::TEXT_ARRAY),
                 (&filter.models, Type::TEXT_ARRAY),
+                (&filter.milestones, Type::TEXT_ARRAY),
                 (&filter.has, Type::TEXT_ARRAY),
                 (&filter.no, Type::TEXT_ARRAY),
                 (&filter.linked_keys, Type::TEXT_ARRAY),
@@ -519,7 +522,7 @@ pub(crate) async fn list(
             let n: i64 = row.get(0);
             (
                 n,
-                ItemRow::from_row(row, 1, format!("{}-{n}", project.key), project.id.clone()),
+                ItemRow::with_milestone(row, 1, format!("{}-{n}", project.key), project.id.clone()),
             )
         })
         .collect())

@@ -1,6 +1,7 @@
 //! The list query of `trackerapi::Items::list_items` and its cursor, parsed before any I/O. A
 //! query is whitespace-separated tokens: `field:value` for a field of [`QUERY_FIELDS`],
-//! `no:field` and `has:field`, `linked:KEY-n`, and words. A token whose part before its first
+//! `no:field` and `has:field`, `linked:KEY-n`, and words (`milestone:` takes a title, double-quoted when it holds a space:
+//! `milestone:"Ashfall Alpha"`). A token whose part before its first
 //! `:` is lowercase letters and underscores names a field; any other token is a word.
 
 use base64::Engine;
@@ -34,6 +35,8 @@ pub(crate) struct Query {
     pub(crate) claimed_for: Vec<String>,
     pub(crate) on_behalf_of: Vec<String>,
     pub(crate) models: Vec<String>,
+    /// Milestone titles as written; the list matches them to the project's.
+    pub(crate) milestones: Vec<String>,
     pub(crate) has: Vec<String>,
     pub(crate) no: Vec<String>,
     /// Project keys and numbers.
@@ -55,12 +58,47 @@ fn presence(prefix: &str, field: &str) -> Result<String, Error> {
     )))
 }
 
+/// Splits on whitespace, except inside a double-quoted value that follows a `:` (`milestone:"Ashfall Alpha"`), which
+/// stays whole with its quotes; a quote never closed ends at the query's end.
+fn split_tokens(query: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quoted = false;
+    let mut prev = ' ';
+    for (at, ch) in query.char_indices() {
+        if quoted {
+            if ch == '"' {
+                quoted = false;
+            }
+        } else if ch.is_whitespace() {
+            if let Some(from) = start.take() {
+                tokens.push(&query[from..at]);
+            }
+        } else {
+            start.get_or_insert(at);
+            if ch == '"' && prev == ':' {
+                quoted = true;
+            }
+        }
+        prev = ch;
+    }
+    if let Some(from) = start {
+        tokens.push(&query[from..]);
+    }
+    tokens
+}
+
+/// `value` without the double quotes around it, when it has both.
+fn unquoted(value: &str) -> &str {
+    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
+}
+
 /// The whitespace-separated tokens of a list query, held to [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`].
 pub(crate) fn tokens(query: &str) -> Result<Vec<&str>, Error> {
     if query.len() > MAX_QUERY_BYTES {
         return Err(Error::invalid(format!("query: at most {MAX_QUERY_BYTES} bytes")));
     }
-    let tokens: Vec<&str> = query.split_whitespace().collect();
+    let tokens = split_tokens(query);
     if tokens.len() > MAX_QUERY_TOKENS {
         return Err(Error::invalid(format!("query: at most {MAX_QUERY_TOKENS} tokens")));
     }
@@ -87,10 +125,10 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
             parsed.words.push(token.to_string());
             continue;
         };
-        if value.is_empty() {
+        if unquoted(value).is_empty() {
             return Err(Error::invalid(format!("{field}: a value is needed")));
         }
-        let value = value.to_string();
+        let value = unquoted(value).to_string();
         match field {
             "no" => parsed.no.push(presence("no", &value)?),
             "has" => parsed.has.push(presence("has", &value)?),
@@ -116,6 +154,7 @@ pub(crate) fn parse(query: &str) -> Result<Query, Error> {
             "claimed_for" => parsed.claimed_for.push(value),
             "on_behalf_of" => parsed.on_behalf_of.push(value),
             "model" => parsed.models.push(value),
+            "milestone" => parsed.milestones.push(value),
             _ => {
                 return Err(Error::invalid(format!(
                     "query: unknown field {field}; one of {}, no, has, linked",

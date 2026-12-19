@@ -178,12 +178,20 @@ async fn has_and_no_split_the_items_on_every_presence_field() {
             "claimed_for" => {}
             "on_behalf_of" => new.on_behalf_of = "Bob#0002".into(),
             "model" => new.model = "opus".into(),
+            "milestone" => {}
             other => panic!("no item sets the presence field {other}"),
         })
         .await;
         if *field == "claimed_for" {
             items(&f)
                 .claim(who(ALICE), item.key.clone(), "Bob#0002".into(), String::new(), 0)
+                .await
+                .unwrap();
+        }
+        if *field == "milestone" {
+            let milestone = f.new_milestone(ALICE, &p, "Ashfall Alpha").await.unwrap();
+            items(&f)
+                .set_item_milestone(who(ALICE), item.key.clone(), item.version, milestone.id, String::new(), String::new())
                 .await
                 .unwrap();
         }
@@ -270,7 +278,7 @@ async fn a_session_similarity_threshold_does_not_change_the_words_match() {
         .unwrap();
     let titles: Vec<String> = sqlx::query_scalar(
         "SELECT out_title FROM tracker.list_items($1::uuid, 9223372036854775807, 10, false, '{}', '{}', '{}', \
-         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
+         '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}', '{}'::bigint[], $2, $3, true, '{}')",
     )
     .bind(&p)
     .bind("login crashs on startp")
@@ -305,6 +313,59 @@ fn every_listed_query_field_parses() {
             assert_ne!(parse(&token).unwrap(), Query::default(), "{token}");
         }
     }
+}
+
+/// `milestone:` takes the title, double-quoted when it holds a space, in any case; a title the project lacks is Invalid
+/// naming the project's titles, and the summary shows the milestone only when it is selected.
+#[tokio::test]
+async fn the_milestone_filter_matches_a_title_and_the_column_shows_only_when_asked() {
+    let f = fixture().await;
+    let p = project(&f, "LMS", true).await;
+    let other = project(&f, "LMO", true).await;
+    let alpha = f.new_milestone(ALICE, &p, "Ashfall Alpha").await.unwrap();
+    f.new_milestone(ALICE, &p, "Beta").await.unwrap();
+    f.new_milestone(ALICE, &other, "Elsewhere").await.unwrap();
+    let on = create(&f, &p, "on alpha", |_| {}).await;
+    let off = create(&f, &p, "on none", |_| {}).await;
+    items(&f)
+        .set_item_milestone(who(ALICE), on.key.clone(), on.version, alpha.id.clone(), String::new(), String::new())
+        .await
+        .unwrap();
+    for query in ["milestone:\"Ashfall Alpha\"", "milestone:\"ashfall ALPHA\"", "has:milestone"] {
+        assert_eq!(keys(&f, &p, query).await, vec![on.key.clone()], "{query}");
+    }
+    assert_eq!(keys(&f, &p, "no:milestone").await, vec![off.key.clone()]);
+    assert_eq!(keys(&f, &p, "milestone:Beta").await, Vec::<String>::new());
+    assert_eq!(keys(&f, &p, "state:open milestone:\"Ashfall Alpha\"").await, vec![on.key.clone()]);
+    for query in ["milestone:Elsewhere", "milestone:\"Ashfall\""] {
+        let err = list_as(&f, ALICE, &p, query, &[], "", 0).await.unwrap_err();
+        assert_eq!(err.status, Status::Invalid, "{query}");
+        assert!(err.msg.starts_with("milestone: no milestone titled"), "{err:?}");
+    }
+    let err = list_as(&f, ALICE, &p, "milestone:Gamma", &[], "", 0).await.unwrap_err();
+    assert!(err.msg.contains("Ashfall Alpha, Beta"), "{err:?}");
+    let plain = list_as(&f, ALICE, &p, "", &[], "", 0).await.unwrap();
+    assert!(plain.items.iter().all(|item| item.milestone.is_none()));
+    let shown = list_as(&f, ALICE, &p, "", &["milestone"], "", 0).await.unwrap();
+    let titles: Vec<(String, String)> = shown
+        .items
+        .iter()
+        .map(|item| (item.key.clone(), item.milestone.clone().unwrap().title))
+        .collect();
+    assert_eq!(
+        titles,
+        vec![(off.key.clone(), String::new()), (on.key.clone(), "Ashfall Alpha".to_string())]
+    );
+}
+
+#[test]
+fn a_quoted_value_keeps_its_spaces_and_a_plain_word_with_a_quote_does_not() {
+    let quoted = parse("milestone:\"Ashfall Alpha\" state:open").unwrap();
+    assert_eq!(quoted.milestones, ["Ashfall Alpha"]);
+    assert_eq!(quoted.states, ["open"]);
+    let words = parse("say \"hello world\"").unwrap();
+    assert_eq!(words.words, ["say", "\"hello", "world\""]);
+    assert_refused(parse("milestone:\"\"").map(|_| ()), Status::Invalid, "milestone: a value is needed");
 }
 
 #[tokio::test]
@@ -494,7 +555,7 @@ async fn the_caps_and_unknown_names_are_invalid() {
     );
     let err = refused("colour:red".into()).await;
     assert_eq!(err.status, Status::Invalid);
-    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, no, has, linked");
+    assert_eq!(err.msg, "query: unknown field colour; one of state, type, priority, flag, area, owner, delegate, claimed_for, on_behalf_of, model, milestone, no, has, linked");
     let err = refused("owner:Nobody#9999".into()).await;
     assert_eq!(
         (err.status, err.msg.as_str()),

@@ -12,6 +12,7 @@ use trackerapi::{Item, ItemPage, ItemSummary};
 use crate::item_store::{self, ListFilter};
 use crate::items::item_of;
 use crate::link_store::Scope;
+use crate::milestone_store;
 use crate::query::{self, check_cursor_cap, decode_cursor, encode_cursor, page_limit};
 use crate::service::{internal, Projects, REGISTRATION_PENDING};
 
@@ -83,7 +84,26 @@ impl Projects {
         } else {
             self.read_scope_to(caller, &held, &row.id).await?
         };
+        let milestones = if parsed.milestones.is_empty() {
+            Vec::new()
+        } else {
+            let known = milestone_store::titles(&self.pipe, &row.id).await?;
+            let mut found = Vec::with_capacity(parsed.milestones.len());
+            for wanted in &parsed.milestones {
+                match known.iter().find(|title| title.to_lowercase() == wanted.to_lowercase()) {
+                    Some(title) => found.push(title.clone()),
+                    None => {
+                        return Err(Error::invalid(format!(
+                            "milestone: no milestone titled {wanted}; the project's milestones: {}",
+                            if known.is_empty() { "none".to_string() } else { known.join(", ") }
+                        )))
+                    }
+                }
+            }
+            found
+        };
         let filter = ListFilter {
+            milestones,
             owners: self.user_ids("owner", parsed.owners).await?,
             delegates: self.user_ids("delegate", parsed.delegates).await?,
             claimed_for: self.user_ids("claimed_for", parsed.claimed_for).await?,

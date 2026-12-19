@@ -9,7 +9,7 @@ use trackerapi::{Item, ItemMilestone, Items, User};
 use crate::item_writes::NOTHING_TO_CHANGE;
 use crate::milestones::{MILESTONE_CLOSED, UNKNOWN_MILESTONE};
 use crate::test_support::{ALICE, Fixture, assert_refused, fixture, new_item, who};
-use crate::vocabulary_tests::lock_waiter;
+use crate::vocabulary_tests::lock_waiter_for;
 
 async fn pool() -> PgPool {
     testdb::test_pool().await.expect("live Postgres required")
@@ -113,8 +113,9 @@ async fn a_delete_racing_a_move_off_its_milestone_ends_without_deadlock() {
         .await
         .unwrap();
     let release_once_both_wait = async {
-        lock_waiter("tracker.set_item_milestone").await;
-        lock_waiter("tracker.delete_milestone").await;
+        // 30 s each: under a loaded full-crate run the backends reach their lock wait late.
+        lock_waiter_for("tracker.set_item_milestone", 1200).await;
+        lock_waiter_for("tracker.delete_milestone", 1200).await;
         holder.commit().await.unwrap();
     };
     let (moved, deleted, ()) = tokio::join!(

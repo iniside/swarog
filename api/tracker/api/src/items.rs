@@ -448,7 +448,7 @@ pub trait Items: Send + Sync {
     /// The items of `project` matching `query`, newest first; a project the caller cannot read is
     /// NotFound. `query` (at most [`MAX_QUERY_BYTES`] and [`MAX_QUERY_TOKENS`] whitespace-separated
     /// tokens) holds `field:value` for a field of [`QUERY_FIELDS`] (`state` one of [`STATES`]),
-    /// `no:field` and `has:field` for one of [`PRESENCE_FIELDS`], `linked:KEY-n` for an item
+    /// `no:field` and `has:field` for one of [`PRESENCE_FIELDS`] (`milestone:` takes a milestone title of the project, case-insensitively, double-quoted when it holds a space; one the project lacks is Invalid naming its titles), `linked:KEY-n` for an item
     /// linked either way to that item when the caller reads it, and words, matched as at
     /// [`Self::create_item`] (a close title, or every word in the title and body); every token must
     /// hold. An unknown field, a state not in [`STATES`] or a handle no user has is Invalid naming it.
@@ -742,7 +742,7 @@ pub trait Items: Send + Sync {
 
     /// Puts the item `key` on `milestone` (a milestone id of the item's project, a canonical lowercase uuid, else Invalid before any I/O), or on none when
     /// `milestone` is empty, replacing the milestone it was on: the item keeps at most one [`LINK_MILESTONE`] link. It bumps the
-    /// item's version and writes one history entry `{"milestone": [old id, new id]}`. Access, `expected_version`
+    /// item's version and writes one history entry `{"milestone": [old, new]}`, each side `{"id", "title"}` or null. Access, `expected_version`
     /// and the named users are as at [`Self::set_fields`]. A milestone the item's project lacks is NotFound, a
     /// closed one Invalid, and the milestone the item is already on (or none while it is on none) Invalid.
     #[http(
