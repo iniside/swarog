@@ -210,6 +210,7 @@ impl Views {
         env.set_undefined_behavior(UndefinedBehavior::SemiStrict);
         env.add_template("shell.html", include_str!("templates/shell.html"))?;
         env.add_template("retry-form.html", include_str!("templates/retry-form.html"))?;
+        env.add_template("confirm-dialog.html", include_str!("templates/confirm-dialog.html"))?;
         env.add_template("sign-in.html", include_str!("templates/sign-in.html"))?;
         env.add_template(
             "finishing-sign-in.html",

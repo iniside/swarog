@@ -1,0 +1,87 @@
+//! The confirmation dialog primitive (plan D8). A page that asks "are you sure" links to itself with
+//! `?confirm=<id>` ([`confirm_href`]); asked that way it renders the dialog open
+//! ([`ConfirmDialog::new`]), so it works without script and a test sees it in the HTML. boot.js
+//! turns the open dialog into a modal and opens a closed one from a `data-open` link. The dialog
+//! posts its own form, with the CSRF field; the template is `confirm-dialog.html`, included as
+//! `{% with dialog = ... %}{% include "confirm-dialog.html" %}{% endwith %}`.
+
+use serde::Serialize;
+
+/// The query key naming the dialog a page renders open.
+pub(crate) const CONFIRM_KEY: &str = "confirm";
+
+/// `href` with `?confirm=<id>` added (or `&confirm=<id>` when it already has a query), before any `#fragment`;
+/// `id` is percent-encoded.
+pub(crate) fn confirm_href(href: &str, id: &str) -> String {
+    let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+    let (path, fragment) = match href.find('#') {
+        Some(at) => href.split_at(at),
+        None => (href, ""),
+    };
+    let sep = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{sep}{CONFIRM_KEY}={id}{fragment}")
+}
+
+/// A hidden input of the dialog's POST form.
+#[derive(Serialize)]
+pub(crate) struct ConfirmField {
+    pub(crate) name: String,
+    pub(crate) value: String,
+}
+
+/// The view model `confirm-dialog.html` renders.
+#[derive(Serialize)]
+pub(crate) struct ConfirmDialog {
+    pub(crate) id: String,
+    /// Rendered open: the page was asked for this dialog (`?confirm=<id>`).
+    pub(crate) open: bool,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    /// Where the form posts.
+    pub(crate) action: String,
+    /// The page's own URL without `?confirm=`: the Cancel link, so a reload does not reopen the dialog.
+    pub(crate) cancel: String,
+    pub(crate) csrf: String,
+    pub(crate) fields: Vec<ConfirmField>,
+    pub(crate) submit_label: String,
+    /// A destructive confirm: the danger icon and button.
+    pub(crate) danger: bool,
+}
+
+impl ConfirmDialog {
+    /// The dialog `id`, open when `requested` (the page's `confirm` query value) names it; `cancel` is the page's
+    /// URL without `confirm`.
+    pub(crate) fn new(
+        id: &str,
+        requested: Option<&str>,
+        cancel: &str,
+        title: &str,
+        body: &str,
+        action: &str,
+        csrf: &str,
+        submit_label: &str,
+    ) -> Self {
+        ConfirmDialog {
+            id: id.to_string(),
+            open: requested == Some(id),
+            title: title.to_string(),
+            body: body.to_string(),
+            action: action.to_string(),
+            cancel: cancel.to_string(),
+            csrf: csrf.to_string(),
+            fields: Vec::new(),
+            submit_label: submit_label.to_string(),
+            danger: false,
+        }
+    }
+
+    pub(crate) fn field(mut self, name: &str, value: &str) -> Self {
+        self.fields.push(ConfirmField { name: name.to_string(), value: value.to_string() });
+        self
+    }
+
+    pub(crate) fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}

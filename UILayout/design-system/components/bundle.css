@@ -324,6 +324,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .modal-icon.danger { background: var(--err-soft); color: var(--err); }
 .modal-icon.warn { background: var(--warn-soft); color: var(--warn); }
 .modal-icon.ok { background: var(--ok-soft); color: var(--ok); }
+/* A native <dialog class="modal">: no UA padding, the backdrop dims the page. Open without script it is the non-modal box. */
+dialog.modal { padding: 0; color: var(--text); }
+dialog.modal::backdrop { background: var(--scrim); }
+dialog.modal .modal-head h2 { margin: 0; }
 .impact { margin: 12px 0; border: 1px solid var(--border); border-radius: var(--radius-item); background: var(--panel-2); box-shadow: var(--shadow-inset); }
 .impact div { display: flex; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
 .impact div:last-child { border-bottom: 0; }

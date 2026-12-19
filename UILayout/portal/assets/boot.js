@@ -80,6 +80,42 @@
     }, function () { /* refused: nothing to show */ });
   });
 
+  // Confirmation dialogs (plan D8): a link with data-open="<id>" opens the <dialog id="<id>"> as a modal instead of
+  // following its ?confirm= href (which renders the same dialog open, so without script the page still works). A
+  // dialog the server rendered open becomes a modal too. Closing one drops ?confirm= so a reload does not reopen it.
+  function dropConfirm() {
+    var url = new URL(location.href);
+    if (!url.searchParams.has("confirm")) return;
+    url.searchParams.delete("confirm");
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest("[data-open]");
+    if (!link) return;
+    var dlg = document.getElementById(link.getAttribute("data-open"));
+    if (!dlg || typeof dlg.showModal !== "function") return;
+    e.preventDefault();
+    if (!dlg.open) dlg.showModal();
+  });
+  // A [data-close] link (Cancel) closes its dialog; without script, or where <dialog> is unsupported, it follows
+  // its href: the page without ?confirm=.
+  document.addEventListener("click", function (e) {
+    var link = e.target.closest("[data-close]");
+    var dlg = link ? link.closest("dialog") : null;
+    if (!dlg || typeof dlg.close !== "function") return;
+    e.preventDefault();
+    dlg.close();
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    var dialogs = document.querySelectorAll("dialog[data-opened]");
+    for (var d = 0; d < dialogs.length; d++) {
+      if (typeof dialogs[d].showModal !== "function") continue;
+      dialogs[d].removeAttribute("open");
+      dialogs[d].showModal();
+      dialogs[d].addEventListener("close", dropConfirm);
+    }
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     var bar = document.querySelector(".topbar");
     var choices = document.querySelectorAll("[data-theme-choice]");

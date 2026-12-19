@@ -1,0 +1,12 @@
+{#- A confirmation dialog (plan D8): `dialog` is a confirm_dialog::ConfirmDialog. It renders open when the page was asked for it (?confirm=<id>), so it works without script; boot.js turns an open one into a modal and opens a closed one from a link with data-open="<id>". Its POST form carries the CSRF field; Cancel is a link to the page without ?confirm= (boot.js closes the dialog instead). -#}
+<dialog class="modal" id="{{ dialog.id }}" aria-labelledby="{{ dialog.id }}-title"{% if dialog.open %} open data-opened="1"{% endif %}>
+  <form method="post" action="{{ dialog.action }}">
+    <input type="hidden" name="csrf" value="{{ dialog.csrf }}">
+    {%- for field in dialog.fields %}
+    <input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+    {%- endfor %}
+    <div class="modal-head"><div class="modal-icon {{ 'danger' if dialog.danger else 'warn' }}"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v5M12 16.5v.5"></path><circle cx="12" cy="12" r="9"></circle></svg></div><h2 id="{{ dialog.id }}-title">{{ dialog.title }}</h2></div>
+    <div class="modal-body">{{ dialog.body }}</div>
+    <div class="modal-foot"><a class="btn" href="{{ dialog.cancel }}" data-close>Cancel</a><button class="btn {{ 'danger' if dialog.danger else 'primary' }}" type="submit">{{ dialog.submit_label }}</button></div>
+  </form>
+</dialog>

@@ -51,6 +51,9 @@ mod shell;
 mod tracker_docs_pages;
 mod tracker_item_detail;
 mod tracker_items_pages;
+mod confirm_dialog;
+#[cfg(test)]
+mod confirm_dialog_tests;
 mod tracker_milestone_forms;
 mod tracker_milestone_pages;
 mod tracker_pages;
