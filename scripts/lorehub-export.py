@@ -80,6 +80,7 @@ STATIC_FILES = [
 
 OVERLAY_MAP = {
     ".dockerignore": ".dockerignore",
+    ".env.example": ".env.example",
     "README.md": "README.md",
     "Dockerfile": "Dockerfile",
     "compose.yaml": "compose.yaml",
