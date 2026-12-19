@@ -264,3 +264,49 @@ BEGIN
     RETURN QUERY SELECT 'ok'::text, NULL::text;
 END;
 $$;"#;
+
+/// The milestone reads: `tracker.milestone_rows` answers the milestones of a project, or one of them, with the
+/// counts over the items on each whose project the caller reads (`tracker.project_readable`).
+pub(crate) const MILESTONE_READ_DDL: &str = r#"
+-- The milestones of p_project, only p_milestone when it is not NULL, each with the items on it whose project the
+-- caller reads: out_done those in 'done', out_total those in any state but 'obsolete' and 'duplicate', out_not_done
+-- {state: count} over the rest of out_total, and out_top at most p_top of them as {key, title, state, priority}, by
+-- the position of their priority (none last), then by project key and number. Open milestones come first by due
+-- date (none last), closed ones after, each by title.
+CREATE OR REPLACE FUNCTION tracker.milestone_rows(
+    p_project uuid, p_milestone uuid, p_all boolean, p_readable uuid[], p_top integer)
+RETURNS TABLE(out_id text, out_project text, out_title text, out_description text, out_due_date text, out_state text,
+              out_version bigint, out_created_by text, out_created_at text, out_updated_at text, out_done bigint,
+              out_total bigint, out_not_done jsonb, out_top jsonb)
+LANGUAGE sql STABLE AS $$
+    WITH chosen AS (
+        SELECT m.id, m.state, m.due_date, m.title
+        FROM tracker.milestones m
+        WHERE m.project_id = p_project AND (p_milestone IS NULL OR m.id = p_milestone)
+    ), on_it AS (
+        SELECT c.id AS milestone_id, p.key AS project_key, i.n, i.title, i.state, coalesce(i.priority, '') AS priority,
+               r.position
+        FROM chosen c
+        JOIN tracker.links l ON l.to_kind = 'milestone' AND l.to_id = c.id::text AND l.kind = 'milestone'
+                            AND l.from_kind = 'item'
+        JOIN tracker.items i ON i.id = CASE WHEN l.from_kind = 'item' THEN l.from_id::uuid END
+        JOIN tracker.projects p ON p.id = i.project_id
+        LEFT JOIN tracker.priorities r ON r.name = i.priority
+        WHERE tracker.project_readable(p.granted, p.public, p.id, p_all, p_readable)
+          AND i.state NOT IN ('obsolete', 'duplicate')
+    )
+    SELECT col.*,
+           (SELECT count(*) FROM on_it o WHERE o.milestone_id = c.id AND o.state = 'done'),
+           (SELECT count(*) FROM on_it o WHERE o.milestone_id = c.id),
+           (SELECT coalesce(jsonb_object_agg(s.state, s.count), '{}')
+            FROM (SELECT o.state, count(*) AS count FROM on_it o
+                  WHERE o.milestone_id = c.id AND o.state <> 'done' GROUP BY o.state) s),
+           (SELECT coalesce(jsonb_agg(jsonb_build_object('key', t.project_key || '-' || t.n, 'title', t.title,
+                                                         'state', t.state, 'priority', t.priority)
+                                      ORDER BY t.position NULLS LAST, t.project_key, t.n), '[]')
+            FROM (SELECT o.* FROM on_it o WHERE o.milestone_id = c.id AND o.state <> 'done'
+                  ORDER BY o.position NULLS LAST, o.project_key, o.n LIMIT p_top) t)
+    FROM chosen c
+    CROSS JOIN LATERAL tracker.milestone_columns(c.id) col
+    ORDER BY c.state = 'closed', c.due_date NULLS LAST, lower(c.title), c.id
+$$;"#;

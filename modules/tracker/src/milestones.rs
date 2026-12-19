@@ -1,19 +1,23 @@
-//! The milestone writes of `trackerapi::User`: create, edit, close or reopen and delete, each with `write` on the
-//! project, every cap checked before the first pool, authz or directory call, then one statement
-//! (`milestone_schema.rs`).
+//! The milestone ops of `trackerapi::User`. The writes (create, edit, close or reopen and delete) each need `write`
+//! on the project, every cap checked before the first pool, authz or directory call, then one statement
+//! (`milestone_schema.rs`). The reads (the list, one milestone and their public twins) need the project readable,
+//! as `list_items` and `public_items` do, and count only the items on a milestone whose project the caller reads.
 
-use authzapi::Principal;
+use std::collections::HashMap;
+
+use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::error::SqlState;
 use trackerapi::{
-    MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES, MAX_MILESTONES_PER_PROJECT, MILESTONE_CLEARABLE,
-    MILESTONE_STATES, Milestone, WRITE,
+    Milestone, MilestoneActivity, MilestoneDetail, MilestonePlan, Milestones, StateCount, MAX_MILESTONES_PER_PROJECT,
+    MAX_MILESTONE_DESCRIPTION_BYTES, MAX_MILESTONE_TITLE_BYTES, MILESTONE_CLEARABLE, MILESTONE_STATES, STATES, WRITE,
 };
 
-use crate::item_writes::{NO_VERSION, NOTHING_TO_CHANGE, REPEATED_CLEAR};
-use crate::items::{MAY_NOT_WRITE, check_handles, check_model, id_of, purged, shown};
-use crate::milestone_store::{self, Edit, MilestoneRow, MilestoneWritten, Writer};
-use crate::service::{Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT, holds, internal, is_uuid};
+use crate::item_writes::{NOTHING_TO_CHANGE, NO_VERSION, REPEATED_CLEAR};
+use crate::items::{check_handles, check_model, id_of, purged, shown, MAY_NOT_WRITE};
+use crate::link_store::Scope;
+use crate::milestone_store::{self, CountedRow, Edit, MilestoneRow, MilestoneWritten, Writer};
+use crate::service::{holds, internal, is_uuid, Projects, REGISTRATION_PENDING, UNKNOWN_PROJECT};
 use crate::store::ProjectRow;
 
 pub(crate) const UNKNOWN_MILESTONE: &str = "tracker: unknown milestone";
@@ -156,6 +160,42 @@ fn write_error(e: pgpipe::Error, title: &str) -> Error {
     internal(e)
 }
 
+/// `row`, its creator shown by handle.
+fn milestone_shown(row: MilestoneRow, handles: &HashMap<String, String>) -> Milestone {
+    Milestone {
+        created_by: shown(handles, &row.created_by),
+        id: row.id,
+        project: row.project,
+        title: row.title,
+        description: row.description,
+        due_date: row.due_date,
+        state: row.state,
+        version: row.version,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+/// `counted`, its creator shown by handle and its not-done states in the order of [`STATES`].
+fn row_shown(counted: CountedRow, handles: &HashMap<String, String>) -> trackerapi::MilestoneRow {
+    let not_done = STATES
+        .iter()
+        .filter_map(|state| {
+            counted.not_done.get(*state).map(|count| StateCount {
+                state: state.to_string(),
+                count: *count,
+            })
+        })
+        .collect();
+    trackerapi::MilestoneRow {
+        milestone: milestone_shown(counted.milestone, handles),
+        done: counted.done,
+        total: counted.total,
+        not_done,
+        top: counted.top,
+    }
+}
+
 /// The answer of a write statement; `gone` is the refusal of [`MilestoneWritten::Gone`].
 fn landed(
     written: MilestoneWritten,
@@ -213,22 +253,8 @@ impl Projects {
     }
 
     async fn milestone_of(&self, row: MilestoneRow) -> Result<Milestone, Error> {
-        let handles = match &row.created_by {
-            Some(id) => self.handles(vec![id.clone()]).await?,
-            None => Default::default(),
-        };
-        Ok(Milestone {
-            created_by: shown(&handles, &row.created_by),
-            id: row.id,
-            project: row.project,
-            title: row.title,
-            description: row.description,
-            due_date: row.due_date,
-            state: row.state,
-            version: row.version,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-        })
+        let handles = self.handles(row.created_by.iter().cloned().collect()).await?;
+        Ok(milestone_shown(row, &handles))
     }
 
     pub(crate) async fn milestone_create(&self, caller: Principal, new: CreateMilestone) -> Result<Milestone, Error> {
@@ -333,5 +359,99 @@ impl Projects {
         landed(written, &caller, &by.on_behalf_of, UNKNOWN_MILESTONE)?;
         tracing::info!(milestone = %change.milestone, by = %caller.id, "tracker: milestone deleted");
         Ok(())
+    }
+}
+
+impl Projects {
+    /// The granted project `project` (its id or key) and the scope of what `caller` reads: unreadable is NotFound,
+    /// pending Unavailable. `None` is the anonymous caller.
+    async fn milestone_scope(
+        &self,
+        caller: Option<&Principal>,
+        project: &str,
+    ) -> Result<(ProjectRow, Actions, Scope), Error> {
+        let (row, held) = self.visible_to(caller, project).await?;
+        if !row.granted {
+            return Err(Error::unavailable(REGISTRATION_PENDING));
+        }
+        let scope = self.read_scope_to(caller, &held, &row.id).await?;
+        Ok((row, held, scope))
+    }
+
+    /// `rows`, their creators shown by handle in one directory call.
+    async fn rows_shown(&self, rows: Vec<CountedRow>) -> Result<Vec<trackerapi::MilestoneRow>, Error> {
+        let mut ids: Vec<String> = rows.iter().filter_map(|r| r.milestone.created_by.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        let handles = self.handles(ids).await?;
+        Ok(rows.into_iter().map(|r| row_shown(r, &handles)).collect())
+    }
+
+    /// [`trackerapi::User::list_milestones`] and, for `None`, [`trackerapi::User::public_milestones`].
+    pub(crate) async fn milestone_list(
+        &self,
+        caller: Option<&Principal>,
+        project: String,
+    ) -> Result<Milestones, Error> {
+        let (row, _, scope) = self.milestone_scope(caller, &project).await?;
+        let (rows, unassigned_open) = tokio::try_join!(
+            milestone_store::counted(&self.pipe, &row.id, "", &scope),
+            milestone_store::unassigned_open(&self.pipe, &row.id),
+        )?;
+        Ok(Milestones {
+            milestones: self.rows_shown(rows).await?,
+            unassigned_open,
+        })
+    }
+
+    /// [`trackerapi::User::get_milestone`] and, for `None`, [`trackerapi::User::public_milestone`].
+    pub(crate) async fn milestone_detail(
+        &self,
+        caller: Option<&Principal>,
+        project: String,
+        milestone: String,
+    ) -> Result<MilestoneDetail, Error> {
+        if !is_uuid(&milestone) {
+            return Err(Error::invalid(MALFORMED_MILESTONE));
+        }
+        let (row, held, scope) = self.milestone_scope(caller, &project).await?;
+        let counted = milestone_store::counted(&self.pipe, &row.id, &milestone, &scope).await?;
+        let Some(counted) = counted.into_iter().next() else {
+            return Err(Error::not_found(UNKNOWN_MILESTONE));
+        };
+        let (plans, activity) = tokio::try_join!(
+            milestone_store::plans(&self.pipe, &milestone, &scope),
+            milestone_store::activity(&self.pipe, &milestone, &scope),
+        )?;
+        let (items, history): (Vec<String>, Vec<_>) = activity.into_iter().map(|a| (a.item, a.row)).unzip();
+        let entries = self.history_entries(caller, &held, &row.id, history).await?;
+        let activity = items
+            .into_iter()
+            .zip(entries)
+            .map(|(item, entry)| MilestoneActivity {
+                item,
+                actor: entry.actor,
+                on_behalf_of: entry.on_behalf_of,
+                model: entry.model,
+                at: entry.at,
+                changes: entry.changes,
+            })
+            .collect();
+        let row = self.rows_shown(vec![counted]).await?.remove(0);
+        Ok(MilestoneDetail {
+            row,
+            plans: plans
+                .into_iter()
+                .map(|p| MilestonePlan {
+                    slug: p.slug,
+                    title: p.title,
+                    status: p.status,
+                    done_steps: p.done_steps,
+                    total_steps: p.total_steps,
+                    addressed: p.addressed,
+                })
+                .collect(),
+            activity,
+        })
     }
 }

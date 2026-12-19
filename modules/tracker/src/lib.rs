@@ -105,6 +105,8 @@ mod list_tests;
 mod members;
 #[cfg(test)]
 mod members_tests;
+#[cfg(test)]
+mod milestone_reads_tests;
 mod milestone_schema;
 #[cfg(test)]
 mod milestone_schema_tests;

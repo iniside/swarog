@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use authzapi::Principal;
+use authzapi::{Actions, Principal};
 use opsapi::Error;
 use pgpipe::tokio_postgres::types::Type;
+use pgpipe::tokio_postgres::Row;
 use pgpipe::Pipe;
 use trackerapi::{ItemHistoryEntry, ItemHistoryPage};
 
@@ -43,24 +44,26 @@ pub(crate) async fn page(pipe: &Pipe, item: &str, before: i64, limit: i64) -> Re
         .query(sql, &[(&item, Type::TEXT), (&before, Type::INT8), (&limit, Type::INT8)])
         .await
         .map_err(internal)?;
-    let mut entries = Vec::with_capacity(rows.len());
-    for row in rows {
-        let changes_text: String = row.get(7);
-        let changes: BTreeMap<String, Vec<serde_json::Value>> = serde_json::from_str(&changes_text)
-            .map_err(|e| Error::internal(format!("tracker: stored item_history changes do not parse: {e}")))?;
-        entries.push(HistoryRow {
-            version: row.get(0),
-            actor: row.get(1),
-            on_behalf_of: row.get(2),
-            on_behalf_of_deleted: row.get(3),
-            model: row.get(4),
-            at: row.get(5),
-            reason: row.get(6),
-            changes,
-            operator: row.get(8),
-        });
-    }
-    Ok(entries)
+    rows.iter().map(|row| history_row(row, 0)).collect()
+}
+
+/// The history row whose version, actor, on_behalf_of, on_behalf_of_deleted, model, `utc_text` at, reason,
+/// changes as text and operator are the columns of `row` from `at` on.
+pub(crate) fn history_row(row: &Row, at: usize) -> Result<HistoryRow, Error> {
+    let changes_text: String = row.get(at + 7);
+    let changes: BTreeMap<String, Vec<serde_json::Value>> = serde_json::from_str(&changes_text)
+        .map_err(|e| Error::internal(format!("tracker: stored history changes do not parse: {e}")))?;
+    Ok(HistoryRow {
+        version: row.get(at),
+        actor: row.get(at + 1),
+        on_behalf_of: row.get(at + 2),
+        on_behalf_of_deleted: row.get(at + 3),
+        model: row.get(at + 4),
+        at: row.get(at + 5),
+        reason: row.get(at + 6),
+        changes,
+        operator: row.get(at + 8),
+    })
 }
 
 /// Maps readable item ids in `ids` to their `KEY-n` item keys; private or missing items are omitted.
@@ -152,10 +155,23 @@ impl Projects {
         } else {
             String::new()
         };
+        let entries = self.history_entries(caller, &held, &project.id, rows).await?;
+        Ok(ItemHistoryPage { entries, next })
+    }
+
+    /// `rows` as `caller` reads them, `held` being what it holds on `project`: users by handle, areas of
+    /// `project` by name, and item and document link ends by key and slug, an end it cannot read left out.
+    pub(crate) async fn history_entries(
+        &self,
+        caller: Option<&Principal>,
+        held: &Actions,
+        project: &str,
+        rows: Vec<HistoryRow>,
+    ) -> Result<Vec<ItemHistoryEntry>, Error> {
         let (user_ids, needs_areas, item_ids, doc_ids) = collect_history_refs(&rows);
         let handles = self.handles(user_ids).await?;
         let areas = if needs_areas {
-            area_store::list(&self.pipe, &project.id)
+            area_store::list(&self.pipe, project)
                 .await
                 .map_err(internal)?
                 .into_iter()
@@ -167,17 +183,16 @@ impl Projects {
         let (item_keys, doc_slugs) = if item_ids.is_empty() && doc_ids.is_empty() {
             (HashMap::new(), HashMap::new())
         } else {
-            let scope = self.read_scope_to(caller, &held, &project.id).await?;
+            let scope = self.read_scope_to(caller, held, project).await?;
             tokio::try_join!(
                 readable_item_keys(&self.pipe, &item_ids, &scope),
                 readable_doc_slugs(&self.pipe, &doc_ids, &scope),
             )?
         };
-        let entries = rows
+        Ok(rows
             .into_iter()
             .map(|r| history_entry_of(r, &handles, &areas, &item_keys, &doc_slugs))
-            .collect();
-        Ok(ItemHistoryPage { entries, next })
+            .collect())
     }
 }
 

@@ -11,7 +11,7 @@ use crate::item_schema::ITEM_DDL;
 use crate::item_write_schema::ITEM_WRITE_DDL;
 use crate::link_schema::LINK_DDL;
 use crate::list_schema::LIST_DDL;
-use crate::milestone_schema::{MILESTONE_DDL, MILESTONE_WRITE_DDL};
+use crate::milestone_schema::{MILESTONE_DDL, MILESTONE_READ_DDL, MILESTONE_WRITE_DDL};
 use crate::plan_edit_schema::PLAN_EDIT_DDL;
 use crate::plan_schema::PLAN_DDL;
 use crate::purge_schema::PURGE_DDL;
@@ -346,6 +346,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(VOCABULARY_DDL)
         .sql(MILESTONE_DDL)
         .sql(MILESTONE_WRITE_DDL)
+        .sql(MILESTONE_READ_DDL)
         .index(
             "tracker.milestones_project_title_idx",
             "CREATE UNIQUE INDEX milestones_project_title_idx ON tracker.milestones (project_id, lower(title))",

@@ -457,30 +457,25 @@ async fn grant_and_mark(
 
 #[async_trait]
 impl trackerapi::User for Projects {
-    // Placeholder bodies of the F2 milestone reads (tracker-f2-milestones): step 4 (SWG-345) replaces them.
-    async fn list_milestones(&self, _identity: Identity, _project: String) -> Result<trackerapi::Milestones, Error> {
-        Err(crate::items::f2_pending())
+    async fn list_milestones(&self, identity: Identity, project: String) -> Result<trackerapi::Milestones, Error> {
+        self.milestone_list(Some(&user(&identity)?), project).await
     }
 
-    async fn public_milestones(&self, _project: String) -> Result<trackerapi::Milestones, Error> {
-        Err(crate::items::f2_pending())
+    async fn public_milestones(&self, project: String) -> Result<trackerapi::Milestones, Error> {
+        self.milestone_list(None, project).await
     }
 
     async fn get_milestone(
         &self,
-        _identity: Identity,
-        _project: String,
-        _milestone: String,
+        identity: Identity,
+        project: String,
+        milestone: String,
     ) -> Result<trackerapi::MilestoneDetail, Error> {
-        Err(crate::items::f2_pending())
+        self.milestone_detail(Some(&user(&identity)?), project, milestone).await
     }
 
-    async fn public_milestone(
-        &self,
-        _project: String,
-        _milestone: String,
-    ) -> Result<trackerapi::MilestoneDetail, Error> {
-        Err(crate::items::f2_pending())
+    async fn public_milestone(&self, project: String, milestone: String) -> Result<trackerapi::MilestoneDetail, Error> {
+        self.milestone_detail(None, project, milestone).await
     }
 
     async fn create_milestone(
