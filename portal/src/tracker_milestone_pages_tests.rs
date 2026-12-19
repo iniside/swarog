@@ -260,6 +260,9 @@ fn ref_of(id: &str) -> serde_json::Value {
     json!({ "id": id, "title": "Launch" })
 }
 
+#[path = "tracker_item_milestone_tests.rs"]
+mod item_milestone;
+
 #[tokio::test]
 async fn the_items_group_by_state_with_counts_and_the_uncounted_foot() {
     let f = fixture(true, true).await;

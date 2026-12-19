@@ -241,7 +241,7 @@ impl Tracker {
     }
 
     /// The milestone item `key` is on.
-    pub(super) fn milestone_of(&self, key: &str) -> Option<Value> {
+    pub(crate) fn milestone_of(&self, key: &str) -> Option<Value> {
         let link = self
             .links
             .iter()
@@ -460,11 +460,11 @@ impl Tracker {
         if self.title_taken(&pid, &title, None) {
             return Err((INVALID, TITLE_TAKEN));
         }
-        let mut milestone = self.add_milestone(&pid, &title);
+        self.add_milestone(&pid, &title);
         let at = self.milestones.len() - 1;
         self.milestones[at].1["description"] = json!(description);
         self.milestones[at].1["due_date"] = json!(due_date);
-        milestone = self.milestones[at].1.clone();
+        let milestone = self.milestones[at].1.clone();
         // What the module records (`milestone_changes(NULL, new)`): every field set, with no old value.
         let mut changes = json!({ "title": [null, title], "state": [null, "open"] });
         if !description.is_empty() {

@@ -83,6 +83,15 @@ pub(crate) struct LinkForm {
     pub(crate) to: String,
 }
 
+/// The milestone picker's form: `milestone` is the id of the milestone to put the item on, empty for none.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct MilestoneForm {
+    csrf: Option<String>,
+    expected_version: String,
+    milestone: String,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct UnclaimForm {
@@ -247,6 +256,45 @@ pub(crate) async fn set_state(
                 "Changing item state is unavailable right now. Try again later.",
                 false,
                 kept,
+            )
+            .await
+        }
+    }
+}
+
+pub(crate) async fn set_milestone(
+    State(portal): State<Arc<Portal>>,
+    Extension(session): Extension<Arc<Session>>,
+    Path(path): Path<ItemPath>,
+    Form(form): Form<MilestoneForm>,
+) -> Response {
+    if !csrf_ok(&session, form.csrf.as_deref()) {
+        tracing::warn!("tracker set milestone refused: the form does not carry the session's CSRF token");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let at = match locate(&portal, &session, path).await {
+        Ok(at) => at,
+        Err(answer) => return answer,
+    };
+    let item = at.item.clone();
+    let expected_version = form.expected_version.trim().parse::<i64>().unwrap_or(0);
+    let bearer = token(&session).await;
+    match portal
+        .gateway
+        .tracker(Some(&bearer))
+        .set_item_milestone(&item, expected_version, form.milestone.trim())
+        .await
+    {
+        Ok(updated) => Redirect::to(&at.href(&updated.key)).into_response(),
+        Err(error) => {
+            refuse_or_fail(
+                &portal,
+                &session,
+                at,
+                error,
+                "Changing the item's milestone is unavailable right now. Try again later.",
+                false,
+                KeptForms::default(),
             )
             .await
         }

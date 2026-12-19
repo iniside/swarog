@@ -633,6 +633,14 @@ impl Tracker {
             let Some(changes) = entry.get_mut("changes").and_then(Value::as_object_mut) else {
                 continue;
             };
+            // The module's `history_store` shows a milestone by its title: {"id","title"} becomes the title.
+            if let Some(Value::Array(pair)) = changes.get_mut("milestone") {
+                for side in pair.iter_mut() {
+                    if let Some(title) = side.get("title").cloned() {
+                        *side = title;
+                    }
+                }
+            }
             let Some(Value::Array(pair)) = changes.remove("links") else {
                 continue;
             };

@@ -160,7 +160,7 @@
             <div class="panel-head"><div class="panel-title">History</div></div>
             <div class="panel-body">
               {%- for h in history %}
-              <div class="ev"><span>v{{ h.version }} · <b class="mono">{{ h.actor }}</b>{% if h.on_behalf_of %} on behalf of <span class="mono">{{ h.on_behalf_of }}</span>{% endif %}{% if h.model %} <span class="dim small">({{ h.model }})</span>{% endif %} {{ h.summary }} · {{ h.when }}</span></div>
+              <div class="ev"><span>v{{ h.version }} · <b class="mono">{{ h.actor }}</b>{% if h.on_behalf_of %} on behalf of <span class="mono">{{ h.on_behalf_of }}</span>{% endif %}{% if h.model %} <span class="dim small">({{ h.model }})</span>{% endif %} {% if h.link %}{{ h.link.before }}<a href="{{ h.link.href }}">{{ h.link.title }}</a>{{ h.link.after }}{% else %}{{ h.summary }}{% endif %} · {{ h.when }}</span></div>
               {%- else %}
               <div class="dim small">No history entries.</div>
               {%- endfor %}
@@ -266,6 +266,20 @@
                 <tr><th style="width: 140px; text-align: left" class="dim">Priority</th><td>{% if item.priority %}{{ item.priority }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Flags</th><td>{% for flag in item.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Area</th><td>{% if item.area %}{{ item.area }}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                {%- if milestone_picker and user %}
+                <tr><th style="width: 140px; text-align: left" class="dim">Milestone</th><td><details class="pop-anchor" style="position: relative; display: inline-block"><summary class="btn sm" style="list-style: none; cursor: pointer" aria-haspopup="menu">{{ milestone_picker.label }} ▾</summary>
+                  <form method="post" action="{{ milestone_picker.action }}"><input type="hidden" name="csrf" value="{{ user.csrf }}"><input type="hidden" name="expected_version" value="{{ milestone_picker.expected_version }}">
+                    <div class="menu" role="menu" style="position: absolute; left: 0; top: calc(100% + 6px); min-width: 260px; max-width: 320px; max-height: 320px; overflow-y: auto"><div class="menu-group"><span>Set milestone</span></div>
+                      {%- for choice in milestone_picker.choices %}
+                      <button class="menu-item" role="menuitemradio" aria-checked="{{ 'true' if choice.current else 'false' }}" type="submit" name="milestone" value="{{ choice.id }}" style="width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit">{% if choice.current %}<b>{{ choice.title }}</b>{% else %}{{ choice.title }}{% endif %} <span class="dim small">{{ choice.due }}</span></button>
+                      {%- endfor %}
+                      <div class="menu-sep"></div>
+                      <button class="menu-item" role="menuitemradio" aria-checked="{{ 'true' if milestone_picker.none_current else 'false' }}" type="submit" name="milestone" value="" style="width: 100%; box-sizing: border-box; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit">No milestone</button>
+                      <div class="menu-group"><span>Closed milestones are not offered</span></div>
+                    </div></form></details></td></tr>
+                {%- else %}
+                <tr><th style="width: 140px; text-align: left" class="dim">Milestone</th><td>{% if item.milestone %}{% if item.milestone_href %}<a href="{{ item.milestone_href }}">{{ item.milestone }}</a>{% else %}{{ item.milestone }}{% endif %}{% if item.milestone_due %} <span class="dim small">{{ item.milestone_due }}</span>{% endif %}{% else %}<span class="dim">—</span>{% endif %}</td></tr>
+                {%- endif %}
                 <tr><th style="width: 140px; text-align: left" class="dim">Owner</th><td>{% if item.owner %}<span class="mono">{{ item.owner }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Delegate</th><td>{% if item.delegate %}<span class="mono">{{ item.delegate }}</span>{% else %}<span class="dim">—</span>{% endif %}</td></tr>
                 <tr><th style="width: 140px; text-align: left" class="dim">Version</th><td>{{ item.version }}</td></tr>

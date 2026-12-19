@@ -30,6 +30,7 @@ use crate::manage_pages::Banner;
 use crate::merge_request_pages::token;
 use crate::read_budget;
 use crate::session::Session;
+use crate::tracker_items_pages::read_milestones;
 use crate::tracker_pages::{
     item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
     ProjectChrome,
@@ -41,7 +42,7 @@ use mutations::{CommentForm, DecisionForm, EditForm, LinkForm, StateForm};
 pub(crate) use view::PageParams;
 use view::{
     area_options, build_link_groups, claim_view, format_ago, format_history_entry, format_utc, live_vocab_names,
-    section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView,
+    milestone_field, milestone_hrefs, section_pager, select_options, step_log_row, CommentView, DecisionView, HistoryRow, ItemDetailPage, ItemView,
     QueryState, StepLogRow,
 };
 
@@ -64,6 +65,7 @@ pub(crate) fn routes() -> Router<Arc<Portal>> {
         router = router
             .route(&format!("{base}/fields"), post(mutations::set_fields))
             .route(&format!("{base}/state"), post(mutations::set_state))
+            .route(&format!("{base}/milestone"), post(mutations::set_milestone))
             .route(&format!("{base}/comment"), post(mutations::comment))
             .route(&format!("{base}/decision"), post(mutations::record_decision))
             .route(&format!("{base}/link"), post(mutations::link))
@@ -302,10 +304,11 @@ pub(crate) async fn render_item_with_forms(
         None => None,
     };
     let tracker = portal.gateway.tracker(bearer.as_deref());
-    let (project, detail, areas, vocabulary, history_res, step_log_res, comments_res, links_res, decisions_res, user) = tokio::join!(
+    let (project, detail, areas, milestones, vocabulary, history_res, step_log_res, comments_res, links_res, decisions_res, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         tracker.get_item(item),
         read_areas(&tracker, key),
+        read_milestones(&tracker, key),
         read_vocabulary(&tracker),
         read_history(&tracker, item, &qstate.history_cursor),
         read_step_log(&tracker, bearer.is_some(), item, &qstate.steps_cursor),
@@ -565,10 +568,20 @@ pub(crate) async fn render_item_with_forms(
         })
         .collect();
     let step_log: Vec<StepLogRow> = step_events.into_iter().map(|e| step_log_row(e, now)).collect();
+    let hrefs = milestone_hrefs(&chrome, &milestones);
     let history: Vec<HistoryRow> = history_entries
         .into_iter()
-        .filter_map(|e| format_history_entry(e, now))
+        .filter_map(|e| format_history_entry(e, now, &hrefs))
         .collect();
+    let writer = user.is_some() && chrome.can_write;
+    let milestone = milestone_field(
+        &chrome,
+        detail.item.milestone.as_ref(),
+        &milestones,
+        &item_href,
+        detail.item.version,
+        writer,
+    );
 
     let item_view = ItemView {
         key: detail.item.key.clone(),
@@ -579,6 +592,9 @@ pub(crate) async fn render_item_with_forms(
         priority: detail.item.priority.clone(),
         flags: detail.item.flags.clone(),
         area: area_label,
+        milestone: milestone.title,
+        milestone_href: milestone.href,
+        milestone_due: milestone.due,
         state_tone: state_tone(&detail.item.state),
         state: detail.item.state.clone(),
         decision_subject: detail.item.decision_subject.clone(),
@@ -622,6 +638,7 @@ pub(crate) async fn render_item_with_forms(
         types,
         priorities,
         areas: area_opts,
+        milestone_picker: milestone.picker,
         states,
         link_kinds,
         link_to_kinds,

@@ -134,7 +134,7 @@ async fn milestone_writes_refuse_what_the_module_refuses() {
     let history = user.item_history("MS-1", "", 10).await.unwrap();
     assert_eq!(
         history.entries[0].changes["milestone"],
-        vec![json!({ "id": alpha.id, "title": "Alpha" }), json!(null)]
+        vec![json!("Alpha"), json!(null)]
     );
     assert!(matches!(
         user.get_milestone("MS", &alpha.id).await,
@@ -360,8 +360,8 @@ async fn pairs_page_by_similarity_resolve_once_and_merge_moves_what_the_module_m
         (v1 + 1, 2, 1)
     );
     assert_eq!(merged.into.milestone.map(|m| m.title), Some("Beta".to_string()));
-    // The merge writes the milestone's two history rows as the module does: [ref, null] and [null, ref].
-    let beta_ref = json!({ "id": beta.id, "title": "Beta" });
+    // The merge writes the milestone's two history rows as the module does, titles shown: [title, null] and [null, title].
+    let beta_ref = json!("Beta");
     let from_history = user.item_history("MS-2", "", 10).await.unwrap();
     assert_eq!(
         from_history.entries[0].changes["milestone"],

@@ -16,8 +16,8 @@ use crate::browse_pages::{failed, now_ms, page, signed_in, COUNT_BUDGET};
 use crate::cursor_trail::{trail_of, trail_text};
 use crate::gateway::tracker::Tracker;
 use crate::gateway::tracker_types::{
-    Areas, Candidate, CreateResult, ItemSummary, NewItem, Project, Vocabulary, VocabularyValue, DEFAULT_PAGE_LIMIT,
-    STATES,
+    Areas, Candidate, CreateResult, ItemSummary, Milestones, NewItem, Project, Vocabulary, VocabularyValue,
+    DEFAULT_PAGE_LIMIT, STATES,
 };
 use crate::gateway::OpError;
 use crate::lore::browse::BrowseError;
@@ -27,7 +27,7 @@ use crate::pages::{ago, rfc3339_ms, RepoView};
 use crate::read_budget;
 use crate::session::Session;
 use crate::tracker_pages::{
-    banner_of, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
+    banner_of, encode_key, item_link, known_or_read, project_not_found, split_place, state_tone, valid_project_key, InRepository,
     ProjectChrome,
 };
 use crate::views::User;
@@ -39,7 +39,7 @@ pub(crate) const TEMPLATES: [(&str, &str); 3] = [
     ("tracker-item-new.html", include_str!("templates/tracker-item-new.html")),
 ];
 
-const LIST_FIELDS: [&str; 10] = [
+const LIST_FIELDS: [&str; 11] = [
     "title",
     "item_type",
     "priority",
@@ -50,6 +50,7 @@ const LIST_FIELDS: [&str; 10] = [
     "delegate",
     "updated_at",
     "claimed_for",
+    "milestone",
 ];
 
 /// Public tracker project-item read routes, mounted unconditionally with `optional_session` + `anonymous_limiter`.
@@ -127,6 +128,10 @@ struct FilterChip {
 struct ChipOption {
     label: String,
     href: String,
+    /// A closed milestone: the menu notes it beside the title.
+    closed: bool,
+    /// A filter word (`no:milestone`), drawn in the mono face.
+    mono: bool,
 }
 
 #[derive(Serialize)]
@@ -140,6 +145,10 @@ struct ItemRow {
     area: String,
     state: String,
     state_tone: &'static str,
+    /// The title of the milestone the item is on; empty for none.
+    milestone: String,
+    /// The milestone page; empty when the project has no repository to draw it under.
+    milestone_href: String,
     owner: String,
     delegate: String,
     updated: String,
@@ -253,18 +262,66 @@ fn items_pager(
     (prev, next)
 }
 
+/// The query's words as the module splits them: on whitespace, except inside a double-quoted value that follows a `:`
+/// (`milestone:"Ashfall Alpha"`), which stays whole with its quotes.
+fn query_tokens(q: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quoted = false;
+    let mut prev = ' ';
+    for (at, ch) in q.char_indices() {
+        if quoted {
+            if ch == '"' {
+                quoted = false;
+            }
+        } else if ch.is_whitespace() {
+            if let Some(from) = start.take() {
+                tokens.push(&q[from..at]);
+            }
+        } else {
+            start.get_or_insert(at);
+            if ch == '"' && prev == ':' {
+                quoted = true;
+            }
+        }
+        prev = ch;
+    }
+    if let Some(from) = start {
+        tokens.push(&q[from..]);
+    }
+    tokens
+}
+
 fn active_filter<'a>(q: &'a str, field: &str) -> Option<&'a str> {
     let prefix = format!("{field}:");
-    q.split_whitespace()
+    query_tokens(q)
+        .into_iter()
         .find_map(|tok| tok.strip_prefix(&prefix).filter(|val| !val.is_empty()))
 }
 
 fn without_filter(q: &str, field: &str) -> String {
     let prefix = format!("{field}:");
-    q.split_whitespace()
+    query_tokens(q)
+        .into_iter()
         .filter(|tok| !tok.starts_with(&prefix))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A milestone title as a filter value: double-quoted when it holds whitespace. A title holding a double quote cannot
+/// be written in the filter box, so it has none.
+fn milestone_filter_value(title: &str) -> Option<String> {
+    if title.contains('"') {
+        None
+    } else if title.contains(char::is_whitespace) {
+        Some(format!("\"{title}\""))
+    } else {
+        Some(title.to_string())
+    }
+}
+
+fn unquoted(value: &str) -> &str {
+    value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value)
 }
 
 fn with_filter(q: &str, field: &str, value: &str) -> String {
@@ -305,6 +362,8 @@ fn build_chip(
         .map(|(value, opt_label)| ChipOption {
             label: opt_label,
             href: items_href(base, &with_filter(q, label, &value), "", &[]),
+            closed: false,
+            mono: false,
         })
         .collect();
     FilterChip {
@@ -337,6 +396,50 @@ fn distinct_handles<'a>(
     seen.into_iter().map(|h| (h.clone(), h)).collect()
 }
 
+/// The milestone chip: the project's milestones, open first as the module orders them, and `no:milestone`. Selected, it
+/// shows the title and clears the filter.
+fn milestone_chip(base: &str, q: &str, milestones: &Milestones) -> FilterChip {
+    let label = "milestone";
+    if let Some(active) = active_filter(q, label) {
+        return FilterChip {
+            label,
+            value: unquoted(active).to_string(),
+            clear: Some(items_href(base, &without_filter(q, label), "", &[])),
+            options: Vec::new(),
+            empty: "No milestones",
+        };
+    }
+    let mut options: Vec<ChipOption> = milestones
+        .milestones
+        .iter()
+        .filter_map(|row| {
+            let milestone = &row.milestone;
+            let value = milestone_filter_value(&milestone.title)?;
+            Some(ChipOption {
+                label: milestone.title.clone(),
+                href: items_href(base, &with_filter(q, label, &value), "", &[]),
+                closed: milestone.state == "closed",
+                mono: false,
+            })
+        })
+        .collect();
+    if !milestones.milestones.is_empty() {
+        options.push(ChipOption {
+            label: "no:milestone".to_string(),
+            href: items_href(base, &with_filter(q, "no", label), "", &[]),
+            closed: false,
+            mono: true,
+        });
+    }
+    FilterChip {
+        label,
+        value: String::new(),
+        clear: None,
+        options,
+        empty: "No milestones",
+    }
+}
+
 fn build_chips(
     base: &str,
     q: &str,
@@ -344,6 +447,7 @@ fn build_chips(
     vocabulary: &Vocabulary,
     areas: &Areas,
     area_names: &HashMap<String, String>,
+    milestones: &Milestones,
     items: &[ItemSummary],
 ) -> Vec<FilterChip> {
     let mut live_areas: Vec<(&str, &str)> = areas
@@ -370,6 +474,7 @@ fn build_chips(
             STATES.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
             "No states",
         ),
+        milestone_chip(base, q, milestones),
         build_chip(
             base,
             q,
@@ -432,6 +537,11 @@ fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<Stri
         .map(|a| area_names.get(&a).cloned().unwrap_or(a))
         .unwrap_or_default();
     let state = item.state.unwrap_or_default();
+    let milestone = item.milestone.filter(|m| !m.id.is_empty());
+    let milestone_href = match (&milestone, &chrome.repo) {
+        (Some(m), Some(_)) => format!("{}/roadmap/{}", chrome.base, encode_key(&m.id)),
+        _ => String::new(),
+    };
     let updated = item
         .updated_at
         .as_deref()
@@ -448,10 +558,26 @@ fn item_row(chrome: &ProjectChrome, item: ItemSummary, area_names: &HashMap<Stri
         area,
         state_tone: state_tone(&state),
         state,
+        milestone: milestone.map(|m| m.title).unwrap_or_default(),
+        milestone_href,
         owner: item.owner.unwrap_or_default(),
         delegate: item.delegate.unwrap_or_default(),
         updated,
     }
+}
+
+/// The project's milestones for the filter chip; none when the read fails or runs late.
+pub(crate) async fn read_milestones(tracker: &Tracker<'_>, project: &str) -> Milestones {
+    read_budget::within(COUNT_BUDGET, "the project's milestones", async {
+        match tracker.list_milestones(project).await {
+            Ok(milestones) => Ok(Some(milestones)),
+            Err(OpError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    })
+    .await
+    .flatten()
+    .unwrap_or_default()
 }
 
 async fn project_items(
@@ -529,9 +655,10 @@ async fn render_items(
         Under::Repository(InRepository { view, project }) => (false, Some(project), Some(view)),
         Under::Tracker { items_subpath } => (items_subpath, None, None),
     };
-    let (project, areas, vocabulary, listed, user) = tokio::join!(
+    let (project, areas, milestones, vocabulary, listed, user) = tokio::join!(
         known_or_read(&tracker, key, known),
         read_areas(&tracker, key),
+        read_milestones(&tracker, key),
         read_vocabulary(&tracker),
         tracker.list_items(key, &query, &fields, &cursor, DEFAULT_PAGE_LIMIT),
         signed_in(portal, session),
@@ -562,6 +689,7 @@ async fn render_items(
                 &vocabulary,
                 &areas,
                 &area_names,
+                &milestones,
                 &listed.items,
             );
             let (prev, next) = items_pager(&base_href, &query, &cursor, &trail, &listed.next);
@@ -588,7 +716,16 @@ async fn render_items(
         }
         Err(OpError::NotFound) => project_not_found(portal, user),
         Err(OpError::Invalid(reason)) => {
-            let chips = build_chips(&base_href, &query, user.as_ref(), &vocabulary, &areas, &area_names, &[]);
+            let chips = build_chips(
+                &base_href,
+                &query,
+                user.as_ref(),
+                &vocabulary,
+                &areas,
+                &area_names,
+                &milestones,
+                &[],
+            );
             let model = ItemsPage {
                 title: format!("{} items", chrome.key),
                 user,

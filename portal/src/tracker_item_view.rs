@@ -2,7 +2,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cursor_trail::{trail_of, trail_text};
-use crate::gateway::tracker_types::{Areas, ItemDetail, ItemHistoryEntry, Link, StepEvent, VocabularyValue};
+use std::collections::HashMap;
+
+use crate::gateway::tracker_types::{
+    Areas, ItemDetail, ItemHistoryEntry, ItemMilestone, Link, Milestones, StepEvent, VocabularyValue,
+};
 use crate::lore::RepositoryId;
 use crate::manage_pages::Banner;
 use crate::pages::{ago, rfc3339_ms};
@@ -45,6 +49,12 @@ pub(crate) struct ItemView {
     pub(crate) priority: String,
     pub(crate) flags: Vec<String>,
     pub(crate) area: String,
+    /// The title of the milestone the item is on; empty for none.
+    pub(crate) milestone: String,
+    /// The milestone page; empty when the project has no repository to draw it under.
+    pub(crate) milestone_href: String,
+    /// `due 2027-01-31`; empty when the milestone has no due date, or the item is on none.
+    pub(crate) milestone_due: String,
     pub(crate) state: String,
     pub(crate) state_tone: &'static str,
     pub(crate) decision_subject: String,
@@ -58,6 +68,120 @@ pub(crate) struct ItemView {
     pub(crate) created_ago: String,
     pub(crate) updated_at: String,
     pub(crate) updated_ago: String,
+}
+
+/// One open milestone the picker offers.
+#[derive(Serialize)]
+pub(crate) struct MilestoneChoice {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    /// `due 2027-01-31` or `no due date`.
+    pub(crate) due: String,
+    pub(crate) current: bool,
+}
+
+/// The writer's milestone picker: one POST button per open milestone and one for none.
+#[derive(Serialize)]
+pub(crate) struct MilestonePicker {
+    pub(crate) action: String,
+    pub(crate) expected_version: i64,
+    /// The button's label: the title of the milestone the item is on, or `No milestone`.
+    pub(crate) label: String,
+    pub(crate) none_current: bool,
+    pub(crate) choices: Vec<MilestoneChoice>,
+}
+
+/// The item's Milestone field: the link or text, and the picker for a writer.
+pub(crate) struct MilestoneField {
+    pub(crate) title: String,
+    pub(crate) href: String,
+    pub(crate) due: String,
+    pub(crate) picker: Option<MilestonePicker>,
+}
+
+/// `/r/{id}/roadmap/{milestone}` under the project's repository; none elsewhere, where the milestone page does not live.
+fn milestone_href(chrome: &ProjectChrome, id: &str) -> String {
+    match chrome.repo {
+        Some(_) => format!("{}/roadmap/{}", chrome.base, encode_key(id)),
+        None => String::new(),
+    }
+}
+
+pub(crate) fn milestone_field(
+    chrome: &ProjectChrome,
+    on: Option<&ItemMilestone>,
+    milestones: &Milestones,
+    item_href: &str,
+    version: i64,
+    writer: bool,
+) -> MilestoneField {
+    let on = on.filter(|m| !m.id.is_empty());
+    let due_of = |id: &str| {
+        milestones
+            .milestones
+            .iter()
+            .find(|row| row.milestone.id == id)
+            .map(|row| row.milestone.due_date.clone())
+            .unwrap_or_default()
+    };
+    let (title, href, due) = match on {
+        Some(m) => {
+            let due = due_of(&m.id);
+            (
+                m.title.clone(),
+                milestone_href(chrome, &m.id),
+                if due.is_empty() {
+                    String::new()
+                } else {
+                    format!("due {due}")
+                },
+            )
+        }
+        None => (String::new(), String::new(), String::new()),
+    };
+    let picker = writer.then(|| MilestonePicker {
+        action: format!("{item_href}/milestone"),
+        expected_version: version,
+        label: if title.is_empty() {
+            "No milestone".to_string()
+        } else {
+            title.clone()
+        },
+        none_current: on.is_none(),
+        choices: milestones
+            .milestones
+            .iter()
+            .filter(|row| row.milestone.state != "closed")
+            .map(|row| MilestoneChoice {
+                id: row.milestone.id.clone(),
+                title: row.milestone.title.clone(),
+                due: if row.milestone.due_date.is_empty() {
+                    "no due date".to_string()
+                } else {
+                    format!("due {}", row.milestone.due_date)
+                },
+                current: on.is_some_and(|m| m.id == row.milestone.id),
+            })
+            .collect(),
+    });
+    MilestoneField {
+        title,
+        href,
+        due,
+        picker,
+    }
+}
+
+/// The milestone page of each milestone of the project by title, for the history line's link; empty without a repository.
+pub(crate) fn milestone_hrefs(chrome: &ProjectChrome, milestones: &Milestones) -> HashMap<String, String> {
+    if chrome.repo.is_none() {
+        return HashMap::new();
+    }
+    milestones
+        .milestones
+        .iter()
+        .map(|row| (row.milestone.title.clone(), milestone_href(chrome, &row.milestone.id)))
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -127,7 +251,17 @@ pub(crate) struct HistoryRow {
     pub(crate) on_behalf_of: String,
     pub(crate) model: String,
     pub(crate) summary: String,
+    /// The summary split around the milestone the entry set, which links to its page.
+    pub(crate) link: Option<HistoryLink>,
     pub(crate) when: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct HistoryLink {
+    pub(crate) before: String,
+    pub(crate) title: String,
+    pub(crate) href: String,
+    pub(crate) after: String,
 }
 
 /// A scope extension listed under its submit row.
@@ -188,6 +322,7 @@ pub(crate) struct ItemDetailPage {
     pub(crate) types: Vec<SelectOption>,
     pub(crate) priorities: Vec<SelectOption>,
     pub(crate) areas: Vec<SelectOption>,
+    pub(crate) milestone_picker: Option<MilestonePicker>,
     pub(crate) states: Vec<SelectOption>,
     pub(crate) link_kinds: Vec<SelectOption>,
     pub(crate) link_to_kinds: Vec<SelectOption>,
@@ -600,8 +735,14 @@ pub(crate) fn step_log_row(event: StepEvent, now: u64) -> StepLogRow {
     }
 }
 
-pub(crate) fn format_history_entry(entry: ItemHistoryEntry, now: u64) -> Option<HistoryRow> {
+pub(crate) fn format_history_entry(
+    entry: ItemHistoryEntry,
+    now: u64,
+    milestone_hrefs: &HashMap<String, String>,
+) -> Option<HistoryRow> {
     let mut parts = Vec::new();
+    // The clause that names the milestone the entry set, which ends in that title: its index, title and page.
+    let mut milestone_at: Option<(usize, String, String)> = None;
     if entry.changes.is_empty() {
         match entry.reason.as_str() {
             "create" | "created" => parts.push("created the item".to_string()),
@@ -651,6 +792,11 @@ pub(crate) fn format_history_entry(entry: ItemHistoryEntry, now: u64) -> Option<
             }
             let old_s = val_text(old);
             let new_s = val_text(new);
+            if field == "milestone" && !new_s.is_empty() && old_s != new_s {
+                if let Some(href) = milestone_hrefs.get(&new_s) {
+                    milestone_at = Some((parts.len(), new_s.clone(), href.clone()));
+                }
+            }
             if old_s.is_empty() && !new_s.is_empty() {
                 parts.push(format!("set {field} to {new_s}"));
             } else if !old_s.is_empty() && new_s.is_empty() {
@@ -672,12 +818,31 @@ pub(crate) fn format_history_entry(entry: ItemHistoryEntry, now: u64) -> Option<
     } else {
         "a deleted user".to_string()
     };
+    let link = milestone_at.map(|(at, title, href)| {
+        let clause = &parts[at];
+        let lead = clause.strip_suffix(title.as_str()).unwrap_or(clause);
+        let before = match at {
+            0 => lead.to_string(),
+            _ => format!("{}; {lead}", parts[..at].join("; ")),
+        };
+        let after = match parts.get(at + 1..) {
+            Some(rest) if !rest.is_empty() => format!("; {}", rest.join("; ")),
+            _ => String::new(),
+        };
+        HistoryLink {
+            before,
+            title,
+            href,
+            after,
+        }
+    });
     Some(HistoryRow {
         version: entry.version,
         actor,
         on_behalf_of: entry.on_behalf_of,
         model: entry.model,
         summary: parts.join("; "),
+        link,
         when: format_ago(&entry.at, now),
     })
 }

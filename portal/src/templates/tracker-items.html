@@ -21,7 +21,7 @@
             <button class="filter-chip add" type="button" data-pop-toggle aria-haspopup="menu" aria-expanded="false">{{ chip.label }}</button>
             <div class="menu" role="menu">
               {%- for opt in chip.options %}
-              <a class="menu-item" role="menuitem" href="{{ opt.href }}">{{ opt.label }}</a>
+              <a class="menu-item{% if opt.mono %} mono{% endif %}" role="menuitem" href="{{ opt.href }}">{{ opt.label }}{% if opt.closed %} <span class="dim small">closed</span>{% endif %}</a>
               {%- else %}
               <div class="menu-item disabled" role="presentation">{{ chip.empty }}</div>
               {%- endfor %}
@@ -31,11 +31,11 @@
           {%- endfor %}
           <span class="grow"></span><span class="dim small">Newest first</span>{% if user and project.can_write and project.repo %} <a class="btn primary" href="{{ project.new_item_href }}">New item</a>{% endif %}
         </div>
-        <div class="panel-foot" style="border-top: 0"><span class="dim small">Filter syntax: <span class="mono">field:value</span> for state, type, priority, flag, area, owner, delegate, claimed_for; <span class="mono">no:field</span> and <span class="mono">has:field</span>; <span class="mono">linked:{{ project.key }}-1</span>; any other word is text in the title and body.</span></div>
+        <div class="panel-foot" style="border-top: 0"><span class="dim small">Filter syntax: <span class="mono">field:value</span> for state, type, priority, flag, area, milestone, owner, delegate, claimed_for (<span class="mono">milestone:"Two words"</span> in quotes); <span class="mono">no:field</span> and <span class="mono">has:field</span>; <span class="mono">linked:{{ project.key }}-1</span>; any other word is text in the title and body.</span></div>
         <div class="panel-body flush">
           {%- if rows %}
           <table class="tbl">
-            <thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Flags</th><th>Area</th><th>State</th><th>Owner</th><th>Delegate</th><th>Updated</th></tr></thead>
+            <thead><tr><th>Key</th><th>Title</th><th>Type</th><th>Priority</th><th>Flags</th><th>Area</th><th>State</th><th>Milestone</th><th>Owner</th><th>Delegate</th><th>Updated</th></tr></thead>
             <tbody>
               {%- for row in rows %}
               <tr>
@@ -46,6 +46,7 @@
                 <td>{% for flag in row.flags %}<span class="badge plain">{{ flag }}</span> {% else %}<span class="dim">—</span>{% endfor %}</td>
                 <td>{% if row.area %}{{ row.area }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td><span class="badge {{ row.state_tone }}">{{ row.state }}</span></td>
+                <td>{% if row.milestone_href %}<a href="{{ row.milestone_href }}">{{ row.milestone }}</a>{% elif row.milestone %}{{ row.milestone }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td class="mono">{% if row.owner %}{{ row.owner }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td class="mono">{% if row.delegate %}{{ row.delegate }}{% else %}<span class="dim">—</span>{% endif %}</td>
                 <td class="dim small">{{ row.updated or "—" }}</td>
