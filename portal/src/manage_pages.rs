@@ -439,7 +439,7 @@ async fn settings_page(portal: &Portal, session: &Session, id: &str, forms: Form
         key: project.key.clone(),
         name: project.name.clone(),
         public: project.public,
-        settings_href: format!("{}/settings/tracker", repo.href),
+        settings_href: repo.tracker_settings_href(),
     });
     let owns = opened.owns();
     let protects = opened.protects();

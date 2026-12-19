@@ -1,5 +1,5 @@
 {% extends project.layout %}
-{% block project_crumb %}<span class="cur">Settings</span>{% endblock %}
+{% block project_crumb %}{% if project.repo %}{% if project.repo.settings %}<a href="{{ project.repo.href }}/settings">Settings</a>{% else %}<span class="dim">Settings</span>{% endif %}<span class="sep">/</span><span class="cur">Issues &amp; Docs</span>{% else %}<span class="cur">Settings</span>{% endif %}{% endblock %}
 {% block project_body %}
       <div class="grid g-21">
         <div class="stack">

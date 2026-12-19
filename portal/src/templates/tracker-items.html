@@ -29,7 +29,7 @@
           </div>
           {%- endif %}
           {%- endfor %}
-          <span class="grow"></span><span class="dim small">Newest first</span>
+          <span class="grow"></span><span class="dim small">Newest first</span>{% if user and project.can_write and project.repo %} <a class="btn primary" href="{{ project.new_item_href }}">New item</a>{% endif %}
         </div>
         <div class="panel-foot" style="border-top: 0"><span class="dim small">Filter syntax: <span class="mono">field:value</span> for state, type, priority, flag, area, owner, delegate, claimed_for; <span class="mono">no:field</span> and <span class="mono">has:field</span>; <span class="mono">linked:{{ project.key }}-1</span>; any other word is text in the title and body.</span></div>
         <div class="panel-body flush">

@@ -728,10 +728,7 @@ async fn repository_issues_lists_the_projects_items_under_the_repository() {
         "{signed}"
     );
     assert!(signed.contains(r#"<span class="cur">Issues</span>"#), "{signed}");
-    assert!(
-        signed.contains("ashfall-game") && signed.contains("Ashfall"),
-        "{signed}"
-    );
+    assert!(signed.contains("ashfall-game"), "{signed}");
     assert!(
         signed.contains(&format!(
             r#"<a class="key" href="{}">ASH-1</a>"#,

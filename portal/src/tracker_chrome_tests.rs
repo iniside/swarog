@@ -23,33 +23,44 @@ fn project(actions: &[&str]) -> Project {
 }
 
 fn repo_view() -> RepoView {
+    repo_view_as(&["read", "write"])
+}
+
+/// The repository's head for a caller holding `actions` on the repository itself.
+fn repo_view_as(actions: &[&str]) -> RepoView {
     let listed = ListedRepository {
         id: RepositoryId([1; 16]),
         name: "ashfall-game".to_string(),
         description: "Ashfall game project".to_string(),
         default_branch: "main".to_string(),
         public: true,
-        actions: vec!["read".to_string(), "write".to_string()],
+        actions: actions.iter().map(|a| (*a).to_string()).collect(),
         last_push_at: None,
         last_push_handle: None,
         locks: None,
     };
-    RepoView::new(
+    let mut view = RepoView::new(
         &listed,
         &Listing {
             entries: vec![Branch::default(); 2],
             cut: false,
         },
         "lore.example",
-    )
+    );
+    view.link_project(&project(&["read", "write", "admin"]), true);
+    view
 }
 
 fn docs_page(chrome: ProjectChrome, user: Option<User>) -> String {
+    docs_page_on(chrome, user, "docs")
+}
+
+fn docs_page_on(chrome: ProjectChrome, user: Option<User>, tab: &str) -> String {
     let model = json!({
         "title": "ASH docs",
         "user": user,
         "nav": "tracker",
-        "tab": "docs",
+        "tab": tab,
         "project": chrome,
         "base_href": "/docs",
         "query": "",
@@ -146,16 +157,16 @@ fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_hea
         html.contains(&format!(r#"<a class="tab" href="{r}">Files</a>"#)),
         "{html}"
     );
+    // One tab bar, no project head and no tracker sub-head (decision D7).
+    assert_eq!(html.matches(r#"<div class="tabs">"#).count(), 1, "{html}");
+    assert!(!html.contains("<h2 class=\"row\""), "{html}");
+    assert!(!html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)), "{html}");
     assert!(
-        html.contains(r#"<h2 class="row" style="gap: 10px"><span class="mono">ASH</span><span>Ashfall</span>"#),
+        html.contains(&format!(r#"<a class="tab" href="{r}/issues">Issues</a>"#)),
         "{html}"
     );
     assert!(
-        html.contains(&format!(r#"<a class="btn primary" href="{r}/issues/new">New item</a>"#)),
-        "{html}"
-    );
-    assert!(
-        html.contains(&format!(r#"<a class="tab" href="{r}/issues">Items</a>"#)),
+        html.contains(&format!(r#"<a class="tab" href="{r}/roadmap">Roadmap</a>"#)),
         "{html}"
     );
     assert!(
@@ -179,10 +190,10 @@ fn tracker_page_under_the_repository_draws_the_repo_head_and_the_tracker_sub_hea
 
 #[test]
 fn anonymous_tracker_page_under_the_repository_shows_the_public_projects_banner() {
-    let html = docs_page(
-        ProjectChrome::in_repository(&project(&["read"]), false, repo_view()),
-        None,
-    );
+    let mut view = repo_view();
+    view.tracker_settings = None;
+    view.tracker_duplicates = None;
+    let html = docs_page(ProjectChrome::in_repository(&project(&["read"]), false, view), None);
     assert!(
         html.contains("You are not signed in. You see public projects only and cannot write."),
         "{html}"
@@ -205,4 +216,96 @@ fn tracker_page_under_the_project_keeps_the_tracker_layout() {
         "{html}"
     );
     assert!(!html.contains("ashfall-game"), "{html}");
+}
+
+fn items_page(chrome: ProjectChrome, user: Option<User>) -> String {
+    let model = json!({
+        "title": "ASH issues",
+        "user": user,
+        "nav": "tracker",
+        "tab": "items",
+        "project": chrome,
+        "base_href": "/issues",
+        "query": "",
+        "banner": null,
+        "chips": [],
+        "rows": [],
+        "prev": null,
+        "next": null,
+    });
+    Views::new(None)
+        .unwrap()
+        .render("tracker-items.html", &model)
+        .unwrap()
+        .replace("&#x2f;", "/")
+}
+
+#[test]
+fn issue_list_shows_the_new_item_button_for_writers_only() {
+    let r = format!("/r/{}", HEX);
+    let writer = items_page(
+        ProjectChrome::in_repository(&project(&["read", "write"]), true, repo_view()),
+        Some(User::new("aiko", "csrf-token")),
+    );
+    assert!(
+        writer.contains(&format!(r#"<a class="btn primary" href="{r}/issues/new">New item</a>"#)),
+        "{writer}"
+    );
+    let reader = items_page(
+        ProjectChrome::in_repository(&project(&["read"]), true, repo_view()),
+        Some(User::new("aiko", "csrf-token")),
+    );
+    assert!(!reader.contains("New item"), "{reader}");
+    let anonymous = items_page(ProjectChrome::in_repository(&project(&["read"]), false, repo_view()), None);
+    assert!(!anonymous.contains("New item"), "{anonymous}");
+}
+
+
+#[test]
+fn settings_sub_tabs_show_duplicates_for_project_admins_only() {
+    let r = format!("/r/{}", HEX);
+    let user = || Some(User::new("aiko", "csrf-token"));
+    let manager = || repo_view_as(&["read", "write", "admin"]);
+    let chrome = ProjectChrome::in_repository(&project(&["read", "write", "admin"]), true, manager());
+    let html = docs_page_on(chrome, user(), "settings");
+    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings">General</a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#)), "{html}");
+    let mut without = manager();
+    without.tracker_settings = None;
+    without.tracker_duplicates = None;
+    let html = docs_page_on(ProjectChrome::in_repository(&project(&["read", "write"]), true, without), user(), "settings");
+    assert!(!html.contains("Duplicates") && !html.contains("subtabs"), "{html}");
+}
+
+#[test]
+fn settings_sub_tabs_leave_out_general_for_a_project_admin_who_cannot_manage_the_repository() {
+    let r = format!("/r/{}", HEX);
+    let admin = project(&["read", "write", "admin"]);
+    let chrome = ProjectChrome::in_repository(&admin, true, repo_view_as(&["read", "write"]));
+    let html = docs_page_on(chrome, Some(User::new("aiko", "csrf-token")), "settings");
+    assert!(html.contains(&format!(r#"<a class="tab on" href="{r}/settings/tracker">Issues &amp; Docs</a>"#)), "{html}");
+    assert!(html.contains(&format!(r#"<a class="tab" href="{r}/settings/tracker/duplicates">Duplicates</a>"#)), "{html}");
+    assert!(!html.contains(&format!(r#"href="{r}/settings""#)), "General sends the caller to a NotFound: {html}");
+}
+
+#[test]
+fn project_tab_links_come_from_one_helper_and_a_signed_out_caller_is_never_admin() {
+    let r = format!("/r/{}", HEX);
+    let draw = |actions: &[&str], signed_in: bool| {
+        let mut view = repo_view_as(&["read"]);
+        view.tracker_settings = None;
+        view.tracker_duplicates = None;
+        view.link_project(&project(actions), signed_in);
+        view
+    };
+    let admin = draw(&["read", "admin"], true);
+    assert_eq!(admin.tracker_issues.as_deref(), Some(format!("{r}/issues").as_str()));
+    assert_eq!(admin.tracker_settings, Some(admin.tracker_settings_href()));
+    assert_eq!(admin.tracker_settings.as_deref(), Some(format!("{r}/settings/tracker").as_str()));
+    assert_eq!(admin.tracker_duplicates.as_deref(), Some(format!("{r}/settings/tracker/duplicates").as_str()));
+    for view in [draw(&["read", "write", "decide"], true), draw(&["read", "admin"], false)] {
+        assert!(view.tracker_issues.is_some() && view.tracker_docs.is_some() && view.tracker_roadmap.is_some());
+        assert!(view.tracker_settings.is_none() && view.tracker_duplicates.is_none());
+    }
 }

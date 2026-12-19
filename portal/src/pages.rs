@@ -9,6 +9,7 @@ use lore_wire::lore::model::v1::Branch;
 use lore_wire::lore::thin_client::v1::{NodeType, Revision, TreeNode};
 use serde::Serialize;
 
+use crate::gateway::tracker_types::Project;
 use crate::lore::{ListedRepository, Listing, Tree, TreeEntry, LISTING_CAP};
 use crate::pages_history::hex;
 use crate::request_id::{retry_form, RequestTag, RetryForm};
@@ -309,6 +310,12 @@ pub(crate) struct RepoView {
     pub(crate) tracker_issues: Option<String>,
     /// The repository's Docs page (`/r/<id>/docs`), when a readable project is linked.
     pub(crate) tracker_docs: Option<String>,
+    /// The repository's Roadmap page (`/r/<id>/roadmap`), when a readable project is linked.
+    pub(crate) tracker_roadmap: Option<String>,
+    /// The project's settings page (`/r/<id>/settings/tracker`), the Issues & Docs sub-tab, for a project admin.
+    pub(crate) tracker_settings: Option<String>,
+    /// The project's Duplicates settings page (`/r/<id>/settings/tracker/duplicates`), the Duplicates sub-tab, for a project admin.
+    pub(crate) tracker_duplicates: Option<String>,
     /// The head's Pin or Unpin form: on the Files tab's root page of a signed-in user who reads the repository with
     /// their own token, when `lorehub.pinned` answered; none elsewhere.
     pub(crate) pin: Option<PinView>,
@@ -366,7 +373,28 @@ impl RepoView {
             revision: None,
             tracker_issues: None,
             tracker_docs: None,
+            tracker_roadmap: None,
+            tracker_settings: None,
+            tracker_duplicates: None,
             pin: None,
+        }
+    }
+
+    /// The tracker settings page of the repository's project (`/r/<id>/settings/tracker`): the one place that builds it.
+    pub(crate) fn tracker_settings_href(&self) -> String {
+        format!("{}/settings/tracker", self.href)
+    }
+
+    /// Draws the tab links of the repository's linked readable `project`: Issues, Roadmap and Docs for any reader,
+    /// and the Issues & Docs and Duplicates settings pages for a signed-in project admin (a signed-out caller is
+    /// never admin, [`crate::tracker_pages::project_grants`]).
+    pub(crate) fn link_project(&mut self, project: &Project, signed_in: bool) {
+        self.tracker_issues = Some(format!("{}/issues", self.href));
+        self.tracker_roadmap = Some(format!("{}/roadmap", self.href));
+        self.tracker_docs = Some(format!("{}/docs", self.href));
+        if crate::tracker_pages::project_grants(project, signed_in, "admin") {
+            self.tracker_settings = Some(self.tracker_settings_href());
+            self.tracker_duplicates = Some(format!("{}/duplicates", self.tracker_settings_href()));
         }
     }
 

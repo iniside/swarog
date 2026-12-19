@@ -162,6 +162,12 @@ pub(crate) fn valid_project_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Whether the caller holds `action` on `project`: never for a signed-out caller. The one rule behind the project
+/// role, the admin-only tab links ([`RepoView::link_project`]) and the chrome's flags.
+pub(crate) fn project_grants(project: &Project, signed_in: bool, action: &str) -> bool {
+    signed_in && project.actions.iter().any(|a| a == action)
+}
+
 /// Shared project header and tab links rendered by the layout the tracker page extends (`layout`).
 #[derive(Serialize)]
 pub(crate) struct ProjectChrome {
@@ -208,7 +214,7 @@ impl ProjectChrome {
             format!("{base}/issues"),
             format!("{base}/docs"),
             format!("{base}/issues/new"),
-            format!("{base}/settings/tracker"),
+            repo.tracker_settings_href(),
         ];
         Self::at(
             project,
@@ -243,7 +249,7 @@ impl ProjectChrome {
         layout: &'static str,
         repo: Option<RepoView>,
     ) -> Self {
-        let has = |action: &str| signed_in && project.actions.iter().any(|a| a == action);
+        let has = |action: &str| project_grants(project, signed_in, action);
         let (role, role_tone) = if has("admin") {
             (Some("admin"), "ok")
         } else if has("decide") {

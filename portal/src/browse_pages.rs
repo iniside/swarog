@@ -250,6 +250,8 @@ pub(crate) struct Opened<'a> {
     pub(crate) project: Option<Project>,
     /// The revision a Files tab page reads in place of the branch's head (`?rev=`, [`open_files`]); none on the head.
     pinned: Option<Pinned>,
+    /// The page was opened with a session: the caller's project actions count ([`RepoView::link_project`]).
+    signed_in: bool,
 }
 
 /// A revision a Files tab page is pinned to: the signature its tree requests name and the number it is shown by.
@@ -395,6 +397,7 @@ async fn open_reading<'a>(
         merge_requests,
         project,
         pinned: None,
+        signed_in: session.is_some(),
     };
     Ok((opened, read))
 }
@@ -578,9 +581,8 @@ impl Opened<'_> {
     pub(crate) fn view(&self, portal: &Portal) -> RepoView {
         let mut view = RepoView::new(&self.listed, &self.branches, &portal.config.clone_host);
         view.merge_requests = self.merge_requests;
-        if self.project.is_some() {
-            view.tracker_issues = Some(format!("{}/issues", view.href));
-            view.tracker_docs = Some(format!("{}/docs", view.href));
+        if let Some(project) = &self.project {
+            view.link_project(project, self.signed_in);
         }
         view.device = format!("{}/device", portal.config.issuer.as_str().trim_end_matches('/'));
         if !self.on_default() {
