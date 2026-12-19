@@ -9,7 +9,7 @@
 //!
 //! Schedules are DATA, not code: the target way to add one is a runtime INSERT into
 //! `scheduler.schedules`, not an edit here. The migration seeds only the
-//! built-in rows (the `*-prune` schedules at 86400s, `user-purge` at 300s).
+//! built-in rows (the `*-prune` schedules at 86400s, `tracker-dedupe` at 3600s, `user-purge` at 300s).
 //!
 //! ## Exactly-once across replicas (the concurrency dance in [`fire`])
 //! Every horizontal replica scans the same `scheduler.schedules`, so two could see the
@@ -190,6 +190,9 @@ INSERT INTO scheduler.schedules (name, interval_seconds)
 	ON CONFLICT (name) DO NOTHING;
 INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('lorehub-events-prune', 86400)
+	ON CONFLICT (name) DO NOTHING;
+INSERT INTO scheduler.schedules (name, interval_seconds)
+	VALUES ('tracker-dedupe', 3600)
 	ON CONFLICT (name) DO NOTHING;
 INSERT INTO scheduler.schedules (name, interval_seconds)
 	VALUES ('user-purge', 300)

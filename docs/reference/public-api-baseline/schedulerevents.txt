@@ -8,6 +8,7 @@ pub const schedulerevents::schedule_names::LOREHUB_EVENTS_PRUNE: &str
 pub const schedulerevents::schedule_names::MAIL_PRUNE: &str
 pub const schedulerevents::schedule_names::NOTIFICATIONS_PRUNE: &str
 pub const schedulerevents::schedule_names::SESSIONS_PRUNE: &str
+pub const schedulerevents::schedule_names::TRACKER_DEDUPE: &str
 pub const schedulerevents::schedule_names::USER_PURGE: &str
 pub struct schedulerevents::Fired
 pub schedulerevents::Fired::name: alloc::string::String

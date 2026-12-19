@@ -78,6 +78,10 @@ pub mod schedule_names {
     /// The daily cadence on which `lorehub` deletes `lorehub.events` rows older than 90 days. The
     /// scheduler seeds this schedule (86400s); lorehub reacts to `scheduler.fired{name}` matching it.
     pub const LOREHUB_EVENTS_PRUNE: &str = "lorehub-events-prune";
+    /// The hourly cadence on which `tracker` scans, within a time budget, the projects whose last duplicate scan
+    /// is a week old. The scheduler seeds this schedule (3600s); tracker reacts to `scheduler.fired{name}`
+    /// matching it.
+    pub const TRACKER_DEDUPE: &str = "tracker-dedupe";
     /// The cadence on which EVERY module holding `<schema>.purged_users` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain

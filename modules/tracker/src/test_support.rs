@@ -520,6 +520,26 @@ pub(crate) async fn fixture() -> Fixture {
     }
 }
 
+impl Fixture {
+    /// The fixture with ops on a pipe whose lock and statement waits outlast `lock_waiter_for`'s
+    /// window, for a test that holds a row until ops wait behind it: `testdb::test_pipe`'s 250 ms lock timeout ends a
+    /// wait before the waiter sees it.
+    pub(crate) fn patient(mut self) -> Self {
+        let config = pgpipe::Config {
+            clients: 2,
+            tx_connections: 2,
+            connect_timeout: std::time::Duration::from_secs(10),
+            tx_wait_timeout: std::time::Duration::from_secs(10),
+            lock_timeout: std::time::Duration::from_secs(90),
+            statement_timeout: std::time::Duration::from_secs(90),
+        };
+        let pipe = Pipe::new(&testdb::dsn(), config).expect("the test DSN builds a pipe");
+        self.projects.pipe = pipe.clone();
+        self.pipe = pipe;
+        self
+    }
+}
+
 pub(crate) fn who(user: &str) -> Identity {
     Identity::user(user)
 }

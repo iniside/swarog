@@ -97,7 +97,7 @@ async fn a_milestone_of_another_project_a_closed_one_and_no_change_are_refused()
 
 #[tokio::test]
 async fn a_delete_racing_a_move_off_its_milestone_ends_without_deadlock() {
-    let f = fixture().await;
+    let f = fixture().await.patient();
     let pool = pool().await;
     let p = f.create(ALICE, "SWG", false).await.unwrap().id;
     let gone = f.new_milestone(ALICE, &p, "Gone").await.unwrap();

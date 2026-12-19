@@ -5,6 +5,7 @@ use crate::claim_schema::CLAIM_DDL;
 use crate::close_schema::CLOSE_DDL;
 use crate::commit_schema::COMMIT_DDL;
 use crate::decision_schema::DECISION_DDL;
+use crate::dedupe_schema::DEDUPE_DDL;
 use crate::document_schema::{DOCUMENT_DDL, DOCUMENT_SEED_DDL, DOCUMENT_STATUS_DDL};
 use crate::document_store::DOCUMENT_STORE_DDL;
 use crate::item_schema::ITEM_DDL;
@@ -348,6 +349,7 @@ pub(crate) async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
         .sql(MILESTONE_ITEM_DDL)
         .sql(MILESTONE_WRITE_DDL)
         .sql(MILESTONE_READ_DDL)
+        .sql(DEDUPE_DDL)
         .index(
             "tracker.milestones_project_title_idx",
             "CREATE UNIQUE INDEX milestones_project_title_idx ON tracker.milestones (project_id, lower(title))",

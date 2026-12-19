@@ -1,0 +1,222 @@
+//! The duplicate pair ops of `trackerapi::Items`: `duplicate_pairs` pages a project's pending pairs, `resolve_pair`
+//! dismisses a pending pair or puts it off to the project's next scan. Both need `admin` on the project, the arguments
+//! checked before any I/O, then one statement (`dedupe_schema.rs`).
+
+use authzapi::Principal;
+use opsapi::Error;
+use pgpipe::tokio_postgres::types::Type;
+use pgpipe::tokio_postgres::Row;
+use trackerapi::{
+    DuplicatePair, DuplicatePairs, ItemSummary, CLOSED_STATES, PAIR_DISMISSED, PAIR_LATER, RESOLVE_ACTIONS,
+    RESOLVE_DISMISS, RESOLVE_LATER,
+};
+
+use crate::dedupe::SCAN_EVERY_DAYS;
+use crate::items::{check_handles, check_model, id_of, purged, shown};
+use crate::query::page_limit;
+use crate::service::{internal, is_uuid, Projects, MALFORMED_CURSOR};
+
+pub(crate) const UNKNOWN_PAIR: &str = "tracker: unknown duplicate pair";
+pub(crate) const MALFORMED_PAIR: &str = "pair: not a pair id";
+
+const PAIR_COLUMNS: &str = "out_id, out_project, out_similarity, out_state, out_resolved_by, out_found_at, \
+                            out_lower_key, out_lower_id, out_lower_title, out_lower_state, out_lower_version, \
+                            out_higher_key, out_higher_id, out_higher_title, out_higher_state, out_higher_version";
+
+/// The arguments of [`trackerapi::Items::resolve_pair`] after the identity.
+pub(crate) struct ResolvePair {
+    pub(crate) project: String,
+    pub(crate) pair: String,
+    pub(crate) action: String,
+    pub(crate) on_behalf_of: String,
+    pub(crate) model: String,
+}
+
+fn summary_at(row: &Row, at: usize) -> ItemSummary {
+    ItemSummary {
+        key: row.get(at),
+        id: Some(row.get(at + 1)),
+        title: Some(row.get(at + 2)),
+        state: Some(row.get(at + 3)),
+        version: Some(row.get(at + 4)),
+        ..ItemSummary::default()
+    }
+}
+
+/// The pair in the `tracker.pair_columns` columns of `row` from `at` on, its `resolved_by` left empty, and the id of
+/// the user who resolved it.
+fn pair_at(row: &Row, at: usize) -> (DuplicatePair, Option<String>) {
+    let pair = DuplicatePair {
+        id: row.get(at),
+        project: row.get(at + 1),
+        similarity: row.get(at + 2),
+        state: row.get(at + 3),
+        resolved_by: String::new(),
+        found_at: row.get(at + 5),
+        lower: summary_at(row, at + 6),
+        higher: summary_at(row, at + 11),
+    };
+    (pair, row.get(at + 4))
+}
+
+fn encode_cursor(pair: &DuplicatePair) -> String {
+    format!("{}:{}", pair.similarity, pair.id)
+}
+
+/// `similarity:id` of the last pair of the page before; `None` for an empty cursor.
+fn decode_cursor(cursor: &str) -> Result<Option<(f32, String)>, Error> {
+    if cursor.is_empty() {
+        return Ok(None);
+    }
+    let malformed = || Error::invalid(MALFORMED_CURSOR);
+    let (similarity, id) = cursor.split_once(':').ok_or_else(malformed)?;
+    if similarity.len() > 16 || !is_uuid(id) {
+        return Err(malformed());
+    }
+    let similarity: f32 = similarity.parse().map_err(|_| malformed())?;
+    if !(0.0..=1.0).contains(&similarity) {
+        return Err(malformed());
+    }
+    Ok(Some((similarity, id.to_owned())))
+}
+
+impl Projects {
+    pub(crate) async fn pairs_page(
+        &self,
+        caller: Principal,
+        project: String,
+        cursor: String,
+        limit: i64,
+    ) -> Result<DuplicatePairs, Error> {
+        let after = decode_cursor(&cursor)?;
+        let limit = page_limit(limit)?;
+        let (row, _) = self.administered(&caller, &project).await?;
+        let (after_similarity, after_id) = match after {
+            Some((similarity, id)) => (Some(similarity), id),
+            None => (None, String::new()),
+        };
+        let sql = format!(
+            "SELECT out_last_scan, out_next_scan, {PAIR_COLUMNS} FROM tracker.duplicate_pairs_page($1::uuid, \
+             $2::text[], make_interval(days => $3), $4::real, NULLIF($5, '')::uuid, $6)"
+        );
+        let closed = CLOSED_STATES.to_vec();
+        let fetch = (limit + 1) as i32;
+        let rows = self
+            .pipe
+            .query(
+                &sql,
+                &[
+                    (&row.id, Type::TEXT),
+                    (&closed, Type::TEXT_ARRAY),
+                    (&SCAN_EVERY_DAYS, Type::INT4),
+                    (&after_similarity, Type::FLOAT4),
+                    (&after_id, Type::TEXT),
+                    (&fetch, Type::INT4),
+                ],
+            )
+            .await
+            .map_err(internal)?;
+        let first = rows
+            .first()
+            .ok_or_else(|| Error::internal("tracker: the duplicate pair page answered no row"))?;
+        let last_scan: Option<String> = first.get(0);
+        let next_scan: String = first.get(1);
+        let mut pairs: Vec<DuplicatePair> = rows
+            .iter()
+            .filter(|r| r.get::<_, Option<String>>(2).is_some())
+            .map(|r| pair_at(r, 2).0)
+            .collect();
+        let next = if pairs.len() as i64 > limit {
+            pairs.truncate(limit as usize);
+            pairs.last().map(encode_cursor).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        Ok(DuplicatePairs {
+            pairs,
+            last_scan: last_scan.unwrap_or_default(),
+            next_scan,
+            next,
+        })
+    }
+
+    pub(crate) async fn pair_resolve(&self, caller: Principal, resolve: ResolvePair) -> Result<DuplicatePair, Error> {
+        let state = match resolve.action.as_str() {
+            RESOLVE_DISMISS => PAIR_DISMISSED,
+            RESOLVE_LATER => PAIR_LATER,
+            _ => {
+                return Err(Error::invalid(format!(
+                    "action: one of {}",
+                    RESOLVE_ACTIONS.join(", ")
+                )))
+            }
+        };
+        if !is_uuid(&resolve.pair) {
+            return Err(Error::invalid(MALFORMED_PAIR));
+        }
+        check_model(&resolve.model)?;
+        check_handles(&[("on_behalf_of", &resolve.on_behalf_of)])?;
+        let (row, _) = self.administered(&caller, &resolve.project).await?;
+        // As every tracker write: an agent acts only for its owner (AGENT_FOR_OWNER), and the pair records both.
+        let on_behalf_of = id_of(
+            &self
+                .effective_member("on_behalf_of", &row.id, &caller, resolve.on_behalf_of)
+                .await?,
+        );
+        let sql = format!(
+            "SELECT out_status, out_detail, {PAIR_COLUMNS} \
+             FROM tracker.resolve_pair($1::uuid, $2::uuid, $3, $4::uuid, NULLIF($5, '')::uuid, $6)"
+        );
+        let found = self
+            .pipe
+            .query_one(
+                &sql,
+                &[
+                    (&row.id, Type::TEXT),
+                    (&resolve.pair, Type::TEXT),
+                    (&state, Type::TEXT),
+                    (&caller.id, Type::TEXT),
+                    (&on_behalf_of, Type::TEXT),
+                    (&resolve.model, Type::TEXT),
+                ],
+            )
+            .await
+            .map_err(internal)?;
+        let status: String = found.get(0);
+        let detail: Option<String> = found.get(1);
+        match status.as_str() {
+            "ok" => {}
+            "purged" => {
+                return Err(purged(
+                    &detail.unwrap_or_default(),
+                    &caller,
+                    &[("on_behalf_of", &on_behalf_of)],
+                ))
+            }
+            "gone" => return Err(Error::not_found(UNKNOWN_PAIR)),
+            "state" => {
+                return Err(Error::conflict(format!(
+                    "pair: the pair is {}, not pending",
+                    detail.unwrap_or_default()
+                )))
+            }
+            _ => {
+                tracing::error!(status = %status, "tracker: a pair resolve answered an unknown status");
+                return Err(Error::internal(format!("tracker: a pair resolve answered {status}")));
+            }
+        }
+        let (mut pair, resolved_by) = pair_at(&found, 2);
+        let handles = self.handles(resolved_by.iter().cloned().collect()).await?;
+        pair.resolved_by = shown(&handles, &resolved_by);
+        tracing::info!(
+            project = %row.id,
+            by = %caller.id,
+            on_behalf_of = %on_behalf_of,
+            model = %resolve.model,
+            pair = %pair.id,
+            state = %pair.state,
+            "tracker: duplicate pair resolved"
+        );
+        Ok(pair)
+    }
+}

@@ -13,6 +13,7 @@ use trackerapi::{
 
 use crate::commits::CommitFilter;
 use crate::decisions::{DocumentDecision, ListDecisions, RecordDecision};
+use crate::dedupe_pairs::ResolvePair;
 use crate::document_reads::ListDocuments;
 use crate::document_status::SetDocumentStatus;
 use crate::documents::SyncDocument;
@@ -50,29 +51,36 @@ impl Items for Projects {
         self.item_milestone_set(user(&identity)?, set).await
     }
 
-    // Placeholder bodies of the F2 item ops: steps 6 and 7 (SWG-348, SWG-349) replace them.
-
     async fn duplicate_pairs(
         &self,
-        _identity: Identity,
-        _project: String,
-        _cursor: String,
-        _limit: i64,
+        identity: Identity,
+        project: String,
+        cursor: String,
+        limit: i64,
     ) -> Result<trackerapi::DuplicatePairs, Error> {
-        Err(f2_pending())
+        self.pairs_page(user(&identity)?, project, cursor, limit).await
     }
 
     async fn resolve_pair(
         &self,
-        _identity: Identity,
-        _project: String,
-        _pair: String,
-        _action: String,
-        _on_behalf_of: String,
-        _model: String,
+        identity: Identity,
+        project: String,
+        pair: String,
+        action: String,
+        on_behalf_of: String,
+        model: String,
     ) -> Result<trackerapi::DuplicatePair, Error> {
-        Err(f2_pending())
+        let resolve = ResolvePair {
+            project,
+            pair,
+            action,
+            on_behalf_of,
+            model,
+        };
+        self.pair_resolve(user(&identity)?, resolve).await
     }
+
+    // The placeholder body of the F2 merge op: step 7 (SWG-349) replaces it.
 
     async fn merge_items(
         &self,

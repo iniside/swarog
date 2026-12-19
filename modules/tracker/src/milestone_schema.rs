@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS tracker.duplicate_pairs (
     state       text        NOT NULL DEFAULT 'pending'
                             CONSTRAINT duplicate_pairs_state_check CHECK (state IN ('pending', 'dismissed', 'later', 'merged')),
     resolved_by uuid,
+    on_behalf_of uuid,
+    on_behalf_of_deleted boolean NOT NULL DEFAULT false,
+    model       text,
     resolved_at timestamptz,
     found_at    timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT duplicate_pairs_distinct_check CHECK (lower_item <> higher_item),

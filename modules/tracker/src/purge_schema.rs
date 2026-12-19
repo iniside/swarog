@@ -59,7 +59,8 @@ LANGUAGE sql IMMUTABLE AS $$
            (32, 'milestones', 'created_by', 'clear-row'),
            (33, 'milestone_history', 'actor', 'clear-row'),
            (34, 'milestone_history', 'on_behalf_of', 'clear-row-deleted'),
-           (35, 'duplicate_pairs', 'resolved_by', 'clear-row')
+           (35, 'duplicate_pairs', 'resolved_by', 'clear-row'),
+           (36, 'duplicate_pairs', 'on_behalf_of', 'clear-row-deleted')
 $$;
 
 -- The rows of an entry holding a user of $1 (uuid[]), $2 the same users as text[].

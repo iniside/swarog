@@ -277,7 +277,7 @@ async fn a_title_the_project_holds_is_invalid_case_insensitively() {
 
 #[tokio::test]
 async fn the_cap_holds_under_concurrent_creates() {
-    let f = fixture().await;
+    let f = fixture().await.patient();
     let pool = pool().await;
     let p = f.create(ALICE, "SWG", false).await.unwrap().id;
     fill(&pool, &p, MAX_MILESTONES_PER_PROJECT - 1).await;
