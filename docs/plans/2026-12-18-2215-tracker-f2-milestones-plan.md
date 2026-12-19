@@ -194,6 +194,7 @@ version and writes `{"milestone":[old,new]}` history. Tests: one milestone per i
 milestone of another project is NotFound, a closed one Invalid, delete of a milestone concurrent with a set on one of
 its items ends without deadlock, history row, `item_links` not listing the edge.
 Verification: `cargo test -p tracker`.
+Owner, 2026-12-19: an item's milestone history keeps the title as well as the id, so it still reads after the milestone is deleted. Every item history row this plan writes for a milestone change carries both (one shape for set, move, clear and the `milestone-deleted` row of step 3's `tracker.delete_milestone`, which this step updates); the history reader shows the title. Test: delete a milestone, then the item's history still shows its title.
 
 ### Step 5b (SWG-347): Milestone filter and column on the Items list [core-implementer, sonnet, medium]
 
