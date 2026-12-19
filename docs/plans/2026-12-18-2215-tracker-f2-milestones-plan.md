@@ -248,7 +248,7 @@ Owner, 2026-12-19 (step 7 review, merge request !137): a closed milestone stays 
 (a) `scripts/lib/portal.sh` (`SWAROG_PORTAL_API_POLICY`: every new op, public twins included), `scripts/lib/tracker.sh`
 (`SWAROG_TRACKER_API_POLICY`: every new `auth="user"` op, which `tools/apikeysctl/src/tests.rs:368-380` requires to equal
 the user ops of `User` and `Items`), `tools/conformance/src/policy.rs` (an entry per new input field, caps from step 1),
-`opscatalog/src/generated.rs` (regenerated). No apikeysctl test changes: it reads the two traits (D11).
+`opscatalog/src/generated.rs` (regenerated). The apikeysctl agent-role deny lists (`the_agent_role_policies_name_only_the_ops_each_role_may_call`) gain the new user ops: it reads the two traits (D11).
 (b) After steps 1 to 7 (the op set is final). (c) No golden is blessed here (step 16). Verification: `cargo test -p
 apikeysctl -p conformance -p opscatalog` (the input golden stays red until step 16, as planned).
 
@@ -260,6 +260,7 @@ apikeysctl -p conformance -p opscatalog` (the input golden stays red until step 
 `policy_tests.rs` checks `tracker::ROUTES` (`:194`), so ROUTES entries are enough. (b) After step 8 (policy names). (c) The fake keeps milestones, links and pairs in memory and answers the
 same Conflict/Forbidden/NotFound as the module. Verification: `cargo test -p portal` (gateway and policy tests).
 Also, from the step 5b review (merge request !135): the portal fake keeps its own copy of the Items query rules (`portal/src/fake_gateway/tracker_ops.rs`, the query parse and the field match); teach it `milestone:` (title, case-insensitive), `has:milestone`/`no:milestone` and double-quoted values after a `:`, as `modules/tracker/src/query.rs` `split_tokens` now does.
+Also, from the step 8 review (merge request !138): the 12 `ROUTES` entries in `portal/src/gateway/tracker.rs` already exist (step 8 needed them); do not add them again: update `gateway::tracker::tests::every_route_in_table_is_called_with_expected_auth_and_headers` (`portal/src/gateway/tracker_tests.rs`, 59 routes become 71) and call all 12 new routes there. And fix the wording in `tools/conformance/src/policy.rs`: the `milestone` rows of getMilestone, publicMilestone and setItemMilestone cite `check_target` but those ops check the uuid inline; the createMilestone title row says "at most" but the check is 1 to 255 bytes.
 
 ### Step 10 (SWG-352): Repository layout without the tracker sub-head [mockup-implementer, sonnet, medium]
 
