@@ -7,7 +7,7 @@ Status: decisions from a discussion with the owner. Nothing is planned or built 
 
 ## Decided
 
-1. **One shared commerce model** serves both a physical-goods shop (slippers) and in-game DLC and
+1. **One shared commerce model** serves both a physical-goods shop and in-game DLC and
    microtransactions:
    - **Product / SKU**: what is sold, with a fulfillment kind (`item`, `currency`, `entitlement`, `physical`)
      and its data.
@@ -21,8 +21,9 @@ Status: decisions from a discussion with the owner. Nothing is planned or built 
    intermediary (Stripe, PayU, Przelewy24, Tpay, PayPal, Adyen, or a merchant of record such as Paddle) or a
    bank's own API where it has one. Payment always happens on the provider's page (hosted checkout, redirect,
    BLIK, widget); we never touch card data.
-3. **The slipper shop is a demo, not a real business**, but a demo shown to someone must look and work like a
-   real shop from start to finish:
+3. **The physical-goods shop is a demo, not a real business, and its catalog is arbitrary**: no fixed product
+   (an early example used slippers; it means nothing). With an ERP connected, the demo sells whatever the ERP's
+   sample data holds. A demo shown to someone must look and work like a real shop from start to finish:
    - a real provider in sandbox/test mode (for example Stripe test mode) on the demo host: a real payment page,
      test cards or test BLIK codes, real webhooks;
    - stock counts ("3 left", "sold out");
@@ -96,6 +97,12 @@ with integrations bolted on later.
   in admin.
 - **Without an ERP**, `store` runs its own simple stock behind the same trait.
 
+**Selection rule (owner, 2026-12-19):** the first adapter must be demonstrable at once: free, or with a free
+demo that ships sample data. That proposes **Odoo Community 19, self-hosted in Docker**, adapter on the JSON-2 API
+(new in 19; XML-RPC/JSON-RPC are deprecated, removal reported postponed to about Odoo 22), with **ERPNext** as the
+fallback. Not Odoo Online: its external API is reported to need the top (Custom) plan. Unverified, check first when
+planning: the demo-data option on the official Docker image and the JSON-2 scope in Community.
+
 Candidates, from our knowledge and not yet checked against current vendor docs:
 
 | System | API access | For the demo |
@@ -108,7 +115,7 @@ Candidates, from our knowledge and not yet checked against current vendor docs:
 | Comarch Optima/XL, Symfonia, enova365, Subiekt | mostly Windows, SDK/COM or paid add-ons (e.g. Sfera for Subiekt), usually done through vendor partners | effectively closed |
 | BaseLinker | open token API, common in Polish e-commerce | not an ERP but an order/stock hub; good demo value |
 
-**Demo scenario:** Odoo in Docker on the demo host next to Swarog. Change the slipper stock in Odoo and the shop
+**Demo scenario:** Odoo in Docker on the demo host next to Swarog. Load Odoo's demo data; change a product's stock in Odoo and the shop
 shows the new count; a customer buys; a sales order appears in Odoo and its stock drops; mark it shipped in Odoo
 and the customer sees "shipped".
 
@@ -124,7 +131,7 @@ and the customer sees "shipped".
 
 ## Open questions for the owner
 
-- Which ERP adapter comes first (Odoo proposed) and where it sits in the order of work.
+- Which ERP adapter comes first (Odoo Community proposed, see ERP integration) and where it sits in the order of work.
 
 - Which intermediary to start with (Stripe has the best test mode and supports BLIK; PayU or Przelewy24 are the
   local options).
