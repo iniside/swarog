@@ -34,6 +34,21 @@ Status: decisions from a discussion with the owner. Nothing is planned or built 
 4. **DLC** goes through the same purchase flow; after payment an entitlement appears and shows as owned. It is
    shown in the same web storefront or the `demoseed` client simulator (the C# client stays out of scope).
 
+## Decided 2026-12-19
+
+5. **Real-world shop first, in-game store second.** The first plan covers the modules of the physical-goods shop
+   with an ERP; in-game fulfillment (wallet currency packs, inventory items, entitlements) comes after.
+6. **Compositions, not one fixed set.** `store` is the shared core; a real-world shop deployment composes it with
+   the ERP integration, `shipping` and a payment intermediary, a game deployment with `wallet`, `inventory` and
+   later `entitlements`. Each module contributes its own admin pages, so the portal shows only what the
+   composition holds; no admin section is decided up front.
+7. **ERP integration is its own module**, not an adapter trait inside `store`: a game composition leaves it out,
+   and `store` does not know whether an ERP exists. (This replaces the "Same pattern as payments" line below.)
+8. **Order of work for the real-world shop:** `store` core with the `fake` checkout, then the ERP module with
+   Odoo (demo on the fake checkout), then a real intermediary in test mode before the demo is shown to anyone.
+9. **Item destination is per product** (in-game, second): a product grants to the user (account-wide) or to a
+   character; a character item arrives as a delivery the player claims onto a character in the game.
+
 ## Proposed, not yet approved
 
 ### Seams
@@ -87,8 +102,8 @@ intermediary in sandbox mode.
 the actual job. So the store is designed around external systems from the start, not as a self-contained shop
 with integrations bolted on later.
 
-- **Same pattern as payments:** one ERP adapter trait with implementations (`fake` for tests and split-proof,
-  then real ones). `store` itself does not change per ERP.
+- **Superseded by Decided 7:** ~~Same pattern as payments: one ERP adapter trait with implementations (`fake` for tests and split-proof,
+  then real ones). `store` itself does not change per ERP.~~
 - **With an ERP connected, the ERP is the source of truth** for products and stock: they reach `store` as a
   projection (polling through `scheduler`, webhooks where the ERP has them). Reservations at order time stay in
   `store`.
@@ -130,8 +145,6 @@ and the customer sees "shipped".
 - Receipt validation needs outbound HTTP with operator secrets.
 
 ## Open questions for the owner
-
-- Which ERP adapter comes first (Odoo Community proposed, see ERP integration) and where it sits in the order of work.
 
 - Which intermediary to start with (Stripe has the best test mode and supports BLIK; PayU or Przelewy24 are the
   local options).
