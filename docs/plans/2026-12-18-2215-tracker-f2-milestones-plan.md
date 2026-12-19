@@ -195,6 +195,7 @@ milestone of another project is NotFound, a closed one Invalid, delete of a mile
 its items ends without deadlock, history row, `item_links` not listing the edge.
 Verification: `cargo test -p tracker`.
 Owner, 2026-12-19: an item's milestone history keeps the title as well as the id, so it still reads after the milestone is deleted. Every item history row this plan writes for a milestone change carries both (one shape for set, move, clear and the `milestone-deleted` row of step 3's `tracker.delete_milestone`, which this step updates); the history reader shows the title. Test: delete a milestone, then the item's history still shows its title.
+Also, from the step 4 review (merge request !133): (1) `modules/tracker/src/milestones.rs` milestone activity renders area changes of items from other readable projects with the milestone project's area names, so they show a raw uuid; resolve each row's areas from its own project, and pass the read scope `milestone_detail` already holds instead of calling `read_scope_to` again; (2) a test for `unassigned_open` in `milestone_store.rs` with an in-progress or blocked item and an obsolete item on no milestone (the count is every state except done, obsolete and duplicate); (3) the `trackerapi` milestones doc on top items says "then by key number", the SQL orders by project key, then number: make the doc say so.
 
 ### Step 5b (SWG-347): Milestone filter and column on the Items list [core-implementer, sonnet, medium]
 
