@@ -292,6 +292,7 @@ filter, grouped by state as the mockup; linked plans and activity from `getMiles
 title taken, Conflict banner). Delete is a plain POST form, as the mockup (`repo-milestone.html:167`).
 Mockups: `repo-milestone.html`, `repo-milestone-new.html`. Verification: `cargo test -p portal`.
 Also, from the step 9 review (merge request !139): in `portal/src/fake_gateway/tracker_milestone_ops.rs`, `milestone_rows` checks item readability with `readable_item(key, false)` while `get_milestone`'s item list passes `public`; pass `public` through so the public twin's activity and plans use one scope, as the module does.
+Also, from the step 11 review (merge request !141): (1) the Roadmap's "closed <date>" note (`portal/src/tracker_roadmap_view.rs`) uses `updated_at`, which an edit of a closed milestone moves (`tracker.edit_milestone` accepts edits to a closed milestone); the contract has no close time, so show "closed" without a date on the Roadmap and on the milestone page; (2) `days_from_civil` in `tracker_roadmap_view.rs` repeats the calendar maths inline in `rfc3339_ms` (`portal/src/pages.rs`): keep one `pub(crate)` function next to `civil` in `portal/src/pages_history.rs` and use it in both.
 
 ### Step 13 (SWG-355): Milestone on the Items list and the issue page [mockup-implementer, sonnet, medium]
 
