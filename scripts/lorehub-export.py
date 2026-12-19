@@ -84,6 +84,7 @@ OVERLAY_MAP = {
     "README.md": "README.md",
     "Dockerfile": "Dockerfile",
     "compose.yaml": "compose.yaml",
+    "lore-docker.toml.example": "lore-docker.toml.example",
     "docker.yml": ".github/workflows/docker.yml",
 }
 

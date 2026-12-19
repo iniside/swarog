@@ -38,8 +38,16 @@ At the end, the script prints the exact `[server.auth]` snippet to paste into yo
 Prebuilt images are published to GitHub Container Registry (`ghcr.io/iniside/lorehub-server` and `ghcr.io/iniside/lorehub-portal`), or you can build locally with `docker compose build`:
 
 ```bash
-cp .env.example .env   # or set required env vars
+cp .env.example .env
+# Fill in LOREHUB_DB_PASSWORD and ACCOUNTS_SIGNING_KEK (openssl rand -base64 32)
 docker compose up -d
+```
+
+To also run the official `loreserver` container (`ghcr.io/epicgames/lore/loreserver:latest`) in the same Compose stack, copy `lore-docker.toml.example` to `lore-docker.toml` and enable the `loreserver` profile:
+
+```bash
+cp lore-docker.toml.example lore-docker.toml
+docker compose --profile loreserver up -d
 ```
 
 ## Documentation

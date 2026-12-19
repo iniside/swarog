@@ -1,0 +1,30 @@
+# Copy to lore-docker.toml when running the bundled loreserver profile:
+#   docker compose --profile loreserver up -d
+#
+# Replace <LORE_CLI_CLIENT_ID> with the public OIDC client id created via:
+#   docker compose run --rm --no-deps --entrypoint /usr/local/bin/accountsctl server \
+#     create-client --audience lore-cli --name "Lore CLI" --public \
+#     --grant urn:ietf:params:oauth:grant-type:device_code \
+#     --grant refresh_token \
+#     --grant urn:ietf:params:oauth:grant-type:token-exchange \
+#     --scope offline_access --root-domain server --root-domain loreserver
+
+[immutable_store.local]
+path = "/data"
+
+[mutable_store.local]
+path = "/data"
+
+[environment.endpoint]
+user_url = "http://server:8080"
+
+[server.auth]
+jwt_issuer = ["http://server:8080/accounts/oidc"]
+jwt_audience = ["http://server:8080/lore", "lore-cli"]
+jwt_typ = ["at+jwt"]
+resource_claim = "resources"
+
+[server.auth.oidc]
+client_id = "<LORE_CLI_CLIENT_ID>"
+scopes = []
+resource_template = "http://server:8080/lore/repo/{id}"

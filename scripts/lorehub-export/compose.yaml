@@ -55,6 +55,26 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Optional bundled loreserver (enabled with `docker compose --profile loreserver up -d`).
+  # Copy lore-docker.toml.example to lore-docker.toml and fill in the Lore CLI OIDC client_id.
+  loreserver:
+    profiles: [loreserver]
+    image: ${LORESERVER_IMAGE:-ghcr.io/epicgames/lore/loreserver:latest}
+    environment:
+      - LORE_CONFIG_PATH=/etc/lore/config
+      - LORE_ENV=docker
+      - RUST_LOG=${LORESERVER_LOG:-info}
+    volumes:
+      - loredata:/data
+      - ./lore-docker.toml:/etc/lore/config/docker.toml:ro
+    ports:
+      - "${LOREHUB_BIND:-127.0.0.1}:${LORESERVER_GRPC_PORT:-41337}:41337/tcp"
+      - "${LOREHUB_BIND:-127.0.0.1}:${LORESERVER_GRPC_PORT:-41337}:41337/udp"
+      - "${LOREHUB_BIND:-127.0.0.1}:${LORESERVER_HTTP_PORT:-41339}:41339/tcp"
+    depends_on:
+      - server
+    restart: unless-stopped
+
   portal:
     image: ${LOREHUB_PORTAL_IMAGE:-ghcr.io/iniside/lorehub-portal:latest}
     build:
@@ -90,3 +110,4 @@ services:
 volumes:
   pgdata:
   acme:
+  loredata:
