@@ -8,7 +8,7 @@ use opsapi::{Error, Identity};
 use storeapi::CheckoutSession;
 use storeevents::RefundReason;
 
-use crate::orders::VerifiedPayment;
+use crate::orders::{VerifiedPayment, CHECKOUT_TTL};
 use crate::service::{caller, internal, Service};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,7 +118,16 @@ pub trait PaymentProvider: Send + Sync {
     async fn refund(&self, request: &RefundRequest) -> Result<String, ProviderError>;
 
     async fn status(&self, query: &StatusQuery) -> Result<PaymentStatus, ProviderError>;
+
+    /// The ids of the order's open checkout sessions; `Ok(None)` when the provider cannot list them.
+    async fn open_checkouts(&self, _order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {
+        Ok(None)
+    }
 }
+
+/// How long a taken-over provider's own `create_checkout` may still be running before reconciliation lists
+/// the order's sessions there.
+pub(crate) const TAKEOVER_GRACE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct Providers {
@@ -146,9 +155,24 @@ pub(crate) fn provider_error(e: ProviderError) -> Error {
 }
 
 const BEGIN_ORDER_SQL: &str = "\
-SELECT user_id, state, currency, total, expires_at > now(), extract(epoch FROM expires_at)::float8, \
+SELECT user_id, state, currency, total, expires_at > now(), \
        to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
   FROM store.orders WHERE id = $1 FOR UPDATE";
+
+const MOVE_EXPIRY_SQL: &str = "\
+WITH o AS ( \
+  UPDATE store.orders SET expires_at = now() + make_interval(secs => $2), updated_at = now() \
+   WHERE id = $1 RETURNING expires_at \
+), r AS ( \
+  UPDATE store.reservations SET expires_at = (SELECT expires_at FROM o) WHERE hold_id = $1 \
+) \
+SELECT extract(epoch FROM expires_at)::float8, \
+       to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM o";
+
+const RECORD_TAKEOVER_SQL: &str = "\
+INSERT INTO store.session_takeovers (order_id, provider, next_attempt_at) \
+VALUES ($1, $2, now() + make_interval(secs => $3)) \
+ON CONFLICT (order_id, provider) DO UPDATE SET next_attempt_at = EXCLUDED.next_attempt_at, attempts = 0";
 
 const RECORD_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirect_url = COALESCE(redirect_url, $4) \
@@ -157,7 +181,7 @@ UPDATE store.payment_sessions SET session_id = COALESCE(session_id, $3), redirec
 const TAKE_SESSION_SQL: &str = "\
 UPDATE store.payment_sessions SET provider = $2 WHERE order_id = $1 AND session_id IS NULL";
 
-type BeginRow = (String, String, String, i64, bool, f64, String);
+type BeginRow = (String, String, String, i64, bool, String);
 
 impl Service {
     pub fn add_provider(&self, provider: Arc<dyn PaymentProvider>) -> Result<(), Error> {
@@ -191,7 +215,7 @@ impl Service {
             .fetch_optional(&mut *tx)
             .await
             .map_err(internal)?;
-        let Some((owner, state, currency, total, open, expires_epoch, expires_at)) = row else {
+        let Some((owner, state, currency, total, open, expires_at)) = row else {
             return Err(Error::not_found("no such order"));
         };
         if owner != user {
@@ -210,7 +234,7 @@ impl Service {
             Some((other, Some(_), _)) if other != provider => {
                 return Err(Error::conflict(format!("the order has a checkout open at {other}")));
             }
-            Some((_, None, _)) => {
+            Some((other, None, _)) => {
                 let taken = sqlx::query(TAKE_SESSION_SQL)
                     .bind(&order_id)
                     .bind(&provider)
@@ -220,6 +244,15 @@ impl Service {
                     .rows_affected();
                 if taken != 1 {
                     return Err(Error::conflict("the order's checkout is being opened"));
+                }
+                if other != provider {
+                    sqlx::query(RECORD_TAKEOVER_SQL)
+                        .bind(&order_id)
+                        .bind(&other)
+                        .bind(TAKEOVER_GRACE.as_secs_f64())
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(internal)?;
                 }
             }
             Some((_, Some(_), Some(redirect_url))) => {
@@ -241,6 +274,12 @@ impl Service {
                     .map_err(internal)?;
             }
         }
+        let (expires_epoch, expires_at): (f64, String) = sqlx::query_as(MOVE_EXPIRY_SQL)
+            .bind(&order_id)
+            .bind(CHECKOUT_TTL.as_secs_f64())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal)?;
         tx.commit().await.map_err(internal)?;
         // No transaction is held across the provider call; the session row is claimed first.
         let expires = UNIX_EPOCH + Duration::from_secs_f64(expires_epoch.max(0.0));

@@ -1,8 +1,9 @@
 //! `store` — the real-world shop: catalog products keyed `(source, external_ref)` with one
 //! offer each, per-product stock levels with a feeder-monotonic `source_rev`, and stock
 //! reservations with an expiry, orders with their lines and the paid transition, payment
-//! providers behind one trait (a registry keyed by name), the `fake` provider, and the payment
-//! job outbox (refunds, checkout expiry) with its worker.
+//! providers behind one trait (a registry keyed by name), the `fake` provider, the payment
+//! job outbox (refunds, checkout expiry), the webhook ingress with its inbox, and the
+//! reconciliation worker.
 //!
 //! Available stock is `store.available(product_id)`: the level minus the live (unexpired)
 //! reservations minus the committed paid lines. A reservation takes the product row locks in product-id order inside
@@ -14,11 +15,13 @@ mod fake;
 mod fulfillment;
 mod orders;
 mod payments;
+mod reconcile;
 mod refunds;
 mod rfc3339;
 mod service;
 mod stock;
 mod sweep;
+mod webhooks;
 
 pub use fake::{FakeAction, FakeProvider, FAKE};
 pub use orders::{PaidOutcome, VerifiedPayment, CHECKOUT_TTL};
@@ -28,8 +31,9 @@ pub use payments::{
 };
 pub use refunds::{JobOutcome, ReversalOutcome, AUTO_REFUND_AFTER_ENV};
 pub use service::Service;
+pub use webhooks::WebhookOutcome;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use lifecycle::{Context, Ddl, Module};
@@ -180,6 +184,40 @@ CREATE TABLE IF NOT EXISTS store.fake_refunds (
 	CHECK ((reversal_ref IS NULL) <> (rejected IS NULL))
 );
 
+CREATE TABLE IF NOT EXISTS store.webhook_inbox (
+	provider    text        NOT NULL,
+	event_id    text        NOT NULL,
+	order_id    text,
+	received_at timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT webhook_inbox_pkey PRIMARY KEY (provider, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS store.early_reversals (
+	provider     text        NOT NULL,
+	payment_ref  text        NOT NULL,
+	reason       text        NOT NULL CHECK (reason IN ('refund', 'chargeback')),
+	order_id     text        NOT NULL REFERENCES store.orders (id),
+	reversal_ref text        NOT NULL,
+	created_at   timestamptz NOT NULL DEFAULT now(),
+	CONSTRAINT early_reversals_pkey PRIMARY KEY (provider, payment_ref, reason)
+);
+
+CREATE TABLE IF NOT EXISTS store.payment_checks (
+	order_id        text        CONSTRAINT payment_checks_pkey PRIMARY KEY REFERENCES store.orders (id),
+	provider        text        NOT NULL,
+	attempts        integer     NOT NULL DEFAULT 0,
+	generation      integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS store.session_takeovers (
+	order_id        text        NOT NULL REFERENCES store.orders (id),
+	provider        text        NOT NULL,
+	attempts        integer     NOT NULL DEFAULT 0,
+	next_attempt_at timestamptz NOT NULL,
+	CONSTRAINT session_takeovers_pkey PRIMARY KEY (order_id, provider)
+);
+
 CREATE TABLE IF NOT EXISTS store.order_lines (
 	order_id     text    NOT NULL REFERENCES store.orders (id),
 	idx          integer NOT NULL CHECK (idx >= 0),
@@ -247,7 +285,12 @@ $fn$;
 #[derive(Default)]
 pub struct StoreModule {
     svc: OnceLock<Arc<Service>>,
+    fake: OnceLock<Arc<FakeProvider>>,
+    worker: Mutex<Option<(tokio::sync::watch::Sender<bool>, tokio::task::JoinHandle<()>)>>,
 }
+
+/// The HMAC secret of the `fake` payment provider; unset or empty leaves the fake unregistered.
+pub const FAKE_SECRET_ENV: &str = "STORE_FAKE_SECRET";
 
 impl StoreModule {
     pub fn new() -> StoreModule {
@@ -278,10 +321,16 @@ impl Module for StoreModule {
             .ok_or_else(|| anyhow::anyhow!("store requires a DB pool"))?
             .clone();
         let auto_refund_after = refunds::auto_refund_after(std::env::var(AUTO_REFUND_AFTER_ENV).ok().as_deref())?;
-        let svc = Arc::new(Service::new(pool, ctx.bus().clone(), auto_refund_after));
+        let svc = Arc::new(Service::new(pool.clone(), ctx.bus().clone(), auto_refund_after));
         self.svc
             .set(svc.clone())
             .map_err(|_| anyhow::anyhow!("store.register ran twice"))?;
+        if let Some(secret) = std::env::var(FAKE_SECRET_ENV).ok().filter(|s| !s.trim().is_empty()) {
+            let fake = Arc::new(FakeProvider::new(pool, secret.trim().as_bytes(), ""));
+            fake.set_sink(Arc::new(webhooks::InProcessSink(Arc::downgrade(&svc))));
+            svc.add_provider(fake.clone()).map_err(|e| anyhow::anyhow!(e.msg))?;
+            let _ = self.fake.set(fake);
+        }
         ctx.registry()
             .provide::<dyn Storefront>(storeapi::storefront_rpc::REGISTRY_KEY, svc.clone());
         ctx.registry()
@@ -326,6 +375,18 @@ impl Module for StoreModule {
                 "store.order_attention_reason_idx",
                 "CREATE INDEX order_attention_reason_idx ON store.order_attention (reason, since)",
             )
+            .index(
+                "store.orders_payment_idx",
+                "CREATE INDEX orders_payment_idx ON store.orders (paid_provider, payment_ref) WHERE payment_ref IS NOT NULL",
+            )
+            .index(
+                "store.payment_checks_due_idx",
+                "CREATE INDEX payment_checks_due_idx ON store.payment_checks (next_attempt_at)",
+            )
+            .index(
+                "store.session_takeovers_due_idx",
+                "CREATE INDEX session_takeovers_due_idx ON store.session_takeovers (next_attempt_at)",
+            )
             .run()
             .await
     }
@@ -336,6 +397,12 @@ impl Module for StoreModule {
             .on_tx_raw(sweep::RESERVATIONS_SUB, schedulerevents::FIRED.topic(), sweep);
 
         let svc = self.svc();
+        let reconcile: Arc<dyn bus::TxHandler> = Arc::new(reconcile::ReconcileSweep {
+            auto_refund_after: svc.auto_refund_after,
+        });
+        ctx.bus()
+            .on_tx_raw(reconcile::RECONCILE_SUB, schedulerevents::FIRED.topic(), reconcile);
+        ctx.mount(webhooks::router(svc.clone(), self.fake.get().cloned()));
         for op in storeapi::storefront_rpc::operations(svc.clone()) {
             ctx.contribute(opsapi::SLOT, op.operation);
             ctx.contribute(opsapi::BINDING_SLOT, op.binding);
@@ -361,6 +428,21 @@ impl Module for StoreModule {
         );
         Ok(())
     }
+
+    async fn start(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let task = reconcile::spawn_worker(self.svc(), stop_rx);
+        *self.worker.lock().unwrap() = Some((stop_tx, task));
+        Ok(())
+    }
+
+    async fn stop(&self, _ctx: &Context) -> anyhow::Result<()> {
+        let worker = self.worker.lock().unwrap().take();
+        if let Some((stop_tx, task)) = worker {
+            reconcile::stop_worker(stop_tx, task).await;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -373,3 +455,5 @@ mod payment_tests;
 mod stock_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod webhook_tests;

@@ -306,6 +306,7 @@ impl PaymentProvider for FakeProvider {
         let mut signed = at.to_string().into_bytes();
         signed.push(b'.');
         signed.extend_from_slice(raw_body);
+        // The signature is checked over the raw bytes before anything parses the body.
         hmac::verify(&self.key, &signed, &tag).map_err(|_| bad())?;
         let p: Payload = serde_json::from_slice(raw_body)
             .map_err(|e| ProviderError::Rejected(format!("malformed webhook body: {e}")))?;
@@ -416,5 +417,15 @@ impl PaymentProvider for FakeProvider {
             "chargeback" => PaymentStatus::Reversed(reversal(&row, RefundReason::Chargeback)),
             _ => PaymentStatus::Expired,
         })
+    }
+
+    async fn open_checkouts(&self, order_id: &str) -> Result<Option<Vec<String>>, ProviderError> {
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM store.fake_sessions WHERE order_id = $1 AND state = 'open'")
+                .bind(order_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(unavailable)?;
+        Ok(Some(ids))
     }
 }

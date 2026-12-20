@@ -32,6 +32,10 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 # The fake provider's webhook signature (HMAC-SHA256).
 ring = { workspace = true }
+# The webhook ingress and the fake's hosted page, mounted with `ctx.mount`.
+axum = { workspace = true }
+# The reconciliation worker's task, ticker and stop signal.
+tokio = { workspace = true }
 
 [dev-dependencies]
 # The paid-transition tests install asyncevents' `bus::Transport` to count the `store.order_paid` log rows.

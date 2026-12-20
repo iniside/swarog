@@ -5481,6 +5481,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "asyncevents",
+ "axum",
  "bus",
  "edge",
  "futures",

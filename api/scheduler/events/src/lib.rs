@@ -85,6 +85,10 @@ pub mod schedule_names {
     /// The minute cadence on which `store` deletes expired stock reservations. The scheduler
     /// seeds this schedule (60s); store reacts to `scheduler.fired{name}` matching it.
     pub const STORE_RESERVATIONS: &str = "store-reservations";
+    /// The five-minute cadence on which `store` queues the status checks of its pending orders and
+    /// the auto-refunds that are due. The scheduler seeds this schedule (300s); store reacts to
+    /// `scheduler.fired{name}` matching it.
+    pub const STORE_RECONCILE: &str = "store-reconcile";
     /// The cadence on which EVERY module holding `<schema>.purged_users` tombstones
     /// drains them — ONE schedule for all of them, not one per module: the
     /// deletion-latency promise is the MAXIMUM over those modules, so changing the drain

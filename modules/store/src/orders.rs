@@ -8,11 +8,13 @@ use storeapi::{
     Attention, AttentionReason, CartLine, Order, OrderLine, OrderPage, OrderState, ProductKind, StockLevel,
     MAX_CART_LINES, MAX_FEED_BATCH, MAX_IDEMPOTENCY_KEY_BYTES, MAX_LINE_QUANTITY, SOURCE_OWN,
 };
+use storeevents::RefundReason;
 
 use crate::catalog::{check_feed_source, decode_cursor, is_uuid_text, resolve_limit, LOCK_EXISTING_SQL};
+use crate::payments::VerifiedReversal;
 use crate::service::{caller, internal, Service};
 
-pub const CHECKOUT_TTL: Duration = Duration::from_secs(30 * 60);
+pub const CHECKOUT_TTL: Duration = Duration::from_secs(35 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedPayment {
@@ -90,6 +92,19 @@ UPDATE store.orders SET state = 'paid', paid_at = now(), paid_provider = $2, pay
        updated_at = now() \
  WHERE id = $1";
 
+const PAID_ROW_SQL: &str = "\
+SELECT user_id, source, state, currency, total, paid_provider, payment_ref FROM store.orders WHERE id = $1 FOR UPDATE";
+
+const EXPIRE_OTHER_SESSION_SQL: &str = "\
+INSERT INTO store.payment_jobs (kind, order_id, provider, ref) \
+SELECT 'expire_checkout', s.order_id, s.provider, s.session_id FROM store.payment_sessions s \
+ WHERE s.order_id = $1 AND s.provider <> $2 AND s.session_id IS NOT NULL \
+ON CONFLICT DO NOTHING";
+
+const TAKE_EARLY_REVERSALS_SQL: &str = "\
+DELETE FROM store.early_reversals WHERE provider = $1 AND payment_ref = $2 AND order_id = $3 \
+RETURNING reason, reversal_ref";
+
 const OWN_SHORT_SQL: &str = "\
 SELECT COALESCE(bool_or(COALESCE(s.level, 0) < q.qty), false) \
   FROM (SELECT product_id, sum(quantity)::bigint AS qty FROM store.order_lines \
@@ -146,6 +161,8 @@ WITH due AS ( \
 SELECT count(*)::bigint FROM cancelled";
 
 type OrderRow = (String, String, String, String, String, i64, String);
+
+type PaidRow = (String, String, String, String, i64, Option<String>, Option<String>);
 
 type LineRow = (i32, String, String, String, String, i64, i64);
 
@@ -354,16 +371,18 @@ impl Service {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
-        let row: Option<(String, String, String, String, i64)> =
-            sqlx::query_as("SELECT user_id, source, state, currency, total FROM store.orders WHERE id = $1 FOR UPDATE")
-                .bind(&fact.order_id)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(internal)?;
-        let Some((user_id, source, state, currency, total)) = row else {
+        let row: Option<PaidRow> = sqlx::query_as(PAID_ROW_SQL)
+            .bind(&fact.order_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let Some((user_id, source, state, currency, total, paid_provider, payment_ref)) = row else {
             return Err(Error::not_found("no such order"));
         };
-        if fact.currency != currency || fact.amount != total {
+        let another_payment = payment_ref.is_some()
+            && (paid_provider.as_deref() != Some(fact.provider.as_str())
+                || payment_ref.as_deref() != Some(fact.payment_ref.as_str()));
+        if fact.currency != currency || fact.amount != total || another_payment {
             sqlx::query(RECORD_MISMATCH_SQL)
                 .bind(&fact.provider)
                 .bind(&fact.payment_ref)
@@ -431,6 +450,34 @@ impl Service {
             .emit_tx(AnyTx::new(&mut *conn), &storeevents::ORDER_PAID, &paid)
             .await
             .map_err(internal)?;
+        sqlx::query(EXPIRE_OTHER_SESSION_SQL)
+            .bind(&fact.order_id)
+            .bind(&fact.provider)
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
+        let mut early: Vec<(String, String)> = sqlx::query_as(TAKE_EARLY_REVERSALS_SQL)
+            .bind(&fact.provider)
+            .bind(&fact.payment_ref)
+            .bind(&fact.order_id)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(internal)?;
+        early.sort_by_key(|(reason, _)| reason == "chargeback");
+        for (reason, reversal_ref) in early {
+            let reversal = VerifiedReversal {
+                order_id: fact.order_id.clone(),
+                provider: fact.provider.clone(),
+                payment_ref: fact.payment_ref.clone(),
+                reversal_ref,
+                reason: if reason == "chargeback" {
+                    RefundReason::Chargeback
+                } else {
+                    RefundReason::Refund
+                },
+            };
+            self.apply_reversal_on(conn, &reversal).await?;
+        }
         Ok(outcome)
     }
 
